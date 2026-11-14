@@ -802,3 +802,59 @@ func TestCalculateScenarioComplexityResolvesRuntimeOverridesWithoutDoubleCountin
 		t.Fatalf("groupClearedScore = %v, want %v when group Log/RunLogic sections clear scenario aliases", groupClearedScore, lightBaseScore)
 	}
 }
+
+func TestBrowserCapacityDeviceFollowsEffectiveBrowserConfig(t *testing.T) {
+	scriptOn := func(device string) *dsl.Script {
+		return &dsl.Script{Protocol: "browser", Config: dsl.ScriptConfig{Browser: dsl.BrowserConfig{DeviceProfile: device}}}
+	}
+	cases := []struct {
+		name  string
+		group TestGroup
+		root  *RuntimeSettingsOverride
+		want  string
+	}{
+		{
+			name:  "group browser_config beats the script device",
+			group: TestGroup{script: scriptOn("pixel_8"), RuntimeSettings: &RuntimeSettingsOverride{BrowserConfig: &dsl.BrowserConfig{DeviceProfile: "desktop_1080p"}}},
+			want:  "desktop_1080p",
+		},
+		{
+			name:  "group browser_config beats a root browser alias",
+			group: TestGroup{script: scriptOn("pixel_8"), RuntimeSettings: &RuntimeSettingsOverride{BrowserConfig: &dsl.BrowserConfig{DeviceProfile: "desktop_1080p"}}},
+			root:  &RuntimeSettingsOverride{Browser: &RuntimeBrowserOverride{DeviceProfile: "iphone_se"}},
+			want:  "desktop_1080p",
+		},
+		{
+			name: "partial browser device row",
+			group: TestGroup{script: scriptOn("pixel_8"), RuntimeSettings: &RuntimeSettingsOverride{
+				OverrideFields: []string{"browser.device_profile"},
+				BrowserConfig:  &dsl.BrowserConfig{DeviceProfile: "desktop_1080p"},
+			}},
+			want: "desktop_1080p",
+		},
+		{
+			name:  "root browser alias still applies",
+			group: TestGroup{script: scriptOn("pixel_8")},
+			root:  &RuntimeSettingsOverride{Browser: &RuntimeBrowserOverride{DeviceProfile: "iphone_se"}},
+			want:  "iphone_se",
+		},
+		{
+			name:  "no script reads the merged browser_config",
+			group: TestGroup{RuntimeSettings: &RuntimeSettingsOverride{BrowserConfig: &dsl.BrowserConfig{DeviceProfile: "desktop_1080p"}}},
+			root:  &RuntimeSettingsOverride{Browser: &RuntimeBrowserOverride{DeviceProfile: "iphone_se"}},
+			want:  "desktop_1080p",
+		},
+		{
+			name:  "script device without overrides",
+			group: TestGroup{script: scriptOn("pixel_8")},
+			want:  "pixel_8",
+		},
+	}
+	for _, tc := range cases {
+		t.Run(tc.name, func(t *testing.T) {
+			if got := browserDeviceProfileForCapacity(tc.group, tc.root); got != tc.want {
+				t.Fatalf("device = %q, want %q", got, tc.want)
+			}
+		})
+	}
+}

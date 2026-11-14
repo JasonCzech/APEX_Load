@@ -693,6 +693,33 @@ func ValidateWorkloadSettingsIssues(runLogic RunLogicConfig, pacing PacingConfig
 	return issues
 }
 
+// ClosedWorkloadIgnoredSettings lists the open-model-only settings an
+// effective config carries while it runs a closed workload. The engine paces a
+// closed TPS group with a uniform token bucket and never starts the arrival
+// scheduler, so a non-uniform arrival process (and its burstiness), rate
+// stages and max_in_flight have no effect. These are warnings, not errors:
+// a script toggled back to closed legitimately keeps its leftover values.
+// pacing.seed is not listed because closed random pacing also uses it.
+func ClosedWorkloadIgnoredSettings(config ScriptConfig) []string {
+	if CanonicalWorkloadModel(config.RunLogic.WorkloadModel) == "open" {
+		return nil
+	}
+	var ignored []string
+	if proc := strings.ToLower(strings.TrimSpace(config.Pacing.ArrivalProcess)); proc != "" && proc != "uniform" {
+		ignored = append(ignored, "config.pacing.arrival_process")
+		if proc == "gamma" && config.Pacing.Burstiness > 0 {
+			ignored = append(ignored, "config.pacing.burstiness")
+		}
+	}
+	if len(config.Pacing.RateStages) > 0 {
+		ignored = append(ignored, "config.pacing.rate_stages")
+	}
+	if config.RunLogic.MaxInFlight > 0 {
+		ignored = append(ignored, "config.run_logic.max_in_flight")
+	}
+	return ignored
+}
+
 func validatePacingResourceIssues(pacing PacingConfig) []string {
 	var issues []string
 	if !isAllowedValue(CanonicalPacingType(pacing.Type), "none", "fixed_delay", "random_delay", "fixed_interval", "random_interval", "tps", "quota") {
