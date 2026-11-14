@@ -362,3 +362,20 @@ export const PROTOCOL_OVERRIDE_PAIRED_PATHS: Readonly<Record<string, string>> = 
   'java_vuser.param_left_brace': 'java_vuser.param_right_brace',
   'java_vuser.param_right_brace': 'java_vuser.param_left_brace',
 }
+
+/**
+ * The two ways a script supplies one protocol credential: a value and a
+ * project secret name. A layer that sets one half replaces the whole source,
+ * so the other half from the layers below is cleared for the run
+ * (pkg/api/runtime_credential_sources.go).
+ */
+export const PROTOCOL_OVERRIDE_CREDENTIAL_SOURCE_PAIRS: Readonly<Record<string, string>> = {
+  'database.dsn': 'database.dsn_secret',
+  'database.dsn_secret': 'database.dsn',
+  'kafka.sasl_password': 'kafka.sasl_password_secret',
+  'kafka.sasl_password_secret': 'kafka.sasl_password',
+  'kafka.oauth.client_secret': 'kafka.oauth.client_secret_ref',
+  'kafka.oauth.client_secret_ref': 'kafka.oauth.client_secret',
+  'eventhubs.connection_string': 'eventhubs.connection_string_secret',
+  'eventhubs.connection_string_secret': 'eventhubs.connection_string',
+}

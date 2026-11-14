@@ -9,6 +9,7 @@ import ListOverrideTextarea from './ListOverrideTextarea'
 import MapOverrideEditor from './MapOverrideEditor'
 import SecretNameOverrideInput from './SecretNameOverrideInput'
 import {
+  PROTOCOL_OVERRIDE_CREDENTIAL_SOURCE_PAIRS,
   PROTOCOL_OVERRIDE_FIELD_SPECS,
   PROTOCOL_OVERRIDE_OPTION_LABELS,
   PROTOCOL_OVERRIDE_PAIRED_PATHS,
@@ -59,6 +60,14 @@ const NONE_OPTION_VALUE = '__apex_none__'
 
 function hasText(value: unknown): boolean {
   return value !== undefined && value !== null && String(value) !== ''
+}
+
+/** A sentence-case label inside a sentence: "Database connection string" reads "database connection string"; acronyms and names (SASL, Event Hubs) stay. */
+function inSentence(label: string): string {
+  const [first, second] = label.split(' ')
+  const plainWord = /^[A-Z][a-z]+$/.test(first ?? '')
+  const nameContinues = second !== undefined && /^[A-Z]/.test(second)
+  return plainWord && !nameContinues ? label.charAt(0).toLowerCase() + label.slice(1) : label
 }
 
 function asRecord(value: unknown): Record<string, unknown> {
@@ -155,6 +164,18 @@ export function renderProtocolOverrideFields({ section, effectiveAt, inheritedAt
     return partner ? () => edit(draft => resetOverrideField(resetOverrideField(draft, path), partner)) : undefined
   }
 
+  /**
+   * The note under one half of a credential pair this layer sets while leaving
+   * the other half alone: the run then clears that other half from below.
+   */
+  const credentialSourceHint = (path: string): ReactNode => {
+    const sibling = PROTOCOL_OVERRIDE_CREDENTIAL_SOURCE_PAIRS[path]
+    if (!sibling || !overridden(path) || !hasText(overrideValue(path)) || overridden(sibling)) return null
+    const siblingSpec = PROTOCOL_OVERRIDE_FIELD_SPECS[section].find(candidate => candidate.path === sibling)
+    if (!siblingSpec) return null
+    return <span className="form-hint" data-credential-source-hint>{`Replaces the ${inSentence(siblingSpec.label)} from the layers below for this run.`}</span>
+  }
+
   const control = (spec: ProtocolOverrideFieldSpec): ReactNode => {
     const label = fieldLabel(spec)
     const { path } = spec
@@ -229,12 +250,15 @@ export function renderProtocolOverrideFields({ section, effectiveAt, inheritedAt
         )
       case 'secret':
         return (
-          <SecretOverrideInput
-            label={label}
-            value={stringOverride(path)}
-            inheritsValue={Boolean(inheritedAt(path))}
-            onChange={next => setOrReset(path, next)}
-          />
+          <>
+            <SecretOverrideInput
+              label={label}
+              value={stringOverride(path)}
+              inheritsValue={Boolean(inheritedAt(path))}
+              onChange={next => setOrReset(path, next)}
+            />
+            {credentialSourceHint(path)}
+          </>
         )
       case 'identity':
       case 'url':
@@ -248,13 +272,16 @@ export function renderProtocolOverrideFields({ section, effectiveAt, inheritedAt
         )
       case 'secret_name':
         return (
-          <SecretNameOverrideInput
-            key={path}
-            label={label}
-            value={stringOverride(path)}
-            inheritPlaceholder={inh(inheritedAt(path), 'Inherit (secret name or {{secret.NAME}})')}
-            onChange={next => setOrReset(path, next)}
-          />
+          <>
+            <SecretNameOverrideInput
+              key={path}
+              label={label}
+              value={stringOverride(path)}
+              inheritPlaceholder={inh(inheritedAt(path), 'Inherit (secret name or {{secret.NAME}})')}
+              onChange={next => setOrReset(path, next)}
+            />
+            {credentialSourceHint(path)}
+          </>
         )
       case 'list':
       case 'brokers': {

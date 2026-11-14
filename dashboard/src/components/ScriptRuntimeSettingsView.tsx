@@ -703,7 +703,10 @@ export function ScriptRuntimeSettingsView({
               <label data-catalog-path="config.database.dsn_secret">
                 <span>DSN Secret</span>
                 <input value={script.config.database?.dsn_secret || ''} onChange={e => updateField('config.database.dsn_secret', e.target.value)} placeholder="DB_DSN" autoComplete="off" spellCheck={false} />
-                {script.config.database?.dsn_secret?.trim() && <small className="field-hint" data-secret-reference-note>Project secret {script.config.database.dsn_secret.trim()} is resolved at run time.</small>}
+                {script.config.database?.dsn_secret?.trim() && (script.config.database.dsn?.trim()
+                  // The database protocol reads the DSN first and uses the secret only when it is empty.
+                  ? <small className="field-hint" data-secret-reference-note>The DSN / fixture below is used at run time; clear it to use project secret {script.config.database.dsn_secret.trim()}.</small>
+                  : <small className="field-hint" data-secret-reference-note>Project secret {script.config.database.dsn_secret.trim()} is resolved at run time.</small>)}
               </label>
               <CredentialField fullWidth label="DSN / Fixture" path="config.database.dsn" value={script.config.database?.dsn}
                 onChange={value => updateField('config.database.dsn', value)} placeholder={databaseDSNPlaceholder(script.config.database?.driver)} />
@@ -1962,7 +1965,7 @@ export function ScriptRuntimeSettingsView({
       <button className="section-toggle" onClick={() => selectRuntimeSettingsSection('database')}>
         <RuntimeSectionIcon section="database" />
         <span className="section-label">Database Runtime</span>
-        <span className="section-summary">{script.config.database?.dsn_secret ? 'Secret-backed DSN' : script.config.database?.dsn ? 'DSN configured' : 'Not configured'}</span>
+        <span className="section-summary">{script.config.database?.dsn?.trim() ? 'DSN configured' : script.config.database?.dsn_secret?.trim() ? 'Secret-backed DSN' : 'Not configured'}</span>
         <span className="chevron">{runtimeSectionIsActive('database') ? '▾' : '▸'}</span>
       </button>
       {runtimeSectionIsActive('database') && (

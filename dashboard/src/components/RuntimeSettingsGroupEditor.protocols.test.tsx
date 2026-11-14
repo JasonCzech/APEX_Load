@@ -268,6 +268,16 @@ describe('RuntimeSettingsGroupEditor protocol override tabs', () => {
     expect(control<HTMLInputElement>('SASL password', 'input').placeholder).toBe('Inherit (set by a lower layer)')
   })
 
+  it('says a credential secret name replaces the script password for the run', () => {
+    mount({ group: KAFKA_GROUP })
+    clickTab('Kafka')
+    expect(fieldFor('kafka.sasl_password_secret').querySelector('[data-credential-source-hint]')).toBeNull()
+    setInput(control<HTMLInputElement>('SASL password secret name', 'input'), 'KAFKA_PW')
+    expect(fieldFor('kafka.sasl_password_secret').querySelector('[data-credential-source-hint]')?.textContent)
+      .toBe('Replaces the SASL password from the layers below for this run.')
+    expect(lastRow()).toEqual({ kafka: { sasl_password_secret: 'KAFKA_PW' }, override_fields: ['kafka.sasl_password_secret'] })
+  })
+
   it('flags a literal typed into a secret-name field', () => {
     mount({ group: KAFKA_GROUP })
     clickTab('Kafka')

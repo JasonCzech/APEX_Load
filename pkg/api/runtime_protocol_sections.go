@@ -237,8 +237,8 @@ type runtimeCredentialLeaf struct {
 	set       func(string)
 	// remove deletes a map entry; nil for struct fields and list elements.
 	remove func()
-	// inAnyList marks a string inside a capability array, where the engine
-	// does not resolve {{secret.*}} references.
+	// inAnyList marks a string inside a capability array, where a typed
+	// credential is refused (see protectRuntimeProtocolSecrets).
 	inAnyList bool
 	// capability marks an Appium capability value, whose credential-named
 	// keys include device-cloud spellings (browserstack.key) that the env
@@ -548,14 +548,23 @@ func runtimeSecretNameFieldIssue(path, value string) error {
 		return nil
 	}
 	name := trimmed
+	notAName := func() error {
+		if path == "jms.tls.ca_cert_secret" {
+			// A script may give a CA file path or inline PEM here; an
+			// override takes only a project secret name, since a typed
+			// value would be used as given on every generator.
+			return fmt.Errorf("runtime override %s accepts only a project secret name (NAME or {{secret.NAME}}), not a CA certificate path or PEM; store the CA certificate as a project secret and name it here", path)
+		}
+		return fmt.Errorf("runtime override %s must name a secret (NAME or {{secret.NAME}}); enter the credential itself in the Credentials store", path)
+	}
 	if match := runtimeOverrideExactSecretPattern.FindStringSubmatch(trimmed); len(match) == 2 {
 		name = match[1]
 	} else if strings.Contains(trimmed, "{{") || !engine.ValidLogicalSecretName(trimmed) {
-		return fmt.Errorf("runtime override %s must name a secret (NAME or {{secret.NAME}}); enter the credential itself in the Credentials store", path)
+		return notAName()
 	}
 	normalized, err := engine.NormalizeLogicalSecretName(name)
 	if err != nil {
-		return fmt.Errorf("runtime override %s must name a secret (NAME or {{secret.NAME}}); enter the credential itself in the Credentials store", path)
+		return notAName()
 	}
 	if strings.HasPrefix(normalized, runtimeOverrideSecretPrefix) {
 		return fmt.Errorf("runtime override %s cannot name a reserved internal secret; use a configured project secret with a non-reserved name", path)
@@ -614,9 +623,17 @@ func protectRuntimeProtocolSecrets(o *RuntimeSettingsOverride, rule runtimeCrede
 			sensitive = runtimeHeaderCarriesTypedCredentialUnder(rule, leaf.key, value)
 		}
 		if sensitive && leaf.inAnyList && !runtimeOverrideExactSecretPattern.MatchString(strings.TrimSpace(value)) {
-			// The engine resolves references in capability maps, not in
-			// capability lists, so a protected value there would never run.
+			// A list element has no stable name to restore a masked echo
+			// by once the list is edited, so a typed credential there is
+			// refused. An exact {{secret.NAME}} reference in a list is kept
+			// and resolved by the engine.
 			return fmt.Errorf("runtime override %s holds a credential inside a list; move it to a named capability", leaf.path)
+		}
+		if sensitive && leaf.path == "kafka.oauth.token_url" && rule == runtimeCredentialRuleCurrent {
+			// Sealing the whole endpoint would leave a value the token
+			// endpoint validation cannot read as an HTTPS URL. Stored rows
+			// (the stored rule) keep sealing and stay masked.
+			return fmt.Errorf("runtime override %s carries a credential in its query; remove it from the URL and set kafka.oauth.client_secret or kafka.oauth.client_secret_ref instead", leaf.path)
 		}
 		next, err := protect(leaf.path, value, sensitive)
 		if err != nil {

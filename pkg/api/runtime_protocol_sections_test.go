@@ -514,6 +514,16 @@ func TestProtectedProtocolOverridesStillValidate(t *testing.T) {
 			script:    &dsl.Script{Name: "d", Protocol: "database", Config: dsl.ScriptConfig{Database: dsl.DatabaseConfig{Driver: "postgres", DSNSecret: "orders_dsn"}}, Actions: []dsl.Action{{Name: "ping", Type: "db_query", Target: "SELECT 1"}}},
 			overrides: &RuntimeSettingsOverride{Database: &dsl.DatabaseConfig{Driver: "postgres", DSN: "postgres://app:" + protocolSecret + "@db.example.test/app"}},
 		},
+		{
+			name:      "kafka schema registry url",
+			script:    &dsl.Script{Name: "k", Protocol: "kafka", Config: dsl.ScriptConfig{Kafka: dsl.KafkaConfig{Mock: true, Topic: "orders"}}, Actions: []dsl.Action{{Name: "produce", Type: "kafka_produce", Body: "{}"}}},
+			overrides: &RuntimeSettingsOverride{OverrideFields: []string{"kafka.schema_registry_url"}, Kafka: &dsl.KafkaConfig{SchemaRegistryURL: "https://registry:" + protocolSecret + "@sr.example.test"}},
+		},
+		{
+			name:      "partial database secret name over a script dsn",
+			script:    &dsl.Script{Name: "d", Protocol: "database", Config: dsl.ScriptConfig{Database: dsl.DatabaseConfig{Driver: "postgres", DSN: "postgres://app:" + protocolSecret + "@script-db.example.test/app"}}, Actions: []dsl.Action{{Name: "ping", Type: "db_query", Target: "SELECT 1"}}},
+			overrides: &RuntimeSettingsOverride{OverrideFields: []string{"database.dsn_secret", "kafka.sasl_password"}, Database: &dsl.DatabaseConfig{DSNSecret: "ORDERS_DSN"}, Kafka: &dsl.KafkaConfig{SASLPassword: protocolSecret}},
+		},
 	} {
 		t.Run(tc.name, func(t *testing.T) {
 			if issues := validateStoredExecutionScript(tc.script); len(issues) != 0 {
@@ -588,5 +598,50 @@ func TestScenarioKafkaOverrideCredentialLifecycle(t *testing.T) {
 	}
 	if target.Kafka.SASLPassword != targetRef {
 		t.Fatalf("target password = %q, want its own sealed %q (never the source's %q)", target.Kafka.SASLPassword, targetRef, sourceRef)
+	}
+}
+
+// A Kafka OAuth token endpoint carrying a credential query is refused with a
+// message naming the query and the client secret fields, not sealed into a
+// value the endpoint validation then calls a non-HTTPS URL.
+func TestKafkaOAuthTokenURLCredentialQueryIsRefusedByName(t *testing.T) {
+	override := &RuntimeSettingsOverride{
+		OverrideFields: []string{"kafka.oauth.token_url"},
+		Kafka:          &dsl.KafkaConfig{OAuth: &dsl.KafkaOAuthConfig{TokenURL: "https://idp.example.test/token?client_secret=" + protocolSecret}},
+	}
+	_, _, err := protectRuntimeOverrideSecrets("scope", 0, nil, override, true)
+	if err == nil {
+		t.Fatal("a token URL with a credential query was accepted")
+	}
+	for _, want := range []string{"kafka.oauth.token_url", "query", "kafka.oauth.client_secret", "client_secret_ref"} {
+		if !strings.Contains(err.Error(), want) {
+			t.Fatalf("error %q does not mention %q", err, want)
+		}
+	}
+	if strings.Contains(err.Error(), protocolSecret) || strings.Contains(err.Error(), "HTTPS") {
+		t.Fatalf("error %q", err)
+	}
+
+	plain := &RuntimeSettingsOverride{Kafka: &dsl.KafkaConfig{OAuth: &dsl.KafkaOAuthConfig{TokenURL: "https://idp.example.test/token?audience=orders"}}}
+	if _, _, err := protectRuntimeOverrideSecrets("scope", 0, nil, plain, true); err != nil {
+		t.Fatalf("a token URL without credentials was refused: %v", err)
+	}
+}
+
+// Overrides take only a project secret name for the JMS CA certificate; a path
+// or inline PEM is refused with a message about the CA certificate.
+func TestJMSCACertificateOverrideRefusalNamesTheCertificate(t *testing.T) {
+	for name, value := range map[string]string{
+		"absolute path": "/etc/pki/corp-ca.pem",
+		"inline pem":    "-----BEGIN CERTIFICATE-----\nMIIB\n-----END CERTIFICATE-----",
+	} {
+		override := &RuntimeSettingsOverride{JMS: &dsl.JMSConfig{TLS: &dsl.JMSTLSConfig{CACertSecret: value}}}
+		_, _, err := protectRuntimeOverrideSecrets("scope", 0, nil, override, true)
+		if err == nil {
+			t.Fatalf("%s: accepted", name)
+		}
+		if !strings.Contains(err.Error(), "CA certificate") || strings.Contains(err.Error(), "credential itself") {
+			t.Fatalf("%s: error %q", name, err)
+		}
 	}
 }

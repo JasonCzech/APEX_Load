@@ -1358,6 +1358,9 @@ func applyRuntimeOverridesPartial(script *dsl.Script, overrides *RuntimeSettings
 			return err
 		}
 	}
+	// Setting one half of a credential pair replaces the credential source,
+	// so the script's other half cannot outrank it at run time.
+	clearShadowedRuntimeCredentialSources(&script.Config, normalized, &srcCfg)
 	return nil
 }
 
@@ -1858,6 +1861,10 @@ func mergeRuntimeSettingsPartial(base, group *RuntimeSettingsOverride) *RuntimeS
 		}
 		_ = applyConfigOverrideField(&mergedCfg, &groupSrcCfg, path)
 	}
+	// The group's half of a credential pair replaces the base layer's other
+	// half; the cleared path stays listed so applying the merge also clears
+	// the script's.
+	clearShadowedRuntimeCredentialSources(&mergedCfg, groupFields, &groupSrcCfg)
 
 	combinedFields := combineOverrideFields(baseFields, groupFields)
 	merged := &RuntimeSettingsOverride{
