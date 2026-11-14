@@ -462,7 +462,7 @@ func TestLongOpenModelRateStagesCompileToPieces(t *testing.T) {
 			if !test.Groups[0].stageDriven || specs[0].VUsers != users {
 				t.Fatalf("restore stageDriven=%v VUsers=%d (compiled %d)", test.Groups[0].stageDriven, specs[0].VUsers, users)
 			}
-			if levels := workloadGroup(test.Groups[0], test.Groups[0].script).Levels; len(levels) != 1 || levels[0] != 30 {
+			if levels := workloadGroup(test.Groups[0], test.Groups[0].script, nil).Levels; len(levels) != 1 || levels[0] != 30 {
 				t.Fatalf("RCA levels = %v, want only the 30 TPS target", levels)
 			}
 		})

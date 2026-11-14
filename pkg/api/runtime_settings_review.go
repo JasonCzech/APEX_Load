@@ -403,7 +403,23 @@ func runtimeSettingsReportForScenario(scenarioID string, scenario *StoredScenari
 		// the primary UX for several sections — was previously invisible here).
 		effectiveOverride := mergeRuntimeSettings(scenario.RuntimeSettings, ref.RuntimeSettings)
 		if effectiveOverride != nil {
-			_ = applyRuntimeOverrides(&scriptCopy, effectiveOverride)
+			if err := applyRuntimeOverrides(&scriptCopy, effectiveOverride); err != nil {
+				// A run of this scenario fails on the same error, so say so and
+				// report the script as stored rather than a half-applied copy.
+				scriptCopy = *stored.Script
+				report.Findings = append(report.Findings, RuntimeSettingsFinding{
+					ID:                "runtime_overrides_not_applicable",
+					Scope:             "scenario",
+					Group:             ref.Name,
+					ScriptID:          ref.ScriptID,
+					ScriptName:        ref.ScriptName,
+					Protocol:          ref.Protocol,
+					Status:            "blocked",
+					Severity:          "blocker",
+					Summary:           fmt.Sprintf("Runtime overrides for group %s cannot be applied: %v", ref.Name, err),
+					RecommendedAction: "Fix or remove the group's or scenario's runtime override before execution.",
+				})
+			}
 		}
 		// Report what a run of this scenario would actually do with the iteration
 		// count, not what the script alone asks for: the compile path drops a
