@@ -1286,7 +1286,7 @@ var maxPlatformBodySpellings = 4096
 // withheldTransformedRequestBody replaces the request body evidence of an
 // action whose transformed body holds more distinct script-sourced spellings
 // than maxPlatformBodySpellings.
-const withheldTransformedRequestBody = "[REDACTED: request body withheld]"
+const withheldTransformedRequestBody = protocol.WithheldRequestBodyEvidence
 
 // transformedBodySpellingSet is the per-action record behind
 // noteTransformedBodySpellings. seen deduplicates spellings as they are

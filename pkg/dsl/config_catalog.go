@@ -1834,7 +1834,7 @@ var canonicalConfigCatalog = withScenarioScopePolicy([]ConfigFieldMeta{
 		Group:       ConfigGroupProtocolBehaviorSession,
 		Subgroup:    "SOAP envelope",
 		Label:       "XML namespace declarations",
-		Description: "Prefix-to-URI XML namespaces declared for XPath extraction and envelopes.",
+		Description: "Prefix-to-URI XML namespaces declared on generated SOAP envelopes (body_mode generated). Raw XML bodies are sent as authored.",
 		Type:        ConfigFieldTypeKeyValueMap,
 		Protocols:   protoSOAP,
 		Scopes:      allScopes,

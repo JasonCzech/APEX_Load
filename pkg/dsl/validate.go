@@ -1636,8 +1636,10 @@ func validateEngineActionIssues(protocol string, path string, index int, action 
 	case "live_table":
 		return rebaseActionIssues(fmt.Sprintf("actions[%d]", index), path, validateLiveTableAction(index, action))
 	case "source_verification":
-		if protocol != "http" {
-			return []string{fmt.Sprintf("%s: positional source verification requires the HTTP protocol", path)}
+		// The families whose adapter implements protocol.VerificationController
+		// (SOAP delegates to its HTTP transport).
+		if protocol != "http" && protocol != "soap" {
+			return []string{fmt.Sprintf("%s: positional source verification requires the HTTP or SOAP protocol", path)}
 		}
 		return rebaseActionIssues(fmt.Sprintf("action[%d]", index), path, validateVerificationAction(index, action))
 	case "rendezvous":

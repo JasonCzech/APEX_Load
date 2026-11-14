@@ -159,7 +159,7 @@ export default function SoapOverrideTab({ effective, inherited, overridden, over
           <TriStateOverrideSelect
             label="Fail on SOAP fault"
             value={boolOverride(FAIL_ON_FAULT)}
-            // An unset fail_on_fault is false (the action passes on a SOAP Fault).
+            // An unset fail_on_fault is false: a 2xx response carrying a SOAP Fault passes (a 5xx still fails on its status).
             inheritedValue={Boolean(inherited.fault_handling?.fail_on_fault)}
             onChange={next => setOrReset(FAIL_ON_FAULT, next)}
           />
