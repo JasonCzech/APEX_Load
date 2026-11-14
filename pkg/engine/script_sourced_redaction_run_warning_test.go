@@ -1,8 +1,12 @@
 package engine
 
 import (
+	"context"
+	"net/http"
+	"net/http/httptest"
 	"strconv"
 	"strings"
+	"sync"
 	"testing"
 	"time"
 
@@ -177,5 +181,83 @@ func TestAuthoredScrubberDoesNotAllocatePerByteWithoutAMatch(t *testing.T) {
 	present := withAuthoredEvidenceScrubbing(WithSecretValueRedaction(nil, []string{secret}), false)
 	if got := scrubAuthoredTextWithConfig(body+secret, present); strings.Contains(got, secret) {
 		t.Fatalf("a registered secret survived the authored scrubber: %q", got[len(got)-80:])
+	}
+}
+
+// localOversizedScript points the oversized-credential fixture at a local
+// server, so replay and shakeout really execute it.
+func localOversizedScript(t *testing.T, redact bool) *dsl.Script {
+	t.Helper()
+	server := httptest.NewServer(http.HandlerFunc(func(w http.ResponseWriter, _ *http.Request) {
+		w.WriteHeader(http.StatusOK)
+	}))
+	t.Cleanup(server.Close)
+	script := oversizedScriptCredentialScript(redact)
+	script.Actions[0].Target = server.URL + "/verify"
+	return script
+}
+
+func TestMultiGroupTellsItsCallerEachDroppedGroupOnce(t *testing.T) {
+	var mu sync.Mutex
+	var told []string
+	mge, err := NewMultiGroup(MultiGroupConfig{
+		Duration: time.Second,
+		Groups: []GroupConfig{
+			{Name: "oversized", Script: oversizedScriptCredentialScript(true), VUsers: 1},
+			{Name: "oversized twin", Script: oversizedScriptCredentialScript(true), VUsers: 1},
+			{Name: "disclosing", Script: oversizedScriptCredentialScript(false), VUsers: 1},
+		},
+		ScriptSourcedRedactionDropped: func(group string) {
+			mu.Lock()
+			told = append(told, group)
+			mu.Unlock()
+		},
+	})
+	if err != nil {
+		t.Fatalf("NewMultiGroup: %v", err)
+	}
+	if strings.Join(told, ",") != "oversized,oversized twin" {
+		t.Fatalf("caller was told %q, want each redacting group once", told)
+	}
+	// A later drop in a VUser of a group already reported is not repeated; a
+	// drop in a new group is told as it happens.
+	mge.redactionNotices.record("oversized")
+	mge.redactionNotices.record("late")
+	if strings.Join(told, ",") != "oversized,oversized twin,late" {
+		t.Fatalf("caller was told %q after mid-run drops", told)
+	}
+}
+
+func TestReplayReportCarriesDroppedScriptSourcedRedactionWarning(t *testing.T) {
+	report, err := ReplayScript(context.Background(), localOversizedScript(t, true), ReplayOptions{GroupName: "checkout"})
+	if err != nil {
+		t.Fatalf("ReplayScript: %v", err)
+	}
+	if len(report.Warnings) != 1 || !strings.Contains(report.Warnings[0], `group "checkout"`) || !strings.Contains(report.Warnings[0], "Secret-store values remain redacted") {
+		t.Fatalf("replay warnings = %q, want the redaction drop", report.Warnings)
+	}
+	quiet, err := ReplayScript(context.Background(), localOversizedScript(t, false), ReplayOptions{GroupName: "checkout"})
+	if err != nil {
+		t.Fatalf("ReplayScript: %v", err)
+	}
+	if len(quiet.Warnings) != 0 {
+		t.Fatalf("replay with the setting off warned: %q", quiet.Warnings)
+	}
+}
+
+func TestShakeoutReturnsDroppedScriptSourcedRedactionWarning(t *testing.T) {
+	warnings, err := RunScriptShakeoutWithWarnings(context.Background(), "checkout", localOversizedScript(t, true), "", nil)
+	if err != nil {
+		t.Fatalf("shakeout: %v", err)
+	}
+	if len(warnings) != 1 || !strings.Contains(warnings[0], `group "checkout"`) {
+		t.Fatalf("shakeout warnings = %q, want the redaction drop", warnings)
+	}
+	quiet, err := RunScriptShakeoutWithWarnings(context.Background(), "checkout", localOversizedScript(t, false), "", nil)
+	if err != nil {
+		t.Fatalf("shakeout: %v", err)
+	}
+	if len(quiet) != 0 {
+		t.Fatalf("shakeout with the setting off warned: %q", quiet)
 	}
 }

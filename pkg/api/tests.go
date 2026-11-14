@@ -1057,6 +1057,7 @@ func cloneManagedTestFieldsLocked(test *ManagedTest) *ManagedTest {
 	cloned.ELKCapture = cloneELKCaptureConfig(test.ELKCapture)
 	cloned.DynatraceCapture = cloneDynatraceCaptureConfig(test.DynatraceCapture)
 	cloned.MonitorBindings = cloneMonitorBindings(test.MonitorBindings)
+	cloned.ScriptSourcedRedactionDroppedGroups = append([]string(nil), test.ScriptSourcedRedactionDroppedGroups...)
 	cloned.TraceContext = cloneRunTraceContext(test.TraceContext)
 	cloned.JointEvidence = test.JointEvidence.Clone()
 	cloned.AnalysisPolicySelections = cloneRunAnalysisPolicySelections(test.AnalysisPolicySelections)

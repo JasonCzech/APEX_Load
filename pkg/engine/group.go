@@ -144,6 +144,13 @@ type MultiGroupConfig struct {
 	// Local/controller callers leave it false so MultiGroupEngine performs the
 	// same validation before publishing readiness or allocating VUsers.
 	RuntimePreflightValidated bool
+	// ScriptSourcedRedactionDropped, when set, is called once per group the
+	// first time that group's script-sourced run-evidence redaction is dropped
+	// on a matcher bound, whether while NewMultiGroup builds the matcher or
+	// later in a VUser. It never receives credential values. Distributed
+	// generators use it to carry the drop into their archive; the controller
+	// uses it to show the drop on the live run.
+	ScriptSourcedRedactionDropped func(group string)
 }
 
 type MultiGroupEngine struct {
@@ -536,6 +543,7 @@ func NewMultiGroup(cfg MultiGroupConfig) (*MultiGroupEngine, error) {
 	defaultSecretResolvers := make(map[string]SecretResolver)
 	runtimeRedactionSets := make(map[[32]byte]*RedactionConfig)
 	redactionNotices := newScriptSourcedRedactionNotices(false)
+	redactionNotices.onRecord = cfg.ScriptSourcedRedactionDropped
 	// droppedRedactionSets remembers which shared matcher sets dropped their
 	// script-sourced half, so every group reusing one is reported, not only the
 	// group that built it.

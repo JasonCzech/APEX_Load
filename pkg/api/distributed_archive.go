@@ -1131,6 +1131,18 @@ func mergeRemoteArchiveManifest(tr *TestRunner, test *ManagedTest, bundles []rem
 		manifest.BrowserDocumentCaptureRequested = groupsRequestBrowserDocumentCapture(test.Groups)
 	}
 	manifest.SLAEvaluated, manifest.SLABreached, manifest.SLADetails = distributedArchiveSLA(tr, test)
+	runGroups := map[string]struct{}{}
+	if test != nil {
+		if tr != nil {
+			tr.mu.RLock()
+		}
+		for _, group := range test.Groups {
+			runGroups[group.Name] = struct{}{}
+		}
+		if tr != nil {
+			tr.mu.RUnlock()
+		}
+	}
 	for index, bundle := range bundles {
 		if index == 0 || bundle.manifest.CreatedAt.Before(manifest.CreatedAt) {
 			manifest.CreatedAt = bundle.manifest.CreatedAt
@@ -1152,6 +1164,12 @@ func mergeRemoteArchiveManifest(tr *TestRunner, test *ManagedTest, bundles []rem
 			manifest.BrowserDocumentRecordCount += bundle.manifest.BrowserDocumentRecordCount
 		}
 		mergeRunArchiveMessageDetailCapture(&manifest, bundle.manifest.MessageDetailCapture)
+		for _, group := range bundle.manifest.ScriptSourcedRedactionDroppedGroups {
+			// A generator can only name a group of this run.
+			if _, known := runGroups[group]; known || test == nil {
+				manifest.ScriptSourcedRedactionDroppedGroups = sortedUniqueStrings(append(manifest.ScriptSourcedRedactionDroppedGroups, group))
+			}
+		}
 		for _, evidence := range bundle.manifest.HostNetwork {
 			// A generator cannot name itself; the controller knows its target.
 			evidence.Source = bundle.target

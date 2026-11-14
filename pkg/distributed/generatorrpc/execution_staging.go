@@ -138,6 +138,7 @@ func (service *Service) AssignWork(ctx context.Context, assignment *pb.WorkAssig
 		service.mu.RUnlock()
 		if execution != nil && execution.engine != nil {
 			ack.JavaVm = javaVMOutcome(execution.engine.JavaVMPlacements())
+			ack.ScriptSourcedRedactionDroppedGroups = execution.engine.ScriptSourcedRedactionDroppedGroups()
 		}
 	}()
 	defer func() {
@@ -1353,6 +1354,9 @@ func (service *Service) prepareAssignmentStage(ctx context.Context, plan *assign
 		PreBaseline:  plan.validated.preBaseline,
 		PostBaseline: plan.validated.postBaseline,
 		StartPaused:  plan.startPaused,
+		// A drop found later, in a VUser, still reaches the controller through
+		// the archive manifest this writer finalizes.
+		ScriptSourcedRedactionDropped: writer.recordScriptSourcedRedactionDropped,
 	}
 	bindings, err := decodeLiveTableBindings(request.GetLiveTableBindingsJson())
 	if err != nil {

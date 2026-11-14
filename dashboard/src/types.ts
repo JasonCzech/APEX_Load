@@ -807,6 +807,8 @@ export interface TestSummary {
   elk_capture?: { connection_id: string; connection_name?: string }
   dynatrace_capture?: { connection_id: string; connection_name?: string }
   monitor_warnings?: string[]
+  /** Groups whose script credential values exceeded the redaction matcher limit with run-evidence redaction on. */
+  script_sourced_redaction_dropped_groups?: string[]
   monitor_bindings?: { revision?: number; sources: import('./types/runMonitoring').MonitorBinding[] }
   activity?: import("./types/objectActivity").ObjectActivitySummary
   termination_mode?: "duration" | "iterations"

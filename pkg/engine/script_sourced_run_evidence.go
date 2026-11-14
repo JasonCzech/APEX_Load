@@ -176,6 +176,10 @@ type scriptSourcedRedactionNotices struct {
 	// groups to name.
 	singleScope bool
 	seen        map[string]struct{}
+	// onRecord, when set, is told each scope the first time it is recorded, so
+	// a caller (a run's live status, a generator's archive) learns of a drop
+	// that happens mid-run without polling. It is called without n.mu held.
+	onRecord func(scope string)
 }
 
 func newScriptSourcedRedactionNotices(singleScope bool) *scriptSourcedRedactionNotices {
@@ -190,8 +194,13 @@ func (n *scriptSourcedRedactionNotices) record(scope string) {
 		scope = ""
 	}
 	n.mu.Lock()
+	_, known := n.seen[scope]
 	n.seen[scope] = struct{}{}
+	onRecord := n.onRecord
 	n.mu.Unlock()
+	if !known && onRecord != nil {
+		onRecord(scope)
+	}
 }
 
 // scopes returns the recorded scopes, sorted.

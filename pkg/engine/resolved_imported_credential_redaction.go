@@ -190,10 +190,7 @@ type platformCarrierCache struct {
 	generation uint64
 	mask       *RedactionConfig
 	unredacted bool
-	// platform is the run matcher's value set minus its script-sourced
-	// values, built on the first value the matcher matches.
-	platform map[string]struct{}
-	results  map[string]bool
+	results    map[string]bool
 }
 
 // maxPlatformCarrierResults bounds the memoized answers; the map is reset when
@@ -243,16 +240,36 @@ func (cache *platformCarrierCache) compute(value string) bool {
 	if scrubRuntimeSecretText(value, cache.config) == value {
 		return false
 	}
-	if cache.platform == nil {
-		cache.platform = allRuntimeSecretValues(cache.config)
-		for scriptSourced := range allRuntimeScriptSourcedValues(cache.config) {
-			delete(cache.platform, scriptSourced)
+	return containsRuntimePlatformValue(cache.config, value)
+}
+
+// containsRuntimePlatformValue reports whether value contains a
+// platform-managed runtime secret of config: one the dynamic overlay holds, or
+// one a layer of the chain carries without marking it script-sourced. That is
+// the set allRuntimeSecretValues minus allRuntimeScriptSourcedValues describes
+// (platform membership on any layer wins), read in place from the immutable
+// layers, so a VUser never flattens a private copy of the run's secret set.
+func containsRuntimePlatformValue(config *RedactionConfig, value string) bool {
+	if dyn := config.dynamicOverlay(); dyn != nil {
+		for secret := range dyn.runtimeSecretValues {
+			if secret != "" && strings.Contains(value, secret) {
+				return true
+			}
 		}
 	}
-	for secret := range cache.platform {
-		if secret != "" && strings.Contains(value, secret) {
-			return true
+	for depth := 0; config != nil && depth < maxRuntimeSecretRedactionLayers; depth++ {
+		for secret := range config.runtimeSecretValues {
+			if secret == "" {
+				continue
+			}
+			if _, scriptSourced := config.runtimeScriptSourcedValues[secret]; scriptSourced {
+				continue
+			}
+			if strings.Contains(value, secret) {
+				return true
+			}
 		}
+		config = config.runtimeParent
 	}
 	return false
 }

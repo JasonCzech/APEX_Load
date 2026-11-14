@@ -5882,6 +5882,9 @@ func (tr *TestRunner) buildRunEngine(test *ManagedTest, resultSink engine.Result
 		Duration:        test.Duration,
 		PreBaseline:     preBaseline,
 		PostBaseline:    postBaseline,
+		ScriptSourcedRedactionDropped: func(group string) {
+			tr.recordScriptSourcedRedactionDropped(test, group)
+		},
 	})
 }
 
@@ -7169,8 +7172,9 @@ func (tr *TestRunner) runScriptShakeoutReport(test *ManagedTest) (ScriptShakeout
 		if index < len(test.Groups) {
 			resolver = overlayRuntimeSecretResolver(test.Groups[index].runtimeSecretValues, resolver)
 		}
-		err := engine.RunScriptShakeoutWithRunIDAndSecretResolver(ctx, group.Name, &shakeoutScript, test.ID, resolver)
+		warnings, err := engine.RunScriptShakeoutWithWarnings(ctx, group.Name, &shakeoutScript, test.ID, resolver)
 		cancel()
+		result.Warnings = warnings
 		if operationErr := operationCtx.Err(); operationErr != nil {
 			report.EndedAt = time.Now().UTC()
 			return report, operationErr

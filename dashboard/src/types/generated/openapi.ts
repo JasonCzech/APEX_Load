@@ -48377,6 +48377,7 @@ export interface operations {
               "script_id"?: string;
               "script_name"?: string;
               "script_shakeout"?: boolean;
+              "script_sourced_redaction_dropped_groups"?: Array<string>;
               "sparkline"?: Array<{
                 "timestamp": string;
                 "tps": number;
@@ -62299,6 +62300,7 @@ export interface operations {
             "script_id"?: string;
             "script_name"?: string;
             "script_shakeout"?: boolean;
+            "script_sourced_redaction_dropped_groups"?: Array<string>;
             "sparkline"?: Array<{
               "timestamp": string;
               "tps": number;
@@ -79560,6 +79562,7 @@ export interface operations {
                 "stopped"?: boolean;
                 "success": boolean;
                 "truncated_event_evidence_count"?: number;
+                "warnings"?: Array<string>;
               }) | null;
               "run_id"?: string;
               "runtime_profile"?: {
@@ -92363,6 +92366,7 @@ export interface operations {
               "script_id"?: string;
               "script_name"?: string;
               "script_shakeout"?: boolean;
+              "script_sourced_redaction_dropped_groups"?: Array<string>;
               "sparkline"?: Array<{
                 "timestamp": string;
                 "tps": number;
@@ -110497,6 +110501,7 @@ export interface operations {
                 "stopped"?: boolean;
                 "success": boolean;
                 "truncated_event_evidence_count"?: number;
+                "warnings"?: Array<string>;
               }) | null;
               "run_id"?: string;
               "runtime_evidence_unavailable"?: boolean;
@@ -111307,6 +111312,7 @@ export interface operations {
                 "stopped"?: boolean;
                 "success": boolean;
                 "truncated_event_evidence_count"?: number;
+                "warnings"?: Array<string>;
               }) | null;
               "run_id"?: string;
               "runtime_evidence_unavailable"?: boolean;
@@ -118908,6 +118914,7 @@ export interface operations {
             "script_id"?: string;
             "script_name"?: string;
             "script_shakeout"?: boolean;
+            "script_sourced_redaction_dropped_groups"?: Array<string>;
             "sparkline"?: Array<{
               "timestamp": string;
               "tps": number;
@@ -127924,6 +127931,7 @@ export interface operations {
                   "script_id"?: string;
                   "script_name"?: string;
                   "script_shakeout"?: boolean;
+                  "script_sourced_redaction_dropped_groups"?: Array<string>;
                   "sparkline"?: Array<Record<string, unknown>>;
                   "start_authorization"?: (Record<string, unknown>) | null;
                   "start_delay"?: string;
@@ -138440,6 +138448,7 @@ export interface operations {
                 "stopped"?: boolean;
                 "success": boolean;
                 "truncated_event_evidence_count"?: number;
+                "warnings"?: Array<string>;
               }) | null;
               "run_id"?: string;
               "runtime_profile"?: {
@@ -139338,6 +139347,7 @@ export interface operations {
                 "stopped"?: boolean;
                 "success": boolean;
                 "truncated_event_evidence_count"?: number;
+                "warnings"?: Array<string>;
               }) | null;
               "run_id"?: string;
               "runtime_evidence_unavailable"?: boolean;
@@ -140153,6 +140163,7 @@ export interface operations {
                 "stopped"?: boolean;
                 "success": boolean;
                 "truncated_event_evidence_count"?: number;
+                "warnings"?: Array<string>;
               }) | null;
               "run_id"?: string;
               "runtime_evidence_unavailable"?: boolean;
@@ -147204,6 +147215,7 @@ export interface operations {
             "script_id"?: string;
             "script_name"?: string;
             "script_shakeout"?: boolean;
+            "script_sourced_redaction_dropped_groups"?: Array<string>;
             "sparkline"?: Array<{
               "timestamp": string;
               "tps": number;
@@ -165432,6 +165444,7 @@ export interface operations {
               "script_id"?: string;
               "script_name"?: string;
               "script_shakeout"?: boolean;
+              "script_sourced_redaction_dropped_groups"?: Array<string>;
               "sparkline"?: Array<{
                 "timestamp": string;
                 "tps": number;
@@ -168322,6 +168335,7 @@ export interface operations {
               "script_id"?: string;
               "script_name"?: string;
               "script_shakeout"?: boolean;
+              "script_sourced_redaction_dropped_groups"?: Array<string>;
               "sparkline"?: Array<{
                 "timestamp": string;
                 "tps": number;
@@ -171212,6 +171226,7 @@ export interface operations {
               "script_id"?: string;
               "script_name"?: string;
               "script_shakeout"?: boolean;
+              "script_sourced_redaction_dropped_groups"?: Array<string>;
               "sparkline"?: Array<{
                 "timestamp": string;
                 "tps": number;
@@ -174102,6 +174117,7 @@ export interface operations {
               "script_id"?: string;
               "script_name"?: string;
               "script_shakeout"?: boolean;
+              "script_sourced_redaction_dropped_groups"?: Array<string>;
               "sparkline"?: Array<{
                 "timestamp": string;
                 "tps": number;
@@ -176992,6 +177008,7 @@ export interface operations {
               "script_id"?: string;
               "script_name"?: string;
               "script_shakeout"?: boolean;
+              "script_sourced_redaction_dropped_groups"?: Array<string>;
               "sparkline"?: Array<{
                 "timestamp": string;
                 "tps": number;
@@ -187068,6 +187085,7 @@ export interface operations {
             "script_id"?: string;
             "script_name"?: string;
             "script_shakeout"?: boolean;
+            "script_sourced_redaction_dropped_groups"?: Array<string>;
             "sparkline"?: Array<{
               "timestamp": string;
               "tps": number;
@@ -188050,6 +188068,7 @@ export interface operations {
                 "stopped"?: boolean;
                 "success": boolean;
                 "truncated_event_evidence_count"?: number;
+                "warnings"?: Array<string>;
               }) | null;
               "run_id"?: string;
               "runtime_profile"?: {
@@ -188948,6 +188967,7 @@ export interface operations {
                 "stopped"?: boolean;
                 "success": boolean;
                 "truncated_event_evidence_count"?: number;
+                "warnings"?: Array<string>;
               }) | null;
               "run_id"?: string;
               "runtime_evidence_unavailable"?: boolean;
@@ -189763,6 +189783,7 @@ export interface operations {
                 "stopped"?: boolean;
                 "success": boolean;
                 "truncated_event_evidence_count"?: number;
+                "warnings"?: Array<string>;
               }) | null;
               "run_id"?: string;
               "runtime_evidence_unavailable"?: boolean;
@@ -197172,6 +197193,7 @@ export interface operations {
                 "stopped"?: boolean;
                 "success": boolean;
                 "truncated_event_evidence_count"?: number;
+                "warnings"?: Array<string>;
               }) | null;
               "run_id"?: string;
               "runtime_profile"?: {
@@ -198799,6 +198821,7 @@ export interface operations {
                 "stopped"?: boolean;
                 "success": boolean;
                 "truncated_event_evidence_count"?: number;
+                "warnings"?: Array<string>;
               }) | null;
               "run_id"?: string;
               "runtime_profile"?: {
@@ -201135,6 +201158,7 @@ export interface operations {
                 "stopped"?: boolean;
                 "success": boolean;
                 "truncated_event_evidence_count"?: number;
+                "warnings"?: Array<string>;
               }) | null;
               "run_id"?: string;
               "runtime_evidence_unavailable"?: boolean;
@@ -203385,6 +203409,7 @@ export interface operations {
                 "stopped"?: boolean;
                 "success": boolean;
                 "truncated_event_evidence_count"?: number;
+                "warnings"?: Array<string>;
               }) | null;
               "run_id"?: string;
               "runtime_evidence_unavailable"?: boolean;
@@ -205631,6 +205656,7 @@ export interface operations {
                 "stopped"?: boolean;
                 "success": boolean;
                 "truncated_event_evidence_count"?: number;
+                "warnings"?: Array<string>;
               }) | null;
               "run_id"?: string;
               "runtime_evidence_unavailable"?: boolean;
@@ -207881,6 +207907,7 @@ export interface operations {
                 "stopped"?: boolean;
                 "success": boolean;
                 "truncated_event_evidence_count"?: number;
+                "warnings"?: Array<string>;
               }) | null;
               "run_id"?: string;
               "runtime_evidence_unavailable"?: boolean;
@@ -208816,6 +208843,7 @@ export interface operations {
                 "stopped"?: boolean;
                 "success": boolean;
                 "truncated_event_evidence_count"?: number;
+                "warnings"?: Array<string>;
               }) | null;
               "run_id"?: string;
               "runtime_evidence_unavailable"?: boolean;
@@ -209640,6 +209668,7 @@ export interface operations {
                 "stopped"?: boolean;
                 "success": boolean;
                 "truncated_event_evidence_count"?: number;
+                "warnings"?: Array<string>;
               }) | null;
               "run_id"?: string;
               "runtime_evidence_unavailable"?: boolean;
@@ -210427,6 +210456,7 @@ export interface operations {
                 "stopped"?: boolean;
                 "success": boolean;
                 "truncated_event_evidence_count"?: number;
+                "warnings"?: Array<string>;
               }) | null;
               "run_id"?: string;
               "runtime_profile"?: {
@@ -211369,6 +211399,7 @@ export interface operations {
                 "stopped"?: boolean;
                 "success": boolean;
                 "truncated_event_evidence_count"?: number;
+                "warnings"?: Array<string>;
               }) | null;
               "run_id"?: string;
               "runtime_evidence_unavailable"?: boolean;
@@ -212179,6 +212210,7 @@ export interface operations {
                 "stopped"?: boolean;
                 "success": boolean;
                 "truncated_event_evidence_count"?: number;
+                "warnings"?: Array<string>;
               }) | null;
               "run_id"?: string;
               "runtime_evidence_unavailable"?: boolean;
@@ -220112,6 +220144,7 @@ export interface operations {
             "script_id"?: string;
             "script_name"?: string;
             "script_shakeout"?: boolean;
+            "script_sourced_redaction_dropped_groups"?: Array<string>;
             "sparkline"?: Array<{
               "timestamp": string;
               "tps": number;
@@ -231167,6 +231200,7 @@ export interface operations {
                 "stopped"?: boolean;
                 "success": boolean;
                 "truncated_event_evidence_count"?: number;
+                "warnings"?: Array<string>;
               }) | null;
               "run_id"?: string;
               "runtime_evidence_unavailable"?: boolean;
@@ -231991,6 +232025,7 @@ export interface operations {
                 "stopped"?: boolean;
                 "success": boolean;
                 "truncated_event_evidence_count"?: number;
+                "warnings"?: Array<string>;
               }) | null;
               "run_id"?: string;
               "runtime_evidence_unavailable"?: boolean;
@@ -232815,6 +232850,7 @@ export interface operations {
                 "stopped"?: boolean;
                 "success": boolean;
                 "truncated_event_evidence_count"?: number;
+                "warnings"?: Array<string>;
               }) | null;
               "run_id"?: string;
               "runtime_evidence_unavailable"?: boolean;
@@ -233639,6 +233675,7 @@ export interface operations {
                 "stopped"?: boolean;
                 "success": boolean;
                 "truncated_event_evidence_count"?: number;
+                "warnings"?: Array<string>;
               }) | null;
               "run_id"?: string;
               "runtime_evidence_unavailable"?: boolean;
@@ -240191,6 +240228,7 @@ export interface operations {
                 "stopped"?: boolean;
                 "success": boolean;
                 "truncated_event_evidence_count"?: number;
+                "warnings"?: Array<string>;
               }) | null;
               "run_id"?: string;
               "runtime_profile"?: {

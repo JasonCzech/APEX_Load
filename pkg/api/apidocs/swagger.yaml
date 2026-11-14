@@ -49823,6 +49823,10 @@ paths:
                           truncated_event_evidence_count:
                             type: integer
                             format: int64
+                          warnings:
+                            type: array
+                            items:
+                              type: string
                         required:
                           - completed_at
                           - events
@@ -52008,6 +52012,10 @@ paths:
                           truncated_event_evidence_count:
                             type: integer
                             format: int64
+                          warnings:
+                            type: array
+                            items:
+                              type: string
                         required:
                           - completed_at
                           - events
@@ -54240,6 +54248,10 @@ paths:
                           truncated_event_evidence_count:
                             type: integer
                             format: int64
+                          warnings:
+                            type: array
+                            items:
+                              type: string
                         required:
                           - completed_at
                           - events
@@ -56340,6 +56352,10 @@ paths:
                           truncated_event_evidence_count:
                             type: integer
                             format: int64
+                          warnings:
+                            type: array
+                            items:
+                              type: string
                         required:
                           - completed_at
                           - events
@@ -58440,6 +58456,10 @@ paths:
                           truncated_event_evidence_count:
                             type: integer
                             format: int64
+                          warnings:
+                            type: array
+                            items:
+                              type: string
                         required:
                           - completed_at
                           - events
@@ -75148,6 +75168,10 @@ paths:
                                   type: string
                                 script_shakeout:
                                   type: boolean
+                                script_sourced_redaction_dropped_groups:
+                                  type: array
+                                  items:
+                                    type: string
                                 sparkline:
                                   type: array
                                   items:
@@ -115646,6 +115670,10 @@ paths:
                         type: string
                       script_shakeout:
                         type: boolean
+                      script_sourced_redaction_dropped_groups:
+                        type: array
+                        items:
+                          type: string
                       sparkline:
                         type: array
                         items:
@@ -124703,6 +124731,10 @@ paths:
                         type: string
                       script_shakeout:
                         type: boolean
+                      script_sourced_redaction_dropped_groups:
+                        type: array
+                        items:
+                          type: string
                       sparkline:
                         type: array
                         items:
@@ -133755,6 +133787,10 @@ paths:
                         type: string
                       script_shakeout:
                         type: boolean
+                      script_sourced_redaction_dropped_groups:
+                        type: array
+                        items:
+                          type: string
                       sparkline:
                         type: array
                         items:
@@ -142819,6 +142855,10 @@ paths:
                         type: string
                       script_shakeout:
                         type: boolean
+                      script_sourced_redaction_dropped_groups:
+                        type: array
+                        items:
+                          type: string
                       sparkline:
                         type: array
                         items:
@@ -151883,6 +151923,10 @@ paths:
                         type: string
                       script_shakeout:
                         type: boolean
+                      script_sourced_redaction_dropped_groups:
+                        type: array
+                        items:
+                          type: string
                       sparkline:
                         type: array
                         items:
@@ -160947,6 +160991,10 @@ paths:
                         type: string
                       script_shakeout:
                         type: boolean
+                      script_sourced_redaction_dropped_groups:
+                        type: array
+                        items:
+                          type: string
                       sparkline:
                         type: array
                         items:
@@ -170011,6 +170059,10 @@ paths:
                         type: string
                       script_shakeout:
                         type: boolean
+                      script_sourced_redaction_dropped_groups:
+                        type: array
+                        items:
+                          type: string
                       sparkline:
                         type: array
                         items:
@@ -172712,6 +172764,10 @@ paths:
                           truncated_event_evidence_count:
                             type: integer
                             format: int64
+                          warnings:
+                            type: array
+                            items:
+                              type: string
                         required:
                           - completed_at
                           - events
@@ -175094,6 +175150,10 @@ paths:
                           truncated_event_evidence_count:
                             type: integer
                             format: int64
+                          warnings:
+                            type: array
+                            items:
+                              type: string
                         required:
                           - completed_at
                           - events
@@ -177546,6 +177606,10 @@ paths:
                           truncated_event_evidence_count:
                             type: integer
                             format: int64
+                          warnings:
+                            type: array
+                            items:
+                              type: string
                         required:
                           - completed_at
                           - events
@@ -179934,6 +179998,10 @@ paths:
                           truncated_event_evidence_count:
                             type: integer
                             format: int64
+                          warnings:
+                            type: array
+                            items:
+                              type: string
                         required:
                           - completed_at
                           - events
@@ -182316,6 +182384,10 @@ paths:
                           truncated_event_evidence_count:
                             type: integer
                             format: int64
+                          warnings:
+                            type: array
+                            items:
+                              type: string
                         required:
                           - completed_at
                           - events
@@ -184703,6 +184775,10 @@ paths:
                           truncated_event_evidence_count:
                             type: integer
                             format: int64
+                          warnings:
+                            type: array
+                            items:
+                              type: string
                         required:
                           - completed_at
                           - events
@@ -187091,6 +187167,10 @@ paths:
                           truncated_event_evidence_count:
                             type: integer
                             format: int64
+                          warnings:
+                            type: array
+                            items:
+                              type: string
                         required:
                           - completed_at
                           - events
@@ -241096,6 +241176,10 @@ paths:
                           truncated_event_evidence_count:
                             type: integer
                             format: int64
+                          warnings:
+                            type: array
+                            items:
+                              type: string
                         required:
                           - completed_at
                           - events
@@ -243479,6 +243563,10 @@ paths:
                           truncated_event_evidence_count:
                             type: integer
                             format: int64
+                          warnings:
+                            type: array
+                            items:
+                              type: string
                         required:
                           - completed_at
                           - events
@@ -245933,6 +246021,10 @@ paths:
                           truncated_event_evidence_count:
                             type: integer
                             format: int64
+                          warnings:
+                            type: array
+                            items:
+                              type: string
                         required:
                           - completed_at
                           - events
@@ -248322,6 +248414,10 @@ paths:
                           truncated_event_evidence_count:
                             type: integer
                             format: int64
+                          warnings:
+                            type: array
+                            items:
+                              type: string
                         required:
                           - completed_at
                           - events
@@ -250705,6 +250801,10 @@ paths:
                           truncated_event_evidence_count:
                             type: integer
                             format: int64
+                          warnings:
+                            type: array
+                            items:
+                              type: string
                         required:
                           - completed_at
                           - events
@@ -253093,6 +253193,10 @@ paths:
                           truncated_event_evidence_count:
                             type: integer
                             format: int64
+                          warnings:
+                            type: array
+                            items:
+                              type: string
                         required:
                           - completed_at
                           - events
@@ -255482,6 +255586,10 @@ paths:
                           truncated_event_evidence_count:
                             type: integer
                             format: int64
+                          warnings:
+                            type: array
+                            items:
+                              type: string
                         required:
                           - completed_at
                           - events
@@ -282457,6 +282565,10 @@ paths:
                           truncated_event_evidence_count:
                             type: integer
                             format: int64
+                          warnings:
+                            type: array
+                            items:
+                              type: string
                         required:
                           - completed_at
                           - events
@@ -288695,6 +288807,10 @@ paths:
                           truncated_event_evidence_count:
                             type: integer
                             format: int64
+                          warnings:
+                            type: array
+                            items:
+                              type: string
                         required:
                           - completed_at
                           - events
@@ -310572,6 +310688,10 @@ paths:
                           truncated_event_evidence_count:
                             type: integer
                             format: int64
+                          warnings:
+                            type: array
+                            items:
+                              type: string
                         required:
                           - completed_at
                           - events
@@ -334739,6 +334859,10 @@ paths:
                           truncated_event_evidence_count:
                             type: integer
                             format: int64
+                          warnings:
+                            type: array
+                            items:
+                              type: string
                         required:
                           - completed_at
                           - events
@@ -347359,6 +347483,10 @@ paths:
                           truncated_event_evidence_count:
                             type: integer
                             format: int64
+                          warnings:
+                            type: array
+                            items:
+                              type: string
                         required:
                           - completed_at
                           - events
@@ -408502,6 +408630,10 @@ paths:
                           truncated_event_evidence_count:
                             type: integer
                             format: int64
+                          warnings:
+                            type: array
+                            items:
+                              type: string
                         required:
                           - completed_at
                           - events
@@ -457371,6 +457503,10 @@ paths:
                     type: string
                   script_shakeout:
                     type: boolean
+                  script_sourced_redaction_dropped_groups:
+                    type: array
+                    items:
+                      type: string
                   sparkline:
                     type: array
                     items:
@@ -480890,6 +481026,10 @@ paths:
                     type: string
                   script_shakeout:
                     type: boolean
+                  script_sourced_redaction_dropped_groups:
+                    type: array
+                    items:
+                      type: string
                   sparkline:
                     type: array
                     items:
@@ -562540,6 +562680,10 @@ paths:
                     type: string
                   script_shakeout:
                     type: boolean
+                  script_sourced_redaction_dropped_groups:
+                    type: array
+                    items:
+                      type: string
                   sparkline:
                     type: array
                     items:
@@ -585892,6 +586036,10 @@ paths:
                     type: string
                   script_shakeout:
                     type: boolean
+                  script_sourced_redaction_dropped_groups:
+                    type: array
+                    items:
+                      type: string
                   sparkline:
                     type: array
                     items:
@@ -618146,6 +618294,10 @@ paths:
                     type: string
                   script_shakeout:
                     type: boolean
+                  script_sourced_redaction_dropped_groups:
+                    type: array
+                    items:
+                      type: string
                   sparkline:
                     type: array
                     items:

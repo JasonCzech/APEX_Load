@@ -548,8 +548,9 @@ A group or scenario log override that does not set `log.redact_run_evidence` kee
 script's (or scenario's) choice; only an explicit off turns it off. The setting never fails
 a run: when a script carries more credential values than the redaction matcher holds (about
 100,000 values or 16 MB of them), the run proceeds without redacting those script values,
-secret-store values stay redacted, and the run report lists a redaction warning naming the
-affected groups (local runs).
+secret-store values stay redacted, and the run says so: Command Center shows a note naming
+the affected groups while the run is live, the run report lists a redaction warning for them
+(local and distributed runs), and a replay or a pre-run shakeout returns the same warning.
 
 A credential typed into a group, scenario, run or debug override is stored as a run secret
 and is hidden like a project secret. Because a screenshot or a raw browser HAR cannot be

@@ -9,6 +9,7 @@ import (
 	"io"
 	"os"
 	"path/filepath"
+	"slices"
 	"sort"
 	"strings"
 	"sync"
@@ -86,6 +87,27 @@ type archiveManifest struct {
 	// out of TerminalMetrics, which an older generator decodes strictly.
 	TerminalCause            string        `json:"terminal_cause,omitempty"`
 	CompletedLogicalDuration time.Duration `json:"completed_logical_duration_ns,omitempty"`
+	// ScriptSourcedRedactionDroppedGroups names the groups whose script
+	// credential values exceeded the redaction matcher limit with
+	// config.log.redact_run_evidence on; the controller merges it into the
+	// run's manifest and report. Group names only, never values.
+	ScriptSourcedRedactionDroppedGroups []string `json:"script_sourced_redaction_dropped_groups,omitempty"`
+}
+
+// recordScriptSourcedRedactionDropped adds group to the groups the manifest
+// reports as having lost script-sourced run-evidence redaction.
+func (w *archiveRecorder) recordScriptSourcedRedactionDropped(group string) {
+	if w == nil || strings.TrimSpace(group) == "" {
+		return
+	}
+	w.mu.Lock()
+	defer w.mu.Unlock()
+	if slices.Contains(w.manifest.ScriptSourcedRedactionDroppedGroups, group) {
+		return
+	}
+	groups := append(append([]string(nil), w.manifest.ScriptSourcedRedactionDroppedGroups...), group)
+	sort.Strings(groups)
+	w.manifest.ScriptSourcedRedactionDroppedGroups = groups
 }
 
 type archiveMessageDetailCapture struct {
