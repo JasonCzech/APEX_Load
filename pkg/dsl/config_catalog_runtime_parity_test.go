@@ -212,6 +212,119 @@ func catalogCrossFieldIssue(issue string) bool {
 	return false
 }
 
+// catalogClosedSelectVocabulary lists, for every select whose validator
+// rejects values outside a closed vocabulary, the values to probe: every value
+// the validator accepts, plus near-miss values it rejects. The catalog must
+// offer exactly the accepted ones, so dropping an option (http.proxy_mode
+// "pac") or offering a rejected one fails. TestConfigCatalogClosedSelects-
+// HaveVocabulary requires a row here for every closed select.
+var catalogClosedSelectVocabulary = map[string][]string{
+	"config.think_time.type":                               {"none", "fixed", "recorded", "random_percentage", "gaussian", "normal", "uniform", "exponential"},
+	"config.think_time.distribution":                       {"uniform", "exponential"},
+	"config.pacing.type":                                   {"none", "fixed_delay", "random_delay", "fixed_interval", "random_interval", "tps", "quota"},
+	"config.pacing.arrival_process":                        {"uniform", "poisson", "gamma"},
+	"config.http.version":                                  {"1.1", "2", "auto+h3", "3"},
+	"config.http.ip_version":                               {"auto", "ipv4", "ipv6"},
+	"config.http.quic.alt_svc_cache":                       {"per_vuser", "per_iteration"},
+	"config.http.tls.min_version":                          {"1.0", "1.1", "1.2", "1.3", "1.4", "tls1.2"},
+	"config.http.tls.max_version":                          {"1.0", "1.1", "1.2", "1.3"},
+	"config.http.proxy_mode":                               {"none", "system", "custom", "pac", "direct", "auto"},
+	"config.http.auth.type":                                {"basic", "bearer", "digest", "ntlm", "negotiate", "negotiate_any"},
+	"config.http.html_parse_mode":                          {"html", "text", "any"},
+	"config.http.aura_recorded_failures":                   {"require_success", "accept_recorded"},
+	"config.web_runtime.download_filters.mode":             {"none", "allow_list", "block_list"},
+	"config.web_runtime.network_simulation.mode":           {"max", "preset", "custom"},
+	"config.web_runtime.network_simulation.preset":         {"56k", "dsl", "t1", "10mbps"},
+	"config.web_runtime.streaming.mode":                    {"adaptive", "fixed"},
+	"config.web_runtime.streaming.bandwidth_estimation":    {"rolling", "instant"},
+	"config.soap.version":                                  {"1.1", "1.2"},
+	"config.soap.ws_security.username_token.password_type": {"text", "digest"},
+	"config.java_http.codec":                               {"java_serialized_object_base64", "raw", "xml", "json", "java_serialized", "hessian"},
+	"config.java_http.helper_mode":                         {"embedded", "sidecar", "none", "passthrough", "mapped"},
+	"config.java_http.body_encoding":                       {"base64", "text", "hex"},
+	"config.java_vuser.jdk_selection":                      {"internal", "specified"},
+	"config.java_vuser.jvm_sharing":                        {"dedicated", "shared", "threads"},
+	"config.database.driver":                               {"postgres", "mysql", "oracle", "odbc", "sqlite", "sqlite3", "sqlserver", "mssql"},
+	"config.network.subprotocol":                           {"dns", "tcp", "udp", "winsock", "ftp", "smtp", "pop3", "imap", "ldap", "http"},
+	"config.browser.engine":                                {"chromium", "webkit", "firefox"},
+	"config.browser.device_profile":                        {"desktop_1080p", "galaxy_s24", "ipad_air", "iphone_15_pro", "iphone_se", "pixel_8", "nokia_3310"},
+	"config.browser.orientation":                           {"portrait", "landscape"},
+	"config.browser.quic":                                  {"auto", "off"},
+	"config.browser.har_capture":                           {"off", "on_error", "on_sla_breach", "manual", "always", "redacted", "full"},
+	"config.browser.capture_screenshots":                   {"off", "on_error", "per_action", "every_step"},
+	"config.browser.download_resources":                    {"all", "recorded", "none", "html_only", "critical"},
+	"config.browser.http_credentials.send":                 {"unauthorized", "always"},
+	"config.browser.session.strategy":                      {"storage_state_pool", "salesforce_jwt", "login_steps"},
+	"config.browser_emulation.mode":                        {"specific", "custom"},
+	"config.sapgui.session_behavior":                       {"reuse", "attach", "new_session", "reset_per_iteration"},
+	"config.jms.provider":                                  {"solace", "servicebus", "ibmmq"},
+	"config.jms.destination_type":                          {"queue", "topic"},
+	"config.jms.acknowledgement":                           {"auto", "dups_ok", "client", "transacted", "none"},
+	"config.jms.delivery_mode":                             {"persistent", "non_persistent"},
+	"config.kafka.profile":                                 {"eventhubs"},
+	"config.kafka.auto_offset_reset":                       {"earliest", "latest"},
+	"config.kafka.isolation_level":                         {"read_uncommitted", "read_committed"},
+	"config.kafka.acks":                                    {"none", "leader", "all", "1", "-1"},
+	"config.kafka.idempotence":                             {"enabled", "disabled"},
+	"config.kafka.compression":                             {"none", "gzip", "snappy", "lz4", "zstd"},
+	"config.kafka.partition_strategy":                      {"key-hash", "round-robin", "explicit"},
+	"config.kafka.security_protocol":                       {"plaintext", "ssl", "sasl_plaintext", "sasl_ssl"},
+	"config.kafka.sasl_mechanism":                          {"plain", "scram-sha-256", "scram-sha-512", "oauthbearer"},
+	"config.kafka.oauth.mode":                              {"client_credentials", "device_code"},
+	"config.kafka.oauth.authentication_method":             {"client_secret_basic", "client_secret_post", "kafka_3_3_1_basic"},
+	"config.kafka.tls.min_version":                         {"1.2", "1.3"},
+	"config.kafka.tls.max_version":                         {"1.2", "1.3"},
+	"config.kafka.serialization":                           {"raw", "json_schema", "avro", "protobuf"},
+	"config.eventhubs.auth_type":                           {"connection_string", "aad"},
+	"config.eventhubs.consumer_mode":                       {"observer", "processor", "exclusive"},
+	"config.eventhubs.start_position":                      {"latest", "earliest"},
+	"config.error_handling.retry_backoff":                  {"fixed", "exponential", "retry_after", "linear", "jitter"},
+	"config.results.message_detail.mode":                   {"off", "errors", "sampled", "adaptive"},
+	"config.run_logic.termination_mode":                    {"duration", "iterations"},
+	"config.run_logic.workload_model":                      {"closed", "open"},
+	"config.run_logic.block_scheduling":                    {"sequential", "random", "percentage"},
+	"config.observability.trace_carrier":                   {"none", "w3c"},
+}
+
+// catalogProbeProtocol is the protocol a validator probe for entry runs as.
+func catalogProbeProtocol(entry ConfigFieldMeta) string {
+	for _, protocol := range entry.Protocols {
+		if protocol != "*" && protocol != "" {
+			return protocol
+		}
+	}
+	return "http"
+}
+
+// A select whose validator has a closed vocabulary must carry a completeness
+// row, so a new closed select cannot skip the two-way option check.
+func TestConfigCatalogClosedSelectsHaveVocabulary(t *testing.T) {
+	closed := 0
+	for _, entry := range ConfigCatalog() {
+		if entry.Type != ConfigFieldTypeSelect || !strings.HasPrefix(entry.Path, "config.") || len(entry.Scopes) == 0 {
+			continue
+		}
+		if len(catalogSelectIssues(t, catalogProbeProtocol(entry), entry.Path, catalogInvalidSentinel)) == 0 {
+			if _, listed := catalogClosedSelectVocabulary[entry.Path]; listed {
+				t.Errorf("%s: listed in catalogClosedSelectVocabulary, but its validator accepts any value", entry.Path)
+			}
+			continue
+		}
+		closed++
+		if _, listed := catalogClosedSelectVocabulary[entry.Path]; !listed {
+			t.Errorf("%s: the validator has a closed vocabulary; add its accepted values to catalogClosedSelectVocabulary (options %v)", entry.Path, entry.Options)
+		}
+	}
+	for path := range catalogClosedSelectVocabulary {
+		if _, ok := ConfigFieldForPath(path); !ok {
+			t.Errorf("%s: catalogClosedSelectVocabulary row has no catalog entry", path)
+		}
+	}
+	if closed < 50 {
+		t.Fatalf("found only %d closed selects", closed)
+	}
+}
+
 // Every select entry's Options and Default must pass the script validator for
 // every protocol the entry applies to, so the catalog an import-settings or
 // Author editor offers cannot drift from validate.go. Where the accepted
@@ -267,30 +380,16 @@ func TestConfigCatalogSelectOptionsPassValidators(t *testing.T) {
 	if checked < 50 {
 		t.Fatalf("checked only %d select values", checked)
 	}
-	for _, tc := range []struct {
-		path, protocol string
-		candidates     []string
-	}{
-		{"config.java_http.codec", "java_http", []string{"java_serialized_object_base64", "raw", "xml", "json", "java_serialized", "hessian"}},
-		{"config.java_http.helper_mode", "java_http", []string{"embedded", "sidecar", "none", "passthrough", "mapped"}},
-		{"config.java_http.body_encoding", "java_http", []string{"base64", "text", "hex"}},
-		{"config.browser.engine", "browser", []string{"chromium", "webkit", "firefox"}},
-		{"config.browser.download_resources", "browser", []string{"none", "recorded", "all", "html_only", "critical"}},
-		{"config.sapgui.session_behavior", "sap_gui", []string{"attach", "new_session", "reuse", "reset_per_iteration"}},
-		{"config.database.driver", "database", []string{"sqlite", "sqlite3", "postgres", "mysql", "odbc", "oracle", "sqlserver", "mssql"}},
-		{"config.jms.acknowledgement", "jms-solace", []string{"auto", "dups_ok", "client", "transacted", "none"}},
-		{"config.browser.capture_screenshots", "browser", []string{"off", "on_error", "per_action", "every_step"}},
-		{"config.browser.har_capture", "browser", []string{"off", "on_error", "on_sla_breach", "manual", "always", "redacted", "full"}},
-		{"config.network.subprotocol", "network", []string{"dns", "tcp", "udp", "winsock", "ftp", "smtp", "pop3", "imap", "ldap", "http"}},
-		{"config.kafka.serialization", "kafka", []string{"raw", "json_schema", "avro", "protobuf"}},
-		{"config.kafka.oauth.mode", "kafka", []string{"client_credentials", "device_code"}},
-		{"config.browser.device_profile", "browser", []string{"desktop_1080p", "galaxy_s24", "ipad_air", "iphone_15_pro", "iphone_se", "pixel_8", "nokia_3310"}},
-	} {
-		options := catalogEntry(t, tc.path).Options
-		for _, candidate := range tc.candidates {
-			accepted := len(catalogSelectIssues(t, tc.protocol, tc.path, candidate)) == 0
-			if accepted != slices.Contains(options, candidate) {
-				t.Errorf("%s: validator accepts %q = %v, but catalog options %v", tc.path, candidate, accepted, options)
+	for _, entry := range ConfigCatalog() {
+		candidates, ok := catalogClosedSelectVocabulary[entry.Path]
+		if !ok {
+			continue
+		}
+		protocol := catalogProbeProtocol(entry)
+		for _, candidate := range candidates {
+			accepted := len(catalogSelectIssues(t, protocol, entry.Path, candidate)) == 0
+			if accepted != slices.Contains(entry.Options, candidate) {
+				t.Errorf("%s: validator accepts %q = %v, but catalog options %v", entry.Path, candidate, accepted, entry.Options)
 			}
 		}
 	}

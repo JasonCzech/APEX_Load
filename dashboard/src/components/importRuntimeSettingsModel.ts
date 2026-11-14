@@ -1277,11 +1277,6 @@ const PROTOCOL_SECTION_PREFIXES: Array<[string, (protocol: string, script: Scrip
 ]
 
 /**
- * The options a setting offers for this script: exchange capture's sampled and
- * adaptive modes run for HTTP-family scripts only, so other protocols get off
- * and errors (a configured value stays listed so the review shows it).
- */
-/**
  * Run-logic fields kept from the source that do not drive execution: the
  * engine orders iterations from run_logic.blocks. Only Java VUser scripts act
  * on them (a non-sequential schedule or a sequence turns off shared-JVM
@@ -1296,6 +1291,11 @@ export function importSettingIsPreservedOnly(script: ScriptDefinition, path: str
  return IMPORT_PRESERVED_RUN_LOGIC_PATHS.has(path) && (script.protocol || '').trim().toLowerCase() !== 'java_vuser'
 }
 
+/**
+ * The options a setting offers for this script: exchange capture's sampled and
+ * adaptive modes run for HTTP-family scripts only, so other protocols get off
+ * and errors (a configured value stays listed so the review shows it).
+ */
 export function settingOptionsForScript(script: ScriptDefinition, path: string, options?: readonly string[]): string[] | undefined {
  if (!options) return undefined
  if (path !== 'config.results.message_detail.mode' || isExchangeCaptureApplicable(script.protocol)) return [...options]

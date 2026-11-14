@@ -198,7 +198,7 @@ func createQueuedGroupSettingsTest(t *testing.T, server *Server) *ManagedTest {
 			ScriptID: "script-a",
 			VUsers:   5,
 			RuntimeSettings: &RuntimeSettingsOverride{
-				LogLevel: "debug",
+				LogLevel: "extended",
 				Pacing:   &dsl.PacingConfig{Type: "fixed_delay", DelayMs: 500},
 			},
 		}},
@@ -228,8 +228,8 @@ func TestCommandCenterRuntimeFieldCoverage(t *testing.T) {
 		Pacing:        &dsl.PacingConfig{Type: "fixed_delay", DelayMs: 100},
 		ThinkTime:     &dsl.ThinkTimeConfig{Type: "fixed", MeanMs: 100},
 		ErrorHandling: &dsl.ErrorHandlingConfig{MaxRetries: 2},
-		Log:           &dsl.LogConfig{Level: "debug"},
-		RunLogic:      &dsl.RunLogicConfig{Iterations: 3, AutoTransactions: "actions"},
+		Log:           &dsl.LogConfig{Level: "extended"},
+		RunLogic:      &dsl.RunLogicConfig{Iterations: 3, AutoTransactions: "per_action"},
 		HTTP:          &dsl.HTTPConfig{MaxRedirects: &maxRedirects},
 		WebRuntime:    &dsl.WebRuntimeConfig{},
 		SOAP:          &dsl.SOAPConfig{Version: "1.2"},
@@ -292,8 +292,8 @@ func TestGetTestGroupRuntimeSettingsViewReturnsLayers(t *testing.T) {
 	if view.Group != "Buyers" || view.Protocol != "http" {
 		t.Fatalf("unexpected identity: %#v", view)
 	}
-	if view.RuntimeSettings == nil || view.RuntimeSettings.LogLevel != "debug" {
-		t.Fatalf("group override layer = %#v, want log_level=debug", view.RuntimeSettings)
+	if view.RuntimeSettings == nil || view.RuntimeSettings.LogLevel != "extended" {
+		t.Fatalf("group override layer = %#v, want log_level=extended", view.RuntimeSettings)
 	}
 	if view.TestRuntimeSettings == nil || view.TestRuntimeSettings.ThinkTime == nil || view.TestRuntimeSettings.ThinkTime.MeanMs != 250 {
 		t.Fatalf("test override layer = %#v, want think_time 250ms", view.TestRuntimeSettings)
@@ -301,8 +301,8 @@ func TestGetTestGroupRuntimeSettingsViewReturnsLayers(t *testing.T) {
 	if view.EffectiveSettings == nil || view.EffectiveSettings.Pacing == nil || view.EffectiveSettings.Pacing.DelayMs != 500 {
 		t.Fatalf("effective layer = %#v, want pacing delay 500", view.EffectiveSettings)
 	}
-	if view.EffectiveSettings.Log == nil || view.EffectiveSettings.Log.Level != "debug" {
-		t.Fatalf("effective log = %#v, want debug", view.EffectiveSettings.Log)
+	if view.EffectiveSettings.Log == nil || view.EffectiveSettings.Log.Level != "extended" {
+		t.Fatalf("effective log = %#v, want extended", view.EffectiveSettings.Log)
 	}
 	fieldSet := map[string]bool{}
 	for _, field := range view.EditableFields {
