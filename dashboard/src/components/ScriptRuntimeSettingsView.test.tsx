@@ -443,7 +443,7 @@ describe('ScriptRuntimeSettingsView Java Vuser settings', () => {
       onSave={vi.fn()} onSelectHTTPTransportTab={vi.fn()} onSelectSection={vi.fn()} onUpdateField={onUpdateField}
       onUpdateProtocol={vi.fn()} saveDisabled saving={false} script={script(type)} />
     act(() => root.render(view('ntlm')))
-    const domain = container.querySelector('input[aria-label="Auth domain"]') as HTMLInputElement
+    const domain = container.querySelector('input[aria-label="NTLM domain"]') as HTMLInputElement
     expect(domain).not.toBeNull()
     act(() => {
       Object.getOwnPropertyDescriptor(HTMLInputElement.prototype, 'value')!.set!.call(domain, 'CORP')
@@ -451,7 +451,7 @@ describe('ScriptRuntimeSettingsView Java Vuser settings', () => {
     })
     expect(onUpdateField).toHaveBeenLastCalledWith('config.http', { auth: { type: 'ntlm', username: 'ada', password: 'pw', domain: 'CORP' } })
     act(() => root.render(view('negotiate_any')))
-    expect(container.querySelector('input[aria-label="Auth domain"]')).toBeNull()
+    expect(container.querySelector('input[aria-label="NTLM domain"]')).toBeNull()
   })
 
   it('stores auto-negotiated HTTP version as the DSL empty value', () => {
@@ -560,7 +560,7 @@ describe('ScriptRuntimeSettingsView Java Vuser settings', () => {
     })
 
     expect(container.textContent).toContain('Target iteration rate (TPS)')
-    expect(container.textContent).toContain('Target TPS')
+    expect(container.textContent).toContain('Target iterations per second')
     expect(container.querySelector<HTMLInputElement>('input[type="number"]')?.value).toBe('12.5')
   })
 
@@ -750,7 +750,7 @@ describe('ScriptRuntimeSettingsView JMS TLS settings', () => {
       )
     })
     const caCert = Array.from(container.querySelectorAll<HTMLInputElement>('input'))
-      .find(input => input.closest('label')?.textContent?.includes('TLS CA Certificate Secret'))
+      .find(input => input.closest('label')?.textContent?.includes('JMS CA certificate secret'))
     expect(caCert).toBeTruthy()
     act(() => {
       const setter = Object.getOwnPropertyDescriptor(window.HTMLInputElement.prototype, 'value')?.set
@@ -822,14 +822,14 @@ describe('ScriptRuntimeSettingsView Event Hubs settings', () => {
     expect(container.textContent).toContain('Event Hubs Runtime')
     expect(container.textContent).toContain('Observer start position')
     const eventHub = Array.from(container.querySelectorAll<HTMLInputElement>('input'))
-      .find(input => input.closest('label')?.textContent?.includes('Event Hub'))
+      .find(input => input.closest('label')?.textContent?.includes('Event Hub name'))
     expect(eventHub?.value).toBe('orders')
   })
 
   it('edits config.eventhubs without dropping the fields it does not touch', () => {
     const onUpdateField = renderEventHubs()
     const consumerGroup = Array.from(container.querySelectorAll<HTMLInputElement>('input'))
-      .find(input => input.closest('label')?.textContent?.includes('Consumer group'))
+      .find(input => input.closest('label')?.textContent?.includes('Event Hubs consumer group'))
     expect(consumerGroup).toBeTruthy()
     act(() => {
       const setter = Object.getOwnPropertyDescriptor(window.HTMLInputElement.prototype, 'value')?.set
@@ -1268,7 +1268,7 @@ describe('ScriptRuntimeSettingsView extracted protocol sections', () => {
     // httpProxySummary is derived by the view and passed into the extracted section.
     expect(webHeader.querySelector('.section-summary')?.textContent).toBe('Proxy configured')
     const proxyURL = Array.from(container.querySelectorAll<HTMLInputElement>('input'))
-      .find(input => input.closest('label')?.textContent?.includes('Proxy URL'))
+      .find(input => input.closest('label')?.textContent?.includes('Proxy server URL'))
     expect(proxyURL?.value).toBe('http://proxy.example.test:8080')
     expect(container.querySelector('[data-testid="web-runtime-canonical-proxy-note"]')?.textContent)
       .toContain('Security, proxy & auth')
@@ -1380,7 +1380,7 @@ describe('ScriptRuntimeSettingsView extracted protocol sections', () => {
       )
     })
     const maxIdleInput = Array.from(container.querySelectorAll<HTMLInputElement>('input[type="number"]'))
-      .find(input => input.closest('label')?.textContent?.includes('Max idle connections'))
+      .find(input => input.closest('label')?.textContent?.includes('Maximum idle connections'))
     expect(maxIdleInput?.value).toBe('4')
 
     const dbScript: ScriptDefinition = {
@@ -1408,7 +1408,7 @@ describe('ScriptRuntimeSettingsView extracted protocol sections', () => {
       )
     })
     const secretPlaceholderInput = Array.from(container.querySelectorAll<HTMLInputElement>('input'))
-      .find(input => input.closest('label')?.textContent?.includes('DSN Secret'))
+      .find(input => input.closest('label')?.textContent?.includes('DSN project secret name'))
     const dsnInput = Array.from(container.querySelectorAll<HTMLInputElement>('input'))
       .find(input => input.closest('label')?.textContent?.includes('DSN / Fixture'))
     expect(secretPlaceholderInput?.placeholder).toBe('DB_DSN')
@@ -1861,7 +1861,7 @@ describe('ScriptRuntimeSettingsView canonical HTTP & SOAP gaps', () => {
       actions: [],
     })
 
-    const maxTlsSelect = container.querySelector<HTMLSelectElement>('select[aria-label="Max TLS version"]')!
+    const maxTlsSelect = container.querySelector<HTMLSelectElement>('select[aria-label="Maximum TLS version"]')!
     expect(maxTlsSelect).not.toBeNull()
     expect(Array.from(maxTlsSelect.options).map(opt => opt.value)).toEqual(['', '1.0', '1.1', '1.2', '1.3'])
     expect(container.querySelector('[data-testid="http-tls-max-version-h3-warning"]')).toBeNull()
@@ -1918,7 +1918,7 @@ describe('ScriptRuntimeSettingsView canonical HTTP & SOAP gaps', () => {
 
     renderAuth('basic')
     const authTypeSelect = Array.from(container.querySelectorAll<HTMLSelectElement>('select'))
-      .find(sel => sel.closest('label')?.textContent?.includes('Auth type'))!
+      .find(sel => sel.closest('label')?.textContent?.includes('Authentication scheme'))!
     expect(Array.from(authTypeSelect.options).map(opt => opt.value)).toContain('digest')
 
     act(() => {
@@ -1929,7 +1929,7 @@ describe('ScriptRuntimeSettingsView canonical HTTP & SOAP gaps', () => {
 
     renderAuth('digest')
     const usernameInput = Array.from(container.querySelectorAll<HTMLInputElement>('input'))
-      .find(inp => inp.closest('label')?.textContent?.includes('Username'))!
+      .find(inp => inp.closest('label')?.textContent?.includes('Authentication username'))!
     expect(usernameInput).toBeTruthy()
     act(() => {
       Object.getOwnPropertyDescriptor(HTMLInputElement.prototype, 'value')?.set?.call(usernameInput, 'digest-user')
@@ -2163,7 +2163,7 @@ describe('ScriptRuntimeSettingsView canonical HTTP & SOAP gaps', () => {
     })
 
     const failTxCheckbox = Array.from(container.querySelectorAll<HTMLInputElement>('input[type="checkbox"]'))
-      .find(inp => inp.closest('label')?.textContent?.includes('Fail transaction on error message'))!
+      .find(inp => inp.closest('label')?.textContent?.includes('Fail open transactions on error message'))!
     act(() => failTxCheckbox.click())
     expect(onUpdateField).toHaveBeenCalledWith('config.error_handling', {
       max_retries: 2,
@@ -2181,14 +2181,14 @@ describe('ScriptRuntimeSettingsView canonical HTTP & SOAP gaps', () => {
     })
 
     const honorRetryAfter = Array.from(container.querySelectorAll<HTMLInputElement>('input[type="checkbox"]'))
-      .find(inp => inp.closest('label')?.textContent?.includes('Honor Retry-After header'))!
+      .find(inp => inp.closest('label')?.textContent?.includes('Honor HTTP Retry-After header'))!
     act(() => honorRetryAfter.click())
     expect(onUpdateField).toHaveBeenCalledWith('config.error_handling', {
       max_retries: 2,
       honor_retry_after: true,
     })
 
-    const retryAfterMaxInput = container.querySelector<HTMLInputElement>('input[aria-label="Max Retry-After delay (ms)"]')!
+    const retryAfterMaxInput = container.querySelector<HTMLInputElement>('input[aria-label="Maximum Retry-After wait (ms)"]')!
     act(() => {
       Object.getOwnPropertyDescriptor(HTMLInputElement.prototype, 'value')?.set?.call(retryAfterMaxInput, '15000')
       retryAfterMaxInput.dispatchEvent(new Event('input', { bubbles: true }))
@@ -2221,7 +2221,7 @@ describe('ScriptRuntimeSettingsView canonical HTTP & SOAP gaps', () => {
         />,
       )
     })
-    const maxRespBytesInput = container.querySelector<HTMLInputElement>('input[aria-label="Max response bytes"]')!
+    const maxRespBytesInput = container.querySelector<HTMLInputElement>('input[aria-label="Maximum logged response bytes"]')!
     act(() => {
       Object.getOwnPropertyDescriptor(HTMLInputElement.prototype, 'value')?.set?.call(maxRespBytesInput, '8192')
       maxRespBytesInput.dispatchEvent(new Event('input', { bubbles: true }))

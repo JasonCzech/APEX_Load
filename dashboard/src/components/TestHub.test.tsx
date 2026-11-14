@@ -2389,9 +2389,9 @@ describe('TestHub', () => {
     await clickRunSettingsTab('Browser/script runtime')
 
     expect(container.textContent).toContain('Scenario runtime defaults')
-    expect(container.textContent).toContain('Iterations')
+    expect(container.textContent).toContain('Iterations per VUser')
     expect(container.textContent).toContain('Pacing')
-    expect(container.textContent).toContain('Auto-transactions')
+    expect(container.textContent).toContain('Automatic transaction wrapping')
     expect(container.textContent).toContain('Think Time')
     expect(container.textContent).not.toContain('Automatic placement')
   })
@@ -2573,8 +2573,8 @@ describe('TestHub', () => {
 
     // The runtime editor groups overrides into sub-tabs; drive each one.
     await clickRunSettingsTab('Run Logic')
-    const iterationsInput = findControlByLabel<HTMLInputElement>(container, 'Iterations', 'input')
-    const autoTransactionsSelect = findControlByLabel<HTMLSelectElement>(container, 'Auto-transactions', 'select')
+    const iterationsInput = findControlByLabel<HTMLInputElement>(container, 'Iterations per VUser', 'input')
+    const autoTransactionsSelect = findControlByLabel<HTMLSelectElement>(container, 'Automatic transaction wrapping', 'select')
     expect(iterationsInput).toBeTruthy()
     expect(autoTransactionsSelect).toBeTruthy()
     if (!iterationsInput || !autoTransactionsSelect) return
@@ -2584,18 +2584,18 @@ describe('TestHub', () => {
     })
 
     await clickRunSettingsTab('Iteration Pacing')
-    const pacingSelect = findControlByLabel<HTMLSelectElement>(container, 'Pacing', 'select')
+    const pacingSelect = findControlByLabel<HTMLSelectElement>(container, 'Pacing mode', 'select')
     expect(pacingSelect).toBeTruthy()
     if (!pacingSelect) return
     await act(async () => { setSelectValue(pacingSelect, 'fixed_delay') })
-    const pacingDelayInput = findControlByLabel<HTMLInputElement>(container, 'Pacing delay (seconds)', 'input')
+    const pacingDelayInput = findControlByLabel<HTMLInputElement>(container, 'Post-iteration delay (seconds)', 'input')
     expect(pacingDelayInput).toBeTruthy()
     if (!pacingDelayInput) return
     await act(async () => { setInputValue(pacingDelayInput, '0.75') })
 
     await clickRunSettingsTab('Think Time')
-    const distributionSelect = findControlByLabel<HTMLSelectElement>(container, 'Distribution', 'select')
-    const meanInput = findControlByLabel<HTMLInputElement>(container, 'Mean (ms)', 'input')
+    const distributionSelect = findControlByLabel<HTMLSelectElement>(container, 'Think time mode', 'select')
+    const meanInput = findControlByLabel<HTMLInputElement>(container, 'Mean delay (ms)', 'input')
     expect(distributionSelect).toBeTruthy()
     expect(meanInput).toBeTruthy()
     if (!distributionSelect || !meanInput) return
@@ -2605,7 +2605,7 @@ describe('TestHub', () => {
     })
 
     await clickRunSettingsTab('Error Handling')
-    const logLevelSelect = findControlByLabel<HTMLSelectElement>(container, 'Log level', 'select')
+    const logLevelSelect = findControlByLabel<HTMLSelectElement>(container, 'VUser log level', 'select')
     expect(logLevelSelect).toBeTruthy()
     if (!logLevelSelect) return
     await act(async () => { setSelectValue(logLevelSelect, 'extended') })
@@ -2978,7 +2978,7 @@ describe('TestHub', () => {
     await act(async () => setSelectValue(scope, '0'))
     await clickRunSettingsTab('Run Logic')
 
-    const iterationsInput = findControlByLabel<HTMLInputElement>(container, 'Iterations', 'input')
+    const iterationsInput = findControlByLabel<HTMLInputElement>(container, 'Iterations per VUser', 'input')
     expect(iterationsInput?.value).toBe('7')
     expect(iterationsInput).toBeTruthy()
     if (!iterationsInput) return
@@ -4157,7 +4157,7 @@ describe('TestHub', () => {
     await clickWizardStep('Run settings')
 
     expect(container.textContent).toContain('Browser/script runtime')
-    expect(container.textContent).not.toContain('Device profile')
+    expect(container.textContent).not.toContain('Emulated device profile')
 
     await clickRunSettingsTab('Browser/script runtime')
     const scope = findControlByLabel<HTMLSelectElement>(container, 'Runtime scope', 'select')!
@@ -4172,10 +4172,10 @@ describe('TestHub', () => {
       browserEmulationTab?.dispatchEvent(new MouseEvent('click', { bubbles: true }))
     })
 
-    const profileSelect = Array.from(container.querySelectorAll('select')).find(select => select.parentElement?.textContent?.includes('Device profile')) as HTMLSelectElement | undefined
-    const orientationSelect = Array.from(container.querySelectorAll('select')).find(select => select.parentElement?.textContent?.includes('Orientation')) as HTMLSelectElement | undefined
-    const touchSelect = Array.from(container.querySelectorAll('select')).find(select => select.parentElement?.textContent?.includes('Touch mode')) as HTMLSelectElement | undefined
-    const headlessSelect = Array.from(container.querySelectorAll('select')).find(select => select.parentElement?.textContent?.includes('Headless')) as HTMLSelectElement | undefined
+    const profileSelect = Array.from(container.querySelectorAll('select')).find(select => select.parentElement?.textContent?.includes('Emulated device profile')) as HTMLSelectElement | undefined
+    const orientationSelect = Array.from(container.querySelectorAll('select')).find(select => select.parentElement?.textContent?.includes('Screen orientation')) as HTMLSelectElement | undefined
+    const touchSelect = Array.from(container.querySelectorAll('select')).find(select => select.parentElement?.textContent?.includes('Enable touch input emulation')) as HTMLSelectElement | undefined
+    const headlessSelect = Array.from(container.querySelectorAll('select')).find(select => select.parentElement?.textContent?.includes('Run browser headless')) as HTMLSelectElement | undefined
 
     expect(profileSelect).toBeTruthy()
     expect(orientationSelect).toBeTruthy()

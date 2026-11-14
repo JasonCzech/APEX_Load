@@ -106,7 +106,7 @@ describe('RuntimeSettingsEditor', () => {
     expect(container.querySelector('#http-transport-panel-tls')).toBeTruthy()
 
     const maxTlsSelect = container.querySelector<HTMLSelectElement>(
-      'select[aria-label="Max TLS version"]',
+      'select[aria-label="Maximum TLS version"]',
     )
     expect(maxTlsSelect).toBeTruthy()
     act(() => {
@@ -355,10 +355,10 @@ describe('RuntimeSettingsEditor', () => {
   // Each field's Go catalog group differs from the group whose default panel
   // its section belongs to, so the pill must open the field's own panel.
   it.each([
-    ['max_redirects', 'protocol_behavior_session', 'Max redirects', 'HTTP Transport'],
+    ['max_redirects', 'protocol_behavior_session', 'Maximum redirects', 'HTTP Transport'],
     ['custom_user_agent', 'target_identity', 'Browser', 'Browser Emulation'],
     ['browser_type', 'target_identity', 'Browser', 'Browser Emulation'],
-    ['network_simulation', 'transport_connections', 'Preset', 'Web HTTP/HTML Compatibility'],
+    ['network_simulation', 'transport_connections', 'Network simulation preset', 'Web HTTP/HTML Compatibility'],
   ] as const)('opens the panel that renders the %s search hit', (query, groupId, expectedLabel, expectedHeading) => {
     act(() => {
       root.render(<RuntimeSettingsEditor mode="author" script={baseScript} />)
@@ -405,7 +405,7 @@ describe('RuntimeSettingsEditor', () => {
       pill('transport_connections')?.click()
     })
     expect(container.querySelector('#http-transport-panel-connection')).toBeTruthy()
-    expect(fieldLabels()).toContain('Keep-alive')
+    expect(fieldLabels()).toContain('Keep connections alive')
   })
 
   it('routes an override badge pill to the panel that renders the overridden field', () => {
@@ -423,7 +423,7 @@ describe('RuntimeSettingsEditor', () => {
       pill('protocol_behavior_session')?.click()
     })
     expect(container.querySelector('#http-transport-panel-connection')).toBeTruthy()
-    expect(fieldLabels()).toContain('Max redirects')
+    expect(fieldLabels()).toContain('Maximum redirects')
     expect(pill('protocol_behavior_session')?.getAttribute('aria-pressed')).toBe('true')
 
     act(() => {

@@ -180,7 +180,7 @@ describe('GroupRuntimeSettingsDialog', () => {
     await act(async () => root.render(<GroupRuntimeSettingsDialog testId="clear-run" groupName="HTTP" onClose={() => {}} onSaved={() => {}} />))
     await flush()
     const dialog = document.querySelector('.group-run-settings-dialog') as HTMLElement
-    const clear = dialog.querySelector('button[aria-label="Clear Log level override"]') as HTMLButtonElement
+    const clear = dialog.querySelector('button[aria-label="Clear VUser log level override"]') as HTMLButtonElement
     expect(clear).not.toBeNull()
     await act(async () => clear.click())
     const save = Array.from(dialog.querySelectorAll('button')).find(button => button.textContent?.includes('Save to run'))!
@@ -541,7 +541,7 @@ describe('GroupRuntimeSettingsDialog', () => {
       pacingTab.click()
     })
     const delayInput = Array.from(dialog.querySelectorAll('label'))
-      .find(label => label.textContent?.includes('Pacing delay (seconds)'))
+      .find(label => label.textContent?.includes('Post-iteration delay (seconds)'))
       ?.querySelector('input') as HTMLInputElement | undefined
     expect(delayInput).toBeDefined()
     await act(async () => {
@@ -563,7 +563,7 @@ describe('GroupRuntimeSettingsDialog', () => {
     expect(dialog.textContent).toContain('runtime settings blocked')
     expect(dialog.querySelector('.runtime-override-tabs')).not.toBeNull()
     const survivingInput = Array.from(dialog.querySelectorAll('label'))
-      .find(label => label.textContent?.includes('Pacing delay (seconds)'))
+      .find(label => label.textContent?.includes('Post-iteration delay (seconds)'))
       ?.querySelector('input') as HTMLInputElement | undefined
     expect(survivingInput?.value).toBe('9')
   })
@@ -612,7 +612,7 @@ describe('GroupRuntimeSettingsDialog', () => {
       pacingTab.click()
     })
     const delayInput = Array.from(dialog.querySelectorAll('label'))
-      .find(label => label.textContent?.includes('Pacing delay (seconds)'))
+      .find(label => label.textContent?.includes('Post-iteration delay (seconds)'))
       ?.querySelector('input') as HTMLInputElement
     await act(async () => {
       const setter = Object.getOwnPropertyDescriptor(HTMLInputElement.prototype, 'value')?.set
@@ -632,7 +632,7 @@ describe('GroupRuntimeSettingsDialog', () => {
     expect(dialog.textContent).toContain('Runtime settings changed in another session')
     expect(saveButton.disabled).toBe(true)
     const survivingInput = Array.from(dialog.querySelectorAll('label'))
-      .find(label => label.textContent?.includes('Pacing delay (seconds)'))
+      .find(label => label.textContent?.includes('Post-iteration delay (seconds)'))
       ?.querySelector('input') as HTMLInputElement
     expect(survivingInput.value).toBe('9')
   })
@@ -681,7 +681,7 @@ describe('GroupRuntimeSettingsDialog', () => {
       pacingTab.click()
     })
     const delayInput = Array.from(dialog.querySelectorAll('label'))
-      .find(label => label.textContent?.includes('Pacing delay (seconds)'))
+      .find(label => label.textContent?.includes('Post-iteration delay (seconds)'))
       ?.querySelector('input') as HTMLInputElement
     await act(async () => {
       const setter = Object.getOwnPropertyDescriptor(HTMLInputElement.prototype, 'value')?.set
@@ -774,7 +774,7 @@ describe('GroupRuntimeSettingsDialog', () => {
     expect(pacingRow?.textContent).toContain('Group override')
     const thinkTimeRow = rows.find(row => row.textContent?.includes('Think time'))
     expect(thinkTimeRow?.textContent).toContain('Scenario default')
-    const iterationsRow = rows.find(row => row.textContent?.includes('Iterations'))
+    const iterationsRow = rows.find(row => row.textContent?.includes('Iterations per VUser'))
     expect(iterationsRow?.textContent).toContain('—')
     expect(iterationsRow?.textContent).toContain('Group override')
     const browserConfigRow = rows.find(row => row.textContent?.includes('Browser config'))
@@ -817,8 +817,8 @@ describe('GroupRuntimeSettingsDialog', () => {
     await flush()
     const rows = Array.from(document.querySelectorAll('.group-run-settings-summary-row'))
     const source = (label: string) => rows.find(row => row.querySelector('td')?.textContent === label)?.querySelector('.group-run-settings-source')?.textContent
-    expect(source('Iterations')).toBe('Group override')
-    expect(source('Auto-transactions')).toBe('Scenario default')
+    expect(source('Iterations per VUser')).toBe('Group override')
+    expect(source('Automatic transaction wrapping')).toBe('Scenario default')
     expect(source('HTTP transport')).toBe('Group override (some fields)')
     expect(source('Run logic')).toBe('Group override (some fields)')
   })

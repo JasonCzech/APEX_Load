@@ -93,17 +93,33 @@ export function runtimeConfigFieldLabel(path: string): string | undefined {
 
 const UNIT_SUFFIXES: Readonly<Record<string, string>> = { ms: 'ms', s: 's', bytes: 'bytes', pct: '%' }
 
+// A label that already names its unit ("Bytes per exchange") takes no suffix.
+const UNIT_WORDS: Readonly<Record<string, RegExp>> = {
+  ms: /\bms\b|millisecond/i,
+  s: /\bseconds?\b/i,
+  bytes: /\bbytes?\b/i,
+  pct: /%|\bpercent/i,
+}
+
+/** A label followed by its unit, as in "Request timeout (ms)", unless the label already names the unit. */
+export function runtimeConfigLabelWithUnit(label: string, unit?: string): string {
+  const suffix = unit ? UNIT_SUFFIXES[unit] ?? unit : undefined
+  if (!suffix || UNIT_WORDS[unit!]?.test(label)) return label
+  return ` + "`${label} (${suffix})`" + `
+}
+
 /**
  * The label a surface shows for a config path: the catalog label (or, with
  * short, the short label a subgroup-scoped list uses), followed by the unit,
- * as in "Request timeout (ms)". Undefined for a path the catalog lacks.
+ * as in "Request timeout (ms)". A control that takes another unit (seconds
+ * for a millisecond field) passes it as unit. Undefined for a path the
+ * catalog lacks.
  */
-export function runtimeConfigFieldDisplayLabel(path: string, options: { short?: boolean } = {}): string | undefined {
+export function runtimeConfigFieldDisplayLabel(path: string, options: { short?: boolean; unit?: string } = {}): string | undefined {
   const field = runtimeConfigField(path)
   if (!field) return undefined
   const label = (options.short && field.short_label) || field.label
-  const suffix = field.unit ? UNIT_SUFFIXES[field.unit] : undefined
-  return suffix ? ` + "`${label} (${suffix})`" + ` : label
+  return runtimeConfigLabelWithUnit(label, options.unit ?? field.unit)
 }
 
 /** The catalog label of a canonical group. */

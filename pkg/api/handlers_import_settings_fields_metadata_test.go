@@ -33,7 +33,8 @@ func TestConfigCatalogEndpointRejectsUnknownScope(t *testing.T) {
 
 // The served import field list carries the metadata the POST enforces, so a
 // client form agrees with the server: the integer rule, the signed redirect
-// count, tri-state and nullable leaves, protocols and no blank select entry.
+// count, tri-state and nullable leaves, protocols, the catalog default and no blank
+// select entry.
 func TestImportSettingsFieldsServeTheEnforcedValueMetadata(t *testing.T) {
 	byPath := map[string]importSettingField{}
 	for _, field := range widenedImportSettingFields("") {
@@ -64,6 +65,12 @@ func TestImportSettingsFieldsServeTheEnforcedValueMetadata(t *testing.T) {
 	}
 	if !byPath["config.java_http.object_schema"].ClearOnly {
 		t.Error("java_http.object_schema is not served clear-only")
+	}
+	for _, path := range []string{"config.http.request_timeout_ms", "config.log.level"} {
+		meta, _ := dsl.ConfigFieldForPath(path)
+		if served := byPath[path]; meta.Default == nil || served.Default != meta.Default || served.Description != meta.Description {
+			t.Errorf("%s served default=%v description=%q, want the catalog default %v and description", path, served.Default, served.Description, meta.Default)
+		}
 	}
 	if ttl := byPath["config.http.quic.broken_ttl_ms"]; ttl.Max == nil || *ttl.Max != 600000 {
 		t.Errorf("broken_ttl_ms served bounds %v..%v", ttl.Min, ttl.Max)

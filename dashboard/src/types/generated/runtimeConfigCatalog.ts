@@ -458,7 +458,7 @@ export const RUNTIME_CONFIG_FIELDS: readonly RuntimeConfigFieldMeta[] = [
   {"path":"config.log.on_error_only","group":"errors_logging_diagnostics","subgroup":"Logging","label":"Emit logs only when errors occur","short_label":"Log on error only","description":"Suppress buffered VUser logs unless an action in the iteration fails.","type":"boolean","default":false,"protocols":["*"],"scopes":["import","author","debug","scenario"]},
   {"path":"config.log.extended_options","group":"errors_logging_diagnostics","subgroup":"Logging","label":"Extended log detail options","short_label":"Extended log options","description":"Additional trace categories when log.level is extended (parameter_substitution, data_returned, advanced_trace).","type":"string_list","options":["parameter_substitution","data_returned","advanced_trace"],"protocols":["*"],"scopes":["import","author","debug","scenario"]},
   {"path":"config.log.error_buffer_bytes","group":"errors_logging_diagnostics","subgroup":"Logging","label":"Error history buffer size","short_label":"Error history buffer","description":"Ring-buffer capacity in bytes retained for on_error_only log flushing.","type":"int","unit":"bytes","default":0,"min":0,"max":1048576,"protocols":["*"],"scopes":["import","author","debug","scenario"]},
-  {"path":"config.log.max_response_bytes","group":"errors_logging_diagnostics","subgroup":"Logging","label":"Maximum logged response bytes","short_label":"Response-log limit","description":"Maximum response payload bytes recorded in extended logs and snapshots.","type":"int","unit":"bytes","default":0,"min":0,"max":1048576,"protocols":["*"],"scopes":["import","author","debug","scenario"]},
+  {"path":"config.log.max_response_bytes","group":"errors_logging_diagnostics","subgroup":"Logging","label":"Maximum logged response bytes","short_label":"Response-log limit","description":"Maximum response payload bytes recorded in extended logs and snapshots; 0 uses the engine bound.","type":"int","unit":"bytes","default":0,"min":0,"max":1048576,"protocols":["*"],"scopes":["import","author","debug","scenario"]},
   {"path":"config.log.redact_run_evidence","group":"errors_logging_diagnostics","subgroup":"Logging","label":"Redact script credentials in run evidence","description":"Scrub inline script-authored credential values from run logs, snapshots, and archives.","type":"boolean","default":false,"tri_state":true,"nullable":true,"protocols":["*"],"scopes":["import","author","debug","scenario"]},
 ]
 
@@ -478,17 +478,33 @@ export function runtimeConfigFieldLabel(path: string): string | undefined {
 
 const UNIT_SUFFIXES: Readonly<Record<string, string>> = { ms: 'ms', s: 's', bytes: 'bytes', pct: '%' }
 
+// A label that already names its unit ("Bytes per exchange") takes no suffix.
+const UNIT_WORDS: Readonly<Record<string, RegExp>> = {
+  ms: /\bms\b|millisecond/i,
+  s: /\bseconds?\b/i,
+  bytes: /\bbytes?\b/i,
+  pct: /%|\bpercent/i,
+}
+
+/** A label followed by its unit, as in "Request timeout (ms)", unless the label already names the unit. */
+export function runtimeConfigLabelWithUnit(label: string, unit?: string): string {
+  const suffix = unit ? UNIT_SUFFIXES[unit] ?? unit : undefined
+  if (!suffix || UNIT_WORDS[unit!]?.test(label)) return label
+  return `${label} (${suffix})`
+}
+
 /**
  * The label a surface shows for a config path: the catalog label (or, with
  * short, the short label a subgroup-scoped list uses), followed by the unit,
- * as in "Request timeout (ms)". Undefined for a path the catalog lacks.
+ * as in "Request timeout (ms)". A control that takes another unit (seconds
+ * for a millisecond field) passes it as unit. Undefined for a path the
+ * catalog lacks.
  */
-export function runtimeConfigFieldDisplayLabel(path: string, options: { short?: boolean } = {}): string | undefined {
+export function runtimeConfigFieldDisplayLabel(path: string, options: { short?: boolean; unit?: string } = {}): string | undefined {
   const field = runtimeConfigField(path)
   if (!field) return undefined
   const label = (options.short && field.short_label) || field.label
-  const suffix = field.unit ? UNIT_SUFFIXES[field.unit] : undefined
-  return suffix ? `${label} (${suffix})` : label
+  return runtimeConfigLabelWithUnit(label, options.unit ?? field.unit)
 }
 
 /** The catalog label of a canonical group. */

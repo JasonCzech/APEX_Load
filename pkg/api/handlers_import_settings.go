@@ -49,6 +49,9 @@ type importSettingField struct {
 	ClearOnly    bool     `json:"clear_only,omitempty"`
 	Secret       bool     `json:"secret,omitempty"`
 	Protocols    []string `json:"protocols,omitempty"`
+	// Default is the catalog's engine default, the value an unset field
+	// replays with.
+	Default any `json:"default,omitempty"`
 }
 
 var importSettingFields = func() []importSettingField {
@@ -1450,6 +1453,7 @@ func applyCatalogValueMetadata(field *importSettingField, meta dsl.ConfigFieldMe
 	field.Nullable = meta.Nullable
 	field.ClearOnly = meta.ClearOnly
 	field.Protocols = append([]string(nil), meta.Protocols...)
+	field.Default = meta.Default
 }
 
 func cloneFloatBound(bound *float64) *float64 {

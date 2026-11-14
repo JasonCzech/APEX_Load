@@ -184,8 +184,8 @@ describe('Database runtime fields', () => {
   it('shows unset read-only and rollback guards as off, as the engine runs them', () => {
     const onUpdateField = render(script('database', { database: { driver: 'sqlite' } }), 'database')
     const checkbox = (text: string) => Array.from(container.querySelectorAll<HTMLInputElement>('input[type="checkbox"]')).find(input => input.closest('label')?.textContent?.includes(text))!
-    expect(checkbox('Read-only guard').checked).toBe(false)
-    expect(checkbox('Rollback open transaction on teardown').checked).toBe(false)
+    expect(checkbox('Read-only session mode').checked).toBe(false)
+    expect(checkbox('Rollback uncommitted transactions on teardown').checked).toBe(false)
     expect(field('config.database.max_open_conns').value).toBe('')
     type(field('config.database.conn_max_lifetime_ms'), '60')
     expect(onUpdateField).toHaveBeenLastCalledWith('config.database', { driver: 'sqlite', conn_max_lifetime_ms: 60000 })
@@ -311,7 +311,7 @@ describe('JMS, Event Hubs, gRPC and network fields', () => {
 
   it('edits gRPC metadata and shows unset reflection as off', () => {
     const onUpdateField = render(script('grpc', { base_url: 'dns:///api:443', grpc: { authority: 'api.example.test' } }), 'grpc')
-    const reflection = Array.from(container.querySelectorAll<HTMLInputElement>('input[type="checkbox"]')).find(input => input.closest('label')?.textContent?.includes('Use reflection'))!
+    const reflection = Array.from(container.querySelectorAll<HTMLInputElement>('input[type="checkbox"]')).find(input => input.closest('label')?.textContent?.includes('Use gRPC server reflection'))!
     expect(reflection.checked).toBe(false)
     const group = container.querySelector('[data-catalog-path="config.grpc.metadata"]')!
     type(group.querySelector<HTMLInputElement>('[aria-label="New Default call metadata key"]')!, 'authorization')

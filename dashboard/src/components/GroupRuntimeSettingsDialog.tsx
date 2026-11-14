@@ -33,6 +33,7 @@ import {
 } from './groupRuntimeSettingsModel'
 import { normalizeRuntimeProtocol } from './runtime-settings/canonicalRuntimeTaxonomy'
 import { PROTOCOL_OVERRIDE_TAB_LABELS } from './runtime-settings/protocolOverrideFieldSpecs'
+import { editorRuntimeFieldLabel } from './runtime-settings/effectiveRuntimeSummaryModel'
 import {
   formatRuntimeDispositionLabel,
   summarizeImportedRuntimeDispositions,
@@ -52,16 +53,18 @@ interface Props {
   returnFocusSelector?: string
 }
 
+// As in the group editor's summary, a row that stands for one setting carries
+// that setting's catalog label; a row for a section names the section.
 const FIELD_SUMMARY_LABELS: Record<(typeof COMMAND_CENTER_PATCH_FIELD_KEYS)[number], string> = {
   results: 'Diagnostics',
-  iterations: 'Iterations',
+  iterations: editorRuntimeFieldLabel('run_logic.iterations'),
   pacing: 'Pacing',
   think_time: 'Think time',
   error_handling: 'Error handling',
   browser: 'Browser device',
-  log_level: 'Log level',
-  auto_transactions: 'Auto-transactions',
-  base_url: 'Base URL',
+  log_level: editorRuntimeFieldLabel('log.level'),
+  auto_transactions: editorRuntimeFieldLabel('run_logic.auto_transactions'),
+  base_url: editorRuntimeFieldLabel('base_url'),
   log: 'Logging',
   run_logic: 'Run logic',
   http: 'HTTP transport',

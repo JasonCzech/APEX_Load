@@ -168,6 +168,16 @@ export function effectiveRuntimeFieldLabel(path: string): string {
   return text.charAt(0).toUpperCase() + text.slice(1)
 }
 
+/**
+ * A field's label in an editor (the scenario group editor): the name the
+ * read-only views give the path (the catalog label with its unit), so editing
+ * and reviewing a setting use one name. A control that takes another unit
+ * (seconds for a millisecond field) names that unit instead.
+ */
+export function editorRuntimeFieldLabel(path: string, unit?: string): string {
+  return (unit ? runtimeConfigFieldDisplayLabel(path, { unit }) : undefined) ?? effectiveRuntimeFieldLabel(path)
+}
+
 // ---------------------------------------------------------------------------
 // Path shapes, from the generated override schema.
 

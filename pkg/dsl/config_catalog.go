@@ -5045,7 +5045,7 @@ var canonicalConfigCatalog = withReflectedValueMetadata(withOverrideScopePolicy(
 		Subgroup:    "Logging",
 		Label:       "Maximum logged response bytes",
 		ShortLabel:  "Response-log limit",
-		Description: "Maximum response payload bytes recorded in extended logs and snapshots.",
+		Description: "Maximum response payload bytes recorded in extended logs and snapshots; 0 uses the engine bound.",
 		Type:        ConfigFieldTypeInt,
 		Unit:        "bytes",
 		Default:     0,

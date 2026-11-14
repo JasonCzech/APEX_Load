@@ -692,10 +692,10 @@ export function ScriptRuntimeSettingsView({
           {isDatabaseScript && (
             <>
               <label data-catalog-path="config.database.driver">
-                <span>Driver</span>
+                <span>{runtimeConfigFieldDisplayLabel('config.database.driver')}</span>
                 {/* Driver is required: an unset driver shows as unset, never as a
                     driver the script does not store. */}
-                <select aria-label="Database driver" value={script.config.database?.driver || ''} onChange={e => updateField('config.database.driver', e.target.value || undefined)}>
+                <select aria-label={runtimeConfigFieldDisplayLabel('config.database.driver')} value={script.config.database?.driver || ''} onChange={e => updateField('config.database.driver', e.target.value || undefined)}>
                   {!script.config.database?.driver && <option value="">Choose a driver (required)</option>}
                   {selectOptionsWithStored('config.database.driver', script.config.database?.driver).map(option => (
                     <option key={option.value} value={option.value}>{option.label}</option>
@@ -703,7 +703,7 @@ export function ScriptRuntimeSettingsView({
                 </select>
               </label>
               <label data-catalog-path="config.database.dsn_secret">
-                <span>DSN Secret</span>
+                <span>{runtimeConfigFieldDisplayLabel('config.database.dsn_secret')}</span>
                 <input value={script.config.database?.dsn_secret || ''} onChange={e => updateField('config.database.dsn_secret', e.target.value)} placeholder="DB_DSN" autoComplete="off" spellCheck={false} />
                 {script.config.database?.dsn_secret?.trim() && <small className="field-hint" data-secret-reference-note>Project secret {script.config.database.dsn_secret.trim()} is resolved at run time.</small>}
               </label>
@@ -716,11 +716,11 @@ export function ScriptRuntimeSettingsView({
               <SelectField label="Subprotocol" path="config.network.subprotocol" value={script.config.network?.subprotocol} defaultValue="tcp"
                 onChange={value => updateField('config.network.subprotocol', value)} />
               <label>
-                <span>Host</span>
+                <span>{runtimeConfigFieldDisplayLabel('config.network.host')}</span>
                 <input value={script.config.network?.host || ''} onChange={e => updateField('config.network.host', e.target.value)} placeholder="localhost" />
               </label>
               <label>
-                <span>Port</span>
+                <span>{runtimeConfigFieldDisplayLabel('config.network.port')}</span>
                 <input type="number" value={script.config.network?.port || 0} onChange={e => updateField('config.network.port', Number(e.target.value) || undefined)} placeholder="443" />
               </label>
             </>
@@ -728,17 +728,17 @@ export function ScriptRuntimeSettingsView({
           {isJmsScript && (
             <>
               <label>
-                <span>Broker URL</span>
+                <span>{runtimeConfigFieldDisplayLabel('config.jms.broker_url')}</span>
                 <input value={script.config.jms?.broker_url || ''} onChange={e => updateField('config.jms.broker_url', e.target.value)} placeholder="tcps://broker.example.com:55443" />
               </label>
               {jmsProvider === 'solace' && (
                 <label>
-                  <span>Message VPN</span>
+                  <span>{runtimeConfigFieldDisplayLabel('config.jms.message_vpn')}</span>
                   <input value={script.config.jms?.message_vpn || ''} onChange={e => updateField('config.jms.message_vpn', e.target.value)} placeholder="default" />
                 </label>
               )}
               <label>
-                <span>Default Destination</span>
+                <span>{runtimeConfigFieldDisplayLabel('config.jms.destination')}</span>
                 <input value={script.config.jms?.destination || ''} onChange={e => updateField('config.jms.destination', e.target.value)} placeholder="orders.in" />
               </label>
             </>
@@ -977,7 +977,7 @@ export function ScriptRuntimeSettingsView({
           )}
           {pacingType === 'tps' && (
             <>
-              <label><span>Target TPS</span>
+              <label><span>{runtimeConfigFieldDisplayLabel('config.pacing.tps')}</span>
                 <input type="number" min="0" step="0.1" value={script.config.pacing?.tps ?? ''}
                   onChange={e => updateField('config.pacing', { ...script.config.pacing, tps: Number(e.target.value) })} />
               </label>
@@ -1272,7 +1272,7 @@ export function ScriptRuntimeSettingsView({
             <label>Maximum in-flight iterations<input aria-label="Maximum in-flight iterations" type="number" min="0" value={script.config.run_logic?.max_in_flight ?? 0} onChange={event => updateField('config.run_logic', { ...script.config.run_logic, max_in_flight: Number(event.target.value) })} /><small>0 uses the engine-derived limit. Excess arrivals are shed when the limit is reached.</small></label>
           </>}
           <label>
-            <span>Auto-Transactions</span>
+            <span>{runtimeConfigFieldDisplayLabel('config.run_logic.auto_transactions')}</span>
             <select value={script.config.run_logic?.auto_transactions || 'none'}
               onChange={e => updateField('config.run_logic', { ...script.config.run_logic, auto_transactions: e.target.value })}>
               <option value="none">None</option>
@@ -1474,16 +1474,16 @@ export function ScriptRuntimeSettingsView({
             <label className="checkbox-label">
               <input type="checkbox" checked={script.config.error_handling?.snapshot_on_error || false}
                 onChange={e => updateField('config.error_handling', { ...script.config.error_handling, snapshot_on_error: e.target.checked })} />
-              <span>Capture snapshot on error</span>
+              <span>{runtimeConfigFieldDisplayLabel('config.error_handling.snapshot_on_error')}</span>
             </label>
             <label className="checkbox-label">
               <input type="checkbox" checked={script.config.error_handling?.fail_transaction_on_error_message || false}
                 onChange={e => updateField('config.error_handling', { ...script.config.error_handling, fail_transaction_on_error_message: e.target.checked })} />
-              <span>Fail transaction on error message</span>
+              <span>{runtimeConfigFieldDisplayLabel('config.error_handling.fail_transaction_on_error_message')}</span>
             </label>
           </div>
           <label>
-            <span>Max retries</span>
+            <span>{runtimeConfigFieldDisplayLabel('config.error_handling.max_retries')}</span>
             <input type="number" value={script.config.error_handling?.max_retries || 0}
               onChange={e => updateField('config.error_handling', { ...script.config.error_handling, max_retries: Number(e.target.value) })} />
           </label>
@@ -1506,20 +1506,20 @@ export function ScriptRuntimeSettingsView({
             />
           </label>
           <label>
-            <span>Honor Retry-After header</span>
+            <span>{runtimeConfigFieldDisplayLabel('config.error_handling.honor_retry_after')}</span>
             <input
               type="checkbox"
-              aria-label="Honor Retry-After header"
+              aria-label={runtimeConfigFieldDisplayLabel('config.error_handling.honor_retry_after')}
               checked={script.config.error_handling?.honor_retry_after || false}
               onChange={e => updateField('config.error_handling', { ...script.config.error_handling, honor_retry_after: e.target.checked })}
             />
           </label>
           <label>
-            <span>Max Retry-After delay (ms)</span>
+            <span>{runtimeConfigFieldDisplayLabel('config.error_handling.retry_after_max_ms')}</span>
             <input
               type="number"
               min={0}
-              aria-label="Max Retry-After delay (ms)"
+              aria-label={runtimeConfigFieldDisplayLabel('config.error_handling.retry_after_max_ms')}
               placeholder="Default"
               value={script.config.error_handling?.retry_after_max_ms ?? ''}
               onChange={e => updateField('config.error_handling', {
@@ -1536,7 +1536,7 @@ export function ScriptRuntimeSettingsView({
                   onChangeMs={value => updateField('config.error_handling', { ...script.config.error_handling, retry_delay_ms: value ?? 0 })} />
               </label>
               <label>
-                <span>Retry backoff</span>
+                <span>{runtimeConfigFieldDisplayLabel('config.error_handling.retry_backoff')}</span>
                 <select value={script.config.error_handling?.retry_backoff || 'fixed'}
                   onChange={e => updateField('config.error_handling', { ...script.config.error_handling, retry_backoff: e.target.value })}>
                   <option value="fixed">Fixed</option>
@@ -1687,18 +1687,18 @@ export function ScriptRuntimeSettingsView({
           <div className="settings-sub-group">
             <h5>Connection</h5>
             <div className="form-grid">
-              <label className="full-width"><span>Broker URL</span>
+              <label className="full-width"><span>{runtimeConfigFieldDisplayLabel('config.jms.broker_url')}</span>
                 <input value={script.config.jms?.broker_url || ''} placeholder="tcps://broker.example.com:55443"
                   onChange={e => updateField('config.jms', { ...script.config.jms, provider: jmsProvider || script.config.jms?.provider, broker_url: e.target.value })} /></label>
-              <label><span>Client ID</span>
+              <label><span>{runtimeConfigFieldDisplayLabel('config.jms.client_id')}</span>
                 <input value={script.config.jms?.client_id || ''} placeholder="apexload-{{fn.uuid()}}"
                   onChange={e => updateField('config.jms', { ...script.config.jms, provider: jmsProvider || script.config.jms?.provider, client_id: e.target.value })} /></label>
               {jmsProvider === 'solace' && (
-                <label><span>Message VPN</span>
+                <label><span>{runtimeConfigFieldDisplayLabel('config.jms.message_vpn')}</span>
                   <input value={script.config.jms?.message_vpn || ''} placeholder="default"
                     onChange={e => updateField('config.jms', { ...script.config.jms, provider: jmsProvider, message_vpn: e.target.value })} /></label>
               )}
-              <label><span>Username</span>
+              <label><span>{runtimeConfigFieldDisplayLabel('config.jms.username')}</span>
                 <input value={script.config.jms?.username || ''}
                   onChange={e => updateField('config.jms', { ...script.config.jms, provider: jmsProvider || script.config.jms?.provider, username: e.target.value })} /></label>
               <CredentialField label="Password" path="config.jms.password" value={script.config.jms?.password}
@@ -1709,32 +1709,32 @@ export function ScriptRuntimeSettingsView({
                   onChange={e => updateField('config.jms', { ...script.config.jms, provider: jmsProvider || script.config.jms?.provider, mock: e.target.checked })} />
                 <span>{runtimeConfigFieldDisplayLabel('config.jms.mock')}</span>
               </label>
-              <label><span>TLS CA Certificate Secret</span>
+              <label><span>{runtimeConfigFieldDisplayLabel('config.jms.tls.ca_cert_secret')}</span>
                 <input autoComplete="off" spellCheck={false} value={script.config.jms?.tls?.ca_cert_secret || ''} placeholder="jms-broker-ca"
                   onChange={e => updateField('config.jms', { ...script.config.jms, provider: jmsProvider || script.config.jms?.provider, tls: { ...script.config.jms?.tls, ca_cert_secret: e.target.value } })} /></label>
-              <label><span>TLS Trust Store Reference</span>
+              <label><span>{runtimeConfigFieldDisplayLabel('config.jms.tls.trust_store_ref')}</span>
                 <input value={script.config.jms?.tls?.trust_store_ref || ''} placeholder="truststore.jks"
                   onChange={e => updateField('config.jms', { ...script.config.jms, provider: jmsProvider || script.config.jms?.provider, tls: { ...script.config.jms?.tls, trust_store_ref: e.target.value } })} /></label>
               <label className="checkbox-label">
                 <input type="checkbox" checked={script.config.jms?.tls?.insecure_skip_verify ?? false}
                   onChange={e => updateField('config.jms', { ...script.config.jms, provider: jmsProvider || script.config.jms?.provider, tls: { ...script.config.jms?.tls, insecure_skip_verify: e.target.checked } })} />
-                <span>Skip broker TLS verification (test brokers only)</span>
+                <span>{runtimeConfigFieldDisplayLabel('config.jms.tls.insecure_skip_verify')}</span>
               </label>
             </div>
           </div>
           <div className="settings-sub-group">
             <h5>Defaults</h5>
             <div className="form-grid">
-              <label><span>Destination</span>
+              <label><span>{runtimeConfigFieldDisplayLabel('config.jms.destination')}</span>
                 <input value={script.config.jms?.destination || ''} placeholder="orders.in"
                   onChange={e => updateField('config.jms', { ...script.config.jms, provider: jmsProvider || script.config.jms?.provider, destination: e.target.value })} /></label>
               <SelectField label="Destination type" path="config.jms.destination_type" value={script.config.jms?.destination_type} defaultValue="queue"
                 onChange={value => updateField('config.jms', { ...script.config.jms, provider: jmsProvider || script.config.jms?.provider, destination_type: value })} />
-              <label><span>Reply To</span>
+              <label><span>{runtimeConfigFieldDisplayLabel('config.jms.reply_to')}</span>
                 <input value={script.config.jms?.reply_to || ''} placeholder="orders.reply"
                   onChange={e => updateField('config.jms', { ...script.config.jms, provider: jmsProvider || script.config.jms?.provider, reply_to: e.target.value })} /></label>
               {jmsProvider === 'servicebus' && (
-                <label><span>Topic subscription</span>
+                <label><span>{runtimeConfigFieldDisplayLabel('config.jms.subscription')}</span>
                   <input value={script.config.jms?.subscription || ''} placeholder="orders-workers"
                     onChange={e => updateField('config.jms', { ...script.config.jms, provider: jmsProvider, subscription: e.target.value })} /></label>
               )}
@@ -1788,15 +1788,15 @@ export function ScriptRuntimeSettingsView({
           <div className="settings-sub-group">
             <h5>Namespace</h5>
             <div className="form-grid">
-              <label className="full-width"><span>Namespace</span>
+              <label className="full-width"><span>{runtimeConfigFieldDisplayLabel('config.eventhubs.namespace')}</span>
                 <input value={script.config.eventhubs?.namespace || ''} placeholder="contoso.servicebus.windows.net"
                   onChange={e => updateField('config.eventhubs', { ...script.config.eventhubs, namespace: e.target.value })} /></label>
-              <label><span>Event Hub</span>
+              <label><span>{runtimeConfigFieldDisplayLabel('config.eventhubs.event_hub')}</span>
                 <input value={script.config.eventhubs?.event_hub || ''} placeholder="orders"
                   onChange={e => updateField('config.eventhubs', { ...script.config.eventhubs, event_hub: e.target.value })} /></label>
               <SelectField label="Authentication" path="config.eventhubs.auth_type" value={script.config.eventhubs?.auth_type} defaultValue="connection_string"
                 onChange={value => updateField('config.eventhubs', { ...script.config.eventhubs, auth_type: value })} />
-              <label><span>Connection string secret</span>
+              <label><span>{runtimeConfigFieldDisplayLabel('config.eventhubs.connection_string_secret')}</span>
                 <input value={script.config.eventhubs?.connection_string_secret || ''} placeholder="eventhubs-primary"
                   onChange={e => updateField('config.eventhubs', { ...script.config.eventhubs, connection_string_secret: e.target.value })} /></label>
               <CredentialField label="Connection string" path="config.eventhubs.connection_string" value={script.config.eventhubs?.connection_string}
@@ -1811,13 +1811,13 @@ export function ScriptRuntimeSettingsView({
           <div className="settings-sub-group">
             <h5>Defaults</h5>
             <div className="form-grid">
-              <label><span>Partition Key</span>
+              <label><span>{runtimeConfigFieldDisplayLabel('config.eventhubs.partition_key')}</span>
                 <input value={script.config.eventhubs?.partition_key || ''} placeholder="{{customer_id}}"
                   onChange={e => updateField('config.eventhubs', { ...script.config.eventhubs, partition_key: e.target.value })} /></label>
-              <label><span>Partition ID</span>
+              <label><span>{runtimeConfigFieldDisplayLabel('config.eventhubs.partition_id')}</span>
                 <input value={script.config.eventhubs?.partition_id || ''} placeholder="0"
                   onChange={e => updateField('config.eventhubs', { ...script.config.eventhubs, partition_id: e.target.value })} /></label>
-              <label><span>Consumer group</span>
+              <label><span>{runtimeConfigFieldDisplayLabel('config.eventhubs.consumer_group')}</span>
                 <input value={script.config.eventhubs?.consumer_group || ''} placeholder="$Default"
                   onChange={e => updateField('config.eventhubs', { ...script.config.eventhubs, consumer_group: e.target.value })} /></label>
               <SelectField label="Observer start position" path="config.eventhubs.start_position" value={script.config.eventhubs?.start_position} defaultValue="latest"
@@ -1877,31 +1877,31 @@ export function ScriptRuntimeSettingsView({
       {runtimeSectionIsActive('websocket') && (
         <div className="section-body">
           <div className="form-grid">
-            <label><span>Callback interval (ms)</span><input type="number" min={1} max={60000} value={script.config.websocket?.callback_interval_ms || 500} onChange={e => updateField('config.websocket', {...script.config.websocket,callback_interval_ms:Number(e.target.value)})} /></label>
+            <label><span>{runtimeConfigFieldDisplayLabel('config.websocket.callback_interval_ms')}</span><input type="number" min={1} max={60000} value={script.config.websocket?.callback_interval_ms || 500} onChange={e => updateField('config.websocket', {...script.config.websocket,callback_interval_ms:Number(e.target.value)})} /></label>
             <label><span>Read Timeout (s)</span>
               <SecondsFromMillisecondsInput valueMs={script.config.websocket?.read_timeout_ms} fallbackMs={30000}
                 onChangeMs={value => updateField('config.websocket', { ...script.config.websocket, read_timeout_ms: value ?? 0 })} /></label>
             <label><span>Write Timeout (s)</span>
               <SecondsFromMillisecondsInput valueMs={script.config.websocket?.write_timeout_ms} fallbackMs={10000}
                 onChangeMs={value => updateField('config.websocket', { ...script.config.websocket, write_timeout_ms: value ?? 0 })} /></label>
-            <label><span>Max Message Size</span>
+            <label><span>{runtimeConfigFieldDisplayLabel('config.websocket.max_message_size')}</span>
               <input type="number" value={script.config.websocket?.max_message_size || 1048576}
                 onChange={e => updateField('config.websocket', { ...script.config.websocket, max_message_size: Number(e.target.value) })} /></label>
-            <label><span>Subprotocol</span>
+            <label><span>{runtimeConfigFieldDisplayLabel('config.websocket.subprotocol')}</span>
               <input value={script.config.websocket?.subprotocol || ''}
                 onChange={e => updateField('config.websocket', { ...script.config.websocket, subprotocol: e.target.value })} placeholder="graphql-transport-ws" /></label>
-            <label><span>Origin</span>
+            <label><span>{runtimeConfigFieldDisplayLabel('config.websocket.origin')}</span>
               <input value={script.config.websocket?.origin || ''}
                 onChange={e => updateField('config.websocket', { ...script.config.websocket, origin: e.target.value })} placeholder="https://app.example.com" /></label>
             <label className="checkbox-label">
               <input type="checkbox" checked={script.config.websocket?.compression ?? false}
                 onChange={e => updateField('config.websocket', { ...script.config.websocket, compression: e.target.checked })} />
-              <span>Compression</span>
+              <span>{runtimeConfigFieldDisplayLabel('config.websocket.compression')}</span>
             </label>
             <label className="checkbox-label">
               <input type="checkbox" checked={script.config.websocket?.reconnect ?? true}
                 onChange={e => updateField('config.websocket', { ...script.config.websocket, reconnect: e.target.checked })} />
-              <span>Reconnect on failure</span>
+              <span>{runtimeConfigFieldDisplayLabel('config.websocket.reconnect')}</span>
             </label>
           </div>
         </div>
@@ -1924,20 +1924,20 @@ export function ScriptRuntimeSettingsView({
               {/* The gRPC adapter enables reflection only when use_reflection is true. */}
               <input type="checkbox" checked={script.config.grpc?.use_reflection ?? false}
                 onChange={e => updateField('config.grpc', { ...script.config.grpc, use_reflection: e.target.checked })} />
-              <span>Use reflection</span>
+              <span>{runtimeConfigFieldDisplayLabel('config.grpc.use_reflection')}</span>
             </label>
             <label className="checkbox-label">
               <input type="checkbox" checked={script.config.grpc?.plain_text ?? false}
                 onChange={e => updateField('config.grpc', { ...script.config.grpc, plain_text: e.target.checked })} />
-              <span>Plaintext channel</span>
+              <span>{runtimeConfigFieldDisplayLabel('config.grpc.plain_text')}</span>
             </label>
             <label><span>Timeout (s)</span>
               <SecondsFromMillisecondsInput valueMs={script.config.grpc?.timeout_ms} fallbackMs={30000}
                 onChangeMs={value => updateField('config.grpc', { ...script.config.grpc, timeout_ms: value ?? 0 })} /></label>
-            <label><span>Max Receive Size</span>
+            <label><span>{runtimeConfigFieldDisplayLabel('config.grpc.max_recv_msg_size')}</span>
               <input type="number" value={script.config.grpc?.max_recv_msg_size || 4194304}
                 onChange={e => updateField('config.grpc', { ...script.config.grpc, max_recv_msg_size: Number(e.target.value) })} /></label>
-            <label><span>Authority</span>
+            <label><span>{runtimeConfigFieldDisplayLabel('config.grpc.authority')}</span>
               <input value={script.config.grpc?.authority || ''}
                 onChange={e => updateField('config.grpc', { ...script.config.grpc, authority: e.target.value })} placeholder="api.example.com" /></label>
             <label className="full-width"><span>Proto Files</span>
@@ -1973,7 +1973,7 @@ export function ScriptRuntimeSettingsView({
             <label><span>Query Timeout (s)</span>
               <SecondsFromMillisecondsInput valueMs={script.config.database?.query_timeout_ms} fallbackMs={30000}
                 onChangeMs={value => updateField('config.database', { ...script.config.database, query_timeout_ms: value ?? 0 })} /></label>
-            <label><span>Max Rows</span>
+            <label><span>{runtimeConfigFieldDisplayLabel('config.database.max_rows')}</span>
               <input type="number" value={script.config.database?.max_rows || 100}
                 onChange={e => updateField('config.database', { ...script.config.database, max_rows: Number(e.target.value) })} /></label>
             <IntegerField label="Max open connections" path="config.database.max_open_conns" value={script.config.database?.max_open_conns} min={0} placeholder="Unlimited"
@@ -1981,19 +1981,19 @@ export function ScriptRuntimeSettingsView({
             <label data-catalog-path="config.database.conn_max_lifetime_ms"><span>Connection max lifetime (s)</span>
               <SecondsFromMillisecondsInput aria-label="Connection max lifetime" valueMs={script.config.database?.conn_max_lifetime_ms} emptyWhenUndefined placeholder="No limit"
                 onChangeMs={value => updateField('config.database', { ...script.config.database, conn_max_lifetime_ms: value || undefined })} /></label>
-            <label><span>Max idle connections</span>
+            <label><span>{runtimeConfigFieldDisplayLabel('config.database.max_idle_conns')}</span>
               <input type="number" value={script.config.database?.max_idle_conns || 0}
                 onChange={e => updateField('config.database', { ...script.config.database, max_idle_conns: Number(e.target.value) || undefined })} /></label>
             <label className="checkbox-label">
               {/* Unset is off at run time (database_read_only is sent only when true). */}
               <input type="checkbox" checked={script.config.database?.read_only ?? false}
                 onChange={e => updateField('config.database', { ...script.config.database, read_only: e.target.checked })} />
-              <span>Read-only guard</span>
+              <span>{runtimeConfigFieldDisplayLabel('config.database.read_only')}</span>
             </label>
             <label className="checkbox-label">
               <input type="checkbox" checked={script.config.database?.rollback_on_teardown ?? false}
                 onChange={e => updateField('config.database', { ...script.config.database, rollback_on_teardown: e.target.checked })} />
-              <span>Rollback open transaction on teardown</span>
+              <span>{runtimeConfigFieldDisplayLabel('config.database.rollback_on_teardown')}</span>
             </label>
           </div>
         </div>
@@ -2015,20 +2015,20 @@ export function ScriptRuntimeSettingsView({
             <label><span>Timeout (s)</span>
               <SecondsFromMillisecondsInput valueMs={script.config.network?.timeout_ms} fallbackMs={30000}
                 onChangeMs={value => updateField('config.network', { ...script.config.network, timeout_ms: value ?? 0 })} /></label>
-            <label><span>Address Override</span>
+            <label><span>{runtimeConfigFieldDisplayLabel('config.network.address')}</span>
               <input value={script.config.network?.address || ''}
                 onChange={e => updateField('config.network', { ...script.config.network, address: e.target.value })} placeholder="127.0.0.1:2525" /></label>
             <label className="checkbox-label">
               <input type="checkbox" checked={script.config.network?.tls ?? false}
                 onChange={e => updateField('config.network', { ...script.config.network, tls: e.target.checked })} />
-              <span>TLS</span>
+              <span>{runtimeConfigFieldDisplayLabel('config.network.tls')}</span>
             </label>
-            <label><span>Username</span>
+            <label><span>{runtimeConfigFieldDisplayLabel('config.network.username')}</span>
               <input value={script.config.network?.username || ''}
                 onChange={e => updateField('config.network', { ...script.config.network, username: e.target.value })} /></label>
             <CredentialField label="Password" path="config.network.password" value={script.config.network?.password}
               onChange={value => updateField('config.network', { ...script.config.network, password: value })} />
-            <label><span>LDAP Base DN</span>
+            <label><span>{runtimeConfigFieldDisplayLabel('config.network.base_dn')}</span>
               <input value={script.config.network?.base_dn || ''}
                 onChange={e => updateField('config.network', { ...script.config.network, base_dn: e.target.value })} placeholder="dc=example,dc=com" /></label>
           </div>
@@ -2214,16 +2214,16 @@ export function ScriptRuntimeSettingsView({
             <HTTPQUICSettingsFields value={script.config.http?.quic}
               disabledReason={quicPanelDisabledReason(script.config.http, script.config.web_runtime)}
               onChange={patch => updateField('config.http', { ...script.config.http, quic: patchQUICConfig(script.config.http?.quic, patch) })} />
-            <label><span>Max Conns/Host</span>
+            <label><span>{runtimeConfigFieldDisplayLabel('config.http.max_conns_per_host')}</span>
               <input type="number" value={script.config.http?.max_conns_per_host || 100}
                 onChange={e => updateField('config.http', { ...script.config.http, max_conns_per_host: Number(e.target.value) })} /></label>
-            <label><span>Max idle connections</span>
+            <label><span>{runtimeConfigFieldDisplayLabel('config.http.max_idle_conns')}</span>
               <input type="number" min={0} value={script.config.http?.max_idle_conns ?? 4}
                 onChange={e => updateField('config.http', { ...script.config.http, max_idle_conns: Number(e.target.value) || undefined })} /></label>
-            <label><span>Max redirects</span>
+            <label><span>{runtimeConfigFieldDisplayLabel('config.http.max_redirects')}</span>
               <input type="number" value={script.config.http?.max_redirects ?? 10}
                 onChange={e => updateField('config.http', { ...script.config.http, max_redirects: Number(e.target.value) })} /></label>
-            <label><span>Keep-alive</span>
+            <label><span>{runtimeConfigFieldDisplayLabel('config.http.keep_alive')}</span>
               <select value={script.config.http?.keep_alive === false ? 'false' : 'true'}
                 onChange={e => updateField('config.http', { ...script.config.http, keep_alive: e.target.value === 'true' })}>
                 <option value="true">Enabled</option>
@@ -2252,14 +2252,14 @@ export function ScriptRuntimeSettingsView({
             </p>
           )}
           <div className="form-grid">
-            <label><span>Min TLS version</span>
-              <select aria-label="Min TLS version" value={script.config.http?.tls?.min_version || '1.2'}
+            <label><span>{runtimeConfigFieldDisplayLabel('config.http.tls.min_version')}</span>
+              <select aria-label={runtimeConfigFieldDisplayLabel('config.http.tls.min_version')} value={script.config.http?.tls?.min_version || '1.2'}
                 onChange={e => updateField('config.http', { ...script.config.http, tls: { ...script.config.http?.tls, min_version: e.target.value } })}>
                 <option value="1.0">TLS 1.0</option><option value="1.1">TLS 1.1</option>
                 <option value="1.2">TLS 1.2</option><option value="1.3">TLS 1.3</option>
               </select></label>
-            <label><span>Max TLS version</span>
-              <select aria-label="Max TLS version" value={script.config.http?.tls?.max_version || ''}
+            <label><span>{runtimeConfigFieldDisplayLabel('config.http.tls.max_version')}</span>
+              <select aria-label={runtimeConfigFieldDisplayLabel('config.http.tls.max_version')} value={script.config.http?.tls?.max_version || ''}
                 onChange={e => updateField('config.http', { ...script.config.http, tls: { ...script.config.http?.tls, max_version: e.target.value || undefined } })}>
                 <option value="">Default (TLS 1.3)</option>
                 <option value="1.0">TLS 1.0</option><option value="1.1">TLS 1.1</option>
@@ -2268,17 +2268,17 @@ export function ScriptRuntimeSettingsView({
             <label><span>Client certificate file</span>
               <input type="text" value={script.config.http?.tls?.client_cert_file || ''} placeholder="/etc/apexload/certs/client.pem"
                 onChange={e => updateField('config.http', { ...script.config.http, tls: { ...script.config.http?.tls, client_cert_file: e.target.value || undefined } })} /></label>
-            <label><span>Client key file</span>
+            <label><span>{runtimeConfigFieldDisplayLabel('config.http.tls.client_key_file')}</span>
               <input type="text" value={script.config.http?.tls?.client_key_file || ''} placeholder="/etc/apexload/certs/client.key"
                 onChange={e => updateField('config.http', { ...script.config.http, tls: { ...script.config.http?.tls, client_key_file: e.target.value || undefined } })} /></label>
-            <label><span>CA certificate file</span>
+            <label><span>{runtimeConfigFieldDisplayLabel('config.http.tls.ca_cert_file')}</span>
               <input type="text" value={script.config.http?.tls?.ca_cert_file || ''} placeholder="/etc/apexload/certs/ca.pem"
                 onChange={e => updateField('config.http', { ...script.config.http, tls: { ...script.config.http?.tls, ca_cert_file: e.target.value || undefined } })} /></label>
             <div className="runtime-checkbox-list">
               <label className="checkbox-label">
                 <input type="checkbox" checked={script.config.http?.tls?.insecure_skip_verify || false}
                   onChange={e => updateField('config.http', { ...script.config.http, tls: { ...script.config.http?.tls, insecure_skip_verify: e.target.checked } })} />
-                <span>Skip certificate verification</span>
+                <span>{runtimeConfigFieldDisplayLabel('config.http.tls.insecure_skip_verify')}</span>
               </label>
             </div>
             <p className="new-test-inline-note">Certificate paths resolve on the generator host running the VUsers, not in the browser.</p>
@@ -2304,8 +2304,8 @@ export function ScriptRuntimeSettingsView({
                   <option value="pac">PAC script</option>
                 </select>
               </label>
-              <label className="full-width"><span>PAC URL</span><input value={script.config.http?.proxy?.pac_url || ''} onChange={e => updateField('config.http', { ...script.config.http, proxy: { ...script.config.http?.proxy, pac_url: e.target.value } })} placeholder="https://proxy.example/config.pac" /></label>
-              <label className="full-width"><span>Proxy URL</span>
+              <label className="full-width"><span>{runtimeConfigFieldDisplayLabel('config.http.proxy.pac_url')}</span><input value={script.config.http?.proxy?.pac_url || ''} onChange={e => updateField('config.http', { ...script.config.http, proxy: { ...script.config.http?.proxy, pac_url: e.target.value } })} placeholder="https://proxy.example/config.pac" /></label>
+              <label className="full-width"><span>{runtimeConfigFieldDisplayLabel('config.http.proxy.url')}</span>
                 <input value={script.config.http?.proxy?.url || ''} placeholder="http://proxy.example.test:8080"
                   onChange={e => updateField('config.http', { ...script.config.http, proxy: { ...script.config.http?.proxy, url: e.target.value } })} /></label>
               {httpProxyMode === 'custom' && (
@@ -2338,8 +2338,8 @@ export function ScriptRuntimeSettingsView({
         >
           <h5>Authentication</h5>
           <div className="form-grid">
-            <label><span>Auth type</span>
-              <select aria-label="Auth type" value={script.config.http?.auth?.type || ''}
+            <label><span>{runtimeConfigFieldDisplayLabel('config.http.auth.type')}</span>
+              <select aria-label={runtimeConfigFieldDisplayLabel('config.http.auth.type')} value={script.config.http?.auth?.type || ''}
                 onChange={e => updateField('config.http', { ...script.config.http, auth: { ...script.config.http?.auth, type: e.target.value } })}>
                 <option value="">None</option>
                 <option value="basic">Basic</option>
@@ -2351,21 +2351,21 @@ export function ScriptRuntimeSettingsView({
               </select></label>
             {['basic', 'digest', 'ntlm', 'negotiate', 'negotiate_any'].includes(script.config.http?.auth?.type || '') && (
               <>
-                <label><span>Username</span>
-                  <input aria-label="Auth username" value={script.config.http?.auth?.username || ''}
+                <label><span>{runtimeConfigFieldDisplayLabel('config.http.auth.username')}</span>
+                  <input aria-label={runtimeConfigFieldDisplayLabel('config.http.auth.username')} value={script.config.http?.auth?.username || ''}
                     onChange={e => updateField('config.http', { ...script.config.http, auth: { ...script.config.http?.auth, username: e.target.value } })} /></label>
-                <label><span>Password</span>
-                  <input aria-label="Auth password" type="password" value={script.config.http?.auth?.password || ''}
+                <label><span>{runtimeConfigFieldDisplayLabel('config.http.auth.password')}</span>
+                  <input aria-label={runtimeConfigFieldDisplayLabel('config.http.auth.password')} type="password" value={script.config.http?.auth?.password || ''}
                     onChange={e => updateField('config.http', { ...script.config.http, auth: { ...script.config.http?.auth, password: e.target.value } })} /></label>
                 {['ntlm', 'negotiate'].includes(script.config.http?.auth?.type || '') && (
-                  <label><span>Domain</span>
-                    <input aria-label="Auth domain" value={script.config.http?.auth?.domain || ''} placeholder="CORP (sent as CORP\user)"
+                  <label><span>{runtimeConfigFieldDisplayLabel('config.http.auth.domain')}</span>
+                    <input aria-label={runtimeConfigFieldDisplayLabel('config.http.auth.domain')} value={script.config.http?.auth?.domain || ''} placeholder="CORP (sent as CORP\user)"
                       onChange={e => updateField('config.http', { ...script.config.http, auth: { ...script.config.http?.auth, domain: e.target.value || undefined } })} /></label>
                 )}
               </>
             )}
             {script.config.http?.auth?.type === 'bearer' && (
-              <label className="full-width"><span>Token</span>
+              <label className="full-width"><span>{runtimeConfigFieldDisplayLabel('config.http.auth.token')}</span>
                 <input value={script.config.http?.auth?.token || ''} placeholder="eyJhbGciOiJIUzI1NiIs..."
                   onChange={e => updateField('config.http', { ...script.config.http, auth: { ...script.config.http?.auth, token: e.target.value } })} /></label>
             )}
@@ -2386,12 +2386,12 @@ export function ScriptRuntimeSettingsView({
           <h5>Browser Emulation</h5>
           <div className="form-grid">
             <label>
-              <span>User Agent</span>
+              <span>{runtimeConfigFieldDisplayLabel('config.browser.user_agent')}</span>
               <input type="text" value={script.config.browser?.user_agent || ''} placeholder="Engine default"
                 onChange={e => updateField('config.browser', { ...script.config.browser, user_agent: e.target.value || undefined })} />
             </label>
             <label>
-              <span>Browser Engine</span>
+              <span>{runtimeConfigFieldDisplayLabel('config.browser.engine')}</span>
               <select value={script.config.browser?.engine || 'chromium'}
                 onChange={e => updateField('config.browser', { ...script.config.browser, engine: e.target.value })}>
                 <option value="chromium">Chromium</option>
@@ -2399,7 +2399,7 @@ export function ScriptRuntimeSettingsView({
               </select>
             </label>
             <label>
-              <span>Device Profile</span>
+              <span>{runtimeConfigFieldDisplayLabel('config.browser.device_profile')}</span>
               <select value={script.config.browser?.device_profile || ''}
                 onChange={e => {
                   const nextDeviceProfile = e.target.value || undefined
@@ -2418,7 +2418,7 @@ export function ScriptRuntimeSettingsView({
               <div className="browser-config-warning">{browserEngineAdvisory}</div>
             )}
             <label>
-              <span>Orientation</span>
+              <span>{runtimeConfigFieldDisplayLabel('config.browser.orientation')}</span>
               <select value={script.config.browser?.orientation || ''}
                 onChange={e => updateField('config.browser', { ...script.config.browser, orientation: e.target.value || undefined })}>
                 <option value="">Profile default</option>
@@ -2428,7 +2428,7 @@ export function ScriptRuntimeSettingsView({
             </label>
             <label><span>Emulated system language</span><input value={script.config.browser?.system_language || ''} onChange={e => updateField('config.browser', { ...script.config.browser, system_language: e.target.value })} /></label>
  {(['available_screen_width', 'available_screen_height'] as const).map(field => <label key={field}><span>{field === 'available_screen_width' ? 'Available screen width' : 'Available screen height'}</span><input type="number" min="0" max="8192" value={script.config.browser?.[field] ?? ''} onChange={e => updateField('config.browser', { ...script.config.browser, [field]: Number(e.target.value) })} /></label>)}
-            <label><span>Viewport Width</span>
+            <label><span>{runtimeConfigFieldDisplayLabel('config.browser.viewport.width')}</span>
               <input type="number" min="0" value={script.config.browser?.viewport?.width ?? ''} placeholder="393"
                 onChange={e => updateField('config.browser', {
                   ...script.config.browser,
@@ -2437,7 +2437,7 @@ export function ScriptRuntimeSettingsView({
                     width: e.target.value === '' ? undefined : Math.max(0, Number(e.target.value) || 0),
                   },
                 })} /></label>
-            <label><span>Viewport Height</span>
+            <label><span>{runtimeConfigFieldDisplayLabel('config.browser.viewport.height')}</span>
               <input type="number" min="0" value={script.config.browser?.viewport?.height ?? ''} placeholder="852"
                 onChange={e => updateField('config.browser', {
                   ...script.config.browser,
@@ -2449,7 +2449,7 @@ export function ScriptRuntimeSettingsView({
             <label><span>Slow Mo (s)</span>
               <SecondsFromMillisecondsInput valueMs={script.config.browser?.slow_mo_ms} emptyWhenUndefined placeholder="0.05"
                 onChangeMs={value => updateField('config.browser', { ...script.config.browser, slow_mo_ms: value })} /></label>
-            <label><span>Capture screenshots</span>
+            <label><span>{runtimeConfigFieldDisplayLabel('config.browser.capture_screenshots')}</span>
               <select value={script.config.browser?.capture_screenshots || 'per_action'}
                 onChange={e => updateField('config.browser', { ...script.config.browser, capture_screenshots: e.target.value })}>
                 <option value="off">Off</option>
@@ -2457,7 +2457,7 @@ export function ScriptRuntimeSettingsView({
                 <option value="per_action">Per action</option>
               </select>
             </label>
-            <label><span>HAR capture</span>
+            <label><span>{runtimeConfigFieldDisplayLabel('config.browser.har_capture')}</span>
               <select value={script.config.browser?.har_capture || 'off'}
                 onChange={e => updateField('config.browser', { ...script.config.browser, har_capture: e.target.value === 'off' ? undefined : e.target.value })}>
                 <option value="off">Off</option>
@@ -2468,7 +2468,7 @@ export function ScriptRuntimeSettingsView({
               </select>
             </label>
             <label>
-              <span>Download resources</span>
+              <span>{runtimeConfigFieldDisplayLabel('config.browser.download_resources')}</span>
               <select value={script.config.browser?.download_resources || 'recorded'}
                 onChange={e => updateField('config.browser', { ...script.config.browser, download_resources: e.target.value })}>
                 <option value="none">HTML only</option>
@@ -2477,7 +2477,7 @@ export function ScriptRuntimeSettingsView({
               </select>
             </label>
             <label>
-              <span>HTTP/3 (QUIC)</span>
+              <span>{runtimeConfigFieldDisplayLabel('config.browser.quic')}</span>
               <select value={script.config.browser?.quic || 'auto'}
                 onChange={e => updateField('config.browser', { ...script.config.browser, quic: e.target.value === 'off' ? 'off' : undefined })}>
                 <option value="auto">Browser default (uses HTTP/3 when a site offers it)</option>
@@ -2491,22 +2491,22 @@ export function ScriptRuntimeSettingsView({
               <label className="checkbox-label">
                 <input type="checkbox" checked={script.config.browser?.headless ?? true}
                   onChange={e => updateField('config.browser', { ...script.config.browser, headless: e.target.checked })} />
-                <span>Run headless</span>
+                <span>{runtimeConfigFieldDisplayLabel('config.browser.headless')}</span>
               </label>
               <label className="checkbox-label">
                 <input type="checkbox" checked={script.config.browser?.touch_mode ?? false}
                   onChange={e => updateField('config.browser', { ...script.config.browser, touch_mode: e.target.checked })} />
-                <span>Force touch mode</span>
+                <span>{runtimeConfigFieldDisplayLabel('config.browser.touch_mode')}</span>
               </label>
               <label className="checkbox-label">
                 <input type="checkbox" checked={script.config.browser?.client_metrics ?? false}
                   onChange={e => updateField('config.browser', { ...script.config.browser, client_metrics: e.target.checked })} />
-                <span>Capture client metrics</span>
+                <span>{runtimeConfigFieldDisplayLabel('config.browser.client_metrics')}</span>
               </label>
               <label className="checkbox-label">
                 <input type="checkbox" checked={script.config.browser?.capture_document_metrics ?? false} aria-describedby="browser-capture-hint"
                   onChange={e => updateField('config.browser', { ...script.config.browser, capture_document_metrics: e.target.checked })} />
-                <span>Capture page timings and Web Vitals</span>
+                <span>{runtimeConfigFieldDisplayLabel('config.browser.capture_document_metrics')}</span>
               </label>
               <label className="checkbox-label">
                 <input type="checkbox" checked={script.config.browser?.capture_interactions ?? false} aria-describedby="browser-capture-hint"
@@ -2522,7 +2522,7 @@ export function ScriptRuntimeSettingsView({
                       allow_reviewed_javascript: e.target.checked,
                     },
                   })} />
-                <span>Allow reviewed JavaScript</span>
+                <span>{runtimeConfigFieldDisplayLabel('config.browser.review_policy.allow_reviewed_javascript')}</span>
               </label>
               <label className="checkbox-label">
                 <input type="checkbox" checked={script.config.browser?.review_policy?.allow_review_required || false}
@@ -2533,27 +2533,27 @@ export function ScriptRuntimeSettingsView({
                       allow_review_required: e.target.checked,
                     },
                   })} />
-                <span>Allow review-required actions</span>
+                <span>{runtimeConfigFieldDisplayLabel('config.browser.review_policy.allow_review_required')}</span>
               </label>
               <label className="checkbox-label">
                 <input type="checkbox" checked={script.config.browser?.cache_enabled || false}
                   onChange={e => updateField('config.browser', { ...script.config.browser, cache_enabled: e.target.checked })} />
-                <span>Simulate browser cache</span>
+                <span>{runtimeConfigFieldDisplayLabel('config.browser.cache_enabled')}</span>
               </label>
               <label className="checkbox-label">
                 <input type="checkbox" checked={script.config.browser?.cache_content_urls || false}
                   onChange={e => updateField('config.browser', { ...script.config.browser, cache_content_urls: e.target.checked })} />
-                <span>Cache URLs requiring content</span>
+                <span>{runtimeConfigFieldDisplayLabel('config.browser.cache_content_urls')}</span>
               </label>
               <label className="checkbox-label">
                 <input type="checkbox" checked={script.config.browser?.check_newer_versions || false}
                   onChange={e => updateField('config.browser', { ...script.config.browser, check_newer_versions: e.target.checked })} />
-                <span>Check for newer cached pages</span>
+                <span>{runtimeConfigFieldDisplayLabel('config.browser.check_newer_versions')}</span>
               </label>
               <label className="checkbox-label">
                 <input type="checkbox" checked={script.config.browser?.new_user_per_iteration || false}
                   onChange={e => updateField('config.browser', { ...script.config.browser, new_user_per_iteration: e.target.checked })} />
-                <span>Simulate a new user each iteration</span>
+                <span>{runtimeConfigFieldDisplayLabel('config.browser.new_user_per_iteration')}</span>
               </label>
             </div>
             <p id="browser-capture-hint" className="form-hint full-width">
@@ -2846,7 +2846,7 @@ export function ScriptRuntimeSettingsView({
       <div className="section-body">
         <div className="logging-settings-layout">
           <label>
-            <span>Log level</span>
+            <span>{runtimeConfigFieldDisplayLabel('config.log.level')}</span>
             <select value={script.config.log?.level || 'standard'}
               onChange={e => updateField('config.log', { ...script.config.log, level: e.target.value })}>
               <option value="disabled">Disabled</option>
@@ -2854,13 +2854,13 @@ export function ScriptRuntimeSettingsView({
               <option value="extended">Extended (verbose)</option>
             </select>
           </label>
-          <label><span>Error history buffer (bytes)</span><input type="number" min={0} max={1048576} value={script.config.log?.error_buffer_bytes ?? ''} placeholder="102400 by default" onChange={e => updateField('config.log', { ...script.config.log, error_buffer_bytes: e.target.value === '' ? undefined : Number(e.target.value) })} /></label>
-          <label><span>Max response bytes</span><input type="number" min={0} max={1048576} aria-label="Max response bytes" value={script.config.log?.max_response_bytes ?? ''} placeholder="Engine bound (4 MiB)" onChange={e => updateField('config.log', { ...script.config.log, max_response_bytes: e.target.value === '' ? undefined : Math.min(1048576, Math.max(0, Number(e.target.value) || 0)) })} /><small>Empty or 0 keeps the engine&apos;s 4 MiB response-evidence bound; a value up to 1 MiB lowers it.</small></label>
+          <label><span>{runtimeConfigFieldDisplayLabel('config.log.error_buffer_bytes')}</span><input type="number" min={0} max={1048576} value={script.config.log?.error_buffer_bytes ?? ''} placeholder="102400 by default" onChange={e => updateField('config.log', { ...script.config.log, error_buffer_bytes: e.target.value === '' ? undefined : Number(e.target.value) })} /></label>
+          <label><span>{runtimeConfigFieldDisplayLabel('config.log.max_response_bytes')}</span><input type="number" min={0} max={1048576} aria-label={runtimeConfigFieldDisplayLabel('config.log.max_response_bytes')} value={script.config.log?.max_response_bytes ?? ''} placeholder="Engine bound (4 MiB)" onChange={e => updateField('config.log', { ...script.config.log, max_response_bytes: e.target.value === '' ? undefined : Math.min(1048576, Math.max(0, Number(e.target.value) || 0)) })} /><small>Empty or 0 keeps the engine&apos;s 4 MiB response-evidence bound; a value up to 1 MiB lowers it.</small></label>
           <div className="logging-checkbox-group runtime-checkbox-list">
             <label className="checkbox-label">
               <input type="checkbox" checked={script.config.log?.on_error_only || false}
                 onChange={e => updateField('config.log', { ...script.config.log, on_error_only: e.target.checked })} />
-              <span>Extended log on error only</span>
+              <span>{runtimeConfigFieldDisplayLabel('config.log.on_error_only')}</span>
             </label>
             {/* Governs RUN OUTPUT only and defaults OFF. Turning it on never edits the
                 script; the stored script always keeps its literal credential values. */}

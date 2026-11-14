@@ -446,10 +446,10 @@ describe('CreateTestGroupsEditor', () => {
       expect(dialog()?.textContent).toContain('Runtime settings · Buyers')
       // The listed script is a summary, so its full definition is read for the inherited layer.
       expect(calls.some(url => url.includes('/scripts/script-http'))).toBe(true)
-      expect(summarySource('Log level')).toBe('Group override')
+      expect(summarySource('VUser log level')).toBe('Group override')
       expect(summarySource('Think time')).toBe('Scenario default')
-      await click(dialog()!, 'Clear Log level override')
-      expect(summarySource('Log level')).toBe('Script default')
+      await click(dialog()!, 'Clear VUser log level override')
+      expect(summarySource('VUser log level')).toBe('Script default')
       expect(onUpdateGroup).not.toHaveBeenCalled()
       await click(dialog()!, 'Apply to group')
       expect(dialog()).toBeNull()
@@ -525,7 +525,7 @@ describe('CreateTestGroupsEditor', () => {
         )
       })
       await click(container, 'Runtime settings for Buyers')
-      await click(dialog()!, 'Clear Iterations override')
+      await click(dialog()!, 'Clear Iterations per VUser override')
       await click(dialog()!, 'Apply to group')
       const patch = onUpdateGroup.mock.calls[0][1]
       expect(patch.iterations).toBeUndefined()
@@ -550,7 +550,7 @@ describe('CreateTestGroupsEditor', () => {
         )
       })
       await click(container, 'Runtime settings for Buyers')
-      await click(dialog()!, 'Clear Iterations override')
+      await click(dialog()!, 'Clear Iterations per VUser override')
       await click(dialog()!, 'Apply to group')
       const patch = onUpdateGroup.mock.calls[0][1]
       expect(patch.runtimeSettings.override_fields).toEqual(['run_logic.auto_transactions'])

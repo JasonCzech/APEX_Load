@@ -79,7 +79,7 @@ export const runtimeSettingEffects: Record<string, string> = {
  'config.http.challenge_delay_ms': 'Adds a delay before a digest-authentication challenge response.',
  'config.error_handling.fail_transaction_on_error_message': 'Fails an open transaction when an error message is emitted.',
  'config.browser_emulation.cache.clear_cache_for_new_user': 'Clears browser-emulation cache when a new virtual user starts.',
- 'config.log.max_response_bytes': 'Truncates logged response bodies after this limit.',
+ 'config.log.max_response_bytes': 'Truncates logged response bodies after this limit; 0 uses the engine bound.',
  'config.http.receive_buffer_bytes': 'Sets the response read buffer size, affecting how data is read into memory.',
  'config.http.max_meta_refresh': 'Limits how many HTML meta-refresh redirects are followed per URL.',
  'config.http.content_check_error_limit': 'Caps how many content-check matches are reported as errors.',

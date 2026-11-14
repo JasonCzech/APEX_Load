@@ -71,7 +71,7 @@ describe('ScriptRuntimeSettingsView canonical pacing and exponential cap', () =>
     const modeSelect = Array.from(container.querySelectorAll<HTMLSelectElement>('select'))
       .find(sel => sel.closest('label')?.textContent?.includes('Pacing Mode'))!
     expect(modeSelect.value).toBe('tps')
-    expect(Array.from(container.querySelectorAll('label span')).some(span => span.textContent === 'Target TPS')).toBe(true)
+    expect(Array.from(container.querySelectorAll('label span')).some(span => span.textContent === 'Target iterations per second')).toBe(true)
     expect(container.querySelector('select[aria-label="Arrival process"]')).not.toBeNull()
     expect(container.querySelector('[data-testid="pacing-rate-stages-editor"]')).not.toBeNull()
     expect(latest?.config.pacing).toEqual({ type: 'TPS', tps: 5 })
