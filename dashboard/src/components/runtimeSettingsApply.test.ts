@@ -134,7 +134,7 @@ describe('materializeRuntimeSettingsForApply', () => {
     it('applies a listed path with no value as an explicit clear and a reset path as inherited', () => {
       const cleared = setOverrideField(undefined, 'http.default_headers', undefined)
       // A listed map with no value applies the empty (nil) map: the script's headers are gone.
-      expect(materializeRuntimeSettingsForApply(undefined, script, cleared)?.http?.default_headers ?? {}).toEqual({})
+      expect(materializeRuntimeSettingsForApply(undefined, script, cleared)?.http?.default_headers).toEqual({})
       const reset = resetOverrideField(cleared, 'http.default_headers')
       expect(materializeRuntimeSettingsForApply(undefined, script, reset)?.http?.default_headers).toEqual({ 'X-Script': 'yes' })
     })
@@ -232,7 +232,8 @@ describe('materializeRuntimeSettingsForApply', () => {
       expect(row?.override_fields).toEqual(expect.arrayContaining(['soap.version', 'soap.ws_security.username_token.password_type']))
       expect(row?.soap?.ws_security?.username_token?.username).toBeUndefined()
       expect(row?.soap?.ws_security?.username_token?.password).toBeUndefined()
-      expect(effectiveToken(row)).toEqual({ username: 'tgt-user', password: 'tgt-pass', password_type: 'PasswordDigest' })
+      // The copied token lists the source's unset created and nonce flags: the false the backend applies.
+      expect(effectiveToken(row)).toEqual({ username: 'tgt-user', password: 'tgt-pass', password_type: 'PasswordDigest', created: false, nonce: false })
       expect(materializeRuntimeSettingsForApply(undefined, targetScript, undefined, row)?.soap?.version).toBe('1.2')
     })
 
@@ -242,7 +243,7 @@ describe('materializeRuntimeSettingsForApply', () => {
       expect(row?.soap?.ws_security?.username_token?.username).toBe('own-user')
       expect(row?.override_fields).toContain('soap.ws_security.username_token.username')
       expect(row?.override_fields).not.toContain('soap.ws_security.username_token.password')
-      expect(effectiveToken(row)).toEqual({ username: 'own-user', password: 'tgt-pass', password_type: 'PasswordDigest' })
+      expect(effectiveToken(row)).toEqual({ username: 'own-user', password: 'tgt-pass', password_type: 'PasswordDigest', created: false, nonce: false })
     })
 
     describe('a target with no SOAP credentials of its own', () => {

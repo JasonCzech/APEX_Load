@@ -204,6 +204,19 @@ describe('buildEffectiveRuntimeSummary', () => {
     expect(entry(summary, 'http.keep_alive')).toMatchObject({ kind: 'cleared', provenance: 'group_override' })
   })
 
+  it('reads a listed boolean under a pointer block as Disabled when a lower layer carries the block, and as not set when none does', () => {
+    const row: PartialRuntimeSettingsOverride = { override_fields: ['jms.tls.insecure_skip_verify'] }
+    const withBlock = { base_url: '', jms: { tls: { insecure_skip_verify: true } } } as ScriptConfig
+    expect(entry(buildEffectiveRuntimeSummary({ name: 'Checkout', row, scriptConfig: withBlock }), 'jms.tls.insecure_skip_verify'))
+      .toMatchObject({ kind: 'value', text: 'Disabled', provenance: 'group_override' })
+    const scenarioBlock: PartialRuntimeSettingsOverride = { override_fields: ['jms.tls'], jms: { tls: { ca_file: '/ca.pem' } } } as PartialRuntimeSettingsOverride
+    expect(entry(buildEffectiveRuntimeSummary({ name: 'Checkout', row }, scenarioBlock), 'jms.tls.insecure_skip_verify'))
+      .toMatchObject({ kind: 'value', text: 'Disabled', provenance: 'group_override' })
+    const noBlock = { base_url: '', jms: { broker_url: 'tcp://broker' } } as ScriptConfig
+    expect(entry(buildEffectiveRuntimeSummary({ name: 'Checkout', row, scriptConfig: noBlock }), 'jms.tls.insecure_skip_verify'))
+      .toMatchObject({ kind: 'cleared', provenance: 'group_override' })
+  })
+
   it('reads a stored row with an empty override_fields list beside a section as the v1 row the backend applies', () => {
     const http = { http: { request_timeout_ms: 5000 } }
     const withEmptyList = buildEffectiveRuntimeSummary({ name: 'Checkout', row: { ...http, override_fields: [] } })

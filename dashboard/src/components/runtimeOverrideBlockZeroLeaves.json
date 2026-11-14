@@ -1,0 +1,337 @@
+{
+  "browser.session.identities": {
+    "kind": "list",
+    "blocks": [
+      "browser.session"
+    ]
+  },
+  "browser.session.jwt.audience": {
+    "kind": "string",
+    "blocks": [
+      "browser.session",
+      "browser.session.jwt"
+    ]
+  },
+  "browser.session.jwt.client_id": {
+    "kind": "string",
+    "blocks": [
+      "browser.session",
+      "browser.session.jwt"
+    ]
+  },
+  "browser.session.jwt.login_url": {
+    "kind": "string",
+    "blocks": [
+      "browser.session",
+      "browser.session.jwt"
+    ]
+  },
+  "browser.session.jwt.private_key": {
+    "kind": "string",
+    "blocks": [
+      "browser.session",
+      "browser.session.jwt"
+    ]
+  },
+  "browser.session.jwt.start_url": {
+    "kind": "string",
+    "blocks": [
+      "browser.session",
+      "browser.session.jwt"
+    ]
+  },
+  "browser.session.preflight_url": {
+    "kind": "string",
+    "blocks": [
+      "browser.session"
+    ]
+  },
+  "browser.session.start_gap_ms": {
+    "kind": "number",
+    "blocks": [
+      "browser.session"
+    ]
+  },
+  "browser.session.strategy": {
+    "kind": "string",
+    "blocks": [
+      "browser.session"
+    ]
+  },
+  "browser_emulation.browser_type": {
+    "kind": "string",
+    "blocks": [
+      "browser_emulation"
+    ]
+  },
+  "browser_emulation.browser_version": {
+    "kind": "string",
+    "blocks": [
+      "browser_emulation"
+    ]
+  },
+  "browser_emulation.custom_user_agent": {
+    "kind": "string",
+    "blocks": [
+      "browser_emulation"
+    ]
+  },
+  "browser_emulation.language": {
+    "kind": "string",
+    "blocks": [
+      "browser_emulation"
+    ]
+  },
+  "browser_emulation.mode": {
+    "kind": "string",
+    "blocks": [
+      "browser_emulation"
+    ]
+  },
+  "browser_emulation.platform": {
+    "kind": "string",
+    "blocks": [
+      "browser_emulation"
+    ]
+  },
+  "http.quic.alt_svc_cache": {
+    "kind": "string",
+    "blocks": [
+      "http.quic"
+    ]
+  },
+  "http.quic.handshake_timeout_ms": {
+    "kind": "number",
+    "blocks": [
+      "http.quic"
+    ]
+  },
+  "http.quic.keep_alive_ms": {
+    "kind": "number",
+    "blocks": [
+      "http.quic"
+    ]
+  },
+  "http.quic.max_idle_timeout_ms": {
+    "kind": "number",
+    "blocks": [
+      "http.quic"
+    ]
+  },
+  "jms.tls.ca_cert_secret": {
+    "kind": "string",
+    "blocks": [
+      "jms.tls"
+    ]
+  },
+  "jms.tls.insecure_skip_verify": {
+    "kind": "bool",
+    "blocks": [
+      "jms.tls"
+    ]
+  },
+  "jms.tls.trust_store_ref": {
+    "kind": "string",
+    "blocks": [
+      "jms.tls"
+    ]
+  },
+  "kafka.oauth.authentication_method": {
+    "kind": "string",
+    "blocks": [
+      "kafka.oauth"
+    ]
+  },
+  "kafka.oauth.client_id": {
+    "kind": "string",
+    "blocks": [
+      "kafka.oauth"
+    ]
+  },
+  "kafka.oauth.client_secret": {
+    "kind": "string",
+    "blocks": [
+      "kafka.oauth"
+    ]
+  },
+  "kafka.oauth.client_secret_ref": {
+    "kind": "string",
+    "blocks": [
+      "kafka.oauth"
+    ]
+  },
+  "kafka.oauth.mode": {
+    "kind": "string",
+    "blocks": [
+      "kafka.oauth"
+    ]
+  },
+  "kafka.oauth.scope": {
+    "kind": "string",
+    "blocks": [
+      "kafka.oauth"
+    ]
+  },
+  "kafka.oauth.token_url": {
+    "kind": "string",
+    "blocks": [
+      "kafka.oauth"
+    ]
+  },
+  "kafka.tls.ca_cert_file": {
+    "kind": "string",
+    "blocks": [
+      "kafka.tls"
+    ]
+  },
+  "kafka.tls.client_cert_file": {
+    "kind": "string",
+    "blocks": [
+      "kafka.tls"
+    ]
+  },
+  "kafka.tls.client_key_file": {
+    "kind": "string",
+    "blocks": [
+      "kafka.tls"
+    ]
+  },
+  "kafka.tls.insecure_skip_verify": {
+    "kind": "bool",
+    "blocks": [
+      "kafka.tls"
+    ]
+  },
+  "kafka.tls.max_version": {
+    "kind": "string",
+    "blocks": [
+      "kafka.tls"
+    ]
+  },
+  "kafka.tls.min_version": {
+    "kind": "string",
+    "blocks": [
+      "kafka.tls"
+    ]
+  },
+  "pacing.quota.adaptive_aimd": {
+    "kind": "bool",
+    "blocks": [
+      "pacing.quota"
+    ]
+  },
+  "pacing.quota.burst_tokens": {
+    "kind": "number",
+    "blocks": [
+      "pacing.quota"
+    ]
+  },
+  "pacing.quota.default_tokens": {
+    "kind": "number",
+    "blocks": [
+      "pacing.quota"
+    ]
+  },
+  "pacing.quota.estimated_tokens_per_request": {
+    "kind": "number",
+    "blocks": [
+      "pacing.quota"
+    ]
+  },
+  "pacing.quota.headroom_ratio": {
+    "kind": "number",
+    "blocks": [
+      "pacing.quota"
+    ]
+  },
+  "pacing.quota.rpm": {
+    "kind": "number",
+    "blocks": [
+      "pacing.quota"
+    ]
+  },
+  "pacing.quota.tpm": {
+    "kind": "number",
+    "blocks": [
+      "pacing.quota"
+    ]
+  },
+  "results.message_detail.max_item_bytes": {
+    "kind": "number",
+    "blocks": [
+      "results.message_detail"
+    ]
+  },
+  "results.message_detail.max_items": {
+    "kind": "number",
+    "blocks": [
+      "results.message_detail"
+    ]
+  },
+  "results.message_detail.max_total_bytes": {
+    "kind": "number",
+    "blocks": [
+      "results.message_detail"
+    ]
+  },
+  "results.message_detail.mode": {
+    "kind": "string",
+    "blocks": [
+      "results.message_detail"
+    ]
+  },
+  "results.message_detail.sample_rate": {
+    "kind": "number",
+    "blocks": [
+      "results.message_detail"
+    ]
+  },
+  "results.protocol_mix.min_samples": {
+    "kind": "number",
+    "blocks": [
+      "results.protocol_mix"
+    ]
+  },
+  "soap.ws_security.timestamp.ttl_seconds": {
+    "kind": "number",
+    "blocks": [
+      "soap.ws_security",
+      "soap.ws_security.timestamp"
+    ]
+  },
+  "soap.ws_security.username_token.created": {
+    "kind": "bool",
+    "blocks": [
+      "soap.ws_security",
+      "soap.ws_security.username_token"
+    ]
+  },
+  "soap.ws_security.username_token.nonce": {
+    "kind": "bool",
+    "blocks": [
+      "soap.ws_security",
+      "soap.ws_security.username_token"
+    ]
+  },
+  "soap.ws_security.username_token.password": {
+    "kind": "string",
+    "blocks": [
+      "soap.ws_security",
+      "soap.ws_security.username_token"
+    ]
+  },
+  "soap.ws_security.username_token.password_type": {
+    "kind": "string",
+    "blocks": [
+      "soap.ws_security",
+      "soap.ws_security.username_token"
+    ]
+  },
+  "soap.ws_security.username_token.username": {
+    "kind": "string",
+    "blocks": [
+      "soap.ws_security",
+      "soap.ws_security.username_token"
+    ]
+  }
+}

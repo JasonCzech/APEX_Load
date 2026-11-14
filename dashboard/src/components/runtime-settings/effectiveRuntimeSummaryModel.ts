@@ -504,7 +504,8 @@ export function buildEffectiveRuntimeSummary(group: EffectiveRuntimeGroupSource,
   const entries = new Map<string, EffectiveRuntimeEntry>()
 
   const resolveLayers = (path: string): ResolvedValue | undefined => {
-    const { index, value } = resolveRuntimeRowsValue(path, rows)
+    // The script decides whether a pointer block (jms.tls) exists for a listed leaf inside it.
+    const { index, value } = resolveRuntimeRowsValue(path, rows, group.scriptConfig)
     if (index >= 0) return { value, provenance: LAYER_PROVENANCE[index] }
     if (!group.scriptConfig) return undefined
     const script = effectiveRuntimeValue(path, { script: group.scriptConfig })

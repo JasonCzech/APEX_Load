@@ -300,6 +300,30 @@ function inheritLabel(inherited?: string): string {
   return inherited ? `Inherit (${inherited})` : 'Inherit'
 }
 
+/** An Inherit option naming the inherited value by its option label (NTLM, PAC script), not the stored value. */
+function inheritOptionLabel(options: ReadonlyArray<{ value: string; label: string }>, inherited?: string): string {
+  if (!inherited) return inheritLabel()
+  const wanted = inherited.trim().toLowerCase()
+  return inheritLabel(options.find(option => option.value.toLowerCase() === wanted)?.label ?? inherited)
+}
+
+const PROXY_MODE_OPTIONS: ReadonlyArray<{ value: string; label: string }> = [
+  { value: 'none', label: 'None' },
+  { value: 'system', label: 'System' },
+  { value: 'pac', label: 'PAC script' },
+  { value: 'custom', label: 'Custom' },
+]
+
+/** Auth types a group can choose; "None" (the explicit empty value) is offered apart from these. */
+const AUTH_TYPE_OPTIONS: ReadonlyArray<{ value: string; label: string }> = [
+  { value: 'basic', label: 'Basic' },
+  { value: 'bearer', label: 'Bearer' },
+  { value: 'ntlm', label: 'NTLM' },
+  { value: 'negotiate', label: 'Negotiate (NTLM)' },
+  { value: 'negotiate_any', label: 'Any challenge (Basic, Digest, NTLM, Negotiate)' },
+  { value: 'digest', label: 'Digest' },
+]
+
 /** A typed timeout: 0 (or less) means "no timeout override" to every protocol, so it returns the field to inherited. */
 function timeoutPatchValue(raw: string): number | undefined {
   if (raw === '') return undefined
@@ -2073,7 +2097,7 @@ export default function RuntimeSettingsGroupEditor({
                       <label>
                         <span>TLS min version</span>
                         <select className="settings-input" value={draft.http?.tls?.min_version || ''} onChange={event => patchTls({ min_version: event.target.value || undefined })}>
-                          <option value="">{inheritLabel(inheritedHttp.tls?.min_version)}</option>
+                          <option value="">{inheritOptionLabel(TLS_VERSION_OPTIONS, inheritedHttp.tls?.min_version)}</option>
                           {TLS_VERSION_OPTIONS.map(option => <option key={option.value} value={option.value}>{option.label}</option>)}
                         </select>
                       </label>
@@ -2082,7 +2106,7 @@ export default function RuntimeSettingsGroupEditor({
                       <label>
                         <span>TLS max version</span>
                         <select className="settings-input" value={overridden('http.tls.max_version') ? String(overrideValue('http.tls.max_version') ?? '') : ''} onChange={event => patchTls({ max_version: event.target.value || undefined })}>
-                          <option value="">Inherit{inheritedHttp.tls?.max_version ? ` (${inheritedHttp.tls.max_version})` : ''}</option>
+                          <option value="">{inheritOptionLabel(TLS_VERSION_OPTIONS, inheritedHttp.tls?.max_version)}</option>
                           {TLS_VERSION_OPTIONS.map(option => <option key={option.value} value={option.value}>{option.label}</option>)}
                         </select>
                       </label>
@@ -2104,11 +2128,8 @@ export default function RuntimeSettingsGroupEditor({
                   {field('http.proxy_mode', 'Proxy mode', <label>
                     <span>Proxy mode</span>
                     <select className="settings-input" value={draft.http?.proxy_mode || ''} onChange={event => patchHttp({ proxy_mode: event.target.value || undefined })}>
-                      <option value="">{inheritLabel(inheritedHttp.proxy_mode)}</option>
-                      <option value="none">None</option>
-                      <option value="system">System</option>
-<option value="pac">PAC script</option>
-                      <option value="custom">Custom</option>
+                      <option value="">{inheritOptionLabel(PROXY_MODE_OPTIONS, inheritedHttp.proxy_mode)}</option>
+                      {PROXY_MODE_OPTIONS.map(option => <option key={option.value} value={option.value}>{option.label}</option>)}
                     </select>
                   </label>)}
                   {field('http.proxy.pac_url', 'PAC URL', <label><span>PAC URL</span><input className="settings-input" value={draft.http?.proxy?.pac_url || ''} onChange={event => patchProxy({ pac_url: event.target.value || undefined })} placeholder={inh(inheritedHttp.proxy?.pac_url)} /></label>)}
@@ -2134,14 +2155,9 @@ export default function RuntimeSettingsGroupEditor({
                   {field('http.auth.type', 'Auth type', <label>
                     <span>Auth type</span>
                     <select className="settings-input" value={overridden('http.auth.type') && !draft.http?.auth?.type ? EXPLICIT_EMPTY_OPTION : draft.http?.auth?.type || ''} onChange={event => (event.target.value === EXPLICIT_EMPTY_OPTION ? commit(setOverrideField(overrides[index], 'http.auth.type', '')) : patchAuth({ type: event.target.value || undefined }))}>
-                      <option value="">{inheritLabel(inheritedHttp.auth?.type)}</option>
+                      <option value="">{inheritOptionLabel(AUTH_TYPE_OPTIONS, inheritedHttp.auth?.type)}</option>
                       <option value={EXPLICIT_EMPTY_OPTION}>None</option>
-                      <option value="basic">Basic</option>
-                      <option value="bearer">Bearer</option>
-                      <option value="ntlm">NTLM</option>
-                      <option value="negotiate">Negotiate (NTLM)</option>
-                      <option value="negotiate_any">Any challenge (Basic, Digest, NTLM, Negotiate)</option>
-                      <option value="digest">Digest</option>
+                      {AUTH_TYPE_OPTIONS.map(option => <option key={option.value} value={option.value}>{option.label}</option>)}
                     </select>
                   </label>)}
                   {field('http.auth.username', 'Auth username', (

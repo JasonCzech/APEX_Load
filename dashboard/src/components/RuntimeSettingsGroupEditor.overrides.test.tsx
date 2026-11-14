@@ -1045,7 +1045,7 @@ describe('RuntimeSettingsGroupEditor explicit zero and empty overrides', () => {
   })
 
   it('turns a pinned HTTP version or auth scheme off with an explicit empty choice, and names what Inherit inherits', () => {
-    mount({ group: { ...HTTP_GROUP, scriptConfig: { base_url: '', http: { version: '2', auth: { type: 'basic' }, proxy_mode: 'system', tls: { min_version: '1.2' } } } } })
+    mount({ group: { ...HTTP_GROUP, scriptConfig: { base_url: '', http: { version: '2', auth: { type: 'ntlm' }, proxy_mode: 'pac', tls: { min_version: '1.2' } } } } })
     clickTab('HTTP Transport')
     clickTab('Connection')
     const version = control<HTMLSelectElement>('HTTP version', 'select')
@@ -1059,13 +1059,13 @@ describe('RuntimeSettingsGroupEditor explicit zero and empty overrides', () => {
 
     clickTab('Authentication')
     const auth = control<HTMLSelectElement>('Auth type', 'select')
-    expect(auth.options[0].textContent).toBe('Inherit (basic)')
+    expect(auth.options[0].textContent).toBe('Inherit (NTLM)')
     setSelect(auth, optionByText(auth, 'None').value)
     expect(latest?.override_fields).toEqual(['http.auth.type'])
     expect(control<HTMLSelectElement>('Auth type', 'select').selectedOptions[0].textContent).toBe('None')
 
     clickTab('Proxy')
-    expect(control<HTMLSelectElement>('Proxy mode', 'select').options[0].textContent).toBe('Inherit (system)')
+    expect(control<HTMLSelectElement>('Proxy mode', 'select').options[0].textContent).toBe('Inherit (PAC script)')
     clickTab('TLS / SSL')
     expect(control<HTMLSelectElement>('TLS min version', 'select').options[0].textContent).toBe('Inherit (1.2)')
   })
