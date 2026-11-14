@@ -445,6 +445,83 @@ export function booleanSelectValue(value?: boolean): '' | 'true' | 'false' {
   return value ? 'true' : 'false'
 }
 
+function carriesRedactionMask(value: string): boolean {
+  const upper = value.toUpperCase()
+  return upper.includes('[REDACTED]') || upper.includes('%5BREDACTED%5D')
+}
+
+export interface CopiedMaskedCredentials {
+  runtime?: RuntimeSettingsOverride
+  /** Partial-row paths no longer overridden: the script's own value applies. */
+  dropped: string[]
+  /** Masked values left in place, which must be re-entered or cleared before saving. */
+  reenter: string[]
+}
+
+// A copy is a new scenario, so the server has no saved value to keep behind a
+// copied mask and refuses it. A partial row stops overriding a masked path it
+// lists by itself; any other mask (a whole-section row, a list element, a path
+// covered by a listed parent) stays for the author to re-enter or clear.
+export function withoutCopiedMaskedCredentials(runtime?: RuntimeSettingsOverride): CopiedMaskedCredentials {
+  if (!runtime) return { runtime, dropped: [], reenter: [] }
+  const clone = structuredClone(runtime) as RuntimeSettingsOverride & Record<string, unknown>
+  const fields = Array.isArray(clone.override_fields) ? [...clone.override_fields] : []
+  const masked: Array<{ path: string, remove?: () => void }> = []
+  const walk = (node: unknown, path: string, remove?: () => void) => {
+    if (typeof node === 'string') {
+      if (carriesRedactionMask(node)) masked.push({ path, remove })
+      return
+    }
+    if (Array.isArray(node)) {
+      node.forEach((item, index) => walk(item, `${path}.${index}`))
+      return
+    }
+    if (node && typeof node === 'object') {
+      const record = node as Record<string, unknown>
+      for (const key of Object.keys(record)) {
+        if (!path && key === 'override_fields') continue
+        walk(record[key], path ? `${path}.${key}` : key, () => { delete record[key] })
+      }
+    }
+  }
+  walk(clone, '')
+  const dropped: string[] = []
+  const reenter: string[] = []
+  for (const leaf of masked) {
+    const fieldIndex = fields.findIndex(field => field.trim().toLowerCase() === leaf.path.toLowerCase())
+    if (fieldIndex >= 0 && leaf.remove) {
+      leaf.remove()
+      fields.splice(fieldIndex, 1)
+      dropped.push(leaf.path)
+    } else {
+      reenter.push(leaf.path)
+    }
+  }
+  if (dropped.length === 0) return { runtime: clone, dropped, reenter }
+  // An empty list would turn the row into a whole-section override.
+  if (fields.length === 0) return { runtime: undefined, dropped, reenter }
+  return { runtime: { ...clone, override_fields: fields } as RuntimeSettingsOverride, dropped, reenter }
+}
+
+// What Copy from scenario did with the source's masked credentials, for the
+// builder's notice; empty when nothing was masked.
+export function copiedMaskedCredentialNotice(scenario: StoredScenario): string {
+  const rows = [
+    { name: 'Scenario defaults', runtime: scenario.runtime_settings },
+    ...[...(scenario.scripts || [])]
+      .sort((left, right) => (left.order ?? 0) - (right.order ?? 0))
+      .map((group, index) => ({ name: group.name || `Group ${index + 1}`, runtime: group.runtime_settings })),
+  ]
+  const parts: string[] = []
+  for (const row of rows) {
+    const { dropped, reenter } = withoutCopiedMaskedCredentials(row.runtime)
+    if (dropped.length > 0) parts.push(`${row.name}: ${dropped.join(', ')} not copied; the script's own value applies.`)
+    if (reenter.length > 0) parts.push(`${row.name}: re-enter or clear ${reenter.join(', ')} before saving.`)
+  }
+  if (parts.length === 0) return ''
+  return `Stored credentials are not copied to a new scenario. ${parts.join(' ')}`
+}
+
 export function scenarioFormStateFromStoredScenario(
   scenario: StoredScenario,
   fallbackScriptId: string,
@@ -452,7 +529,9 @@ export function scenarioFormStateFromStoredScenario(
 ): ScenarioFormState {
   const groups = [...(scenario.scripts || [])]
     .sort((left, right) => (left.order ?? 0) - (right.order ?? 0))
+    .map(group => cloneDraft ? { ...group, runtime_settings: withoutCopiedMaskedCredentials(group.runtime_settings).runtime } : group)
     .map(group => scenarioFormGroupFromStored(group, fallbackScriptId))
+  const rootRuntime = cloneDraft ? withoutCopiedMaskedCredentials(scenario.runtime_settings).runtime : scenario.runtime_settings
 
   return {
     name: cloneDraft ? `${scenario.name} (Copy)` : scenario.name,
@@ -475,7 +554,7 @@ export function scenarioFormStateFromStoredScenario(
     joint_evidence: scenario.joint_evidence ? structuredClone(scenario.joint_evidence) : undefined,
     telemetry_acceptance_policy_id: scenario.telemetry_acceptance_policy_id || undefined,
     telemetry_budget_policy_id: scenario.telemetry_budget_policy_id || undefined,
-    runtime_settings: scenario.runtime_settings ? structuredClone(scenario.runtime_settings) : undefined,
+    runtime_settings: rootRuntime ? structuredClone(rootRuntime) : undefined,
     assignment: cloneAssignment(scenario.assignment),
     data_pools: scenario.data_pools?.map(binding => cloneDraft ? {
       pool_id: binding.pool_id,

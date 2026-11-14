@@ -152,7 +152,7 @@ func protectRuntimeOverrideSecretsSealing(scope, sealScope string, groupIndex in
 		if runtimeOverrideAnySecretPattern.MatchString(value) {
 			return "", fmt.Errorf("runtime override %s mixes literal material with a secret reference; enter only {{secret.NAME}} references (with at most a scheme such as Bearer, cookie names or URL parts around them) or a typed value", path)
 		}
-		if strings.EqualFold(strings.TrimSpace(value), scrub.Redacted) {
+		if isRedactionSentinel(value) {
 			if !deferRedacted {
 				return "", fmt.Errorf("runtime override %s contains a redaction sentinel; enter or clear the credential", path)
 			}

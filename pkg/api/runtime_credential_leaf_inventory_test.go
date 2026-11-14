@@ -195,7 +195,7 @@ func TestRuntimeOverridePACURLCredentialsRoundTrip(t *testing.T) {
 		t.Fatalf("masked PAC URL = %q", masked)
 	}
 	echo := &dsl.HTTPConfig{Proxy: dsl.ProxyConfig{PACURL: masked}}
-	reconcileHTTPSecrets(echo, overrides.HTTP)
+	reconcileHTTPSecrets(echo, overrides.HTTP, nil)
 	if echo.Proxy.PACURL != stored {
 		t.Fatalf("reconciled PAC URL = %q, want the stored value", echo.Proxy.PACURL)
 	}

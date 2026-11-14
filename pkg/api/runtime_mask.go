@@ -22,7 +22,10 @@ package api
 // secret-bearing sections (auth/proxy/TLS) added in Phase 2.
 
 import (
+	"fmt"
 	"net/url"
+	"regexp"
+	"slices"
 	"strings"
 	"time"
 
@@ -534,11 +537,68 @@ func maskURLSecrets(raw string) string {
 }
 
 func isMaskedURLUserinfo(raw string) bool {
-	if raw == scrub.Redacted {
+	if isRedactionSentinel(raw) {
 		return true
 	}
 	parsed, err := parseURLWithMaskedUserinfo(strings.TrimSpace(raw))
-	return err == nil && parsed.User != nil && parsed.User.Username() == scrub.Redacted
+	return err == nil && parsed.User != nil && isRedactionSentinel(parsed.User.Username())
+}
+
+// isRedactionSentinel reports whether value is the redaction sentinel. The
+// reconcile and seal passes both use it, so a padded or lower-case echo is
+// restored like the canonical one rather than skipping reconcile and being
+// sealed as a reference with no value.
+func isRedactionSentinel(value string) bool {
+	return strings.EqualFold(strings.TrimSpace(value), scrub.Redacted)
+}
+
+// containsRedactionSentinel reports whether value carries the sentinel
+// anywhere, raw or percent-encoded, in any case.
+func containsRedactionSentinel(value string) bool {
+	upper := strings.ToUpper(value)
+	return strings.Contains(upper, scrub.Redacted) || strings.Contains(upper, redactionSentinelEscaped)
+}
+
+// redactionSentinelEscaped is the sentinel as it appears percent-encoded in a
+// URL component.
+const redactionSentinelEscaped = "%5BREDACTED%5D"
+
+// isURLComponentSentinel reports a URL query/fragment value or userinfo part
+// that is the sentinel, raw or percent-encoded.
+func isURLComponentSentinel(value string) bool {
+	if isRedactionSentinel(value) {
+		return true
+	}
+	decoded, err := url.QueryUnescape(value)
+	return err == nil && isRedactionSentinel(decoded)
+}
+
+// maskedURLUserinfoPattern finds the authority sentinel (alone or as
+// sentinel:sentinel) in any case, so it can be encoded before parsing.
+var maskedURLUserinfoPattern = regexp.MustCompile(`(?i)\[redacted\](:\[redacted\])?@`)
+
+// runtimeReconcileReport collects the paths of masked credentials reconcile
+// could not restore: the client echoed the sentinel but no saved value exists
+// at that place (a renamed group or key, a changed script, a copied row). A
+// request write refuses them rather than storing an empty credential.
+type runtimeReconcileReport struct {
+	unresolved []string
+}
+
+func (r *runtimeReconcileReport) unmatched(path string) {
+	if r == nil || slices.Contains(r.unresolved, path) {
+		return
+	}
+	r.unresolved = append(r.unresolved, path)
+}
+
+// err names the unresolved masked credentials of owner ("scenario", or
+// `group "name"`), or returns nil when every sentinel was restored.
+func (r *runtimeReconcileReport) err(owner string) error {
+	if r == nil || len(r.unresolved) == 0 {
+		return nil
+	}
+	return fmt.Errorf("%s runtime override %s: the masked credential has no saved value to keep (the group, its script or the key changed, or the row was copied); re-enter or clear the credential", owner, strings.Join(r.unresolved, ", "))
 }
 
 // parseURLWithMaskedUserinfo accepts the display-safe raw sentinel emitted by
@@ -548,8 +608,12 @@ func isMaskedURLUserinfo(raw string) bool {
 func parseURLWithMaskedUserinfo(raw string) (*url.URL, error) {
 	escapedUser := url.User(scrub.Redacted).String()
 	escapedPassword := url.UserPassword(scrub.Redacted, scrub.Redacted).String()
-	raw = strings.ReplaceAll(raw, scrub.Redacted+":"+scrub.Redacted+"@", escapedPassword+"@")
-	raw = strings.ReplaceAll(raw, scrub.Redacted+"@", escapedUser+"@")
+	raw = maskedURLUserinfoPattern.ReplaceAllStringFunc(raw, func(match string) string {
+		if strings.Contains(match, ":") {
+			return escapedPassword + "@"
+		}
+		return escapedUser + "@"
+	})
 	return url.Parse(raw)
 }
 
@@ -558,27 +622,57 @@ func parseURLWithMaskedUserinfo(raw string) (*url.URL, error) {
 // survive an ordinary read/edit/write cycle, while an orphaned sentinel is
 // removed rather than persisted as a runnable credential.
 func reconcileMaskedURL(incoming, prior string) string {
-	if !strings.Contains(incoming, scrub.Redacted) && !isMaskedURLUserinfo(incoming) {
-		return incoming
+	reconciled, _ := reconcileMaskedURLChecked(incoming, prior)
+	return reconciled
+}
+
+// reconcileMaskedURLChecked is reconcileMaskedURL that also reports whether
+// every sentinel was restored. A sentinel with no prior component, a
+// placeholder password beside a different typed user name, or a value that no
+// longer parses reports false.
+func reconcileMaskedURLChecked(incoming, prior string) (string, bool) {
+	if !containsRedactionSentinel(incoming) && !isMaskedURLUserinfo(incoming) {
+		return incoming, true
 	}
-	if incoming == scrub.Redacted {
-		return prior
+	if isRedactionSentinel(incoming) {
+		return prior, strings.TrimSpace(prior) != ""
 	}
 	parsed, err := parseURLWithMaskedUserinfo(strings.TrimSpace(incoming))
 	if err != nil {
-		return prior
+		return prior, false
 	}
 	var previous *url.URL
 	if strings.TrimSpace(prior) != "" {
 		previous, err = url.Parse(strings.TrimSpace(prior))
 		if err != nil {
-			return prior
+			return prior, false
 		}
 	}
-	if parsed.User != nil && parsed.User.Username() == scrub.Redacted {
-		parsed.User = nil
-		if previous != nil {
-			parsed.User = previous.User
+	resolved := true
+	if parsed.User != nil {
+		password, hasPassword := parsed.User.Password()
+		switch {
+		case isURLComponentSentinel(parsed.User.Username()):
+			parsed.User = nil
+			if previous != nil && previous.User != nil {
+				parsed.User = previous.User
+			} else {
+				resolved = false
+			}
+		case hasPassword && isURLComponentSentinel(password):
+			// A placeholder password beside a typed user name keeps the
+			// saved password only for the same user; any other user name
+			// is a new credential whose password was never entered.
+			priorPassword, priorHasPassword := "", false
+			if previous != nil && previous.User != nil {
+				priorPassword, priorHasPassword = previous.User.Password()
+			}
+			if priorHasPassword && previous.User.Username() == parsed.User.Username() {
+				parsed.User = url.UserPassword(parsed.User.Username(), priorPassword)
+			} else {
+				parsed.User = url.User(parsed.User.Username())
+				resolved = false
+			}
 		}
 	}
 	priorQuery := ""
@@ -587,15 +681,16 @@ func reconcileMaskedURL(incoming, prior string) string {
 		priorQuery = previous.RawQuery
 		priorFragment = previous.Fragment
 	}
-	parsed.RawQuery = reconcileMaskedURLSegment(parsed.RawQuery, priorQuery)
-	parsed.Fragment = reconcileMaskedURLSegment(parsed.Fragment, priorFragment)
+	var queryResolved, fragmentResolved bool
+	parsed.RawQuery, queryResolved = reconcileMaskedURLSegment(parsed.RawQuery, priorQuery)
+	parsed.Fragment, fragmentResolved = reconcileMaskedURLSegment(parsed.Fragment, priorFragment)
 	parsed.RawFragment = ""
-	return parsed.String()
+	return parsed.String(), resolved && queryResolved && fragmentResolved
 }
 
-func reconcileMaskedURLSegment(incoming, prior string) string {
-	if !strings.Contains(incoming, scrub.Redacted) {
-		return incoming
+func reconcileMaskedURLSegment(incoming, prior string) (string, bool) {
+	if !containsRedactionSentinel(incoming) {
+		return incoming, true
 	}
 	priorValues := make(map[string][]string)
 	for _, part := range strings.Split(prior, "&") {
@@ -609,6 +704,7 @@ func reconcileMaskedURLSegment(incoming, prior string) string {
 	occurrences := make(map[string]int)
 	parts := strings.Split(incoming, "&")
 	out := make([]string, 0, len(parts))
+	resolved := true
 	for _, part := range parts {
 		key, value, hasValue := strings.Cut(part, "=")
 		lookupKey := ""
@@ -617,9 +713,10 @@ func reconcileMaskedURLSegment(incoming, prior string) string {
 		}
 		index := occurrences[lookupKey]
 		occurrences[lookupKey] = index + 1
-		if (hasValue && value == scrub.Redacted) || (!hasValue && part == scrub.Redacted) {
+		if (hasValue && isURLComponentSentinel(value)) || (!hasValue && isURLComponentSentinel(part)) {
 			values := priorValues[lookupKey]
-			if index >= len(values) {
+			if index >= len(values) || values[index] == "" {
+				resolved = false
 				continue
 			}
 			if hasValue {
@@ -631,7 +728,7 @@ func reconcileMaskedURLSegment(incoming, prior string) string {
 		}
 		out = append(out, part)
 	}
-	return strings.Join(out, "&")
+	return strings.Join(out, "&"), resolved
 }
 
 func normalizedURLParamKey(raw string) string {
@@ -874,6 +971,12 @@ func buildManagedTestSparkline(history []*LiveMetrics, live *LiveMetrics, limit 
 // Non-Env fields pass through unchanged. The returned override is a clone; inputs
 // are never mutated.
 func reconcileGroupRuntimeSecrets(incoming, prior *RuntimeSettingsOverride) *RuntimeSettingsOverride {
+	return reconcileGroupRuntimeSecretsReporting(incoming, prior, nil)
+}
+
+// reconcileGroupRuntimeSecretsReporting is reconcileGroupRuntimeSecrets that
+// records in report every sentinel it could not restore from prior.
+func reconcileGroupRuntimeSecretsReporting(incoming, prior *RuntimeSettingsOverride, report *runtimeReconcileReport) *RuntimeSettingsOverride {
 	if incoming == nil {
 		return nil
 	}
@@ -883,21 +986,21 @@ func reconcileGroupRuntimeSecrets(incoming, prior *RuntimeSettingsOverride) *Run
 		if prior != nil {
 			priorHTTP = prior.HTTP
 		}
-		reconcileHTTPSecrets(result.HTTP, priorHTTP)
+		reconcileHTTPSecrets(result.HTTP, priorHTTP, report)
 	}
 	if result.SOAP != nil {
 		var priorSOAP *dsl.SOAPConfig
 		if prior != nil {
 			priorSOAP = prior.SOAP
 		}
-		reconcileSOAPSecrets(result.SOAP, priorSOAP)
+		reconcileSOAPSecrets(result.SOAP, priorSOAP, report)
 	}
 	if result.BrowserConfig != nil {
 		var priorBrowser *dsl.BrowserConfig
 		if prior != nil {
 			priorBrowser = prior.BrowserConfig
 		}
-		reconcileBrowserSecrets(result.BrowserConfig, priorBrowser)
+		reconcileBrowserSecrets(result.BrowserConfig, priorBrowser, report)
 	}
 	if result.JavaVuser != nil {
 		var priorJava *RuntimeJavaVuserOverride
@@ -906,12 +1009,15 @@ func reconcileGroupRuntimeSecrets(incoming, prior *RuntimeSettingsOverride) *Run
 		}
 		reconcileJavaVuserRuntimeSecrets(result.JavaVuser, priorJava)
 	}
-	reconcileRuntimeProtocolSecrets(result, prior)
+	reconcileRuntimeProtocolSecretsReporting(result, prior, report)
 	priorBaseURL := ""
 	if prior != nil {
 		priorBaseURL = prior.BaseURL
 	}
-	result.BaseURL = reconcileMaskedURL(result.BaseURL, priorBaseURL)
+	var baseURLResolved bool
+	if result.BaseURL, baseURLResolved = reconcileMaskedURLChecked(result.BaseURL, priorBaseURL); !baseURLResolved {
+		report.unmatched("base_url")
+	}
 	if len(result.Env) > 0 {
 		var priorEnv map[string]string
 		if prior != nil {
@@ -919,11 +1025,12 @@ func reconcileGroupRuntimeSecrets(incoming, prior *RuntimeSettingsOverride) *Run
 		}
 		for key, value := range result.Env {
 			switch {
-			case value == scrub.Redacted:
+			case isRedactionSentinel(value):
 				if priorValue, ok := priorEnv[key]; ok {
 					result.Env[key] = priorValue
 				} else {
 					delete(result.Env, key)
+					report.unmatched("env." + key)
 				}
 			case value == "":
 				delete(result.Env, key)
@@ -949,7 +1056,7 @@ func reconcileJavaVuserRuntimeSecrets(incoming, prior *RuntimeJavaVuserOverride)
 		return
 	}
 	for index, parameter := range incoming.AdditionalVMParameters {
-		if parameter != scrub.Redacted {
+		if !isRedactionSentinel(parameter) {
 			continue
 		}
 		priorParameter := prior.AdditionalVMParameters[index]
@@ -961,8 +1068,9 @@ func reconcileJavaVuserRuntimeSecrets(incoming, prior *RuntimeJavaVuserOverride)
 }
 
 // reconcileHTTPSecrets restores HTTP secret fields the client echoed back as the
-// redaction sentinel from the prior stored section; "" clears, any other value persists.
-func reconcileHTTPSecrets(incoming, prior *dsl.HTTPConfig) {
+// redaction sentinel from the prior stored section; "" clears, any other value
+// persists. A sentinel with no prior value is cleared and recorded in report.
+func reconcileHTTPSecrets(incoming, prior *dsl.HTTPConfig, report *runtimeReconcileReport) {
 	if incoming == nil {
 		return
 	}
@@ -974,39 +1082,33 @@ func reconcileHTTPSecrets(incoming, prior *dsl.HTTPConfig) {
 		priorProxyUsername = prior.Proxy.Username
 		priorProxyPassword = prior.Proxy.Password
 	}
-	if incoming.Auth.Username == scrub.Redacted {
-		incoming.Auth.Username = priorAuthUsername
-	}
-	if incoming.Auth.Password == scrub.Redacted {
-		incoming.Auth.Password = priorAuthPassword
-	}
-	if incoming.Auth.Token == scrub.Redacted {
-		incoming.Auth.Token = priorAuthToken
-	}
-	if incoming.Proxy.Username == scrub.Redacted {
-		incoming.Proxy.Username = priorProxyUsername
-	}
-	if incoming.Proxy.Password == scrub.Redacted {
-		incoming.Proxy.Password = priorProxyPassword
-	}
+	restoreSecret(&incoming.Auth.Username, priorAuthUsername, "http.auth.username", report)
+	restoreSecret(&incoming.Auth.Password, priorAuthPassword, "http.auth.password", report)
+	restoreSecret(&incoming.Auth.Token, priorAuthToken, "http.auth.token", report)
+	restoreSecret(&incoming.Proxy.Username, priorProxyUsername, "http.proxy.username", report)
+	restoreSecret(&incoming.Proxy.Password, priorProxyPassword, "http.proxy.password", report)
 	priorProxyURL, priorPACURL := "", ""
 	if prior != nil {
 		priorProxyURL, priorPACURL = prior.Proxy.URL, prior.Proxy.PACURL
 	}
-	incoming.Proxy.URL = reconcileMaskedURL(incoming.Proxy.URL, priorProxyURL)
-	incoming.Proxy.PACURL = reconcileMaskedURL(incoming.Proxy.PACURL, priorPACURL)
+	restoreURL(&incoming.Proxy.URL, priorProxyURL, "http.proxy.url", report)
+	restoreURL(&incoming.Proxy.PACURL, priorPACURL, "http.proxy.pac_url", report)
 	for name, value := range incoming.DefaultHeaders {
 		priorValue, hasPrior := caseInsensitiveMapValue(priorDefaultHeaders(prior), name)
-		if strings.EqualFold(strings.TrimSpace(name), "Cookie") && value != scrub.Redacted && value != "" {
-			if reconciled, keep := reconcileMaskedCookieHeader(value, []string{priorValue}); keep {
+		if strings.EqualFold(strings.TrimSpace(name), "Cookie") && !isRedactionSentinel(value) && value != "" {
+			reconciled, keep, resolved := reconcileMaskedCookieHeaderChecked(value, []string{priorValue})
+			if keep {
 				incoming.DefaultHeaders[name] = reconciled
 			} else {
 				delete(incoming.DefaultHeaders, name)
 			}
+			if !resolved {
+				report.unmatched("http.default_headers." + name)
+			}
 			continue
 		}
-		switch value {
-		case scrub.Redacted:
+		switch {
+		case isRedactionSentinel(value):
 			// A sentinel is a preservation request, never a literal header
 			// value. Restore only a unique secret-bearing value at the same
 			// case-insensitive header path; otherwise discard it fail-closed.
@@ -1014,8 +1116,9 @@ func reconcileHTTPSecrets(incoming, prior *dsl.HTTPConfig) {
 				incoming.DefaultHeaders[name] = priorValue
 			} else {
 				delete(incoming.DefaultHeaders, name)
+				report.unmatched("http.default_headers." + name)
 			}
-		case "":
+		case value == "":
 			if runtimeHTTPHeaderSecretBearing(name, value) ||
 				(hasPrior && runtimeHTTPHeaderSecretBearing(name, priorValue)) {
 				delete(incoming.DefaultHeaders, name)
@@ -1041,7 +1144,7 @@ func reconcileHTTPSecrets(incoming, prior *dsl.HTTPConfig) {
 		occurrences[canonical]++
 		priorValue, hasPrior := priorDefaultHeaderListValue(prior, header.Name, ordinal)
 		priorSecretBearing := hasPrior && runtimeHTTPHeaderSecretBearing(header.Name, priorValue)
-		if header.Value == scrub.Redacted {
+		if isRedactionSentinel(header.Value) {
 			// Header names plus ordinals are only stable while the number of
 			// same-name rows is unchanged. This prevents a remaining sentinel
 			// from adopting a deleted sibling's credential.
@@ -1050,6 +1153,8 @@ func reconcileHTTPSecrets(incoming, prior *dsl.HTTPConfig) {
 			if priorSecretBearing && countStable {
 				header.Value = priorValue
 				filtered = append(filtered, header)
+			} else {
+				report.unmatched("http.default_header_list." + strings.TrimSpace(header.Name))
 			}
 			continue
 		}
@@ -1061,10 +1166,14 @@ func reconcileHTTPSecrets(incoming, prior *dsl.HTTPConfig) {
 			filtered = append(filtered, header)
 			continue
 		}
-		if canonical == "cookie" && header.Value != scrub.Redacted && header.Value != "" {
-			if reconciled, keep := reconcileMaskedCookieHeader(header.Value, priorCookieValues); keep {
+		if canonical == "cookie" && header.Value != "" {
+			reconciled, keep, resolved := reconcileMaskedCookieHeaderChecked(header.Value, priorCookieValues)
+			if keep {
 				header.Value = reconciled
 				filtered = append(filtered, header)
+			}
+			if !resolved {
+				report.unmatched("http.default_header_list." + strings.TrimSpace(header.Name))
 			}
 			continue
 		}
@@ -1085,7 +1194,7 @@ func reconcileHTTPSecrets(incoming, prior *dsl.HTTPConfig) {
 // reconcileSOAPSecrets restores SOAP WS-Security UsernameToken secret fields the
 // client echoed back as the redaction sentinel from the prior stored section;
 // "" clears, any other value persists.
-func reconcileSOAPSecrets(incoming, prior *dsl.SOAPConfig) {
+func reconcileSOAPSecrets(incoming, prior *dsl.SOAPConfig, report *runtimeReconcileReport) {
 	if incoming == nil || incoming.WSSecurity == nil || incoming.WSSecurity.UsernameToken == nil {
 		return
 	}
@@ -1094,28 +1203,48 @@ func reconcileSOAPSecrets(incoming, prior *dsl.SOAPConfig) {
 		priorUsername = prior.WSSecurity.UsernameToken.Username
 		priorPassword = prior.WSSecurity.UsernameToken.Password
 	}
-	if incoming.WSSecurity.UsernameToken.Username == scrub.Redacted {
-		incoming.WSSecurity.UsernameToken.Username = priorUsername
+	restoreSecret(&incoming.WSSecurity.UsernameToken.Username, priorUsername, "soap.ws_security.username_token.username", report)
+	restoreSecret(&incoming.WSSecurity.UsernameToken.Password, priorPassword, "soap.ws_security.username_token.password", report)
+}
+
+// restoreSecret replaces a sentinel leaf with its prior value, recording the
+// path when there is none (the leaf is then cleared).
+func restoreSecret(value *string, prior, path string, report *runtimeReconcileReport) {
+	if !isRedactionSentinel(*value) {
+		return
 	}
-	if incoming.WSSecurity.UsernameToken.Password == scrub.Redacted {
-		incoming.WSSecurity.UsernameToken.Password = priorPassword
+	*value = prior
+	if prior == "" {
+		report.unmatched(path)
 	}
 }
 
-func reconcileMaskedCookieHeader(incoming string, priorValues []string) (string, bool) {
+// restoreURL reconciles a URL leaf, recording the path when a sentinel in it
+// could not be restored.
+func restoreURL(value *string, prior, path string, report *runtimeReconcileReport) {
+	var resolved bool
+	if *value, resolved = reconcileMaskedURLChecked(*value, prior); !resolved {
+		report.unmatched(path)
+	}
+}
+
+// reconcileMaskedCookieHeaderChecked restores masked cookie pairs by name. It
+// returns the header, whether to keep it, and whether every masked pair was
+// restored.
+func reconcileMaskedCookieHeaderChecked(incoming string, priorValues []string) (string, bool, bool) {
 	pairs, ok := parseCookieHeaderValue(incoming)
 	if !ok {
-		return incoming, incoming != ""
+		return incoming, incoming != "", true
 	}
 	hasSentinel := false
 	for _, pair := range pairs {
-		if pair.value == scrub.Redacted {
+		if isRedactionSentinel(pair.value) {
 			hasSentinel = true
 			break
 		}
 	}
 	if !hasSentinel {
-		return incoming, true
+		return incoming, true, true
 	}
 	priorByName := make(map[string][]string)
 	for _, value := range priorValues {
@@ -1129,8 +1258,9 @@ func reconcileMaskedCookieHeader(incoming string, priorValues []string) (string,
 		}
 	}
 	filtered := pairs[:0]
+	resolved := true
 	for _, pair := range pairs {
-		if pair.value != scrub.Redacted {
+		if !isRedactionSentinel(pair.value) {
 			filtered = append(filtered, pair)
 			continue
 		}
@@ -1140,12 +1270,14 @@ func reconcileMaskedCookieHeader(incoming string, priorValues []string) (string,
 		if len(values) == 1 {
 			pair.value = values[0]
 			filtered = append(filtered, pair)
+		} else {
+			resolved = false
 		}
 	}
 	if len(filtered) == 0 {
-		return "", false
+		return "", false, resolved
 	}
-	return formatCookieHeaderValue(filtered), true
+	return formatCookieHeaderValue(filtered), true, resolved
 }
 
 func priorDefaultHeaders(prior *dsl.HTTPConfig) map[string]string {
@@ -1211,55 +1343,33 @@ func caseInsensitiveMapValue(values map[string]string, key string) (string, bool
 	return matched, found
 }
 
-func reconcileBrowserSecrets(incoming, prior *dsl.BrowserConfig) {
+func reconcileBrowserSecrets(incoming, prior *dsl.BrowserConfig, report *runtimeReconcileReport) {
 	if incoming == nil {
 		return
 	}
-	if incoming.HTTPCredentials.Username == scrub.Redacted {
-		incoming.HTTPCredentials.Username = ""
-		if prior != nil {
-			incoming.HTTPCredentials.Username = prior.HTTPCredentials.Username
-		}
-	}
-	if incoming.HTTPCredentials.Password == scrub.Redacted {
-		incoming.HTTPCredentials.Password = ""
-		if prior != nil {
-			incoming.HTTPCredentials.Password = prior.HTTPCredentials.Password
-		}
-	}
-	if incoming.Proxy.Username == scrub.Redacted {
-		incoming.Proxy.Username = ""
-		if prior != nil {
-			incoming.Proxy.Username = prior.Proxy.Username
-		}
-	}
-	if incoming.Proxy.Password == scrub.Redacted {
-		incoming.Proxy.Password = ""
-		if prior != nil {
-			incoming.Proxy.Password = prior.Proxy.Password
-		}
-	}
-	priorProxyServer := ""
+	var priorHTTPCredentials dsl.BrowserHTTPCredentials
+	var priorProxy dsl.BrowserProxyConfig
+	priorStorageState := ""
 	if prior != nil {
-		priorProxyServer = prior.Proxy.Server
+		priorHTTPCredentials, priorProxy, priorStorageState = prior.HTTPCredentials, prior.Proxy, prior.StorageState
 	}
-	incoming.Proxy.Server = reconcileMaskedURL(incoming.Proxy.Server, priorProxyServer)
+	restoreSecret(&incoming.HTTPCredentials.Username, priorHTTPCredentials.Username, "browser_config.http_credentials.username", report)
+	restoreSecret(&incoming.HTTPCredentials.Password, priorHTTPCredentials.Password, "browser_config.http_credentials.password", report)
+	restoreSecret(&incoming.Proxy.Username, priorProxy.Username, "browser_config.proxy.username", report)
+	restoreSecret(&incoming.Proxy.Password, priorProxy.Password, "browser_config.proxy.password", report)
+	restoreURL(&incoming.Proxy.Server, priorProxy.Server, "browser_config.proxy.server", report)
 	for index := range incoming.ClientCertificates {
-		if incoming.ClientCertificates[index].Passphrase != scrub.Redacted {
+		if !isRedactionSentinel(incoming.ClientCertificates[index].Passphrase) {
 			continue
 		}
-		incoming.ClientCertificates[index].Passphrase = ""
+		priorPassphrase := ""
 		if priorCertificate := matchingPriorBrowserCertificate(prior, incoming.ClientCertificates[index]); priorCertificate != nil {
-			incoming.ClientCertificates[index].Passphrase = priorCertificate.Passphrase
+			priorPassphrase = priorCertificate.Passphrase
 		}
+		restoreSecret(&incoming.ClientCertificates[index].Passphrase, priorPassphrase, fmt.Sprintf("browser_config.client_certificates.%d.passphrase", index), report)
 	}
-	if incoming.StorageState == scrub.Redacted {
-		incoming.StorageState = ""
-		if prior != nil {
-			incoming.StorageState = prior.StorageState
-		}
-	}
-	reconcileBrowserSessionSecrets(incoming.Session, priorBrowserSession(prior))
+	restoreSecret(&incoming.StorageState, priorStorageState, "browser_config.storage_state", report)
+	reconcileBrowserSessionSecrets(incoming.Session, priorBrowserSession(prior), report)
 }
 
 func priorBrowserSession(prior *dsl.BrowserConfig) *dsl.BrowserSessionConfig {
@@ -1272,32 +1382,27 @@ func priorBrowserSession(prior *dsl.BrowserConfig) *dsl.BrowserSessionConfig {
 // reconcileBrowserSessionSecrets restores masked session credentials from
 // the prior row: identities by their (unique) username, so a reordered or
 // shortened list never moves a credential to another identity, and the JWT
-// private key from the prior JWT block. A sentinel with no prior leaf clears.
-func reconcileBrowserSessionSecrets(incoming, prior *dsl.BrowserSessionConfig) {
+// private key from the prior JWT block. A sentinel with no prior leaf clears
+// and is recorded in report.
+func reconcileBrowserSessionSecrets(incoming, prior *dsl.BrowserSessionConfig, report *runtimeReconcileReport) {
 	if incoming == nil {
 		return
 	}
 	for index := range incoming.Identities {
 		identity := &incoming.Identities[index]
-		priorIdentity := matchingPriorBrowserIdentity(prior, identity.Username)
-		if identity.Password == scrub.Redacted {
-			identity.Password = ""
-			if priorIdentity != nil {
-				identity.Password = priorIdentity.Password
-			}
+		priorPassword, priorStorageState := "", ""
+		if priorIdentity := matchingPriorBrowserIdentity(prior, identity.Username); priorIdentity != nil {
+			priorPassword, priorStorageState = priorIdentity.Password, priorIdentity.StorageState
 		}
-		if identity.StorageState == scrub.Redacted {
-			identity.StorageState = ""
-			if priorIdentity != nil {
-				identity.StorageState = priorIdentity.StorageState
-			}
-		}
+		restoreSecret(&identity.Password, priorPassword, fmt.Sprintf("browser_config.session.identities.%d.password", index), report)
+		restoreSecret(&identity.StorageState, priorStorageState, fmt.Sprintf("browser_config.session.identities.%d.storage_state", index), report)
 	}
-	if incoming.JWT != nil && incoming.JWT.PrivateKey == scrub.Redacted {
-		incoming.JWT.PrivateKey = ""
+	if incoming.JWT != nil {
+		priorPrivateKey := ""
 		if prior != nil && prior.JWT != nil {
-			incoming.JWT.PrivateKey = prior.JWT.PrivateKey
+			priorPrivateKey = prior.JWT.PrivateKey
 		}
+		restoreSecret(&incoming.JWT.PrivateKey, priorPrivateKey, "browser_config.session.jwt.private_key", report)
 	}
 }
 
@@ -1344,24 +1449,37 @@ func existingRootRuntime(existing *StoredScenario) *RuntimeSettingsOverride {
 	return existing.RuntimeSettings
 }
 
-// existingGroupRuntime finds the prior stored per-group runtime override for the
-// group being saved, matched by a stable identity (ScriptID+Name, then ScriptID
-// alone when unambiguous) rather than array index, so reorder/insert/delete on
-// update never misroutes a preserved secret.
-func existingGroupRuntime(existing *StoredScenario, group CreateGroupEntry) *RuntimeSettingsOverride {
-	if existing == nil {
+// existingGroupRuntime finds the prior stored per-group runtime override for
+// groups[index], matched by a stable identity (ScriptID+Name, then ScriptID
+// alone when unambiguous on both sides) rather than array index, so
+// reorder/insert/delete on update never misroutes a preserved secret.
+func existingGroupRuntime(existing *StoredScenario, groups []CreateGroupEntry, index int) *RuntimeSettingsOverride {
+	if existing == nil || index < 0 || index >= len(groups) {
 		return nil
 	}
+	group := groups[index]
 	groupName := strings.TrimSpace(group.Name)
 	for _, ref := range existing.Scripts {
 		if ref.ScriptID == group.ScriptID && strings.TrimSpace(ref.Name) == groupName {
 			return ref.RuntimeSettings
 		}
 	}
-	// Fall back to ScriptID-only when the script slot is unambiguous (name changed
-	// or absent). If ambiguous, return nil — a masked value with no prior match is
-	// then dropped rather than persisted, which fails closed (secret lost, never
-	// leaked or corrupted onto the wrong group).
+	// Fall back to ScriptID-only when the script slot is unambiguous (name
+	// changed or absent): exactly one stored group and exactly one requested
+	// group use the script. A group switched onto another group's script is
+	// then a second requested group on it and never adopts that group's
+	// credentials. With no match a masked value finds no prior; a request
+	// write refuses it (runtimeReconcileReport) rather than storing an empty
+	// credential or another group's.
+	requested := 0
+	for _, candidate := range groups {
+		if candidate.ScriptID == group.ScriptID {
+			requested++
+		}
+	}
+	if requested != 1 {
+		return nil
+	}
 	var match *RuntimeSettingsOverride
 	count := 0
 	for _, ref := range existing.Scripts {
@@ -1374,4 +1492,69 @@ func existingGroupRuntime(existing *StoredScenario, group CreateGroupEntry) *Run
 		return match
 	}
 	return nil
+}
+
+// reconcileScenarioRequestRuntimeSecrets restores the masked credentials of a
+// scenario write's root and group rows from existing (nil for a create) and
+// refuses a sentinel that has no saved value to keep, naming its row.
+func reconcileScenarioRequestRuntimeSecrets(req *CreateScenarioRequest, existing *StoredScenario) error {
+	report := &runtimeReconcileReport{}
+	req.RuntimeSettings = reconcileGroupRuntimeSecretsReporting(req.RuntimeSettings, existingRootRuntime(existing), report)
+	if err := report.err("scenario"); err != nil {
+		return err
+	}
+	for i := range req.Groups {
+		report := &runtimeReconcileReport{}
+		req.Groups[i].RuntimeSettings = reconcileGroupRuntimeSecretsReporting(req.Groups[i].RuntimeSettings, existingGroupRuntime(existing, req.Groups, i), report)
+		if err := report.err(runtimeReconcileGroupOwner(req.Groups[i].Name, i)); err != nil {
+			return err
+		}
+	}
+	return nil
+}
+
+// runtimeReconcileGroupOwner names a group row in a reconcile refusal.
+func runtimeReconcileGroupOwner(name string, index int) string {
+	if strings.TrimSpace(name) == "" {
+		return fmt.Sprintf("group[%d]", index)
+	}
+	return fmt.Sprintf("group %q", strings.TrimSpace(name))
+}
+
+// dropUnresolvedRuntimeSentinels removes from req every masked credential
+// that has no saved value in existing, instead of refusing the write: a
+// partial row stops listing the path so the script's own value applies. It
+// returns one line per row naming the paths to re-enter. Library import uses
+// it, where a bundle carries the source's masked credentials.
+func dropUnresolvedRuntimeSentinels(req *CreateScenarioRequest, existing *StoredScenario) []string {
+	var notes []string
+	drop := func(row *RuntimeSettingsOverride, prior *RuntimeSettingsOverride, owner string) *RuntimeSettingsOverride {
+		report := &runtimeReconcileReport{}
+		reconciled := reconcileGroupRuntimeSecretsReporting(row, prior, report)
+		if len(report.unresolved) == 0 {
+			return row
+		}
+		if len(reconciled.OverrideFields) > 0 {
+			kept := reconciled.OverrideFields[:0]
+			for _, field := range reconciled.OverrideFields {
+				if !slices.ContainsFunc(report.unresolved, func(path string) bool { return strings.EqualFold(path, strings.TrimSpace(field)) }) {
+					kept = append(kept, field)
+				}
+			}
+			if len(kept) == 0 {
+				// Nothing else was listed: an empty list would turn the
+				// row into a whole-section (v1) override.
+				reconciled = nil
+			} else {
+				reconciled.OverrideFields = kept
+			}
+		}
+		notes = append(notes, fmt.Sprintf("%s: masked credential %s was not imported; re-enter it", owner, strings.Join(report.unresolved, ", ")))
+		return reconciled
+	}
+	req.RuntimeSettings = drop(req.RuntimeSettings, existingRootRuntime(existing), "scenario runtime defaults")
+	for i := range req.Groups {
+		req.Groups[i].RuntimeSettings = drop(req.Groups[i].RuntimeSettings, existingGroupRuntime(existing, req.Groups, i), runtimeReconcileGroupOwner(req.Groups[i].Name, i))
+	}
+	return notes
 }

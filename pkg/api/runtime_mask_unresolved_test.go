@@ -1,0 +1,391 @@
+package api
+
+import (
+	"reflect"
+	"strings"
+	"testing"
+
+	"github.com/jasonczech/apexload/pkg/dsl"
+	"github.com/jasonczech/apexload/pkg/scrub"
+)
+
+func basicAuthRuntime(username, password string) *RuntimeSettingsOverride {
+	return &RuntimeSettingsOverride{HTTP: &dsl.HTTPConfig{Auth: dsl.AuthConfig{Type: "basic", Username: username, Password: password}}}
+}
+
+func editorEchoGroups(t *testing.T, server *Server, scenarioID string) []CreateGroupEntry {
+	t.Helper()
+	stored := server.runner.scenarios[scenarioID]
+	if stored == nil {
+		t.Fatalf("scenario %s not stored", scenarioID)
+	}
+	masked := maskStoredScenarioForEditor(stored)
+	groups := make([]CreateGroupEntry, 0, len(masked.Scripts))
+	for _, ref := range masked.Scripts {
+		groups = append(groups, CreateGroupEntry{Name: ref.Name, ScriptID: ref.ScriptID, VUsers: ref.VUsers, RuntimeSettings: ref.RuntimeSettings})
+	}
+	return groups
+}
+
+func storedGroupAuth(server *Server, scenarioID string) map[string]dsl.AuthConfig {
+	out := map[string]dsl.AuthConfig{}
+	for _, ref := range server.runner.scenarios[scenarioID].Scripts {
+		if ref.RuntimeSettings != nil && ref.RuntimeSettings.HTTP != nil {
+			out[ref.Name] = ref.RuntimeSettings.HTTP.Auth
+		}
+	}
+	return out
+}
+
+func TestScenarioUpdateRefusesRenamedSharedScriptGroupWithMaskedCredentials(t *testing.T) {
+	server, _ := newRuntimeOverrideTestServer(t)
+	server.runner.StoreScript(httpScript("script-a", "Shared"))
+	base := CreateScenarioRequest{
+		Name: "Shared script", Duration: "1m", ScenarioMode: "vuser_driven",
+		Groups: []CreateGroupEntry{
+			{Name: "one", ScriptID: "script-a", VUsers: 1, RuntimeSettings: basicAuthRuntime("user-one", "pw-one")},
+			{Name: "two", ScriptID: "script-a", VUsers: 1, RuntimeSettings: basicAuthRuntime("user-two", "pw-two")},
+		},
+	}
+	scenario, err := server.runner.StoreScenario(base)
+	if err != nil {
+		t.Fatalf("StoreScenario: %v", err)
+	}
+	before := storedGroupAuth(server, scenario.ID)
+
+	update := base
+	update.Groups = editorEchoGroups(t, server, scenario.ID)
+	update.Groups[0].Name = "uno"
+	_, _, err = server.runner.UpdateScenario(scenario.ID, update)
+	if err == nil || !strings.Contains(err.Error(), `group "uno"`) || !strings.Contains(err.Error(), "http.auth.password") {
+		t.Fatalf("UpdateScenario after rename = %v, want a refusal naming group \"uno\" and its masked password", err)
+	}
+	after := storedGroupAuth(server, scenario.ID)
+	if !reflect.DeepEqual(after, before) || len(after) != 2 {
+		t.Fatalf("stored rows changed on a refused save: before %#v after %#v", before, after)
+	}
+
+	// A save that keeps the names still restores both groups' credentials.
+	update.Groups = editorEchoGroups(t, server, scenario.ID)
+	if _, ok, err := server.runner.UpdateScenario(scenario.ID, update); err != nil || !ok {
+		t.Fatalf("UpdateScenario without rename: ok=%v err=%v", ok, err)
+	}
+	for name, auth := range storedGroupAuth(server, scenario.ID) {
+		if !isReservedRuntimeOverrideSecretReference(auth.Password) || !isReservedRuntimeOverrideSecretReference(auth.Username) {
+			t.Fatalf("group %s auth = %#v, want kept credential references", name, auth)
+		}
+	}
+}
+
+func TestScenarioCreateRefusesCopiedMaskedCredentials(t *testing.T) {
+	for _, partial := range []bool{true, false} {
+		server, _ := newRuntimeOverrideTestServer(t)
+		server.runner.StoreScript(httpScript("script-a", "A"))
+		row := basicAuthRuntime("svc", "pw")
+		row.Env = map[string]string{"API_TOKEN": "token-value"}
+		if partial {
+			row.OverrideFields = []string{"http.auth.type", "http.auth.username", "http.auth.password", "env.API_TOKEN"}
+		}
+		source, err := server.runner.StoreScenario(CreateScenarioRequest{
+			Name: "Source", Duration: "1m", ScenarioMode: "vuser_driven",
+			Groups: []CreateGroupEntry{{Name: "A", ScriptID: "script-a", VUsers: 1, RuntimeSettings: row}},
+		})
+		if err != nil {
+			t.Fatalf("partial=%v StoreScenario source: %v", partial, err)
+		}
+		copyReq := CreateScenarioRequest{
+			Name: "Source (copy)", Duration: "1m", ScenarioMode: "vuser_driven",
+			Groups: editorEchoGroups(t, server, source.ID),
+		}
+		_, err = server.runner.StoreScenario(copyReq)
+		if err == nil || !strings.Contains(err.Error(), "http.auth.password") || !strings.Contains(err.Error(), "env.API_TOKEN") {
+			t.Fatalf("partial=%v copy with masked credentials = %v, want a refusal naming the credentials", partial, err)
+		}
+		if len(server.runner.scenarios) != 1 {
+			t.Fatalf("partial=%v refused copy stored a scenario: %d scenarios", partial, len(server.runner.scenarios))
+		}
+	}
+}
+
+func TestScenarioUpdateScriptSwapNeverAdoptsAnotherGroupsCredentials(t *testing.T) {
+	server, _ := newRuntimeOverrideTestServer(t)
+	server.runner.StoreScript(httpScript("script-a", "A"))
+	server.runner.StoreScript(httpScript("script-b", "B"))
+	base := CreateScenarioRequest{
+		Name: "Swap", Duration: "1m", ScenarioMode: "vuser_driven",
+		Groups: []CreateGroupEntry{
+			{Name: "A", ScriptID: "script-a", VUsers: 1, RuntimeSettings: basicAuthRuntime("user-a", "pw-a")},
+			{Name: "B", ScriptID: "script-b", VUsers: 1, RuntimeSettings: basicAuthRuntime("user-b", "pw-b")},
+		},
+	}
+	scenario, err := server.runner.StoreScenario(base)
+	if err != nil {
+		t.Fatalf("StoreScenario: %v", err)
+	}
+	update := base
+	update.Groups = editorEchoGroups(t, server, scenario.ID)
+	update.Groups[0].ScriptID = "script-b"
+	if got := existingGroupRuntime(server.runner.scenarios[scenario.ID], update.Groups, 0); got != nil {
+		t.Fatalf("group A on B's script matched prior %#v, want no prior", got.HTTP)
+	}
+	_, _, err = server.runner.UpdateScenario(scenario.ID, update)
+	if err == nil || !strings.Contains(err.Error(), `group "A"`) {
+		t.Fatalf("UpdateScenario after a script swap = %v, want a refusal naming group \"A\"", err)
+	}
+}
+
+func TestReconcileRestoresVariantSentinels(t *testing.T) {
+	prior := &RuntimeSettingsOverride{
+		HTTP:  &dsl.HTTPConfig{Auth: dsl.AuthConfig{Type: "basic", Username: "svc", Password: "{{secret.MY_PW}}"}},
+		Kafka: &dsl.KafkaConfig{Brokers: []string{"b1:9092"}, SASLMechanism: "PLAIN", SASLUsername: "kuser", SASLPassword: "{{secret.KAFKA_PW}}"},
+	}
+	for _, sentinel := range []string{scrub.Redacted, "[redacted]", " [REDACTED] "} {
+		incoming := &RuntimeSettingsOverride{
+			HTTP:  &dsl.HTTPConfig{Auth: dsl.AuthConfig{Type: "basic", Username: "svc", Password: sentinel}},
+			Kafka: &dsl.KafkaConfig{Brokers: []string{"b1:9092"}, SASLMechanism: "PLAIN", SASLUsername: "kuser", SASLPassword: sentinel},
+		}
+		report := &runtimeReconcileReport{}
+		got := reconcileGroupRuntimeSecretsReporting(incoming, prior, report)
+		if got.HTTP.Auth.Password != "{{secret.MY_PW}}" || got.Kafka.SASLPassword != "{{secret.KAFKA_PW}}" || report.err("scenario") != nil {
+			t.Fatalf("sentinel %q: http=%q kafka=%q err=%v, want both restored", sentinel, got.HTTP.Auth.Password, got.Kafka.SASLPassword, report.err("scenario"))
+		}
+		report = &runtimeReconcileReport{}
+		reconcileGroupRuntimeSecretsReporting(incoming, nil, report)
+		if err := report.err("scenario"); err == nil || !strings.Contains(err.Error(), "http.auth.password") || !strings.Contains(err.Error(), "kafka.sasl_password") {
+			t.Fatalf("sentinel %q with no prior: err=%v, want both paths refused", sentinel, err)
+		}
+	}
+}
+
+func TestScenarioUpdateWithVariantSentinelKeepsStoredReference(t *testing.T) {
+	server, _ := newRuntimeOverrideTestServer(t)
+	server.runner.StoreScript(httpScript("script-a", "A"))
+	base := CreateScenarioRequest{
+		Name: "Variant", Duration: "1m", ScenarioMode: "vuser_driven",
+		Groups: []CreateGroupEntry{{Name: "A", ScriptID: "script-a", VUsers: 1, RuntimeSettings: basicAuthRuntime("svc", "{{secret.MY_PW}}")}},
+	}
+	scenario, err := server.runner.StoreScenario(base)
+	if err != nil {
+		t.Fatalf("StoreScenario: %v", err)
+	}
+	for _, sentinel := range []string{"[redacted]", " [REDACTED] "} {
+		update := base
+		update.Groups = []CreateGroupEntry{{Name: "A", ScriptID: "script-a", VUsers: 1, RuntimeSettings: basicAuthRuntime("svc", sentinel)}}
+		if _, ok, err := server.runner.UpdateScenario(scenario.ID, update); err != nil || !ok {
+			t.Fatalf("sentinel %q: UpdateScenario ok=%v err=%v", sentinel, ok, err)
+		}
+		if got := storedGroupAuth(server, scenario.ID)["A"].Password; got != "{{secret.MY_PW}}" {
+			t.Fatalf("sentinel %q: stored password = %q, want the project reference kept", sentinel, got)
+		}
+	}
+}
+
+func TestReconcileURLPlaceholderInAnyUserinfoPart(t *testing.T) {
+	const prior = "https://olduser:oldpw@proxy.test:8080/"
+	cases := []struct {
+		incoming string
+		want     string
+		resolved bool
+	}{
+		{incoming: scrub.Redacted, want: prior, resolved: true},
+		{incoming: "https://%5BREDACTED%5D@proxy.test:8080/", want: prior, resolved: true},
+		{incoming: "https://olduser:[REDACTED]@proxy.test:8080/", want: prior, resolved: true},
+		{incoming: "https://olduser:%5BREDACTED%5D@proxy.test:8080/", want: prior, resolved: true},
+		{incoming: "https://newuser:[REDACTED]@proxy.test:8080/", resolved: false},
+		{incoming: "https://newuser:%5BREDACTED%5D@proxy.test:8080/", resolved: false},
+		{incoming: "https://[REDACTED]:newpass@proxy.test:8080/", resolved: false},
+	}
+	for _, tc := range cases {
+		got, resolved := reconcileMaskedURLChecked(tc.incoming, prior)
+		if resolved != tc.resolved || (tc.resolved && got != tc.want) {
+			t.Fatalf("reconcile %q = %q resolved=%v, want %q resolved=%v", tc.incoming, got, resolved, tc.want, tc.resolved)
+		}
+	}
+	// Each URL leaf reports its own path.
+	incoming := &RuntimeSettingsOverride{
+		BaseURL:       "https://newuser:[REDACTED]@app.test/",
+		HTTP:          &dsl.HTTPConfig{Proxy: dsl.ProxyConfig{URL: "https://newuser:[REDACTED]@proxy.test/"}},
+		BrowserConfig: &dsl.BrowserConfig{Proxy: dsl.BrowserProxyConfig{Server: "https://newuser:%5BREDACTED%5D@proxy.test/"}},
+	}
+	report := &runtimeReconcileReport{}
+	reconcileGroupRuntimeSecretsReporting(incoming, &RuntimeSettingsOverride{
+		BaseURL:       "https://u:p@app.test/",
+		HTTP:          &dsl.HTTPConfig{Proxy: dsl.ProxyConfig{URL: "https://u:p@proxy.test/"}},
+		BrowserConfig: &dsl.BrowserConfig{Proxy: dsl.BrowserProxyConfig{Server: "https://u:p@proxy.test/"}},
+	}, report)
+	err := report.err("scenario")
+	for _, path := range []string{"base_url", "http.proxy.url", "browser_config.proxy.server"} {
+		if err == nil || !strings.Contains(err.Error(), path) {
+			t.Fatalf("placeholder password refusal = %v, want it to name %s", err, path)
+		}
+	}
+}
+
+func TestScenarioUpdateRefusesURLPlaceholderPasswordForANewUser(t *testing.T) {
+	server, _ := newRuntimeOverrideTestServer(t)
+	server.runner.StoreScript(httpScript("script-a", "A"))
+	base := CreateScenarioRequest{
+		Name: "URL", Duration: "1m", ScenarioMode: "vuser_driven",
+		Groups: []CreateGroupEntry{{Name: "A", ScriptID: "script-a", VUsers: 1, RuntimeSettings: &RuntimeSettingsOverride{BaseURL: "https://olduser:oldpw@app.test/"}}},
+	}
+	scenario, err := server.runner.StoreScenario(base)
+	if err != nil {
+		t.Fatalf("StoreScenario: %v", err)
+	}
+	storedBefore := server.runner.scenarios[scenario.ID].Scripts[0].RuntimeSettings.BaseURL
+	update := base
+	update.Groups = []CreateGroupEntry{{Name: "A", ScriptID: "script-a", VUsers: 1, RuntimeSettings: &RuntimeSettingsOverride{BaseURL: "https://newuser:[REDACTED]@app.test/"}}}
+	if _, _, err := server.runner.UpdateScenario(scenario.ID, update); err == nil || !strings.Contains(err.Error(), "base_url") {
+		t.Fatalf("UpdateScenario with a placeholder password = %v, want a refusal naming base_url", err)
+	}
+	if got := server.runner.scenarios[scenario.ID].Scripts[0].RuntimeSettings.BaseURL; got != storedBefore {
+		t.Fatalf("stored base_url changed on a refused save: %q -> %q", storedBefore, got)
+	}
+}
+
+func TestReconcileProtocolMapKeys(t *testing.T) {
+	prior := &RuntimeSettingsOverride{
+		GRPC: &dsl.GRPCConfig{Metadata: map[string]string{"Authorization": "{{secret.GRPC_AUTH}}", "x-tenant": "east"}},
+		JMS:  &dsl.JMSConfig{Properties: map[string]string{"password": "{{secret.JMS_PW}}"}},
+	}
+	report := &runtimeReconcileReport{}
+	got := reconcileGroupRuntimeSecretsReporting(&RuntimeSettingsOverride{
+		GRPC: &dsl.GRPCConfig{Metadata: map[string]string{"authorization": scrub.Redacted, "x-tenant": "east"}},
+	}, prior, report)
+	if got.GRPC.Metadata["authorization"] != "{{secret.GRPC_AUTH}}" || report.err("scenario") != nil {
+		t.Fatalf("case-changed metadata key = %#v err=%v, want the prior credential restored", got.GRPC.Metadata, report.err("scenario"))
+	}
+
+	report = &runtimeReconcileReport{}
+	got = reconcileGroupRuntimeSecretsReporting(&RuntimeSettingsOverride{
+		JMS: &dsl.JMSConfig{Properties: map[string]string{"jms.password": scrub.Redacted}},
+	}, prior, report)
+	if err := report.err("scenario"); err == nil || !strings.Contains(err.Error(), "jms.properties") {
+		t.Fatalf("renamed property key with a mask: err=%v, want a refusal naming the key", err)
+	}
+	if _, kept := got.JMS.Properties["jms.password"]; kept {
+		t.Fatalf("renamed property kept the sentinel: %#v", got.JMS.Properties)
+	}
+}
+
+func TestScenarioUpdateRefusesV1KafkaEchoWithNoStoredValue(t *testing.T) {
+	server, _ := newRuntimeOverrideTestServer(t)
+	server.runner.StoreScript(httpScript("script-a", "A"))
+	base := CreateScenarioRequest{
+		Name: "Kafka", Duration: "1m", ScenarioMode: "vuser_driven",
+		Groups: []CreateGroupEntry{{Name: "A", ScriptID: "script-a", VUsers: 1}},
+	}
+	scenario, err := server.runner.StoreScenario(base)
+	if err != nil {
+		t.Fatalf("StoreScenario: %v", err)
+	}
+	update := base
+	update.Groups = []CreateGroupEntry{{Name: "A", ScriptID: "script-a", VUsers: 1, RuntimeSettings: &RuntimeSettingsOverride{
+		Kafka: &dsl.KafkaConfig{Brokers: []string{"b1:9092"}, SASLMechanism: "PLAIN", SASLUsername: scrub.Redacted, SASLPassword: scrub.Redacted},
+	}}}
+	if _, _, err := server.runner.UpdateScenario(scenario.ID, update); err == nil || !strings.Contains(err.Error(), "kafka.sasl_password") {
+		t.Fatalf("UpdateScenario with an unmatched kafka mask = %v, want a refusal naming kafka.sasl_password", err)
+	}
+}
+
+func TestCreateTestRequestRestoresGroupBrowserEchoFromInheritedRoot(t *testing.T) {
+	headless := true
+	prior := &StoredScenario{
+		Name: "Browser", Duration: "1m",
+		RuntimeSettings: &RuntimeSettingsOverride{BrowserConfig: &dsl.BrowserConfig{
+			Headless:        &headless,
+			HTTPCredentials: dsl.BrowserHTTPCredentials{Username: "{{secret.ROOT_USER}}", Password: "{{secret.ROOT_PW}}"},
+			Proxy:           dsl.BrowserProxyConfig{Server: "http://proxy.test:3128", Username: "proxy-user", Password: "{{secret.PROXY_PW}}"},
+		}},
+		Scripts: []ScenarioScriptRef{{Order: 0, ScriptID: "script-a", Name: "A", VUsers: 1}},
+	}
+	groupBrowser := maskRuntimeSettings(prior.RuntimeSettings).BrowserConfig
+	groupBrowser.DeviceProfile = "iphone_13"
+	req := CreateTestRequest{Groups: []CreateGroupEntry{{Name: "A", ScriptID: "script-a", VUsers: 1, RuntimeSettings: &RuntimeSettingsOverride{BrowserConfig: groupBrowser}}}}
+
+	got := createTestRequestFromScenario(req, prior)
+	if got.runtimeSecretReconcileErr != nil {
+		t.Fatalf("reconcile error = %v, want the inherited credentials restored", got.runtimeSecretReconcileErr)
+	}
+	browser := got.Groups[0].RuntimeSettings.BrowserConfig
+	if browser.HTTPCredentials.Password != "{{secret.ROOT_PW}}" || browser.HTTPCredentials.Username != "{{secret.ROOT_USER}}" ||
+		browser.Proxy.Password != "{{secret.PROXY_PW}}" || browser.DeviceProfile != "iphone_13" {
+		t.Fatalf("group browser_config = %#v, want root credentials with the edited device profile", browser)
+	}
+}
+
+func TestCreateTestRequestRefusesRenamedSharedScriptGroupWithMaskedCredentials(t *testing.T) {
+	prior := &StoredScenario{
+		Name: "Shared", Duration: "1m",
+		Scripts: []ScenarioScriptRef{
+			{Order: 0, ScriptID: "shared", Name: "one", VUsers: 1, RuntimeSettings: basicAuthRuntime("user-one", "{{secret.ONE}}")},
+			{Order: 1, ScriptID: "shared", Name: "two", VUsers: 1, RuntimeSettings: basicAuthRuntime("user-two", "{{secret.TWO}}")},
+		},
+	}
+	req := CreateTestRequest{Groups: []CreateGroupEntry{
+		{Name: "uno", ScriptID: "shared", VUsers: 1, RuntimeSettings: maskRuntimeSettings(prior.Scripts[0].RuntimeSettings)},
+		{Name: "two", ScriptID: "shared", VUsers: 1, RuntimeSettings: maskRuntimeSettings(prior.Scripts[1].RuntimeSettings)},
+	}}
+	got := createTestRequestFromScenario(req, prior)
+	if got.runtimeSecretReconcileErr == nil || !strings.Contains(got.runtimeSecretReconcileErr.Error(), `group "uno"`) {
+		t.Fatalf("reconcile error = %v, want a refusal naming group \"uno\"", got.runtimeSecretReconcileErr)
+	}
+	if got.Groups[1].RuntimeSettings.HTTP.Auth.Password != "{{secret.TWO}}" {
+		t.Fatalf("group two password = %q, want its own reference", got.Groups[1].RuntimeSettings.HTTP.Auth.Password)
+	}
+}
+
+func TestLibraryImportDropsUnrestorableMaskedCredentials(t *testing.T) {
+	partial := basicAuthRuntime(scrub.Redacted, scrub.Redacted)
+	partial.Env = map[string]string{"API_TOKEN": scrub.Redacted, "REGION": "east"}
+	partial.OverrideFields = []string{"http.auth.type", "http.auth.username", "http.auth.password", "env.API_TOKEN", "env.REGION"}
+	onlyCredentials := &RuntimeSettingsOverride{Env: map[string]string{"API_TOKEN": scrub.Redacted}, OverrideFields: []string{"env.API_TOKEN"}}
+	req := CreateScenarioRequest{Groups: []CreateGroupEntry{
+		{Name: "A", ScriptID: "script-a", RuntimeSettings: partial},
+		{Name: "B", ScriptID: "script-b", RuntimeSettings: onlyCredentials},
+	}}
+	notes := dropUnresolvedRuntimeSentinels(&req, nil)
+	if len(notes) != 2 || !strings.Contains(notes[0], `group "A"`) || !strings.Contains(notes[0], "http.auth.password") || !strings.Contains(notes[0], "env.API_TOKEN") {
+		t.Fatalf("notes = %q, want one per row naming the dropped credentials", notes)
+	}
+	row := req.Groups[0].RuntimeSettings
+	if strings.Join(row.OverrideFields, ",") != "http.auth.type,env.REGION" || row.Env["REGION"] != "east" {
+		t.Fatalf("partial row = fields %v env %v, want credential paths dropped and other fields kept", row.OverrideFields, row.Env)
+	}
+	if req.Groups[1].RuntimeSettings != nil {
+		t.Fatalf("row with only credentials = %#v, want no override (never an empty v1 row)", req.Groups[1].RuntimeSettings)
+	}
+	report := &runtimeReconcileReport{}
+	reconcileGroupRuntimeSecretsReporting(row, nil, report)
+	if err := report.err("scenario"); err != nil {
+		t.Fatalf("dropped row still carries a sentinel: %v", err)
+	}
+}
+
+func TestReconcileRefusesMaskedIdentityAndCertificateAfterAnEdit(t *testing.T) {
+	prior := &RuntimeSettingsOverride{BrowserConfig: &dsl.BrowserConfig{
+		Session:            &dsl.BrowserSessionConfig{Strategy: "login_steps", Identities: []dsl.BrowserIdentity{{Username: "alice", Password: "{{secret.ALICE_PW}}"}}},
+		ClientCertificates: []dsl.BrowserClientCertificate{{Origin: "https://a.test", PfxPath: "/certs/a.pfx", Passphrase: "{{secret.CERT_PW}}"}},
+	}}
+	unchanged := &RuntimeSettingsOverride{BrowserConfig: &dsl.BrowserConfig{
+		Session:            &dsl.BrowserSessionConfig{Strategy: "login_steps", Identities: []dsl.BrowserIdentity{{Username: "alice", Password: scrub.Redacted}}},
+		ClientCertificates: []dsl.BrowserClientCertificate{{Origin: "https://a.test", PfxPath: "/certs/a.pfx", Passphrase: scrub.Redacted}},
+	}}
+	report := &runtimeReconcileReport{}
+	got := reconcileGroupRuntimeSecretsReporting(unchanged, prior, report)
+	if report.err("scenario") != nil || got.BrowserConfig.Session.Identities[0].Password != "{{secret.ALICE_PW}}" || got.BrowserConfig.ClientCertificates[0].Passphrase != "{{secret.CERT_PW}}" {
+		t.Fatalf("unchanged echo: err=%v browser=%#v, want both restored", report.err("scenario"), got.BrowserConfig)
+	}
+	edited := &RuntimeSettingsOverride{BrowserConfig: &dsl.BrowserConfig{
+		Session:            &dsl.BrowserSessionConfig{Strategy: "login_steps", Identities: []dsl.BrowserIdentity{{Username: "alice2", Password: scrub.Redacted}}},
+		ClientCertificates: []dsl.BrowserClientCertificate{{Origin: "https://b.test", PfxPath: "/certs/a.pfx", Passphrase: scrub.Redacted}},
+	}}
+	report = &runtimeReconcileReport{}
+	reconcileGroupRuntimeSecretsReporting(edited, prior, report)
+	err := report.err("scenario")
+	for _, path := range []string{"browser_config.session.identities.0.password", "browser_config.client_certificates.0.passphrase"} {
+		if err == nil || !strings.Contains(err.Error(), path) {
+			t.Fatalf("edited identity/certificate: err=%v, want it to name %s", err, path)
+		}
+	}
+}

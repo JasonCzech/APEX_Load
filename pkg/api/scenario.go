@@ -301,9 +301,11 @@ func (tr *TestRunner) storeScenarioLockedWithSources(id string, req CreateScenar
 			return nil, err
 		}
 	}
-	req.RuntimeSettings = reconcileGroupRuntimeSecrets(req.RuntimeSettings, existingRootRuntime(existing))
-	for i := range req.Groups {
-		req.Groups[i].RuntimeSettings = reconcileGroupRuntimeSecrets(req.Groups[i].RuntimeSettings, existingGroupRuntime(existing, req.Groups[i]))
+	// A sentinel with no saved value to keep (a copied scenario, a renamed
+	// group or key, a replaced script) is refused rather than stored as an
+	// empty credential.
+	if err := reconcileScenarioRequestRuntimeSecrets(&req, existing); err != nil {
+		return nil, err
 	}
 	// The governed store is create-only and a stored credential's name is
 	// fixed, so an update seals each typed value under a name minted for this

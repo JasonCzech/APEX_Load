@@ -94,6 +94,7 @@ import {
   scenarioGroupWithRuntimeSettings,
   reseedScenarioGroups,
   runtimeSettingsFromForm,
+  copiedMaskedCredentialNotice,
   scenarioFormStateFromStoredScenario,
   seededScenarioRuntime,
   withAdaptedGoalBounds,
@@ -2119,6 +2120,7 @@ function TestHub({ onScriptWorkflowChange, applicationRepository, onSelectTest, 
     setLoadModelValidationError('')
     setModelFamilyChoice('')
     markWizardStepVisited('source')
+    setSavedNotice(copiedMaskedCredentialNotice(scenario))
     void loadScenarioRuns(scenario)
   }
 

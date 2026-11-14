@@ -2,6 +2,7 @@ import { describe, expect, it } from 'vitest'
 
 import type { ScenarioFormState } from '../types/scenarioAuthoring'
 import {
+  copiedMaskedCredentialNotice,
   scenarioFormStateFromStoredScenario,
   runtimeSettingsFromForm,
   replaceScenarioRuntimeDefaults,
@@ -224,5 +225,45 @@ describe('partial runtime overrides in the scenario form', () => {
     const runtime = scenarioFormStateFromStoredScenario(stored, 's').groups[0].runtimeSettings
     expect(runtime?.override_fields).toEqual(['http.version', 'run_logic.iterations'])
     expect(runtime?.run_logic).toEqual({ iterations: 6 })
+  })
+})
+
+describe('Copy from scenario with masked credentials', () => {
+  const stored = {
+    id: 'scenario', created_at: '', updated_at: '', script_count: 2, name: 'Source', duration: '1m',
+    scripts: [
+      {
+        name: 'Partial', script_id: 's', vusers: 1, order: 0,
+        runtime_settings: {
+          http: { version: '2', auth: { type: 'basic', username: '[REDACTED]', password: '[REDACTED]' } },
+          env: { API_TOKEN: '[REDACTED]', REGION: 'east' },
+          override_fields: ['http.version', 'http.auth.type', 'http.auth.username', 'http.auth.password', 'env.API_TOKEN', 'env.REGION'],
+        },
+      },
+      {
+        name: 'Whole section', script_id: 's', vusers: 1, order: 1,
+        runtime_settings: { http: { auth: { type: 'basic', username: 'svc', password: '[REDACTED]' } } },
+      },
+    ],
+  } as unknown as Parameters<typeof scenarioFormStateFromStoredScenario>[0]
+
+  it('drops a partial row\'s masked paths so the copy carries no stored-secret mask the server cannot keep', () => {
+    const form = scenarioFormStateFromStoredScenario(stored, 's', true)
+    const partial = form.groups[0].runtimeSettings
+    expect(partial?.override_fields).toEqual(['http.version', 'http.auth.type', 'env.REGION'])
+    expect(JSON.stringify(partial)).not.toContain('[REDACTED]')
+    expect(partial?.env).toEqual({ REGION: 'east' })
+    // A whole-section row keeps its mask for the author to re-enter or clear.
+    expect(JSON.stringify(form.groups[1].runtimeSettings)).toContain('[REDACTED]')
+    // Editing the original is unchanged.
+    const editing = scenarioFormStateFromStoredScenario(stored, 's')
+    expect(JSON.stringify(editing.groups[0].runtimeSettings)).toContain('[REDACTED]')
+  })
+
+  it('tells the author which credentials were not copied and which to re-enter', () => {
+    const notice = copiedMaskedCredentialNotice(stored)
+    expect(notice).toContain('Partial: http.auth.username, http.auth.password, env.API_TOKEN not copied')
+    expect(notice).toContain('Whole section: re-enter or clear http.auth.password before saving')
+    expect(copiedMaskedCredentialNotice({ ...stored, scripts: [] } as typeof stored)).toBe('')
   })
 })

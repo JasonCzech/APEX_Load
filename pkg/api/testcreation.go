@@ -1339,6 +1339,9 @@ func (tr *TestRunner) buildManagedTestLocked(req CreateTestRequest, id string, s
 			scenarioProjectID = normalizeProjectID(revisionSource.ProjectID)
 		}
 		req = createTestRequestFromScenarioRevision(req, nil, revisionSource)
+		if req.runtimeSecretReconcileErr != nil {
+			return nil, req.runtimeSecretReconcileErr
+		}
 	} else if req.ScenarioID != "" {
 		req.ScenarioID = tr.resolveRefKeyLocked(req.ScenarioID)
 		scenario, ok := tr.scenarios[req.ScenarioID]
@@ -1347,6 +1350,9 @@ func (tr *TestRunner) buildManagedTestLocked(req CreateTestRequest, id string, s
 		}
 		scenarioProjectID = normalizeProjectID(scenario.ProjectID)
 		req = createTestRequestFromScenarioRevision(req, scenario, revisionSource)
+		if req.runtimeSecretReconcileErr != nil {
+			return nil, req.runtimeSecretReconcileErr
+		}
 	}
 	archiveScripts := []string{tr.resolveRefKeyLocked(req.ScriptID)}
 	for _, group := range req.Groups {
@@ -2194,7 +2200,11 @@ func createTestRequestFromScenarioRevision(req CreateTestRequest, scenario *Stor
 		// Run-only editors submit a complete clone of a masked runtime profile so
 		// advanced siblings survive a one-field edit. A revised queued run must
 		// restore those masks from the source run, never from a mutable scenario.
-		req.RuntimeSettings = reconcileGroupRuntimeSecrets(req.RuntimeSettings, rootRuntime)
+		report := &runtimeReconcileReport{}
+		req.RuntimeSettings = reconcileGroupRuntimeSecretsReporting(req.RuntimeSettings, rootRuntime, report)
+		if err := report.err("run"); err != nil && req.runtimeSecretReconcileErr == nil {
+			req.runtimeSecretReconcileErr = err
+		}
 	}
 
 	if len(req.Groups) == 0 && req.ScriptID == "" {
@@ -2216,12 +2226,33 @@ func createTestRequestFromScenarioRevision(req CreateTestRequest, scenario *Stor
 			if revisionSource != nil {
 				prior = existingManagedTestGroupRuntime(revisionSource, req.Groups[i])
 			} else {
-				prior = existingGroupRuntime(scenario, req.Groups[i])
+				prior = existingGroupRuntime(scenario, req.Groups, i)
 			}
-			req.Groups[i].RuntimeSettings = reconcileGroupRuntimeSecrets(req.Groups[i].RuntimeSettings, prior)
+			report := &runtimeReconcileReport{}
+			req.Groups[i].RuntimeSettings = reconcileGroupRuntimeSecretsReporting(req.Groups[i].RuntimeSettings, groupRuntimeReconcilePrior(prior, rootRuntime), report)
+			if err := report.err(runtimeReconcileGroupOwner(req.Groups[i].Name, i)); err != nil && req.runtimeSecretReconcileErr == nil {
+				req.runtimeSecretReconcileErr = err
+			}
 		}
 	}
 	return req
+}
+
+// groupRuntimeReconcilePrior is the prior a run's group row is reconciled
+// against. A group with no browser_config of its own inherits the root's, so
+// an editor that seeds the group's section from the masked inherited one
+// (New Test's group browser edit on a v1 scenario) echoes the root's
+// credentials: they are restored from the root rather than cleared.
+func groupRuntimeReconcilePrior(group, root *RuntimeSettingsOverride) *RuntimeSettingsOverride {
+	if root == nil || root.BrowserConfig == nil || (group != nil && group.BrowserConfig != nil) {
+		return group
+	}
+	prior := cloneRuntimeSettings(group)
+	if prior == nil {
+		prior = &RuntimeSettingsOverride{}
+	}
+	prior.BrowserConfig = root.BrowserConfig
+	return prior
 }
 
 func createGroupEntriesFromStoredScenario(scenario *StoredScenario) []CreateGroupEntry {

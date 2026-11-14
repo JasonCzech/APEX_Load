@@ -2526,6 +2526,10 @@ type CreateTestRequest struct {
 	// telemetryBudgetPolicyFromScenario is telemetryPolicyFromScenario for
 	// the budget policy choice.
 	telemetryBudgetPolicyFromScenario bool
+	// runtimeSecretReconcileErr names a masked credential the request echoed
+	// that has no saved value to keep (createTestRequestFromScenarioRevision);
+	// the build refuses the run with it.
+	runtimeSecretReconcileErr error
 	// skipTelemetryPolicyCheck builds a capacity estimate or preview (an
 	// editor's estimate or load-model check, a schedule's capacity preview, a
 	// plan entry's secret preflight), which does not depend on the run's

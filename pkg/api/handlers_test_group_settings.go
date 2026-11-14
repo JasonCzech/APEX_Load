@@ -605,7 +605,11 @@ func (tr *TestRunner) UpdateTestGroupRuntimeSettings(id string, groupName string
 	merged := replaceRuntimeFields(storedSettings, incoming, normalizedFields)
 	// Restore any masked credential the client echoed back inside an edited
 	// section so an untouched secret survives a sibling-field edit.
-	merged = reconcileGroupRuntimeSecrets(merged, storedSettings)
+	report := &runtimeReconcileReport{}
+	merged = reconcileGroupRuntimeSecretsReporting(merged, storedSettings, report)
+	if err := report.err(runtimeReconcileGroupOwner(oldGroup.Name, index)); err != nil {
+		return nil, err
+	}
 	changes := runtimeSettingsFieldChanges(storedSettings, merged, normalizedFields)
 	if len(changes) == 0 {
 		return &TestGroupRuntimeSettingsUpdateResult{

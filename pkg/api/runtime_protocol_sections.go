@@ -671,7 +671,7 @@ func runtimeURLCredentialPlace(raw string) string {
 // maskedRuntimeBroker reports whether a kafka broker is (or carries) the
 // editor's redaction sentinel.
 func maskedRuntimeBroker(broker string) bool {
-	return strings.Contains(broker, scrub.Redacted) || isMaskedURLUserinfo(broker)
+	return containsRedactionSentinel(broker) || isMaskedURLUserinfo(broker)
 }
 
 // maskRuntimeProtocolSecrets redacts the secret-bearing leaves of a cloned
@@ -722,14 +722,27 @@ func maskRuntimeProtocolSecrets(o *RuntimeSettingsOverride, showReferences bool,
 // held a credential broker the sentinel is kept so protect refuses the save
 // (the user re-enters the credential brokers) rather than restoring a deleted
 // broker or dropping a kept one.
+//
+// A header leaf (gRPC metadata and other header maps) whose exact path has no
+// prior falls back to a unique case-insensitive match of the key, as for http
+// default headers. Every other sentinel that finds no prior value is recorded
+// in report (brokers keep the positional rule above).
 func reconcileRuntimeProtocolSecrets(incoming, prior *RuntimeSettingsOverride) {
+	reconcileRuntimeProtocolSecretsReporting(incoming, prior, nil)
+}
+
+func reconcileRuntimeProtocolSecretsReporting(incoming, prior *RuntimeSettingsOverride, report *runtimeReconcileReport) {
 	if incoming == nil {
 		return
 	}
 	priorLeaves := map[string]runtimeCredentialLeaf{}
+	priorHeaderLeaves := []runtimeCredentialLeaf{}
 	priorCredentialBroker := false
 	for _, leaf := range runtimeProtocolCredentialLeaves(prior) {
 		priorLeaves[leaf.path] = leaf
+		if leaf.kind == runtimeCredentialHeader {
+			priorHeaderLeaves = append(priorHeaderLeaves, leaf)
+		}
 		if leaf.fieldPath == "kafka.brokers" && (runtimeCredentialLeafSecretBearing(leaf) || textHasReservedRuntimeSecretReference(leaf.get())) {
 			priorCredentialBroker = true
 		}
@@ -748,6 +761,9 @@ func reconcileRuntimeProtocolSecrets(incoming, prior *RuntimeSettingsOverride) {
 	for _, leaf := range runtimeProtocolCredentialLeaves(incoming) {
 		value := leaf.get()
 		priorLeaf, hasPrior := priorLeaves[leaf.path]
+		if !hasPrior && leaf.kind == runtimeCredentialHeader {
+			priorLeaf, hasPrior = uniqueCaseInsensitiveHeaderLeaf(priorHeaderLeaves, leaf)
+		}
 		priorValue := ""
 		if hasPrior {
 			priorValue = priorLeaf.get()
@@ -758,16 +774,15 @@ func reconcileRuntimeProtocolSecrets(incoming, prior *RuntimeSettingsOverride) {
 			hasPrior, priorValue = false, ""
 		}
 		switch leaf.kind {
-		case runtimeCredentialSecret, runtimeCredentialIdentity:
-			if value == scrub.Redacted {
+		case runtimeCredentialSecret, runtimeCredentialIdentity, runtimeCredentialSecretName:
+			if isRedactionSentinel(value) {
 				leaf.set(priorValue)
-			}
-		case runtimeCredentialSecretName:
-			if value == scrub.Redacted {
-				leaf.set(priorValue)
+				if priorValue == "" {
+					report.unmatched(leaf.path)
+				}
 			}
 		case runtimeCredentialURL:
-			if !strings.Contains(value, scrub.Redacted) && !isMaskedURLUserinfo(value) {
+			if !containsRedactionSentinel(value) && !isMaskedURLUserinfo(value) {
 				continue
 			}
 			if isBroker && !hasPrior {
@@ -779,18 +794,23 @@ func reconcileRuntimeProtocolSecrets(incoming, prior *RuntimeSettingsOverride) {
 				droppedBroker = true
 				continue
 			}
-			leaf.set(reconcileMaskedURL(value, priorValue))
+			reconciled, resolved := reconcileMaskedURLChecked(value, priorValue)
+			leaf.set(reconciled)
+			if !resolved {
+				report.unmatched(leaf.path)
+			}
 		case runtimeCredentialFreeText, runtimeCredentialHeader:
 			priorSecret := hasPrior && (runtimeCredentialLeafSecretBearing(priorLeaf) || textHasReservedRuntimeSecretReference(priorValue))
 			switch {
-			case value == scrub.Redacted && priorSecret:
+			case isRedactionSentinel(value) && priorSecret:
 				leaf.set(priorValue)
-			case value == scrub.Redacted:
+			case isRedactionSentinel(value):
 				if leaf.remove != nil {
 					leaf.remove()
 				} else {
 					leaf.set("")
 				}
+				report.unmatched(leaf.path)
 			case value == "" && priorSecret && leaf.remove != nil:
 				leaf.remove()
 			}
@@ -799,6 +819,25 @@ func reconcileRuntimeProtocolSecrets(incoming, prior *RuntimeSettingsOverride) {
 	if droppedBroker {
 		incoming.Kafka.Brokers = slices.DeleteFunc(incoming.Kafka.Brokers, func(broker string) bool { return broker == "" })
 	}
+}
+
+// uniqueCaseInsensitiveHeaderLeaf finds the one prior header leaf in the same
+// map whose key matches leaf's key ignoring case. Two candidates are
+// ambiguous and match nothing.
+func uniqueCaseInsensitiveHeaderLeaf(prior []runtimeCredentialLeaf, leaf runtimeCredentialLeaf) (runtimeCredentialLeaf, bool) {
+	mapPath := strings.TrimSuffix(leaf.path, "."+leaf.key)
+	var match runtimeCredentialLeaf
+	found := false
+	for _, candidate := range prior {
+		if strings.TrimSuffix(candidate.path, "."+candidate.key) != mapPath || !strings.EqualFold(strings.TrimSpace(candidate.key), strings.TrimSpace(leaf.key)) {
+			continue
+		}
+		if found {
+			return runtimeCredentialLeaf{}, false
+		}
+		match, found = candidate, true
+	}
+	return match, found
 }
 
 // runtimeProtocolCredentialFieldPaths lists the override_fields paths of the
