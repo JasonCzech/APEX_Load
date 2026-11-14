@@ -12,6 +12,7 @@ import { inheritedPlaceholder as inh } from './runtimeFieldParsers'
 import {
   EMPTY_RUNTIME_DRAFT,
   HTTP_VERSION_OPTIONS,
+  formatHTTPVersion,
   applyRuntimeOverrideDiff,
   applyRuntimeOverrideEdit,
   formatEffectiveRuntimeField,
@@ -281,15 +282,30 @@ const PACING_TYPE_PATHS = [
 ] as const
 
 /**
- * Tri-state override paths whose Go field is a plain bool (not *bool). The
- * server stores false by dropping the value (omitempty) while override_fields
- * keeps the path, so a covered path with no value reads back as Disabled.
+ * Tri-state override paths whose Go field is a plain bool under a pointer block
+ * (pacing.quota). The model reads every other listed plain leaf with no stored
+ * value as its zero (withListedZeroValues); under a pointer block a listed leaf
+ * with no value is false or (when no layer has the block) absent, so it reads
+ * back as Disabled here.
  */
 const PLAIN_BOOL_OVERRIDE_PATHS: ReadonlySet<string> = new Set([
-  'error_handling.honor_retry_after',
-  'http.tls.insecure_skip_verify',
   'pacing.quota.adaptive_aimd',
 ])
+
+/** The select value standing for "override with the empty value" (auto-negotiate, no auth), apart from Inherit. */
+const EXPLICIT_EMPTY_OPTION = '__explicit_empty__'
+
+/** An Inherit option that names what it inherits, as the TLS max version select does. */
+function inheritLabel(inherited?: string): string {
+  return inherited ? `Inherit (${inherited})` : 'Inherit'
+}
+
+/** A typed timeout: 0 (or less) means "no timeout override" to every protocol, so it returns the field to inherited. */
+function timeoutPatchValue(raw: string): number | undefined {
+  if (raw === '') return undefined
+  const value = Math.trunc(Number(raw))
+  return Number.isFinite(value) && value >= 1 ? value : undefined
+}
 
 /**
  * The leaves that belong to the think time type, which Distribution: Inherit
@@ -701,8 +717,24 @@ export default function RuntimeSettingsGroupEditor({
       && next.default_headers === undefined
       && next.default_header_list !== undefined
     if (clearsHeaderMap) delete leaves.default_headers
+    // Removing the last header (or pinned cookie) emits both leaves undefined. Over
+    // inherited headers that is an explicit empty list, not a reset: a reset would
+    // bring every inherited header back.
+    const removesEveryHeader = Object.prototype.hasOwnProperty.call(next, 'default_header_list')
+      && next.default_header_list === undefined
+      && Object.prototype.hasOwnProperty.call(next, 'default_headers')
+      && next.default_headers === undefined
+      && ((inheritedHttp.default_header_list?.length ?? 0) > 0 || Object.keys(inheritedHttp.default_headers ?? {}).length > 0)
+    if (removesEveryHeader) {
+      delete leaves.default_header_list
+      delete leaves.default_headers
+    }
     let updated = applyRuntimeOverrideEdit(overrides[index], 'http', leaves)
     if (clearsHeaderMap) updated = setOverrideField(updated, 'http.default_headers', undefined)
+    if (removesEveryHeader) {
+      updated = setOverrideField(updated, 'http.default_header_list', [])
+      updated = setOverrideField(updated, 'http.default_headers', {})
+    }
     commit(updated)
   }
 
@@ -1986,10 +2018,11 @@ export default function RuntimeSettingsGroupEditor({
               {httpSubTab === 'timeouts' && (
                 <div className="scenario-browser-grid">
                   <HTTPReplayPolicyFields section="timeouts" value={draft.http} inherited={inheritedHttp} onChange={patchHttp} />
-                  {field('http.connect_timeout_ms', 'Connect timeout (ms)', <label><span>Connect timeout (ms)</span><input className="settings-input" type="number" min={0} value={draft.http?.connect_timeout_ms ?? ''} onChange={event => patchHttp({ connect_timeout_ms: event.target.value === '' ? undefined : Number(event.target.value) })} placeholder={inh(inheritedHttp.connect_timeout_ms)} /></label>)}
-                  {field('http.request_timeout_ms', 'Request timeout (ms)', <label><span>Request timeout (ms)</span><input className="settings-input" type="number" min={0} value={draft.http?.request_timeout_ms ?? ''} onChange={event => patchHttp({ request_timeout_ms: event.target.value === '' ? undefined : Number(event.target.value) })} placeholder={inh(inheritedHttp.request_timeout_ms)} /></label>)}
-                  {field('http.tls_timeout_ms', 'TLS handshake timeout (ms)', <label><span>TLS handshake timeout (ms)</span><input className="settings-input" type="number" min={0} value={draft.http?.tls_timeout_ms ?? ''} onChange={event => patchHttp({ tls_timeout_ms: event.target.value === '' ? undefined : Number(event.target.value) })} placeholder={inh(inheritedHttp.tls_timeout_ms)} /></label>)}
-                  {field('http.idle_timeout_ms', 'Idle timeout (ms)', <label><span>Idle timeout (ms)</span><input className="settings-input" type="number" min={0} value={draft.http?.idle_timeout_ms ?? ''} onChange={event => patchHttp({ idle_timeout_ms: event.target.value === '' ? undefined : Number(event.target.value) })} placeholder={inh(inheritedHttp.idle_timeout_ms)} /></label>)}
+                  <p className="form-hint full-width">Timeouts are at least 1 ms; clearing a timeout (or entering 0) returns it to the inherited value.</p>
+                  {field('http.connect_timeout_ms', 'Connect timeout (ms)', <label><span>Connect timeout (ms)</span><input className="settings-input" type="number" min={1} step={1} value={draft.http?.connect_timeout_ms || ''} onChange={event => patchHttp({ connect_timeout_ms: timeoutPatchValue(event.target.value) })} placeholder={overridden('http.connect_timeout_ms') && !draft.http?.connect_timeout_ms ? 'Engine default' : inh(inheritedHttp.connect_timeout_ms)} /></label>)}
+                  {field('http.request_timeout_ms', 'Request timeout (ms)', <label><span>Request timeout (ms)</span><input className="settings-input" type="number" min={1} step={1} value={draft.http?.request_timeout_ms || ''} onChange={event => patchHttp({ request_timeout_ms: timeoutPatchValue(event.target.value) })} placeholder={overridden('http.request_timeout_ms') && !draft.http?.request_timeout_ms ? 'Engine default' : inh(inheritedHttp.request_timeout_ms)} /></label>)}
+                  {field('http.tls_timeout_ms', 'TLS handshake timeout (ms)', <label><span>TLS handshake timeout (ms)</span><input className="settings-input" type="number" min={1} step={1} value={draft.http?.tls_timeout_ms || ''} onChange={event => patchHttp({ tls_timeout_ms: timeoutPatchValue(event.target.value) })} placeholder={overridden('http.tls_timeout_ms') && !draft.http?.tls_timeout_ms ? 'Engine default' : inh(inheritedHttp.tls_timeout_ms)} /></label>)}
+                  {field('http.idle_timeout_ms', 'Idle timeout (ms)', <label><span>Idle timeout (ms)</span><input className="settings-input" type="number" min={1} step={1} value={draft.http?.idle_timeout_ms || ''} onChange={event => patchHttp({ idle_timeout_ms: timeoutPatchValue(event.target.value) })} placeholder={overridden('http.idle_timeout_ms') && !draft.http?.idle_timeout_ms ? 'Engine default' : inh(inheritedHttp.idle_timeout_ms)} /></label>)}
                 </div>
               )}
 
@@ -1999,8 +2032,9 @@ export default function RuntimeSettingsGroupEditor({
                   {field('http.version', 'HTTP version', (
                     <label>
                       <span>HTTP version</span>
-                      <select className="settings-input" value={draft.http?.version || ''} onChange={event => patchHttp({ version: event.target.value || undefined })}>
-                        <option value="">Inherit</option>
+                      <select className="settings-input" value={overridden('http.version') && !draft.http?.version ? EXPLICIT_EMPTY_OPTION : draft.http?.version || ''} onChange={event => (event.target.value === EXPLICIT_EMPTY_OPTION ? commit(setOverrideField(overrides[index], 'http.version', '')) : patchHttp({ version: event.target.value || undefined }))}>
+                        <option value="">{inheritLabel(inheritedHttp.version ? formatHTTPVersion(inheritedHttp.version) : undefined)}</option>
+                        <option value={EXPLICIT_EMPTY_OPTION}>{HTTP_VERSION_OPTIONS[0].label}</option>
                         {HTTP_VERSION_OPTIONS.slice(1).map(option => (
                           <option key={option.value} value={option.value}>{option.label}</option>
                         ))}
@@ -2039,7 +2073,7 @@ export default function RuntimeSettingsGroupEditor({
                       <label>
                         <span>TLS min version</span>
                         <select className="settings-input" value={draft.http?.tls?.min_version || ''} onChange={event => patchTls({ min_version: event.target.value || undefined })}>
-                          <option value="">Inherit</option>
+                          <option value="">{inheritLabel(inheritedHttp.tls?.min_version)}</option>
                           {TLS_VERSION_OPTIONS.map(option => <option key={option.value} value={option.value}>{option.label}</option>)}
                         </select>
                       </label>
@@ -2070,7 +2104,7 @@ export default function RuntimeSettingsGroupEditor({
                   {field('http.proxy_mode', 'Proxy mode', <label>
                     <span>Proxy mode</span>
                     <select className="settings-input" value={draft.http?.proxy_mode || ''} onChange={event => patchHttp({ proxy_mode: event.target.value || undefined })}>
-                      <option value="">Inherit</option>
+                      <option value="">{inheritLabel(inheritedHttp.proxy_mode)}</option>
                       <option value="none">None</option>
                       <option value="system">System</option>
 <option value="pac">PAC script</option>
@@ -2099,8 +2133,9 @@ export default function RuntimeSettingsGroupEditor({
                 <div className="scenario-browser-grid">
                   {field('http.auth.type', 'Auth type', <label>
                     <span>Auth type</span>
-                    <select className="settings-input" value={draft.http?.auth?.type || ''} onChange={event => patchAuth({ type: event.target.value || undefined })}>
-                      <option value="">Inherit</option>
+                    <select className="settings-input" value={overridden('http.auth.type') && !draft.http?.auth?.type ? EXPLICIT_EMPTY_OPTION : draft.http?.auth?.type || ''} onChange={event => (event.target.value === EXPLICIT_EMPTY_OPTION ? commit(setOverrideField(overrides[index], 'http.auth.type', '')) : patchAuth({ type: event.target.value || undefined }))}>
+                      <option value="">{inheritLabel(inheritedHttp.auth?.type)}</option>
+                      <option value={EXPLICIT_EMPTY_OPTION}>None</option>
                       <option value="basic">Basic</option>
                       <option value="bearer">Bearer</option>
                       <option value="ntlm">NTLM</option>

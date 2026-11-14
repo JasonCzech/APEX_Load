@@ -19,6 +19,7 @@ import {
   sameRuntimeValue,
   setOverrideField,
   upgradeRuntimeDraftToPartial,
+  withListedZeroValues,
 } from './runtimeSettingsModel'
 
 export type ScenarioRuntimeSettings = ScenarioDraft['runtimeSettings']
@@ -111,12 +112,14 @@ function cloneRuntimeSettingsDraft(settings?: ScenarioRuntimeSettingsDraft): Sce
   })
 }
 
-export function buildRuntimeSettingsDraft(settings?: RuntimeSettingsOverride): ScenarioRuntimeSettingsDraft {
-  const errorHandling = settings?.error_handling
-  const stored = settings as PartialRuntimeSettingsOverride | undefined
+export function buildRuntimeSettingsDraft(row?: RuntimeSettingsOverride): ScenarioRuntimeSettingsDraft {
   // A partial row lists exactly what it overrides, so its flat error-handling
-  // controls carry only what its section holds (never a materialized false).
-  const partial = isPartialRuntimeDraft(stored)
+  // controls carry only what its section holds (never a materialized false),
+  // and a listed plain leaf with no value reads as the zero the backend applies.
+  const partial = isPartialRuntimeDraft(row as PartialRuntimeSettingsOverride | undefined)
+  const stored = partial ? withListedZeroValues(row as PartialRuntimeSettingsOverride) : row as PartialRuntimeSettingsOverride | undefined
+  const settings: RuntimeSettingsOverride | undefined = stored
+  const errorHandling = settings?.error_handling
   return hydrateCanonicalRuntimeControls({
     ...(stored?.soap !== undefined ? { soap: cloneValue(stored.soap) } : {}),
     // Native protocol sections (kafka, jms, grpc, ...) round-trip whole; dropping

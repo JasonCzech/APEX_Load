@@ -133,7 +133,8 @@ describe('materializeRuntimeSettingsForApply', () => {
 
     it('applies a listed path with no value as an explicit clear and a reset path as inherited', () => {
       const cleared = setOverrideField(undefined, 'http.default_headers', undefined)
-      expect(materializeRuntimeSettingsForApply(undefined, script, cleared)?.http).not.toHaveProperty('default_headers')
+      // A listed map with no value applies the empty (nil) map: the script's headers are gone.
+      expect(materializeRuntimeSettingsForApply(undefined, script, cleared)?.http?.default_headers ?? {}).toEqual({})
       const reset = resetOverrideField(cleared, 'http.default_headers')
       expect(materializeRuntimeSettingsForApply(undefined, script, reset)?.http?.default_headers).toEqual({ 'X-Script': 'yes' })
     })
@@ -177,7 +178,7 @@ describe('materializeRuntimeSettingsForApply', () => {
     expect(materializeRuntimeSettingsForApply(undefined, undefined, { log_level: '', auto_transactions: '', soap: { version: '1.1' } }, { log_level: '', auto_transactions: '', soap: { version: '1.2' } })?.soap).toEqual({ version: '1.2' })
   })
 
-  it('keeps a partial target\'s env.KEY removal when Apply to groups copies the source profile', () => {
+  it('keeps a partial target\'s env.KEY clear when Apply to groups copies the source profile', () => {
     const scripts = [
       { id: 'src', protocol: 'http', script: { config: { base_url: '', http: { request_timeout_ms: 9000 } } } },
       { id: 'tgt', protocol: 'http', script: { config: { base_url: '' } } },
@@ -193,9 +194,11 @@ describe('materializeRuntimeSettingsForApply', () => {
     expect(row?.override_fields).toEqual(expect.arrayContaining(['env.FOO', 'env.BAR']))
     expect(row?.override_fields).not.toContain('env')
     expect(row?.env?.BAR).toBe('x')
-    expect(row?.env?.FOO).toBeUndefined()
+    // A listed env key with no value is the empty string the backend applies
+    // (mergeRuntimeSettingsPartial), sent as "" because the API requires the value.
+    expect(row?.env?.FOO).toBe('')
     const effective = materializeRuntimeSettingsForApply(undefined, { base_url: '' }, scenario, row)
-    expect(effective?.env).toEqual({ BAR: 'x' })
+    expect(effective?.env).toEqual({ BAR: 'x', FOO: '' })
     expect(effective?.http?.request_timeout_ms).toBe(9000)
   })
 

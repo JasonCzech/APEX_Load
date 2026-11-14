@@ -1408,6 +1408,7 @@ describe('RuntimeSettingsGroupEditor', () => {
     const version = findLabeledControl<HTMLSelectElement>('HTTP version', 'select')
     expect(Array.from(version.options).map(option => option.textContent)).toEqual([
       'Inherit',
+      'Auto-negotiate (HTTP/2 or HTTP/1.1)',
       'Require HTTP/1.1',
       'Require HTTP/2 (no fallback)',
       'Upgrade to HTTP/3 when advertised',

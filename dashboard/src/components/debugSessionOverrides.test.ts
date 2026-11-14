@@ -185,7 +185,8 @@ describe('promoting session overrides', () => {
     let draft = setOverrideField(undefined, 'http.request_timeout_ms', undefined)
     draft = setOverrideField(draft, 'env.REGION', 'eu')
     const result = promoteSessionOverrides(HTTP_SCRIPT.config, draft)
-    expect(result.config.http?.request_timeout_ms).toBeUndefined()
+    // The listed timeout with no value is the 0 the backend applies: the script's value is gone.
+    expect(result.config.http?.request_timeout_ms ?? 0).toBe(0)
     expect(result.promoted).toEqual(['http.request_timeout_ms'])
     expect(result.skipped).toEqual(['env.REGION'])
   })

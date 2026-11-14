@@ -999,3 +999,92 @@ describe('RuntimeSettingsGroupEditor pacing field reset', () => {
     expect(payload()).toEqual({ pacing: { arrival_process: 'poisson' }, override_fields: ['pacing.arrival_process'] })
   })
 })
+
+describe('RuntimeSettingsGroupEditor explicit zero and empty overrides', () => {
+  it('reads a saved 0 retries and an unticked auto-detect back as themselves after reload', () => {
+    // The server drops 0 and false (omitempty) and keeps the paths listed.
+    mount({
+      group: { ...HTTP_GROUP, scriptConfig: { base_url: '', error_handling: { max_retries: 3 }, web_runtime: { data_formatting: { auto_detect: true } } } },
+      initial: runtimeDraftFromOverride({ error_handling: {}, web_runtime: { data_formatting: {} }, override_fields: ['error_handling.max_retries', 'web_runtime.data_formatting.auto_detect'] }),
+    })
+    clickTab('Error Handling')
+    expect(control<HTMLInputElement>('Max retries', 'input').value).toBe('0')
+    expect(badgeText('error_handling.max_retries')).toBe('Group override')
+    clickTab('Web/HTTP')
+    const autoDetect = Array.from(container.querySelectorAll('label')).find(label => label.textContent?.includes('Auto-detect formatting'))?.querySelector('input') as HTMLInputElement
+    expect(autoDetect.checked).toBe(false)
+  })
+
+  it('keeps the inherited auto-detect under a v1 row that does not set it', () => {
+    mount({
+      group: { ...HTTP_GROUP, scriptConfig: { base_url: '', web_runtime: { data_formatting: { auto_detect: true } } } },
+      initial: runtimeDraftFromOverride({ web_runtime: { source_ips: ['10.0.0.1'] } }),
+    })
+    clickTab('Web/HTTP')
+    const autoDetect = Array.from(container.querySelectorAll('label')).find(label => label.textContent?.includes('Auto-detect formatting'))?.querySelector('input') as HTMLInputElement
+    expect(autoDetect.checked).toBe(true)
+  })
+
+  it('removes the last inherited header as an explicit empty list, not a return to the script headers', () => {
+    mount({ group: { ...HTTP_GROUP, scriptConfig: { base_url: '', http: { default_header_list: [{ name: 'X-Script', value: '1' }] } } } })
+    clickTab('HTTP Transport')
+    clickTab('Request Defaults')
+    click(container.querySelector('[aria-label="Remove header 1"]')!)
+    expect(latest?.override_fields).toEqual(expect.arrayContaining(['http.default_header_list', 'http.default_headers']))
+    expect(latest?.http?.default_header_list ?? []).toEqual([])
+    expect(container.querySelector('[aria-label="Remove header 1"]')).toBeNull()
+  })
+
+  it('removes the last inherited pinned cookie as an explicit empty list', () => {
+    mount({ group: { ...HTTP_GROUP, scriptConfig: { base_url: '', http: { default_header_list: [{ name: 'Cookie', value: 'route=a', enabled: true }] } } } })
+    clickTab('HTTP Transport')
+    clickTab('Session & Cache')
+    click(container.querySelector('[aria-label="Remove pinned cookie 1"]')!)
+    expect(latest?.override_fields).toEqual(expect.arrayContaining(['http.default_header_list']))
+    expect(container.querySelector('[aria-label="Remove pinned cookie 1"]')).toBeNull()
+  })
+
+  it('turns a pinned HTTP version or auth scheme off with an explicit empty choice, and names what Inherit inherits', () => {
+    mount({ group: { ...HTTP_GROUP, scriptConfig: { base_url: '', http: { version: '2', auth: { type: 'basic' }, proxy_mode: 'system', tls: { min_version: '1.2' } } } } })
+    clickTab('HTTP Transport')
+    clickTab('Connection')
+    const version = control<HTMLSelectElement>('HTTP version', 'select')
+    expect(version.options[0].textContent).toBe('Inherit (HTTP/2 required (no fallback))')
+    setSelect(version, optionByText(version, 'Auto-negotiate (HTTP/2 or HTTP/1.1)').value)
+    expect(latest?.override_fields).toEqual(['http.version'])
+    expect(payload()?.http?.version ?? '').toBe('')
+    expect(control<HTMLSelectElement>('HTTP version', 'select').selectedOptions[0].textContent).toBe('Auto-negotiate (HTTP/2 or HTTP/1.1)')
+    setSelect(control<HTMLSelectElement>('HTTP version', 'select'), '')
+    expect(latest).toBeUndefined()
+
+    clickTab('Authentication')
+    const auth = control<HTMLSelectElement>('Auth type', 'select')
+    expect(auth.options[0].textContent).toBe('Inherit (basic)')
+    setSelect(auth, optionByText(auth, 'None').value)
+    expect(latest?.override_fields).toEqual(['http.auth.type'])
+    expect(control<HTMLSelectElement>('Auth type', 'select').selectedOptions[0].textContent).toBe('None')
+
+    clickTab('Proxy')
+    expect(control<HTMLSelectElement>('Proxy mode', 'select').options[0].textContent).toBe('Inherit (system)')
+    clickTab('TLS / SSL')
+    expect(control<HTMLSelectElement>('TLS min version', 'select').options[0].textContent).toBe('Inherit (1.2)')
+  })
+
+  it('returns a timeout typed as 0 to inherited instead of storing an override the protocols ignore', () => {
+    mount({ group: { ...HTTP_GROUP, scriptConfig: { base_url: '', http: { request_timeout_ms: 5000 } } } })
+    clickTab('HTTP Transport')
+    clickTab('Timeouts')
+    const timeout = control<HTMLInputElement>('Request timeout (ms)', 'input')
+    expect(timeout.min).toBe('1')
+    setInput(timeout, '2500')
+    expect(latest?.override_fields).toEqual(['http.request_timeout_ms'])
+    setInput(control<HTMLInputElement>('Request timeout (ms)', 'input'), '0')
+    expect(latest?.override_fields ?? []).not.toContain('http.request_timeout_ms')
+  })
+})
+
+function optionByText(select: HTMLSelectElement, text: string): HTMLOptionElement {
+  const option = Array.from(select.options).find(candidate => (candidate.textContent || '').trim() === text)
+  if (!option) throw new Error(`option not found: ${text}`)
+  return option
+}

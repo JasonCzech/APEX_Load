@@ -105,6 +105,45 @@ export const PROTOCOL_OVERRIDE_ENGINE_DEFAULTS: Readonly<Record<string, string |
   'grpc.max_recv_msg_size': 8388608,
 }
 
+/**
+ * The accepted range of each number field: the `maximum` of its DSL jsonschema tag
+ * (docs/dsl.schema.json; protocolOverrideFieldSpecs.parity.test.ts keeps them in
+ * step) and the validator-only minimums (pkg/dsl/catalog_eventhubs_validation.go:
+ * a set tail poll interval is 10000-300000). Every number field is a whole number
+ * no lower than 0; 0 is the explicit "engine default" for the fields that have one.
+ */
+export const PROTOCOL_OVERRIDE_NUMBER_BOUNDS: Readonly<Record<string, { min?: number; max?: number }>> = {
+  'kafka.partitions': { max: 1000000 },
+  'kafka.timeout_ms': { max: 3600000 },
+  'kafka.max_message_bytes': { max: 67108864 },
+  'kafka.schema_id': { max: 2147483647 },
+  'jms.timeout_ms': { max: 3600000 },
+  'eventhubs.processor_max_partitions': { max: 32 },
+  'eventhubs.owner_level': { max: 9007199254740991 },
+  'eventhubs.tail_poll_interval_ms': { min: 10000, max: 300000 },
+  'eventhubs.timeout_ms': { max: 3600000 },
+  'grpc.max_recv_msg_size': { max: 8388608 },
+  'grpc.timeout_ms': { max: 3600000 },
+  'database.query_timeout_ms': { max: 3600000 },
+  'websocket.callback_interval_ms': { max: 60000 },
+  'websocket.read_timeout_ms': { max: 3600000 },
+  'websocket.write_timeout_ms': { max: 3600000 },
+  'websocket.max_message_size': { max: 16777216 },
+  'java_vuser.startup_timeout_ms': { max: 3600000 },
+  'java_vuser.action_timeout_ms': { max: 3600000 },
+}
+
+/** The out-of-range message for a typed number, or undefined when it is accepted (0 always is). */
+export function protocolOverrideNumberIssue(path: string, value: unknown): string | undefined {
+  if (typeof value !== 'number' || value === 0) return undefined
+  const bounds = PROTOCOL_OVERRIDE_NUMBER_BOUNDS[path]
+  const min = bounds?.min ?? 0
+  if (value < min || (bounds?.max !== undefined && value > bounds.max)) {
+    return bounds?.max !== undefined ? `Enter 0 or a value from ${min} to ${bounds.max}.` : `Enter a value of at least ${min}.`
+  }
+  return undefined
+}
+
 export const PROTOCOL_OVERRIDE_FIELD_SPECS: Readonly<Record<ProtocolOverrideSpecSection, readonly ProtocolOverrideFieldSpec[]>> = {
   kafka: [
     { path: 'kafka.brokers', label: 'Bootstrap broker addresses', kind: 'brokers', group: 'Kafka' },

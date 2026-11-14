@@ -156,7 +156,9 @@ export interface MaskedTextOverrideInputProps {
   value: string | undefined
   /** Placeholder while the field inherits. */
   inheritPlaceholder?: string
-  /** undefined returns to inherited, REDACTED_SECRET keeps the stored value. */
+  /** Whether a lower layer supplies a value; the field then offers "Override with no value". */
+  inheritsValue?: boolean
+  /** undefined returns to inherited, "" overrides with no value, REDACTED_SECRET keeps the stored value. */
   onChange: (next: string | undefined) => void
 }
 
@@ -165,7 +167,7 @@ export interface MaskedTextOverrideInputProps {
  * stored value shows as a placeholder and is sent back as the mask until the
  * user types a replacement; erasing typed text restores the mask.
  */
-export function MaskedTextOverrideInput({ label, value, inheritPlaceholder, onChange }: MaskedTextOverrideInputProps) {
+export function MaskedTextOverrideInput({ label, value, inheritPlaceholder, inheritsValue, onChange }: MaskedTextOverrideInputProps) {
   const stored = value === REDACTED_SECRET
   const emitFor = useValueBeforeTyping(value)
   return (
@@ -180,6 +182,11 @@ export function MaskedTextOverrideInput({ label, value, inheritPlaceholder, onCh
         placeholder={stored ? 'Stored value (unchanged)' : value === '' ? 'Cleared' : inheritPlaceholder}
         onChange={event => onChange(emitFor(event.target.value))}
       />
+      {inheritsValue && value === undefined && (
+        <button type="button" className="link-button runtime-override-secret-clear" onClick={() => onChange('')}>
+          Override with no value
+        </button>
+      )}
     </label>
   )
 }

@@ -8,11 +8,13 @@ import { useValueBeforeTyping } from '../runtime-settings/useValueBeforeTyping'
  * back (the server keeps the stored value), and erasing text typed over an
  * inherited field goes back to inheriting.
  */
-export default function SecretNameOverrideInput({ label, value, inheritPlaceholder, onChange }: {
+export default function SecretNameOverrideInput({ label, value, inheritPlaceholder, inheritsValue, onChange }: {
   label: string
   /** This layer's value: undefined inherits, REDACTED_SECRET is a stored masked value, "" is an explicit clear. */
   value: string | undefined
   inheritPlaceholder: string
+  /** Whether a lower layer names a secret; the field then offers "Override with no value". */
+  inheritsValue?: boolean
   onChange: (value: string | undefined) => void
 }) {
   const emitFor = useValueBeforeTyping(value)
@@ -28,9 +30,14 @@ export default function SecretNameOverrideInput({ label, value, inheritPlacehold
         aria-label={label}
         aria-invalid={issue ? true : undefined}
         value={shown === REDACTED_SECRET ? '' : shown}
-        placeholder={shown === REDACTED_SECRET ? 'Stored value (unchanged)' : inheritPlaceholder}
+        placeholder={shown === REDACTED_SECRET ? 'Stored value (unchanged)' : value === '' ? 'Cleared' : inheritPlaceholder}
         onChange={event => onChange(emitFor(event.target.value))}
       />
+      {inheritsValue && value === undefined && (
+        <button type="button" className="link-button runtime-override-secret-clear" onClick={() => onChange('')}>
+          Override with no value
+        </button>
+      )}
       {issue && <span className="form-error" role="alert">{issue}</span>}
     </label>
   )

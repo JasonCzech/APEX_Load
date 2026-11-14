@@ -193,6 +193,42 @@ describe('buildEffectiveRuntimeSummary', () => {
     const manifest = { scripts: [{ group_name: 'Checkout', iterations: 5, continue_on_error: resolution }] } as unknown as Parameters<typeof effectiveRuntimeSourcesFromManifest>[0]
     expect(effectiveRuntimeSourcesFromManifest(manifest).groups[0].continueOnError).toEqual(resolution)
   })
+
+  it('reads a listed plain boolean with no stored value as Disabled, and a listed pointer boolean as not set', () => {
+    const scriptConfig = { base_url: '', kafka: { mock: true }, grpc: { use_reflection: true }, error_handling: { continue_on_error: true }, http: { connect_timeout_ms: 900, keep_alive: false } } as ScriptConfig
+    const row: PartialRuntimeSettingsOverride = { override_fields: ['kafka.mock', 'grpc.use_reflection', 'http.connect_timeout_ms', 'http.keep_alive'] }
+    const summary = buildEffectiveRuntimeSummary({ name: 'Checkout', row, scriptConfig })
+    expect(entry(summary, 'kafka.mock')).toMatchObject({ kind: 'value', text: 'Disabled', provenance: 'group_override' })
+    expect(entry(summary, 'grpc.use_reflection')).toMatchObject({ kind: 'value', text: 'Disabled', provenance: 'group_override' })
+    expect(entry(summary, 'http.connect_timeout_ms')).toMatchObject({ kind: 'cleared', text: 'Not set (engine default applies)' })
+    expect(entry(summary, 'http.keep_alive')).toMatchObject({ kind: 'cleared', provenance: 'group_override' })
+  })
+
+  it('reads a stored row with an empty override_fields list beside a section as the v1 row the backend applies', () => {
+    const http = { http: { request_timeout_ms: 5000 } }
+    const withEmptyList = buildEffectiveRuntimeSummary({ name: 'Checkout', row: { ...http, override_fields: [] } })
+    const v1 = buildEffectiveRuntimeSummary({ name: 'Checkout', row: http })
+    expect(withEmptyList).toEqual(v1)
+    expect(entry(withEmptyList, 'http.request_timeout_ms')).toMatchObject({ provenance: 'group_override', text: '5000' })
+  })
+
+  it('never lays an immutable initial run row under the current group rows', () => {
+    const manifest = {
+      initial_configuration_provenance: { immutable: true },
+      initial_configuration: { runtime_settings: { log: { level: 'debug' } } },
+      current_configuration: { runtime_settings: { log: { level: 'warn' } } },
+      scripts: [{ group_name: 'Checkout', protocol: 'http', runtime_settings: { http: { version: '2' } } }],
+    } as unknown as Parameters<typeof effectiveRuntimeSourcesFromManifest>[0]
+    const sources = effectiveRuntimeSourcesFromManifest(manifest)
+    expect(sources.groups.map(group => group.name)).toEqual(['Checkout'])
+    expect(sources.scenarioRow).toEqual({ log: { level: 'warn' } })
+    expect(sources.immutable).toBe(false)
+    const withGroups = {
+      ...manifest,
+      initial_configuration: { runtime_settings: { log: { level: 'debug' } }, groups: [{ name: 'Initial', script_id: 's', script_name: 'S', vusers: 1 }] },
+    } as unknown as Parameters<typeof effectiveRuntimeSourcesFromManifest>[0]
+    expect(effectiveRuntimeSourcesFromManifest(withGroups)).toMatchObject({ scenarioRow: { log: { level: 'debug' } }, immutable: true, groups: [{ name: 'Initial' }] })
+  })
 })
 
 describe('effective runtime field labels', () => {

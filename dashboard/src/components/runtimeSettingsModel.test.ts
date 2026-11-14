@@ -432,13 +432,24 @@ describe('runtimeSettingsModel', () => {
     })
   })
 
-  it('materializes data_formatting.auto_detect=false over a base with auto_detect=true', () => {
-    const materialized = materializeRuntimeSettingsForApply(
+  it('keeps the script data formatting under a v1 auto_detect=false, as mergeWebRuntime does', () => {
+    const script = { base_url: '', web_runtime: { data_formatting: { auto_detect: true, chain: [{ type: 'json' }] } } }
+    const v1 = materializeRuntimeSettingsForApply(
       undefined,
-      { base_url: '', web_runtime: { data_formatting: { auto_detect: true } } },
+      script,
       runtimeDraftFromOverride({ web_runtime: { data_formatting: { auto_detect: false } } }),
     )
-    expect(materialized?.web_runtime?.data_formatting?.auto_detect).toBe(false)
+    expect(v1?.web_runtime?.data_formatting).toEqual({ auto_detect: true, chain: [{ type: 'json' }] })
+  })
+
+  it('materializes a listed data_formatting.auto_detect=false over a script with auto_detect=true', () => {
+    const script = { base_url: '', web_runtime: { data_formatting: { auto_detect: true, chain: [{ type: 'json' }] } } }
+    const partial = materializeRuntimeSettingsForApply(
+      undefined,
+      script,
+      runtimeDraftFromOverride({ web_runtime: { data_formatting: {} }, override_fields: ['web_runtime.data_formatting.auto_detect'] }),
+    )
+    expect(partial?.web_runtime?.data_formatting).toEqual({ auto_detect: false, chain: [{ type: 'json' }] })
   })
 })
 
@@ -676,8 +687,9 @@ describe('partial runtime overrides (override_fields)', () => {
     })
     // A value at an unlisted path is never applied (mergeRuntimeSettingsPartial
     // drops it before sealing), so it is not sent.
+    // (The listed timeout with no value loads as the 0 the backend applies.)
     const unlisted = runtimeDraftFromOverride({ http: { auth: { password: REDACTED } }, override_fields: ['http.request_timeout_ms'] })
-    expect(partialRuntimeOverrideFromDraft(unlisted)).toEqual({ override_fields: ['http.request_timeout_ms'] })
+    expect(partialRuntimeOverrideFromDraft(unlisted)).toEqual({ http: { request_timeout_ms: 0 }, override_fields: ['http.request_timeout_ms'] })
     // A typed credential is an ordinary listed value; the backend seals it.
     const typed = setOverrideField(undefined, 'soap.ws_security.username_token.password', 'hunter2')
     expect(partialRuntimeOverrideFromDraft(typed)).toEqual({

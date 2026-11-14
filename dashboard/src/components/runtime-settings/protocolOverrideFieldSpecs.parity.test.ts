@@ -1,7 +1,7 @@
 import { describe, expect, it } from 'vitest'
 
 import { normalizeRuntimeOverrideFieldPath, RUNTIME_PROTOCOL_OVERRIDE_SECTIONS } from '../runtimeSettingsModel'
-import { KAFKA_EVENTHUBS_PROFILE_DEFAULTS, protocolOverrideProfileDefault, PROTOCOL_OVERRIDE_ENGINE_DEFAULTS, PROTOCOL_OVERRIDE_VALIDATOR_OPTIONS, PROTOCOL_OVERRIDE_FIELD_SPECS, type ProtocolOverrideSpecSection } from './protocolOverrideFieldSpecs'
+import { KAFKA_EVENTHUBS_PROFILE_DEFAULTS, PROTOCOL_OVERRIDE_NUMBER_BOUNDS, protocolOverrideNumberIssue, protocolOverrideProfileDefault, PROTOCOL_OVERRIDE_ENGINE_DEFAULTS, PROTOCOL_OVERRIDE_VALIDATOR_OPTIONS, PROTOCOL_OVERRIDE_FIELD_SPECS, type ProtocolOverrideSpecSection } from './protocolOverrideFieldSpecs'
 
 interface CatalogEntry {
   path: string
@@ -90,6 +90,33 @@ describe('protocol override field specs parity with pkg/dsl/config_catalog.go', 
     }
     expect(specs.filter(spec => spec.kind === 'secret').map(spec => spec.path).sort())
       .toEqual(specs.filter(spec => secretPaths.includes(spec.path)).map(spec => spec.path).sort())
+  })
+
+  it('bounds every number field by its DSL jsonschema maximum', async () => {
+    // @ts-expect-error Vitest runs in Node, while the dashboard app intentionally omits Node types.
+    const { readFileSync } = await import('node:fs')
+    const defs = JSON.parse(readRepoFile('docs/dsl.schema.json', readFileSync)).$defs as Record<string, { properties?: Record<string, { $ref?: string; maximum?: number }> }>
+    const property = (path: string) => {
+      let current = 'ScriptConfig'
+      let found: { $ref?: string; maximum?: number } | undefined
+      for (const segment of path.split('.')) {
+        found = defs[current]?.properties?.[segment]
+        if (!found) return undefined
+        if (found.$ref) current = found.$ref.split('/').pop() as string
+      }
+      return found
+    }
+    const numberPaths = Object.values(PROTOCOL_OVERRIDE_FIELD_SPECS).flat().filter(spec => spec.kind === 'number').map(spec => spec.path)
+    for (const path of numberPaths) {
+      expect([path, PROTOCOL_OVERRIDE_NUMBER_BOUNDS[path]?.max]).toEqual([path, property(path)?.maximum])
+    }
+    for (const path of Object.keys(PROTOCOL_OVERRIDE_NUMBER_BOUNDS)) expect(numberPaths).toContain(path)
+    // The validator-only range of a set tail poll interval (catalog_eventhubs_validation.go).
+    const validation = readRepoFile('pkg/dsl/catalog_eventhubs_validation.go', readFileSync)
+    expect(validation).toContain('eh.TailPollIntervalMs < 10000 || eh.TailPollIntervalMs > 300000')
+    expect(protocolOverrideNumberIssue('eventhubs.tail_poll_interval_ms', 9999)).toBeDefined()
+    expect(protocolOverrideNumberIssue('eventhubs.tail_poll_interval_ms', 0)).toBeUndefined()
+    expect(protocolOverrideNumberIssue('grpc.max_recv_msg_size', 8388609)).toBeDefined()
   })
 
   it('offers exactly the values the validator accepts where the catalog lists none', async () => {

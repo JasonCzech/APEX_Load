@@ -369,10 +369,12 @@ function withoutMasks(text: string): string {
 }
 
 function describeValue(path: string, value: unknown): Pick<EffectiveRuntimeEntry, 'kind' | 'text' | 'secretName'> {
-  if (!hasDisplayValue(value)) {
+  const leaf = path.slice(path.lastIndexOf('.') + 1)
+  // A zero timeout is passed to no protocol (each applies its own only when > 0), so a
+  // listed timeout with no value reads as the engine default, not as "0".
+  if (!hasDisplayValue(value) || (value === 0 && /timeout/.test(leaf))) {
     return { kind: 'cleared', text: 'Not set (engine default applies)' }
   }
-  const leaf = path.slice(path.lastIndexOf('.') + 1)
   if (typeof value === 'string') {
     const trimmed = value.trim()
     if (trimmed === REDACTED_SECRET) return { kind: 'stored_secret', text: 'Stored secret (hidden)' }

@@ -852,3 +852,88 @@ describe('RuntimeSettingsGroupEditor settings for another protocol', () => {
     expect(container.querySelector('[data-testid="runtime-stale-sections-notice"]')).toBeNull()
   })
 })
+
+describe('protocol override tabs: explicit empty, zero and stored-value display', () => {
+  const KAFKA_SASL_GROUP: RuntimeEditorGroup = {
+    ...KAFKA_GROUP,
+    scriptConfig: { base_url: '', kafka: { ...KAFKA_GROUP.scriptConfig!.kafka, sasl_username: 'script-user', schema_registry_url: 'https://registry.example.test' } },
+  }
+
+  it('clears an inherited identity or URL with "Override with no value", listing the path with no value', () => {
+    mount({ group: KAFKA_SASL_GROUP })
+    clickTab('Kafka')
+    const username = fieldFor('kafka.sasl_username')
+    const clear = Array.from(username.querySelectorAll('button')).find(b => b.textContent === 'Override with no value')
+    expect(clear).toBeTruthy()
+    click(clear!)
+    expect(latest?.override_fields).toEqual(['kafka.sasl_username'])
+    expect(control<HTMLInputElement>('SASL username', 'input').placeholder).toBe('Cleared')
+  })
+
+  it('clears an inherited broker URL with "Override with no value"', () => {
+    mount({ group: { ...JMS_GROUP, scriptConfig: { base_url: '', jms: { ...JMS_GROUP.scriptConfig!.jms, broker_url: 'tcp://broker:55555' } } } })
+    clickTab('JMS')
+    click(Array.from(fieldFor('jms.broker_url').querySelectorAll('button')).find(b => b.textContent === 'Override with no value')!)
+    expect(latest?.override_fields).toEqual(['jms.broker_url'])
+    expect(effectiveRuntimeValue('jms.broker_url', { group: latest, script: { base_url: '', jms: { broker_url: 'tcp://broker:55555' } } }).value).toBe('')
+  })
+
+  it('clears an inherited secret name with "Override with no value"', () => {
+    mount({ group: { name: 'Orders DB', scriptId: 'd1', protocol: 'database', scriptConfig: { base_url: '', database: { driver: 'postgres', dsn_secret: 'ORDERS_DSN' } } } })
+    clickTab('Database')
+    click(Array.from(fieldFor('database.dsn_secret').querySelectorAll('button')).find(b => b.textContent === 'Override with no value')!)
+    expect(latest?.override_fields).toEqual(['database.dsn_secret'])
+    expect(control<HTMLInputElement>('DSN project secret name', 'input').placeholder).toBe('Cleared')
+  })
+
+  it('reads a listed number with no stored value as 0, and sends whole numbers only', () => {
+    const group: RuntimeEditorGroup = { ...GRPC_GROUP, scriptConfig: { base_url: '', grpc: { timeout_ms: 9000 } } }
+    mount({ group, initial: runtimeDraftFromOverride({ override_fields: ['grpc.timeout_ms'] }) })
+    clickTab('gRPC')
+    const timeout = control<HTMLInputElement>('Default RPC timeout (ms)', 'input')
+    expect(timeout.value).toBe('0')
+    expect(timeout.step).toBe('1')
+    setInput(timeout, '1.5')
+    expect(latest?.grpc?.timeout_ms).toBe(1)
+    expect(control<HTMLInputElement>('Maximum receive message size', 'input').max).toBe('8388608')
+  })
+
+  it('bounds the Event Hubs tail poll interval and flags an out-of-range override', () => {
+    const group: RuntimeEditorGroup = { name: 'Hub', scriptId: 'e1', protocol: 'eventhubs', scriptConfig: { base_url: '', eventhubs: { consumer_mode: 'processor' } } }
+    mount({ group, initial: runtimeDraftFromOverride({ eventhubs: { tail_poll_interval_ms: 500 }, override_fields: ['eventhubs.tail_poll_interval_ms'] }) })
+    clickTab('Event Hubs')
+    const poll = control<HTMLInputElement>('Partition tail poll interval (ms)', 'input')
+    expect([poll.min, poll.max]).toEqual(['10000', '300000'])
+    expect(poll.getAttribute('aria-invalid')).toBe('true')
+    expect(fieldFor('eventhubs.tail_poll_interval_ms').querySelector('[role="alert"]')?.textContent).toContain('10000 to 300000')
+  })
+
+  it('clears an inherited list with "Override with no entries"', () => {
+    const group: RuntimeEditorGroup = { ...GRPC_GROUP, scriptConfig: { base_url: '', grpc: { proto_files: ['orders.proto'] } } }
+    mount({ group })
+    clickTab('gRPC')
+    click(Array.from(fieldFor('grpc.proto_files').querySelectorAll('button')).find(b => b.textContent === 'Override with no entries')!)
+    expect(latest?.override_fields).toEqual(['grpc.proto_files'])
+    expect(effectiveRuntimeValue('grpc.proto_files', { group: latest, script: group.scriptConfig }).value).toEqual([])
+    expect(control<HTMLTextAreaElement>('Protobuf descriptor files', 'textarea').placeholder).toBe('No entries (overrides inherited)')
+  })
+
+  it('shows a stored empty list loaded with the editor as cleared, not as the inherited entries', () => {
+    const group: RuntimeEditorGroup = { ...GRPC_GROUP, scriptConfig: { base_url: '', grpc: { proto_files: ['orders.proto'] } } }
+    mount({ group, initial: runtimeDraftFromOverride({ override_fields: ['grpc.proto_files'] }) })
+    clickTab('gRPC')
+    const textarea = control<HTMLTextAreaElement>('Protobuf descriptor files', 'textarea')
+    expect(textarea.value).toBe('')
+    expect(textarea.placeholder).toBe('No entries (overrides inherited)')
+  })
+
+  it('selects the canonical option for a stored value in another letter case, leaving the row as stored', () => {
+    const initial = runtimeDraftFromOverride({ kafka: { security_protocol: 'SASL_SSL' }, override_fields: ['kafka.security_protocol'] })
+    mount({ group: KAFKA_GROUP, initial })
+    clickTab('Kafka')
+    const select = control<HTMLSelectElement>('Kafka security protocol', 'select')
+    expect(select.value).toBe('sasl_ssl')
+    expect(Array.from(select.options).some(option => (option.textContent || '').includes('not supported here'))).toBe(false)
+    expect(latest).toBeUndefined()
+  })
+})
