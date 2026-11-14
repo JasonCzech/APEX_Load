@@ -296,7 +296,8 @@ describe('hand-written domain types versus the generated Go contract', () => {
     expectTypeOf<Invented<ExecutionPlan, GetPlanBody>>().toEqualTypeOf<never>()
     expectTypeOf<Unmodelled<ExecutionPlan, GetPlanBody>>().toEqualTypeOf<never>()
     expectTypeOf<Invented<ExecutionPlanEntry, GetPlanEntry>>().toEqualTypeOf<never>()
-    expectTypeOf<Unmodelled<ExecutionPlanEntry, GetPlanEntry>>().toEqualTypeOf<never>()
+    // parameter_overrides added in WS2 PR 2A; modeled on ExecutionPlanEntry when the inputs UI lands.
+    expectTypeOf<Unmodelled<ExecutionPlanEntry, GetPlanEntry>>().toEqualTypeOf<'parameter_overrides'>()
 
     // Names line up; now the scalar field *types* have to line up too.
     expectTypeOf<HandwrittenScalars<ExecutionPlan, GetPlanBody>>().toMatchTypeOf<
@@ -675,9 +676,12 @@ describe('hand-written domain types versus the generated Go contract', () => {
     expectTypeOf<Invented<TestGroup, GeneratedTestGroup>>().toEqualTypeOf<never>()
     expectTypeOf<TestGroup['browser_document_capture_requested']>().toEqualTypeOf<GeneratedTestGroup['browser_document_capture_requested']>()
     // Known, deliberate gap: the controller serves per-group run-logic goals
-    // that no dashboard surface reads yet. Naming it here means the *next*
-    // field the Go side adds fails this assertion instead of disappearing.
-    expectTypeOf<Unmodelled<TestGroup, GeneratedTestGroup>>().toEqualTypeOf<'run_logic_goals'>()
+    // that no dashboard surface reads yet, plus parameter-override metadata added
+    // in WS2 PR 2A before the dashboard inputs UI models them. Naming them here
+    // means the *next* field the Go side adds fails this assertion instead of disappearing.
+    expectTypeOf<Unmodelled<TestGroup, GeneratedTestGroup>>().toEqualTypeOf<
+      'run_logic_goals' | 'parameter_overrides' | 'parameter_override_sources' | 'replaced_script_sources'
+    >()
 
     expectTypeOf<
       Invented<GeneratorAssignmentSettings, GeneratedAssignment>

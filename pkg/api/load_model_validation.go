@@ -93,6 +93,10 @@ func (tr *TestRunner) ValidateScenarioLoadModel(req CreateScenarioRequest) (*Loa
 }
 
 func createTestRequestFromScenarioDraft(req CreateScenarioRequest) CreateTestRequest {
+	groups := append([]CreateGroupEntry(nil), req.Groups...)
+	for i := range groups {
+		groups[i].deferParameterOverrides = true
+	}
 	return CreateTestRequest{
 		Name:             req.Name,
 		Duration:         req.Duration,
@@ -104,7 +108,7 @@ func createTestRequestFromScenarioDraft(req CreateScenarioRequest) CreateTestReq
 		GoalConfig:       cloneGoalConfig(req.GoalConfig),
 		TrafficProfile:   cloneTrafficProfile(req.TrafficProfile),
 		RuntimeSettings:  cloneRuntimeSettings(req.RuntimeSettings),
-		Groups:           append([]CreateGroupEntry(nil), req.Groups...),
+		Groups:           groups,
 	}
 }
 

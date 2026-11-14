@@ -351,6 +351,12 @@ func (tr *TestRunner) storeScenarioLockedWithSources(id string, req CreateScenar
 	}
 	for index := range groups {
 		groups[index].runtimeSecretScope = id
+		groups[index].deferParameterOverrides = true
+		normalizedOverrides, err := normalizeParameterOverrides(fmt.Sprintf("group[%d]", index), groups[index].ParameterOverrides)
+		if err != nil {
+			return nil, err
+		}
+		groups[index].ParameterOverrides = normalizedOverrides
 		if stored := tr.scripts[tr.resolveRefKeyLocked(groups[index].ScriptID)]; stored != nil && stored.Script != nil && stored.Script.Config.JMeter != nil && stored.Script.Config.JMeter.Profile == dsl.JMeterMessagingProfile {
 			groups[index].preserveJMeterDraft = true
 		}
@@ -380,6 +386,18 @@ func (tr *TestRunner) storeScenarioLockedWithSources(id string, req CreateScenar
 	tr.mu.Lock()
 	if err != nil {
 		return nil, err
+	}
+	aliases := dataBindingAliases(req.DataPools)
+	for i := range groups {
+		if len(groups[i].ParameterOverrides) == 0 {
+			continue
+		}
+		stored := tr.scripts[tr.resolveRefKeyLocked(groups[i].ScriptID)]
+		if stored != nil && stored.Script != nil {
+			if _, err := validateGroupParameterOverridesForSave(i, testGroups[i].Name, stored.Script, groups[i].ParameterOverrides, aliases); err != nil {
+				return nil, err
+			}
+		}
 	}
 	if err := validateTrafficProfileCompiledGroups(req.TrafficProfile, testGroups); err != nil {
 		return nil, err
@@ -470,6 +488,7 @@ func (tr *TestRunner) storeScenarioLockedWithSources(id string, req CreateScenar
 			RuntimeSettings:              runtimeSettingsForStorage(group.RuntimeSettings),
 			Assignment:                   generatorAssignmentForStorage(group.Assignment),
 			TransactionResponseTimeSLAMs: cloneFloat64Ptr(group.TransactionResponseTimeSLAMs),
+			ParameterOverrides:           dsl.CloneParameterPatches(group.ParameterOverrides),
 		})
 	}
 	projectID, singleProject := tr.scenarioProjectIDFromScriptsLocked(scripts)
@@ -1601,6 +1620,7 @@ func cloneStoredScenarioForReadLocked(scenario *StoredScenario) *StoredScenario 
 	}
 	cloned.DataPools = append([]storage.ScenarioDataPoolBinding(nil), scenario.DataPools...)
 	cloned.AssociatedReleases = append([]ReleaseRef(nil), scenario.AssociatedReleases...)
+	cloned.InputWarnings = cloneEffectiveInputsIssues(scenario.InputWarnings)
 	cloned.LastRunAt = cloneTimePtr(scenario.LastRunAt)
 	cloned.LastRunEndedAt = cloneTimePtr(scenario.LastRunEndedAt)
 	return &cloned

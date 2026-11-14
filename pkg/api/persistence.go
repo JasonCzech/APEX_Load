@@ -456,6 +456,7 @@ func (tr *TestRunner) buildStoredScenarioFromPartsLocked(scenario *storage.Scena
 			RuntimeSettings:              decodeStoredRuntimeSettings(script.RuntimeSettings),
 			Assignment:                   decodeStoredGeneratorAssignment(script.Assignment),
 			TransactionResponseTimeSLAMs: cloneFloat64Ptr(script.TransactionResponseTimeSLAMs),
+			ParameterOverrides:           dsl.CloneParameterPatches(script.ParameterOverrides),
 		}
 		if stored, ok := tr.scripts[script.ScriptID]; ok {
 			ref.ScriptName = stored.Name
@@ -1268,6 +1269,7 @@ func (tr *TestRunner) restoreManagedTestRuntime(test *ManagedTest) error {
 			Assignment:                   cloneGeneratorAssignmentSettings(group.Assignment),
 			TransactionResponseTimeSLAMs: cloneFloat64Ptr(group.TransactionResponseTimeSLAMs),
 			InitStrategy:                 group.Initialization,
+			ParameterOverrides:           dsl.CloneParameterPatches(group.ParameterOverrides),
 			runtimeSecretScope:           test.ID,
 		})
 	}
@@ -1282,6 +1284,9 @@ func (tr *TestRunner) restoreManagedTestRuntime(test *ManagedTest) error {
 	}
 	applyTransactionResponseTimeSLAThresholds(test.GoalConfig, groups, specs)
 	for index := range groups {
+		if index < len(test.Groups) {
+			groups[index].ParameterOverrideSources = cloneParameterOverrideSources(test.Groups[index].ParameterOverrideSources)
+		}
 		// The recompile used only protected references. Keep no recovered literal
 		// overlay in process memory; execution must resolve through the governed
 		// project store and therefore fails closed until values are configured.
@@ -1699,6 +1704,7 @@ func storedScenarioRefsToStorage(stored *StoredScenario) []storage.ScenarioScrip
 			RuntimeSettings:              runtimeSettingsForStorage(ref.RuntimeSettings),
 			Assignment:                   generatorAssignmentForStorage(ref.Assignment),
 			TransactionResponseTimeSLAMs: cloneFloat64Ptr(ref.TransactionResponseTimeSLAMs),
+			ParameterOverrides:           dsl.CloneParameterPatches(ref.ParameterOverrides),
 		})
 	}
 	return scripts
@@ -1719,6 +1725,7 @@ func cloneScenarioScriptRefs(in []ScenarioScriptRef) []ScenarioScriptRef {
 		out[i].RuntimeSettings = cloneRuntimeSettings(in[i].RuntimeSettings)
 		out[i].Assignment = cloneGeneratorAssignmentSettings(in[i].Assignment)
 		out[i].TransactionResponseTimeSLAMs = cloneFloat64Ptr(in[i].TransactionResponseTimeSLAMs)
+		out[i].ParameterOverrides = dsl.CloneParameterPatches(in[i].ParameterOverrides)
 	}
 	return out
 }

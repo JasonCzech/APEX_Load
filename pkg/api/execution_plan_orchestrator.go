@@ -153,6 +153,9 @@ func buildPlanEntryCreateRequest(planName, projectID string, planTimeslot *strin
 		req.allowLegacyDataPoolModes = true
 		req.dataPoolOverridesByAlias = true
 	}
+	if len(entry.ParameterOverrides) > 0 {
+		req.planEntryParameterOverrides = cloneGroupParameterOverrides(entry.ParameterOverrides)
+	}
 	if ts := firstNonEmpty(trimPtr(entry.TimeslotID), trimPtr(planTimeslot)); ts != "" {
 		req.TimeslotID = &ts
 	}
@@ -176,10 +179,11 @@ func executionPlanRunEntrySnapshot(entry storage.ExecutionPlanEntry, runName, at
 		ScenarioID:       entry.ScenarioID,
 		ScenarioName:     entry.ScenarioName,
 		Status:           "pending",
-		FailurePolicy:    entry.FailurePolicy,
-		RuntimeOverrides: append(json.RawMessage(nil), entry.RuntimeOverrides...),
-		DataPools:        append([]storage.ScenarioDataPoolBinding(nil), entry.DataPools...),
-		TimeslotID:       cloneStringPtr(effectiveTimeslot),
+		FailurePolicy:      entry.FailurePolicy,
+		RuntimeOverrides:   append(json.RawMessage(nil), entry.RuntimeOverrides...),
+		DataPools:          append([]storage.ScenarioDataPoolBinding(nil), entry.DataPools...),
+		ParameterOverrides: cloneGroupParameterOverrides(entry.ParameterOverrides),
+		TimeslotID:         cloneStringPtr(effectiveTimeslot),
 		// The snapshot keeps the schema the row was written under, so a
 		// resumed run reads it the same way.
 		RuntimeOverridesSchema: entry.RuntimeOverridesSchema,
@@ -278,6 +282,7 @@ func executionPlanEntryFromRunEntry(entry storage.ExecutionPlanRunEntry) storage
 		RuntimeOverridesSchema: entry.RuntimeOverridesSchema,
 		FailurePolicy:          entry.FailurePolicy,
 		DataPools:              append([]storage.ScenarioDataPoolBinding(nil), entry.DataPools...),
+		ParameterOverrides:     cloneGroupParameterOverrides(entry.ParameterOverrides),
 		TimeslotID:             cloneStringPtr(entry.TimeslotID),
 	}
 }

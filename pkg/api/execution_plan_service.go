@@ -145,6 +145,19 @@ func (service *testRunnerExecutionPlanService) Validate(plan *storage.ExecutionP
 			return http.StatusBadRequest, fmt.Sprintf("invalid execution plan entry data pools: %v", err)
 		}
 		entry.DataPools = normalizedDataPools
+		if len(entry.ParameterOverrides) > 0 {
+			normalized, err := normalizeGroupParameterOverrides("execution plan entry", entry.ParameterOverrides)
+			if err != nil {
+				return http.StatusBadRequest, err.Error()
+			}
+			entry.ParameterOverrides = normalized
+			if payload, _ := json.Marshal(normalized); len(payload) > maxExecutionPlanParameterOverrideBytes {
+				return http.StatusBadRequest, fmt.Sprintf("entry parameter_overrides exceeds the %d-byte limit", maxExecutionPlanParameterOverrideBytes)
+			}
+			if len(normalized) > maxManagedTestGroups {
+				return http.StatusBadRequest, fmt.Sprintf("entry parameter_overrides names %d groups; limit is %d", len(normalized), maxManagedTestGroups)
+			}
+		}
 		// Cross-tenant guards use durable ownership, not the controller's
 		// eventually-consistent HA cache. Unknown scenarios remain valid draft
 		// references and fail per-entry at materialization, but an existing
@@ -174,6 +187,11 @@ func (service *testRunnerExecutionPlanService) Validate(plan *storage.ExecutionP
 		} else if service.runner != nil {
 			if scenario, ok := service.runner.GetScenario(entry.ScenarioID); ok && normalizeProjectID(scenario.ProjectID) != planProject {
 				return http.StatusBadRequest, "an execution plan entry references a scenario in a different project"
+			}
+		}
+		if service.runner != nil && len(entry.ParameterOverrides) > 0 {
+			if err := service.runner.planEntryParameterOverrideError(*entry); err != nil {
+				return http.StatusBadRequest, err.Error()
 			}
 		}
 	}

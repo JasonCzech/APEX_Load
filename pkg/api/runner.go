@@ -1015,6 +1015,15 @@ type TestGroup struct {
 	// TransactionResponseTimeSLAMs overrides the scenario default for every
 	// named business transaction emitted by this group. Nil inherits the root.
 	TransactionResponseTimeSLAMs *float64 `json:"transaction_response_time_sla_ms,omitempty"`
+	// ParameterOverrides is the merged sparse override set applied to this
+	// group's script when the run was created (scenario, then plan entry, then
+	// request), kept as run evidence.
+	ParameterOverrides map[string]dsl.ParameterPatch `json:"parameter_overrides,omitempty"`
+	// ParameterOverrideSources records, per parameter and JSON field, the layer
+	// that set the effective value: scenario | plan_entry | run.
+	ParameterOverrideSources map[string]map[string]string `json:"parameter_override_sources,omitempty"`
+	// ReplacedScriptSources lists the script data sources a binding alias replaced.
+	ReplacedScriptSources []string `json:"replaced_script_sources,omitempty"`
 	// ContinueOnError records how the scenario's enabled-by-default
 	// continue-on-error policy resolved for this group, including whether a more
 	// specific layer diverged from it. The test run manifest reads it to surface
@@ -1851,6 +1860,7 @@ type StoredScenario struct {
 	// the body (equal updated_at).
 	ContentRevision     string                       `json:"content_revision,omitempty"`
 	AuthoringProjection *ScenarioAuthoringProjection `json:"authoring_projection,omitempty"`
+	InputWarnings       []EffectiveInputsIssue       `json:"input_warnings,omitempty"`
 }
 
 type ScenarioScriptRef struct {
@@ -1870,6 +1880,7 @@ type ScenarioScriptRef struct {
 	RuntimeSettings              *RuntimeSettingsOverride     `json:"runtime_settings,omitempty"`
 	Assignment                   *GeneratorAssignmentSettings `json:"assignment,omitempty"`
 	TransactionResponseTimeSLAMs *float64                     `json:"transaction_response_time_sla_ms,omitempty"`
+	ParameterOverrides           map[string]dsl.ParameterPatch `json:"parameter_overrides,omitempty"`
 }
 
 const (
@@ -2554,7 +2565,8 @@ type CreateTestRequest struct {
 	// bindings, matched by alias, rather than the run's whole binding list. Set
 	// by execution-plan entries, whose overrides leave the scenario's other
 	// bindings (its live tables included) in place.
-	dataPoolOverridesByAlias bool
+	dataPoolOverridesByAlias    bool
+	planEntryParameterOverrides map[string]map[string]dsl.ParameterPatch
 	projectQuotaEvidence     projectQuotaEvidence
 	releaseContextEvidence   createTestReleaseEvidence
 	deferRunRefKey           bool
@@ -2731,7 +2743,20 @@ type CreateGroupEntry struct {
 	RuntimeSettings              *RuntimeSettingsOverride     `json:"runtime_settings,omitempty"`
 	Assignment                   *GeneratorAssignmentSettings `json:"assignment,omitempty"`
 	TransactionResponseTimeSLAMs *float64                     `json:"transaction_response_time_sla_ms,omitempty"`
-	InitStrategy                 string                       `json:"initialization,omitempty"` // "at_runtime", "at_once"
+	ParameterOverrides           map[string]dsl.ParameterPatch `json:"parameter_overrides,omitempty"`
+	// scenarioParameterOverrides is the saved scenario group's layer; it is
+	// set by createTestRequestFromScenarioRevision, never by JSON.
+	scenarioParameterOverrides map[string]dsl.ParameterPatch
+	// planEntryParameterOverrides is the plan entry's group-keyed layer,
+	// shared by every group of the request.
+	planEntryParameterOverrides map[string]map[string]dsl.ParameterPatch
+	// dataBindings are the run's normalized data bindings, so group build can
+	// drop the script data sources they replace.
+	dataBindings []storage.ScenarioDataPoolBinding
+	// deferParameterOverrides keeps group build from applying overrides
+	// (scenario save and load-model preview validate them separately).
+	deferParameterOverrides bool
+	InitStrategy            string `json:"initialization,omitempty"` // "at_runtime", "at_once"
 	// Role distinguishes load-bearing groups ("load", default) from experience
 	// canaries ("observer", alias "canary"): small browser groups that emit
 	// Web Vitals continuously, are pinned during goal-based scaling, and stay

@@ -23,10 +23,11 @@ import (
 )
 
 const (
-	defaultExecutionPlanListLimit        = 100
-	maxExecutionPlanEntries              = 256
-	maxExecutionPlanDataPoolsPerEntry    = 64
-	maxExecutionPlanRuntimeOverrideBytes = 256 << 10
+	defaultExecutionPlanListLimit          = 100
+	maxExecutionPlanEntries                = 256
+	maxExecutionPlanDataPoolsPerEntry      = 64
+	maxExecutionPlanRuntimeOverrideBytes   = 256 << 10
+	maxExecutionPlanParameterOverrideBytes = 256 << 10
 )
 
 func validExecutionRunMode(mode string) bool {

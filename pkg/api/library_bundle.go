@@ -1798,6 +1798,7 @@ func createScenarioRequestFromStored(scenario *StoredScenario) CreateScenarioReq
 			Assignment:                   script.Assignment,
 			InitStrategy:                 script.Initialization,
 			TransactionResponseTimeSLAMs: script.TransactionResponseTimeSLAMs,
+			ParameterOverrides:           dsl.CloneParameterPatches(script.ParameterOverrides),
 		})
 	}
 	return req

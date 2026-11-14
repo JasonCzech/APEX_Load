@@ -6,8 +6,10 @@ import (
 	"errors"
 	"net/http"
 	"net/http/httptest"
+	"strings"
 	"testing"
 
+	"github.com/jasonczech/apexload/pkg/dsl"
 	"github.com/jasonczech/apexload/pkg/storage"
 )
 
@@ -198,6 +200,108 @@ func TestExecutionPlanServiceKeepsServerConstructionCompatible(t *testing.T) {
 	compatibility, ok := legacy.executionPlanDomainService().(*testRunnerExecutionPlanService)
 	if !ok || compatibility.runner != replacementRunner || compatibility.store != constructed.store {
 		t.Fatalf("legacy Server literal execution-plan service = %#v", compatibility)
+	}
+}
+
+func newExecutionPlanOverrideValidationService(t *testing.T) (*testRunnerExecutionPlanService, *StoredScenario) {
+	t.Helper()
+	runner := NewTestRunner(1, NewHub(), nil)
+	runner.StoreScript(httpScriptWithUserParam("script-plan-override", "Checkout"))
+	scenario, err := runner.StoreScenario(CreateScenarioRequest{
+		Name:     "Plan Checkout Scenario",
+		Duration: "1m",
+		Groups: []CreateGroupEntry{
+			{
+				Name:     "Buyers",
+				ScriptID: "script-plan-override",
+				VUsers:   1,
+			},
+		},
+	})
+	if err != nil {
+		t.Fatalf("StoreScenario: %v", err)
+	}
+	return &testRunnerExecutionPlanService{runner: runner}, scenario
+}
+
+func TestValidateExecutionPlanRejectsUnknownOverrideGroup(t *testing.T) {
+	service, scenario := newExecutionPlanOverrideValidationService(t)
+	status, msg := service.Validate(&storage.ExecutionPlan{
+		Name: "Plan with ghost group",
+		Entries: []storage.ExecutionPlanEntry{
+			{
+				Order:      0,
+				ScenarioID: scenario.ID,
+				ParameterOverrides: map[string]map[string]dsl.ParameterPatch{
+					"Ghost": {"user": {Selection: patchStrPtr("random")}},
+				},
+			},
+		},
+	})
+	if status != http.StatusBadRequest || !strings.Contains(msg, `names group "Ghost"`) {
+		t.Fatalf("Validate = (%d, %q), want 400 containing 'names group \"Ghost\"'", status, msg)
+	}
+}
+
+func TestValidateExecutionPlanRejectsUnknownOverrideParameter(t *testing.T) {
+	service, scenario := newExecutionPlanOverrideValidationService(t)
+	status, msg := service.Validate(&storage.ExecutionPlan{
+		Name: "Plan with gone param",
+		Entries: []storage.ExecutionPlanEntry{
+			{
+				Order:      0,
+				ScenarioID: scenario.ID,
+				ParameterOverrides: map[string]map[string]dsl.ParameterPatch{
+					"Buyers": {"gone": {Selection: patchStrPtr("random")}},
+				},
+			},
+		},
+	})
+	if status != http.StatusBadRequest || !strings.Contains(msg, "is not defined by the script") {
+		t.Fatalf("Validate = (%d, %q), want 400 containing 'is not defined by the script'", status, msg)
+	}
+}
+
+func TestValidateExecutionPlanAcceptsOverridesForMissingScenario(t *testing.T) {
+	service, _ := newExecutionPlanOverrideValidationService(t)
+	status, msg := service.Validate(&storage.ExecutionPlan{
+		Name: "Draft plan",
+		Entries: []storage.ExecutionPlanEntry{
+			{
+				Order:      0,
+				ScenarioID: "missing-scenario",
+				ParameterOverrides: map[string]map[string]dsl.ParameterPatch{
+					"Buyers": {"user": {Selection: patchStrPtr("random")}},
+				},
+			},
+		},
+	})
+	if status != 0 {
+		t.Fatalf("Validate = (%d, %q), want status 0", status, msg)
+	}
+}
+
+func TestValidateExecutionPlanBoundsParameterOverrides(t *testing.T) {
+	service, scenario := newExecutionPlanOverrideValidationService(t)
+	hugeValues := make([]string, 2000)
+	chunk := strings.Repeat("x", 140)
+	for i := range hugeValues {
+		hugeValues[i] = chunk
+	}
+	status, msg := service.Validate(&storage.ExecutionPlan{
+		Name: "Oversized override plan",
+		Entries: []storage.ExecutionPlanEntry{
+			{
+				Order:      0,
+				ScenarioID: scenario.ID,
+				ParameterOverrides: map[string]map[string]dsl.ParameterPatch{
+					"Buyers": {"user": {Values: &hugeValues}},
+				},
+			},
+		},
+	})
+	if status != http.StatusBadRequest || !strings.Contains(msg, "exceeds the 262144-byte limit") {
+		t.Fatalf("Validate = (%d, %q), want 400 containing 'exceeds the 262144-byte limit'", status, msg)
 	}
 }
 

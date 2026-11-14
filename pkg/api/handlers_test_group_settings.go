@@ -642,6 +642,7 @@ func (tr *TestRunner) UpdateTestGroupRuntimeSettings(id string, groupName string
 		Assignment:                   cloneGeneratorAssignmentSettings(oldGroup.Assignment),
 		InitStrategy:                 oldGroup.Initialization,
 		TransactionResponseTimeSLAMs: cloneFloat64Ptr(oldGroup.TransactionResponseTimeSLAMs),
+		dataBindings:                 cloneScenarioDataPoolBindings(test.DataPools),
 		runtimeSecretScope:           test.ID,
 	}
 	newGroup, newSpec, err := tr.compileManagedTestGroupForModeWithRevisionLocked(
@@ -1055,6 +1056,10 @@ func validateTestGroupParameterIdentity(current, next []dsl.Parameter) error {
 // blocks. Unchanged value lists pass through so a safe sibling-field edit can
 // preserve credential-bearing imported execution snapshots.
 func rejectCredentialShapedParameterEdits(current, next []dsl.Parameter) error {
+	return rejectCredentialShapedParameterEditsFrom(current, next, "the command center")
+}
+
+func rejectCredentialShapedParameterEditsFrom(current, next []dsl.Parameter, surface string) error {
 	currentByName := map[string]dsl.Parameter{}
 	for _, param := range current {
 		key := strings.ToLower(strings.TrimSpace(param.Name))
@@ -1071,12 +1076,12 @@ func rejectCredentialShapedParameterEdits(current, next []dsl.Parameter) error {
 			continue
 		}
 		if sensitiveEnvKey(param.Name) {
-			return fmt.Errorf("parameter %q is credential-shaped; manage credential values through secret bindings in the script editor, not the command center", param.Name)
+			return fmt.Errorf("parameter %q is credential-shaped; manage credential values through secret bindings in the script editor, not %s", param.Name, surface)
 		}
 		if !existed || !reflect.DeepEqual(prior.Values, param.Values) {
 			for _, value := range param.Values {
 				if sensitiveEnvValue(value) {
-					return fmt.Errorf("parameter %q contains a credential-shaped value; manage credential values through secret bindings in the script editor, not the command center", param.Name)
+					return fmt.Errorf("parameter %q contains a credential-shaped value; manage credential values through secret bindings in the script editor, not %s", param.Name, surface)
 				}
 			}
 		}

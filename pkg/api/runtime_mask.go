@@ -569,6 +569,7 @@ func maskStoredScenarioWith(scenario *StoredScenario, mask func(*RuntimeSettings
 	}
 	masked := *scenario
 	masked.RuntimeSettings = mask(scenario.RuntimeSettings)
+	masked.InputWarnings = cloneEffectiveInputsIssues(scenario.InputWarnings)
 	if len(scenario.Scripts) > 0 {
 		refs := cloneScenarioScriptRefs(scenario.Scripts)
 		for i := range refs {

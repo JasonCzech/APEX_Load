@@ -22441,6 +22441,11 @@ paths:
                             nullable: true
                           name:
                             type: string
+                          parameter_overrides:
+                            type: object
+                            additionalProperties:
+                              type: object
+                              additionalProperties: true
                           ramp_down:
                             type: string
                           ramp_up:
@@ -68914,6 +68919,101 @@ paths:
                       order:
                         type: integer
                         format: int64
+                      parameter_overrides:
+                        type: object
+                        additionalProperties:
+                          type: object
+                          additionalProperties:
+                            type: object
+                            properties:
+                              auto_allocate:
+                                type: boolean
+                                nullable: true
+                              block_size:
+                                type: integer
+                                format: int64
+                                nullable: true
+                              charset:
+                                type: string
+                                nullable: true
+                              column:
+                                type: string
+                                nullable: true
+                              data_source:
+                                type: string
+                                nullable: true
+                              end:
+                                type: integer
+                                format: int64
+                                nullable: true
+                              format:
+                                type: string
+                                nullable: true
+                              format_dialect:
+                                type: string
+                                nullable: true
+                              length:
+                                type: integer
+                                format: int64
+                                nullable: true
+                              max:
+                                type: integer
+                                format: int64
+                                nullable: true
+                              min:
+                                type: integer
+                                format: int64
+                                nullable: true
+                              offset_seconds:
+                                type: integer
+                                format: int64
+                                nullable: true
+                              on_exhaustion:
+                                type: string
+                                nullable: true
+                              pad_char:
+                                type: string
+                                nullable: true
+                              pad_width:
+                                type: integer
+                                format: int64
+                                nullable: true
+                              same_line_as:
+                                type: string
+                                nullable: true
+                              seed:
+                                type: integer
+                                format: int64
+                                nullable: true
+                              selection:
+                                type: string
+                                nullable: true
+                              start:
+                                type: integer
+                                format: int64
+                                nullable: true
+                              start_row:
+                                type: integer
+                                format: int64
+                                nullable: true
+                              step:
+                                type: integer
+                                format: int64
+                                nullable: true
+                              timezone:
+                                type: string
+                                nullable: true
+                              update:
+                                type: string
+                                nullable: true
+                              value_for_each_vuser:
+                                type: boolean
+                                nullable: true
+                              values:
+                                type: array
+                                items:
+                                  type: string
+                                nullable: true
                       runtime_overrides: {}
                       runtime_overrides_schema:
                         type: integer
@@ -69017,6 +69117,101 @@ paths:
                         order:
                           type: integer
                           format: int64
+                        parameter_overrides:
+                          type: object
+                          additionalProperties:
+                            type: object
+                            additionalProperties:
+                              type: object
+                              properties:
+                                auto_allocate:
+                                  type: boolean
+                                  nullable: true
+                                block_size:
+                                  type: integer
+                                  format: int64
+                                  nullable: true
+                                charset:
+                                  type: string
+                                  nullable: true
+                                column:
+                                  type: string
+                                  nullable: true
+                                data_source:
+                                  type: string
+                                  nullable: true
+                                end:
+                                  type: integer
+                                  format: int64
+                                  nullable: true
+                                format:
+                                  type: string
+                                  nullable: true
+                                format_dialect:
+                                  type: string
+                                  nullable: true
+                                length:
+                                  type: integer
+                                  format: int64
+                                  nullable: true
+                                max:
+                                  type: integer
+                                  format: int64
+                                  nullable: true
+                                min:
+                                  type: integer
+                                  format: int64
+                                  nullable: true
+                                offset_seconds:
+                                  type: integer
+                                  format: int64
+                                  nullable: true
+                                on_exhaustion:
+                                  type: string
+                                  nullable: true
+                                pad_char:
+                                  type: string
+                                  nullable: true
+                                pad_width:
+                                  type: integer
+                                  format: int64
+                                  nullable: true
+                                same_line_as:
+                                  type: string
+                                  nullable: true
+                                seed:
+                                  type: integer
+                                  format: int64
+                                  nullable: true
+                                selection:
+                                  type: string
+                                  nullable: true
+                                start:
+                                  type: integer
+                                  format: int64
+                                  nullable: true
+                                start_row:
+                                  type: integer
+                                  format: int64
+                                  nullable: true
+                                step:
+                                  type: integer
+                                  format: int64
+                                  nullable: true
+                                timezone:
+                                  type: string
+                                  nullable: true
+                                update:
+                                  type: string
+                                  nullable: true
+                                value_for_each_vuser:
+                                  type: boolean
+                                  nullable: true
+                                values:
+                                  type: array
+                                  items:
+                                    type: string
+                                  nullable: true
                         runtime_overrides: {}
                         runtime_overrides_schema:
                           type: integer
@@ -69245,6 +69440,101 @@ paths:
                         order:
                           type: integer
                           format: int64
+                        parameter_overrides:
+                          type: object
+                          additionalProperties:
+                            type: object
+                            additionalProperties:
+                              type: object
+                              properties:
+                                auto_allocate:
+                                  type: boolean
+                                  nullable: true
+                                block_size:
+                                  type: integer
+                                  format: int64
+                                  nullable: true
+                                charset:
+                                  type: string
+                                  nullable: true
+                                column:
+                                  type: string
+                                  nullable: true
+                                data_source:
+                                  type: string
+                                  nullable: true
+                                end:
+                                  type: integer
+                                  format: int64
+                                  nullable: true
+                                format:
+                                  type: string
+                                  nullable: true
+                                format_dialect:
+                                  type: string
+                                  nullable: true
+                                length:
+                                  type: integer
+                                  format: int64
+                                  nullable: true
+                                max:
+                                  type: integer
+                                  format: int64
+                                  nullable: true
+                                min:
+                                  type: integer
+                                  format: int64
+                                  nullable: true
+                                offset_seconds:
+                                  type: integer
+                                  format: int64
+                                  nullable: true
+                                on_exhaustion:
+                                  type: string
+                                  nullable: true
+                                pad_char:
+                                  type: string
+                                  nullable: true
+                                pad_width:
+                                  type: integer
+                                  format: int64
+                                  nullable: true
+                                same_line_as:
+                                  type: string
+                                  nullable: true
+                                seed:
+                                  type: integer
+                                  format: int64
+                                  nullable: true
+                                selection:
+                                  type: string
+                                  nullable: true
+                                start:
+                                  type: integer
+                                  format: int64
+                                  nullable: true
+                                start_row:
+                                  type: integer
+                                  format: int64
+                                  nullable: true
+                                step:
+                                  type: integer
+                                  format: int64
+                                  nullable: true
+                                timezone:
+                                  type: string
+                                  nullable: true
+                                update:
+                                  type: string
+                                  nullable: true
+                                value_for_each_vuser:
+                                  type: boolean
+                                  nullable: true
+                                values:
+                                  type: array
+                                  items:
+                                    type: string
+                                  nullable: true
                         runtime_overrides: {}
                         runtime_overrides_schema:
                           type: integer
@@ -69362,6 +69652,13 @@ paths:
                       order:
                         type: integer
                         format: int64
+                      parameter_overrides:
+                        type: object
+                        additionalProperties:
+                          type: object
+                          additionalProperties:
+                            type: object
+                            additionalProperties: true
                       runtime_overrides: {}
                       runtime_overrides_schema:
                         type: integer
@@ -104302,6 +104599,11 @@ paths:
                         nullable: true
                       name:
                         type: string
+                      parameter_overrides:
+                        type: object
+                        additionalProperties:
+                          type: object
+                          additionalProperties: true
                       ramp_down:
                         type: string
                       ramp_up:
@@ -105886,6 +106188,11 @@ paths:
                             nullable: true
                           name:
                             type: string
+                          parameter_overrides:
+                            type: object
+                            additionalProperties:
+                              type: object
+                              additionalProperties: true
                           ramp_down:
                             type: string
                           ramp_up:
@@ -109001,12 +109308,27 @@ paths:
                               nullable: true
                             name:
                               type: string
+                            parameter_override_sources:
+                              type: object
+                              additionalProperties:
+                                type: object
+                                additionalProperties:
+                                  type: string
+                            parameter_overrides:
+                              type: object
+                              additionalProperties:
+                                type: object
+                                additionalProperties: true
                             protocol:
                               type: string
                             ramp_down:
                               type: string
                             ramp_up:
                               type: string
+                            replaced_script_sources:
+                              type: array
+                              items:
+                                type: string
                             role:
                               type: string
                             run_logic_goals:
@@ -118064,12 +118386,27 @@ paths:
                               nullable: true
                             name:
                               type: string
+                            parameter_override_sources:
+                              type: object
+                              additionalProperties:
+                                type: object
+                                additionalProperties:
+                                  type: string
+                            parameter_overrides:
+                              type: object
+                              additionalProperties:
+                                type: object
+                                additionalProperties: true
                             protocol:
                               type: string
                             ramp_down:
                               type: string
                             ramp_up:
                               type: string
+                            replaced_script_sources:
+                              type: array
+                              items:
+                                type: string
                             role:
                               type: string
                             run_logic_goals:
@@ -127122,12 +127459,27 @@ paths:
                               nullable: true
                             name:
                               type: string
+                            parameter_override_sources:
+                              type: object
+                              additionalProperties:
+                                type: object
+                                additionalProperties:
+                                  type: string
+                            parameter_overrides:
+                              type: object
+                              additionalProperties:
+                                type: object
+                                additionalProperties: true
                             protocol:
                               type: string
                             ramp_down:
                               type: string
                             ramp_up:
                               type: string
+                            replaced_script_sources:
+                              type: array
+                              items:
+                                type: string
                             role:
                               type: string
                             run_logic_goals:
@@ -136192,12 +136544,27 @@ paths:
                               nullable: true
                             name:
                               type: string
+                            parameter_override_sources:
+                              type: object
+                              additionalProperties:
+                                type: object
+                                additionalProperties:
+                                  type: string
+                            parameter_overrides:
+                              type: object
+                              additionalProperties:
+                                type: object
+                                additionalProperties: true
                             protocol:
                               type: string
                             ramp_down:
                               type: string
                             ramp_up:
                               type: string
+                            replaced_script_sources:
+                              type: array
+                              items:
+                                type: string
                             role:
                               type: string
                             run_logic_goals:
@@ -145262,12 +145629,27 @@ paths:
                               nullable: true
                             name:
                               type: string
+                            parameter_override_sources:
+                              type: object
+                              additionalProperties:
+                                type: object
+                                additionalProperties:
+                                  type: string
+                            parameter_overrides:
+                              type: object
+                              additionalProperties:
+                                type: object
+                                additionalProperties: true
                             protocol:
                               type: string
                             ramp_down:
                               type: string
                             ramp_up:
                               type: string
+                            replaced_script_sources:
+                              type: array
+                              items:
+                                type: string
                             role:
                               type: string
                             run_logic_goals:
@@ -154332,12 +154714,27 @@ paths:
                               nullable: true
                             name:
                               type: string
+                            parameter_override_sources:
+                              type: object
+                              additionalProperties:
+                                type: object
+                                additionalProperties:
+                                  type: string
+                            parameter_overrides:
+                              type: object
+                              additionalProperties:
+                                type: object
+                                additionalProperties: true
                             protocol:
                               type: string
                             ramp_down:
                               type: string
                             ramp_up:
                               type: string
+                            replaced_script_sources:
+                              type: array
+                              items:
+                                type: string
                             role:
                               type: string
                             run_logic_goals:
@@ -163402,12 +163799,27 @@ paths:
                               nullable: true
                             name:
                               type: string
+                            parameter_override_sources:
+                              type: object
+                              additionalProperties:
+                                type: object
+                                additionalProperties:
+                                  type: string
+                            parameter_overrides:
+                              type: object
+                              additionalProperties:
+                                type: object
+                                additionalProperties: true
                             protocol:
                               type: string
                             ramp_down:
                               type: string
                             ramp_up:
                               type: string
+                            replaced_script_sources:
+                              type: array
+                              items:
+                                type: string
                             role:
                               type: string
                             run_logic_goals:
@@ -189741,6 +190153,99 @@ paths:
                         nullable: true
                       name:
                         type: string
+                      parameter_overrides:
+                        type: object
+                        additionalProperties:
+                          type: object
+                          properties:
+                            auto_allocate:
+                              type: boolean
+                              nullable: true
+                            block_size:
+                              type: integer
+                              format: int64
+                              nullable: true
+                            charset:
+                              type: string
+                              nullable: true
+                            column:
+                              type: string
+                              nullable: true
+                            data_source:
+                              type: string
+                              nullable: true
+                            end:
+                              type: integer
+                              format: int64
+                              nullable: true
+                            format:
+                              type: string
+                              nullable: true
+                            format_dialect:
+                              type: string
+                              nullable: true
+                            length:
+                              type: integer
+                              format: int64
+                              nullable: true
+                            max:
+                              type: integer
+                              format: int64
+                              nullable: true
+                            min:
+                              type: integer
+                              format: int64
+                              nullable: true
+                            offset_seconds:
+                              type: integer
+                              format: int64
+                              nullable: true
+                            on_exhaustion:
+                              type: string
+                              nullable: true
+                            pad_char:
+                              type: string
+                              nullable: true
+                            pad_width:
+                              type: integer
+                              format: int64
+                              nullable: true
+                            same_line_as:
+                              type: string
+                              nullable: true
+                            seed:
+                              type: integer
+                              format: int64
+                              nullable: true
+                            selection:
+                              type: string
+                              nullable: true
+                            start:
+                              type: integer
+                              format: int64
+                              nullable: true
+                            start_row:
+                              type: integer
+                              format: int64
+                              nullable: true
+                            step:
+                              type: integer
+                              format: int64
+                              nullable: true
+                            timezone:
+                              type: string
+                              nullable: true
+                            update:
+                              type: string
+                              nullable: true
+                            value_for_each_vuser:
+                              type: boolean
+                              nullable: true
+                            values:
+                              type: array
+                              items:
+                                type: string
+                              nullable: true
                       ramp_down:
                         type: string
                       ramp_up:
@@ -192716,6 +193221,11 @@ paths:
                                       nullable: true
                                     name:
                                       type: string
+                                    parameter_overrides:
+                                      type: object
+                                      additionalProperties:
+                                        type: object
+                                        additionalProperties: true
                                     ramp_down:
                                       type: string
                                     ramp_up:
@@ -193388,6 +193898,31 @@ paths:
                         nullable: true
                       id:
                         type: string
+                      input_warnings:
+                        type: array
+                        items:
+                          type: object
+                          properties:
+                            alias:
+                              type: string
+                            code:
+                              type: string
+                            field:
+                              type: string
+                            group:
+                              type: string
+                            layer:
+                              type: string
+                            message:
+                              type: string
+                            parameter:
+                              type: string
+                            severity:
+                              type: string
+                          required:
+                            - code
+                            - message
+                            - severity
                       joint_evidence:
                         type: object
                         properties:
@@ -195060,6 +195595,99 @@ paths:
                             order:
                               type: integer
                               format: int64
+                            parameter_overrides:
+                              type: object
+                              additionalProperties:
+                                type: object
+                                properties:
+                                  auto_allocate:
+                                    type: boolean
+                                    nullable: true
+                                  block_size:
+                                    type: integer
+                                    format: int64
+                                    nullable: true
+                                  charset:
+                                    type: string
+                                    nullable: true
+                                  column:
+                                    type: string
+                                    nullable: true
+                                  data_source:
+                                    type: string
+                                    nullable: true
+                                  end:
+                                    type: integer
+                                    format: int64
+                                    nullable: true
+                                  format:
+                                    type: string
+                                    nullable: true
+                                  format_dialect:
+                                    type: string
+                                    nullable: true
+                                  length:
+                                    type: integer
+                                    format: int64
+                                    nullable: true
+                                  max:
+                                    type: integer
+                                    format: int64
+                                    nullable: true
+                                  min:
+                                    type: integer
+                                    format: int64
+                                    nullable: true
+                                  offset_seconds:
+                                    type: integer
+                                    format: int64
+                                    nullable: true
+                                  on_exhaustion:
+                                    type: string
+                                    nullable: true
+                                  pad_char:
+                                    type: string
+                                    nullable: true
+                                  pad_width:
+                                    type: integer
+                                    format: int64
+                                    nullable: true
+                                  same_line_as:
+                                    type: string
+                                    nullable: true
+                                  seed:
+                                    type: integer
+                                    format: int64
+                                    nullable: true
+                                  selection:
+                                    type: string
+                                    nullable: true
+                                  start:
+                                    type: integer
+                                    format: int64
+                                    nullable: true
+                                  start_row:
+                                    type: integer
+                                    format: int64
+                                    nullable: true
+                                  step:
+                                    type: integer
+                                    format: int64
+                                    nullable: true
+                                  timezone:
+                                    type: string
+                                    nullable: true
+                                  update:
+                                    type: string
+                                    nullable: true
+                                  value_for_each_vuser:
+                                    type: boolean
+                                    nullable: true
+                                  values:
+                                    type: array
+                                    items:
+                                      type: string
+                                    nullable: true
                             protocol:
                               type: string
                             ramp_down:
@@ -197080,6 +197708,11 @@ paths:
                                       nullable: true
                                     name:
                                       type: string
+                                    parameter_overrides:
+                                      type: object
+                                      additionalProperties:
+                                        type: object
+                                        additionalProperties: true
                                     ramp_down:
                                       type: string
                                     ramp_up:
@@ -197752,6 +198385,31 @@ paths:
                         nullable: true
                       id:
                         type: string
+                      input_warnings:
+                        type: array
+                        items:
+                          type: object
+                          properties:
+                            alias:
+                              type: string
+                            code:
+                              type: string
+                            field:
+                              type: string
+                            group:
+                              type: string
+                            layer:
+                              type: string
+                            message:
+                              type: string
+                            parameter:
+                              type: string
+                            severity:
+                              type: string
+                          required:
+                            - code
+                            - message
+                            - severity
                       joint_evidence:
                         type: object
                         properties:
@@ -199424,6 +200082,99 @@ paths:
                             order:
                               type: integer
                               format: int64
+                            parameter_overrides:
+                              type: object
+                              additionalProperties:
+                                type: object
+                                properties:
+                                  auto_allocate:
+                                    type: boolean
+                                    nullable: true
+                                  block_size:
+                                    type: integer
+                                    format: int64
+                                    nullable: true
+                                  charset:
+                                    type: string
+                                    nullable: true
+                                  column:
+                                    type: string
+                                    nullable: true
+                                  data_source:
+                                    type: string
+                                    nullable: true
+                                  end:
+                                    type: integer
+                                    format: int64
+                                    nullable: true
+                                  format:
+                                    type: string
+                                    nullable: true
+                                  format_dialect:
+                                    type: string
+                                    nullable: true
+                                  length:
+                                    type: integer
+                                    format: int64
+                                    nullable: true
+                                  max:
+                                    type: integer
+                                    format: int64
+                                    nullable: true
+                                  min:
+                                    type: integer
+                                    format: int64
+                                    nullable: true
+                                  offset_seconds:
+                                    type: integer
+                                    format: int64
+                                    nullable: true
+                                  on_exhaustion:
+                                    type: string
+                                    nullable: true
+                                  pad_char:
+                                    type: string
+                                    nullable: true
+                                  pad_width:
+                                    type: integer
+                                    format: int64
+                                    nullable: true
+                                  same_line_as:
+                                    type: string
+                                    nullable: true
+                                  seed:
+                                    type: integer
+                                    format: int64
+                                    nullable: true
+                                  selection:
+                                    type: string
+                                    nullable: true
+                                  start:
+                                    type: integer
+                                    format: int64
+                                    nullable: true
+                                  start_row:
+                                    type: integer
+                                    format: int64
+                                    nullable: true
+                                  step:
+                                    type: integer
+                                    format: int64
+                                    nullable: true
+                                  timezone:
+                                    type: string
+                                    nullable: true
+                                  update:
+                                    type: string
+                                    nullable: true
+                                  value_for_each_vuser:
+                                    type: boolean
+                                    nullable: true
+                                  values:
+                                    type: array
+                                    items:
+                                      type: string
+                                    nullable: true
                             protocol:
                               type: string
                             ramp_down:
@@ -201190,6 +201941,11 @@ paths:
                                   nullable: true
                                 name:
                                   type: string
+                                parameter_overrides:
+                                  type: object
+                                  additionalProperties:
+                                    type: object
+                                    additionalProperties: true
                                 ramp_down:
                                   type: string
                                 ramp_up:
@@ -203014,6 +203770,99 @@ paths:
                         nullable: true
                       name:
                         type: string
+                      parameter_overrides:
+                        type: object
+                        additionalProperties:
+                          type: object
+                          properties:
+                            auto_allocate:
+                              type: boolean
+                              nullable: true
+                            block_size:
+                              type: integer
+                              format: int64
+                              nullable: true
+                            charset:
+                              type: string
+                              nullable: true
+                            column:
+                              type: string
+                              nullable: true
+                            data_source:
+                              type: string
+                              nullable: true
+                            end:
+                              type: integer
+                              format: int64
+                              nullable: true
+                            format:
+                              type: string
+                              nullable: true
+                            format_dialect:
+                              type: string
+                              nullable: true
+                            length:
+                              type: integer
+                              format: int64
+                              nullable: true
+                            max:
+                              type: integer
+                              format: int64
+                              nullable: true
+                            min:
+                              type: integer
+                              format: int64
+                              nullable: true
+                            offset_seconds:
+                              type: integer
+                              format: int64
+                              nullable: true
+                            on_exhaustion:
+                              type: string
+                              nullable: true
+                            pad_char:
+                              type: string
+                              nullable: true
+                            pad_width:
+                              type: integer
+                              format: int64
+                              nullable: true
+                            same_line_as:
+                              type: string
+                              nullable: true
+                            seed:
+                              type: integer
+                              format: int64
+                              nullable: true
+                            selection:
+                              type: string
+                              nullable: true
+                            start:
+                              type: integer
+                              format: int64
+                              nullable: true
+                            start_row:
+                              type: integer
+                              format: int64
+                              nullable: true
+                            step:
+                              type: integer
+                              format: int64
+                              nullable: true
+                            timezone:
+                              type: string
+                              nullable: true
+                            update:
+                              type: string
+                              nullable: true
+                            value_for_each_vuser:
+                              type: boolean
+                              nullable: true
+                            values:
+                              type: array
+                              items:
+                                type: string
+                              nullable: true
                       ramp_down:
                         type: string
                       ramp_up:
@@ -205988,6 +206837,11 @@ paths:
                                   nullable: true
                                 name:
                                   type: string
+                                parameter_overrides:
+                                  type: object
+                                  additionalProperties:
+                                    type: object
+                                    additionalProperties: true
                                 ramp_down:
                                   type: string
                                 ramp_up:
@@ -206660,6 +207514,31 @@ paths:
                     nullable: true
                   id:
                     type: string
+                  input_warnings:
+                    type: array
+                    items:
+                      type: object
+                      properties:
+                        alias:
+                          type: string
+                        code:
+                          type: string
+                        field:
+                          type: string
+                        group:
+                          type: string
+                        layer:
+                          type: string
+                        message:
+                          type: string
+                        parameter:
+                          type: string
+                        severity:
+                          type: string
+                      required:
+                        - code
+                        - message
+                        - severity
                   joint_evidence:
                     type: object
                     properties:
@@ -208332,6 +209211,99 @@ paths:
                         order:
                           type: integer
                           format: int64
+                        parameter_overrides:
+                          type: object
+                          additionalProperties:
+                            type: object
+                            properties:
+                              auto_allocate:
+                                type: boolean
+                                nullable: true
+                              block_size:
+                                type: integer
+                                format: int64
+                                nullable: true
+                              charset:
+                                type: string
+                                nullable: true
+                              column:
+                                type: string
+                                nullable: true
+                              data_source:
+                                type: string
+                                nullable: true
+                              end:
+                                type: integer
+                                format: int64
+                                nullable: true
+                              format:
+                                type: string
+                                nullable: true
+                              format_dialect:
+                                type: string
+                                nullable: true
+                              length:
+                                type: integer
+                                format: int64
+                                nullable: true
+                              max:
+                                type: integer
+                                format: int64
+                                nullable: true
+                              min:
+                                type: integer
+                                format: int64
+                                nullable: true
+                              offset_seconds:
+                                type: integer
+                                format: int64
+                                nullable: true
+                              on_exhaustion:
+                                type: string
+                                nullable: true
+                              pad_char:
+                                type: string
+                                nullable: true
+                              pad_width:
+                                type: integer
+                                format: int64
+                                nullable: true
+                              same_line_as:
+                                type: string
+                                nullable: true
+                              seed:
+                                type: integer
+                                format: int64
+                                nullable: true
+                              selection:
+                                type: string
+                                nullable: true
+                              start:
+                                type: integer
+                                format: int64
+                                nullable: true
+                              start_row:
+                                type: integer
+                                format: int64
+                                nullable: true
+                              step:
+                                type: integer
+                                format: int64
+                                nullable: true
+                              timezone:
+                                type: string
+                                nullable: true
+                              update:
+                                type: string
+                                nullable: true
+                              value_for_each_vuser:
+                                type: boolean
+                                nullable: true
+                              values:
+                                type: array
+                                items:
+                                  type: string
+                                nullable: true
                         protocol:
                           type: string
                         ramp_down:
@@ -210227,6 +211199,11 @@ paths:
                                   nullable: true
                                 name:
                                   type: string
+                                parameter_overrides:
+                                  type: object
+                                  additionalProperties:
+                                    type: object
+                                    additionalProperties: true
                                 ramp_down:
                                   type: string
                                 ramp_up:
@@ -210899,6 +211876,31 @@ paths:
                     nullable: true
                   id:
                     type: string
+                  input_warnings:
+                    type: array
+                    items:
+                      type: object
+                      properties:
+                        alias:
+                          type: string
+                        code:
+                          type: string
+                        field:
+                          type: string
+                        group:
+                          type: string
+                        layer:
+                          type: string
+                        message:
+                          type: string
+                        parameter:
+                          type: string
+                        severity:
+                          type: string
+                      required:
+                        - code
+                        - message
+                        - severity
                   joint_evidence:
                     type: object
                     properties:
@@ -212571,6 +213573,99 @@ paths:
                         order:
                           type: integer
                           format: int64
+                        parameter_overrides:
+                          type: object
+                          additionalProperties:
+                            type: object
+                            properties:
+                              auto_allocate:
+                                type: boolean
+                                nullable: true
+                              block_size:
+                                type: integer
+                                format: int64
+                                nullable: true
+                              charset:
+                                type: string
+                                nullable: true
+                              column:
+                                type: string
+                                nullable: true
+                              data_source:
+                                type: string
+                                nullable: true
+                              end:
+                                type: integer
+                                format: int64
+                                nullable: true
+                              format:
+                                type: string
+                                nullable: true
+                              format_dialect:
+                                type: string
+                                nullable: true
+                              length:
+                                type: integer
+                                format: int64
+                                nullable: true
+                              max:
+                                type: integer
+                                format: int64
+                                nullable: true
+                              min:
+                                type: integer
+                                format: int64
+                                nullable: true
+                              offset_seconds:
+                                type: integer
+                                format: int64
+                                nullable: true
+                              on_exhaustion:
+                                type: string
+                                nullable: true
+                              pad_char:
+                                type: string
+                                nullable: true
+                              pad_width:
+                                type: integer
+                                format: int64
+                                nullable: true
+                              same_line_as:
+                                type: string
+                                nullable: true
+                              seed:
+                                type: integer
+                                format: int64
+                                nullable: true
+                              selection:
+                                type: string
+                                nullable: true
+                              start:
+                                type: integer
+                                format: int64
+                                nullable: true
+                              start_row:
+                                type: integer
+                                format: int64
+                                nullable: true
+                              step:
+                                type: integer
+                                format: int64
+                                nullable: true
+                              timezone:
+                                type: string
+                                nullable: true
+                              update:
+                                type: string
+                                nullable: true
+                              value_for_each_vuser:
+                                type: boolean
+                                nullable: true
+                              values:
+                                type: array
+                                items:
+                                  type: string
+                                nullable: true
                         protocol:
                           type: string
                         ramp_down:
@@ -215358,6 +216453,11 @@ paths:
                                   nullable: true
                                 name:
                                   type: string
+                                parameter_overrides:
+                                  type: object
+                                  additionalProperties:
+                                    type: object
+                                    additionalProperties: true
                                 ramp_down:
                                   type: string
                                 ramp_up:
@@ -216030,6 +217130,31 @@ paths:
                     nullable: true
                   id:
                     type: string
+                  input_warnings:
+                    type: array
+                    items:
+                      type: object
+                      properties:
+                        alias:
+                          type: string
+                        code:
+                          type: string
+                        field:
+                          type: string
+                        group:
+                          type: string
+                        layer:
+                          type: string
+                        message:
+                          type: string
+                        parameter:
+                          type: string
+                        severity:
+                          type: string
+                      required:
+                        - code
+                        - message
+                        - severity
                   joint_evidence:
                     type: object
                     properties:
@@ -217702,6 +218827,99 @@ paths:
                         order:
                           type: integer
                           format: int64
+                        parameter_overrides:
+                          type: object
+                          additionalProperties:
+                            type: object
+                            properties:
+                              auto_allocate:
+                                type: boolean
+                                nullable: true
+                              block_size:
+                                type: integer
+                                format: int64
+                                nullable: true
+                              charset:
+                                type: string
+                                nullable: true
+                              column:
+                                type: string
+                                nullable: true
+                              data_source:
+                                type: string
+                                nullable: true
+                              end:
+                                type: integer
+                                format: int64
+                                nullable: true
+                              format:
+                                type: string
+                                nullable: true
+                              format_dialect:
+                                type: string
+                                nullable: true
+                              length:
+                                type: integer
+                                format: int64
+                                nullable: true
+                              max:
+                                type: integer
+                                format: int64
+                                nullable: true
+                              min:
+                                type: integer
+                                format: int64
+                                nullable: true
+                              offset_seconds:
+                                type: integer
+                                format: int64
+                                nullable: true
+                              on_exhaustion:
+                                type: string
+                                nullable: true
+                              pad_char:
+                                type: string
+                                nullable: true
+                              pad_width:
+                                type: integer
+                                format: int64
+                                nullable: true
+                              same_line_as:
+                                type: string
+                                nullable: true
+                              seed:
+                                type: integer
+                                format: int64
+                                nullable: true
+                              selection:
+                                type: string
+                                nullable: true
+                              start:
+                                type: integer
+                                format: int64
+                                nullable: true
+                              start_row:
+                                type: integer
+                                format: int64
+                                nullable: true
+                              step:
+                                type: integer
+                                format: int64
+                                nullable: true
+                              timezone:
+                                type: string
+                                nullable: true
+                              update:
+                                type: string
+                                nullable: true
+                              value_for_each_vuser:
+                                type: boolean
+                                nullable: true
+                              values:
+                                type: array
+                                items:
+                                  type: string
+                                nullable: true
                         protocol:
                           type: string
                         ramp_down:
@@ -219891,6 +221109,31 @@ paths:
                         nullable: true
                       id:
                         type: string
+                      input_warnings:
+                        type: array
+                        items:
+                          type: object
+                          properties:
+                            alias:
+                              type: string
+                            code:
+                              type: string
+                            field:
+                              type: string
+                            group:
+                              type: string
+                            layer:
+                              type: string
+                            message:
+                              type: string
+                            parameter:
+                              type: string
+                            severity:
+                              type: string
+                          required:
+                            - code
+                            - message
+                            - severity
                       joint_evidence:
                         type: object
                         properties:
@@ -221093,6 +222336,11 @@ paths:
                             order:
                               type: integer
                               format: int64
+                            parameter_overrides:
+                              type: object
+                              additionalProperties:
+                                type: object
+                                additionalProperties: true
                             protocol:
                               type: string
                             ramp_down:
@@ -224074,6 +225322,11 @@ paths:
                             nullable: true
                           name:
                             type: string
+                          parameter_overrides:
+                            type: object
+                            additionalProperties:
+                              type: object
+                              additionalProperties: true
                           ramp_down:
                             type: string
                           ramp_up:
@@ -226518,6 +227771,11 @@ paths:
                               nullable: true
                             name:
                               type: string
+                            parameter_overrides:
+                              type: object
+                              additionalProperties:
+                                type: object
+                                additionalProperties: true
                             ramp_down:
                               type: string
                             ramp_up:
@@ -229178,6 +230436,11 @@ paths:
                               nullable: true
                             name:
                               type: string
+                            parameter_overrides:
+                              type: object
+                              additionalProperties:
+                                type: object
+                                additionalProperties: true
                             ramp_down:
                               type: string
                             ramp_up:
@@ -231400,6 +232663,11 @@ paths:
                             nullable: true
                           name:
                             type: string
+                          parameter_overrides:
+                            type: object
+                            additionalProperties:
+                              type: object
+                              additionalProperties: true
                           ramp_down:
                             type: string
                           ramp_up:
@@ -233844,6 +235112,11 @@ paths:
                               nullable: true
                             name:
                               type: string
+                            parameter_overrides:
+                              type: object
+                              additionalProperties:
+                                type: object
+                                additionalProperties: true
                             ramp_down:
                               type: string
                             ramp_up:
@@ -236031,6 +237304,99 @@ paths:
                         nullable: true
                       name:
                         type: string
+                      parameter_overrides:
+                        type: object
+                        additionalProperties:
+                          type: object
+                          properties:
+                            auto_allocate:
+                              type: boolean
+                              nullable: true
+                            block_size:
+                              type: integer
+                              format: int64
+                              nullable: true
+                            charset:
+                              type: string
+                              nullable: true
+                            column:
+                              type: string
+                              nullable: true
+                            data_source:
+                              type: string
+                              nullable: true
+                            end:
+                              type: integer
+                              format: int64
+                              nullable: true
+                            format:
+                              type: string
+                              nullable: true
+                            format_dialect:
+                              type: string
+                              nullable: true
+                            length:
+                              type: integer
+                              format: int64
+                              nullable: true
+                            max:
+                              type: integer
+                              format: int64
+                              nullable: true
+                            min:
+                              type: integer
+                              format: int64
+                              nullable: true
+                            offset_seconds:
+                              type: integer
+                              format: int64
+                              nullable: true
+                            on_exhaustion:
+                              type: string
+                              nullable: true
+                            pad_char:
+                              type: string
+                              nullable: true
+                            pad_width:
+                              type: integer
+                              format: int64
+                              nullable: true
+                            same_line_as:
+                              type: string
+                              nullable: true
+                            seed:
+                              type: integer
+                              format: int64
+                              nullable: true
+                            selection:
+                              type: string
+                              nullable: true
+                            start:
+                              type: integer
+                              format: int64
+                              nullable: true
+                            start_row:
+                              type: integer
+                              format: int64
+                              nullable: true
+                            step:
+                              type: integer
+                              format: int64
+                              nullable: true
+                            timezone:
+                              type: string
+                              nullable: true
+                            update:
+                              type: string
+                              nullable: true
+                            value_for_each_vuser:
+                              type: boolean
+                              nullable: true
+                            values:
+                              type: array
+                              items:
+                                type: string
+                              nullable: true
                       ramp_down:
                         type: string
                       ramp_up:
@@ -432433,6 +433799,99 @@ paths:
                         nullable: true
                       name:
                         type: string
+                      parameter_overrides:
+                        type: object
+                        additionalProperties:
+                          type: object
+                          properties:
+                            auto_allocate:
+                              type: boolean
+                              nullable: true
+                            block_size:
+                              type: integer
+                              format: int64
+                              nullable: true
+                            charset:
+                              type: string
+                              nullable: true
+                            column:
+                              type: string
+                              nullable: true
+                            data_source:
+                              type: string
+                              nullable: true
+                            end:
+                              type: integer
+                              format: int64
+                              nullable: true
+                            format:
+                              type: string
+                              nullable: true
+                            format_dialect:
+                              type: string
+                              nullable: true
+                            length:
+                              type: integer
+                              format: int64
+                              nullable: true
+                            max:
+                              type: integer
+                              format: int64
+                              nullable: true
+                            min:
+                              type: integer
+                              format: int64
+                              nullable: true
+                            offset_seconds:
+                              type: integer
+                              format: int64
+                              nullable: true
+                            on_exhaustion:
+                              type: string
+                              nullable: true
+                            pad_char:
+                              type: string
+                              nullable: true
+                            pad_width:
+                              type: integer
+                              format: int64
+                              nullable: true
+                            same_line_as:
+                              type: string
+                              nullable: true
+                            seed:
+                              type: integer
+                              format: int64
+                              nullable: true
+                            selection:
+                              type: string
+                              nullable: true
+                            start:
+                              type: integer
+                              format: int64
+                              nullable: true
+                            start_row:
+                              type: integer
+                              format: int64
+                              nullable: true
+                            step:
+                              type: integer
+                              format: int64
+                              nullable: true
+                            timezone:
+                              type: string
+                              nullable: true
+                            update:
+                              type: string
+                              nullable: true
+                            value_for_each_vuser:
+                              type: boolean
+                              nullable: true
+                            values:
+                              type: array
+                              items:
+                                type: string
+                              nullable: true
                       ramp_down:
                         type: string
                       ramp_up:
@@ -439083,12 +440542,115 @@ paths:
                           nullable: true
                         name:
                           type: string
+                        parameter_override_sources:
+                          type: object
+                          additionalProperties:
+                            type: object
+                            additionalProperties:
+                              type: string
+                        parameter_overrides:
+                          type: object
+                          additionalProperties:
+                            type: object
+                            properties:
+                              auto_allocate:
+                                type: boolean
+                                nullable: true
+                              block_size:
+                                type: integer
+                                format: int64
+                                nullable: true
+                              charset:
+                                type: string
+                                nullable: true
+                              column:
+                                type: string
+                                nullable: true
+                              data_source:
+                                type: string
+                                nullable: true
+                              end:
+                                type: integer
+                                format: int64
+                                nullable: true
+                              format:
+                                type: string
+                                nullable: true
+                              format_dialect:
+                                type: string
+                                nullable: true
+                              length:
+                                type: integer
+                                format: int64
+                                nullable: true
+                              max:
+                                type: integer
+                                format: int64
+                                nullable: true
+                              min:
+                                type: integer
+                                format: int64
+                                nullable: true
+                              offset_seconds:
+                                type: integer
+                                format: int64
+                                nullable: true
+                              on_exhaustion:
+                                type: string
+                                nullable: true
+                              pad_char:
+                                type: string
+                                nullable: true
+                              pad_width:
+                                type: integer
+                                format: int64
+                                nullable: true
+                              same_line_as:
+                                type: string
+                                nullable: true
+                              seed:
+                                type: integer
+                                format: int64
+                                nullable: true
+                              selection:
+                                type: string
+                                nullable: true
+                              start:
+                                type: integer
+                                format: int64
+                                nullable: true
+                              start_row:
+                                type: integer
+                                format: int64
+                                nullable: true
+                              step:
+                                type: integer
+                                format: int64
+                                nullable: true
+                              timezone:
+                                type: string
+                                nullable: true
+                              update:
+                                type: string
+                                nullable: true
+                              value_for_each_vuser:
+                                type: boolean
+                                nullable: true
+                              values:
+                                type: array
+                                items:
+                                  type: string
+                                nullable: true
                         protocol:
                           type: string
                         ramp_down:
                           type: string
                         ramp_up:
                           type: string
+                        replaced_script_sources:
+                          type: array
+                          items:
+                            type: string
                         role:
                           type: string
                         run_logic_goals:
@@ -462608,12 +464170,115 @@ paths:
                           nullable: true
                         name:
                           type: string
+                        parameter_override_sources:
+                          type: object
+                          additionalProperties:
+                            type: object
+                            additionalProperties:
+                              type: string
+                        parameter_overrides:
+                          type: object
+                          additionalProperties:
+                            type: object
+                            properties:
+                              auto_allocate:
+                                type: boolean
+                                nullable: true
+                              block_size:
+                                type: integer
+                                format: int64
+                                nullable: true
+                              charset:
+                                type: string
+                                nullable: true
+                              column:
+                                type: string
+                                nullable: true
+                              data_source:
+                                type: string
+                                nullable: true
+                              end:
+                                type: integer
+                                format: int64
+                                nullable: true
+                              format:
+                                type: string
+                                nullable: true
+                              format_dialect:
+                                type: string
+                                nullable: true
+                              length:
+                                type: integer
+                                format: int64
+                                nullable: true
+                              max:
+                                type: integer
+                                format: int64
+                                nullable: true
+                              min:
+                                type: integer
+                                format: int64
+                                nullable: true
+                              offset_seconds:
+                                type: integer
+                                format: int64
+                                nullable: true
+                              on_exhaustion:
+                                type: string
+                                nullable: true
+                              pad_char:
+                                type: string
+                                nullable: true
+                              pad_width:
+                                type: integer
+                                format: int64
+                                nullable: true
+                              same_line_as:
+                                type: string
+                                nullable: true
+                              seed:
+                                type: integer
+                                format: int64
+                                nullable: true
+                              selection:
+                                type: string
+                                nullable: true
+                              start:
+                                type: integer
+                                format: int64
+                                nullable: true
+                              start_row:
+                                type: integer
+                                format: int64
+                                nullable: true
+                              step:
+                                type: integer
+                                format: int64
+                                nullable: true
+                              timezone:
+                                type: string
+                                nullable: true
+                              update:
+                                type: string
+                                nullable: true
+                              value_for_each_vuser:
+                                type: boolean
+                                nullable: true
+                              values:
+                                type: array
+                                items:
+                                  type: string
+                                nullable: true
                         protocol:
                           type: string
                         ramp_down:
                           type: string
                         ramp_up:
                           type: string
+                        replaced_script_sources:
+                          type: array
+                          items:
+                            type: string
                         role:
                           type: string
                         run_logic_goals:
@@ -489179,12 +490844,27 @@ paths:
                               nullable: true
                             name:
                               type: string
+                            parameter_override_sources:
+                              type: object
+                              additionalProperties:
+                                type: object
+                                additionalProperties:
+                                  type: string
+                            parameter_overrides:
+                              type: object
+                              additionalProperties:
+                                type: object
+                                additionalProperties: true
                             protocol:
                               type: string
                             ramp_down:
                               type: string
                             ramp_up:
                               type: string
+                            replaced_script_sources:
+                              type: array
+                              items:
+                                type: string
                             role:
                               type: string
                             run_logic_goals:
@@ -492748,12 +494428,27 @@ paths:
                               nullable: true
                             name:
                               type: string
+                            parameter_override_sources:
+                              type: object
+                              additionalProperties:
+                                type: object
+                                additionalProperties:
+                                  type: string
+                            parameter_overrides:
+                              type: object
+                              additionalProperties:
+                                type: object
+                                additionalProperties: true
                             protocol:
                               type: string
                             ramp_down:
                               type: string
                             ramp_up:
                               type: string
+                            replaced_script_sources:
+                              type: array
+                              items:
+                                type: string
                             role:
                               type: string
                             run_logic_goals:
@@ -516009,12 +517704,27 @@ paths:
                                   nullable: true
                                 name:
                                   type: string
+                                parameter_override_sources:
+                                  type: object
+                                  additionalProperties:
+                                    type: object
+                                    additionalProperties:
+                                      type: string
+                                parameter_overrides:
+                                  type: object
+                                  additionalProperties:
+                                    type: object
+                                    additionalProperties: true
                                 protocol:
                                   type: string
                                 ramp_down:
                                   type: string
                                 ramp_up:
                                   type: string
+                                replaced_script_sources:
+                                  type: array
+                                  items:
+                                    type: string
                                 role:
                                   type: string
                                 run_logic_goals:
@@ -517750,12 +519460,27 @@ paths:
                                   nullable: true
                                 name:
                                   type: string
+                                parameter_override_sources:
+                                  type: object
+                                  additionalProperties:
+                                    type: object
+                                    additionalProperties:
+                                      type: string
+                                parameter_overrides:
+                                  type: object
+                                  additionalProperties:
+                                    type: object
+                                    additionalProperties: true
                                 protocol:
                                   type: string
                                 ramp_down:
                                   type: string
                                 ramp_up:
                                   type: string
+                                replaced_script_sources:
+                                  type: array
+                                  items:
+                                    type: string
                                 role:
                                   type: string
                                 run_logic_goals:
@@ -544264,12 +545989,115 @@ paths:
                           nullable: true
                         name:
                           type: string
+                        parameter_override_sources:
+                          type: object
+                          additionalProperties:
+                            type: object
+                            additionalProperties:
+                              type: string
+                        parameter_overrides:
+                          type: object
+                          additionalProperties:
+                            type: object
+                            properties:
+                              auto_allocate:
+                                type: boolean
+                                nullable: true
+                              block_size:
+                                type: integer
+                                format: int64
+                                nullable: true
+                              charset:
+                                type: string
+                                nullable: true
+                              column:
+                                type: string
+                                nullable: true
+                              data_source:
+                                type: string
+                                nullable: true
+                              end:
+                                type: integer
+                                format: int64
+                                nullable: true
+                              format:
+                                type: string
+                                nullable: true
+                              format_dialect:
+                                type: string
+                                nullable: true
+                              length:
+                                type: integer
+                                format: int64
+                                nullable: true
+                              max:
+                                type: integer
+                                format: int64
+                                nullable: true
+                              min:
+                                type: integer
+                                format: int64
+                                nullable: true
+                              offset_seconds:
+                                type: integer
+                                format: int64
+                                nullable: true
+                              on_exhaustion:
+                                type: string
+                                nullable: true
+                              pad_char:
+                                type: string
+                                nullable: true
+                              pad_width:
+                                type: integer
+                                format: int64
+                                nullable: true
+                              same_line_as:
+                                type: string
+                                nullable: true
+                              seed:
+                                type: integer
+                                format: int64
+                                nullable: true
+                              selection:
+                                type: string
+                                nullable: true
+                              start:
+                                type: integer
+                                format: int64
+                                nullable: true
+                              start_row:
+                                type: integer
+                                format: int64
+                                nullable: true
+                              step:
+                                type: integer
+                                format: int64
+                                nullable: true
+                              timezone:
+                                type: string
+                                nullable: true
+                              update:
+                                type: string
+                                nullable: true
+                              value_for_each_vuser:
+                                type: boolean
+                                nullable: true
+                              values:
+                                type: array
+                                items:
+                                  type: string
+                                nullable: true
                         protocol:
                           type: string
                         ramp_down:
                           type: string
                         ramp_up:
                           type: string
+                        replaced_script_sources:
+                          type: array
+                          items:
+                            type: string
                         role:
                           type: string
                         run_logic_goals:
@@ -567622,12 +569450,115 @@ paths:
                           nullable: true
                         name:
                           type: string
+                        parameter_override_sources:
+                          type: object
+                          additionalProperties:
+                            type: object
+                            additionalProperties:
+                              type: string
+                        parameter_overrides:
+                          type: object
+                          additionalProperties:
+                            type: object
+                            properties:
+                              auto_allocate:
+                                type: boolean
+                                nullable: true
+                              block_size:
+                                type: integer
+                                format: int64
+                                nullable: true
+                              charset:
+                                type: string
+                                nullable: true
+                              column:
+                                type: string
+                                nullable: true
+                              data_source:
+                                type: string
+                                nullable: true
+                              end:
+                                type: integer
+                                format: int64
+                                nullable: true
+                              format:
+                                type: string
+                                nullable: true
+                              format_dialect:
+                                type: string
+                                nullable: true
+                              length:
+                                type: integer
+                                format: int64
+                                nullable: true
+                              max:
+                                type: integer
+                                format: int64
+                                nullable: true
+                              min:
+                                type: integer
+                                format: int64
+                                nullable: true
+                              offset_seconds:
+                                type: integer
+                                format: int64
+                                nullable: true
+                              on_exhaustion:
+                                type: string
+                                nullable: true
+                              pad_char:
+                                type: string
+                                nullable: true
+                              pad_width:
+                                type: integer
+                                format: int64
+                                nullable: true
+                              same_line_as:
+                                type: string
+                                nullable: true
+                              seed:
+                                type: integer
+                                format: int64
+                                nullable: true
+                              selection:
+                                type: string
+                                nullable: true
+                              start:
+                                type: integer
+                                format: int64
+                                nullable: true
+                              start_row:
+                                type: integer
+                                format: int64
+                                nullable: true
+                              step:
+                                type: integer
+                                format: int64
+                                nullable: true
+                              timezone:
+                                type: string
+                                nullable: true
+                              update:
+                                type: string
+                                nullable: true
+                              value_for_each_vuser:
+                                type: boolean
+                                nullable: true
+                              values:
+                                type: array
+                                items:
+                                  type: string
+                                nullable: true
                         protocol:
                           type: string
                         ramp_down:
                           type: string
                         ramp_up:
                           type: string
+                        replaced_script_sources:
+                          type: array
+                          items:
+                            type: string
                         role:
                           type: string
                         run_logic_goals:
@@ -599882,12 +601813,115 @@ paths:
                           nullable: true
                         name:
                           type: string
+                        parameter_override_sources:
+                          type: object
+                          additionalProperties:
+                            type: object
+                            additionalProperties:
+                              type: string
+                        parameter_overrides:
+                          type: object
+                          additionalProperties:
+                            type: object
+                            properties:
+                              auto_allocate:
+                                type: boolean
+                                nullable: true
+                              block_size:
+                                type: integer
+                                format: int64
+                                nullable: true
+                              charset:
+                                type: string
+                                nullable: true
+                              column:
+                                type: string
+                                nullable: true
+                              data_source:
+                                type: string
+                                nullable: true
+                              end:
+                                type: integer
+                                format: int64
+                                nullable: true
+                              format:
+                                type: string
+                                nullable: true
+                              format_dialect:
+                                type: string
+                                nullable: true
+                              length:
+                                type: integer
+                                format: int64
+                                nullable: true
+                              max:
+                                type: integer
+                                format: int64
+                                nullable: true
+                              min:
+                                type: integer
+                                format: int64
+                                nullable: true
+                              offset_seconds:
+                                type: integer
+                                format: int64
+                                nullable: true
+                              on_exhaustion:
+                                type: string
+                                nullable: true
+                              pad_char:
+                                type: string
+                                nullable: true
+                              pad_width:
+                                type: integer
+                                format: int64
+                                nullable: true
+                              same_line_as:
+                                type: string
+                                nullable: true
+                              seed:
+                                type: integer
+                                format: int64
+                                nullable: true
+                              selection:
+                                type: string
+                                nullable: true
+                              start:
+                                type: integer
+                                format: int64
+                                nullable: true
+                              start_row:
+                                type: integer
+                                format: int64
+                                nullable: true
+                              step:
+                                type: integer
+                                format: int64
+                                nullable: true
+                              timezone:
+                                type: string
+                                nullable: true
+                              update:
+                                type: string
+                                nullable: true
+                              value_for_each_vuser:
+                                type: boolean
+                                nullable: true
+                              values:
+                                type: array
+                                items:
+                                  type: string
+                                nullable: true
                         protocol:
                           type: string
                         ramp_down:
                           type: string
                         ramp_up:
                           type: string
+                        replaced_script_sources:
+                          type: array
+                          items:
+                            type: string
                         role:
                           type: string
                         run_logic_goals:
@@ -620291,12 +622325,27 @@ paths:
                               nullable: true
                             name:
                               type: string
+                            parameter_override_sources:
+                              type: object
+                              additionalProperties:
+                                type: object
+                                additionalProperties:
+                                  type: string
+                            parameter_overrides:
+                              type: object
+                              additionalProperties:
+                                type: object
+                                additionalProperties: true
                             protocol:
                               type: string
                             ramp_down:
                               type: string
                             ramp_up:
                               type: string
+                            replaced_script_sources:
+                              type: array
+                              items:
+                                type: string
                             role:
                               type: string
                             run_logic_goals:
@@ -622279,12 +624328,27 @@ paths:
                               nullable: true
                             name:
                               type: string
+                            parameter_override_sources:
+                              type: object
+                              additionalProperties:
+                                type: object
+                                additionalProperties:
+                                  type: string
+                            parameter_overrides:
+                              type: object
+                              additionalProperties:
+                                type: object
+                                additionalProperties: true
                             protocol:
                               type: string
                             ramp_down:
                               type: string
                             ramp_up:
                               type: string
+                            replaced_script_sources:
+                              type: array
+                              items:
+                                type: string
                             role:
                               type: string
                             run_logic_goals:
@@ -650709,6 +652773,99 @@ paths:
                         nullable: true
                       name:
                         type: string
+                      parameter_overrides:
+                        type: object
+                        additionalProperties:
+                          type: object
+                          properties:
+                            auto_allocate:
+                              type: boolean
+                              nullable: true
+                            block_size:
+                              type: integer
+                              format: int64
+                              nullable: true
+                            charset:
+                              type: string
+                              nullable: true
+                            column:
+                              type: string
+                              nullable: true
+                            data_source:
+                              type: string
+                              nullable: true
+                            end:
+                              type: integer
+                              format: int64
+                              nullable: true
+                            format:
+                              type: string
+                              nullable: true
+                            format_dialect:
+                              type: string
+                              nullable: true
+                            length:
+                              type: integer
+                              format: int64
+                              nullable: true
+                            max:
+                              type: integer
+                              format: int64
+                              nullable: true
+                            min:
+                              type: integer
+                              format: int64
+                              nullable: true
+                            offset_seconds:
+                              type: integer
+                              format: int64
+                              nullable: true
+                            on_exhaustion:
+                              type: string
+                              nullable: true
+                            pad_char:
+                              type: string
+                              nullable: true
+                            pad_width:
+                              type: integer
+                              format: int64
+                              nullable: true
+                            same_line_as:
+                              type: string
+                              nullable: true
+                            seed:
+                              type: integer
+                              format: int64
+                              nullable: true
+                            selection:
+                              type: string
+                              nullable: true
+                            start:
+                              type: integer
+                              format: int64
+                              nullable: true
+                            start_row:
+                              type: integer
+                              format: int64
+                              nullable: true
+                            step:
+                              type: integer
+                              format: int64
+                              nullable: true
+                            timezone:
+                              type: string
+                              nullable: true
+                            update:
+                              type: string
+                              nullable: true
+                            value_for_each_vuser:
+                              type: boolean
+                              nullable: true
+                            values:
+                              type: array
+                              items:
+                                type: string
+                              nullable: true
                       ramp_down:
                         type: string
                       ramp_up:
@@ -653692,12 +655849,115 @@ paths:
                           nullable: true
                         name:
                           type: string
+                        parameter_override_sources:
+                          type: object
+                          additionalProperties:
+                            type: object
+                            additionalProperties:
+                              type: string
+                        parameter_overrides:
+                          type: object
+                          additionalProperties:
+                            type: object
+                            properties:
+                              auto_allocate:
+                                type: boolean
+                                nullable: true
+                              block_size:
+                                type: integer
+                                format: int64
+                                nullable: true
+                              charset:
+                                type: string
+                                nullable: true
+                              column:
+                                type: string
+                                nullable: true
+                              data_source:
+                                type: string
+                                nullable: true
+                              end:
+                                type: integer
+                                format: int64
+                                nullable: true
+                              format:
+                                type: string
+                                nullable: true
+                              format_dialect:
+                                type: string
+                                nullable: true
+                              length:
+                                type: integer
+                                format: int64
+                                nullable: true
+                              max:
+                                type: integer
+                                format: int64
+                                nullable: true
+                              min:
+                                type: integer
+                                format: int64
+                                nullable: true
+                              offset_seconds:
+                                type: integer
+                                format: int64
+                                nullable: true
+                              on_exhaustion:
+                                type: string
+                                nullable: true
+                              pad_char:
+                                type: string
+                                nullable: true
+                              pad_width:
+                                type: integer
+                                format: int64
+                                nullable: true
+                              same_line_as:
+                                type: string
+                                nullable: true
+                              seed:
+                                type: integer
+                                format: int64
+                                nullable: true
+                              selection:
+                                type: string
+                                nullable: true
+                              start:
+                                type: integer
+                                format: int64
+                                nullable: true
+                              start_row:
+                                type: integer
+                                format: int64
+                                nullable: true
+                              step:
+                                type: integer
+                                format: int64
+                                nullable: true
+                              timezone:
+                                type: string
+                                nullable: true
+                              update:
+                                type: string
+                                nullable: true
+                              value_for_each_vuser:
+                                type: boolean
+                                nullable: true
+                              values:
+                                type: array
+                                items:
+                                  type: string
+                                nullable: true
                         protocol:
                           type: string
                         ramp_down:
                           type: string
                         ramp_up:
                           type: string
+                        replaced_script_sources:
+                          type: array
+                          items:
+                            type: string
                         role:
                           type: string
                         run_logic_goals:
@@ -655569,6 +657829,11 @@ paths:
                         nullable: true
                       name:
                         type: string
+                      parameter_overrides:
+                        type: object
+                        additionalProperties:
+                          type: object
+                          additionalProperties: true
                       ramp_down:
                         type: string
                       ramp_up:
