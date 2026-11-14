@@ -135,3 +135,24 @@ func TestVuserProtoConfigProfileWithoutShapingKeepsScriptMode(t *testing.T) {
 		t.Fatalf("cfg = %#v, want the script-level simulation kept", cfg)
 	}
 }
+
+func TestBuildProtoConfigShapesNetworkSimulationSavedWithoutMode(t *testing.T) {
+	for _, tc := range []struct {
+		name string
+		sim  dsl.NetworkSimulationConfig
+		want [2]int
+	}{
+		{"latency only", dsl.NetworkSimulationConfig{LatencyMs: 300}, [2]int{300, 0}},
+		{"preset only", dsl.NetworkSimulationConfig{Preset: "dsl"}, [2]int{50, 1536}},
+	} {
+		script := &dsl.Script{Config: dsl.ScriptConfig{BaseURL: "https://x", WebRuntime: dsl.WebRuntimeConfig{NetworkSimulation: tc.sim}}}
+		cfg := buildProtoConfig(script)
+		mode, _ := cfg["web_network_simulation_mode"].(string)
+		preset, _ := cfg["web_network_simulation_preset"].(string)
+		gotLatency, gotBandwidth := httpcontract.ResolveNetworkProfile(mode, preset,
+			protocol.ConfigInt(cfg, "web_network_simulation_latency_ms"), protocol.ConfigInt(cfg, "web_network_simulation_bandwidth_kbps"))
+		if gotLatency != tc.want[0] || gotBandwidth != tc.want[1] {
+			t.Fatalf("%s: mode %q resolved latency/bandwidth = %d/%d, want %d/%d", tc.name, mode, gotLatency, gotBandwidth, tc.want[0], tc.want[1])
+		}
+	}
+}

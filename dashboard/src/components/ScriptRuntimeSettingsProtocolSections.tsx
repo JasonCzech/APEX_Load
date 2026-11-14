@@ -3,6 +3,7 @@ import { useState } from 'react'
 import { RuntimeSectionIcon } from './RuntimeSectionIcon'
 import SecondsFromMillisecondsInput from './SecondsFromMillisecondsInput'
 import NetworkProfileRows from './runtimeTabs/NetworkProfileRows'
+import { effectiveNetworkSimulationMode } from './runtimeTabs/networkProfileModel'
 import { KeyValueMapField, SelectField, UnsupportedStoredValue } from './RuntimeConfigFieldControls'
 import {
   formatContentChecks,
@@ -396,7 +397,7 @@ export function WebRuntimeCompatibilitySection({ script, sectionIsActive, onSele
             <div className="form-grid">
               <label>
                 <span>Mode</span>
-                <select value={script.config.web_runtime?.network_simulation?.mode || 'max'}
+                <select value={effectiveNetworkSimulationMode(script.config.web_runtime?.network_simulation) || 'max'}
                   onChange={e => updateField('config.web_runtime', {
                     ...script.config.web_runtime,
                     network_simulation: {

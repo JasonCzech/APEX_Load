@@ -1,5 +1,6 @@
 import { type NetworkProfileWeight } from '../../types/scripts'
 import { NEW_NETWORK_PROFILE, effectiveNetworkProfileMode } from './networkProfileModel'
+import { formatMillisecondsAsSecondsValue } from '../runtimeTiming'
 
 const PRESET_OPTIONS: Array<[string, string]> = [
   ['56k', '56k modem'],
@@ -44,6 +45,12 @@ export interface NetworkProfileRowsProps {
  * (they apply in every mode). A row with no mode inherits the script-level
  * network simulation and shows every value it may layer onto it.
  */
+/** The readable hint beside a millisecond field, e.g. "300 ms (0.3 s)". */
+function millisecondsHint(valueMs?: number) {
+  if (valueMs === undefined || !Number.isFinite(valueMs)) return null
+  return <small className="form-hint">{`${valueMs} ms (${formatMillisecondsAsSecondsValue(valueMs)} s)`}</small>
+}
+
 export default function NetworkProfileRows({
   profiles,
   onChange,
@@ -99,10 +106,10 @@ export default function NetworkProfileRows({
             {(mode === '' || mode === 'custom') && (
               <>
                 <label><span>Bandwidth (kbps)</span><input aria-label="Profile bandwidth" className="settings-input" type="number" min={0} value={profile.bandwidth_kbps ?? ''} onChange={event => patchProfile(index, { bandwidth_kbps: optionalNumber(event.target.value) })} placeholder="Inherit" /></label>
-                <label><span>Latency (ms)</span><input aria-label="Profile latency" className="settings-input" type="number" min={0} value={profile.latency_ms ?? ''} onChange={event => patchProfile(index, { latency_ms: optionalNumber(event.target.value) })} placeholder="Inherit" /></label>
+                <label><span>Latency (ms)</span><input aria-label="Profile latency" className="settings-input" type="number" min={0} value={profile.latency_ms ?? ''} onChange={event => patchProfile(index, { latency_ms: optionalNumber(event.target.value) })} placeholder="Inherit" />{millisecondsHint(profile.latency_ms)}</label>
               </>
             )}
-            <label><span>Jitter (ms)</span><input aria-label="Profile jitter" className="settings-input" type="number" min={0} value={profile.jitter_ms ?? ''} onChange={event => patchProfile(index, { jitter_ms: optionalNumber(event.target.value) })} placeholder="Inherit" /></label>
+            <label><span>Jitter (ms)</span><input aria-label="Profile jitter" className="settings-input" type="number" min={0} value={profile.jitter_ms ?? ''} onChange={event => patchProfile(index, { jitter_ms: optionalNumber(event.target.value) })} placeholder="Inherit" />{millisecondsHint(profile.jitter_ms)}</label>
             <label><span>Packet loss (%)</span><input aria-label="Profile packet loss" className="settings-input" type="number" min={0} max={100} step={0.1} value={profile.packet_loss_pct ?? ''} onChange={event => patchProfile(index, { packet_loss_pct: optionalNumber(event.target.value) })} placeholder="Inherit" /></label>
             {mode === 'preset' && !profile.preset && <small className="settings-field-error" role="alert">Choose a preset, or this profile applies no shaping.</small>}
             <button type="button" className={removeButtonClassName} onClick={() => onChange(profiles.filter((_, i) => i !== index))}>Remove</button>

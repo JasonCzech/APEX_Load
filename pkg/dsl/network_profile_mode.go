@@ -20,3 +20,20 @@ func EffectiveNetworkProfileMode(profile NetworkSimulationConfig) string {
 	}
 	return ""
 }
+
+// EffectiveNetworkSimulationMode is the shaping mode the script-level
+// config.web_runtime.network_simulation block runs with. An explicit mode wins.
+// A block saved without one (an override typed while the mode was left to
+// inherit) shapes as entered: "preset" when it names a preset, otherwise
+// "custom" when it sets any bandwidth, latency, jitter or packet loss. Unlike a
+// profile there is no lower level left to inherit from, so values never resolve
+// to a silently unshaped run.
+func EffectiveNetworkSimulationMode(sim NetworkSimulationConfig) string {
+	if mode := EffectiveNetworkProfileMode(sim); mode != "" {
+		return mode
+	}
+	if sim.JitterMs > 0 || sim.PacketLossPct > 0 {
+		return "custom"
+	}
+	return ""
+}

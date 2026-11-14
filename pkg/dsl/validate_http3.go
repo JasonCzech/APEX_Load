@@ -128,7 +128,9 @@ func http3ShapingIssues(web WebRuntimeConfig) []string {
 		return strings.TrimSpace(n.Mode) != "" && httpprotocol.NetworkShapingActive(n.Mode, n.Preset, n.LatencyMs, n.BandwidthKbps, n.JitterMs, n.PacketLossPct)
 	}
 	var issues []string
-	if shaped(web.NetworkSimulation) {
+	scriptSim := web.NetworkSimulation
+	scriptSim.Mode = EffectiveNetworkSimulationMode(scriptSim)
+	if shaped(scriptSim) {
 		issues = append(issues, "config.web_runtime.network_simulation cannot be combined with HTTP/3 (auto+h3 or 3): shaping applies to TCP only; use external tc netem for TCP-versus-QUIC comparisons")
 	}
 	for index, profile := range web.NetworkProfiles {

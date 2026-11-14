@@ -2504,6 +2504,8 @@ func validateWebRuntimeIssues(script *Script) []string {
 	}
 
 	network := script.Config.WebRuntime.NetworkSimulation
+	// A mode-less block runs with the mode its values imply, so validate that.
+	network.Mode = EffectiveNetworkSimulationMode(network)
 	if network.Mode != "" && !isAllowedValue(network.Mode, "max", "preset", "custom") {
 		issues = append(issues, "config.web_runtime.network_simulation.mode must be max, preset, or custom")
 	}

@@ -4,6 +4,7 @@ import {
   type WebRuntimeConfig,
 } from '../../types/scripts'
 import NetworkProfileRows from './NetworkProfileRows'
+import { withImpliedNetworkSimulationMode } from './networkProfileModel'
 import { formatKeyValues, formatList, inheritedPlaceholder as inh, parseKeyValues, parseList } from '../runtimeFieldParsers'
 
 export interface WebHttpTabProps {
@@ -146,7 +147,7 @@ export default function WebHttpTab({ web, inheritedWeb, setWeb }: WebHttpTabProp
         </label>
         <label>
           <span>Preset</span>
-          <select className="settings-input" value={web?.network_simulation?.preset || ''} onChange={event => patchWeb({ network_simulation: { ...web?.network_simulation, preset: event.target.value || undefined } })}>
+          <select className="settings-input" value={web?.network_simulation?.preset || ''} onChange={event => patchWeb({ network_simulation: withImpliedNetworkSimulationMode({ ...web?.network_simulation, preset: event.target.value || undefined }) })}>
             <option value="">Inherit</option>
             <option value="56k">56k modem</option>
             <option value="dsl">DSL</option>
@@ -154,8 +155,8 @@ export default function WebHttpTab({ web, inheritedWeb, setWeb }: WebHttpTabProp
             <option value="10mbps">10 Mbps</option>
           </select>
         </label>
-        <label><span>Bandwidth (kbps)</span><input className="settings-input" type="number" min={0} value={web?.network_simulation?.bandwidth_kbps ?? ''} onChange={event => patchWeb({ network_simulation: { ...web?.network_simulation, bandwidth_kbps: event.target.value === '' ? undefined : Number(event.target.value) } })} placeholder={inh(inheritedWeb?.network_simulation?.bandwidth_kbps)} /></label>
-        <label><span>Latency (ms)</span><input className="settings-input" type="number" min={0} value={web?.network_simulation?.latency_ms ?? ''} onChange={event => patchWeb({ network_simulation: { ...web?.network_simulation, latency_ms: event.target.value === '' ? undefined : Number(event.target.value) } })} placeholder={inh(inheritedWeb?.network_simulation?.latency_ms)} /></label>
+        <label><span>Bandwidth (kbps)</span><input className="settings-input" type="number" min={0} value={web?.network_simulation?.bandwidth_kbps ?? ''} onChange={event => patchWeb({ network_simulation: withImpliedNetworkSimulationMode({ ...web?.network_simulation, bandwidth_kbps: event.target.value === '' ? undefined : Number(event.target.value) }) })} placeholder={inh(inheritedWeb?.network_simulation?.bandwidth_kbps)} /></label>
+        <label><span>Latency (ms)</span><input className="settings-input" type="number" min={0} value={web?.network_simulation?.latency_ms ?? ''} onChange={event => patchWeb({ network_simulation: withImpliedNetworkSimulationMode({ ...web?.network_simulation, latency_ms: event.target.value === '' ? undefined : Number(event.target.value) }) })} placeholder={inh(inheritedWeb?.network_simulation?.latency_ms)} /></label>
         <label><span>Jitter (ms)</span><input className="settings-input" type="number" min={0} value={web?.network_simulation?.jitter_ms ?? ''} onChange={event => patchWeb({ network_simulation: { ...web?.network_simulation, jitter_ms: event.target.value === '' ? undefined : Number(event.target.value) } })} placeholder={inh(inheritedWeb?.network_simulation?.jitter_ms)} /></label>
         <label><span>Packet loss (%)</span><input className="settings-input" type="number" min={0} value={web?.network_simulation?.packet_loss_pct ?? ''} onChange={event => patchWeb({ network_simulation: { ...web?.network_simulation, packet_loss_pct: event.target.value === '' ? undefined : Number(event.target.value) } })} placeholder={inh(inheritedWeb?.network_simulation?.packet_loss_pct)} /></label>
       </div>

@@ -72,3 +72,43 @@ func TestHTTP3GuardTreatsModelessShapedProfileAsShaped(t *testing.T) {
 		t.Fatalf("profile issues = %v, want the HTTP/3 shaping refusal", issues)
 	}
 }
+
+func TestEffectiveNetworkSimulationModeInfersFromValues(t *testing.T) {
+	for _, tc := range []struct {
+		name string
+		sim  NetworkSimulationConfig
+		want string
+	}{
+		{"explicit mode wins", NetworkSimulationConfig{Mode: "max", LatencyMs: 10}, "max"},
+		{"preset only", NetworkSimulationConfig{Preset: "t1"}, "preset"},
+		{"latency only", NetworkSimulationConfig{LatencyMs: 200}, "custom"},
+		{"jitter only", NetworkSimulationConfig{JitterMs: 5}, "custom"},
+		{"packet loss only", NetworkSimulationConfig{PacketLossPct: 1.5}, "custom"},
+		{"empty", NetworkSimulationConfig{}, ""},
+	} {
+		if got := EffectiveNetworkSimulationMode(tc.sim); got != tc.want {
+			t.Fatalf("%s: mode = %q, want %q", tc.name, got, tc.want)
+		}
+	}
+}
+
+func TestValidateScriptIssues_ModelessNetworkSimulationValidatesItsImpliedMode(t *testing.T) {
+	script := networkProfileScript()
+	script.Config.WebRuntime.NetworkSimulation = NetworkSimulationConfig{Preset: "5g"}
+	issues := ValidateScriptIssues(script)
+	if len(issues) != 1 || !strings.Contains(issues[0], "network_simulation.preset must be 56k, dsl, t1, or 10mbps") {
+		t.Fatalf("issues = %v, want the unknown preset", issues)
+	}
+	script.Config.WebRuntime.NetworkSimulation = NetworkSimulationConfig{LatencyMs: 200}
+	if issues := ValidateScriptIssues(script); len(issues) != 0 {
+		t.Fatalf("issues = %v, want none for a latency-only block", issues)
+	}
+}
+
+func TestHTTP3GuardTreatsModelessShapedNetworkSimulationAsShaped(t *testing.T) {
+	script := http3Script("3")
+	script.Config.WebRuntime.NetworkSimulation = NetworkSimulationConfig{LatencyMs: 200}
+	if issues := http3Issues(script); len(issues) != 1 || !strings.Contains(issues[0], "network_simulation cannot be combined") {
+		t.Fatalf("issues = %v, want the HTTP/3 shaping refusal", issues)
+	}
+}

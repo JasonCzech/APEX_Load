@@ -79,3 +79,33 @@ func TestV1HTTPSectionOverrideLeavesScriptSimulateCache(t *testing.T) {
 		t.Fatalf("simulate_cache = %v, want v1 whole-section semantics unchanged", got)
 	}
 }
+
+func TestV1HTTPSectionGroupBesidePartialScenarioDefaultLeavesScriptSimulateCache(t *testing.T) {
+	script := scriptSimulatingCache()
+	scenarioDefault := &RuntimeSettingsOverride{LogLevel: "debug", OverrideFields: []string{"log.level"}}
+	v1Group := &RuntimeSettingsOverride{HTTP: &dsl.HTTPConfig{CacheEnabled: cachePrecedenceBool(false)}}
+	if err := applyRuntimeOverrides(script, mergeRuntimeSettings(scenarioDefault, v1Group)); err != nil {
+		t.Fatalf("applyRuntimeOverrides: %v", err)
+	}
+	if got := script.Config.BrowserEmulation.Cache.SimulateCache; got == nil || !*got {
+		t.Fatalf("simulate_cache = %v, want the v1 group's whole-section semantics unchanged", got)
+	}
+}
+
+func TestPartialHTTPCacheGroupOverV1HTTPScenarioDefaultSetsScriptSimulateCache(t *testing.T) {
+	script := scriptSimulatingCache()
+	v1ScenarioDefault := &RuntimeSettingsOverride{HTTP: &dsl.HTTPConfig{CacheEnabled: cachePrecedenceBool(true)}}
+	group := &RuntimeSettingsOverride{
+		HTTP:           &dsl.HTTPConfig{CacheEnabled: cachePrecedenceBool(false)},
+		OverrideFields: []string{"http.cache_enabled"},
+	}
+	if err := applyRuntimeOverrides(script, mergeRuntimeSettings(v1ScenarioDefault, group)); err != nil {
+		t.Fatalf("applyRuntimeOverrides: %v", err)
+	}
+	if got := script.Config.HTTP.CacheEnabled; got == nil || *got {
+		t.Fatalf("http.cache_enabled = %v, want false from the group", got)
+	}
+	if got := script.Config.BrowserEmulation.Cache.SimulateCache; got == nil || *got {
+		t.Fatalf("simulate_cache = %v, want false from the group's HTTP cache override", got)
+	}
+}

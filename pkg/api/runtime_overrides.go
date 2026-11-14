@@ -1336,7 +1336,8 @@ func applyRuntimeOverridesPartial(script *dsl.Script, overrides *RuntimeSettings
 // run-level mount has no script to know simulate_cache is set) would otherwise
 // lose to the script. When the target already carries simulate_cache it takes
 // the layer's cache value; a layer that lists simulate_cache itself keeps it.
-// Only partial rows reach this, so v1 whole-section rows are unchanged.
+// It keys on the http.cache_enabled leaf only, which partial rows list; v1
+// whole-section rows (bare "http") are unchanged, even merged beside one.
 func syncHTTPCacheOverrideToSimulateCache(target, src *dsl.ScriptConfig, fields []string) {
 	if src.HTTP.CacheEnabled == nil {
 		return
@@ -1344,7 +1345,9 @@ func syncHTTPCacheOverrideToSimulateCache(target, src *dsl.ScriptConfig, fields 
 	listsCache, listsSimulate := false, false
 	for _, path := range fields {
 		switch path {
-		case "http", "http.cache_enabled":
+		case "http.cache_enabled":
+			// Only the leaf: a bare "http" section path is a v1 whole-section
+			// row (or a merged row that carries one), which never syncs.
 			listsCache = true
 		case "browser_emulation", "browser_emulation.cache", "browser_emulation.cache.simulate_cache":
 			listsSimulate = true
@@ -1887,6 +1890,14 @@ func mergeRuntimeSettingsPartial(base, group *RuntimeSettingsOverride) *RuntimeS
 	}
 
 	combinedFields := combineOverrideFields(baseFields, groupFields)
+	// A partial group's http.cache_enabled leaf collapses under a v1 base's
+	// bare "http" section path. Keep the leaf listed so the cache sync, which
+	// only runs for leaves from partial rows, still sees the group's value.
+	if group != nil && len(group.OverrideFields) > 0 &&
+		slices.Contains(groupFields, "http.cache_enabled") &&
+		!slices.Contains(combinedFields, "http.cache_enabled") {
+		combinedFields = append(combinedFields, "http.cache_enabled")
+	}
 	merged := &RuntimeSettingsOverride{
 		OverrideFields: combinedFields,
 	}

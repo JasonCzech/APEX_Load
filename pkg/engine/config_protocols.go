@@ -124,8 +124,8 @@ func appendHTTPConfig(cfg map[string]any, script *dsl.Script) {
 			cfg["web_data_formatting_chain"] = flattenDFEChain(dataFormatting.Chain)
 		}
 	}
-	if networkCfg := script.Config.WebRuntime.NetworkSimulation; networkCfg.Mode != "" {
-		cfg["web_network_simulation_mode"] = networkCfg.Mode
+	if networkCfg := script.Config.WebRuntime.NetworkSimulation; dsl.EffectiveNetworkSimulationMode(networkCfg) != "" {
+		cfg["web_network_simulation_mode"] = dsl.EffectiveNetworkSimulationMode(networkCfg)
 		if networkCfg.Preset != "" {
 			cfg["web_network_simulation_preset"] = networkCfg.Preset
 		}

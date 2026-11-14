@@ -106,6 +106,36 @@ describe('WebHttpTab', () => {
     expect(setWeb).toHaveBeenCalledWith(expect.objectContaining({ network_profiles: [expect.objectContaining({ mode: 'preset', preset: 'dsl', packet_loss_pct: 2.5 })] }))
   })
 
+  it('writes custom mode when latency is typed while the network simulation mode inherits', () => {
+    const setWeb = vi.fn()
+    render(undefined, setWeb)
+    const latency = Array.from(container.querySelectorAll('label'))
+      .find(label => label.querySelector('span')?.textContent === 'Latency (ms)')
+      ?.querySelector('input') as HTMLInputElement
+    const setter = Object.getOwnPropertyDescriptor(window.HTMLInputElement.prototype, 'value')!.set!
+    setter.call(latency, '300')
+    act(() => latency.dispatchEvent(new Event('input', { bubbles: true })))
+    expect(setWeb).toHaveBeenCalledWith(expect.objectContaining({ network_simulation: { mode: 'custom', latency_ms: 300 } }))
+  })
+
+  it('writes preset mode when a preset is picked while the network simulation mode inherits', () => {
+    const setWeb = vi.fn()
+    render(undefined, setWeb)
+    const preset = Array.from(container.querySelectorAll('label'))
+      .find(label => label.querySelector('span')?.textContent === 'Preset')
+      ?.querySelector('select') as HTMLSelectElement
+    const setter = Object.getOwnPropertyDescriptor(window.HTMLSelectElement.prototype, 'value')!.set!
+    setter.call(preset, 'dsl')
+    act(() => preset.dispatchEvent(new Event('change', { bubbles: true })))
+    expect(setWeb).toHaveBeenCalledWith(expect.objectContaining({ network_simulation: { mode: 'preset', preset: 'dsl' } }))
+  })
+
+  it('shows a readable hint beside profile latency and jitter', () => {
+    render({ network_profiles: [{ name: 'slow', weight: 1, mode: 'custom', latency_ms: 300, jitter_ms: 1500 }] }, vi.fn())
+    expect(container.textContent).toContain('300 ms (0.3 s)')
+    expect(container.textContent).toContain('1500 ms (1.5 s)')
+  })
+
   it('flags a preset-mode profile with no preset', () => {
     render({ network_profiles: [{ name: 'slow', weight: 1, mode: 'preset' }] }, vi.fn())
     expect(container.textContent).toContain('Choose a preset, or this profile applies no shaping.')
