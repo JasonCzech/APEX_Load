@@ -45,8 +45,15 @@ export interface ProtocolOverrideFieldSpec {
    * layer sets, and is a different choice from Inherit.
    */
   options?: readonly string[]
-  /** The catalog's documented engine default, shown while no layer sets the field. */
+  /**
+   * The catalog Default: what the engine runs with while no layer sets the
+   * field (the parity test pins each one to pkg/dsl/config_catalog.go, which
+   * pkg/engine pins to the adapter constants). Absent where unset means no
+   * limit or a choice made from other fields; the placeholder reads Inherit.
+   */
   defaultValue?: string | number | boolean
+  /** A hint shown under the control. */
+  help?: string
   /**
    * A map the engine refuses entries in (Kafka generic properties are not
    * executable: pkg/protocol/kafka/kafka.go), so the editor only removes or
@@ -73,28 +80,8 @@ export interface ProtocolOverrideFieldSpec {
 /** Sections the editor renders from these specs. */
 export type ProtocolOverrideSpecSection = RuntimeProtocolSectionKey | 'websocket' | 'java_vuser'
 
-/**
- * Engine defaults that differ from the catalog's documented default. The
- * catalog says gRPC reflection defaults on, but GRPCConfig.UseReflection is a
- * plain omitempty bool and the engine reads an unset value as false
- * (pkg/protocol/grpc/grpc.go), so a run with no layer setting it has
- * reflection disabled. The parity test pins both sides.
- */
-export const PROTOCOL_OVERRIDE_ENGINE_DEFAULTS: Readonly<Record<string, string | number | boolean>> = {
-  'grpc.use_reflection': false,
-  // Runtime fallbacks when no layer sets the value (pkg/protocol/kafka/kafka.go
-  // 5 s timeout and defaultMockPartitions, pkg/protocol/jms/jms.go,
-  // pkg/protocol/eventhubs/eventhubs.go defaultTimeout, pkg/protocol/database
-  // defaultDatabaseMaxRows, pkg/protocol/grpc dsl.MaxGRPCStreamBytes). The
-  // database pool limits have no engine default: unset leaves them unlimited,
-  // so those specs carry no defaultValue and the placeholder reads Inherit.
-  'kafka.timeout_ms': 5000,
-  'kafka.partitions': 4,
-  'jms.timeout_ms': 5000,
-  'eventhubs.timeout_ms': 5000,
-  'database.max_rows': 100,
-  'grpc.max_recv_msg_size': 8388608,
-}
+/** Help shown under jms.message_vpn: only the sidecar adapter receives it (pkg/protocol/jms). */
+export const JMS_MESSAGE_VPN_HELP = 'Used only with the sidecar adapter (properties.adapter=sidecar). The built-in AMQP adapter selects the VPN from the broker URL port or TLS SNI.'
 
 export const PROTOCOL_OVERRIDE_FIELD_SPECS: Readonly<Record<ProtocolOverrideSpecSection, readonly ProtocolOverrideFieldSpec[]>> = {
   kafka: [
@@ -111,9 +98,9 @@ export const PROTOCOL_OVERRIDE_FIELD_SPECS: Readonly<Record<ProtocolOverrideSpec
     { path: 'kafka.transactional_id', label: 'Producer transactional ID', kind: 'text', group: 'Kafka producer' },
     { path: 'kafka.compression', label: 'Record batch compression', kind: 'select', group: 'Kafka producer', options: ['none', 'gzip', 'snappy', 'lz4', 'zstd'], defaultValue: 'none' },
     { path: 'kafka.partition_strategy', label: 'Partition routing strategy', kind: 'select', group: 'Kafka producer', options: ['key-hash', 'round-robin', 'explicit'], defaultValue: 'key-hash' },
-    { path: 'kafka.partitions', label: 'Mock topic partition count', kind: 'number', group: 'Kafka', defaultValue: PROTOCOL_OVERRIDE_ENGINE_DEFAULTS['kafka.partitions'] },
-    { path: 'kafka.timeout_ms', label: 'Kafka operation timeout', kind: 'number', group: 'Kafka', defaultValue: PROTOCOL_OVERRIDE_ENGINE_DEFAULTS['kafka.timeout_ms'] },
-    { path: 'kafka.max_message_bytes', label: 'Maximum record size', kind: 'number', group: 'Kafka producer', defaultValue: 1048576 },
+    { path: 'kafka.partitions', label: 'Mock topic partition count', kind: 'number', group: 'Kafka', defaultValue: 4 },
+    { path: 'kafka.timeout_ms', label: 'Kafka operation timeout', kind: 'number', group: 'Kafka', defaultValue: 5000 },
+    { path: 'kafka.max_message_bytes', label: 'Maximum record size', kind: 'number', group: 'Kafka producer' },
     { path: 'kafka.producer.retries', label: 'Producer delivery retries', kind: 'number', group: 'Kafka producer' },
     { path: 'kafka.producer.linger_ms', label: 'Producer batch linger delay', kind: 'number', group: 'Kafka producer' },
     { path: 'kafka.producer.batch_bytes', label: 'Producer batch size', kind: 'number', group: 'Kafka producer' },
@@ -152,7 +139,7 @@ export const PROTOCOL_OVERRIDE_FIELD_SPECS: Readonly<Record<ProtocolOverrideSpec
   jms: [
     { path: 'jms.provider', label: 'JMS broker provider', kind: 'select', group: 'JMS', options: ['solace', 'servicebus', 'ibmmq'] },
     { path: 'jms.broker_url', label: 'JMS broker URL', kind: 'url', group: 'JMS' },
-    { path: 'jms.message_vpn', label: 'Solace message VPN', kind: 'text', group: 'JMS' },
+    { path: 'jms.message_vpn', label: 'Solace message VPN', kind: 'text', group: 'JMS', help: JMS_MESSAGE_VPN_HELP },
     { path: 'jms.username', label: 'JMS broker username', kind: 'identity', group: 'JMS' },
     { path: 'jms.password', label: 'JMS broker password', kind: 'secret', group: 'JMS' },
     { path: 'jms.client_id', label: 'JMS durable client ID', kind: 'text', group: 'JMS' },
@@ -162,7 +149,7 @@ export const PROTOCOL_OVERRIDE_FIELD_SPECS: Readonly<Record<ProtocolOverrideSpec
     { path: 'jms.reply_to', label: 'Default JMSReplyTo destination', kind: 'text', group: 'JMS' },
     { path: 'jms.acknowledgement', label: 'Session acknowledgement mode', kind: 'select', group: 'JMS', options: ['auto', 'dups_ok', 'client', 'transacted'], defaultValue: 'auto' },
     { path: 'jms.delivery_mode', label: 'Message delivery mode', kind: 'select', group: 'JMS', options: ['persistent', 'non_persistent'], defaultValue: 'persistent' },
-    { path: 'jms.timeout_ms', label: 'JMS operation timeout', kind: 'number', group: 'JMS', defaultValue: PROTOCOL_OVERRIDE_ENGINE_DEFAULTS['jms.timeout_ms'] },
+    { path: 'jms.timeout_ms', label: 'JMS operation timeout', kind: 'number', group: 'JMS', defaultValue: 5000 },
     { path: 'jms.properties', label: 'JMS connection properties', kind: 'map', group: 'JMS', credentialKeys: 'setting' },
     { path: 'jms.tls.ca_cert_secret', label: 'JMS CA certificate secret', kind: 'secret_name', group: 'JMS TLS' },
     { path: 'jms.tls.trust_store_ref', label: 'JMS trust store reference', kind: 'text', group: 'JMS TLS' },
@@ -172,7 +159,7 @@ export const PROTOCOL_OVERRIDE_FIELD_SPECS: Readonly<Record<ProtocolOverrideSpec
   eventhubs: [
     { path: 'eventhubs.namespace', label: 'Event Hubs namespace', kind: 'text', group: 'Event Hubs' },
     { path: 'eventhubs.event_hub', label: 'Event Hub name', kind: 'text', group: 'Event Hubs' },
-    { path: 'eventhubs.auth_type', label: 'Event Hubs authentication mode', kind: 'select', group: 'Event Hubs', options: ['connection_string', 'aad'], defaultValue: 'connection_string' },
+    { path: 'eventhubs.auth_type', label: 'Event Hubs authentication mode', kind: 'select', group: 'Event Hubs', options: ['connection_string', 'aad'] },
     { path: 'eventhubs.connection_string', label: 'Event Hubs SAS connection string', kind: 'secret', group: 'Event Hubs' },
     { path: 'eventhubs.connection_string_secret', label: 'Connection string secret name', kind: 'secret_name', group: 'Event Hubs' },
     { path: 'eventhubs.consumer_group', label: 'Event Hubs consumer group', kind: 'text', group: 'Event Hubs', defaultValue: '$Default' },
@@ -185,14 +172,14 @@ export const PROTOCOL_OVERRIDE_FIELD_SPECS: Readonly<Record<ProtocolOverrideSpec
     { path: 'eventhubs.partition_key', label: 'Default partition routing key', kind: 'text', group: 'Event Hubs' },
     { path: 'eventhubs.partition_id', label: 'Default explicit partition ID', kind: 'text', group: 'Event Hubs' },
     { path: 'eventhubs.start_position', label: 'Observer start position', kind: 'select', group: 'Event Hubs', options: ['latest', 'earliest'], defaultValue: 'latest' },
-    { path: 'eventhubs.timeout_ms', label: 'Event Hubs operation timeout', kind: 'number', group: 'Event Hubs', defaultValue: PROTOCOL_OVERRIDE_ENGINE_DEFAULTS['eventhubs.timeout_ms'] },
+    { path: 'eventhubs.timeout_ms', label: 'Event Hubs operation timeout', kind: 'number', group: 'Event Hubs', defaultValue: 5000 },
     { path: 'eventhubs.mock', label: 'Use in-memory mock Event Hub', kind: 'bool', group: 'Event Hubs' },
   ],
   grpc: [
     { path: 'grpc.proto_files', label: 'Protobuf descriptor files', kind: 'list', group: 'gRPC' },
-    { path: 'grpc.use_reflection', label: 'Use gRPC server reflection', kind: 'bool', group: 'gRPC', defaultValue: PROTOCOL_OVERRIDE_ENGINE_DEFAULTS['grpc.use_reflection'] },
+    { path: 'grpc.use_reflection', label: 'Use gRPC server reflection', kind: 'bool', group: 'gRPC', defaultValue: false },
     { path: 'grpc.plain_text', label: 'Use plaintext h2c connection', kind: 'bool', group: 'gRPC' },
-    { path: 'grpc.max_recv_msg_size', label: 'Maximum receive message size', kind: 'number', group: 'gRPC', defaultValue: PROTOCOL_OVERRIDE_ENGINE_DEFAULTS['grpc.max_recv_msg_size'] },
+    { path: 'grpc.max_recv_msg_size', label: 'Maximum receive message size', kind: 'number', group: 'gRPC', defaultValue: 8388608 },
     { path: 'grpc.timeout_ms', label: 'Default RPC timeout', kind: 'number', group: 'gRPC', defaultValue: 30000 },
     { path: 'grpc.metadata', label: 'Default gRPC metadata', kind: 'map', group: 'gRPC', credentialKeys: 'header' },
     { path: 'grpc.authority', label: 'HTTP/2 :authority override', kind: 'text', group: 'gRPC' },
@@ -205,7 +192,7 @@ export const PROTOCOL_OVERRIDE_FIELD_SPECS: Readonly<Record<ProtocolOverrideSpec
     { path: 'database.max_idle_conns', label: 'Maximum idle database connections', kind: 'number', group: 'Database' },
     { path: 'database.conn_max_lifetime_ms', label: 'Connection maximum lifetime', kind: 'number', group: 'Database' },
     { path: 'database.query_timeout_ms', label: 'Query execution timeout', kind: 'number', group: 'Database', defaultValue: 30000 },
-    { path: 'database.max_rows', label: 'Maximum rows fetched per query', kind: 'number', group: 'Database', defaultValue: PROTOCOL_OVERRIDE_ENGINE_DEFAULTS['database.max_rows'] },
+    { path: 'database.max_rows', label: 'Maximum rows fetched per query', kind: 'number', group: 'Database', defaultValue: 100 },
     { path: 'database.read_only', label: 'Read-only session mode', kind: 'bool', group: 'Database' },
     { path: 'database.rollback_on_teardown', label: 'Rollback uncommitted transactions on teardown', kind: 'bool', group: 'Database' },
   ],
@@ -249,7 +236,7 @@ export const PROTOCOL_OVERRIDE_FIELD_SPECS: Readonly<Record<ProtocolOverrideSpec
     { path: 'java_http.preserve_binary_result', label: 'Preserve binary response payload', kind: 'bool', group: 'Java over HTTP' },
   ],
   websocket: [
-    { path: 'websocket.callback_interval_ms', label: 'Callback dispatch interval', kind: 'number', group: 'WebSocket' },
+    { path: 'websocket.callback_interval_ms', label: 'Callback dispatch interval', kind: 'number', group: 'WebSocket', defaultValue: 500 },
     { path: 'websocket.read_timeout_ms', label: 'WebSocket read timeout', kind: 'number', group: 'WebSocket', defaultValue: 30000 },
     { path: 'websocket.write_timeout_ms', label: 'WebSocket write timeout', kind: 'number', group: 'WebSocket', defaultValue: 10000 },
     { path: 'websocket.max_message_size', label: 'Maximum WebSocket message size', kind: 'number', group: 'WebSocket', defaultValue: 1048576 },
@@ -260,8 +247,9 @@ export const PROTOCOL_OVERRIDE_FIELD_SPECS: Readonly<Record<ProtocolOverrideSpec
     { path: 'websocket.reconnect', label: 'Reconnect on unexpected close', kind: 'bool', group: 'WebSocket', defaultValue: true },
   ],
   java_vuser: [
-    { path: 'java_vuser.startup_timeout_ms', label: 'JVM startup timeout', kind: 'number', group: 'Java Env', defaultValue: 30000 },
-    { path: 'java_vuser.action_timeout_ms', label: 'Java action timeout', kind: 'number', group: 'Java Env', defaultValue: 60000 },
+    // Unset or 0 sets no startup limit (pkg/protocol/java_vuser); actions get 30 s.
+    { path: 'java_vuser.startup_timeout_ms', label: 'JVM startup timeout', kind: 'number', group: 'Java Env', help: 'Unset or 0 sets no startup limit.' },
+    { path: 'java_vuser.action_timeout_ms', label: 'Java action timeout', kind: 'number', group: 'Java Env', defaultValue: 30000 },
     { path: 'java_vuser.param_left_brace', label: 'Parameter left delimiter', kind: 'text', group: 'Java Env', defaultValue: '{' },
     { path: 'java_vuser.param_right_brace', label: 'Parameter right delimiter', kind: 'text', group: 'Java Env', defaultValue: '}' },
   ],
@@ -312,14 +300,10 @@ export const KAFKA_EVENTHUBS_PROFILE_DEFAULTS = {
   security_protocol: 'sasl_ssl',
   sasl_mechanism: 'plain',
   sasl_username: '$ConnectionString',
+  // kafka.EventHubsProfileMaxMessageBytes: plain Kafka leaves the client maximum.
+  max_message_bytes: 1048576,
 } as const
 
-/**
- * The profile-dependent default the engine applies at `path` when no layer
- * sets it, given the effective values (`effectiveAt`, resolved by the host
- * through the shared runtime resolver). undefined means the spec's static
- * defaultValue applies.
- */
 /**
  * Whether a kafka.profile value selects Azure Event Hubs. The validator
  * (pkg/dsl/catalog_kafka_validation.go) and the engine (kafka.go) trim and
@@ -329,13 +313,21 @@ export function isKafkaEventHubsProfile(profile: unknown): boolean {
   return typeof profile === 'string' && profile.trim().toLowerCase() === 'eventhubs'
 }
 
-export function protocolOverrideProfileDefault(path: string, effectiveAt: (path: string) => unknown): string | undefined {
+/**
+ * The profile-dependent default the engine applies at `path` when no layer
+ * sets it, given the effective values (`effectiveAt`, resolved by the host
+ * through the shared runtime resolver). undefined means the spec's static
+ * defaultValue applies.
+ */
+export function protocolOverrideProfileDefault(path: string, effectiveAt: (path: string) => unknown): string | number | undefined {
   if (!isKafkaEventHubsProfile(effectiveAt('kafka.profile'))) return undefined
   switch (path) {
     case 'kafka.security_protocol':
       return KAFKA_EVENTHUBS_PROFILE_DEFAULTS.security_protocol
     case 'kafka.sasl_mechanism':
       return KAFKA_EVENTHUBS_PROFILE_DEFAULTS.sasl_mechanism
+    case 'kafka.max_message_bytes':
+      return KAFKA_EVENTHUBS_PROFILE_DEFAULTS.max_message_bytes
     case 'kafka.sasl_username': {
       const mechanism = effectiveAt('kafka.sasl_mechanism')
       return mechanism === undefined || mechanism === null || mechanism === '' || mechanism === KAFKA_EVENTHUBS_PROFILE_DEFAULTS.sasl_mechanism
@@ -354,4 +346,13 @@ export function protocolOverrideProfileDefault(path: string, effectiveAt: (path:
 export const PROTOCOL_OVERRIDE_PAIRED_PATHS: Readonly<Record<string, string>> = {
   'java_vuser.param_left_brace': 'java_vuser.param_right_brace',
   'java_vuser.param_right_brace': 'java_vuser.param_left_brace',
+}
+
+/** The catalog default of a spec path (undefined when the catalog states none). */
+export function protocolOverrideSpecDefault(path: string): string | number | boolean | undefined {
+  for (const specs of Object.values(PROTOCOL_OVERRIDE_FIELD_SPECS)) {
+    const spec = specs.find(candidate => candidate.path === path)
+    if (spec) return spec.defaultValue
+  }
+  return undefined
 }

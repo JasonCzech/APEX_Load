@@ -192,7 +192,7 @@ export function renderProtocolOverrideFields({ section, effectiveAt, inheritedAt
         // Under a profile that fills "" in (eventhubs: kafka.go turns an empty
         // mechanism into PLAIN and an empty protocol into SASL_SSL), the explicit
         // no-value choice runs with that default, not with no SASL or plaintext.
-        const noneLabel = profileDefault !== undefined ? `No value (profile default: ${optionLabel(path, profileDefault)})` : optionLabel(path, '')
+        const noneLabel = profileDefault !== undefined ? `No value (profile default: ${optionLabel(path, String(profileDefault))})` : optionLabel(path, '')
         return (
           <label>
             <span>{label}</span>
@@ -317,7 +317,10 @@ export function renderProtocolOverrideFields({ section, effectiveAt, inheritedAt
             {group.specs.map(spec => {
               const owns = spec.kind === 'map' || spec.kind === 'capabilities'
               const wide = owns || spec.kind === 'textarea' || spec.kind === 'list' || spec.kind === 'brokers'
-              return renderField(spec.path, fieldLabel(spec), control(spec), wide, resetFor(spec.path), owns)
+              const content = spec.help
+                ? <>{control(spec)}<span className="form-hint" data-testid={`protocol-override-help-${spec.path}`}>{spec.help}</span></>
+                : control(spec)
+              return renderField(spec.path, fieldLabel(spec), content, wide, resetFor(spec.path), owns)
             })}
           </div>
         </section>

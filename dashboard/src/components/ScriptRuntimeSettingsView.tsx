@@ -104,6 +104,7 @@ import {
   countPinnedCookieErrors,
   formatHTTPSettingsSummary,
 } from './httpRequestDefaultsModel'
+import { JMS_MESSAGE_VPN_HELP } from './runtime-settings/protocolOverrideFieldSpecs'
 
 const WEBKIT_INSTALL_ADVISORY = 'WebKit execution requires Playwright WebKit assets installed on the controller host. Run go run github.com/playwright-community/playwright-go/cmd/playwright@v0.5700.1 install webkit before running browser tests or replay sessions.'
 
@@ -736,6 +737,7 @@ export function ScriptRuntimeSettingsView({
                 <label>
                   <span>Message VPN</span>
                   <input value={script.config.jms?.message_vpn || ''} onChange={e => updateField('config.jms.message_vpn', e.target.value)} placeholder="default" />
+                  <small className="form-hint">{JMS_MESSAGE_VPN_HELP}</small>
                 </label>
               )}
               <label>
@@ -1697,7 +1699,8 @@ export function ScriptRuntimeSettingsView({
               {jmsProvider === 'solace' && (
                 <label><span>Message VPN</span>
                   <input value={script.config.jms?.message_vpn || ''} placeholder="default"
-                    onChange={e => updateField('config.jms', { ...script.config.jms, provider: jmsProvider, message_vpn: e.target.value })} /></label>
+                    onChange={e => updateField('config.jms', { ...script.config.jms, provider: jmsProvider, message_vpn: e.target.value })} />
+                  <small className="form-hint">{JMS_MESSAGE_VPN_HELP}</small></label>
               )}
               <label><span>Username</span>
                 <input value={script.config.jms?.username || ''}

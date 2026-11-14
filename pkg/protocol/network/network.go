@@ -21,6 +21,9 @@ import (
 
 const (
 	defaultNetworkTimeout = 30 * time.Second
+	// DefaultTimeout bounds an operation when the script sets no
+	// network.timeout_ms.
+	DefaultTimeout = defaultNetworkTimeout
 	// MaxConfiguredTimeout bounds both config.network.timeout_ms and the
 	// per-action params.timeout_ms override before either is converted to a
 	// time.Duration. Besides bounding stalled sockets, this prevents integer

@@ -1641,15 +1641,17 @@ export default function RuntimeSettingsGroupEditor({
                 </label>
               ))}
               {field('run_logic.block_scheduling', 'Block scheduling', (
-                <label>
+                <div data-testid="run-logic-block-scheduling-preserved">
                   <span>Block scheduling</span>
-                  <select className="settings-input" value={draft.run_logic?.block_scheduling || ''} onChange={event => patchRunLogic({ block_scheduling: event.target.value || undefined })}>
-                    <option value="">Inherit</option>
-                    <option value="sequential">Sequential</option>
-                    <option value="random">Random</option>
-                    <option value="percentage">Percentage</option>
-                  </select>
-                </label>
+                  <p className="import-setting-value">{String(effectiveAt('run_logic.block_scheduling') || 'sequential')}</p>
+                  <p className="form-hint">Preserved from the script&apos;s source. It does not change execution order: run logic blocks set the order.</p>
+                  {javaVuserApplicable && String(effectiveAt('run_logic.block_scheduling') || 'sequential') !== 'sequential' && (
+                    <>
+                      <p className="form-hint">On Java VUsers a value other than sequential turns off shared-JVM pooling.</p>
+                      <button type="button" className="link-button" onClick={() => patchRunLogic({ block_scheduling: 'sequential' })}>Set to sequential</button>
+                    </>
+                  )}
+                </div>
               ))}
               {field('run_logic.global_iterations', 'Global iterations', (
                 <label>
@@ -1664,19 +1666,14 @@ export default function RuntimeSettingsGroupEditor({
                 </label>
               ))}
               {field('run_logic.action_sequence', 'Action sequence', (
-                <label>
+                <div data-testid="run-logic-action-sequence-preserved">
                   <span>Action sequence</span>
-                  <input
-                    className="settings-input"
-                    type="text"
-                    value={draft.run_logic?.action_sequence?.join(', ') || ''}
-                    onChange={event => {
-                      const sequence = event.target.value.split(',').map(value => value.trim()).filter(Boolean)
-                      patchRunLogic({ action_sequence: sequence.length ? sequence : undefined })
-                    }}
-                    placeholder="login, browse, checkout"
-                  />
-                </label>
+                  <p className="import-setting-value">{(effectiveAt('run_logic.action_sequence') as string[] | undefined)?.join(', ') || 'Not set'}</p>
+                  <p className="form-hint">
+                    Preserved from the script&apos;s source. It does not change execution order.
+                    {javaVuserApplicable ? ' On Java VUsers a non-empty sequence turns off shared-JVM pooling.' : ''}
+                  </p>
+                </div>
               ))}
             </div>
             {effectiveRunLogic.termination_mode === 'iterations' && (

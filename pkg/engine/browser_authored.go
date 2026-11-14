@@ -232,7 +232,7 @@ func ScriptJourneySteps(script *dsl.Script) (string, []ScriptJourneyStep) {
 		return "", nil
 	}
 	structureSHA256 := browserAuthoredStructureDigest(script)
-	actionTxMode := normalizeAutoTransactionMode(script.Config.RunLogic.AutoTransactions) == "per_action"
+	actionTxMode := normalizeAutoTransactionMode(script.Config.RunLogic.AutoTransactions) == autoTransactionsPerAction
 	var steps []ScriptJourneyStep
 	_ = dslwalk.WalkActions(script, func(ref dslwalk.ActionRef) error {
 		if !strings.HasPrefix(ref.Path, "actions[") || ref.Action == nil {

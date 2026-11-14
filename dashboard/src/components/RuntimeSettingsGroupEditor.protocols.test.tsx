@@ -417,6 +417,23 @@ describe('RuntimeSettingsGroupEditor protocol override tabs', () => {
     expect(control<HTMLInputElement>('Database connection string (DSN)', 'input').type).toBe('password')
   })
 
+  it('shows the Java Env timeouts the runner uses when nothing sets them', () => {
+    mount({ group: { name: 'Plain Java', scriptId: 'jv', protocol: 'java_vuser', scriptConfig: { base_url: '' } } })
+    clickTab('Java Env')
+    // pkg/protocol/java_vuser: actions default to 30 s; the JVM start has no limit.
+    expect(control<HTMLInputElement>('Java action timeout (ms)', 'input').placeholder).toBe('30000')
+    expect(control<HTMLInputElement>('JVM startup timeout (ms)', 'input').placeholder).toBe('Inherit')
+    expect(fieldFor('java_vuser.startup_timeout_ms').textContent).toContain('no startup limit')
+  })
+
+  it('says the Solace message VPN applies only with the sidecar adapter', () => {
+    mount({ group: JMS_GROUP })
+    clickTab('JMS')
+    const help = fieldFor('jms.message_vpn').querySelector('[data-testid="protocol-override-help-jms.message_vpn"]')
+    expect(help?.textContent).toContain('properties.adapter=sidecar')
+    expect(help?.textContent).toContain('SNI')
+  })
+
   it('pins the parameter delimiters together and resets both', () => {
     mount({ group: { name: 'Legacy Java', scriptId: 'jv', protocol: 'java_vuser', scriptConfig: { base_url: '', java_vuser: { action_timeout_ms: 60000 } } } })
     clickTab('Java Env')

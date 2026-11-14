@@ -11,11 +11,11 @@ import {
 } from './RuntimeConfigFieldControls'
 import { KAFKA_OAUTH_MODE, kafkaRuntimeSummary, patchConfigBlock, type AuthorKafkaConfig } from './protocolRuntimeOptions'
 import type { RuntimeSettingsSectionProps } from './ScriptRuntimeSettingsProtocolSections'
-import { KAFKA_EVENTHUBS_PROFILE_DEFAULTS, PROTOCOL_OVERRIDE_ENGINE_DEFAULTS, isKafkaEventHubsProfile } from './runtime-settings/protocolOverrideFieldSpecs'
+import { KAFKA_EVENTHUBS_PROFILE_DEFAULTS, isKafkaEventHubsProfile, protocolOverrideSpecDefault } from './runtime-settings/protocolOverrideFieldSpecs'
 
 // What pkg/protocol/kafka/kafka.go runs with when the script leaves a value unset.
-const ENGINE_TIMEOUT_MS = Number(PROTOCOL_OVERRIDE_ENGINE_DEFAULTS['kafka.timeout_ms'])
-const ENGINE_MOCK_PARTITIONS = String(PROTOCOL_OVERRIDE_ENGINE_DEFAULTS['kafka.partitions'])
+const ENGINE_TIMEOUT_MS = Number(protocolOverrideSpecDefault('kafka.timeout_ms'))
+const ENGINE_MOCK_PARTITIONS = String(protocolOverrideSpecDefault('kafka.partitions'))
 
 const PRODUCER_FIELDS: { key: keyof NonNullable<AuthorKafkaConfig['producer']>; label: string }[] = [
   { key: 'retries', label: 'Delivery retries' },
@@ -69,7 +69,7 @@ export function KafkaRuntimeSection({ script, sectionIsActive, onSelectSection, 
               <label data-catalog-path="config.kafka.timeout_ms"><span>Operation timeout (s)</span>
                 <SecondsFromMillisecondsInput aria-label="Kafka operation timeout" valueMs={kafka.timeout_ms} fallbackMs={ENGINE_TIMEOUT_MS}
                   onChangeMs={value => set('timeout_ms', value || undefined)} /></label>
-              <IntegerField label="Max record size (bytes)" path="config.kafka.max_message_bytes" value={kafka.max_message_bytes} min={0} max={67108864} placeholder="1048576" onChange={value => set('max_message_bytes', value)} />
+              <IntegerField label="Max record size (bytes)" path="config.kafka.max_message_bytes" value={kafka.max_message_bytes} min={0} max={67108864} placeholder={eventHubsProfile ? String(KAFKA_EVENTHUBS_PROFILE_DEFAULTS.max_message_bytes) : 'Client maximum'} onChange={value => set('max_message_bytes', value)} />
               <SelectField label="Batch compression" path="config.kafka.compression" value={kafka.compression} defaultValue="none" onChange={value => set('compression', value)} />
             </div>
             <h5>Producer batching</h5>

@@ -7,6 +7,7 @@ import {
  CANONICAL_RUNTIME_GROUP_IDS,
  fetchImportRuntimeFields,
  importRuntimeFields,
+ importSettingIsPreservedOnly,
  mergeImportRuntimeFields,
  preferredRuntimeCategory,
  readSetting,
@@ -470,6 +471,21 @@ describe('script-level think time force', () => {
   expect(field.label).toContain('no effect')
   expect(runtimeSettingEffects['config.think_time.force']).toMatch(/^Has no effect at script level/)
   expect(runtimeSettingEffects['config.think_time.force']).not.toMatch(/^Applies/)
+ })
+})
+
+describe('preserved-only run logic fields', () => {
+ it('reads block scheduling and the action sequence as preserved values except on Java VUser scripts', () => {
+  for (const path of ['config.run_logic.block_scheduling', 'config.run_logic.action_sequence']) {
+   // The engine orders iterations from run_logic.blocks, so these never change execution order.
+   expect(runtimeSettingEffects[path]).toMatch(/^Preserved from the source script; it does not change execution order/)
+   expect(runtimeSettingEffects[path]).toContain('shared-JVM pooling')
+   expect(importSettingIsPreservedOnly(makeScript('http'), path)).toBe(true)
+   expect(importSettingIsPreservedOnly(makeScript('soap'), path)).toBe(true)
+   // Java VUser pooling acts on them, so Java scripts can still change them.
+   expect(importSettingIsPreservedOnly(makeScript('java_vuser'), path)).toBe(false)
+  }
+  expect(importSettingIsPreservedOnly(makeScript('http'), 'config.run_logic.iterations')).toBe(false)
  })
 })
 

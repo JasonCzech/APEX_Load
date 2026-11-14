@@ -29,19 +29,9 @@ var catalogProtoSweepSections = []string{"websocket", "grpc", "soap", "java_http
 // where they are read instead. Every path must still be in the catalog.
 var catalogProtoSweepConsumedElsewhere = map[string]string{}
 
-// catalogProtoSweepEngineDefaults overrides the catalog default where the
-// adapter's missing-key behaviour differs from it on purpose. The catalog
-// states gRPC reflection on (what new drafts stamp), while GRPCConfig is a
-// plain bool the adapter reads as off when absent; the dashboard parity test
-// pins both sides.
-var catalogProtoSweepEngineDefaults = map[string]any{
-	"config.grpc.use_reflection": false,
-}
-
+// The sweep sets a value other than the catalog Default, which is the
+// adapter's missing-key behaviour (TestConfigCatalogNativeProtocolDefaultsMatchAdapters).
 func catalogProtoSweepValue(entry dsl.ConfigFieldMeta) (any, bool) {
-	if engineDefault, ok := catalogProtoSweepEngineDefaults[entry.Path]; ok {
-		entry.Default = engineDefault
-	}
 	switch entry.Type {
 	case dsl.ConfigFieldTypeBoolean:
 		return entry.Default != true, true
@@ -139,11 +129,6 @@ func TestCatalogScenarioScopeFieldsReachProtoConfig(t *testing.T) {
 		t.Fatalf("swept only %d catalog fields", checked)
 	}
 	for path := range catalogProtoSweepConsumedElsewhere {
-		if !catalogPaths[path] {
-			t.Errorf("%s is allow-listed but no longer in the catalog", path)
-		}
-	}
-	for path := range catalogProtoSweepEngineDefaults {
 		if !catalogPaths[path] {
 			t.Errorf("%s is allow-listed but no longer in the catalog", path)
 		}

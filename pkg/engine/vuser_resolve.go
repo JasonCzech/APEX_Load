@@ -137,12 +137,12 @@ func (vu *VUser) loadDataRow() error {
 func (vu *VUser) makeLogger(cfg dsl.LogConfig) *slog.Logger {
 	if vu.runtimePublicationUnavailable() {
 		// No complete matcher exists; outcome sinks retain the fixed failure.
-		cfg.Level = "disabled"
+		cfg.Level = logLevelDisabled
 	}
 	attrs := []any{"vuser", vu.ID, "group", vu.Group}
 
 	switch cfg.Level {
-	case "disabled":
+	case logLevelDisabled:
 		// Use a no-op handler by setting level extremely high
 		return slog.New(slog.NewTextHandler(io.Discard, &slog.HandlerOptions{
 			Level: slog.Level(100),

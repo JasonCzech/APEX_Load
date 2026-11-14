@@ -260,7 +260,7 @@ func shouldRetainResultResponseBody(result *protocol.Result, logCfg dsl.LogConfi
 }
 
 func logConfigRetainsSuccessfulResponseBody(logCfg dsl.LogConfig) bool {
-	if strings.ToLower(strings.TrimSpace(logCfg.Level)) != "extended" {
+	if strings.ToLower(strings.TrimSpace(logCfg.Level)) != logLevelExtended {
 		return false
 	}
 	for _, option := range logCfg.ExtendedOptions {
@@ -475,10 +475,26 @@ func (vu *VUser) iterationTransactionName() string {
 	return "script_iteration"
 }
 
+// The config.run_logic.auto_transactions modes the runtime acts on; any other
+// value behaves as none. The catalog offers exactly these.
+const (
+	autoTransactionsNone         = "none"
+	autoTransactionsPerAction    = "per_action"
+	autoTransactionsPerIteration = "per_iteration"
+)
+
+// The config.log.level values the runtime acts on: disabled discards VUser
+// logs, extended adds per-action detail, and anything else logs as standard.
+const (
+	logLevelDisabled = "disabled"
+	logLevelStandard = "standard"
+	logLevelExtended = "extended"
+)
+
 func normalizeAutoTransactionMode(value string) string {
 	value = strings.ToLower(strings.TrimSpace(value))
 	if value == "" {
-		return "none"
+		return autoTransactionsNone
 	}
 	return value
 }

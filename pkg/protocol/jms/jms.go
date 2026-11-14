@@ -18,6 +18,10 @@ import (
 	"github.com/jasonczech/apexload/pkg/protocol/messaging"
 )
 
+// DefaultTimeout bounds a send or receive when the script sets no
+// jms.timeout_ms.
+const DefaultTimeout = 5 * time.Second
+
 // sidecarCommandEnv is the operator-owned environment variable that supplies the
 // JMS sidecar command line. The sidecar command is deliberately NOT sourced from
 // script-supplied properties: a script is user-controlled JSON, so honoring a
@@ -193,7 +197,7 @@ func (j *JMS) Init(_ context.Context, cfg map[string]any) error {
 	if j.traceCarrier, err = protocol.MessagingTraceCarrierEnabled(cfg); err != nil {
 		return err
 	}
-	timeoutMS, err := boundedJMSInteger(cfg["jms_timeout_ms"], int((5*time.Second)/time.Millisecond), 0, int(MaxConfiguredTimeout/time.Millisecond))
+	timeoutMS, err := boundedJMSInteger(cfg["jms_timeout_ms"], int(DefaultTimeout/time.Millisecond), 0, int(MaxConfiguredTimeout/time.Millisecond))
 	if err != nil {
 		return fmt.Errorf("jms timeout_ms: %w", err)
 	}
@@ -229,7 +233,7 @@ func (j *JMS) Init(_ context.Context, cfg map[string]any) error {
 		j.cfg.DeliveryMode = "persistent"
 	}
 	if j.cfg.Timeout <= 0 {
-		j.cfg.Timeout = 5 * time.Second
+		j.cfg.Timeout = DefaultTimeout
 	}
 	if err := validateJMSConfigBounds(j.cfg); err != nil {
 		return err
@@ -1350,7 +1354,7 @@ func (j *JMS) requestReply(ctx context.Context, action *protocol.Action, result 
 func (j *JMS) timeout(action *protocol.Action) time.Duration {
 	timeout := durationParam(action.Params, "timeout_ms", j.cfg.Timeout, MaxConfiguredTimeout)
 	if timeout <= 0 {
-		timeout = 5 * time.Second
+		timeout = DefaultTimeout
 	}
 	return timeout
 }

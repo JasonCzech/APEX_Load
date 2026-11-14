@@ -90,6 +90,28 @@ func TestConfigCatalogDefaultsMatchRuntimeBehavior(t *testing.T) {
 		{"config.error_handling.continue_on_error", nil},
 		// A plain bool the runtime leaves off unless the script sets it.
 		{"config.error_handling.snapshot_on_error", false},
+		// Browser diagnostics and the per-iteration context are opt-in: the
+		// adapter starts them off and the engine forwards only a set value.
+		{"config.browser.client_metrics", false},
+		{"config.browser.capture_document_metrics", false},
+		{"config.browser.new_user_per_iteration", false},
+		// The HTTP outcome policy starts with legacy checks on; the resource
+		// policies have a distinct unset behaviour (failures are warnings),
+		// which explicit false does not reproduce.
+		{"config.http.legacy_html_checks", true},
+		{"config.http.fail_noncritical_resources", nil},
+		{"config.http.resource_timeout_as_warning", nil},
+		{"config.http.quic.handshake_timeout_ms", httpcontract.QUICHandshakeTimeoutDefaultMS},
+		{"config.http.quic.max_idle_timeout_ms", httpcontract.QUICMaxIdleTimeoutDefaultMS},
+		{"config.http.quic.keep_alive_ms", 0},
+		{"config.http.quic.broken_ttl_ms", httpcontract.QUICBrokenTTLDefaultMS},
+		{"config.web_runtime.streaming.bandwidth_estimation", "rolling"},
+		{"config.browser_emulation.cache.cache_content_urls", false},
+		{"config.browser_emulation.cache.check_newer_versions", false},
+		{"config.results.protocol_mix.max_fallback_ratio", DefaultProtocolMixMaxRatio},
+		{"config.results.protocol_mix.max_quic_failure_ratio", DefaultProtocolMixMaxRatio},
+		{"config.results.protocol_mix.min_samples", DefaultProtocolMixMinSamples},
+		{"config.grpc.max_recv_msg_size", MaxGRPCStreamBytes},
 	} {
 		if got := catalogEntry(t, tc.path).Default; got != tc.want {
 			t.Errorf("%s: Default = %#v, want %#v", tc.path, got, tc.want)
@@ -463,6 +485,303 @@ func TestConfigCatalogCredentialFieldsAreSecret(t *testing.T) {
 		}
 		if credential.SensitiveName(leaf) && !entry.Secret {
 			t.Errorf("%s: credential-named field is not Secret-flagged", entry.Path)
+		}
+	}
+}
+
+// Run-logic scheduling fields and web runtime attributes are kept from the
+// imported source but do not drive execution (block order comes from
+// run_logic.blocks); the catalog must say so, and name the one real effect the
+// two run-logic fields have: disabling shared-JVM pooling for Java VUsers.
+func TestConfigCatalogPreservedOnlyFieldsSayTheyDoNotExecute(t *testing.T) {
+	for _, tc := range []struct {
+		path      string
+		javaNoted bool
+	}{
+		{"config.run_logic.block_scheduling", true},
+		{"config.run_logic.action_sequence", true},
+		{"config.web_runtime.additional_attributes", false},
+	} {
+		description := strings.ToLower(catalogEntry(t, tc.path).Description)
+		if !strings.Contains(description, "preserved from the imported source") {
+			t.Errorf("%s: description %q must say the value is preserved from the source", tc.path, description)
+		}
+		if strings.Contains(description, "executed by") || strings.Contains(description, "exposed to the script runtime") || strings.HasPrefix(description, "execution mode") {
+			t.Errorf("%s: description %q still claims an execution effect", tc.path, description)
+		}
+		if tc.javaNoted != strings.Contains(description, "shared-jvm pooling") {
+			t.Errorf("%s: description %q, Java shared-JVM note expected = %v", tc.path, description, tc.javaNoted)
+		}
+	}
+}
+
+// The built-in Solace AMQP adapter picks the VPN by listener port or SNI; only
+// the sidecar adapter receives message_vpn.
+func TestConfigCatalogSolaceMessageVPNSaysSidecarOnly(t *testing.T) {
+	description := catalogEntry(t, "config.jms.message_vpn").Description
+	for _, phrase := range []string{"sidecar", "properties.adapter=sidecar", "port", "SNI"} {
+		if !strings.Contains(description, phrase) {
+			t.Errorf("config.jms.message_vpn description %q must mention %q", description, phrase)
+		}
+	}
+}
+
+// String lists whose items the validator checks against a closed vocabulary
+// list exactly that vocabulary as Options.
+func TestConfigCatalogClosedStringListOptionsMatchValidators(t *testing.T) {
+	retryOptions := catalogEntry(t, "config.error_handling.retry_on").Options
+	for _, candidate := range []string{"429", "5xx", "timeout", "network", "4xx", "connection", "dns"} {
+		issues := validateErrorHandlingResourceIssues(ErrorHandlingConfig{RetryOn: []string{candidate}})
+		accepted := !slices.ContainsFunc(issues, func(issue string) bool { return strings.HasPrefix(issue, "config.error_handling.retry_on[") })
+		if accepted != slices.Contains(retryOptions, candidate) {
+			t.Errorf("retry_on: validator accepts %q = %v, catalog options %v", candidate, accepted, retryOptions)
+		}
+	}
+	sequenceOptions := catalogEntry(t, "config.run_logic.action_sequence").Options
+	for _, candidate := range []string{"init", "action", "teardown", "vuser_init", "vuser_end", "login", "end"} {
+		script := &Script{Name: "probe", Protocol: "http"}
+		script.Config.RunLogic.ActionSequence = []string{candidate}
+		accepted := !slices.ContainsFunc(ValidateScriptIssues(script), func(issue string) bool {
+			return strings.HasPrefix(issue, "config.run_logic.action_sequence[")
+		})
+		if accepted != slices.Contains(sequenceOptions, candidate) {
+			t.Errorf("action_sequence: validator accepts %q = %v, catalog options %v", candidate, accepted, sequenceOptions)
+		}
+	}
+}
+
+// The browser emulation selects offer the browsers and platforms the emulation
+// catalog (served by /api/v1/dsl/browser-emulation) defines.
+func TestConfigCatalogBrowserEmulationOptionsMatchEmulationCatalog(t *testing.T) {
+	var browsers []string
+	for _, entry := range browserEmulationCatalog {
+		browsers = append(browsers, entry.Type)
+	}
+	var platforms []string
+	for _, platform := range browserEmulationPlatforms {
+		platforms = append(platforms, platform.ID)
+	}
+	if got := catalogEntry(t, "config.browser_emulation.browser_type").Options; !slices.Equal(got, browsers) {
+		t.Errorf("browser_type options %v, emulation catalog %v", got, browsers)
+	}
+	if got := catalogEntry(t, "config.browser_emulation.platform").Options; !slices.Equal(got, platforms) {
+		t.Errorf("platform options %v, emulation catalog %v", got, platforms)
+	}
+}
+
+// reviewedCatalogDefaults is every catalog Default that DefaultScriptConfig
+// does not state, as fmt's %#v of the value. Each was checked against the
+// runtime fallback it documents (the native-protocol ones are also pinned to
+// adapter constants by pkg/engine TestConfigCatalogNativeProtocolDefaultsMatchAdapters).
+// Adding, removing or changing a Default fails until this table is updated,
+// so a catalog default cannot drift from the runtime without review.
+var reviewedCatalogDefaults = map[string]string{
+	"config.appium.element_timeout_ms":                        "15000",
+	"config.appium.session_timeout_ms":                        "180000",
+	"config.browser.available_screen_height":                  "0",
+	"config.browser.available_screen_width":                   "0",
+	"config.browser.capture_document_metrics":                 "false",
+	"config.browser.capture_interactions":                     "false",
+	"config.browser.capture_screenshots":                      "\"on_error\"",
+	"config.browser.client_metrics":                           "false",
+	"config.browser.ept_calibration":                          "false",
+	"config.browser.experience_canary":                        "false",
+	"config.browser.har_capture":                              "\"off\"",
+	"config.browser.har_sla_threshold_ms":                     "0",
+	"config.browser.new_user_per_iteration":                   "false",
+	"config.browser.quic":                                     "\"auto\"",
+	"config.browser.review_policy.allow_review_required":      "false",
+	"config.browser.review_policy.allow_reviewed_javascript":  "false",
+	"config.browser.session.start_gap_ms":                     "0",
+	"config.browser.slow_mo_ms":                               "0",
+	"config.browser.traceparent":                              "false",
+	"config.browser_emulation.cache.cache_content_urls":       "false",
+	"config.browser_emulation.cache.check_newer_versions":     "false",
+	"config.browser_emulation.cache.clear_cache_for_new_user": "true",
+	"config.database.max_rows":                                "100",
+	"config.database.query_timeout_ms":                        "30000",
+	"config.database.read_only":                               "false",
+	"config.database.rollback_on_teardown":                    "false",
+	"config.error_handling.fail_transaction_on_error_message": "false",
+	"config.error_handling.honor_retry_after":                 "false",
+	"config.error_handling.max_retries":                       "0",
+	"config.error_handling.retry_after_max_ms":                "0",
+	"config.error_handling.snapshot_on_error":                 "false",
+	"config.eventhubs.consumer_group":                         "\"$Default\"",
+	"config.eventhubs.consumer_mode":                          "\"observer\"",
+	"config.eventhubs.mock":                                   "false",
+	"config.eventhubs.observe_partition_tail":                 "false",
+	"config.eventhubs.processor_max_partitions":               "32",
+	"config.eventhubs.start_position":                         "\"latest\"",
+	"config.eventhubs.tail_poll_interval_ms":                  "10000",
+	"config.eventhubs.timeout_ms":                             "5000",
+	"config.grpc.max_recv_msg_size":                           "8388608",
+	"config.grpc.plain_text":                                  "false",
+	"config.grpc.timeout_ms":                                  "30000",
+	"config.grpc.use_reflection":                              "false",
+	"config.http.aura_recorded_failures":                      "\"require_success\"",
+	"config.http.cache_enabled":                               "false",
+	"config.http.cache_max_unused_iterations":                 "0",
+	"config.http.challenge_delay_ms":                          "0",
+	"config.http.clear_cookies_per_iteration":                 "false",
+	"config.http.content_check_error_limit":                   "0",
+	"config.http.dns_cache":                                   "false",
+	"config.http.http_errors_as_warnings":                     "false",
+	"config.http.ip_version":                                  "\"auto\"",
+	"config.http.legacy_html_checks":                          "true",
+	"config.http.max_meta_refresh":                            "0",
+	"config.http.page_timeout_ms":                             "0",
+	"config.http.quic.alt_svc_cache":                          "\"per_vuser\"",
+	"config.http.quic.broken_ttl_ms":                          "300000",
+	"config.http.quic.handshake_timeout_ms":                   "5000",
+	"config.http.quic.keep_alive_ms":                          "0",
+	"config.http.quic.max_idle_timeout_ms":                    "30000",
+	"config.http.receive_buffer_bytes":                        "0",
+	"config.http.tls.insecure_skip_verify":                    "false",
+	"config.http.tls.max_version":                             "\"1.3\"",
+	"config.http.traceparent":                                 "true",
+	"config.http.traceparent_sampled":                         "true",
+	"config.java_http.body_encoding":                          "\"base64\"",
+	"config.java_http.codec":                                  "\"java_serialized_object_base64\"",
+	"config.java_http.content_type":                           "\"application/x-java-serialized-object\"",
+	"config.java_http.helper_mode":                            "\"embedded\"",
+	"config.java_http.preserve_binary_result":                 "false",
+	"config.java_vuser.action_timeout_ms":                     "30000",
+	"config.java_vuser.dedicated_class_loader":                "false",
+	"config.java_vuser.enabled":                               "false",
+	"config.java_vuser.jdk_selection":                         "\"internal\"",
+	"config.java_vuser.jvm_sharing":                           "\"dedicated\"",
+	"config.java_vuser.max_processes":                         "0",
+	"config.java_vuser.param_left_brace":                      "\"{\"",
+	"config.java_vuser.param_right_brace":                     "\"}\"",
+	"config.java_vuser.skip_parameter_evaluation":             "false",
+	"config.java_vuser.use_xbootclasspath":                    "false",
+	"config.java_vuser.vusers_per_jvm":                        "0",
+	"config.jmeter.context_confirmed":                         "false",
+	"config.jms.acknowledgement":                              "\"auto\"",
+	"config.jms.delivery_mode":                                "\"persistent\"",
+	"config.jms.destination_type":                             "\"queue\"",
+	"config.jms.mock":                                         "false",
+	"config.jms.timeout_ms":                                   "5000",
+	"config.jms.tls.insecure_skip_verify":                     "false",
+	"config.kafka.acks":                                       "\"all\"",
+	"config.kafka.auto_offset_reset":                          "\"latest\"",
+	"config.kafka.compression":                                "\"none\"",
+	"config.kafka.consumer_transactions":                      "false",
+	"config.kafka.mock":                                       "false",
+	"config.kafka.partition_strategy":                         "\"key-hash\"",
+	"config.kafka.partitions":                                 "4",
+	"config.kafka.schema_id":                                  "0",
+	"config.kafka.security_protocol":                          "\"plaintext\"",
+	"config.kafka.timeout_ms":                                 "5000",
+	"config.kafka.tls.insecure_skip_verify":                   "false",
+	"config.kafka.tls.max_version":                            "\"1.3\"",
+	"config.kafka.tls.min_version":                            "\"1.2\"",
+	"config.log.error_buffer_bytes":                           "0",
+	"config.log.max_response_bytes":                           "0",
+	"config.log.on_error_only":                                "false",
+	"config.network.port":                                     "0",
+	"config.network.timeout_ms":                               "30000",
+	"config.network.tls":                                      "false",
+	"config.pacing.arrival_process":                           "\"uniform\"",
+	"config.pacing.burstiness":                                "0",
+	"config.pacing.delay_ms":                                  "0",
+	"config.pacing.interval_ms":                               "0",
+	"config.pacing.max_delay_ms":                              "0",
+	"config.pacing.max_interval_ms":                           "0",
+	"config.pacing.min_delay_ms":                              "0",
+	"config.pacing.min_interval_ms":                           "0",
+	"config.pacing.quota.adaptive_aimd":                       "false",
+	"config.pacing.quota.burst_tokens":                        "0",
+	"config.pacing.quota.default_tokens":                      "0",
+	"config.pacing.quota.estimated_tokens_per_request":        "0",
+	"config.pacing.quota.headroom_ratio":                      "0",
+	"config.pacing.quota.rpm":                                 "0",
+	"config.pacing.quota.tpm":                                 "0",
+	"config.pacing.tps":                                       "0",
+	"config.results.message_detail.include_resources":         "false",
+	"config.results.message_detail.max_item_bytes":            "0",
+	"config.results.message_detail.max_items":                 "0",
+	"config.results.message_detail.max_total_bytes":           "0",
+	"config.results.message_detail.mode":                      "\"off\"",
+	"config.results.message_detail.sample_rate":               "0",
+	"config.results.protocol_mix.max_fallback_ratio":          "0.05",
+	"config.results.protocol_mix.max_quic_failure_ratio":      "0.05",
+	"config.results.protocol_mix.min_samples":                 "20",
+	"config.run_logic.block_scheduling":                       "\"sequential\"",
+	"config.run_logic.global_iterations":                      "0",
+	"config.run_logic.iterations":                             "0",
+	"config.run_logic.max_in_flight":                          "0",
+	"config.run_logic.max_transactions":                       "0",
+	"config.sapgui.auto_logon":                                "false",
+	"config.sapgui.language":                                  "\"EN\"",
+	"config.sapgui.session_behavior":                          "\"reuse\"",
+	"config.sapgui.sync_timeout_ms":                           "30000",
+	"config.soap.fault_handling.fail_on_fault":                "false",
+	"config.soap.version":                                     "\"1.1\"",
+	"config.soap.ws_security.timestamp.ttl_seconds":           "0",
+	"config.soap.ws_security.username_token.created":          "false",
+	"config.soap.ws_security.username_token.nonce":            "false",
+	"config.soap.ws_security.username_token.password_type":    "\"text\"",
+	"config.think_time.distribution":                          "\"uniform\"",
+	"config.think_time.force":                                 "false",
+	"config.think_time.ignore":                                "false",
+	"config.think_time.limit_ms":                              "0",
+	"config.think_time.max_ms":                                "0",
+	"config.think_time.max_percent":                           "0",
+	"config.think_time.min_ms":                                "0",
+	"config.think_time.min_percent":                           "0",
+	"config.think_time.multiplier":                            "1",
+	"config.think_time.std_ms":                                "0",
+	"config.web_runtime.data_formatting.auto_detect":          "false",
+	"config.web_runtime.network_simulation.bandwidth_kbps":    "0",
+	"config.web_runtime.network_simulation.jitter_ms":         "0",
+	"config.web_runtime.network_simulation.latency_ms":        "0",
+	"config.web_runtime.network_simulation.packet_loss_pct":   "0",
+	"config.web_runtime.streaming.bandwidth_estimation":       "\"rolling\"",
+	"config.web_runtime.streaming.buffer_size_seconds":        "0",
+	"config.web_runtime.streaming.fixed_bitrate_kbps":         "0",
+	"config.websocket.callback_interval_ms":                   "500",
+	"config.websocket.compression":                            "false",
+	"config.websocket.max_message_size":                       "1048576",
+	"config.websocket.read_timeout_ms":                        "30000",
+	"config.websocket.reconnect":                              "true",
+	"config.websocket.write_timeout_ms":                       "10000",
+}
+
+func TestConfigCatalogDefaultsAreReviewed(t *testing.T) {
+	raw, err := json.Marshal(DefaultScriptConfig())
+	if err != nil {
+		t.Fatal(err)
+	}
+	var tree map[string]any
+	if err := json.Unmarshal(raw, &tree); err != nil {
+		t.Fatal(err)
+	}
+	leaves := map[string]any{}
+	flattenDefaultConfig("config", tree, leaves)
+	seen := map[string]bool{}
+	for _, entry := range ConfigCatalog() {
+		if entry.Default == nil {
+			continue
+		}
+		// TestConfigCatalogDefaultsMatchDefaultScriptConfig compares these.
+		if value, ok := leaves[entry.Path]; ok && value != "" && entry.Path != "config.browser.orientation" {
+			continue
+		}
+		seen[entry.Path] = true
+		got := fmt.Sprintf("%#v", entry.Default)
+		want, ok := reviewedCatalogDefaults[entry.Path]
+		switch {
+		case !ok:
+			t.Errorf("%s: Default %s is not reviewed; check it against the runtime fallback and add it to reviewedCatalogDefaults", entry.Path, got)
+		case got != want:
+			t.Errorf("%s: Default %s, reviewed value %s", entry.Path, got, want)
+		}
+	}
+	for path := range reviewedCatalogDefaults {
+		if !seen[path] {
+			t.Errorf("%s: reviewed default no longer stated by the catalog", path)
 		}
 	}
 }

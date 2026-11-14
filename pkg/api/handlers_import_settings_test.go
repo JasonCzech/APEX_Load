@@ -370,7 +370,7 @@ func TestConfigCatalogEndpointAndImportSettingsFields(t *testing.T) {
 		if f.Path == "config.soap.fault_handling.fail_on_fault" {
 			foundSOAPFault = true
 		}
-		if f.Path == "config.jmeter" || f.Path == "config.sampler_schedules" {
+		if strings.HasPrefix(f.Path, "config.jmeter.") || f.Path == "config.sampler_schedules" {
 			t.Fatalf("scenario scope must exclude compatibility field %s", f.Path)
 		}
 	}
@@ -402,6 +402,23 @@ func TestConfigCatalogEndpointAndImportSettingsFields(t *testing.T) {
 	}
 	if len(unknownProtoResp.Fields) != 0 {
 		t.Fatalf("expected 0 fields for unknown protocol=bruno, got %d", len(unknownProtoResp.Fields))
+	}
+
+	// An unknown protocol or scope on the config catalog lists no fields but
+	// still the seven groups.
+	for _, query := range []string{"protocol=nonsense_protocol", "scope=nonsense"} {
+		wEmpty := httptest.NewRecorder()
+		server.mux.ServeHTTP(wEmpty, httptest.NewRequest("GET", "/api/v1/dsl/config-catalog?"+query, nil))
+		if wEmpty.Code != 200 {
+			t.Fatalf("GET /api/v1/dsl/config-catalog?%s status=%d: %s", query, wEmpty.Code, wEmpty.Body.String())
+		}
+		var emptyResp dslConfigCatalogResponse
+		if err := json.Unmarshal(wEmpty.Body.Bytes(), &emptyResp); err != nil {
+			t.Fatal(err)
+		}
+		if len(emptyResp.Fields) != 0 || len(emptyResp.Groups) != 7 {
+			t.Fatalf("?%s: fields=%d groups=%d, want 0 fields and 7 groups", query, len(emptyResp.Fields), len(emptyResp.Groups))
+		}
 	}
 }
 

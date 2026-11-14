@@ -850,11 +850,11 @@ func (lc *lifecycleRun) runLeaf(step *dsl.Action) (actionFlow, bool) {
 	if result != nil {
 		vu.noteSourceTransactionResult(action, result.Success)
 	}
-	if result != nil && result.Success && (lc.logCfg.OnErrorOnly || lc.logCfg.Level == "extended") {
+	if result != nil && result.Success && (lc.logCfg.OnErrorOnly || lc.logCfg.Level == logLevelExtended) {
 		logger.Info(phase+" action ok", actionLogAttrs(action.Name, resolved, result, lc.logCfg, false, vu.RedactionConfig)...)
 	}
 	if result != nil && !result.Success {
-		if lc.logCfg.OnErrorOnly || lc.logCfg.Level == "extended" {
+		if lc.logCfg.OnErrorOnly || lc.logCfg.Level == logLevelExtended {
 			logger.Error(phase+" action unsuccessful", "action", action.Name, "status", result.StatusCode, "error", result.ErrorMessage)
 		} else {
 			logger.Warn(phase+" action unsuccessful", "action", action.Name, "error", result.ErrorMessage)

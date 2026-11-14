@@ -52,14 +52,6 @@ func (s *Server) handleConfigDefaults(w http.ResponseWriter, r *http.Request) {
 	writeJSON(w, http.StatusOK, dslConfigDefaultsResponse{Config: dsl.DefaultScriptConfig()})
 }
 
-func init() {
-	routeCatalogAuthRules = append(routeCatalogAuthRules,
-		routeAuth(http.MethodGet, "/api/v1/dsl/config-catalog", viewerGlobalAccess()),
-		routeAuth(http.MethodGet, "/api/v1/scripts/import/settings/fields", viewerGlobalAccess()),
-	)
-	indexedRouteCatalogAuthRules = compileRouteAuthCatalog(routeCatalogAuthRules)
-}
-
 // dslConfigCatalogResponse is the payload of GET /api/v1/dsl/config-catalog:
 // the canonical 7-group taxonomy and per-field metadata for ScriptConfig.
 type dslConfigCatalogResponse struct {

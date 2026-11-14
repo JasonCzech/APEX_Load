@@ -964,23 +964,53 @@ describe('RuntimeSettingsGroupEditor', () => {
     expect(updated.pacing).toEqual({ type: 'fixed_interval', interval_ms: 2500 })
   })
 
-  it('edits the run_logic action sequence (comma-separated → array)', () => {
+  it('shows block scheduling and the action sequence as preserved values, not live settings', () => {
     const onChange = vi.fn()
+    const groups: RuntimeEditorGroup[] = [{
+      name: 'Checkout', scriptId: 's1', protocol: 'http',
+      scriptConfig: { base_url: '', run_logic: { block_scheduling: 'random', action_sequence: ['init', 'action', 'teardown'] } },
+    }]
     act(() => {
       root.render(
-        <RuntimeSettingsGroupEditor groups={GROUPS} focusedIndex={0} onFocusChange={() => {}} overrides={[undefined, undefined]} onChange={onChange} onApplyToGroups={() => {}} />,
+        <RuntimeSettingsGroupEditor groups={groups} focusedIndex={0} onFocusChange={() => {}} overrides={[undefined]} onChange={onChange} onApplyToGroups={() => {}} />,
       )
     })
     clickTab('Run Logic')
-    const seqInput = Array.from(container.querySelectorAll('input[type="text"]')).find(
-      input => (input as HTMLInputElement).placeholder.includes('login, browse, checkout'),
-    ) as HTMLInputElement
-    expect(seqInput).toBeTruthy()
-    const setter = Object.getOwnPropertyDescriptor(window.HTMLInputElement.prototype, 'value')!.set!
-    setter.call(seqInput, 'login, browse, checkout')
-    act(() => seqInput.dispatchEvent(new Event('input', { bubbles: true })))
+    const scheduling = container.querySelector('[data-testid="run-logic-block-scheduling-preserved"]') as HTMLElement
+    const sequence = container.querySelector('[data-testid="run-logic-action-sequence-preserved"]') as HTMLElement
+    for (const preserved of [scheduling, sequence]) {
+      expect(preserved).toBeTruthy()
+      // The engine orders iterations from run_logic.blocks: nothing here is editable.
+      expect(preserved.querySelector('input, select, textarea')).toBeNull()
+      expect(preserved.textContent).toContain('does not change execution order')
+    }
+    expect(scheduling.textContent).toContain('random')
+    expect(sequence.textContent).toContain('init, action, teardown')
+    expect(container.textContent).not.toContain('login, browse, checkout')
+    // Only Java VUsers act on the value (shared-JVM pooling).
+    expect(scheduling.querySelector('button')).toBeNull()
+    expect(onChange).not.toHaveBeenCalled()
+  })
+
+  it('offers Java VUser groups a reset of block scheduling to sequential for shared-JVM pooling', () => {
+    const onChange = vi.fn()
+    const groups: RuntimeEditorGroup[] = [{
+      name: 'Java', scriptId: 'jv', protocol: 'java_vuser',
+      scriptConfig: { base_url: '', run_logic: { block_scheduling: 'percentage' } },
+    }]
+    act(() => {
+      root.render(
+        <RuntimeSettingsGroupEditor groups={groups} focusedIndex={0} onFocusChange={() => {}} overrides={[undefined]} onChange={onChange} onApplyToGroups={() => {}} />,
+      )
+    })
+    clickTab('Run Logic')
+    const scheduling = container.querySelector('[data-testid="run-logic-block-scheduling-preserved"]') as HTMLElement
+    expect(scheduling.textContent).toContain('shared-JVM pooling')
+    const button = Array.from(scheduling.querySelectorAll('button')).find(candidate => candidate.textContent === 'Set to sequential')!
+    act(() => button.click())
     const last = onChange.mock.calls[onChange.mock.calls.length - 1][1]
-    expect(last.run_logic.action_sequence).toEqual(['login', 'browse', 'checkout'])
+    expect(last.run_logic).toEqual({ block_scheduling: 'sequential' })
+    expect(last.override_fields).toEqual(['run_logic.block_scheduling'])
   })
 
   it('toggles a logging extended option into log.extended_options', () => {

@@ -323,7 +323,7 @@ func buildProtoConfigWithSecretResolver(script *dsl.Script, resolver SecretResol
 	// and kept as protocol_evidence.network_trace on its archived row
 	// (connection, TLS, compression, cookie and redirect names only, never
 	// values). Debug sessions enable the trace on their own (replay.go).
-	if strings.EqualFold(strings.TrimSpace(script.Config.Log.Level), "extended") || script.Config.Log.OnErrorOnly {
+	if strings.EqualFold(strings.TrimSpace(script.Config.Log.Level), logLevelExtended) || script.Config.Log.OnErrorOnly {
 		for _, opt := range script.Config.Log.ExtendedOptions {
 			if strings.TrimSpace(opt) == "advanced_trace" {
 				cfg[protocol.ReplayNetworkTraceConfigKey] = true

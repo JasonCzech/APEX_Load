@@ -179,6 +179,11 @@ The per-action-type contract is declared in the action catalog (`pkg/dsl/catalog
 validation, dashboard editor metadata, `GET /api/v1/dsl/actions`, and the generated artifacts
 `docs/dsl.schema.json` plus `docs/DSL_ACTION_REFERENCE.md`. After catalog changes, run
 `go generate ./pkg/dsl`; freshness is test-enforced.
+Runtime settings (`config.*`) are described by the config catalog (`pkg/dsl/config_catalog.go`), served by
+`GET /api/v1/dsl/config-catalog`: each field's group, scopes, protocols, options and Default. A Default is
+what the runtime does when no layer sets the field (omit it when unset is a distinct behaviour). Parity tests
+pin it: `pkg/dsl/config_catalog_runtime_parity_test.go` (runtime defaults, validator options, a reviewed
+table of every stated Default) and `pkg/engine/config_catalog_runtime_defaults_test.go` (adapter constants).
 
 ## REST API
 The controller binary serves a REST API on `127.0.0.1:8080` locally (`:8080` when `APEXLOAD_ENV=production|prod`; configurable via `APEXLOAD_ADDR`).

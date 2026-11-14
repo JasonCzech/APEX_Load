@@ -1,12 +1,27 @@
 import { describe, expect, it } from 'vitest'
 
 import { normalizeRuntimeOverrideFieldPath, RUNTIME_PROTOCOL_OVERRIDE_SECTIONS } from '../runtimeSettingsModel'
-import { KAFKA_EVENTHUBS_PROFILE_DEFAULTS, protocolOverrideProfileDefault, PROTOCOL_OVERRIDE_ENGINE_DEFAULTS, PROTOCOL_OVERRIDE_FIELD_SPECS, type ProtocolOverrideSpecSection } from './protocolOverrideFieldSpecs'
+import { JMS_MESSAGE_VPN_HELP, KAFKA_EVENTHUBS_PROFILE_DEFAULTS, protocolOverrideProfileDefault, PROTOCOL_OVERRIDE_FIELD_SPECS, type ProtocolOverrideSpecSection } from './protocolOverrideFieldSpecs'
 
 interface CatalogEntry {
   path: string
   label: string
   options?: string[]
+  /** The Go Default expression, or undefined when the entry states none. */
+  defaultSource?: string
+  description: string
+}
+
+// A catalog Default as a JSON value: a literal, or a pkg/dsl constant of the
+// form `Name = <int>` or `Name = <int> << <int>` (types.go).
+function catalogDefaultValue(source: string, dslTypes: string): string | number | boolean {
+  if (source === 'true' || source === 'false') return source === 'true'
+  if (/^-?\d+(\.\d+)?$/.test(source)) return Number(source)
+  const quoted = /^"((?:[^"\\]|\\.)*)"$/.exec(source)
+  if (quoted) return JSON.parse(`"${quoted[1]}"`) as string
+  const constant = new RegExp(`\\b${source}\\s+=\\s+(\\d+)(?:\\s*<<\\s*(\\d+))?`).exec(dslTypes)
+  if (!constant) throw new Error(`cannot resolve catalog Default ${source}`)
+  return Number(constant[1]) * 2 ** Number(constant[2] ?? 0)
 }
 
 // The Go catalog is read at run time, so the dashboard build needs no copy of it.
@@ -22,6 +37,8 @@ async function loadCatalog(): Promise<CatalogEntry[]> {
     entries.push({
       path: match[1],
       label,
+      defaultSource: /\n\t\tDefault:\s+([^\n]*),/.exec(body)?.[1],
+      description: /\bDescription:\s*"((?:[^"\\]|\\.)*)"/.exec(body)?.[1] ?? '',
       // The catalog's "" choice is kept: it is an explicit none, distinct from Inherit.
       options: options === undefined ? undefined : Array.from(options.matchAll(/"([^"]*)"/g), option => option[1]),
     })
@@ -120,70 +137,40 @@ describe('protocol override field specs parity with pkg/dsl/config_catalog.go', 
     expect(PROTOCOL_OVERRIDE_FIELD_SPECS.java_http.find(spec => spec.path === 'java_http.helper_mode')?.options).not.toContain('sidecar')
   })
 
-  it('shows the engine default where it differs from the catalog default (grpc.use_reflection)', async () => {
+  it('shows exactly the catalog Default as the inherited value of every field', async () => {
+    // pkg/engine TestConfigCatalogNativeProtocolDefaultsMatchAdapters pins each
+    // catalog Default to the adapter constant, so matching the catalog shows
+    // what a run uses when no layer sets the field.
     // @ts-expect-error Vitest runs in Node, while the dashboard app intentionally omits Node types.
     const { readFileSync } = await import('node:fs')
-    const catalog = readRepoFile('pkg/dsl/config_catalog.go', readFileSync)
-    const engine = readRepoFile('pkg/protocol/grpc/grpc.go', readFileSync)
-    const types = readRepoFile('pkg/dsl/types.go', readFileSync)
-    // The catalog documents true, but the field is a plain omitempty bool the
-    // engine reads as false when unset. If either side changes, revisit the spec.
-    expect(/Path:\s*"config\.grpc\.use_reflection",[\s\S]*?Default:\s*true,/.test(catalog)).toBe(true)
-    expect(types).toMatch(/UseReflection\s+bool\s+`json:"use_reflection,omitempty"`/)
-    expect(engine).toContain('g.useReflect, _ = boolConfig(config, "grpc_use_reflection")')
-    expect(PROTOCOL_OVERRIDE_ENGINE_DEFAULTS['grpc.use_reflection']).toBe(false)
-    const spec = PROTOCOL_OVERRIDE_FIELD_SPECS.grpc.find(candidate => candidate.path === 'grpc.use_reflection')
-    expect(spec?.defaultValue).toBe(false)
-  })
-
-  it('shows websocket reconnect inheriting the adapter default (on)', async () => {
-    // @ts-expect-error Vitest runs in Node, while the dashboard app intentionally omits Node types.
-    const { readFileSync } = await import('node:fs')
-    const catalog = readRepoFile('pkg/dsl/config_catalog.go', readFileSync)
-    const adapter = readRepoFile('pkg/protocol/websocket/websocket.go', readFileSync)
-    expect(adapter).toContain('w.reconnect = boolConfigDefault(config, "websocket_reconnect", true)')
-    expect(/Path:\s*"config\.websocket\.reconnect",[\s\S]*?Default:\s*true,/.test(catalog)).toBe(true)
-    expect(PROTOCOL_OVERRIDE_FIELD_SPECS.websocket.find(spec => spec.path === 'websocket.reconnect')?.defaultValue).toBe(true)
-  })
-
-  it('shows the engine fallback, not the catalog default, as the inherit placeholder', async () => {
-    // @ts-expect-error Vitest runs in Node, while the dashboard app intentionally omits Node types.
-    const { readFileSync } = await import('node:fs')
-    const jms = readRepoFile('pkg/protocol/jms/jms.go', readFileSync)
-    const eventhubs = readRepoFile('pkg/protocol/eventhubs/eventhubs.go', readFileSync)
-    const database = readRepoFile('pkg/protocol/database/database.go', readFileSync)
-    const grpc = readRepoFile('pkg/protocol/grpc/grpc.go', readFileSync)
-    const types = readRepoFile('pkg/dsl/types.go', readFileSync)
-    const kafka = readRepoFile('pkg/protocol/kafka/kafka.go', readFileSync)
-    expect(kafka).toMatch(/const defaultMockPartitions = 4\b/)
-    expect(kafka).toContain('boundedConfigInt(cfg, "kafka_partitions", defaultMockPartitions,')
-    expect(kafka).toContain('boundedConfigInt(cfg, "kafka_timeout_ms", int((5*time.Second)/time.Millisecond),')
-    expect(kafka).toMatch(/if k\.cfg\.Timeout <= 0 \{\s*k\.cfg\.Timeout = 5 \* time\.Second/)
-    expect(jms).toMatch(/if j\.cfg\.Timeout <= 0 \{\s*j\.cfg\.Timeout = 5 \* time\.Second/)
-    expect(eventhubs).toMatch(/defaultTimeout\s+= 5 \* time\.Second/)
-    expect(database).toMatch(/defaultDatabaseMaxRows\s+= 100\b/)
-    expect(grpc).toMatch(/if g\.maxRecvBytes <= 0 \{\s*g\.maxRecvBytes = dsl\.MaxGRPCStreamBytes/)
-    expect(types).toMatch(/MaxGRPCStreamBytes\s+= 8 << 20/)
-    // The pool limits apply only when set (> 0); unset leaves database/sql's own behaviour.
-    expect(database).toContain('if maxOpen := protocol.ConfigInt(config, "database_max_open_conns"); maxOpen > 0 {')
-    expect(database).toContain('if maxIdle := protocol.ConfigInt(config, "database_max_idle_conns"); maxIdle > 0 {')
-    expect(database).toContain('if lifetimeMS := protocol.ConfigInt(config, "database_conn_max_lifetime_ms"); lifetimeMS > 0 {')
-    const expected: Record<string, number | undefined> = {
-      'jms.timeout_ms': 5000,
-      'eventhubs.timeout_ms': 5000,
-      'kafka.timeout_ms': 5000,
-      'kafka.partitions': 4,
-      'database.max_rows': 100,
-      'grpc.max_recv_msg_size': 8 << 20,
-      'database.max_open_conns': undefined,
-      'database.max_idle_conns': undefined,
-      'database.conn_max_lifetime_ms': undefined,
+    const dslTypes = readRepoFile('pkg/dsl/types.go', readFileSync)
+    const catalog = await loadCatalog()
+    for (const spec of Object.values(PROTOCOL_OVERRIDE_FIELD_SPECS).flat()) {
+      const entry = catalog.find(candidate => candidate.path === spec.path)!
+      const expected = entry.defaultSource === undefined ? undefined : catalogDefaultValue(entry.defaultSource, dslTypes)
+      // A plain Go bool reads as false when absent, so an unstated bool default is false.
+      if (spec.kind === 'bool') expect([spec.path, spec.defaultValue ?? false]).toEqual([spec.path, expected ?? false])
+      // A numeric 0 Default is the unset sentinel (no static value), shown as Inherit.
+      else if (spec.kind === 'number' && expected === 0) expect([spec.path, spec.defaultValue ?? 0]).toEqual([spec.path, 0])
+      else expect([spec.path, spec.defaultValue]).toEqual([spec.path, expected])
     }
+    // The values the earlier hand-kept table corrected, now read from the catalog.
     const specs = Object.values(PROTOCOL_OVERRIDE_FIELD_SPECS).flat()
-    for (const [path, value] of Object.entries(expected)) {
-      expect([path, PROTOCOL_OVERRIDE_ENGINE_DEFAULTS[path]]).toEqual([path, value])
-      expect([path, specs.find(candidate => candidate.path === path)?.defaultValue]).toEqual([path, value])
-    }
+    const defaultOf = (path: string) => specs.find(candidate => candidate.path === path)?.defaultValue
+    expect(defaultOf('grpc.use_reflection')).toBe(false)
+    expect(defaultOf('grpc.max_recv_msg_size')).toBe(8 << 20)
+    expect(defaultOf('java_vuser.action_timeout_ms')).toBe(30000)
+    expect(defaultOf('java_vuser.startup_timeout_ms')).toBeUndefined()
+    expect(defaultOf('kafka.max_message_bytes')).toBeUndefined()
+    expect(defaultOf('eventhubs.auth_type')).toBeUndefined()
+    expect(defaultOf('websocket.callback_interval_ms')).toBe(500)
+  })
+
+  it('shows the catalog help for the Solace message VPN', async () => {
+    const catalog = await loadCatalog()
+    const description = catalog.find(entry => entry.path === 'jms.message_vpn')!.description
+    expect(description).toContain(JMS_MESSAGE_VPN_HELP)
+    expect(PROTOCOL_OVERRIDE_FIELD_SPECS.jms.find(spec => spec.path === 'jms.message_vpn')?.help).toBe(JMS_MESSAGE_VPN_HELP)
   })
 
   it('shows the eventhubs Kafka profile defaults the engine fills in (pkg/protocol/kafka/kafka.go)', async () => {
@@ -200,6 +187,11 @@ describe('protocol override field specs parity with pkg/dsl/config_catalog.go', 
     expect(protocolOverrideProfileDefault('kafka.sasl_username', eventhubs({ 'kafka.profile': 'eventhubs' }))).toBe('$ConnectionString')
     expect(protocolOverrideProfileDefault('kafka.sasl_username', eventhubs({ 'kafka.profile': 'eventhubs', 'kafka.sasl_mechanism': 'oauthbearer' }))).toBeUndefined()
     expect(protocolOverrideProfileDefault('kafka.security_protocol', eventhubs({}))).toBeUndefined()
+    expect(kafka).toContain('k.cfg.MaxMessageBytes = EventHubsProfileMaxMessageBytes')
+    expect(kafka).toMatch(new RegExp(`const EventHubsProfileMaxMessageBytes = 1 << 20\\b`))
+    expect(KAFKA_EVENTHUBS_PROFILE_DEFAULTS.max_message_bytes).toBe(1 << 20)
+    expect(protocolOverrideProfileDefault('kafka.max_message_bytes', eventhubs({ 'kafka.profile': 'eventhubs' }))).toBe(1048576)
+    expect(protocolOverrideProfileDefault('kafka.max_message_bytes', eventhubs({}))).toBeUndefined()
     // catalog_kafka_validation.go and kafka.go trim and lowercase the profile before comparing.
     expect(kafka).toMatch(/Profile:\s+strings\.ToLower\(strings\.TrimSpace\(stringValue\(cfg, "kafka_profile"\)\)\)/)
     expect(protocolOverrideProfileDefault('kafka.security_protocol', eventhubs({ 'kafka.profile': ' EventHubs ' }))).toBe('sasl_ssl')

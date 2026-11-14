@@ -155,8 +155,8 @@ const ADDITIONAL_SETTING_EFFECTS: Record<string, string> = {
  'config.run_logic.max_in_flight': 'Caps concurrent in-flight virtual users when using open arrival-rate scheduling.',
  'config.run_logic.auto_transactions': 'Wraps each top-level action in an automatic transaction for per-action SLA tracking.',
  'config.run_logic.termination_mode': 'Chooses whether the run duration or the iteration count stops execution.',
- 'config.run_logic.block_scheduling': 'Runs top-level run logic blocks in sequence, in random order, or by percentage weight.',
- 'config.run_logic.action_sequence': 'Orders the lifecycle sections each VUser executes.',
+ 'config.run_logic.block_scheduling': 'Preserved from the source script; it does not change execution order (run logic blocks set the order). On Java VUser scripts a value other than sequential turns off shared-JVM pooling.',
+ 'config.run_logic.action_sequence': 'Preserved from the source script; it does not change execution order. On Java VUser scripts a non-empty sequence turns off shared-JVM pooling.',
  'config.pacing.arrival_process': 'Selects the inter-arrival distribution used when pacing to a target TPS.',
  'config.pacing.burstiness': 'Sets the gamma shape parameter that controls how bursty gamma arrivals are.',
  'config.pacing.seed': 'Seeds random pacing and arrival sampling so runs repeat the same schedule.',
@@ -1281,6 +1281,21 @@ const PROTOCOL_SECTION_PREFIXES: Array<[string, (protocol: string, script: Scrip
  * adaptive modes run for HTTP-family scripts only, so other protocols get off
  * and errors (a configured value stays listed so the review shows it).
  */
+/**
+ * Run-logic fields kept from the source that do not drive execution: the
+ * engine orders iterations from run_logic.blocks. Only Java VUser scripts act
+ * on them (a non-sequential schedule or a sequence turns off shared-JVM
+ * pooling), so they stay editable there and read-only elsewhere.
+ */
+export const IMPORT_PRESERVED_RUN_LOGIC_PATHS: ReadonlySet<string> = new Set([
+ 'config.run_logic.block_scheduling',
+ 'config.run_logic.action_sequence',
+])
+
+export function importSettingIsPreservedOnly(script: ScriptDefinition, path: string): boolean {
+ return IMPORT_PRESERVED_RUN_LOGIC_PATHS.has(path) && (script.protocol || '').trim().toLowerCase() !== 'java_vuser'
+}
+
 export function settingOptionsForScript(script: ScriptDefinition, path: string, options?: readonly string[]): string[] | undefined {
  if (!options) return undefined
  if (path !== 'config.results.message_detail.mode' || isExchangeCaptureApplicable(script.protocol)) return [...options]
