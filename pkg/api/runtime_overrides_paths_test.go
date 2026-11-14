@@ -89,7 +89,7 @@ func TestRuntimeOverridePathCoversMatchesWholeSegments(t *testing.T) {
 func dottedKeyScript() *dsl.Script {
 	return &dsl.Script{
 		Name:     "dotted keys",
-		Protocol: "http",
+		Protocol: "kafka",
 		Config: dsl.ScriptConfig{
 			Kafka: dsl.KafkaConfig{Properties: map[string]string{"a": "script-a", "a.b": "script-ab"}},
 		},

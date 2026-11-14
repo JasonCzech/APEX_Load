@@ -468,12 +468,91 @@ func applyRuntimeOverrides(script *dsl.Script, overrides *RuntimeSettingsOverrid
 	// override shape may change it: a whole-section browser_config row keeps
 	// v1 semantics for every other browser field but not this one.
 	harArtifactDir := script.Config.Browser.HARArtifactDir
+	// A section owned by another protocol (left behind when a group's script
+	// changed protocol) is inert for this script and stays out of its
+	// compiled config; the row itself keeps it until the author removes it.
+	overrides = withoutInapplicableRuntimeProtocolSections(overrides, script.Protocol)
 	if err := applyRuntimeOverridesLayer(script, overrides); err != nil {
 		return err
 	}
 	script.Config.Browser.HARArtifactDir = harArtifactDir
 	referenceRuntimeOverrideSecretNames(&script.Config, overrides)
 	return nil
+}
+
+// protocolOwnedRuntimeOverrideSections are the override sections that only
+// one script protocol reads: the native protocol sections and SOAP.
+var protocolOwnedRuntimeOverrideSections = append([]string{"soap"}, runtimeProtocolOverrideSections...)
+
+// withoutInapplicableRuntimeProtocolSections returns overrides without the
+// protocol-owned sections (and their override_fields paths) that do not
+// apply to protocol. overrides is returned unchanged when nothing is dropped
+// or the protocol is unknown, and never modified.
+func withoutInapplicableRuntimeProtocolSections(overrides *RuntimeSettingsOverride, protocol string) *RuntimeSettingsOverride {
+	if overrides == nil || strings.TrimSpace(protocol) == "" {
+		return overrides
+	}
+	drop := map[string]bool{}
+	for _, section := range protocolOwnedRuntimeOverrideSections {
+		if !fieldApplicableForProtocol(section, protocol) {
+			drop[section] = true
+		}
+	}
+	pathTop := func(raw string) string {
+		if canonical, err := normalizeOneRuntimeOverrideField(raw); err == nil {
+			return overrideFieldTopSection(canonical)
+		}
+		return ""
+	}
+	present := func(section string) bool {
+		if section == "soap" {
+			return overrides.SOAP != nil
+		}
+		return runtimeProtocolSectionPresent(overrides, section)
+	}
+	needed := false
+	for section := range drop {
+		if present(section) {
+			needed = true
+			break
+		}
+	}
+	if !needed {
+		for _, raw := range overrides.OverrideFields {
+			if drop[pathTop(raw)] {
+				needed = true
+				break
+			}
+		}
+	}
+	if !needed {
+		return overrides
+	}
+	pruned := cloneRuntimeSettings(overrides)
+	for section := range drop {
+		if section == "soap" {
+			pruned.SOAP = nil
+			continue
+		}
+		replaceRuntimeProtocolSection(pruned, &RuntimeSettingsOverride{}, section)
+	}
+	if len(overrides.OverrideFields) == 0 {
+		return pruned
+	}
+	kept := make([]string, 0, len(pruned.OverrideFields))
+	for _, raw := range pruned.OverrideFields {
+		if !drop[pathTop(raw)] {
+			kept = append(kept, raw)
+		}
+	}
+	if len(kept) == 0 {
+		// Every listed path belonged to a dropped section. An empty list
+		// would read as a v1 row and apply any residual section whole, so
+		// keep only what a partial row applies without listing it.
+		return &RuntimeSettingsOverride{Env: pruned.Env, RedactionRules: pruned.RedactionRules}
+	}
+	pruned.OverrideFields = kept
+	return pruned
 }
 
 // managedHARArtifactDirOverridePath is the browser leaf the controller owns:

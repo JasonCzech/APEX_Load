@@ -1012,6 +1012,27 @@ export default function RuntimeSettingsGroupEditor({
     ...RUNTIME_PROTOCOL_OVERRIDE_SECTIONS.map(section => ({ id: section, label: PROTOCOL_OVERRIDE_TAB_LABELS[section], show: protocolSectionApplicable(section) })),
   ]
   const visibleTabs = tabs.filter(tab => tab.show)
+
+  // Sections this row overrides that the group's protocol never reads, such as
+  // a SOAP or Kafka section left behind when the group's script changed
+  // protocol. Their tabs are hidden and runs leave them out, so the notice is
+  // the only place the author sees and removes them.
+  const scopeProtocolKnown = scopeProtocols.some(protocol => (protocol || '').trim() !== '')
+  const staleSectionCandidates: Array<{ root: string; label: string; applicable: boolean }> = [
+    { root: 'http', label: 'HTTP transport', applicable: httpApplicable || browserApplicable },
+    { root: 'browser', label: 'Browser', applicable: browserApplicable },
+    { root: 'browser_emulation', label: 'Browser emulation', applicable: browserEmulationApplicable },
+    { root: 'web_runtime', label: 'Web/HTTP', applicable: webRuntimeApplicable },
+    { root: 'results', label: 'Results', applicable: fieldApplicable('results') },
+    { root: 'soap', label: 'SOAP', applicable: soapApplicable },
+    { root: 'java_vuser', label: 'Java Env', applicable: javaVuserApplicable },
+    { root: 'websocket', label: 'WebSocket', applicable: fieldApplicable('websocket') },
+    ...RUNTIME_PROTOCOL_OVERRIDE_SECTIONS.map(section => ({ root: section as string, label: PROTOCOL_OVERRIDE_TAB_LABELS[section], applicable: protocolSectionApplicable(section) })),
+  ]
+  const staleSections = scopeProtocolKnown
+    ? staleSectionCandidates.filter(candidate => !candidate.applicable && listedPaths.some(path => pathUnder(path, candidate.root)))
+    : []
+  const removeStaleSections = () => resetPaths(...staleSections.map(section => section.root))
   // Clamp the active tab to a visible one so switching focus to a group that hides the
   // current tab (e.g. HTTP Transport on a non-HTTP group) falls back to Summary.
   const activeTab: RuntimeTabId = visibleTabs.some(tab => tab.id === rawActiveTab) ? rawActiveTab : 'summary'
@@ -1129,6 +1150,18 @@ export default function RuntimeSettingsGroupEditor({
               ))}
             </select>
           </label>
+        </div>
+      )}
+
+      {staleSections.length > 0 && (
+        <div className="form-hint" role="note" data-testid="runtime-stale-sections-notice">
+          <p>
+            Settings that no longer apply: {staleSections.map(section => section.label).join(', ')}.
+            {' '}{focusGroup.protocol && !(applicableProtocols && applicableProtocols.length > 0) ? `This group's ${focusGroup.protocol} script` : 'No group in this scope'} does not use them, and runs leave them out.
+          </p>
+          <button type="button" className="link-button" onClick={removeStaleSections} data-testid="runtime-stale-sections-remove">
+            Remove settings that no longer apply
+          </button>
         </div>
       )}
 

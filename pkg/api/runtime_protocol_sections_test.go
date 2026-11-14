@@ -53,7 +53,9 @@ func TestRuntimeProtocolSectionsAreWiredEverywhere(t *testing.T) {
 }
 
 func TestRuntimeProtocolSectionsV1ReplaceWholeSection(t *testing.T) {
-	script := &dsl.Script{Protocol: "kafka", Config: dsl.ScriptConfig{
+	// No protocol: every section is wired at once, so none is skipped as
+	// belonging to another protocol (withoutInapplicableRuntimeProtocolSections).
+	script := &dsl.Script{Config: dsl.ScriptConfig{
 		Kafka:    dsl.KafkaConfig{Topic: "a", ClientID: "keep-me", Properties: map[string]string{"x": "1"}},
 		Database: dsl.DatabaseConfig{Driver: "sqlite", ReadOnly: true},
 		JavaHTTP: dsl.JavaHTTPConfig{Codec: "json", Accept: "application/json"},
@@ -86,7 +88,9 @@ func TestRuntimeProtocolSectionsV1ReplaceWholeSection(t *testing.T) {
 
 func TestRuntimeProtocolSectionsPartialOverrideFields(t *testing.T) {
 	owner := int64(0)
-	script := &dsl.Script{Protocol: "kafka", Config: dsl.ScriptConfig{
+	// No protocol: every section is wired at once, so none is skipped as
+	// belonging to another protocol (withoutInapplicableRuntimeProtocolSections).
+	script := &dsl.Script{Config: dsl.ScriptConfig{
 		Kafka:     dsl.KafkaConfig{Topic: "a", ClientID: "keep", Properties: map[string]string{"keep": "1", "drop": "2"}, Producer: &dsl.KafkaProducerConfig{Retries: intPtr(3), LingerMs: intPtr(5)}},
 		Database:  dsl.DatabaseConfig{Driver: "sqlite", ReadOnly: true, MaxRows: 10},
 		EventHubs: dsl.EventHubsConfig{EventHub: "h"},

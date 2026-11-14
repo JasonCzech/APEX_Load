@@ -803,3 +803,43 @@ describe('RuntimeSettingsGroupEditor protocol override tabs (round-4 fixes)', ()
     expect(protocol.options[protocol.selectedIndex].textContent).toBe('No value (profile default: sasl_ssl)')
   })
 })
+
+describe('RuntimeSettingsGroupEditor settings for another protocol', () => {
+  const HTTP_GROUP: RuntimeEditorGroup = { name: 'Checkout', scriptId: 'h1', protocol: 'http', scriptConfig: { base_url: 'https://example.test' } }
+
+  it('lists sections left from another protocol and removes them, keeping the rest', () => {
+    // The group's script changed from SOAP/Kafka to HTTP; the row still holds those sections.
+    const initial = runtimeDraftFromOverride({
+      soap: { version: '1.2' },
+      kafka: { topic: 'orders' },
+      pacing: { type: 'fixed_delay', delay_ms: 500 },
+      override_fields: ['soap.version', 'kafka.topic', 'pacing.type', 'pacing.delay_ms'],
+    })
+    mount({ group: HTTP_GROUP, initial })
+    const notice = container.querySelector('[data-testid="runtime-stale-sections-notice"]')
+    expect(notice?.textContent).toContain('SOAP')
+    expect(notice?.textContent).toContain('Kafka')
+    expect(notice?.textContent).not.toContain('Iteration')
+
+    act(() => {
+      (container.querySelector('[data-testid="runtime-stale-sections-remove"]') as HTMLButtonElement).click()
+    })
+    const row = lastRow()
+    expect(row?.soap).toBeUndefined()
+    expect(row?.kafka).toBeUndefined()
+    expect((row?.override_fields ?? []).filter(path => path.startsWith('soap') || path.startsWith('kafka'))).toEqual([])
+    expect(row?.override_fields).toEqual(expect.arrayContaining(['pacing.type', 'pacing.delay_ms']))
+    expect(row?.pacing?.delay_ms).toBe(500)
+    expect(container.querySelector('[data-testid="runtime-stale-sections-notice"]')).toBeNull()
+  })
+
+  it('shows no notice when every overridden section applies', () => {
+    mount({ group: KAFKA_GROUP, initial: runtimeDraftFromOverride({ kafka: { topic: 'orders' }, override_fields: ['kafka.topic'] }) })
+    expect(container.querySelector('[data-testid="runtime-stale-sections-notice"]')).toBeNull()
+  })
+
+  it('shows no notice while the group protocol is unknown', () => {
+    mount({ group: { ...HTTP_GROUP, protocol: '' }, initial: runtimeDraftFromOverride({ soap: { version: '1.2' }, override_fields: ['soap.version'] }) })
+    expect(container.querySelector('[data-testid="runtime-stale-sections-notice"]')).toBeNull()
+  })
+})

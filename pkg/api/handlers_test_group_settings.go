@@ -548,6 +548,14 @@ func (tr *TestRunner) UpdateTestGroupRuntimeSettings(id string, groupName string
 	if err := validateRuntimeOverrideFieldCount(incoming); err != nil {
 		return nil, err
 	}
+	// An unknown override_fields path is refused up front: path resolution
+	// would otherwise fall back to the raw list, match nothing, and leave a
+	// partial request stored as a v1 whole-section row.
+	if incoming != nil && len(incoming.OverrideFields) > 0 {
+		if _, err := normalizeRuntimeOverrideFields(incoming.OverrideFields); err != nil {
+			return nil, err
+		}
+	}
 	if incoming != nil && (len(incoming.Env) > 0 || len(incoming.RedactionRules) > 0) {
 		return nil, fmt.Errorf("env and redaction rules cannot be edited from the command center; use the scenario editor")
 	}
@@ -603,6 +611,9 @@ func (tr *TestRunner) UpdateTestGroupRuntimeSettings(id string, groupName string
 	if err != nil {
 		return nil, err
 	}
+	if err := rejectInapplicableGroupRuntimeFields(selectedIncoming, normalizedFields, oldGroup.Protocol); err != nil {
+		return nil, err
+	}
 	// A test rehydrated after a restart/failover has no claimed execution
 	// epoch yet; claim it only after the client's revision wins so a stale
 	// request cannot mutate even execution-fence bookkeeping.
@@ -622,7 +633,10 @@ func (tr *TestRunner) UpdateTestGroupRuntimeSettings(id string, groupName string
 	// Restore any masked credential the client echoed back inside an edited
 	// section so an untouched secret survives a sibling-field edit.
 	merged = reconcileGroupRuntimeSecrets(merged, storedSettings)
-	changes := runtimeSettingsFieldChanges(storedSettings, merged, normalizedFields)
+	// Compare what is stored and applied: a partial row keeps only the values
+	// at its listed paths (the recompile drops the rest), so an unlisted value
+	// the client sent is not a change.
+	changes := runtimeSettingsFieldChanges(runtimeSettingsAsApplied(storedSettings), runtimeSettingsAsApplied(merged), normalizedFields)
 	if len(changes) == 0 {
 		return &TestGroupRuntimeSettingsUpdateResult{
 			TestID:          test.ID,
@@ -1395,6 +1409,34 @@ func inlineDataRowCount(source dsl.DataSource) int {
 		rows--
 	}
 	return rows
+}
+
+// rejectInapplicableGroupRuntimeFields refuses a value for a field that does
+// not apply to the group's script protocol (apply-to-groups skips the same
+// fields). Clearing such a field stays allowed, so a section left over from
+// another protocol can still be removed. A group with no recorded protocol is
+// not checked.
+func rejectInapplicableGroupRuntimeFields(selected *RuntimeSettingsOverride, fields []string, protocol string) error {
+	if strings.TrimSpace(protocol) == "" {
+		return nil
+	}
+	for _, field := range fields {
+		if fieldApplicableForProtocol(field, protocol) || runtimeSettingsFieldValue(selected, field) == nil {
+			continue
+		}
+		return fmt.Errorf("runtime settings field %q does not apply to this group's %s script; it can only be cleared", field, protocol)
+	}
+	return nil
+}
+
+// runtimeSettingsAsApplied returns a partial row (non-empty override_fields)
+// projected to its listed paths, the shape the recompile stores and applies.
+// A v1 row is returned unchanged: it applies its sections whole.
+func runtimeSettingsAsApplied(settings *RuntimeSettingsOverride) *RuntimeSettingsOverride {
+	if settings == nil || len(settings.OverrideFields) == 0 {
+		return settings
+	}
+	return mergeRuntimeSettingsPartial(nil, settings)
 }
 
 // runtimeSettingsFieldChanges returns the masked {from,to} pair for every
