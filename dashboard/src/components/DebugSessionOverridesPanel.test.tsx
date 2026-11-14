@@ -111,6 +111,15 @@ describe('DebugSessionOverridesPanel', () => {
     }
   })
 
+  it('starts the SOAP timestamp TTL override at 1, since 0 means the 300 s default and not "no timestamp"', async () => {
+    await render(<Harness script={{ ...SCRIPT, protocol: 'soap', config: { ...SCRIPT.config, soap: { version: '1.1' } } }} />)
+    await selectGroup('security_proxy_auth')
+    const input = field('soap.ws_security.timestamp.ttl_seconds')?.querySelector<HTMLInputElement>('input')
+    expect(input?.min).toBe('1')
+    await typeInto(input!, '0')
+    expect(sessionOverrideValue(latest, 'soap.ws_security.timestamp.ttl_seconds')).toBe(1)
+  })
+
   it('overrides one timeout as a partial row with session provenance, then resets it', async () => {
     await render(<Harness />)
     await selectGroup('transport_connections')

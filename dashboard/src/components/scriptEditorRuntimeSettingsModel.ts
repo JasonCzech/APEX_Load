@@ -15,6 +15,7 @@ import type {
   ScriptActionDefinition,
   ScriptConfig,
   ScriptDefinition,
+  SOAPConfig,
 } from '../types/scripts'
 import { jmsConfigForProtocol, jmsProviderForProtocol } from './scriptEditorHelpers'
 import {
@@ -655,6 +656,52 @@ export function scriptRuntimeConfigIsDirty(current: ScriptConfig, baseline: Scri
   return JSON.stringify(current) !== JSON.stringify(baseline)
 }
 
+type SOAPWSSecurity = NonNullable<SOAPConfig['ws_security']>
+type SOAPUsernameToken = NonNullable<SOAPWSSecurity['username_token']>
+
+/** A token with no username, no password and only default flags emits no header; it only fails validation. */
+function soapUsernameTokenIsEmpty(token: SOAPUsernameToken): boolean {
+  return !token.username && !token.password && !token.nonce && !token.created &&
+    (!token.password_type || token.password_type === 'text')
+}
+
+function pruneSOAPWSSecurity(ws: SOAPWSSecurity): SOAPWSSecurity | undefined {
+  const next: SOAPWSSecurity = { ...ws }
+  if (next.username_token && soapUsernameTokenIsEmpty(next.username_token)) delete next.username_token
+  return Object.keys(next).length === 0 ? undefined : next
+}
+
+/**
+ * Sets one username_token leaf of config.soap.ws_security. A token emptied back
+ * to its defaults is dropped (validation requires a username and password on any
+ * token), and so is a ws_security block left with nothing in it.
+ */
+export function patchSOAPWSSecurity(
+  ws: SOAPConfig['ws_security'],
+  path: `username_token.${keyof SOAPUsernameToken}`,
+  value: string | boolean,
+): SOAPConfig['ws_security'] {
+  const key = path.slice('username_token.'.length) as keyof SOAPUsernameToken
+  const token = { ...(ws?.username_token || {}), [key]: value } as SOAPUsernameToken
+  return pruneSOAPWSSecurity({ ...(ws || {}), username_token: token })
+}
+
+/** The timestamp block's presence is the on/off switch: the runtime sends a wsu:Timestamp whenever it exists. */
+export function setSOAPTimestampEnabled(ws: SOAPConfig['ws_security'], enabled: boolean): SOAPConfig['ws_security'] {
+  if (enabled) return { ...(ws || {}), timestamp: ws?.timestamp || {} }
+  const next = { ...(ws || {}) }
+  delete next.timestamp
+  return pruneSOAPWSSecurity(next)
+}
+
+/** Sets the timestamp TTL; an empty or non-positive TTL keeps the timestamp on with the 300 s runtime default. */
+export function setSOAPTimestampTTL(ws: SOAPConfig['ws_security'], ttlSeconds: number | undefined): SOAPConfig['ws_security'] {
+  const timestamp: NonNullable<SOAPWSSecurity['timestamp']> = { ...(ws?.timestamp || {}) }
+  if (ttlSeconds === undefined || !Number.isFinite(ttlSeconds) || ttlSeconds <= 0) delete timestamp.ttl_seconds
+  else timestamp.ttl_seconds = Math.trunc(ttlSeconds)
+  return { ...(ws || {}), timestamp }
+}
+
 export interface ScriptProtocolTransition {
   script: ScriptDefinition
   selectedFirstAction: boolean
@@ -674,17 +721,19 @@ export function transitionScriptProtocol(script: ScriptDefinition, protocol: str
 
   if (protocol === 'soap') {
     const existingSoap = next.config.soap
+    // The API always serializes soap: { fault_handling: {} }, so presence of the
+    // block says nothing. A script switching to soap gets the explicit true new
+    // SOAP drafts get; a script already soap keeps an omitted value (runtime default).
+    const stampFailOnFault = script.protocol !== 'soap' && existingSoap?.fault_handling?.fail_on_fault === undefined
     next.config.soap = {
       version: existingSoap?.version || '1.1',
       namespaces: Object.keys(existingSoap?.namespaces || {}).length > 0
         ? existingSoap?.namespaces
         : { soapenv: defaultSOAPEnvelopeNamespace(existingSoap?.version || '1.1') },
       ws_security: existingSoap?.ws_security,
-      fault_handling: existingSoap
-        ? (existingSoap.fault_handling?.fail_on_fault !== undefined
-          ? { ...existingSoap.fault_handling, fail_on_fault: existingSoap.fault_handling.fail_on_fault }
-          : existingSoap.fault_handling)
-        : { fail_on_fault: true },
+      fault_handling: stampFailOnFault
+        ? { ...(existingSoap?.fault_handling || {}), fail_on_fault: true }
+        : existingSoap?.fault_handling,
     }
     if (next.actions.length === 0) {
       next.actions = [{ ...structuredClone(EMPTY_SOAP_ACTION), name: 'SOAP_Request' }]

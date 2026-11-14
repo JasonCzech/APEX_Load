@@ -88,7 +88,7 @@ const AUTHORED_DEBUG_OVERRIDE_FIELDS: readonly Omit<DebugOverrideFieldSpec, 'lab
   { path: 'soap.ws_security.username_token.username', kind: 'username', group: 'security_proxy_auth', scope: 'soap' },
   { path: 'soap.ws_security.username_token.password', kind: 'secret', group: 'security_proxy_auth', scope: 'soap' },
   { path: 'soap.ws_security.username_token.password_type', kind: 'select', group: 'security_proxy_auth', scope: 'soap', options: SOAP_PASSWORD_TYPE_OPTIONS },
-  { path: 'soap.ws_security.timestamp.ttl_seconds', kind: 'number', group: 'security_proxy_auth', scope: 'soap', min: 0 },
+  { path: 'soap.ws_security.timestamp.ttl_seconds', kind: 'number', group: 'security_proxy_auth', scope: 'soap', min: 1 },
   { path: 'http.max_redirects', kind: 'number', group: 'protocol_behavior_session', scope: 'http', min: 0 },
   { path: 'http.cookies_enabled', kind: 'tri', group: 'protocol_behavior_session', scope: 'http' },
   { path: 'soap.version', kind: 'select', group: 'protocol_behavior_session', scope: 'soap', options: SOAP_VERSION_OPTIONS },

@@ -256,6 +256,35 @@ describe('RuntimeSettingsGroupEditor override fields', () => {
     expect(control<HTMLInputElement>('WS-Security username', 'input').placeholder).toBe('svc')
   })
 
+  it('says when no timestamp is inherited, refuses a 0 TTL, and warns when token overrides lack a username', () => {
+    const bare: RuntimeEditorGroup = { ...SOAP_GROUP, scriptConfig: { base_url: 'https://soap.example.com', soap: { version: '1.1' } } }
+    mount({ group: bare })
+    clickTab('SOAP')
+    const ttl = control<HTMLInputElement>('Timestamp TTL (seconds)', 'input')
+    expect(ttl.min).toBe('1')
+    expect(ttl.placeholder).toBe('Not sent')
+    expect(container.textContent).toContain('A TTL override sends a wsu:Timestamp on every request')
+    setInput(ttl, '0')
+    // 0 is not "off" at run time (it means the 300 s default), so it is not written.
+    expect(payload()?.override_fields ?? []).not.toContain('soap.ws_security.timestamp.ttl_seconds')
+    setInput(ttl, '60')
+    expect(payload()?.soap?.ws_security?.timestamp).toEqual({ ttl_seconds: 60 })
+
+    expect(container.querySelector('[data-testid="soap-token-needs-username"]')).toBeNull()
+    setSelect(control<HTMLSelectElement>('Include nonce', 'select'), 'true')
+    expect(container.querySelector('[data-testid="soap-token-needs-username"]')?.textContent).toContain('username and password')
+  })
+
+  it('shows the 300 s default for an inherited timestamp without a TTL', () => {
+    const inheritedTimestamp: RuntimeEditorGroup = {
+      ...SOAP_GROUP,
+      scriptConfig: { base_url: 'https://soap.example.com', soap: { version: '1.1', ws_security: { timestamp: {} } } },
+    }
+    mount({ group: inheritedTimestamp })
+    clickTab('SOAP')
+    expect(control<HTMLInputElement>('Timestamp TTL (seconds)', 'input').placeholder).toBe('300 (default)')
+  })
+
   it('round-trips a stored WS-Security password as [REDACTED], clears it with "", and replaces it when typed', () => {
     const stored = runtimeDraftFromOverride({
       soap: { ws_security: { username_token: { username: '[REDACTED]', password: '[REDACTED]' } } },

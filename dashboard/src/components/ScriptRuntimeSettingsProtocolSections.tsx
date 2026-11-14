@@ -15,6 +15,9 @@ import {
   parseDFEChain,
   parseKeyValueLines,
   parseLineList,
+  patchSOAPWSSecurity,
+  setSOAPTimestampEnabled,
+  setSOAPTimestampTTL,
   syncSOAPEnvelopeNamespace,
   type ImportedRuntimeDispositions,
   type ImportedRuntimeFileSections,
@@ -65,6 +68,12 @@ export function SoapRuntimeSection({ script, sectionIsActive, onSelectSection, o
     updateField('config.soap', { ...(script.config.soap || {}), namespaces })
   }
 
+  const wsSecurity = script.config.soap?.ws_security
+  const token = wsSecurity?.username_token
+  const timestamp = wsSecurity?.timestamp
+  const updateTokenField = (field: 'username' | 'password' | 'password_type' | 'nonce' | 'created', value: string | boolean) =>
+    updateField('config.soap.ws_security', patchSOAPWSSecurity(wsSecurity, `username_token.${field}`, value))
+
   const removeSoapNamespace = (key: string) => {
     const namespaces = { ...(script.config.soap?.namespaces || {}) }
     delete namespaces[key]
@@ -77,7 +86,7 @@ export function SoapRuntimeSection({ script, sectionIsActive, onSelectSection, o
         <RuntimeSectionIcon section="soap" />
         <span className="section-label">SOAP Settings</span>
         <span className="section-summary">
-          {script.config.soap?.ws_security?.username_token?.username
+          {token?.username
             ? 'WS-Security configured'
             : script.config.soap?.version || '1.1'}
         </span>
@@ -157,26 +166,26 @@ export function SoapRuntimeSection({ script, sectionIsActive, onSelectSection, o
             <div className="form-grid">
               <label>
                 <span>Username</span>
-                <input value={script.config.soap?.ws_security?.username_token?.username || ''} onChange={e => updateField('config.soap.ws_security.username_token.username', e.target.value)} placeholder="service-user" />
+                <input value={token?.username || ''} onChange={e => updateTokenField('username', e.target.value)} placeholder="service-user" />
               </label>
               <label>
                 <span>Password</span>
-                <input aria-label="WS-Security password" type="text" autoComplete="off" spellCheck={false} value={script.config.soap?.ws_security?.username_token?.password || ''} onChange={e => updateField('config.soap.ws_security.username_token.password', e.target.value)} placeholder="{{secret.SOAP_WSSE_PASSWORD}}" />
+                <input aria-label="WS-Security password" type="text" autoComplete="off" spellCheck={false} value={token?.password || ''} onChange={e => updateTokenField('password', e.target.value)} placeholder="{{secret.SOAP_WSSE_PASSWORD}}" />
               </label>
               <label>
                 <span>Password type</span>
-                <select value={script.config.soap?.ws_security?.username_token?.password_type || 'text'} onChange={e => updateField('config.soap.ws_security.username_token.password_type', e.target.value)}>
+                <select value={token?.password_type || 'text'} onChange={e => updateTokenField('password_type', e.target.value)}>
                   <option value="text">text</option>
                   <option value="digest">digest</option>
                 </select>
               </label>
               <div className="runtime-checkbox-list">
                 <label className="checkbox-label">
-                  <input type="checkbox" checked={script.config.soap?.ws_security?.username_token?.nonce || false} onChange={e => updateField('config.soap.ws_security.username_token.nonce', e.target.checked)} />
+                  <input type="checkbox" checked={token?.nonce || false} onChange={e => updateTokenField('nonce', e.target.checked)} />
                   <span>Include nonce</span>
                 </label>
                 <label className="checkbox-label">
-                  <input type="checkbox" checked={script.config.soap?.ws_security?.username_token?.created || false} onChange={e => updateField('config.soap.ws_security.username_token.created', e.target.checked)} />
+                  <input type="checkbox" checked={token?.created || false} onChange={e => updateTokenField('created', e.target.checked)} />
                   <span>Include created timestamp</span>
                 </label>
               </div>
@@ -184,13 +193,37 @@ export function SoapRuntimeSection({ script, sectionIsActive, onSelectSection, o
           </div>
 
           <div className="settings-sub-group">
-            <h5>WS-Security Timestamp</h5>
+            <h5>WS-Security timestamp</h5>
             <div className="form-grid">
-              <label>
-                <span>TTL (seconds)</span>
-                <input type="number" min="0" value={script.config.soap?.ws_security?.timestamp?.ttl_seconds ?? 0} onChange={e => updateField('config.soap.ws_security.timestamp.ttl_seconds', Math.max(0, Number(e.target.value) || 0))} />
-              </label>
+              <div className="runtime-checkbox-list">
+                <label className="checkbox-label">
+                  <input
+                    type="checkbox"
+                    checked={timestamp !== undefined}
+                    onChange={e => updateField('config.soap.ws_security', setSOAPTimestampEnabled(wsSecurity, e.target.checked))}
+                  />
+                  <span>Send WS-Security timestamp</span>
+                </label>
+              </div>
+              {timestamp !== undefined && (
+                <label>
+                  <span>Timestamp TTL (seconds)</span>
+                  <input
+                    type="number"
+                    min="1"
+                    aria-label="Timestamp TTL (seconds)"
+                    value={timestamp.ttl_seconds ?? ''}
+                    placeholder="300 (default)"
+                    onChange={e => updateField('config.soap.ws_security', setSOAPTimestampTTL(wsSecurity, e.target.value === '' ? undefined : Number(e.target.value)))}
+                  />
+                </label>
+              )}
             </div>
+            <p className="form-hint">
+              {timestamp === undefined
+                ? 'No wsu:Timestamp header is sent.'
+                : `Every request carries a wsu:Timestamp expiring after ${timestamp.ttl_seconds && timestamp.ttl_seconds > 0 ? `${timestamp.ttl_seconds} s` : '300 s (5 min), the default'}.`}
+            </p>
           </div>
         </div>
       )}

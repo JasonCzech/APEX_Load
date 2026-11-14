@@ -1899,7 +1899,7 @@ var canonicalConfigCatalog = withScenarioScopePolicy([]ConfigFieldMeta{
 		Group:       ConfigGroupSecurityProxyAuth,
 		Subgroup:    "SOAP WS-Security",
 		Label:       "WS-Security timestamp TTL",
-		Description: "Time-to-live in seconds for the wsu:Timestamp header (0 omits timestamp).",
+		Description: "Time-to-live in seconds for the wsu:Timestamp header. The header is sent whenever the timestamp block is present; 0 or unset uses the 300-second (5 min) default. Remove the timestamp block to send no timestamp.",
 		Type:        ConfigFieldTypeInt,
 		Unit:        "s",
 		Default:     0,

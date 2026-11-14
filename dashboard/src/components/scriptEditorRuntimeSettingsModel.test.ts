@@ -3,6 +3,9 @@ import { describe, expect, it } from 'vitest'
 import type { ScriptConfig, ScriptDefinition } from '../types/scripts'
 import {
   buildScriptRuntimeSummary,
+  patchSOAPWSSecurity,
+  setSOAPTimestampEnabled,
+  setSOAPTimestampTTL,
   cloneScriptRuntimeConfig,
   formatBrowserEmulationSummary,
   formatContentChecks,
@@ -377,6 +380,50 @@ describe('scriptEditorRuntimeSettingsModel', () => {
     expect(transitionScriptProtocol(explicitFalseFault, 'soap').script.config.soap?.fault_handling).toEqual({
       fail_on_fault: false,
     })
+  })
+
+  it('stamps fail_on_fault when a saved non-SOAP script carrying the server-serialized empty soap block switches to soap', () => {
+    const savedHttp: ScriptDefinition = {
+      name: 'Saved HTTP',
+      version: '1.0.0',
+      protocol: 'http',
+      config: { base_url: 'https://soap.example.test', soap: { fault_handling: {} } },
+      actions: [{ name: 'Get', type: 'http_request', target: '/' }],
+    }
+    expect(transitionScriptProtocol(savedHttp, 'soap').script.config.soap?.fault_handling).toEqual({ fail_on_fault: true })
+
+    const savedHttpExplicitFalse: ScriptDefinition = {
+      ...savedHttp,
+      config: { ...savedHttp.config, soap: { fault_handling: { fail_on_fault: false } } },
+    }
+    expect(transitionScriptProtocol(savedHttpExplicitFalse, 'soap').script.config.soap?.fault_handling).toEqual({ fail_on_fault: false })
+
+    const savedSoap: ScriptDefinition = { ...savedHttp, protocol: 'soap' }
+    expect(transitionScriptProtocol(savedSoap, 'soap').script.config.soap?.fault_handling?.fail_on_fault).toBeUndefined()
+  })
+
+  it('drops an emptied WS-Security username token and an empty ws_security block', () => {
+    expect(patchSOAPWSSecurity(undefined, 'username_token.nonce', true)).toEqual({ username_token: { nonce: true } })
+    expect(patchSOAPWSSecurity({ username_token: { nonce: true } }, 'username_token.nonce', false)).toBeUndefined()
+    expect(patchSOAPWSSecurity({ username_token: { username: 'svc' } }, 'username_token.username', '')).toBeUndefined()
+    expect(patchSOAPWSSecurity({ username_token: { password_type: 'digest' } }, 'username_token.password_type', 'text')).toBeUndefined()
+    expect(patchSOAPWSSecurity(
+      { username_token: { username: 'svc' }, timestamp: { ttl_seconds: 60 } },
+      'username_token.username',
+      '',
+    )).toEqual({ timestamp: { ttl_seconds: 60 } })
+    expect(patchSOAPWSSecurity({ username_token: { username: 'svc', nonce: true } }, 'username_token.nonce', false))
+      .toEqual({ username_token: { username: 'svc', nonce: false } })
+  })
+
+  it('turns the WS-Security timestamp on and off as a block, with an empty TTL meaning the runtime default', () => {
+    expect(setSOAPTimestampEnabled(undefined, true)).toEqual({ timestamp: {} })
+    expect(setSOAPTimestampEnabled({ timestamp: { ttl_seconds: 120 } }, false)).toBeUndefined()
+    expect(setSOAPTimestampEnabled({ username_token: { username: 'svc' }, timestamp: {} }, false)).toEqual({ username_token: { username: 'svc' } })
+    expect(setSOAPTimestampTTL({ timestamp: {} }, 120)).toEqual({ timestamp: { ttl_seconds: 120 } })
+    // Clearing the TTL keeps the timestamp on with the 300 s default.
+    expect(setSOAPTimestampTTL({ timestamp: { ttl_seconds: 120 } }, undefined)).toEqual({ timestamp: {} })
+    expect(setSOAPTimestampTTL({ timestamp: { ttl_seconds: 120 } }, 0)).toEqual({ timestamp: {} })
   })
 
   it('clones, detects dirty runtime edits, and resets to an isolated baseline', () => {

@@ -57,6 +57,15 @@ export default function SoapOverrideTab({ effective, inherited, overridden, over
   const setOrReset = (path: string, value: unknown) => (value === undefined ? resetPath(path) : setPath(path, value))
 
   const inheritedToken = inherited.ws_security?.username_token ?? {}
+  // Any token leaf override makes the run carry a UsernameToken, and validation
+  // then requires a username and password on it.
+  const effectiveToken = effective.ws_security?.username_token
+  const tokenNeedsUsername = Boolean(effectiveToken) && !effectiveToken?.username &&
+    ['username', 'password', 'password_type', 'nonce', 'created'].some(leaf => overridden(`${TOKEN}.${leaf}`))
+  const inheritedTimestamp = inherited.ws_security?.timestamp
+  const ttlPlaceholder = inheritedTimestamp === undefined
+    ? 'Not sent'
+    : inheritedTimestamp.ttl_seconds && inheritedTimestamp.ttl_seconds > 0 ? String(inheritedTimestamp.ttl_seconds) : '300 (default)'
   const namespaces = Object.entries(effective.namespaces ?? {})
 
   // Namespaces are one override leaf: an edit writes the whole effective map, and
@@ -258,6 +267,11 @@ export default function SoapOverrideTab({ effective, inherited, overridden, over
           <TriStateOverrideSelect label="Include created timestamp" value={boolOverride(`${TOKEN}.created`)} inheritedValue={Boolean(inheritedToken.created)} onChange={next => setOrReset(`${TOKEN}.created`, next)} />
         ))}
       </div>
+      {tokenNeedsUsername && (
+        <p className="form-error" role="alert" data-testid="soap-token-needs-username">
+          These overrides add a WS-Security username token, which needs a username and password. Set them here or in the script, or reset these overrides.
+        </p>
+      )}
       <h5>WS-Security timestamp</h5>
       <div className="scenario-browser-grid">
         {renderField(TTL, 'Timestamp TTL (seconds)', (
@@ -266,14 +280,25 @@ export default function SoapOverrideTab({ effective, inherited, overridden, over
             <input
               className="settings-input"
               type="number"
-              min={0}
+              min={1}
               value={overridden(TTL) ? String(overrideValue(TTL) ?? '') : ''}
-              placeholder={inh(inherited.ws_security?.timestamp?.ttl_seconds, '0')}
-              onChange={event => setOrReset(TTL, event.target.value === '' ? undefined : Math.max(0, Number(event.target.value) || 0))}
+              placeholder={ttlPlaceholder}
+              onChange={event => {
+                if (event.target.value === '') {
+                  resetPath(TTL)
+                  return
+                }
+                // 0 does not turn the timestamp off (the runtime reads it as the 300 s default), so only a positive TTL is written.
+                const seconds = Math.trunc(Number(event.target.value))
+                if (Number.isFinite(seconds) && seconds >= 1) setPath(TTL, seconds)
+              }}
             />
           </label>
         ))}
       </div>
+      <p className="form-hint">
+        A TTL override sends a wsu:Timestamp on every request{inheritedTimestamp === undefined ? ', although the script sends none' : ''}. Leave it empty to inherit; the default TTL is 300 s (5 min).
+      </p>
     </div>
   )
 }

@@ -422,6 +422,41 @@ func TestConfigCatalogEndpointAndImportSettingsFields(t *testing.T) {
 	}
 }
 
+// The timestamp block's presence is what sends a wsu:Timestamp, so clearing the
+// TTL of a draft's timestamp keeps the block (default TTL) instead of pruning it
+// and silently turning the header off, while clearing the TTL of a draft
+// without a timestamp does not create one.
+func TestImportSettingsClearingTimestampTTLKeepsTheTimestampBlock(t *testing.T) {
+	for _, tc := range []struct {
+		name     string
+		imported *dsl.SOAPTimestampConfig
+	}{
+		{name: "imported empty block", imported: &dsl.SOAPTimestampConfig{}},
+		{name: "imported block with ttl", imported: &dsl.SOAPTimestampConfig{TTLSeconds: 120}},
+		{name: "no imported block"},
+	} {
+		t.Run(tc.name, func(t *testing.T) {
+			draft := settingsTestScript()
+			draft.Protocol = "soap"
+			draft.Config.SOAP.Version = "1.1"
+			if tc.imported != nil {
+				draft.Config.SOAP.WSSecurity = &dsl.SOAPWSSecurityConfig{Timestamp: tc.imported}
+			}
+			updated, errs := applyImportSettings(draft, "all", []ImportSettingsChange{settingChange("config.soap.ws_security.timestamp.ttl_seconds", "null")})
+			if len(errs) > 0 {
+				t.Fatalf("clear ttl: %v", errs)
+			}
+			got := updated.Config.SOAP.WSSecurity != nil && updated.Config.SOAP.WSSecurity.Timestamp != nil
+			if want := tc.imported != nil; got != want {
+				t.Fatalf("timestamp present = %v, want %v (ws_security %+v)", got, want, updated.Config.SOAP.WSSecurity)
+			}
+			if got && updated.Config.SOAP.WSSecurity.Timestamp.TTLSeconds != 0 {
+				t.Fatalf("cleared ttl = %d, want 0 (runtime default)", updated.Config.SOAP.WSSecurity.Timestamp.TTLSeconds)
+			}
+		})
+	}
+}
+
 func TestWidenedImportSettingsFamiliesAndCredentialGuards(t *testing.T) {
 	script := settingsTestScript()
 	script.Protocol = "soap"

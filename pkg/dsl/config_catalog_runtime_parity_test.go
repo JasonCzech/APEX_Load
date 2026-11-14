@@ -520,6 +520,19 @@ func TestConfigCatalogThinkTimeForceIsActionLevel(t *testing.T) {
 	}
 }
 
+// The SOAP runtime sends a wsu:Timestamp whenever the timestamp block is
+// present and reads a TTL of 0 or less as five minutes, so the catalog must not
+// promise that 0 turns the header off.
+func TestConfigCatalogSOAPTimestampTTLDescribesTheRuntimeDefault(t *testing.T) {
+	description := strings.ToLower(catalogEntry(t, "config.soap.ws_security.timestamp.ttl_seconds").Description)
+	if strings.Contains(description, "omit") {
+		t.Errorf("timestamp TTL description %q must not say 0 omits the timestamp", description)
+	}
+	if !strings.Contains(description, "300") {
+		t.Errorf("timestamp TTL description %q must name the 300-second default", description)
+	}
+}
+
 func TestConfigCatalogScenarioScopeFollowsOverrideSections(t *testing.T) {
 	for _, path := range []string{"config.java_vuser.runner_command", "config.java_vuser.harness_jar", "config.java_vuser.enabled", "config.java_vuser.work_dir", "config.java_vuser.max_processes", "config.observability.trace_carrier"} {
 		meta := catalogEntry(t, path)
