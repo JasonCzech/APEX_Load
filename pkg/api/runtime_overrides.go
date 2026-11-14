@@ -22,7 +22,7 @@ var runtimeOverrideExactSecretPattern = regexp.MustCompile(`^\{\{\s*secret\.(` +
 var runtimeOverrideSecretReferencePattern = regexp.MustCompile(`\{\{\s*secret\.\s*(` + engine.LogicalSecretNameInputPattern + `)\s*\}\}`)
 var runtimeOverrideAnySecretPattern = regexp.MustCompile(`\{\{\s*secret\.`)
 
-const runtimeOverrideSecretPrefix = "APEX_RUNTIME_OVERRIDE_"
+const runtimeOverrideSecretPrefix = engine.RuntimeOverrideSecretPrefix
 
 // rejectReservedRuntimeOverrideSecretReferences keeps the controller-owned
 // runtime-secret namespace out of user-authored settings. Those deterministic

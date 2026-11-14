@@ -962,6 +962,20 @@ func runtimeSecretRedactionVariants(value string) []string {
 		add(lowerPercentEscapes(percentSpaceEscaped))
 		add(pathEscaped)
 		add(lowerPercentEscapes(pathEscaped))
+		// net/url spells a URL path segment and a userinfo half with their own
+		// escape sets, which differ from both QueryEscape and PathEscape: a
+		// path keeps ";,$&+=:@", a userinfo password keeps "$&+,;=" but
+		// escapes "@" and ":". Request URLs are recorded with URL.String(),
+		// so those are the spellings evidence carries.
+		escapedPath := (&url.URL{Path: candidate}).EscapedPath()
+		userinfoName := url.User(candidate).String()
+		userinfoPassword := strings.TrimPrefix(url.UserPassword("", candidate).String(), ":")
+		add(escapedPath)
+		add(lowerPercentEscapes(escapedPath))
+		add(userinfoName)
+		add(lowerPercentEscapes(userinfoName))
+		add(userinfoPassword)
+		add(lowerPercentEscapes(userinfoPassword))
 		add(base64.StdEncoding.EncodeToString([]byte(candidate)))
 		add(base64.RawStdEncoding.EncodeToString([]byte(candidate)))
 		add(base64.URLEncoding.EncodeToString([]byte(candidate)))
@@ -976,6 +990,18 @@ func runtimeSecretRedactionVariants(value string) []string {
 	// Raw reversible encodings are the most common and retain priority if the
 	// fixed variant budget is exhausted.
 	addEncoded(value, true)
+	// net/http turns https://VALUE@host into "Basic base64(VALUE:)", and an
+	// empty user name with VALUE as the password into base64(":VALUE"). Neither
+	// payload always contains base64(VALUE): the extra byte shifts the
+	// encoding whenever len(VALUE)%3 is 1 (or, for the leading colon, always).
+	add(base64.StdEncoding.EncodeToString([]byte(value + ":")))
+	add(base64.StdEncoding.EncodeToString([]byte(":" + value)))
+	// A secret stored with surrounding whitespace (a pasted trailing newline)
+	// is trimmed wherever the runtime normalizes the field it lands in, such
+	// as a URL target, so the trimmed spelling is what evidence then carries.
+	if trimmed := strings.TrimSpace(value); trimmed != value && len(trimmed) >= minDerivedRuntimeSecretBytes {
+		addEncoded(trimmed, true)
+	}
 
 	// Evidence often contains a response body as text rather than as a parsed
 	// object. In that representation a quote/control character from a secret is
@@ -1002,6 +1028,13 @@ func runtimeSecretRedactionVariants(value string) []string {
 	for _, candidate := range escaped {
 		add(candidate)
 	}
+	// A composite secret (an auth header value, a URL with a userinfo
+	// password, a connection string) can surface in evidence as its credential
+	// part alone, for example when a server echoes the token without its
+	// scheme or a broker error prints only the password.
+	for _, component := range runtimeSecretCredentialComponents(value) {
+		addEncoded(component, false)
+	}
 	// Prioritize representative composite spellings that commonly appear when
 	// neutral JSON/HTML evidence is subsequently URL- or base64-encoded.
 	for _, candidate := range []string{
@@ -1020,6 +1053,76 @@ func runtimeSecretRedactionVariants(value string) []string {
 		addEncoded(candidate, false)
 	}
 	return variants
+}
+
+// minDerivedRuntimeSecretBytes is the shortest spelling derived from a
+// registered value (its trimmed form, or the credential part of a composite)
+// that the matcher also registers. Shorter fragments are too likely to occur
+// in unrelated evidence; the registered value itself is never subject to it.
+const minDerivedRuntimeSecretBytes = 8
+
+// runtimeSecretCredentialAuthSchemes are the authorization schemes whose
+// credential follows the scheme name and a space.
+var runtimeSecretCredentialAuthSchemes = []string{"bearer", "basic", "token", "apikey", "negotiate", "ntlm", "sharedaccesssignature"}
+
+// runtimeSecretConnectionStringKeys name the credential segments of a
+// key=value;key=value connection string (Event Hubs, Service Bus, Azure
+// Storage, ADO.NET and ODBC spellings).
+var runtimeSecretConnectionStringKeys = map[string]struct{}{
+	"sharedaccesskey": {}, "sharedaccesssignature": {}, "accountkey": {},
+	"password": {}, "pwd": {},
+}
+
+// runtimeSecretCredentialComponents returns the credential parts of a
+// composite value: the credential after a leading authorization scheme, the
+// userinfo password of a URL, and the credential segments of a connection
+// string. Parts shorter than minDerivedRuntimeSecretBytes are omitted.
+func runtimeSecretCredentialComponents(value string) []string {
+	trimmed := strings.TrimSpace(value)
+	if trimmed == "" {
+		return nil
+	}
+	var components []string
+	add := func(candidate string) {
+		candidate = strings.TrimSpace(candidate)
+		if len(candidate) < minDerivedRuntimeSecretBytes || candidate == trimmed {
+			return
+		}
+		for _, existing := range components {
+			if existing == candidate {
+				return
+			}
+		}
+		components = append(components, candidate)
+	}
+	if scheme, rest, found := strings.Cut(trimmed, " "); found {
+		for _, known := range runtimeSecretCredentialAuthSchemes {
+			if strings.EqualFold(scheme, known) {
+				add(rest)
+				break
+			}
+		}
+	}
+	if strings.Contains(trimmed, "://") {
+		if parsed, err := url.Parse(trimmed); err == nil && parsed.User != nil {
+			if password, ok := parsed.User.Password(); ok {
+				add(password)
+			}
+		}
+	}
+	if strings.Contains(trimmed, "=") {
+		for _, segment := range strings.Split(trimmed, ";") {
+			key, segmentValue, found := strings.Cut(segment, "=")
+			if !found {
+				continue
+			}
+			normalized := strings.ToLower(strings.TrimSpace(key))
+			if _, credential := runtimeSecretConnectionStringKeys[normalized]; credential {
+				add(segmentValue)
+			}
+		}
+	}
+	return components
 }
 
 func upperJSONUnicodeEscapes(value string) string {

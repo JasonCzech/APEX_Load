@@ -30,7 +30,9 @@ import (
 	"sort"
 	"strconv"
 	"strings"
+	"unicode"
 
+	"github.com/jasonczech/apexload/pkg/credential"
 	"github.com/jasonczech/apexload/pkg/dsl"
 	"github.com/jasonczech/apexload/pkg/engine"
 	"github.com/jasonczech/apexload/pkg/scrub"
@@ -441,7 +443,7 @@ func runtimeFreeTextSecretBearing(key, value string, capability bool) bool {
 	if trimmed == "" {
 		return false
 	}
-	sensitiveKey := sensitiveEnvKey(key) || (capability && credentialCapabilityKey(key))
+	sensitiveKey := runtimeSettingNameCarriesCredential(key, sensitiveEnvKey) || (capability && credentialCapabilityKey(key))
 	if runtimeOverrideExactSecretPattern.MatchString(trimmed) {
 		return sensitiveKey
 	}
@@ -449,6 +451,46 @@ func runtimeFreeTextSecretBearing(key, value string, capability bool) bool {
 		return importSettingTextCarriesCredential(value)
 	}
 	return sensitiveKey || sensitiveEnvValue(value) || importSettingTextCarriesCredential(value)
+}
+
+// bareSessionAuthNameParts are credential-vocabulary words that, in a
+// property key or metadata name, name a session or auth setting (session_id,
+// session.timeout.ms, Solace_JMS_Authentication_Scheme, x-session-affinity,
+// x-auth-request-email) rather than credential material. A name made of
+// one of them plus a credential noun (session_token, auth_token, sessionToken)
+// is still a credential name.
+var bareSessionAuthNameParts = map[string]struct{}{
+	"session": {}, "sessionid": {}, "sid": {}, "auth": {}, "authentication": {},
+}
+
+// runtimeSettingNameCarriesCredential applies rule (a credential name rule) to
+// a free-text property key or metadata name, narrowed for such names: a
+// credential locator name (credential.NonCredentialName) is not one, and the
+// bare session and auth words count only beside a credential noun.
+func runtimeSettingNameCarriesCredential(name string, rule func(string) bool) bool {
+	if credential.NonCredentialName(name) || !rule(name) {
+		return false
+	}
+	parts := strings.FieldsFunc(name, func(r rune) bool {
+		return !(unicode.IsLetter(r) || unicode.IsDigit(r))
+	})
+	kept := make([]string, 0, len(parts))
+	for _, part := range parts {
+		if _, bare := bareSessionAuthNameParts[credential.NormalizeName(part)]; !bare {
+			kept = append(kept, part)
+		}
+	}
+	if len(kept) == len(parts) {
+		return true
+	}
+	return len(kept) > 0 && rule(strings.Join(kept, "_"))
+}
+
+// runtimeMetadataNameCarriesCredential is the gRPC metadata form: the listed
+// credential header names (x-session-id among them) keep their rule, the rest
+// are narrowed.
+func runtimeMetadataNameCarriesCredential(name string) bool {
+	return credential.ListedSensitiveHeader(name) || runtimeSettingNameCarriesCredential(name, scrub.Policy{}.SensitiveHeader)
 }
 
 // credentialCapabilityTails are the final name parts of the Appium
@@ -550,7 +592,7 @@ func runtimeCredentialLeafSecretBearing(leaf runtimeCredentialLeaf) bool {
 	case runtimeCredentialFreeText:
 		return runtimeFreeTextSecretBearing(leaf.key, value, leaf.capability)
 	case runtimeCredentialHeader:
-		return scrub.Policy{}.SensitiveHeader(leaf.key) || sensitiveEnvValue(value)
+		return runtimeMetadataNameCarriesCredential(leaf.key) || sensitiveEnvValue(value)
 	}
 	return false
 }
@@ -991,7 +1033,7 @@ func executionPlanProtocolCredentials(overrides *RuntimeSettingsOverride, add fu
 				add(leaf.path, value, false, leaf.location...)
 			}
 		case runtimeCredentialHeader:
-			if executionPlanHeaderNeedsReference(leaf.key, value) || textHasReservedRuntimeSecretReference(value) {
+			if (runtimeCredentialLeafSecretBearing(leaf) && executionPlanHeaderNeedsReference(leaf.key, value)) || textHasReservedRuntimeSecretReference(value) {
 				add(leaf.path, value, false, leaf.location...)
 			}
 		case runtimeCredentialFreeText:

@@ -1,0 +1,218 @@
+package api
+
+import (
+	"encoding/base64"
+	"net/http"
+	"strings"
+	"testing"
+
+	"github.com/jasonczech/apexload/pkg/dsl"
+	"github.com/jasonczech/apexload/pkg/engine"
+	"github.com/jasonczech/apexload/pkg/protocol"
+)
+
+func TestReplayAndDebugRunWithSealedOverrideOfAnySizeOrShape(t *testing.T) {
+	protocolName := registerReplayAPIProtocol(t, func(action *protocol.Action) (*protocol.Result, error) {
+		return &protocol.Result{StatusCode: 200, Success: true}, nil
+	})
+	server := NewServer(ServerConfig{})
+	stored := server.runner.StoreScript(&dsl.Script{
+		Name:     "sealed override " + t.Name(),
+		Version:  "1.0.0",
+		Protocol: protocolName,
+		Config:   dsl.ScriptConfig{BaseURL: "https://stored.example.test"},
+		Actions:  []dsl.Action{{Name: "fetch", Type: "GET", Method: "GET", Target: "/v1/items"}},
+	})
+	if stored == nil {
+		t.Fatal("StoreScript returned nil")
+	}
+	replayPath := "/api/v1/scripts/" + stored.ID + "/replay"
+	debugPath := "/api/v1/scripts/" + stored.ID + "/debug/sessions"
+	for _, tc := range []struct {
+		name, token, session string
+	}{
+		{"8 KiB token", strings.Repeat("t0k", 2731), "b2200000-0000-4000-8000-000000000011"},
+		{"token that quotes past the rule limit", strings.Repeat("ab.", 1400), "b2200000-0000-4000-8000-000000000012"},
+		{"whitespace-only token", "   ", "b2200000-0000-4000-8000-000000000013"},
+	} {
+		t.Run(tc.name, func(t *testing.T) {
+			override := &RuntimeSettingsOverride{
+				HTTP:           &dsl.HTTPConfig{Auth: dsl.AuthConfig{Type: "bearer", Token: tc.token}},
+				OverrideFields: []string{"http.auth.type", "http.auth.token"},
+			}
+			resp := postReplayAPIJSON(t, server, replayPath, ReplayScriptRequest{RuntimeOverrides: override})
+			if resp.Code != http.StatusOK {
+				t.Fatalf("classic replay status = %d, body = %.400s", resp.Code, resp.Body.String())
+			}
+			if strings.TrimSpace(tc.token) != "" && strings.Contains(resp.Body.String(), tc.token) {
+				t.Fatal("classic replay response carries the sealed token")
+			}
+			resp = postReplayAPIJSON(t, server, debugPath, ScriptDebugStartRequest{ReplaySessionID: tc.session, RuntimeOverrides: override})
+			if resp.Code != http.StatusOK {
+				t.Fatalf("debug start status = %d, body = %.400s", resp.Code, resp.Body.String())
+			}
+			waitForScriptDebugStatus(t, server.scriptDebug, tc.session, ScriptDebugCompleted)
+		})
+	}
+}
+
+func TestDebugStartRejectsInvalidRedactionRuleBeforeStarting(t *testing.T) {
+	protocolName := registerReplayAPIProtocol(t, func(action *protocol.Action) (*protocol.Result, error) {
+		return &protocol.Result{StatusCode: 200, Success: true}, nil
+	})
+	server := NewServer(ServerConfig{})
+	stored := server.runner.StoreScript(&dsl.Script{
+		Name:     "invalid rule " + t.Name(),
+		Version:  "1.0.0",
+		Protocol: protocolName,
+		Config:   dsl.ScriptConfig{BaseURL: "https://stored.example.test"},
+		Actions:  []dsl.Action{{Name: "fetch", Type: "GET", Method: "GET", Target: "/v1/items"}},
+	})
+	resp := postReplayAPIJSON(t, server, "/api/v1/scripts/"+stored.ID+"/debug/sessions", ScriptDebugStartRequest{
+		ReplaySessionID: "b2200000-0000-4000-8000-000000000021",
+		RedactionRules:  []engine.RedactionRule{{Pattern: "   "}},
+	})
+	if resp.Code != http.StatusBadRequest {
+		t.Fatalf("debug start status = %d, want 400; body = %.400s", resp.Code, resp.Body.String())
+	}
+	if _, ok := server.scriptDebug.Get("b2200000-0000-4000-8000-000000000021"); ok {
+		t.Fatal("a session was started for an invalid redaction rule")
+	}
+}
+
+func TestShortSealedOverrideUserNameIsNotMatchedAsBareSubstring(t *testing.T) {
+	script := &dsl.Script{Name: "kafka", Protocol: "kafka", Actions: []dsl.Action{{Name: "send", Type: "produce", Target: "app-orders"}}}
+	const password = "Kafka-pw-7731"
+	override := &RuntimeSettingsOverride{
+		Kafka:          &dsl.KafkaConfig{SASLMechanism: "PLAIN", SASLUsername: "app", SASLPassword: password},
+		OverrideFields: []string{"kafka.sasl_mechanism", "kafka.sasl_username", "kafka.sasl_password"},
+	}
+	protected, values, _, err := protectRuntimeOverrideSecretsWithOptions("test:t1", 0, script, override, true, false, false)
+	if err != nil {
+		t.Fatal(err)
+	}
+	if protected.Kafka.SASLUsername == "app" {
+		t.Fatal("the active SASL user name is no longer sealed for storage")
+	}
+	applied := cloneScriptDefinition(script)
+	if err := applyRuntimeOverrides(applied, protected); err != nil {
+		t.Fatal(err)
+	}
+	referenced, err := filterReferencedRuntimeSecretValues(applied, values)
+	if err != nil {
+		t.Fatal(err)
+	}
+	matcher, err := engine.WithSecretValueRedactionChecked(nil, runtimeSecretValueList(engine.WithoutShortIdentityOverrideSecrets(applied, referenced)))
+	if err != nil {
+		t.Fatal(err)
+	}
+	for _, text := range []string{"Content-Type: application/json", "topic app-orders"} {
+		if got := matcher.ScrubText(text); got != text {
+			t.Errorf("ScrubText(%q) = %q, want unchanged", text, got)
+		}
+	}
+	if got := matcher.ScrubText("pw " + password); strings.Contains(got, password) {
+		t.Errorf("sealed password survived: %q", got)
+	}
+
+}
+
+func TestShortSealedHTTPUserNameKeepsItsBasicCompositeRegistered(t *testing.T) {
+	script := &dsl.Script{Name: "http", Protocol: "http", Actions: []dsl.Action{{Name: "get", Type: "GET", Target: "https://api.example.test/admin/items"}}}
+	const password = "Http-pw-7731"
+	override := &RuntimeSettingsOverride{
+		HTTP:           &dsl.HTTPConfig{Auth: dsl.AuthConfig{Type: "basic", Username: "admin", Password: password}},
+		OverrideFields: []string{"http.auth.type", "http.auth.username", "http.auth.password"},
+	}
+	protected, values, _, err := protectRuntimeOverrideSecretsWithOptions("test:t1", 0, script, override, true, false, false)
+	if err != nil {
+		t.Fatal(err)
+	}
+	applied := cloneScriptDefinition(script)
+	if err := applyRuntimeOverrides(applied, protected); err != nil {
+		t.Fatal(err)
+	}
+	referenced, err := filterReferencedRuntimeSecretValues(applied, values)
+	if err != nil {
+		t.Fatal(err)
+	}
+	matcher, err := engine.WithSecretValueRedactionChecked(nil, runtimeSecretValueList(engine.WithoutShortIdentityOverrideSecrets(applied, referenced)))
+	if err != nil {
+		t.Fatal(err)
+	}
+	if text := "GET https://api.example.test/admin/items"; matcher.ScrubText(text) != text {
+		t.Errorf("the short user name rewrote %q to %q", text, matcher.ScrubText(text))
+	}
+	resolver := overlayRuntimeSecretResolver(referenced, nil)
+	composites := engine.RuntimeProtocolAuthCompositeValues(applied, resolver)
+	basic := base64.StdEncoding.EncodeToString([]byte("admin:" + password))
+	if !strings.Contains(strings.Join(composites, "\n"), basic) {
+		t.Errorf("Basic composite of the pair is not registered: %q", composites)
+	}
+}
+
+func TestLongSealedOverrideUserNameIsStillMatched(t *testing.T) {
+	script := &dsl.Script{Name: "kafka", Protocol: "kafka", Actions: []dsl.Action{{Name: "send", Type: "produce", Target: "orders"}}}
+	override := &RuntimeSettingsOverride{
+		Kafka:          &dsl.KafkaConfig{SASLMechanism: "PLAIN", SASLUsername: "svc-orders-writer", SASLPassword: "Kafka-pw-7731"},
+		OverrideFields: []string{"kafka.sasl_mechanism", "kafka.sasl_username", "kafka.sasl_password"},
+	}
+	protected, values, _, err := protectRuntimeOverrideSecretsWithOptions("test:t1", 0, script, override, true, false, false)
+	if err != nil {
+		t.Fatal(err)
+	}
+	applied := cloneScriptDefinition(script)
+	if err := applyRuntimeOverrides(applied, protected); err != nil {
+		t.Fatal(err)
+	}
+	referenced, err := filterReferencedRuntimeSecretValues(applied, values)
+	if err != nil {
+		t.Fatal(err)
+	}
+	if got := engine.WithoutShortIdentityOverrideSecrets(applied, referenced); len(got) != len(referenced) {
+		t.Fatalf("a user name at the length floor was exempted: %d of %d kept", len(got), len(referenced))
+	}
+}
+
+func TestSessionAndAuthNamedSettingsAreNotSealedButCredentialsAre(t *testing.T) {
+	override := &RuntimeSettingsOverride{
+		JMS: &dsl.JMSConfig{Properties: map[string]string{
+			"session_id":                       "orders-7",
+			"Solace_JMS_Authentication_Scheme": "AUTHENTICATION_SCHEME_BASIC",
+			"session_token":                    "jms-session-tok-1",
+			"password":                         "jms-prop-pw-1",
+		}},
+		GRPC: &dsl.GRPCConfig{Metadata: map[string]string{
+			"x-session-affinity":   "node-3",
+			"x-auth-request-email": "true",
+			"authorization":        "Bearer grpc-token-1",
+			"x-session-id":         "grpc-session-1",
+		}},
+		OverrideFields: []string{"jms.properties", "grpc.metadata"},
+	}
+	protected, values, _, err := protectRuntimeOverrideSecretsWithOptions("test:t1", 0, &dsl.Script{Name: "s"}, override, true, false, false)
+	if err != nil {
+		t.Fatal(err)
+	}
+	sealed := map[string]bool{}
+	for _, value := range values {
+		sealed[value] = true
+	}
+	for key, value := range map[string]string{
+		"session_id": "orders-7", "Solace_JMS_Authentication_Scheme": "AUTHENTICATION_SCHEME_BASIC",
+	} {
+		if sealed[value] || protected.JMS.Properties[key] != value {
+			t.Errorf("jms property %s was sealed", key)
+		}
+	}
+	for key, value := range map[string]string{"x-session-affinity": "node-3", "x-auth-request-email": "true"} {
+		if sealed[value] || protected.GRPC.Metadata[key] != value {
+			t.Errorf("grpc metadata %s was sealed", key)
+		}
+	}
+	for _, value := range []string{"jms-session-tok-1", "jms-prop-pw-1", "Bearer grpc-token-1", "grpc-session-1"} {
+		if !sealed[value] {
+			t.Errorf("credential %q was not sealed", value)
+		}
+	}
+}

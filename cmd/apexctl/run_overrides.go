@@ -13,6 +13,7 @@ import (
 	"slices"
 	"strings"
 	"sync/atomic"
+	"unicode"
 
 	"github.com/jasonczech/apexload/pkg/credential"
 	"github.com/jasonczech/apexload/pkg/dsl"
@@ -356,6 +357,16 @@ func runtimeOverrideCredentials(o *cliRuntimeSettingsOverride) ([]string, error)
 		value     string
 		sensitive bool
 	}
+	// identityPaths are the user-name fields. The controller seals one with
+	// its password, but a short user name is identity, not a secret, and is
+	// not scrubbed as a bare substring (engine.MinBareIdentityRedactionBytes):
+	// "api" or "u" would otherwise garble every message apexctl prints.
+	identityPaths := map[string]struct{}{
+		"http.auth.username": {}, "http.proxy.username": {},
+		"soap.ws_security.username_token.username": {},
+		"browser.http_credentials.username":        {}, "browser.proxy.username": {},
+		"kafka.sasl_username": {}, "jms.username": {}, "network.username": {},
+	}
 	var entries []entry
 	for key, value := range o.Env {
 		entries = append(entries, entry{"env." + key, value, cliSensitiveEnvKey(key) || cliSensitiveValue(value)})
@@ -416,7 +427,6 @@ func runtimeOverrideCredentials(o *cliRuntimeSettingsOverride) ([]string, error)
 	}
 	// Native protocol sections, by the controller's classes
 	// (runtimeProtocolCredentialLeaves in pkg/api).
-	policy := scrub.Policy{}
 	freeText := func(prefix string, values map[string]string) {
 		for key, value := range values {
 			entries = append(entries, entry{prefix + "." + key, value, cliFreeTextSecretBearing(key, value)})
@@ -456,7 +466,7 @@ func runtimeOverrideCredentials(o *cliRuntimeSettingsOverride) ([]string, error)
 	}
 	if g := o.GRPC; g != nil {
 		for name, value := range g.Metadata {
-			entries = append(entries, entry{"grpc.metadata." + name, value, policy.SensitiveHeader(name) || cliSensitiveValue(value)})
+			entries = append(entries, entry{"grpc.metadata." + name, value, cliMetadataNameCarriesCredential(name) || cliSensitiveValue(value)})
 		}
 	}
 	if d := o.Database; d != nil {
@@ -491,6 +501,9 @@ func runtimeOverrideCredentials(o *cliRuntimeSettingsOverride) ([]string, error)
 		}
 	}
 	for _, item := range entries {
+		if _, identity := identityPaths[item.path]; identity && len(strings.TrimSpace(item.value)) < engine.MinBareIdentityRedactionBytes && !cliSensitiveValue(item.value) {
+			continue
+		}
 		if err := add(item.path, item.value, item.sensitive); err != nil {
 			return nil, err
 		}
@@ -658,14 +671,48 @@ func cliFreeTextSecretBearing(key, value string) bool {
 	if trimmed == "" {
 		return false
 	}
+	sensitiveKey := cliSettingNameCarriesCredential(key, cliSensitiveEnvKey)
 	if cliRuntimeOverrideExactSecretPattern.MatchString(trimmed) {
-		return cliSensitiveEnvKey(key)
+		return sensitiveKey
 	}
 	carries := len(cliFreeTextCredentialParts(trimmed)) > 0
 	if cliRuntimeOverrideSecretReferencePattern.MatchString(value) {
 		return carries
 	}
-	return cliSensitiveEnvKey(key) || cliSensitiveValue(value) || carries
+	return sensitiveKey || cliSensitiveValue(value) || carries
+}
+
+// cliBareSessionAuthNameParts, cliSettingNameCarriesCredential and
+// cliMetadataNameCarriesCredential mirror the controller's
+// bareSessionAuthNameParts, runtimeSettingNameCarriesCredential and
+// runtimeMetadataNameCarriesCredential: in a property key or metadata name
+// the bare session and auth words name a setting (session_id,
+// x-session-affinity), not a credential, unless a credential noun follows.
+var cliBareSessionAuthNameParts = map[string]struct{}{
+	"session": {}, "sessionid": {}, "sid": {}, "auth": {}, "authentication": {},
+}
+
+func cliSettingNameCarriesCredential(name string, rule func(string) bool) bool {
+	if credential.NonCredentialName(name) || !rule(name) {
+		return false
+	}
+	parts := strings.FieldsFunc(name, func(r rune) bool {
+		return !(unicode.IsLetter(r) || unicode.IsDigit(r))
+	})
+	kept := make([]string, 0, len(parts))
+	for _, part := range parts {
+		if _, bare := cliBareSessionAuthNameParts[credential.NormalizeName(part)]; !bare {
+			kept = append(kept, part)
+		}
+	}
+	if len(kept) == len(parts) {
+		return true
+	}
+	return len(kept) > 0 && rule(strings.Join(kept, "_"))
+}
+
+func cliMetadataNameCarriesCredential(name string) bool {
+	return credential.ListedSensitiveHeader(name) || cliSettingNameCarriesCredential(name, scrub.Policy{}.SensitiveHeader)
 }
 
 // cliCredentialCapabilityTails and cliCredentialCapabilityKey mirror the

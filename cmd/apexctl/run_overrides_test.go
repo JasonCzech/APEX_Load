@@ -60,7 +60,7 @@ func TestLoadRuntimeOverrides(t *testing.T) {
 		{name: "empty override field", inline: `{"override_fields":[" "]}`, wantErr: "override_fields cannot contain empty field paths"},
 		{name: "reserved secret reference", inline: `{"env":{"TOKEN":"{{secret.APEX_RUNTIME_OVERRIDE_abc}}"}}`, wantErr: "reserved internal secret references"},
 		{name: "reserved secret reference in an unknown field", inline: `{"later":"{{ secret.apex-runtime-override-x }}"}`, wantErr: "reserved internal secret references"},
-		{name: "project secret reference", inline: `{"http":{"auth":{"type":"basic","username":"svc","password":"{{secret.SVC_PASSWORD}}"}}}`, wantRaw: `{"http":{"auth":{"type":"basic","username":"svc","password":"{{secret.SVC_PASSWORD}}"}}}`, wantCredsLen: 1},
+		{name: "project secret reference", inline: `{"http":{"auth":{"type":"basic","username":"svc-account","password":"{{secret.SVC_PASSWORD}}"}}}`, wantRaw: `{"http":{"auth":{"type":"basic","username":"svc-account","password":"{{secret.SVC_PASSWORD}}"}}}`, wantCredsLen: 1},
 		{name: "redaction marker credential", inline: `{"soap":{"ws_security":{"username_token":{"username":"svc","password":"[REDACTED]"}}}}`, wantErr: "soap.ws_security.username_token.password is [REDACTED]"},
 		{name: "redaction marker in a plain field", inline: `{"log":{"level":"[REDACTED]"}}`, wantRaw: `{"log":{"level":"[REDACTED]"}}`},
 		// With override_fields the controller keeps only the listed fields

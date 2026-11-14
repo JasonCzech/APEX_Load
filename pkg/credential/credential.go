@@ -241,6 +241,14 @@ func AlwaysSensitiveHeader(name string) bool {
 	return SensitiveName(name)
 }
 
+// ListedSensitiveHeader reports whether name is one of the fixed header
+// names AlwaysSensitiveHeader protects (authorization, x-api-key,
+// x-session-id, ...), without its SensitiveName fallback.
+func ListedSensitiveHeader(name string) bool {
+	_, ok := alwaysSensitiveHeaders[strings.ToLower(strings.TrimSpace(name))]
+	return ok
+}
+
 // CookieHeader reports whether name carries HTTP cookie state.
 func CookieHeader(name string) bool {
 	_, ok := cookieHeaders[strings.ToLower(strings.TrimSpace(name))]

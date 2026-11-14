@@ -84,6 +84,10 @@ func runtimeSecretValuesForScript(
 	resolver SecretResolver,
 	platformManaged []string,
 ) ([]string, []string, *importedCredentialInspection, error) {
+	// A short typed override user name is identity, not a secret: it stays
+	// sealed for storage but is not matched as a bare substring. Its pair
+	// composites below are still registered.
+	platformManaged = dropShortIdentityOverrideSecretValues(script, resolver, platformManaged)
 	platformManaged = append(platformManaged, runtimeProtocolAuthCompositeValues(script, resolver)...)
 	scriptSourced, plan, err := inspectImportedCredentials(script)
 	if err != nil {
