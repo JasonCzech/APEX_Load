@@ -78,6 +78,7 @@ import {
   groupHiddenPartialTiming,
   groupInheritedRuntimeText,
   groupRunOverrideWithRuntimeRow,
+  groupErrorHandlingEditIsPartial,
   groupRunRuntimeIsPartial,
   runLevelRuntimeSettings,
   type GroupInheritableTextField,
@@ -1429,8 +1430,10 @@ export default function NewTestPage({ activeApplication: workspaceApplication, a
   // keeps executing both booleans as false, so the inherit option cannot be honoured at all.
   // Offering it there is the silent discard this control exists to avoid, so it is disabled and
   // says why instead.
+  // Error-handling edits use partial semantics whenever they are saved as paths (no level pins a
+  // section), so the selects and the inherit label follow groupErrorHandlingEditIsPartial.
   const groupEditPartialRuntime = useMemo(
-    () => Boolean(editingGroup && scenario && groupRunRuntimeIsPartial(
+    () => Boolean(editingGroup && scenario && groupErrorHandlingEditIsPartial(
       editingGroup,
       scenario,
       runDefaultOverrides,
@@ -2731,7 +2734,11 @@ export default function NewTestPage({ activeApplication: workspaceApplication, a
     // the save is written as partial paths, upgrading the v1 row without changing anything else.
     const inheritReset = (groupEditChanges.log_level && !groupEditDraft.log_level.trim())
       || (groupEditChanges.auto_transactions && !groupEditDraft.auto_transactions.trim())
-    const partialGroupRuntime = inheritReset || groupRunRuntimeIsPartial(editingGroup, scenario, runDefaultOverridesRef.current, existingOverride)
+    // An error-handling edit where no level pins a section is written as paths too: a new v1
+    // section would replace the script's retry policy and the other flag (applied whole).
+    const partialGroupRuntime = inheritReset || (groupEditChanges.error_handling
+      ? groupErrorHandlingEditIsPartial(editingGroup, scenario, runDefaultOverridesRef.current, existingOverride)
+      : groupRunRuntimeIsPartial(editingGroup, scenario, runDefaultOverridesRef.current, existingOverride))
     if (partialGroupRuntime) {
       const edits = groupRuntimePathEdits(groupEditDraft, groupEditChanges)
       if (edits.length > 0) {

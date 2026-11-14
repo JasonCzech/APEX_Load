@@ -2040,10 +2040,12 @@ describe('NewTestPage', () => {
     })
     await flushPromises()
 
+    // Nothing pins an error_handling section, so the edited half is its own path: a flags-only
+    // v1 section would be applied whole and replace the script's retry policy and other flag.
     expect(apiMock.createTest).toHaveBeenCalledWith(expect.objectContaining({
       groups: [expect.objectContaining({
         script_id: 'script-1',
-        runtime_settings: { error_handling: { snapshot_on_error: true } },
+        runtime_settings: { error_handling: { snapshot_on_error: true }, override_fields: ['error_handling.snapshot_on_error'] },
       })],
     }))
   })

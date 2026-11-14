@@ -839,6 +839,7 @@ describe('TestHub', () => {
               continue_on_error: true,
               snapshot_on_error: true,
             },
+            override_fields: ['error_handling.continue_on_error', 'error_handling.snapshot_on_error'],
           },
           groups: [{
             name: 'chaos-steady-state',
@@ -4372,11 +4373,13 @@ describe('TestHub', () => {
         target_average_tps: 15,
         max_error_pct: 5,
       }),
+      // Only the two flags are overridden, so each script keeps its own retry policy.
       runtime_settings: {
         error_handling: {
           continue_on_error: true,
           snapshot_on_error: true,
         },
+        override_fields: ['error_handling.continue_on_error', 'error_handling.snapshot_on_error'],
       },
       groups: [expect.objectContaining({
         name: 'chaos-steady-state',
