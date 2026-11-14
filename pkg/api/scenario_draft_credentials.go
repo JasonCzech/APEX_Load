@@ -74,16 +74,60 @@ func scenarioDraftRuntimeRows(document any) []scenarioDraftRuntimeRow {
 
 // scenarioDraftRowCredentials classifies one runtime override row. The
 // builder's form row is the wire row plus UI-only keys, so it is decoded
-// leniently: a field of another shape is skipped (encoding/json completes
-// the rest), and the name-list walk still covers it.
+// leniently: a field of another shape is skipped, and the name-list walk
+// still covers it. encoding/json skips a plain type mismatch but abandons the
+// rest of the document when a field's own decoder fails (config.http.quic
+// must be an object), so each member is decoded on its own, and a member that
+// fails is decoded again member by member down to its leaves: one bad field
+// never hides the credentials beside or after it.
 func scenarioDraftRowCredentials(row map[string]any) []executionPlanTypedCredential {
-	raw, err := json.Marshal(row)
-	if err != nil {
-		return nil
+	var found []executionPlanTypedCredential
+	seen := map[string]bool{}
+	var visit func(wrap func(any) any, value any, depth int)
+	visit = func(wrap func(any) any, value any, depth int) {
+		raw, err := json.Marshal(wrap(value))
+		if err != nil {
+			return
+		}
+		var override RuntimeSettingsOverride
+		decodeErr := json.Unmarshal(raw, &override)
+		for _, credential := range executionPlanTypedCredentials(&override) {
+			key := fmt.Sprint(credential.location...)
+			if !seen[key] {
+				seen[key] = true
+				found = append(found, credential)
+			}
+		}
+		if decodeErr == nil || depth >= 32 {
+			return
+		}
+		switch typed := value.(type) {
+		case map[string]any:
+			for key, child := range typed {
+				key := key
+				visit(func(inner any) any { return wrap(map[string]any{key: inner}) }, child, depth+1)
+			}
+		case []any:
+			for index, child := range typed {
+				index, length := index, len(typed)
+				// Nulls keep the element at its index, so paths stay right.
+				visit(func(inner any) any {
+					elements := make([]any, length)
+					elements[index] = inner
+					return wrap(elements)
+				}, child, depth+1)
+			}
+		}
 	}
-	var override RuntimeSettingsOverride
-	_ = json.Unmarshal(raw, &override)
-	return executionPlanTypedCredentials(&override)
+	keys := make([]string, 0, len(row))
+	for key := range row {
+		keys = append(keys, key)
+	}
+	sort.Strings(keys)
+	for _, key := range keys {
+		visit(func(inner any) any { return map[string]any{key: inner} }, row[key], 0)
+	}
+	return found
 }
 
 // withoutRedactionMasks copies a decoded document without the redaction

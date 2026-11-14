@@ -314,3 +314,28 @@ func TestScenarioDraftReadsWithholdTypedCredentialsStoredEarlier(t *testing.T) {
 		t.Fatalf("document = %s", response.Document)
 	}
 }
+
+// A section whose own decoder fails (config.http.quic must be an object, and
+// its fields numbers) must not hide the typed credentials of the sections
+// after it, on save or on read.
+func TestScenarioDraftCredentialsSurviveASectionThatFailsToDecode(t *testing.T) {
+	rows := map[string]string{
+		"form.runtime_settings.kafka.sasl_password":                      `{"http":{"quic":{"handshake_timeout_ms":""}},"kafka":{"sasl_password":"typed-5"}}`,
+		"form.runtime_settings.soap.ws_security.username_token.password": `{"http":{"quic":"x"},"soap":{"ws_security":{"username_token":{"username":"u","password":"typed-5"}}}}`,
+		"form.runtime_settings.http.default_header_list.X-Api-Key":       `{"http":{"quic":"x","default_header_list":[{"name":"Accept","value":"*/*"},{"name":"X-Api-Key","value":"typed-5"}]}}`,
+	}
+	for path, row := range rows {
+		document := `{"version":3,"form":{"name":"x","runtime_settings":` + row + `,"groups":[]}}`
+		var parsed any
+		if err := json.Unmarshal([]byte(document), &parsed); err != nil {
+			t.Fatalf("%s: %v", path, err)
+		}
+		if problem := scenarioDraftCredentialProblem(parsed, false); !strings.Contains(problem, path) {
+			t.Errorf("save of %s: problem = %q", row, problem)
+		}
+		read := withholdScenarioDraftCredentials(document)
+		if strings.Contains(read, "typed-5") || !strings.Contains(read, path) {
+			t.Errorf("read of %s = %s", row, read)
+		}
+	}
+}
