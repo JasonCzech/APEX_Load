@@ -245,6 +245,89 @@ function writeConfigPath(config: Record<string, unknown>, segments: readonly str
   else current[leaf] = structuredClone(value)
 }
 
+type DefaultHeaderEntry = { name: string; value: string; enabled?: boolean }
+
+function sameHeaderName(left: string, right: string): boolean {
+  return left.trim().toLowerCase() === right.trim().toLowerCase()
+}
+
+function httpSection(config: Record<string, unknown>): Record<string, unknown> {
+  const current = config.http
+  if (current === null || typeof current !== 'object' || Array.isArray(current)) config.http = {}
+  return config.http as Record<string, unknown>
+}
+
+function headerList(http: Record<string, unknown>): DefaultHeaderEntry[] {
+  return Array.isArray(http.default_header_list) ? (http.default_header_list as DefaultHeaderEntry[]) : []
+}
+
+function removeDefaultHeaderMapCopies(http: Record<string, unknown>, name: string, keep?: string) {
+  const map = http.default_headers
+  if (map === null || typeof map !== 'object' || Array.isArray(map)) return
+  const record = map as Record<string, unknown>
+  for (const key of Object.keys(record)) {
+    if (key !== keep && sameHeaderName(key, name)) delete record[key]
+  }
+  if (Object.keys(record).length === 0) delete http.default_headers
+}
+
+function removeDefaultHeaderCopies(config: Record<string, unknown>, name: string) {
+  const http = httpSection(config)
+  const list = headerList(http).filter(entry => !sameHeaderName(entry.name, name))
+  if (list.length > 0) http.default_header_list = list
+  else delete http.default_header_list
+  removeDefaultHeaderMapCopies(http, name)
+}
+
+/**
+ * Promotes one session header the way the controller applies it: the ordered
+ * default_header_list shadows the legacy map at run time (and the Request
+ * defaults editor keeps only the list), so a script with a list gets the value
+ * in its list, rewritten in place or appended; a map-only script keeps one map
+ * key for the name, whatever its case. No value removes the header.
+ */
+function promoteDefaultHeader(config: Record<string, unknown>, name: string, value: unknown) {
+  if (!name.trim()) return
+  if (value === undefined) {
+    removeDefaultHeaderCopies(config, name)
+    return
+  }
+  const text = String(value)
+  const http = httpSection(config)
+  const list = headerList(http)
+  if (list.length > 0) {
+    let rewritten = false
+    const next: DefaultHeaderEntry[] = []
+    for (const entry of list) {
+      if (!sameHeaderName(entry.name, name)) next.push(entry)
+      else if (!rewritten) {
+        rewritten = true
+        next.push({ name: entry.name, value: text })
+      }
+    }
+    if (!rewritten) next.push({ name, value: text })
+    http.default_header_list = next
+    removeDefaultHeaderMapCopies(http, name)
+    return
+  }
+  removeDefaultHeaderMapCopies(http, name, name)
+  const map = http.default_headers
+  http.default_headers = { ...(map && typeof map === 'object' && !Array.isArray(map) ? map as Record<string, unknown> : {}), [name]: text }
+}
+
+/** The script's own default value for a header (the enabled ordered entry first, then the legacy map), matched case-insensitively. */
+export function scriptDefaultHeaderValue(config: ScriptConfig | undefined, name: string): string | undefined {
+  const http = (config as unknown as { http?: Record<string, unknown> } | undefined)?.http
+  if (!http) return undefined
+  const listed = headerList(http).find(entry => sameHeaderName(entry.name, name) && entry.enabled !== false)
+  if (listed) return listed.value
+  if (headerList(http).some(entry => sameHeaderName(entry.name, name))) return undefined
+  const map = http.default_headers
+  if (!map || typeof map !== 'object' || Array.isArray(map)) return undefined
+  const key = Object.keys(map).find(candidate => sameHeaderName(candidate, name))
+  return key === undefined ? undefined : String((map as Record<string, unknown>)[key])
+}
+
 /**
  * Writes the session overrides into a script config, as the Author runtime
  * settings editor would: each overridden path takes the session's value (an
@@ -263,7 +346,17 @@ export function promoteSessionOverrides(config: ScriptConfig, draft?: DebugSessi
       continue
     }
     const segments = wire[0] === 'browser_config' ? ['browser', ...wire.slice(1)] : wire
-    writeConfigPath(next, segments, overrideFieldValue(draft, path))
+    const value = overrideFieldValue(draft, path)
+    if (segments[0] === 'http' && segments[1] === 'default_headers' && segments.length > 2) {
+      promoteDefaultHeader(next, segments.slice(2).join('.'), value)
+    } else {
+      writeConfigPath(next, segments, value)
+      if (segments.length === 2 && segments[0] === 'http' && segments[1] === 'user_agent' && typeof value === 'string' && value.trim() !== '') {
+        // The typed user agent only applies when no default header carries
+        // User-Agent, so promoting it drops those copies.
+        removeDefaultHeaderCopies(next, 'User-Agent')
+      }
+    }
     promoted.push(path)
   }
   return { config: next as unknown as ScriptConfig, promoted, skipped }

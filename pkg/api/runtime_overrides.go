@@ -1320,6 +1320,25 @@ func appendImplicitCompactOverrideFields(fields []string, o *RuntimeSettingsOver
 	return fields
 }
 
+// requireListedRuntimeOverrideEnvValues rejects an override that lists
+// env.KEY in override_fields without an env entry for KEY. A listed env key
+// replaces the {{env.KEY}} template, so an absent entry would blank it
+// silently; an explicit empty string remains a valid value. Env names are
+// case-sensitive, so the lookup is exact.
+func requireListedRuntimeOverrideEnvValues(normalizedFields []string, env map[string]string) error {
+	for _, path := range normalizedFields {
+		if !strings.HasPrefix(path, "env.") {
+			continue
+		}
+		key := strings.TrimPrefix(path, "env.")
+		if _, ok := env[key]; ok {
+			continue
+		}
+		return fmt.Errorf("override_fields lists %q but env has no %q entry; send the value (an empty string clears it)", path, key)
+	}
+	return nil
+}
+
 func applyRuntimeOverridesPartial(script *dsl.Script, overrides *RuntimeSettingsOverride) error {
 	normalized, err := normalizeRuntimeOverrideFields(overrides.OverrideFields)
 	if err != nil {
@@ -1373,14 +1392,109 @@ func applyRuntimeOverridesPartial(script *dsl.Script, overrides *RuntimeSettings
 					return err
 				}
 			}
-			applyJavaVuserOverrideField(&script.Config.JavaVuser, overrides.JavaVuser, path)
+			if err := applyJavaVuserOverrideField(&script.Config.JavaVuser, overrides.JavaVuser, path); err != nil {
+				return err
+			}
 			continue
 		}
 		if err := applyConfigOverrideField(&script.Config, &srcCfg, path); err != nil {
 			return err
 		}
+		reconcileDefaultHeaderOverride(&script.Config.HTTP, &srcCfg.HTTP, path)
 	}
 	return nil
+}
+
+// reconcileDefaultHeaderOverride makes a partial header or user-agent override
+// win over the script's own copies of that header. The ordered
+// default_header_list shadows same-named default_headers map entries at run
+// time, and header names are case-insensitive, so setting only the exact map
+// key would leave the script's value on the wire (or create an ambiguous
+// case-variant map). Only the partial path calls this; v1 whole-section rows
+// replace the http section outright.
+func reconcileDefaultHeaderOverride(dst, src *dsl.HTTPConfig, path string) {
+	switch {
+	case path == "http.default_headers":
+		for name, value := range src.DefaultHeaders {
+			setDefaultHeaderOverride(dst, name, value, true)
+		}
+	case strings.HasPrefix(path, "http.default_headers."):
+		name := strings.TrimPrefix(path, "http.default_headers.")
+		value, present := src.DefaultHeaders[name]
+		setDefaultHeaderOverride(dst, name, value, present)
+	case path == "http.user_agent":
+		if strings.TrimSpace(src.UserAgent) != "" {
+			// The typed user agent only fills User-Agent when no default
+			// header carries it, so the override must clear those copies.
+			removeDefaultHeaderCopies(dst, "User-Agent", "")
+		}
+	}
+}
+
+// setDefaultHeaderOverride applies one overridden default header. With a
+// value it rewrites the first same-named ordered-list entry in place (keeping
+// the authored order) or, when the list does not carry it, keeps only the
+// exact map key; without a value it removes the header from both forms.
+func setDefaultHeaderOverride(dst *dsl.HTTPConfig, name, value string, present bool) {
+	trimmed := strings.TrimSpace(name)
+	if trimmed == "" {
+		return
+	}
+	if !present {
+		removeDefaultHeaderCopies(dst, trimmed, "")
+		return
+	}
+	rewritten := false
+	list := dst.DefaultHeaderList[:0:0]
+	for _, entry := range dst.DefaultHeaderList {
+		if !strings.EqualFold(strings.TrimSpace(entry.Name), trimmed) {
+			list = append(list, entry)
+			continue
+		}
+		if rewritten {
+			continue
+		}
+		rewritten = true
+		list = append(list, dsl.HeaderEntry{Name: entry.Name, Value: value})
+	}
+	if rewritten {
+		dst.DefaultHeaderList = list
+		removeDefaultHeaderMapCopies(dst, trimmed, "")
+		return
+	}
+	removeDefaultHeaderMapCopies(dst, trimmed, name)
+}
+
+func removeDefaultHeaderCopies(dst *dsl.HTTPConfig, name, keepMapKey string) {
+	if len(dst.DefaultHeaderList) > 0 {
+		list := dst.DefaultHeaderList[:0:0]
+		for _, entry := range dst.DefaultHeaderList {
+			if !strings.EqualFold(strings.TrimSpace(entry.Name), name) {
+				list = append(list, entry)
+			}
+		}
+		if len(list) == 0 {
+			list = nil
+		}
+		dst.DefaultHeaderList = list
+	}
+	removeDefaultHeaderMapCopies(dst, name, keepMapKey)
+}
+
+// removeDefaultHeaderMapCopies deletes every default_headers key equal to name
+// case-insensitively except keepMapKey (the exact key an override just set).
+func removeDefaultHeaderMapCopies(dst *dsl.HTTPConfig, name, keepMapKey string) {
+	for key := range dst.DefaultHeaders {
+		if key == keepMapKey {
+			continue
+		}
+		if strings.EqualFold(strings.TrimSpace(key), name) {
+			delete(dst.DefaultHeaders, key)
+		}
+	}
+	if len(dst.DefaultHeaders) == 0 {
+		dst.DefaultHeaders = nil
+	}
 }
 
 func overrideToScriptConfig(overrides *RuntimeSettingsOverride) dsl.ScriptConfig {
@@ -1462,17 +1576,39 @@ func overrideToScriptConfig(overrides *RuntimeSettingsOverride) dsl.ScriptConfig
 	return cfg
 }
 
-func applyJavaVuserOverrideField(dst *dsl.JavaVuserConfig, src *RuntimeJavaVuserOverride, path string) {
+// javaVuserOverrideFieldNames lists the JSON names of RuntimeJavaVuserOverride,
+// the java_vuser.<name> leaves an override may list.
+var javaVuserOverrideFieldNames = func() []string {
+	t := reflect.TypeOf(RuntimeJavaVuserOverride{})
+	names := make([]string, 0, t.NumField())
+	for i := 0; i < t.NumField(); i++ {
+		name, _, _ := strings.Cut(t.Field(i).Tag.Get("json"), ",")
+		if name != "" && name != "-" {
+			names = append(names, name)
+		}
+	}
+	return names
+}()
+
+func applyJavaVuserOverrideField(dst *dsl.JavaVuserConfig, src *RuntimeJavaVuserOverride, path string) error {
 	if dst == nil {
-		return
+		return nil
 	}
 	if path == "java_vuser" {
 		if src == nil {
-			*dst = dsl.JavaVuserConfig{}
-			return
+			// A listed section with no value clears what
+			// RuntimeJavaVuserOverride can carry, leaf by leaf. The
+			// operator-owned fields (enabled, runner, harness, classpath
+			// assets) are not override surface and must survive.
+			for _, name := range javaVuserOverrideFieldNames {
+				if err := applyJavaVuserOverrideField(dst, nil, "java_vuser."+name); err != nil {
+					return err
+				}
+			}
+			return nil
 		}
 		applyJavaVuserRuntimeOverride(dst, src)
-		return
+		return nil
 	}
 	var zeroSrc RuntimeJavaVuserOverride
 	if src != nil {
@@ -1516,7 +1652,13 @@ func applyJavaVuserOverrideField(dst *dsl.JavaVuserConfig, src *RuntimeJavaVuser
 		dst.ParamLeftBrace = zeroSrc.ParamLeftBrace
 	case "param_right_brace":
 		dst.ParamRightBrace = zeroSrc.ParamRightBrace
+	default:
+		// The normalizer accepts every RuntimeJavaVuserOverride field by
+		// reflection; a field without a case here would be accepted and then
+		// silently ignored.
+		return fmt.Errorf("runtime override field %q is not applied by the Java VUser override", path)
 	}
+	return nil
 }
 
 func applyConfigOverrideField(dstCfg, srcCfg *dsl.ScriptConfig, canonicalPath string) error {
@@ -1861,7 +2003,7 @@ func mergeRuntimeSettingsPartial(base, group *RuntimeSettingsOverride) *RuntimeS
 		}
 		if path == "java_vuser" || strings.HasPrefix(path, "java_vuser.") {
 			if base != nil {
-				applyJavaVuserOverrideField(&mergedJavaCfg, base.JavaVuser, path)
+				_ = applyJavaVuserOverrideField(&mergedJavaCfg, base.JavaVuser, path)
 			}
 			continue
 		}
@@ -1874,7 +2016,7 @@ func mergeRuntimeSettingsPartial(base, group *RuntimeSettingsOverride) *RuntimeS
 		}
 		if path == "java_vuser" || strings.HasPrefix(path, "java_vuser.") {
 			if group != nil {
-				applyJavaVuserOverrideField(&mergedJavaCfg, group.JavaVuser, path)
+				_ = applyJavaVuserOverrideField(&mergedJavaCfg, group.JavaVuser, path)
 			}
 			continue
 		}

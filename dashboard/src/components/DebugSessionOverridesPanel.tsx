@@ -17,6 +17,7 @@ import {
   inheritedDebugValue,
   isSessionOverridden,
   resetSessionOverride,
+  scriptDefaultHeaderValue,
   sessionOverrideCount,
   sessionOverrideProvenance,
   sessionOverrideValue,
@@ -227,20 +228,26 @@ export default function DebugSessionOverridesPanel({
           {showHeaders && (
             <div className="full-width debug-session-header-overrides">
               <span>Default headers</span>
-              {headerRows.map(row => (
-                <RuntimeOverrideField key={row.path} path={row.path} label={`Header ${row.name}`} provenance="session_override" overridden onReset={() => reset(row.path)}>
-                  <label>
-                    <span>{row.name}</span>
-                    <input className="settings-input" aria-label={`Header ${row.name}`} autoComplete="off" value={String(row.value ?? '')} onChange={event => set(row.path, event.target.value)} />
-                  </label>
-                </RuntimeOverrideField>
-              ))}
+              {headerRows.map(row => {
+                const scriptValue = scriptDefaultHeaderValue(script.config, row.name)
+                return (
+                  <RuntimeOverrideField key={row.path} path={row.path} label={`Header ${row.name}`} provenance="session_override" overridden onReset={() => reset(row.path)}>
+                    <label>
+                      <span>{row.name}</span>
+                      <input className="settings-input" aria-label={`Header ${row.name}`} autoComplete="off" value={String(row.value ?? '')} onChange={event => set(row.path, event.target.value)} />
+                    </label>
+                    {scriptValue !== undefined && (
+                      <small className="form-hint" data-testid={`debug-session-header-script-value-${row.name}`}>Replaces the script value: {scriptValue}</small>
+                    )}
+                  </RuntimeOverrideField>
+                )
+              })}
               <div className="debug-session-header-add">
                 <input className="settings-input" aria-label="Header name" placeholder="Header name" autoComplete="off" value={headerName} onChange={event => setHeaderName(event.target.value)} />
                 <input className="settings-input" aria-label="Header value" placeholder="Value" autoComplete="off" value={headerValue} onChange={event => setHeaderValue(event.target.value)} />
                 <button type="button" className="btn btn-sm btn-secondary" disabled={!headerName.trim()} onClick={addHeader}>Add header</button>
               </div>
-              <small>Adds to or replaces the script’s default header of the same name for this session.</small>
+              <small>Adds to or replaces the script’s default header of the same name (any letter case) for this session. A header an action sets itself still wins.</small>
             </div>
           )}
           {fields.length === 0 && !showHeaders && groupId !== 'run_logic_pacing' && (

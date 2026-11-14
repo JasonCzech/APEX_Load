@@ -1,6 +1,7 @@
 import { describe, expect, it } from 'vitest'
 
 import {
+  JAVA_VUSER_OVERRIDE_FIELDS,
   RUNTIME_OVERRIDE_SCHEMA,
   RUNTIME_PROTOCOL_OVERRIDE_SECTIONS,
   isRuntimeProtocolSectionApplicable,
@@ -472,13 +473,28 @@ describe('partial runtime overrides (override_fields)', () => {
         return child ? `${field}:${child}` : field
       }).join(' ')
     }
-    const sections = ['base_url', 'results', 'websocket', 'pacing', 'think_time', 'error_handling', 'log', 'run_logic', 'http', 'web_runtime', 'soap', 'browser', 'browser_emulation', 'kafka', 'jms', 'eventhubs', 'grpc', 'database', 'network', 'appium', 'java_http']
+    // The section list is the backend's allow-list, read from the Go source.
+    const overridesGo = readFileSync(`${cwd}/../pkg/api/runtime_overrides.go`, 'utf8') as string
+    const allowList = /var allowedScriptConfigOverrideSections = map\[string\]bool\{([\s\S]*?)\n\}/.exec(overridesGo)?.[1] ?? ''
+    const sections = [...allowList.matchAll(/"(\w+)":\s*true/g)].map(match => match[1])
+    expect(sections.length).toBeGreaterThan(10)
     const root = sections.map(section => {
       const child = kind(defs.ScriptConfig.properties![section])
       if (child && child !== '*') walk(child)
       return child ? `${section}:${child}` : section
     })
     expect(RUNTIME_OVERRIDE_SCHEMA).toEqual({ ScriptConfig: root.join(' '), ...expected })
+  })
+
+  it('keeps the Java VUser override fields in step with RuntimeJavaVuserOverride', async () => {
+    // @ts-expect-error Vitest runs in Node, but the dashboard app tsconfig intentionally omits Node types.
+    const { readFileSync } = await import('node:fs')
+    const cwd = (globalThis as typeof globalThis & { process: { cwd: () => string } }).process.cwd()
+    const runnerGo = readFileSync(`${cwd}/../pkg/api/runner.go`, 'utf8') as string
+    const body = /type RuntimeJavaVuserOverride struct \{([\s\S]*?)\n\}/.exec(runnerGo)?.[1] ?? ''
+    const goFields = [...body.matchAll(/json:"(\w+)/g)].map(match => match[1])
+    expect(goFields.length).toBeGreaterThan(0)
+    expect([...JAVA_VUSER_OVERRIDE_FIELDS].sort()).toEqual([...goFields].sort())
   })
 
   it('normalizes paths exactly as normalizeRuntimeOverrideFields does', () => {

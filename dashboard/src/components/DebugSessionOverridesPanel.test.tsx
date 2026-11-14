@@ -200,6 +200,16 @@ describe('DebugSessionOverridesPanel', () => {
     expect(latest?.http?.default_headers).toEqual({ 'X-Debug': 'trace' })
   })
 
+  it('shows the script value a header override replaces, from the ordered list', async () => {
+    const script: ScriptDefinition = { ...SCRIPT, config: { ...SCRIPT.config, http: { ...SCRIPT.config.http, default_header_list: [{ name: 'X-Env', value: 'prod' }] } } }
+    await render(<Harness script={script} />)
+    await selectGroup('protocol_behavior_session')
+    await typeInto(container.querySelector<HTMLInputElement>('input[aria-label="Header name"]')!, 'x-env')
+    await typeInto(container.querySelector<HTMLInputElement>('input[aria-label="Header value"]')!, 'qa')
+    await act(async () => { [...container.querySelectorAll('button')].find(button => button.textContent === 'Add header')!.click() })
+    expect(container.querySelector('[data-testid="debug-session-header-script-value-x-env"]')?.textContent).toBe('Replaces the script value: prod')
+  })
+
   it('promotes only when there is something to promote, then reports it', async () => {
     await render(<Harness />)
     const promote = () => [...container.querySelectorAll('button')].find(button => button.textContent === 'Promote session overrides to script')

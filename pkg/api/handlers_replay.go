@@ -1,9 +1,12 @@
 package api
 
 import (
+	"bytes"
 	"context"
+	"encoding/json"
 	"errors"
 	"fmt"
+	"io"
 	"log/slog"
 	"net/http"
 	"regexp"
@@ -59,10 +62,61 @@ type ReplayScriptRequest struct {
 	IgnoreThinkTime  *bool                         `json:"ignore_think_time,omitempty"`
 	RuntimeOverrides *RuntimeSettingsOverride      `json:"runtime_overrides,omitempty"`
 	Script           *dsl.Script                   `json:"script,omitempty"`
+	// ExpectedContentRevision, on a stored-script replay without a script
+	// body, is the stored revision the client shows. A different stored
+	// revision answers 409, as on the debug and replay session routes.
+	ExpectedContentRevision string `json:"expected_content_revision,omitempty"`
 	// trustedPreservedImport is server-owned provenance. It is set only when
 	// replaying the unchanged durable script; JSON cannot opt into it.
 	trustedPreservedImport bool
 	storedBaseScript       *dsl.Script
+}
+
+// decodeReplayStartBody decodes a replay or debug start body. The top-level
+// body stays tolerant (bodies may come from other replicas or a dashboard a
+// version ahead), but the runtime_overrides object is decoded strictly: an
+// unknown or misplaced key there would otherwise be dropped, and with
+// override_fields a listed path whose value was dropped clears the script's
+// setting instead of overriding it.
+func decodeReplayStartBody(w http.ResponseWriter, r *http.Request, dst any) bool {
+	if r == nil || r.Body == nil {
+		return true
+	}
+	body, err := io.ReadAll(r.Body)
+	_ = r.Body.Close()
+	if err != nil {
+		var maxBytesErr *http.MaxBytesError
+		if errors.As(err, &maxBytesErr) {
+			writeError(w, http.StatusRequestEntityTooLarge, "request body exceeds the configured size limit")
+			return false
+		}
+		writeError(w, http.StatusBadRequest, fmt.Sprintf("invalid request body: %v", err))
+		return false
+	}
+	if len(bytes.TrimSpace(body)) == 0 {
+		return true
+	}
+	if err := decodeSingleJSONValue(json.NewDecoder(bytes.NewReader(body)), dst, false); err != nil {
+		writeError(w, http.StatusBadRequest, fmt.Sprintf("invalid request body: %v", err))
+		return false
+	}
+	var probe struct {
+		RuntimeOverrides json.RawMessage `json:"runtime_overrides"`
+	}
+	if err := json.Unmarshal(body, &probe); err != nil {
+		writeError(w, http.StatusBadRequest, fmt.Sprintf("invalid request body: %v", err))
+		return false
+	}
+	raw := bytes.TrimSpace(probe.RuntimeOverrides)
+	if len(raw) == 0 || bytes.Equal(raw, []byte("null")) {
+		return true
+	}
+	var strict RuntimeSettingsOverride
+	if err := decodeStrictJSONDecoder(json.NewDecoder(bytes.NewReader(raw)), &strict); err != nil {
+		writeError(w, http.StatusBadRequest, fmt.Sprintf("invalid runtime_overrides: %v", err))
+		return false
+	}
+	return true
 }
 
 func requireNonEmptyReplayBody(w http.ResponseWriter, r *http.Request) bool {
@@ -183,7 +237,12 @@ func (s *Server) applyReplayOrDebugRuntimeOverrides(
 		return nil, nil, nil, false
 	}
 	if len(overrides.OverrideFields) > 0 {
-		if _, err := normalizeRuntimeOverrideFields(overrides.OverrideFields); err != nil {
+		normalized, err := normalizeRuntimeOverrideFields(overrides.OverrideFields)
+		if err != nil {
+			writeError(w, http.StatusBadRequest, err.Error())
+			return nil, nil, nil, false
+		}
+		if err := requireListedRuntimeOverrideEnvValues(normalized, overrides.Env); err != nil {
 			writeError(w, http.StatusBadRequest, err.Error())
 			return nil, nil, nil, false
 		}
@@ -337,7 +396,7 @@ func (s *Server) handleReplayDraftScript(w http.ResponseWriter, r *http.Request)
 	if !requireNonEmptyReplayBody(w, r) {
 		return
 	}
-	if !decodeOptionalJSONBodyAllowingUnknownFields(w, r, &req) {
+	if !decodeReplayStartBody(w, r, &req) {
 		return
 	}
 	if !bindDraftReplayRequestScript(w, req.Script, req.ProjectID) {
@@ -353,7 +412,10 @@ func (s *Server) handleReplayScript(w http.ResponseWriter, r *http.Request) {
 	}
 
 	var req ReplayScriptRequest
-	if !decodeOptionalJSONBodyAllowingUnknownFields(w, r, &req) {
+	if !decodeReplayStartBody(w, r, &req) {
+		return
+	}
+	if stored, ok = s.pinStoredScriptRevision(w, stored, req.ExpectedContentRevision, req.Script != nil); !ok {
 		return
 	}
 
