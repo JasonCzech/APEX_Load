@@ -131,6 +131,9 @@ func (service *testRunnerExecutionPlanService) Validate(plan *storage.ExecutionP
 			if err := validateExecutionPlanRuntimeOverrideSecrets(runtimeOverrides); err != nil {
 				return http.StatusBadRequest, err.Error()
 			}
+			if err := rejectManagedHARArtifactDirOverride(runtimeOverrides); err != nil {
+				return http.StatusBadRequest, "entry runtime_overrides: " + err.Error()
+			}
 			// The row was validated under the current schema, whatever the
 			// client sent, so its keys apply as this schema reads them.
 			entry.RuntimeOverridesSchema = executionPlanRuntimeOverridesSchema

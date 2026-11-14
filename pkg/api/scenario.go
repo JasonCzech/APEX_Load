@@ -285,6 +285,18 @@ func (tr *TestRunner) storeScenarioLockedWithSources(id string, req CreateScenar
 	for i := range req.Groups {
 		req.Groups[i].RuntimeSettings = reconcileGroupRuntimeSecrets(req.Groups[i].RuntimeSettings, existingGroupRuntime(existing, req.Groups[i]))
 	}
+	strippedRoot, err := stripManagedHARArtifactDirOverride(req.RuntimeSettings)
+	if err != nil {
+		return nil, fmt.Errorf("scenario runtime_settings: %w", err)
+	}
+	req.RuntimeSettings = strippedRoot
+	for i := range req.Groups {
+		stripped, stripErr := stripManagedHARArtifactDirOverride(req.Groups[i].RuntimeSettings)
+		if stripErr != nil {
+			return nil, fmt.Errorf("group[%d] runtime_settings: %w", i, stripErr)
+		}
+		req.Groups[i].RuntimeSettings = stripped
+	}
 	protectedRoot, rootValues, _, err := protectLegacyRuntimeOverrideSecrets(id, -1, nil, req.RuntimeSettings)
 	if err != nil {
 		return nil, fmt.Errorf("protect scenario runtime credentials: %w", err)

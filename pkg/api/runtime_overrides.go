@@ -4,6 +4,7 @@ import (
 	"context"
 	"crypto/sha256"
 	"encoding/json"
+	"errors"
 	"fmt"
 	"reflect"
 	"regexp"
@@ -455,10 +456,64 @@ func applyRuntimeOverrides(script *dsl.Script, overrides *RuntimeSettingsOverrid
 	if script == nil || overrides == nil {
 		return nil
 	}
+	// The HAR artifact directory is controller-managed (the run path pins it
+	// from system settings; replay and debug use the script's own value). No
+	// override shape may change it: a whole-section browser_config row keeps
+	// v1 semantics for every other browser field but not this one.
+	harArtifactDir := script.Config.Browser.HARArtifactDir
 	if err := applyRuntimeOverridesLayer(script, overrides); err != nil {
 		return err
 	}
+	script.Config.Browser.HARArtifactDir = harArtifactDir
 	referenceRuntimeOverrideSecretNames(&script.Config, overrides)
+	return nil
+}
+
+// managedHARArtifactDirOverridePath is the browser leaf the controller owns:
+// runs always write HAR files to the system-configured directory.
+const managedHARArtifactDirOverridePath = "browser.har_artifact_dir"
+
+var errManagedHARArtifactDirOverride = errors.New("the HAR artifact directory is managed by the controller (Settings > Archive retention); remove browser.har_artifact_dir from the runtime override")
+
+// overrideFieldsNameManagedHARArtifactDir reports whether override_fields
+// names the controller-managed HAR directory leaf under any accepted alias.
+func overrideFieldsNameManagedHARArtifactDir(fields []string) bool {
+	for _, raw := range fields {
+		if canonical, err := normalizeOneRuntimeOverrideField(raw); err == nil && strings.EqualFold(canonical, managedHARArtifactDirOverridePath) {
+			return true
+		}
+	}
+	return false
+}
+
+// stripManagedHARArtifactDirOverride prepares a runtime override for storage:
+// a new row may not name the managed HAR directory leaf, and a browser_config
+// section drops the value so stored rows never carry a setting runs ignore.
+// The returned override is a clone when it changes.
+func stripManagedHARArtifactDirOverride(overrides *RuntimeSettingsOverride) (*RuntimeSettingsOverride, error) {
+	if overrides == nil {
+		return nil, nil
+	}
+	if overrideFieldsNameManagedHARArtifactDir(overrides.OverrideFields) {
+		return nil, errManagedHARArtifactDirOverride
+	}
+	if overrides.BrowserConfig == nil || overrides.BrowserConfig.HARArtifactDir == "" {
+		return overrides, nil
+	}
+	stripped := cloneRuntimeSettings(overrides)
+	stripped.BrowserConfig.HARArtifactDir = ""
+	return stripped, nil
+}
+
+// rejectManagedHARArtifactDirOverride refuses a row stored verbatim (an
+// execution plan entry) that names or sets the managed HAR directory.
+func rejectManagedHARArtifactDirOverride(overrides *RuntimeSettingsOverride) error {
+	if overrides == nil {
+		return nil
+	}
+	if overrideFieldsNameManagedHARArtifactDir(overrides.OverrideFields) || (overrides.BrowserConfig != nil && strings.TrimSpace(overrides.BrowserConfig.HARArtifactDir) != "") {
+		return errManagedHARArtifactDirOverride
+	}
 	return nil
 }
 

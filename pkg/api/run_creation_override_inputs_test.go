@@ -1,0 +1,181 @@
+package api
+
+import (
+	"net/http"
+	"strings"
+	"testing"
+
+	"github.com/jasonczech/apexload/pkg/dsl"
+)
+
+func managedHARDirBrowserScript(id string) *dsl.Script {
+	on := true
+	return &dsl.Script{ID: id, Name: id, Protocol: "browser", Version: "1.0",
+		Config:  dsl.ScriptConfig{BaseURL: "https://example.test", Browser: dsl.BrowserConfig{Engine: "chromium", Headless: &on, HARCapture: "always", HARArtifactDir: "/script/chosen"}},
+		Actions: []dsl.Action{{Name: "open", Type: "browser_navigate", Target: "/"}}}
+}
+
+func configureManagedHARDir(t *testing.T, runner *TestRunner) string {
+	t.Helper()
+	dir := t.TempDir()
+	settings := runner.GetSystemSettings()
+	settings.ArchiveRetention.HARArtifactDir = dir
+	if _, err := runner.UpdateSystemSettings(settings); err != nil {
+		t.Fatalf("UpdateSystemSettings: %v", err)
+	}
+	return dir
+}
+
+// Load runs always write HAR files to the controller-managed directory: no
+// runtime override shape (v1 section, partial section, partial leaf, root and
+// group layers) can blank or re-point it, while the override's other browser
+// fields still apply.
+func TestCreateTestKeepsManagedHARArtifactDirUnderBrowserOverrides(t *testing.T) {
+	server, _ := newRuntimeOverrideTestServer(t)
+	managed := configureManagedHARDir(t, server.runner)
+	other := t.TempDir()
+	server.runner.StoreScript(managedHARDirBrowserScript("har-pin"))
+	on := true
+	cases := []struct {
+		name       string
+		root       *RuntimeSettingsOverride
+		group      *RuntimeSettingsOverride
+		wantLocale string
+	}{
+		{name: "no override"},
+		{name: "v1 section without the field", group: &RuntimeSettingsOverride{BrowserConfig: &dsl.BrowserConfig{Engine: "chromium", Headless: &on, HARCapture: "always", Locale: "fr-FR"}}, wantLocale: "fr-FR"},
+		{name: "v1 section naming another directory", group: &RuntimeSettingsOverride{BrowserConfig: &dsl.BrowserConfig{Engine: "chromium", Headless: &on, HARCapture: "always", HARArtifactDir: other, Locale: "fr-FR"}}, wantLocale: "fr-FR"},
+		{name: "partial whole section", group: &RuntimeSettingsOverride{BrowserConfig: &dsl.BrowserConfig{Engine: "chromium", Locale: "de-DE"}, OverrideFields: []string{"browser"}}, wantLocale: "de-DE"},
+		{name: "partial leaf", group: &RuntimeSettingsOverride{BrowserConfig: &dsl.BrowserConfig{HARArtifactDir: other}, OverrideFields: []string{"browser_config.har_artifact_dir"}}},
+		{name: "partial unrelated leaf", group: &RuntimeSettingsOverride{BrowserConfig: &dsl.BrowserConfig{Locale: "de-DE"}, OverrideFields: []string{"browser.locale"}}, wantLocale: "de-DE"},
+		{
+			name:       "root and group layers",
+			root:       &RuntimeSettingsOverride{BrowserConfig: &dsl.BrowserConfig{HARArtifactDir: other}, OverrideFields: []string{"browser.har_artifact_dir"}},
+			group:      &RuntimeSettingsOverride{BrowserConfig: &dsl.BrowserConfig{Locale: "it-IT"}, OverrideFields: []string{"browser.locale"}},
+			wantLocale: "it-IT",
+		},
+	}
+	for _, tc := range cases {
+		t.Run(tc.name, func(t *testing.T) {
+			test, err := server.runner.CreateTest(CreateTestRequest{
+				Name:            "HAR pin " + tc.name,
+				Duration:        "1m",
+				RuntimeSettings: tc.root,
+				Groups:          []CreateGroupEntry{{Name: "A", ScriptID: "har-pin", VUsers: 1, RuntimeSettings: tc.group}},
+			})
+			if err != nil {
+				t.Fatalf("CreateTest: %v", err)
+			}
+			browser := test.Groups[0].script.Config.Browser
+			if browser.HARArtifactDir != managed {
+				t.Fatalf("har_artifact_dir = %q, want the managed directory %q", browser.HARArtifactDir, managed)
+			}
+			if tc.wantLocale != "" && browser.Locale != tc.wantLocale {
+				t.Fatalf("locale = %q, want %q (other browser overrides must still apply)", browser.Locale, tc.wantLocale)
+			}
+		})
+	}
+}
+
+// A stored scenario never carries the managed HAR directory: a new row naming
+// the leaf is refused, and a browser_config section drops the value while its
+// other fields are kept and the run still uses the managed directory.
+func TestStoreScenarioRefusesManagedHARArtifactDirOverride(t *testing.T) {
+	server, _ := newRuntimeOverrideTestServer(t)
+	managed := configureManagedHARDir(t, server.runner)
+	server.runner.StoreScript(managedHARDirBrowserScript("har-store"))
+
+	_, err := server.runner.StoreScenario(CreateScenarioRequest{Name: "leaf", Duration: "1m", ScenarioMode: "vuser_driven",
+		Groups: []CreateGroupEntry{{Name: "A", ScriptID: "har-store", VUsers: 1, RuntimeSettings: &RuntimeSettingsOverride{
+			BrowserConfig: &dsl.BrowserConfig{HARArtifactDir: "/elsewhere"}, OverrideFields: []string{"browser.har_artifact_dir"},
+		}}}})
+	if err == nil || !strings.Contains(err.Error(), "browser.har_artifact_dir") {
+		t.Fatalf("StoreScenario with the managed leaf = %v, want a refusal naming browser.har_artifact_dir", err)
+	}
+
+	on := true
+	scenario, err := server.runner.StoreScenario(CreateScenarioRequest{Name: "section", Duration: "1m", ScenarioMode: "vuser_driven",
+		Groups: []CreateGroupEntry{{Name: "A", ScriptID: "har-store", VUsers: 1, RuntimeSettings: &RuntimeSettingsOverride{
+			BrowserConfig: &dsl.BrowserConfig{Engine: "chromium", Headless: &on, HARArtifactDir: "/elsewhere", Locale: "fr-FR"},
+		}}}})
+	if err != nil {
+		t.Fatalf("StoreScenario with a v1 browser section: %v", err)
+	}
+	stored := scenario.Scripts[0].RuntimeSettings
+	if stored == nil || stored.BrowserConfig == nil || stored.BrowserConfig.HARArtifactDir != "" || stored.BrowserConfig.Locale != "fr-FR" {
+		t.Fatalf("stored browser_config = %+v, want locale kept and har_artifact_dir dropped", stored)
+	}
+	test, err := server.runner.CreateTest(CreateTestRequest{ScenarioID: scenario.ID})
+	if err != nil {
+		t.Fatalf("CreateTest: %v", err)
+	}
+	if got := test.Groups[0].script.Config.Browser.HARArtifactDir; got != managed {
+		t.Fatalf("har_artifact_dir = %q, want %q", got, managed)
+	}
+}
+
+func TestValidateExecutionPlanRejectsManagedHARArtifactDirOverride(t *testing.T) {
+	for name, row := range map[string]map[string]any{
+		"v1 section value": {"browser_config": map[string]any{"har_artifact_dir": "/elsewhere"}},
+		"partial leaf":     {"browser_config": map[string]any{"har_artifact_dir": "/elsewhere"}, "override_fields": []string{"browser.har_artifact_dir"}},
+	} {
+		t.Run(name, func(t *testing.T) {
+			status, message := validateExecutionPlanRow(t, row)
+			if status != http.StatusBadRequest || !strings.Contains(message, "HAR artifact directory") {
+				t.Fatalf("validation = (%d, %q), want 400 about the managed HAR directory", status, message)
+			}
+		})
+	}
+	if status, message := validateExecutionPlanRow(t, map[string]any{"browser_config": map[string]any{"locale": "fr-FR"}}); status != 0 && status != http.StatusOK {
+		t.Fatalf("a browser row without the field = (%d, %q), want accepted", status, message)
+	}
+}
+
+// Shard validation and the archive report read the goals the group executes,
+// so the snapshot reflects run_logic overrides rather than the stored script.
+func TestCreateTestSnapshotsRunLogicGoalsAfterRuntimeOverrides(t *testing.T) {
+	server, _ := newRuntimeOverrideTestServer(t)
+	withGoal := httpScript("goal-script", "Goal")
+	withGoal.Config.RunLogic.GlobalIterations = 50
+	server.runner.StoreScript(withGoal)
+	server.runner.StoreScript(httpScript("plain-script", "Plain"))
+	twoShards := []GeneratorShardSummary{{}, {}}
+
+	create := func(t *testing.T, scriptID string, rs *RuntimeSettingsOverride) TestGroup {
+		t.Helper()
+		test, err := server.runner.CreateTest(CreateTestRequest{Name: "goals", Duration: "1m",
+			Groups: []CreateGroupEntry{{Name: "A", ScriptID: scriptID, VUsers: 1, RuntimeSettings: rs}}})
+		if err != nil {
+			t.Fatalf("CreateTest: %v", err)
+		}
+		return test.Groups[0]
+	}
+
+	t.Run("v1 run_logic section without the goal clears it", func(t *testing.T) {
+		group := create(t, "goal-script", &RuntimeSettingsOverride{RunLogic: &dsl.RunLogicConfig{Iterations: 0}})
+		if group.script.Config.RunLogic.GlobalIterations != 0 {
+			t.Fatalf("precondition: executed script global_iterations = %d", group.script.Config.RunLogic.GlobalIterations)
+		}
+		if group.RunLogicGoals != nil {
+			t.Fatalf("RunLogicGoals = %+v, want nil", group.RunLogicGoals)
+		}
+		if err := validateDistributedShardRunGoals(group, twoShards); err != nil {
+			t.Fatalf("two shards refused for a goal the run does not execute: %v", err)
+		}
+	})
+	t.Run("override raises the goal", func(t *testing.T) {
+		group := create(t, "goal-script", &RuntimeSettingsOverride{RunLogic: &dsl.RunLogicConfig{GlobalIterations: 500}, OverrideFields: []string{"run_logic.global_iterations"}})
+		if group.RunLogicGoals == nil || group.RunLogicGoals.GlobalIterations != 500 {
+			t.Fatalf("RunLogicGoals = %+v, want global_iterations 500", group.RunLogicGoals)
+		}
+	})
+	t.Run("override adds a goal", func(t *testing.T) {
+		group := create(t, "plain-script", &RuntimeSettingsOverride{RunLogic: &dsl.RunLogicConfig{MaxTransactions: 40}, OverrideFields: []string{"run_logic.max_transactions"}})
+		if group.RunLogicGoals == nil || group.RunLogicGoals.MaxTransactions != 40 {
+			t.Fatalf("RunLogicGoals = %+v, want max_transactions 40", group.RunLogicGoals)
+		}
+		if err := validateDistributedShardRunGoals(group, twoShards); err == nil {
+			t.Fatal("two shards accepted for a run with a shared transaction goal")
+		}
+	})
+}

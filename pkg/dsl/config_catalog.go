@@ -2974,10 +2974,10 @@ var canonicalConfigCatalog = withScenarioScopePolicy([]ConfigFieldMeta{
 		Group:       ConfigGroupErrorsLoggingDiagnostics,
 		Subgroup:    "Browser diagnostics",
 		Label:       "HAR artifact directory",
-		Description: "Optional sub-directory for retained HAR artifacts.",
+		Description: "Directory where script replay writes HAR working files. Load runs always use the controller's managed HAR artifact directory, so runtime overrides cannot set it.",
 		Type:        ConfigFieldTypeString,
 		Protocols:   protoBrowser,
-		Scopes:      allScopes,
+		Scopes:      []string{ConfigScopeAuthor},
 	},
 	{
 		Path:        "config.browser.capture_screenshots",
