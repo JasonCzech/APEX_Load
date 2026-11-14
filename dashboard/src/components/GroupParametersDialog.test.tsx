@@ -102,9 +102,8 @@ describe('GroupParametersDialog', () => {
     await act(async () => {
       (listButtons[1] as HTMLButtonElement).click()
     })
-    const valuesLabel = Array.from(dialog.querySelectorAll('label')).find(label => label.textContent?.includes('Inline Values'))
-    expect(valuesLabel).toBeDefined()
-    const valuesInput = valuesLabel?.querySelector('textarea') as HTMLTextAreaElement
+    const valuesInput = dialog.querySelector('textarea[aria-label="Values for Region"]') as HTMLTextAreaElement
+    expect(valuesInput).not.toBeNull()
     await act(async () => {
       const setter = Object.getOwnPropertyDescriptor(HTMLTextAreaElement.prototype, 'value')?.set
       setter?.call(valuesInput, 'east\nwest\ncentral')
@@ -194,9 +193,7 @@ describe('GroupParametersDialog', () => {
     await act(async () => {
       (listButtons[1] as HTMLButtonElement).click()
     })
-    const valuesInput = Array.from(dialog.querySelectorAll('label'))
-      .find(label => label.textContent?.includes('Inline Values'))
-      ?.querySelector('textarea') as HTMLTextAreaElement
+    const valuesInput = dialog.querySelector('textarea[aria-label="Values for Region"]') as HTMLTextAreaElement
     await act(async () => {
       const setter = Object.getOwnPropertyDescriptor(HTMLTextAreaElement.prototype, 'value')?.set
       setter?.call(valuesInput, 'client-value')
@@ -253,9 +250,7 @@ describe('GroupParametersDialog', () => {
     await act(async () => {
       (listButtons[1] as HTMLButtonElement).click()
     })
-    const valuesInput = Array.from(dialog.querySelectorAll('label'))
-      .find(label => label.textContent?.includes('Inline Values'))
-      ?.querySelector('textarea') as HTMLTextAreaElement
+    const valuesInput = dialog.querySelector('textarea[aria-label="Values for Region"]') as HTMLTextAreaElement
     await act(async () => {
       const setter = Object.getOwnPropertyDescriptor(HTMLTextAreaElement.prototype, 'value')?.set
       setter?.call(valuesInput, 'client-value')
@@ -356,9 +351,7 @@ describe('GroupParametersDialog', () => {
     await act(async () => {
       ;(listButtons[1] as HTMLButtonElement).click()
     })
-    const valuesInput = Array.from(dialog.querySelectorAll('label'))
-      .find(label => label.textContent?.includes('Inline Values'))
-      ?.querySelector('textarea') as HTMLTextAreaElement
+    const valuesInput = dialog.querySelector('textarea[aria-label="Values for Region"]') as HTMLTextAreaElement
     await act(async () => {
       const setter = Object.getOwnPropertyDescriptor(HTMLTextAreaElement.prototype, 'value')?.set
       setter?.call(valuesInput, 'east\nwest\nnorth')

@@ -1,6 +1,6 @@
 import { describe, expect, expectTypeOf, it } from 'vitest'
 
-import type { JsonRequestBody } from './generated/openapi'
+import type { JsonRequestBody, JsonSuccessResponseBody } from './generated/openapi'
 import type {
   BrowserConfig,
   BrowserGeolocation,
@@ -51,8 +51,10 @@ type GeneratedRunLogic = NonNullable<GeneratedConfig['run_logic']>
 type GeneratedMetadata = NonNullable<GeneratedScript['metadata']>
 type GeneratedRuntimePolicy = NonNullable<GeneratedMetadata['runtime_policy']>
 type GeneratedImportMetadata = NonNullable<GeneratedMetadata['import']>
-type GeneratedParameter = NonNullable<GeneratedScript['parameters']>[number]
-type GeneratedDataSource = NonNullable<GeneratedScript['data_sources']>[number]
+type GeneratedStoredScript = NonNullable<NonNullable<JsonSuccessResponseBody<'handleUpdateScript', '200'>>['script']>
+type GeneratedCreateParameter = NonNullable<GeneratedScript['parameters']>[number]
+type GeneratedParameter = NonNullable<GeneratedStoredScript['parameters']>[number]
+type GeneratedDataSource = NonNullable<GeneratedStoredScript['data_sources']>[number]
 
 describe('ScriptDefinition runtime contract', () => {
   it('keeps handwritten editor keys aligned with the generated create-script contract', () => {
@@ -176,10 +178,18 @@ describe('ScriptDefinition runtime contract', () => {
     expect(roundTrip.actions[0].control?.do_while).toBe(true)
   })
 
+  it('keeps data source and parameter definitions aligned with generated stored contracts', () => {
+    expectTypeOf<ScriptDataSource>().toEqualTypeOf<GeneratedDataSource>()
+    expectTypeOf<ScriptParameterDefinition>().toEqualTypeOf<GeneratedParameter>()
+  })
+
+  it('requires first_row_header on data sources', () => {
+    expectTypeOf<ScriptDataSource['first_row_header']>().toEqualTypeOf<boolean>()
+    expectTypeOf<ScriptParameterDefinition['random_algorithm']>().toEqualTypeOf<string | undefined>()
+  })
+
   it('models the supported parameter time dialects within the generated contract', () => {
-    expectTypeOf<keyof ScriptDataSource>().toEqualTypeOf<keyof GeneratedDataSource>()
-    expectTypeOf<keyof ScriptParameterDefinition>().toEqualTypeOf<keyof GeneratedParameter>()
-    expectTypeOf<ScriptParameterDefinition['format_dialect']>().toEqualTypeOf<'java_simple_date_format' | 'loadrunner_strftime' | undefined>()
-    expectTypeOf<ScriptParameterDefinition['format_dialect']>().toExtend<GeneratedParameter['format_dialect']>()
+    expectTypeOf<'java_simple_date_format' | 'loadrunner_strftime' | undefined>().toExtend<ScriptParameterDefinition['format_dialect']>()
+    expectTypeOf<ScriptParameterDefinition['format_dialect']>().toExtend<GeneratedCreateParameter['format_dialect']>()
   })
 })

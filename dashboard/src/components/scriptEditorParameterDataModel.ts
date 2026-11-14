@@ -9,6 +9,8 @@ import {
   stringifyInlineData,
 } from './scriptEditorUtils'
 import { applyParameterTypeDefaults } from './scriptParameterFormat'
+import { getCachedDslParameterCatalog, pruneParameterForType } from './dslParameterCatalog'
+import { FALLBACK_DSL_PARAMETER_CATALOG } from './dslParameterCatalogFallback'
 import { normalizeParameterDataLookup } from './scriptEditorImportModel'
 
 type ScriptData = ScriptDefinition
@@ -360,6 +362,9 @@ export function resolveBuiltinParameterRequest(
   const requested = sanitizeVarName(requestedName)
   const index = parameters.findIndex(parameter => sanitizeVarName(parameter.name || '') === requested)
   if (index >= 0) return { parameters, index, name: parameters[index].name || requested, reused: true, existingType: parameters[index].type || 'list' }
-  const created = applyParameterTypeDefaults({ ...EMPTY_PARAMETER, ...typeConfig, name: requested, type: parameterType }, parameterType)
+  const created = pruneParameterForType(
+    applyParameterTypeDefaults({ ...EMPTY_PARAMETER, ...typeConfig, name: requested, type: parameterType }, parameterType),
+    getCachedDslParameterCatalog() ?? FALLBACK_DSL_PARAMETER_CATALOG,
+  )
   return { parameters: [...parameters, created], index: parameters.length, name: requested, reused: false }
 }

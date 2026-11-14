@@ -87,14 +87,17 @@ export function isBuiltinParameterType(type?: string | null): boolean {
 }
 
 // applyParameterTypeDefaults normalizes a parameter when its type changes, seeding the
-// type-specific defaults (start/step/length/format) and the structural runtime fields.
+// type-specific defaults (start/step/length/format/range) and the structural runtime fields.
 export function applyParameterTypeDefaults(current: ParameterConfig, nextType: string): ParameterConfig {
+  const needsRandomRange = nextType === 'random_number' && current.min === undefined && current.max === undefined
   return {
     ...current,
     type: nextType,
     update: current.update || 'each_iteration',
     selection: current.selection || 'sequential',
     on_exhaustion: current.on_exhaustion || 'wrap',
+    min: needsRandomRange ? 0 : current.min,
+    max: needsRandomRange ? 100 : current.max,
     start: nextType === 'current_iteration' ? (current.start ?? 1) : current.start,
     step: (nextType === 'counter' || nextType === 'current_iteration') ? (current.step || 1) : current.step,
     length: nextType === 'random_string' ? (current.length || 12) : current.length,

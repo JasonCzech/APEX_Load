@@ -108,7 +108,7 @@ describe('ParameterSettingsBody inline values', () => {
     ))
     const textarea = container.querySelector('textarea') as HTMLTextAreaElement
     setTextareaValue(textarea, '')
-    expect(onUpdate).toHaveBeenCalledWith('values', [])
+    expect(onUpdate).toHaveBeenCalledWith('values', undefined)
   })
 })
 
@@ -272,7 +272,7 @@ describe('ParameterSettingsBody numeric fields and format dialects', () => {
     setInputValue(findInput('Start'), '')
     setInputValue(findInput('End'), '')
     setInputValue(findInput('Step'), '')
-    setInputValue(findInput('Pad Width'), '')
+    setInputValue(findInput('Pad width'), '')
 
     expect(onUpdateCounter).toHaveBeenCalledWith('start', undefined)
     expect(onUpdateCounter).toHaveBeenCalledWith('end', undefined)
@@ -283,11 +283,11 @@ describe('ParameterSettingsBody numeric fields and format dialects', () => {
     act(() => root.render(
       <ParameterSettingsBody parameter={{ name: 't', type: 'date_time', offset_seconds: 60 }} onUpdate={onUpdateTime} />,
     ))
-    setInputValue(findInput('Offset Seconds'), '')
+    setInputValue(findInput('Offset seconds'), '')
     expect(onUpdateTime).toHaveBeenCalledWith('offset_seconds', undefined)
   })
 
-  it('labels an imported dialect and keeps it until the format changes', () => {
+  it('renders an imported dialect format as a raw input in override mode and exposes Format syntax in authoring Settings', () => {
     const onUpdate = vi.fn()
     act(() => root.render(
       <ParameterSettingsBody
@@ -296,50 +296,112 @@ describe('ParameterSettingsBody numeric fields and format dialects', () => {
       />,
     ))
 
-    const select = container.querySelector('select[aria-label="Parameter format preset"]') as HTMLSelectElement
-    expect(select.value).toBe('__dialect__')
-    expect(select.options[0].textContent).toBe('LoadRunner strftime format (imported)')
-    expect(container.querySelector('[aria-label="Imported format"]')?.textContent).toBe('%Y-%m-%d')
-    expect(container.querySelector('input[aria-label="Custom parameter format"]')).toBeNull()
+    expect((container.querySelector('input[aria-label="Format for ts"]') as HTMLInputElement).value).toBe('%Y-%m-%d')
+    expect(container.querySelector('input[aria-label="Custom format for ts"]')).toBeNull()
     expect(onUpdate).not.toHaveBeenCalled()
+
+    const script: ScriptDefinition = {
+      name: 'fmt',
+      version: '1',
+      protocol: 'http',
+      config: { base_url: 'https://example.test' },
+      actions: [],
+      data_sources: [],
+      parameters: [{ name: 'ts', type: 'date_time', format: '%Y-%m-%d', format_dialect: 'loadrunner_strftime' }],
+    }
+    const onParamUpdate = vi.fn()
+    act(() => root.render(
+      <ParameterDefinitionsSection
+        focusedSourceName={null}
+        isOpen
+        onAddParameter={vi.fn()}
+        onRemoveParameter={vi.fn()}
+        onSelectParameter={vi.fn()}
+        onToggleOpen={vi.fn()}
+        onUpdateParameter={onParamUpdate}
+        selectedParameterIdx={null}
+        script={script}
+      />,
+    ))
+    const expandBtn = container.querySelector('button[aria-label^="Expand source "]') as HTMLButtonElement | null
+    if (expandBtn) {
+      act(() => {
+        expandBtn.click()
+      })
+    }
+    const settingsBtn = container.querySelector('button[aria-label="Open settings for ts"]') as HTMLButtonElement
+    act(() => {
+      settingsBtn.click()
+    })
+    const syntaxSelect = document.body.querySelector('select[aria-label="Format syntax for ts"]') as HTMLSelectElement
+    expect(syntaxSelect).not.toBeNull()
+    expect(syntaxSelect.value).toBe('loadrunner_strftime')
+    expect(Array.from(syntaxSelect.options).find(option => option.value === 'loadrunner_strftime')?.textContent).toBe('LoadRunner strftime')
+    expect(onParamUpdate).not.toHaveBeenCalled()
   })
 
-  it('clears the dialect when a Go preset is chosen', () => {
+  it('clears the dialect when Go layout is chosen in authoring Settings', () => {
     const onUpdate = vi.fn()
+    const script: ScriptDefinition = {
+      name: 'fmt',
+      version: '1',
+      protocol: 'http',
+      config: { base_url: 'https://example.test' },
+      actions: [],
+      data_sources: [],
+      parameters: [{ name: 'ts', type: 'date_time', format: '%Y-%m-%d', format_dialect: 'loadrunner_strftime' }],
+    }
     act(() => root.render(
-      <ParameterSettingsBody
-        parameter={{ name: 'ts', type: 'date_time', format: '%Y-%m-%d', format_dialect: 'loadrunner_strftime' }}
-        onUpdate={onUpdate}
+      <ParameterDefinitionsSection
+        focusedSourceName={null}
+        isOpen
+        onAddParameter={vi.fn()}
+        onRemoveParameter={vi.fn()}
+        onSelectParameter={vi.fn()}
+        onToggleOpen={vi.fn()}
+        onUpdateParameter={onUpdate}
+        selectedParameterIdx={null}
+        script={script}
       />,
     ))
-
-    const select = container.querySelector('select[aria-label="Parameter format preset"]') as HTMLSelectElement
+    const expandBtn = container.querySelector('button[aria-label^="Expand source "]') as HTMLButtonElement | null
+    if (expandBtn) {
+      act(() => {
+        expandBtn.click()
+      })
+    }
+    const settingsBtn = container.querySelector('button[aria-label="Open settings for ts"]') as HTMLButtonElement
     act(() => {
-      select.value = '2006-01-02'
-      select.dispatchEvent(new Event('change', { bubbles: true }))
+      settingsBtn.click()
     })
 
-    expect(onUpdate).toHaveBeenCalledWith('format', '2006-01-02')
-    expect(onUpdate).toHaveBeenCalledWith('format_dialect', undefined)
+    const syntaxSelect = document.body.querySelector('select[aria-label="Format syntax for ts"]') as HTMLSelectElement
+    act(() => {
+      syntaxSelect.value = ''
+      syntaxSelect.dispatchEvent(new Event('change', { bubbles: true }))
+    })
+
+    expect(onUpdate).toHaveBeenCalledWith(0, 'format_dialect', undefined)
   })
 
-  it('clears the dialect when Custom Go layout is chosen', () => {
+  it('offers Custom Go layout when no dialect is set', () => {
     const onUpdate = vi.fn()
     act(() => root.render(
       <ParameterSettingsBody
-        parameter={{ name: 't', type: 'time', format: '%H:%M', format_dialect: 'loadrunner_strftime' }}
+        parameter={{ name: 't', type: 'time', format: '15:04:05' }}
         onUpdate={onUpdate}
       />,
     ))
 
-    const select = container.querySelector('select[aria-label="Parameter format preset"]') as HTMLSelectElement
+    const select = container.querySelector('select[aria-label="Format for t"]') as HTMLSelectElement
     act(() => {
       select.value = '__custom__'
       select.dispatchEvent(new Event('change', { bubbles: true }))
     })
 
     expect(onUpdate).toHaveBeenCalledWith('format', '15:04:05')
-    expect(onUpdate).toHaveBeenCalledWith('format_dialect', undefined)
+    expect(container.querySelector('input[aria-label="Custom format for t"]')).not.toBeNull()
+    expect(onUpdate.mock.calls.some(call => call[0] === 'format_dialect')).toBe(false)
   })
 
   it('leaves format_dialect alone when none is set', () => {
@@ -351,7 +413,7 @@ describe('ParameterSettingsBody numeric fields and format dialects', () => {
       />,
     ))
 
-    const select = container.querySelector('select[aria-label="Parameter format preset"]') as HTMLSelectElement
+    const select = container.querySelector('select[aria-label="Format for ts"]') as HTMLSelectElement
     act(() => {
       select.value = '20060102'
       select.dispatchEvent(new Event('change', { bubbles: true }))
@@ -359,5 +421,24 @@ describe('ParameterSettingsBody numeric fields and format dialects', () => {
 
     expect(onUpdate).toHaveBeenCalledWith('format', '20060102')
     expect(onUpdate.mock.calls.some(call => call[0] === 'format_dialect')).toBe(false)
+  })
+
+  it('offers reset to script value when the inherited definition is supplied', () => {
+    const onUpdate = vi.fn()
+    act(() => root.render(
+      <ParameterSettingsBody
+        parameter={{ name: 'n', type: 'random_number', min: 1, max: 50 }}
+        inherited={{ name: 'n', type: 'random_number', min: 1, max: 9 }}
+        onUpdate={onUpdate}
+      />,
+    ))
+
+    expect(container.querySelector('button[aria-label="Reset Minimum to script value"]')).toBeNull()
+    expect(container.textContent).toContain('Script value: 9')
+    const resetMax = container.querySelector('button[aria-label="Reset Maximum to script value"]') as HTMLButtonElement
+    act(() => {
+      resetMax.click()
+    })
+    expect(onUpdate).toHaveBeenCalledWith('max', undefined)
   })
 })

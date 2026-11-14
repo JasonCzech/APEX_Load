@@ -206,6 +206,8 @@ import { ActionEditor, ValidationEvidencePanel } from './ScriptEditorActionEdito
 import { setHTTPActionVersion } from './httpActionVersionModel'
 import type { HTTP3UpgradeScope } from './HTTPVersionReplayEvidence'
 import { isBuiltinParameterType, applyParameterTypeDefaults } from './scriptParameterFormat'
+import { getCachedDslParameterCatalog, pruneParameterForType } from './dslParameterCatalog'
+import { FALLBACK_DSL_PARAMETER_CATALOG } from './dslParameterCatalogFallback'
 import {
   continuesEditBurst,
   createScriptEditorDispatchers,
@@ -4204,7 +4206,7 @@ export default function ScriptEditor({ scriptId, initialScript, initialAuthoring
         id: replaySessionId, scriptName: currentScript.name, transactions: captureDebugTransactionDefinitions(currentScript), options: structuredClone({ ...replayOptions, startPaused, liveTableSeedsText: undefined }), breakpoints: structuredClone(payload.breakpoints), iterations: requestedIterations ?? 1,
         target: debugRunTarget(replayOptions.runtimeOverrides, currentScript.config), draft: scriptEditorDirty, dataSourceCount: currentScript.data_sources?.length || 0,
         failurePolicy: debugContinuesAfterFailure(replayOptions, currentScript) ? 'Continue on error' : 'Stop on error',
-        inputs: (currentScript.parameters || []).map(p => ({ name: p.name, source: p.data_source || p.type, selection: p.selection || 'default', update: p.update, startRow: p.start_row, seed: p.seed })),
+        inputs: (currentScript.parameters || []).map(p => ({ name: p.name, source: p.data_source || p.type, selection: p.selection || 'default', update: p.update, startRow: p.start_row, seed: p.seed ?? undefined })),
       }
       const replayGroup = payload.group_name || `${currentScript.name || 'script'}-replay`
       nativeReplaySessionIdRef.current = null
@@ -5667,7 +5669,11 @@ export default function ScriptEditor({ scriptId, initialScript, initialAuthoring
   const addParameter = (type = 'list') => {
     const parameters = script.parameters || []
     const name = ensureUniqueParameterName(`param_${parameters.length + 1}`, parameters)
-    replaceScriptWithHistory({ ...script, parameters: [...parameters, applyParameterTypeDefaults({ ...EMPTY_PARAMETER, name, type }, type)] })
+    const created = pruneParameterForType(
+      applyParameterTypeDefaults({ ...EMPTY_PARAMETER, name, type }, type),
+      getCachedDslParameterCatalog() ?? FALLBACK_DSL_PARAMETER_CATALOG,
+    )
+    replaceScriptWithHistory({ ...script, parameters: [...parameters, created] })
     setSelectedParameterIdx(parameters.length)
     setOpenDataEditor(null)
   }
@@ -5701,13 +5707,10 @@ export default function ScriptEditor({ scriptId, initialScript, initialAuthoring
       nextDataEditorIdx = findDataSourceIndexByName(nextSources, nextDataSourceName)
     }
 
-    const createdParameter: ParameterConfig = {
-      ...applyParameterTypeDefaults({ ...EMPTY_PARAMETER, ...parameter, name, type }, type),
-      ...parameter,
-      name,
-      type,
-      data_source: nextDataSourceName,
-    }
+    const createdParameter: ParameterConfig = pruneParameterForType(
+      { ...parameter, name, type, data_source: nextDataSourceName },
+      getCachedDslParameterCatalog() ?? FALLBACK_DSL_PARAMETER_CATALOG,
+    )
 
     replaceScriptWithHistory({
       ...script,
@@ -8911,7 +8914,7 @@ export default function ScriptEditor({ scriptId, initialScript, initialAuthoring
                   draft: scriptEditorDirty,
                   dataSourceCount: currentScript.data_sources?.length || 0,
                   failurePolicy: debugContinuesAfterFailure(replayOptions, currentScript) ? 'Continue on error' : 'Stop on error',
-                  inputs: (currentScript.parameters || []).map(p => ({ name: p.name, source: p.data_source || p.type, selection: p.selection || 'default', update: p.update, startRow: p.start_row, seed: p.seed })),
+                  inputs: (currentScript.parameters || []).map(p => ({ name: p.name, source: p.data_source || p.type, selection: p.selection || 'default', update: p.update, startRow: p.start_row, seed: p.seed ?? undefined })),
                 }
                 const initialReport = response.session?.report && Array.isArray(response.session.report.events) ? response.session.report : null
                 const initialStatus = response.session?.status

@@ -4692,18 +4692,96 @@ describe('ScriptEditor', () => {
     })
 
     const dialog = container.querySelector('[aria-label="Parameters"]')
-    const typeSelect = dialog?.querySelector('select[aria-label="Parameter Type for session_id"]')
-    const readonlyType = dialog?.querySelector('.parameter-type-readonly[aria-label="Parameter Type for session_id: Counter"]')
+    const typeSelect = dialog?.querySelector('select[aria-label="Type for session_id"]')
+    const readonlyType = dialog?.querySelector('.parameter-type-readonly[aria-label="Type for session_id: Counter"]')
 
     expect(typeSelect).toBeNull()
     expect(readonlyType).not.toBeNull()
     expect(readonlyType?.textContent).toContain('Counter')
     expect(readonlyType?.textContent).toContain('counter')
     expect(container.textContent).toContain('Identity')
-    expect(container.textContent).toContain('Type Options')
-    expect((dialog?.querySelector('input[placeholder="start"]') as HTMLInputElement | null)?.value).toBe('100')
-    expect((dialog?.querySelector('input[placeholder="step"]') as HTMLInputElement | null)?.value).toBe('1')
-    expect(dialog?.querySelector('select[aria-label="Update Cadence for session_id"]')).not.toBeNull()
+    expect(container.textContent).toContain('Generated value')
+    expect((dialog?.querySelector('input[aria-label="Start for session_id"]') as HTMLInputElement | null)?.value).toBe('100')
+    expect((dialog?.querySelector('input[aria-label="Step for session_id"]') as HTMLInputElement | null)?.value).toBe('1')
+    expect(dialog?.querySelector('select[aria-label="Update cadence for session_id"]')).not.toBeNull()
+  })
+
+  it('a counter parameter can be made unique from the settings tab', async () => {
+    await act(async () => {
+      root.render(<ScriptEditor initialScript={initialScript} initialFocusedSection="parameter-data" />)
+    })
+
+    const selectionSelect = container.querySelector('select[aria-label="Selection for session_id"]') as HTMLSelectElement | null
+    expect(selectionSelect).not.toBeNull()
+    expect(Array.from(selectionSelect!.options).map(option => option.value)).toEqual(['sequential', 'unique'])
+
+    const selectSetter = Object.getOwnPropertyDescriptor(HTMLSelectElement.prototype, 'value')?.set
+    await act(async () => {
+      selectSetter?.call(selectionSelect, 'unique')
+      selectionSelect!.dispatchEvent(new Event('change', { bubbles: true }))
+    })
+
+    expect(container.textContent).toContain('A unique counter needs a block size.')
+    const blockSizeInput = container.querySelector('input[aria-label="Block size for session_id"]') as HTMLInputElement | null
+    expect(blockSizeInput).not.toBeNull()
+    await act(async () => {
+      changeInputValue(blockSizeInput!, '10')
+    })
+
+    const saveButton = Array.from(container.querySelectorAll('button')).find(button => button.textContent?.includes('Save Script'))
+    await act(async () => {
+      saveButton?.dispatchEvent(new MouseEvent('click', { bubbles: true }))
+      await Promise.resolve()
+    })
+    const savedScript = apiMock.createScript.mock.calls[apiMock.createScript.mock.calls.length - 1]?.[0] as ScriptDefinition
+    expect(savedScript.parameters?.[0]).toMatchObject({
+      name: 'session_id',
+      type: 'counter',
+      selection: 'unique',
+      step: 1,
+      block_size: 10,
+    })
+  })
+
+  it('auto allocation is authorable on a unique file parameter', async () => {
+    const fileScript: ScriptDefinition = {
+      ...initialScript,
+      data_sources: [{ name: 'users', type: 'csv', inline_data: 'username\nalice\nbob\ncharlie\n', first_row_header: true, strategy: 'sequential' }],
+      parameters: [{ name: 'username', type: 'file', data_source: 'users', column: 'username', selection: 'sequential' }],
+    }
+    await act(async () => {
+      root.render(<ScriptEditor initialScript={fileScript} initialFocusedSection="parameter-data" />)
+    })
+
+    const autoAllocate = container.querySelector('input[aria-label="Allocate blocks automatically for username"]') as HTMLInputElement | null
+    expect(autoAllocate).not.toBeNull()
+    expect(autoAllocate!.disabled).toBe(true)
+
+    const selectionSelect = container.querySelector('select[aria-label="Selection for username"]') as HTMLSelectElement
+    const selectSetter = Object.getOwnPropertyDescriptor(HTMLSelectElement.prototype, 'value')?.set
+    await act(async () => {
+      selectSetter?.call(selectionSelect, 'unique')
+      selectionSelect.dispatchEvent(new Event('change', { bubbles: true }))
+    })
+
+    const enabledAutoAllocate = container.querySelector('input[aria-label="Allocate blocks automatically for username"]') as HTMLInputElement
+    expect(enabledAutoAllocate.disabled).toBe(false)
+    await act(async () => {
+      enabledAutoAllocate.click()
+    })
+    expect(enabledAutoAllocate.checked).toBe(true)
+
+    const saveButton = Array.from(container.querySelectorAll('button')).find(button => button.textContent?.includes('Save Script'))
+    await act(async () => {
+      saveButton?.dispatchEvent(new MouseEvent('click', { bubbles: true }))
+      await Promise.resolve()
+    })
+    const savedScript = apiMock.createScript.mock.calls[apiMock.createScript.mock.calls.length - 1]?.[0] as ScriptDefinition
+    expect(savedScript.parameters?.[0]).toMatchObject({
+      name: 'username',
+      selection: 'unique',
+      auto_allocate: true,
+    })
   })
 
   it('selects a newly added parameter from the Parameters sidebar', async () => {
@@ -4736,7 +4814,7 @@ describe('ScriptEditor', () => {
     const dialog = document.body.querySelector('.add-parameter-dialog') as HTMLElement | null
     expect(dialog).not.toBeNull()
     const createButton = Array.from(dialog?.querySelectorAll('button') || []).find(button =>
-      button.textContent?.trim() === 'Create Parameter',
+      button.textContent?.trim() === 'Create parameter',
     )
     expect(createButton).toBeTruthy()
     await act(async () => {
@@ -4770,13 +4848,13 @@ describe('ScriptEditor', () => {
     const dialog = document.body.querySelector('.add-parameter-dialog') as HTMLElement | null
     expect(dialog).not.toBeNull()
 
-    const nameInput = dialog?.querySelector('input[aria-label="Parameter Name"]') as HTMLInputElement | null
+    const nameInput = dialog?.querySelector('input[aria-label="Parameter name"]') as HTMLInputElement | null
     expect(nameInput).not.toBeNull()
     await act(async () => {
       changeInputValue(nameInput!, 'customer_email')
     })
 
-    const fileInput = dialog?.querySelector('input[aria-label="Import Data File"]') as HTMLInputElement | null
+    const fileInput = dialog?.querySelector('input[aria-label="Import data file"]') as HTMLInputElement | null
     expect(fileInput).not.toBeNull()
     const csvFile = {
       name: 'customers.csv',
@@ -4791,11 +4869,11 @@ describe('ScriptEditor', () => {
 
     expect(dialog?.textContent).toContain('customers.csv')
     expect(dialog?.textContent).toContain('2 rows · 2 columns')
-    const columnSelect = dialog?.querySelector('select[aria-label="Column"]') as HTMLSelectElement | null
+    const columnSelect = dialog?.querySelector('select[aria-label="Column for customer_email"]') as HTMLSelectElement | null
     expect(columnSelect?.value).toBe('email')
 
     const createButton = Array.from(dialog?.querySelectorAll('button') || []).find(button =>
-      button.textContent?.trim() === 'Create Parameter',
+      button.textContent?.trim() === 'Create parameter',
     )
     await act(async () => {
       createButton?.dispatchEvent(new MouseEvent('click', { bubbles: true }))
@@ -4805,6 +4883,160 @@ describe('ScriptEditor', () => {
     expect(container.querySelector('.parameter-sidebar-item.selected')?.textContent).toContain('customer_email')
     expect(container.textContent).toContain('{{param.customer_email}}')
     expect(container.textContent).toContain('customers.csv')
+  })
+
+  it('creating a uuid parameter stores no inert fields', async () => {
+    const emptyScript: ScriptDefinition = {
+      ...initialScript,
+      parameters: [],
+    }
+    await act(async () => {
+      root.render(<ScriptEditor initialScript={emptyScript} initialFocusedSection="parameter-data" />)
+    })
+
+    const addButton = Array.from(container.querySelectorAll('.parameter-workspace-actions button')).find(button =>
+      button.textContent?.trim() === '+ Add Parameter',
+    )
+    await act(async () => {
+      addButton?.dispatchEvent(new MouseEvent('click', { bubbles: true }))
+    })
+
+    const dialog = document.body.querySelector('.add-parameter-dialog') as HTMLElement
+    const nameInput = dialog.querySelector('input[aria-label="Parameter name"]') as HTMLInputElement
+    const typeSelect = dialog.querySelector('select[aria-label="New parameter type"]') as HTMLSelectElement
+    const selectSetter = Object.getOwnPropertyDescriptor(HTMLSelectElement.prototype, 'value')?.set
+    await act(async () => {
+      changeInputValue(nameInput, 'corr_id')
+      selectSetter?.call(typeSelect, 'uuid')
+      typeSelect.dispatchEvent(new Event('change', { bubbles: true }))
+    })
+
+    const createButton = Array.from(dialog.querySelectorAll('button')).find(button =>
+      button.textContent?.trim() === 'Create parameter',
+    )
+    await act(async () => {
+      createButton?.dispatchEvent(new MouseEvent('click', { bubbles: true }))
+    })
+
+    const saveButton = Array.from(container.querySelectorAll('button')).find(button => button.textContent?.includes('Save Script'))
+    await act(async () => {
+      saveButton?.dispatchEvent(new MouseEvent('click', { bubbles: true }))
+      await Promise.resolve()
+    })
+
+    const savedScript = apiMock.createScript.mock.calls[apiMock.createScript.mock.calls.length - 1]?.[0] as ScriptDefinition
+    expect(savedScript.parameters).toEqual([
+      {
+        name: 'corr_id',
+        type: 'uuid',
+        update: 'each_iteration',
+      },
+    ])
+  })
+
+  it('creating a counter offers unique selection and block size', async () => {
+    const emptyScript: ScriptDefinition = {
+      ...initialScript,
+      parameters: [],
+    }
+    await act(async () => {
+      root.render(<ScriptEditor initialScript={emptyScript} initialFocusedSection="parameter-data" />)
+    })
+
+    const addButton = Array.from(container.querySelectorAll('.parameter-workspace-actions button')).find(button =>
+      button.textContent?.trim() === '+ Add Parameter',
+    )
+    await act(async () => {
+      addButton?.dispatchEvent(new MouseEvent('click', { bubbles: true }))
+    })
+
+    const dialog = document.body.querySelector('.add-parameter-dialog') as HTMLElement
+    const nameInput = dialog.querySelector('input[aria-label="Parameter name"]') as HTMLInputElement
+    const typeSelect = dialog.querySelector('select[aria-label="New parameter type"]') as HTMLSelectElement
+    const selectSetter = Object.getOwnPropertyDescriptor(HTMLSelectElement.prototype, 'value')?.set
+    await act(async () => {
+      changeInputValue(nameInput, 'seq_id')
+      selectSetter?.call(typeSelect, 'counter')
+      typeSelect.dispatchEvent(new Event('change', { bubbles: true }))
+    })
+
+    const selectionSelect = dialog.querySelector('select[aria-label="Selection for seq_id"]') as HTMLSelectElement | null
+    expect(selectionSelect).not.toBeNull()
+    expect(Array.from(selectionSelect!.options).map(option => option.value)).toEqual(['sequential', 'unique'])
+    await act(async () => {
+      selectSetter?.call(selectionSelect, 'unique')
+      selectionSelect!.dispatchEvent(new Event('change', { bubbles: true }))
+    })
+    expect(dialog.textContent).toContain('A unique counter needs a block size.')
+    expect(dialog.querySelector('input[aria-label="Block size for seq_id"]')).not.toBeNull()
+  })
+
+  it('the add dialog previews the unsaved parameter', async () => {
+    const emptyScript: ScriptDefinition = {
+      ...initialScript,
+      parameters: [],
+    }
+    const capturedPreviewBodies: Array<{ name?: string; parameters?: ScriptDefinition['parameters'] }> = []
+    const fetchSpy = vi.spyOn(globalThis, 'fetch').mockImplementation(async (input, init) => {
+      const url = typeof input === 'string' ? input : input instanceof URL ? input.toString() : input.url
+      if (url.includes('/dsl/parameter-preview')) {
+        capturedPreviewBodies.push(JSON.parse(String(init?.body)) as { name?: string; parameters?: ScriptDefinition['parameters'] })
+        return new Response(JSON.stringify({ resolved: true, masked: false, value: '42', note: 'engine' }), {
+          status: 200,
+          headers: { 'Content-Type': 'application/json' },
+        })
+      }
+      return new Response('{}', { status: 404, headers: { 'Content-Type': 'application/json' } })
+    })
+    try {
+      await act(async () => {
+        root.render(<ScriptEditor initialScript={emptyScript} initialFocusedSection="parameter-data" />)
+      })
+
+      const addButton = Array.from(container.querySelectorAll('.parameter-workspace-actions button')).find(button =>
+        button.textContent?.trim() === '+ Add Parameter',
+      )
+      await act(async () => {
+        addButton?.dispatchEvent(new MouseEvent('click', { bubbles: true }))
+      })
+
+      const dialog = document.body.querySelector('.add-parameter-dialog') as HTMLElement
+      const nameInput = dialog.querySelector('input[aria-label="Parameter name"]') as HTMLInputElement
+      const typeSelect = dialog.querySelector('select[aria-label="New parameter type"]') as HTMLSelectElement
+      const selectSetter = Object.getOwnPropertyDescriptor(HTMLSelectElement.prototype, 'value')?.set
+      await act(async () => {
+        changeInputValue(nameInput, 'preview_num')
+        selectSetter?.call(typeSelect, 'random_number')
+        typeSelect.dispatchEvent(new Event('change', { bubbles: true }))
+      })
+
+      const previewButton = Array.from(dialog.querySelectorAll('button')).find(button =>
+        button.textContent?.trim() === 'Preview value',
+      ) as HTMLButtonElement | undefined
+      expect(previewButton).toBeDefined()
+      await act(async () => {
+        previewButton!.click()
+        await Promise.resolve()
+        await Promise.resolve()
+      })
+
+      const capturedPreviewBody = capturedPreviewBodies[capturedPreviewBodies.length - 1]
+      expect(capturedPreviewBody?.name).toBe('preview_num')
+      expect(capturedPreviewBody?.parameters).toEqual(
+        expect.arrayContaining([expect.objectContaining({ name: 'preview_num', type: 'random_number' })]),
+      )
+      const revealButton = Array.from(dialog.querySelectorAll('button')).find(button =>
+        button.textContent?.trim() === 'Reveal value',
+      ) as HTMLButtonElement | undefined
+      if (revealButton) {
+        await act(async () => {
+          revealButton.click()
+        })
+      }
+      expect(dialog.querySelector('output')?.textContent).toBe('42')
+    } finally {
+      fetchSpy.mockRestore()
+    }
   })
 
   it('runs auto parameterization from the Parameters tab into the script JSON source tab', async () => {
@@ -5965,8 +6197,8 @@ describe('ScriptEditor', () => {
     expect(selectedDataView?.textContent).not.toContain('alice')
 
     await activateParameterInfoTab(container)
-    expect(container.querySelector('.parameter-info-panel select[aria-label="Parameter Type for bbclink01"]')).toBeNull()
-    const readonlyFileType = container.querySelector('.parameter-info-panel .parameter-type-readonly[aria-label="Parameter Type for bbclink01: File"]')
+    expect(container.querySelector('.parameter-info-panel select[aria-label="Type for bbclink01"]')).toBeNull()
+    const readonlyFileType = container.querySelector('.parameter-info-panel .parameter-type-readonly[aria-label="Type for bbclink01: File"]')
     expect(readonlyFileType).not.toBeNull()
     expect(readonlyFileType?.textContent).toContain('file')
     const columnSelect = container.querySelector('.parameter-info-panel select[aria-label="Column for bbclink01"]') as HTMLSelectElement | null
@@ -6031,8 +6263,8 @@ describe('ScriptEditor', () => {
     expect(infoPanel).not.toBeNull()
     expect(infoPanel?.querySelector('input[aria-label="Parameter name"]')).not.toBeNull()
     expect(infoPanel?.textContent).toContain('Identity')
-    expect(infoPanel?.textContent).toContain('Behavior')
-    expect(infoPanel?.textContent).toContain('Data Mapping')
+    expect(infoPanel?.textContent).toContain('Values and selection')
+    expect(infoPanel?.textContent).toContain('Allocation')
     expect(infoPanel?.textContent).toContain('File Type')
     expect(infoPanel?.textContent).toContain('Delimiter')
     expect(infoPanel?.textContent).toContain('First row is header')
@@ -6045,43 +6277,43 @@ describe('ScriptEditor', () => {
     expect(statValue('Distinct mapped values')).toBe('2')
 
     const selectValueSetter = Object.getOwnPropertyDescriptor(HTMLSelectElement.prototype, 'value')?.set
-    const cadence = container.querySelector('select[aria-label="Update Cadence for city"]') as HTMLSelectElement | null
+    const cadence = container.querySelector('select[aria-label="Update cadence for city"]') as HTMLSelectElement | null
     expect(cadence?.value).toBe('each_iteration')
     await act(async () => {
       selectValueSetter?.call(cadence, 'once')
       cadence?.dispatchEvent(new Event('input', { bubbles: true }))
       cadence?.dispatchEvent(new Event('change', { bubbles: true }))
     })
-    expect((container.querySelector('select[aria-label="Update Cadence for city"]') as HTMLSelectElement | null)?.value).toBe('once')
+    expect((container.querySelector('select[aria-label="Update cadence for city"]') as HTMLSelectElement | null)?.value).toBe('once')
 
-    const strategy = container.querySelector('select[aria-label="Iteration Strategy for city"]') as HTMLSelectElement | null
+    const strategy = container.querySelector('select[aria-label="Selection for city"]') as HTMLSelectElement | null
     expect(strategy?.value).toBe('sequential')
     await act(async () => {
       selectValueSetter?.call(strategy, 'unique')
       strategy?.dispatchEvent(new Event('input', { bubbles: true }))
       strategy?.dispatchEvent(new Event('change', { bubbles: true }))
     })
-    expect((container.querySelector('select[aria-label="Iteration Strategy for city"]') as HTMLSelectElement | null)?.value).toBe('unique')
+    expect((container.querySelector('select[aria-label="Selection for city"]') as HTMLSelectElement | null)?.value).toBe('unique')
 
-    const linkedStrategy = container.querySelector('select[aria-label="Iteration Strategy for city"]') as HTMLSelectElement | null
-    expect(Array.from(linkedStrategy?.options || []).map(option => option.textContent)).toContain('Same Row As Parameter')
+    const linkedStrategy = container.querySelector('select[aria-label="Selection for city"]') as HTMLSelectElement | null
+    expect(Array.from(linkedStrategy?.options || []).map(option => option.textContent)).toContain('Same row as parameter')
     await act(async () => {
       selectValueSetter?.call(linkedStrategy, 'same_line_as')
       linkedStrategy?.dispatchEvent(new Event('input', { bubbles: true }))
       linkedStrategy?.dispatchEvent(new Event('change', { bubbles: true }))
     })
-    expect((container.querySelector('select[aria-label="Iteration Strategy for city"]') as HTMLSelectElement | null)?.value).toBe('same_line_as')
-    const sameRowSelect = container.querySelector('select[aria-label="Same Row As for city"]') as HTMLSelectElement | null
+    expect((container.querySelector('select[aria-label="Selection for city"]') as HTMLSelectElement | null)?.value).toBe('same_line_as')
+    const sameRowSelect = container.querySelector('select[aria-label="Same row as for city"]') as HTMLSelectElement | null
     expect(sameRowSelect?.value).toBe('market')
 
-    const exhaustion = container.querySelector('select[aria-label="On Exhaustion for city"]') as HTMLSelectElement | null
-    expect(Array.from(exhaustion?.options || []).map(option => option.textContent)).toContain('Continue With Last Row')
+    const exhaustion = container.querySelector('select[aria-label="On exhaustion for city"]') as HTMLSelectElement | null
+    expect(Array.from(exhaustion?.options || []).map(option => option.textContent)).toContain('Continue with last row')
     await act(async () => {
       selectValueSetter?.call(exhaustion, 'last')
       exhaustion?.dispatchEvent(new Event('input', { bubbles: true }))
       exhaustion?.dispatchEvent(new Event('change', { bubbles: true }))
     })
-    expect((container.querySelector('select[aria-label="On Exhaustion for city"]') as HTMLSelectElement | null)?.value).toBe('last')
+    expect((container.querySelector('select[aria-label="On exhaustion for city"]') as HTMLSelectElement | null)?.value).toBe('last')
 
     const saveButton = Array.from(container.querySelectorAll('button')).find(button => button.textContent?.includes('Save Script'))
     await act(async () => {
@@ -6274,9 +6506,9 @@ describe('ScriptEditor', () => {
     expect(parameterDialog?.textContent).not.toContain('Users.csv')
     expect(parameterDialog?.textContent).not.toContain('Passwords.dat')
     expect(container.querySelector('.parameter-sidebar-card')?.textContent).toContain('File')
-    expect(container.querySelector('.parameter-sidebar-card')?.textContent).toContain('Current Iteration')
-    expect(parameterDialog?.querySelector('select[aria-label="Parameter Type for username"]')).toBeNull()
-    expect(parameterDialog?.querySelector('.parameter-type-readonly[aria-label="Parameter Type for username: File"]')?.textContent).toContain('file')
+    expect(container.querySelector('.parameter-sidebar-card')?.textContent).toContain('Current iteration')
+    expect(parameterDialog?.querySelector('select[aria-label="Type for username"]')).toBeNull()
+    expect(parameterDialog?.querySelector('.parameter-type-readonly[aria-label="Type for username: File"]')?.textContent).toContain('file')
     await activateParameterDataTab(container)
     const selectedDataView = container.querySelector('.parameter-data-selected-view') as HTMLDivElement | null
     expect(selectedDataView?.textContent).toContain('Shared dataset: merged_parameters. Edits affect 2 parameters.')
@@ -6319,7 +6551,7 @@ describe('ScriptEditor', () => {
     await act(async () => {
       root.render(<ScriptEditor initialScript={mappedScript} initialFocusedSection="parameter-data" />)
     })
-    const sourceSelect = container.querySelector('select[aria-label="Data Source for username"]') as HTMLSelectElement
+    const sourceSelect = container.querySelector('select[aria-label="Data source for username"]') as HTMLSelectElement
 
     await act(async () => {
       const setter = Object.getOwnPropertyDescriptor(HTMLSelectElement.prototype, 'value')!.set!
@@ -6328,7 +6560,7 @@ describe('ScriptEditor', () => {
     })
 
     expect(container.querySelector('.parameter-sidebar-item.selected')?.textContent).toContain('username')
-    expect((container.querySelector('select[aria-label="Data Source for username"]') as HTMLSelectElement)?.value).toBe('passwords')
+    expect((container.querySelector('select[aria-label="Data source for username"]') as HTMLSelectElement)?.value).toBe('passwords')
     expect(container.querySelector('.parameter-data-dialog')?.textContent).toContain('Parameter: username')
   })
 
@@ -12039,12 +12271,13 @@ describe('ScriptEditor', () => {
     })
 
     // Configure the min/max key fields inline.
-    const minInput = container.querySelector('.parameterize-type-fields input') as HTMLInputElement | null
+    const minInput = container.querySelector('.parameterize-builtin input[aria-label="Minimum for login"]') as HTMLInputElement | null
+    const maxInput = container.querySelector('.parameterize-builtin input[aria-label="Maximum for login"]') as HTMLInputElement | null
     expect(minInput).not.toBeNull()
-    const numberInputs = Array.from(container.querySelectorAll('.parameterize-type-fields input')) as HTMLInputElement[]
+    expect(maxInput).not.toBeNull()
     await act(async () => {
-      changeInputValue(numberInputs[0], '5')
-      changeInputValue(numberInputs[1], '50')
+      changeInputValue(minInput!, '5')
+      changeInputValue(maxInput!, '50')
     })
 
     const createButton = Array.from(container.querySelectorAll('.parameterize-dialog button')).find(button =>
@@ -12057,7 +12290,7 @@ describe('ScriptEditor', () => {
 
     // The dialog closes and the new parameter is shown in the Parameter Data tab.
     expect(container.querySelector('.parameterize-dialog')).toBeNull()
-    expect(container.textContent).toContain('Random Number')
+    expect(container.textContent).toContain('Random number')
 
     // Switching back to Script JSON confirms the token and the typed parameter definition.
     const jsonTab = findCenterTab(container, 'DSL')
@@ -12286,7 +12519,7 @@ describe('ScriptEditor', () => {
     })
 
     const dateTimeOption = Array.from(container.querySelectorAll('.parameterize-type-grid .parameter-choice-option')).find(button =>
-      button.textContent?.includes('Date/Time'),
+      button.textContent?.includes('Date and time'),
     )
     expect(dateTimeOption).toBeDefined()
     await act(async () => {
@@ -12400,7 +12633,8 @@ describe('ScriptEditor', () => {
 
     const updatedTextarea = container.querySelector('.script-code-pane textarea') as HTMLTextAreaElement | null
     expect(updatedTextarea?.value).toContain('{{param.seed}}')
-    expect(container.textContent).toContain('Current Iteration')
+    expect(container.textContent).toContain('Current iteration')
+    expect(container.textContent).not.toContain('Ignored settings')
   })
 
   it('offers Edit parameter when selecting an existing token in the Script JSON', async () => {
@@ -17392,7 +17626,7 @@ describe('ScriptEditor', () => {
     const undoButton = findButtonByText(container, 'Undo structural edit')
     expect(undoButton?.disabled).toBe(true)
 
-    const cadenceSelect = container.querySelector<HTMLSelectElement>('select[aria-label="Update Cadence for region"]')!
+    const cadenceSelect = container.querySelector<HTMLSelectElement>('select[aria-label="Update cadence for region"]')!
     const selectValueSetter = Object.getOwnPropertyDescriptor(HTMLSelectElement.prototype, 'value')?.set
     await act(async () => {
       selectValueSetter?.call(cadenceSelect, 'once')
@@ -17408,7 +17642,7 @@ describe('ScriptEditor', () => {
       findButtonByText(container, 'Undo structural edit')?.click()
     })
     await flushReact()
-    expect(container.querySelector<HTMLSelectElement>('select[aria-label="Update Cadence for region"]')?.value).toBe('each_iteration')
+    expect(container.querySelector<HTMLSelectElement>('select[aria-label="Update cadence for region"]')?.value).toBe('each_iteration')
   })
 
   it('deletes an unreferenced parameter and restores it with undo', async () => {
