@@ -244,6 +244,22 @@ func AlwaysSensitiveHeader(name string) bool {
 	return qualifiedKeyHeader(lower) || SensitiveName(name)
 }
 
+// LegacyAlwaysSensitiveHeader is AlwaysSensitiveHeader as it was before the
+// qualified API-key names and x-jwt-assertion. It is frozen: stored runtime
+// rows are repaired and hashed by it (scrub.LegacySensitiveHeader), so a
+// header a stored row kept as a literal is never sealed under a rule it was
+// not written under.
+func LegacyAlwaysSensitiveHeader(name string) bool {
+	lower := strings.ToLower(strings.TrimSpace(name))
+	if _, ok := alwaysSensitiveHeaders[lower]; ok && lower != "x-jwt-assertion" {
+		return true
+	}
+	if CookieHeader(lower) {
+		return false
+	}
+	return SensitiveName(name)
+}
+
 // qualifiedKeyHeaderWords qualify a final "key" header part as an API key:
 // Azure APIM's Ocp-Apim-Subscription-Key, Azure Functions' x-functions-key,
 // license, signing, encryption, master, account and shared keys.

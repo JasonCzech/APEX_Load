@@ -78,7 +78,83 @@ func legacySensitiveEnvKey(name string) bool {
 	return false
 }
 
+// runtimeCredentialRule selects the classifier a runtime override is read by.
+//
+// runtimeCredentialRuleCurrent is the rule new saves, runs, plan writes and
+// editor reads use. runtimeCredentialRuleStored is frozen: it is the rule
+// stored rows were written under, before qualified API-key names
+// (x-rapidapi-key, Ocp-Apim-Subscription-Key, LICENSE_KEY), env-only
+// abbreviations (GITHUB_PAT), the appium:unlockKey capability, the PAC URL
+// leaf and the credential-shaped HTTP auth username were credentials.
+// Stored-row repair moves what it classifies into an unattributed reference
+// and drops the value, and the library hash form must not move for stored
+// content, so both read a stored row by the rule it was written under: a
+// literal it kept is kept and keeps its hash. A run still seals such a
+// literal under the current rule, in memory, from the value it holds.
+type runtimeCredentialRule bool
+
+const (
+	runtimeCredentialRuleCurrent runtimeCredentialRule = false
+	runtimeCredentialRuleStored  runtimeCredentialRule = true
+)
+
+// header reports a credential header (or gRPC metadata) name.
+func (r runtimeCredentialRule) header(name string) bool {
+	if r == runtimeCredentialRuleStored {
+		return scrub.LegacySensitiveHeader(name)
+	}
+	return scrub.Policy{}.SensitiveHeader(name)
+}
+
+// envKey reports a credential env variable name.
+func (r runtimeCredentialRule) envKey(name string) bool {
+	if r == runtimeCredentialRuleStored {
+		return legacySensitiveEnvKey(name)
+	}
+	return sensitiveEnvKey(name)
+}
+
+// freeTextKey reports a credential protocol property, metadata or
+// capability name.
+func (r runtimeCredentialRule) freeTextKey(name string) bool {
+	if r == runtimeCredentialRuleStored {
+		return credential.SensitiveEnvName(name) || legacySensitiveEnvKey(name)
+	}
+	return sensitiveEnvKey(name)
+}
+
+// capabilityKey reports an Appium capability credential name.
+func (r runtimeCredentialRule) capabilityKey(name string) bool {
+	if r == runtimeCredentialRuleStored && credentialCapabilityTail(name) == "unlockkey" {
+		return false
+	}
+	return credentialCapabilityKey(name)
+}
+
+// maskURL is maskURLSecrets under the rule.
+func (r runtimeCredentialRule) maskURL(raw string) string {
+	if r == runtimeCredentialRuleStored {
+		masked := maskURLUserinfo(raw)
+		if masked == scrub.Redacted {
+			return masked
+		}
+		return scrub.LegacyValueURL(masked)
+	}
+	return maskURLSecrets(raw)
+}
+
+// envValue reports a credential-shaped value under the rule.
+func (r runtimeCredentialRule) envValue(value string) bool {
+	return sensitiveEnvValueUnder(r, value)
+}
+
 func sensitiveEnvValue(value string) bool {
+	return sensitiveEnvValueUnder(runtimeCredentialRuleCurrent, value)
+}
+
+// sensitiveEnvValueUnder is sensitiveEnvValue with the names inside the value
+// (query parameters, JSON fields, name=value assignments) classified by rule.
+func sensitiveEnvValueUnder(rule runtimeCredentialRule, value string) bool {
 	trimmed := strings.TrimSpace(value)
 	if trimmed == "" {
 		return false
@@ -91,7 +167,11 @@ func sensitiveEnvValue(value string) bool {
 	if (strings.HasPrefix(trimmed, "AKIA") || strings.HasPrefix(trimmed, "ASIA")) && len(trimmed) >= 16 {
 		return true
 	}
-	if scrub.Value(trimmed, scrub.Policy{}) != trimmed {
+	scrubbed := scrub.Value(trimmed, scrub.Policy{})
+	if rule == runtimeCredentialRuleStored {
+		scrubbed = scrub.LegacyValue(trimmed)
+	}
+	if scrubbed != trimmed {
 		return true
 	}
 	// net/url represents scheme-less userinfo strings such as
@@ -110,7 +190,11 @@ func sensitiveEnvValue(value string) bool {
 	}
 	for key, values := range parsed.Query() {
 		normalized := strings.ToLower(strings.TrimSpace(key))
-		if !scrub.SensitiveName(key) && normalized != "sig" && !strings.HasSuffix(normalized, "signature") {
+		named := scrub.SensitiveName(key)
+		if rule == runtimeCredentialRuleStored {
+			named = scrub.LegacySensitiveName(key)
+		}
+		if !named && normalized != "sig" && !strings.HasSuffix(normalized, "signature") {
 			continue
 		}
 		for _, candidate := range values {
@@ -130,9 +214,20 @@ func sensitiveEnvValue(value string) bool {
 // Its env keys are classified by legacySensitiveEnvKey, the rule stored rows
 // were written under: a literal a stored row keeps (CRED_ID) keeps its hash.
 // New saves store readable credential names as secret references, so the
-// wider rule adds nothing here.
+// wider rule adds nothing here. Other carriers are masked by the current rule,
+// so a read never shows a credential a new save would seal; a hash recorded
+// under the earlier rule still matches (maskRuntimeSettingsUnderStoredRule).
 func maskRuntimeSettings(o *RuntimeSettingsOverride) *RuntimeSettingsOverride {
-	return maskRuntimeSettingsWithKeyRule(o, false, legacySensitiveEnvKey)
+	return maskRuntimeSettingsWithRule(o, false, runtimeCredentialRuleCurrent, runtimeCredentialRuleStored)
+}
+
+// maskRuntimeSettingsUnderStoredRule is maskRuntimeSettings with every carrier
+// classified by runtimeCredentialRuleStored: the form library hashes took
+// before the qualified API-key names and the PAC URL leaf. A hash recorded
+// then (a sync link's local hash, an import claim's intended hash) is matched
+// against this form too, so stored content does not drift on upgrade.
+func maskRuntimeSettingsUnderStoredRule(o *RuntimeSettingsOverride) *RuntimeSettingsOverride {
+	return maskRuntimeSettingsWithRule(o, false, runtimeCredentialRuleStored, runtimeCredentialRuleStored)
 }
 
 // maskRuntimeSettingsForEditor is maskRuntimeSettings for a scenario response
@@ -145,10 +240,12 @@ func maskRuntimeSettingsForEditor(o *RuntimeSettingsOverride) *RuntimeSettingsOv
 }
 
 func maskRuntimeSettingsShowingReferences(o *RuntimeSettingsOverride, showReferences bool) *RuntimeSettingsOverride {
-	return maskRuntimeSettingsWithKeyRule(o, showReferences, sensitiveEnvKey)
+	return maskRuntimeSettingsWithRule(o, showReferences, runtimeCredentialRuleCurrent, runtimeCredentialRuleCurrent)
 }
 
-func maskRuntimeSettingsWithKeyRule(o *RuntimeSettingsOverride, showReferences bool, sensitiveKey func(string) bool) *RuntimeSettingsOverride {
+// maskRuntimeSettingsWithRule masks env keys by envRule and every other
+// carrier by rule.
+func maskRuntimeSettingsWithRule(o *RuntimeSettingsOverride, showReferences bool, rule, envRule runtimeCredentialRule) *RuntimeSettingsOverride {
 	if o == nil {
 		return nil
 	}
@@ -157,16 +254,16 @@ func maskRuntimeSettingsWithKeyRule(o *RuntimeSettingsOverride, showReferences b
 		if showReferences && runtimeOverrideExactSecretPattern.MatchString(strings.TrimSpace(value)) && !isReservedRuntimeOverrideSecretReference(value) {
 			continue
 		}
-		if value != "" && (sensitiveKey(key) || sensitiveEnvValue(value)) {
+		if value != "" && (envRule.envKey(key) || rule.envValue(value)) {
 			clone.Env[key] = scrub.Redacted
 		}
 	}
-	clone.BaseURL = maskURLSecrets(clone.BaseURL)
-	maskHTTPSecrets(clone.HTTP)
+	clone.BaseURL = rule.maskURL(clone.BaseURL)
+	maskHTTPSecrets(clone.HTTP, rule)
 	maskSOAPSecrets(clone.SOAP)
-	maskBrowserSecrets(clone.BrowserConfig)
+	maskBrowserSecrets(clone.BrowserConfig, rule)
 	maskJavaVuserRuntimeSecrets(clone.JavaVuser)
-	maskRuntimeProtocolSecrets(clone, showReferences)
+	maskRuntimeProtocolSecrets(clone, showReferences, rule)
 	return clone
 }
 
@@ -200,7 +297,7 @@ func maskJavaVuserRuntimeSecrets(java *RuntimeJavaVuserOverride) {
 
 // maskHTTPSecrets redacts the secret-bearing fields and header values of an HTTP
 // override section in place on a cloned section.
-func maskHTTPSecrets(http *dsl.HTTPConfig) {
+func maskHTTPSecrets(http *dsl.HTTPConfig, rule runtimeCredentialRule) {
 	if http == nil {
 		return
 	}
@@ -208,7 +305,7 @@ func maskHTTPSecrets(http *dsl.HTTPConfig) {
 	if http.Auth.Username != "" &&
 		(authActive ||
 			isReservedRuntimeOverrideSecretReference(http.Auth.Username) ||
-			sensitiveEnvValue(http.Auth.Username)) {
+			rule.envValue(http.Auth.Username)) {
 		http.Auth.Username = scrub.Redacted
 	}
 	if http.Auth.Password != "" {
@@ -223,10 +320,12 @@ func maskHTTPSecrets(http *dsl.HTTPConfig) {
 	if http.Proxy.Password != "" {
 		http.Proxy.Password = scrub.Redacted
 	}
-	http.Proxy.URL = maskURLSecrets(http.Proxy.URL)
-	http.Proxy.PACURL = maskURLSecrets(http.Proxy.PACURL)
+	http.Proxy.URL = rule.maskURL(http.Proxy.URL)
+	if rule == runtimeCredentialRuleCurrent || textHasReservedRuntimeSecretReference(http.Proxy.PACURL) {
+		http.Proxy.PACURL = rule.maskURL(http.Proxy.PACURL)
+	}
 	for name, value := range http.DefaultHeaders {
-		if value != "" && runtimeHTTPHeaderSecretBearing(name, value) {
+		if value != "" && runtimeHTTPHeaderSecretBearingUnder(rule, name, value) {
 			if strings.EqualFold(strings.TrimSpace(name), "Cookie") {
 				if masked, ok := maskCookieHeaderValue(value); ok {
 					http.DefaultHeaders[name] = masked
@@ -238,7 +337,7 @@ func maskHTTPSecrets(http *dsl.HTTPConfig) {
 	}
 	for index := range http.DefaultHeaderList {
 		header := &http.DefaultHeaderList[index]
-		if header.Value != "" && runtimeHTTPHeaderSecretBearing(header.Name, header.Value) {
+		if header.Value != "" && runtimeHTTPHeaderSecretBearingUnder(rule, header.Name, header.Value) {
 			if strings.EqualFold(strings.TrimSpace(header.Name), "Cookie") {
 				if masked, ok := maskCookieHeaderValue(header.Value); ok {
 					header.Value = masked
@@ -255,8 +354,14 @@ func maskHTTPSecrets(http *dsl.HTTPConfig) {
 // of a credential-shaped plaintext value: it must remain masked after the
 // plaintext has moved into governed secret storage.
 func runtimeHTTPHeaderSecretBearing(name, value string) bool {
-	return scrub.Policy{}.SensitiveHeader(name) ||
-		sensitiveEnvValue(value) ||
+	return runtimeHTTPHeaderSecretBearingUnder(runtimeCredentialRuleCurrent, name, value)
+}
+
+// runtimeHTTPHeaderSecretBearingUnder is runtimeHTTPHeaderSecretBearing with
+// the header name classified by rule.
+func runtimeHTTPHeaderSecretBearingUnder(rule runtimeCredentialRule, name, value string) bool {
+	return rule.header(name) ||
+		rule.envValue(value) ||
 		isReservedRuntimeOverrideSecretReference(value)
 }
 
@@ -308,7 +413,7 @@ func maskCookieHeaderValue(value string) (string, bool) {
 	return formatCookieHeaderValue(pairs), true
 }
 
-func maskBrowserSecrets(browser *dsl.BrowserConfig) {
+func maskBrowserSecrets(browser *dsl.BrowserConfig, rule runtimeCredentialRule) {
 	if browser == nil {
 		return
 	}
@@ -324,7 +429,7 @@ func maskBrowserSecrets(browser *dsl.BrowserConfig) {
 	if browser.Proxy.Password != "" {
 		browser.Proxy.Password = scrub.Redacted
 	}
-	browser.Proxy.Server = maskURLSecrets(browser.Proxy.Server)
+	browser.Proxy.Server = rule.maskURL(browser.Proxy.Server)
 	for index := range browser.ClientCertificates {
 		if browser.ClientCertificates[index].Passphrase != "" {
 			browser.ClientCertificates[index].Passphrase = scrub.Redacted
@@ -558,6 +663,13 @@ func maskRunArchiveRecord(record *storage.RunArchiveRecord) *storage.RunArchiveR
 // left untouched.
 func maskStoredScenario(scenario *StoredScenario) *StoredScenario {
 	return maskStoredScenarioWith(scenario, maskRuntimeSettings)
+}
+
+// maskStoredScenarioUnderStoredRule is maskStoredScenario in the form library
+// hashes took before the current credential rule
+// (maskRuntimeSettingsUnderStoredRule).
+func maskStoredScenarioUnderStoredRule(scenario *StoredScenario) *StoredScenario {
+	return maskStoredScenarioWith(scenario, maskRuntimeSettingsUnderStoredRule)
 }
 
 // maskStoredScenarioForEditor is maskStoredScenario for a scenario response,

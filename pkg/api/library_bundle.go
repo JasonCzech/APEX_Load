@@ -914,7 +914,7 @@ func (s *Server) preflightLibraryImport(req LibraryImportRequest, remoteID strin
 					continue
 				}
 				localHash := hashLibraryScenario(local)
-				if localHash != link.LocalContentHash && item.ContentHash != link.RemoteContentHash && localHash != item.ContentHash {
+				if !libraryScenarioHashMatches(local, link.LocalContentHash) && item.ContentHash != link.RemoteContentHash && localHash != item.ContentHash {
 					conflict(item, "local and remote scenario changed since last sync")
 				}
 			}
@@ -1105,7 +1105,7 @@ func (s *Server) importLibraryScenario(item LibraryBundleItem, projectID string,
 				return "", "", &LibraryConflict{Kind: "scenario", SourceInstanceID: item.SourceInstanceID, SourceItemID: item.SourceItemID, LocalItemID: localID, Reason: "existing sync link belongs to a different destination project"}
 			}
 			localHash := hashLibraryScenario(local)
-			if localHash != link.LocalContentHash && item.ContentHash != link.RemoteContentHash && localHash != item.ContentHash {
+			if !libraryScenarioHashMatches(local, link.LocalContentHash) && item.ContentHash != link.RemoteContentHash && localHash != item.ContentHash {
 				return "", "", &LibraryConflict{Kind: "scenario", SourceInstanceID: item.SourceInstanceID, SourceItemID: item.SourceItemID, LocalItemID: localID, Reason: "local and remote scenario changed since last sync"}
 			}
 			prior = local

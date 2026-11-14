@@ -243,6 +243,35 @@ func TestExecutionPlanMaskedAndLegacyTypedRowsReachTheRun(t *testing.T) {
 	}
 }
 
+// A stored row whose PAC URL carries a query credential still creates a
+// test: the run seals the URL whole, and validation leaves a whole reference
+// to the PAC fetch, which checks the resolved URL.
+func TestStoredRowPACURLQueryCredentialCreatesTheTest(t *testing.T) {
+	server, _ := newRuntimeOverrideTestServer(t)
+	t.Cleanup(server.runner.beginShutdown)
+	server.runner.StoreScript(httpScript("plan-script", "Plan"))
+	scenario, err := server.runner.StoreScenario(CreateScenarioRequest{
+		Name: "Plan scenario", Duration: "1m",
+		Groups: []CreateGroupEntry{{Name: "A", ScriptID: "plan-script", VUsers: 1}},
+	})
+	if err != nil {
+		t.Fatal(err)
+	}
+	legacy := `{"http":{"proxy_mode":"pac","proxy":{"pac_url":"https://pac.example.test/p.pac?access_token=abcdef1234567"}}}`
+	req, err := buildPlanEntryCreateRequest("plan", storage.DefaultProjectID, nil, storage.ExecutionPlanEntry{ScenarioID: scenario.ID, RuntimeOverrides: json.RawMessage(legacy)})
+	if err != nil {
+		t.Fatal(err)
+	}
+	test, err := server.runner.CreateTest(req)
+	if err != nil {
+		t.Fatalf("CreateTest with a credentialed PAC URL: %v", err)
+	}
+	pac := test.Groups[0].script.Config.HTTP.Proxy.PACURL
+	if !runtimeOverrideExactSecretPattern.MatchString(pac) || !strings.Contains(pac, runtimeOverrideSecretPrefix) {
+		t.Fatalf("compiled pac_url = %q, want one sealed reference", pac)
+	}
+}
+
 func mustDecodeJSONMap(t *testing.T, raw string) map[string]any {
 	t.Helper()
 	var out map[string]any

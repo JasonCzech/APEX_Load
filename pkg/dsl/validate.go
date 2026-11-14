@@ -2463,7 +2463,10 @@ func validateWebRuntimeIssues(script *Script) []string {
 	if httpCfg.ProxyMode != "" && !isAllowedValue(httpCfg.ProxyMode, "none", "system", "custom", "pac") {
 		issues = append(issues, "config.http.proxy_mode must be none, system, custom, or pac")
 	}
-	if httpCfg.ProxyMode == "pac" {
+	// A PAC URL that is one whole {{secret.NAME}} reference (how a run
+	// seals one carrying a query credential) is checked once resolved, when
+	// the PAC file is fetched.
+	if httpCfg.ProxyMode == "pac" && !browserStorageStateSecretPattern.MatchString(strings.TrimSpace(httpCfg.Proxy.PACURL)) {
 		u, err := url.Parse(httpCfg.Proxy.PACURL)
 		if err != nil || u.Hostname() == "" || u.User != nil || (u.Scheme != "http" && u.Scheme != "https") || len(httpCfg.Proxy.PACURL) > 4096 {
 			issues = append(issues, "config.http.proxy.pac_url requires an absolute HTTP(S) URL without userinfo")

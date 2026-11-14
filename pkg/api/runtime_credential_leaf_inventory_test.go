@@ -2,6 +2,8 @@ package api
 
 import (
 	"encoding/json"
+	"os"
+	"path/filepath"
 	"reflect"
 	"sort"
 	"strconv"
@@ -83,7 +85,8 @@ var runtimeLeafClasses = map[[6]bool]string{
 // Every string leaf of the HTTP, SOAP and browser sections is classified,
 // and the run-side protect pass, the masked read and the plan write rule
 // agree on it. A new string field fails here until it is listed in
-// runtimeLeafInventory with the class all three give it.
+// testdata/runtime_credential_leaves.json with the class all three give it,
+// and a masked read saved back restores the stored value.
 func TestRuntimeOverrideStringLeavesAreClassifiedAlike(t *testing.T) {
 	const typed = "typed-leaf-4471"
 	script := &dsl.Script{Protocol: "http", Actions: []dsl.Action{{Name: "request", Type: "request", Target: "/"}}}
@@ -99,6 +102,26 @@ func TestRuntimeOverrideStringLeavesAreClassifiedAlike(t *testing.T) {
 		out, _ := json.Marshal(maskRuntimeSettings(overrides))
 		masked = !strings.Contains(string(out), typed)
 		planned = len(executionPlanTypedCredentialPaths(overrides)) > 0
+		// The editor echoes its masked read back on save; reconcile must
+		// restore the stored value from it, or the save would drop it. A
+		// session identity's mask is restored by its username, so the echo
+		// row names one.
+		prior := cloneRuntimeSettings(overrides)
+		if browser := prior.BrowserConfig; browser != nil && browser.Session != nil {
+			for index := range browser.Session.Identities {
+				if browser.Session.Identities[index].Username == "" {
+					browser.Session.Identities[index].Username = "svc-user"
+				}
+			}
+		}
+		echo := maskRuntimeSettingsForEditor(prior)
+		if editorOut, _ := json.Marshal(echo); !strings.Contains(string(editorOut), typed) {
+			restored, _ := json.Marshal(reconcileGroupRuntimeSecrets(echo, prior))
+			stored, _ := json.Marshal(prior)
+			if string(restored) != string(stored) {
+				t.Errorf("%s: a masked echo reconciles to %s, want the stored %s", path, restored, stored)
+			}
+		}
 		return sealed, masked, planned
 	}
 	got := map[string]string{}
@@ -123,7 +146,7 @@ func TestRuntimeOverrideStringLeavesAreClassifiedAlike(t *testing.T) {
 			t.Logf("INV\t%q: %q,", path, got[path])
 		}
 	}
-	want := runtimeLeafInventory
+	want := loadRuntimeLeafInventory(t)
 	for path, class := range got {
 		if want[path] != class {
 			t.Errorf("%s: classified %q, inventory lists %q", path, class, want[path])
@@ -139,81 +162,22 @@ func TestRuntimeOverrideStringLeavesAreClassifiedAlike(t *testing.T) {
 	}
 }
 
-// runtimeLeafInventory is every HTTP, SOAP and browser string leaf with its
-// class (runtimeLeafClasses). Header values (http.default_header_list.0.value)
-// classify as url here because the walk's header has no name; header names
-// are pinned by the shared vectors.
-var runtimeLeafInventory = map[string]string{
-	"browser_config.capture_screenshots":                "plain",
-	"browser_config.client_certificates.0.cert_path":    "plain",
-	"browser_config.client_certificates.0.key_path":     "plain",
-	"browser_config.client_certificates.0.origin":       "plain",
-	"browser_config.client_certificates.0.passphrase":   "secret",
-	"browser_config.client_certificates.0.pfx_path":     "plain",
-	"browser_config.device_profile":                     "plain",
-	"browser_config.download_resources":                 "plain",
-	"browser_config.engine":                             "plain",
-	"browser_config.har_artifact_dir":                   "plain",
-	"browser_config.har_capture":                        "plain",
-	"browser_config.har_capture_policy":                 "plain",
-	"browser_config.http_credentials.origin":            "plain",
-	"browser_config.http_credentials.password":          "secret",
-	"browser_config.http_credentials.send":              "plain",
-	"browser_config.http_credentials.username":          "identity",
-	"browser_config.locale":                             "plain",
-	"browser_config.orientation":                        "plain",
-	"browser_config.proxy.bypass":                       "plain",
-	"browser_config.proxy.password":                     "secret",
-	"browser_config.proxy.server":                       "url",
-	"browser_config.proxy.username":                     "identity",
-	"browser_config.quic":                               "plain",
-	"browser_config.session.identities.0.password":      "secret",
-	"browser_config.session.identities.0.storage_state": "secret",
-	"browser_config.session.identities.0.username":      "plain",
-	"browser_config.session.jwt.audience":               "plain",
-	"browser_config.session.jwt.client_id":              "plain",
-	"browser_config.session.jwt.login_url":              "plain",
-	"browser_config.session.jwt.private_key":            "secret",
-	"browser_config.session.jwt.start_url":              "plain",
-	"browser_config.session.preflight_url":              "plain",
-	"browser_config.session.strategy":                   "plain",
-	"browser_config.storage_state":                      "secret",
-	"browser_config.system_language":                    "plain",
-	"browser_config.timezone":                           "plain",
-	"browser_config.user_agent":                         "plain",
-	"http.accept_encoding":                              "plain",
-	"http.accept_language":                              "plain",
-	"http.aura_recorded_failures":                       "plain",
-	"http.auth.domain":                                  "plain",
-	"http.auth.hosts.0":                                 "plain",
-	"http.auth.password":                                "secret",
-	"http.auth.token":                                   "secret",
-	"http.auth.type":                                    "plain",
-	"http.auth.username":                                "shaped_identity",
-	"http.cache_excluded_mime_types.0":                  "plain",
-	"http.default_header_list.0.name":                   "plain",
-	"http.default_header_list.0.value":                  "url",
-	"http.html_excluded_mime_types.0":                   "plain",
-	"http.html_parse_mode":                              "plain",
-	"http.ip_version":                                   "plain",
-	"http.proxy.no_proxy.0":                             "plain",
-	"http.proxy.pac_url":                                "url",
-	"http.proxy.password":                               "secret",
-	"http.proxy.url":                                    "url",
-	"http.proxy.username":                               "identity",
-	"http.proxy_mode":                                   "plain",
-	"http.quic.alt_svc_cache":                           "plain",
-	"http.tls.ca_cert_file":                             "plain",
-	"http.tls.client_cert_file":                         "plain",
-	"http.tls.client_key_file":                          "plain",
-	"http.tls.max_version":                              "plain",
-	"http.tls.min_version":                              "plain",
-	"http.user_agent":                                   "plain",
-	"http.version":                                      "plain",
-	"soap.version":                                      "plain",
-	"soap.ws_security.username_token.password":          "secret",
-	"soap.ws_security.username_token.password_type":     "plain",
-	"soap.ws_security.username_token.username":          "shaped_identity",
+// loadRuntimeLeafInventory reads every HTTP, SOAP and browser string leaf
+// with its class (runtimeLeafClasses) from testdata/runtime_credential_leaves.json,
+// the inventory cmd/apexctl and the dashboard check their rules against.
+func loadRuntimeLeafInventory(t *testing.T) map[string]string {
+	t.Helper()
+	raw, err := os.ReadFile(filepath.Join("testdata", "runtime_credential_leaves.json"))
+	if err != nil {
+		t.Fatal(err)
+	}
+	var inventory struct {
+		Leaves map[string]string `json:"leaves"`
+	}
+	if err := json.Unmarshal(raw, &inventory); err != nil {
+		t.Fatal(err)
+	}
+	return inventory.Leaves
 }
 
 // A PAC file URL's credentials are sealed at run, masked on read and

@@ -231,11 +231,28 @@ func canonicalLibraryScriptHashCopyWithProjection(script *dsl.Script, maskSecret
 }
 
 func hashLibraryScenario(scenario *StoredScenario) string {
+	return hashLibraryScenarioWith(scenario, maskStoredScenario)
+}
+
+func hashLibraryScenarioWith(scenario *StoredScenario, mask func(*StoredScenario) *StoredScenario) string {
 	if scenario == nil {
 		return hashCanonical(nil)
 	}
-	req := portableScenarioRequestFromStored(maskStoredScenario(scenario))
+	req := portableScenarioRequestFromStored(mask(scenario))
 	return hashCanonical(req)
+}
+
+// libraryScenarioHashMatches reports whether expected is the scenario's
+// library hash, or the hash it had under the earlier credential rule
+// (maskStoredScenarioUnderStoredRule), which a sync link recorded before an
+// upgrade still holds.
+func libraryScenarioHashMatches(scenario *StoredScenario, expected string) bool {
+	expected = strings.TrimSpace(expected)
+	if expected == "" {
+		return false
+	}
+	return hashLibraryScenario(scenario) == expected ||
+		hashLibraryScenarioWith(scenario, maskStoredScenarioUnderStoredRule) == expected
 }
 
 func hashLibraryResult(test *ManagedTest) string {
@@ -421,6 +438,10 @@ func (s *Server) localLibraryItemHashMatches(kind, id, expected string) bool {
 	if normalizeLibraryKind(kind) == "script" {
 		script, ok := s.runner.GetScript(id)
 		return ok && script != nil && libraryScriptHashMatches(script.Script, expected)
+	}
+	if normalizeLibraryKind(kind) == "scenario" {
+		scenario, ok := s.runner.GetScenario(id)
+		return ok && scenario != nil && libraryScenarioHashMatches(scenario, expected)
 	}
 	hash, err := s.localLibraryItemHash(kind, id)
 	return err == nil && hash == strings.TrimSpace(expected)

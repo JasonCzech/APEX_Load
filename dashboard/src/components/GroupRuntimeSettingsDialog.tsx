@@ -18,6 +18,7 @@ import {
   isPartialRuntimeDraft,
   legacyRuntimeOverrideFields,
   RUNTIME_FIELD_SOURCE_LABEL,
+  RUNTIME_PROTOCOL_OVERRIDE_SECTIONS,
   runtimeOverrideFieldPaths,
   runtimeRowCoversPath,
   sameRuntimeValue,
@@ -247,9 +248,12 @@ function runtimeValueSource(view: TestGroupRuntimeSettingsView, key: string): { 
     : { source: 'engine', label: RUNTIME_FIELD_SOURCE_LABEL.engine }
 }
 
-/** The field keys the PATCH may name: the shared editable set plus the SOAP section,
- * which the backend accepts (runtimeOverrideFieldKeys) but the shared set omits. */
-const PATCH_FIELD_KEYS: readonly string[] = [...EDITABLE_RUNTIME_FIELD_KEYS, 'soap']
+/** Sections the backend accepts as PATCH fields (runtimeOverrideFieldKeys) that the
+ * shared editable set omits: SOAP and the native protocol sections. */
+const PROTOCOL_PATCH_FIELD_KEYS: readonly string[] = ['soap', ...RUNTIME_PROTOCOL_OVERRIDE_SECTIONS]
+
+/** The field keys the PATCH may name. */
+const PATCH_FIELD_KEYS: readonly string[] = [...EDITABLE_RUNTIME_FIELD_KEYS, ...PROTOCOL_PATCH_FIELD_KEYS]
 
 const COMPACT_BROWSER_PATHS = new Set(['browser.headless', 'browser.device_profile', 'browser.touch_mode', 'browser.orientation'])
 
@@ -275,14 +279,17 @@ function rowOverridePaths(row?: PartialRuntimeSettingsOverride): string[] {
  * takes a field's override paths from the request too (reconcileReplacedOverrideFields),
  * so resetting a field whose listed value equals what it inherits changes only
  * override_fields, and that reset must still name its field or the backend keeps
- * the stored path. The SOAP section is compared the same way.
+ * the stored path. The SOAP and native protocol sections are compared the same way.
  */
 function changedGroupRuntimePatchFields(
   baseline: PartialRuntimeSettingsOverride | undefined,
   payload: PartialRuntimeSettingsOverride | undefined,
 ): string[] {
   const changed = new Set(changedRuntimeFieldKeys(baseline, payload))
-  if (!sameRuntimeValue(baseline?.soap, payload?.soap)) changed.add('soap')
+  for (const section of PROTOCOL_PATCH_FIELD_KEYS) {
+    const key = section as keyof PartialRuntimeSettingsOverride
+    if (!sameRuntimeValue(baseline?.[key], payload?.[key])) changed.add(section)
+  }
   if (isPartialRuntimeDraft(baseline) || isPartialRuntimeDraft(payload)) {
     const before = rowOverridePaths(baseline)
     const after = rowOverridePaths(payload)

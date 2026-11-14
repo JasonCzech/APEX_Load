@@ -80,9 +80,11 @@ func protectLegacyRuntimeOverrideSecrets(scope string, groupIndex int, script *d
 }
 
 // protectStoredRuntimeOverrideSecrets repairs a row loaded from storage. It
-// classifies env keys by the rule the row was written under
-// (legacySensitiveEnvKey), so a literal stored before readable credential
-// names existed is kept rather than replaced by an unattributed reference.
+// classifies every carrier by the rule the row was written under
+// (runtimeCredentialRuleStored), so a literal stored before a wider rule
+// existed (a CRED_ID env value, a lower-case x-rapidapi-key header, a PAC URL
+// query credential) is kept rather than replaced by an unattributed
+// reference whose value the repair drops.
 func protectStoredRuntimeOverrideSecrets(scope string, groupIndex int, script *dsl.Script, overrides *RuntimeSettingsOverride) (*RuntimeSettingsOverride, map[string]string, bool, error) {
 	return protectRuntimeOverrideSecretsWithOptions(scope, groupIndex, script, overrides, false, true, true)
 }
@@ -174,9 +176,9 @@ func protectRuntimeOverrideSecretsSealing(scope, sealScope string, groupIndex in
 		return "{{secret." + name + "}}", nil
 	}
 	var err error
-	envKeyRule := sensitiveEnvKey
+	rule := runtimeCredentialRuleCurrent
 	if storedKeyRule {
-		envKeyRule = legacySensitiveEnvKey
+		rule = runtimeCredentialRuleStored
 	}
 	// Each carrier is classified by the rule the execution-plan write check
 	// uses (execution_plan_runtime_secrets.go), so a value holding only
@@ -184,12 +186,12 @@ func protectRuntimeOverrideSecretsSealing(scope, sealScope string, groupIndex in
 	// URL whose credential parts are references) is kept verbatim rather than
 	// refused as mixed: whatever a plan stores, a run accepts.
 	for key, value := range protected.Env {
-		protected.Env[key], err = protect("env."+key, value, runtimeEnvCarriesTypedCredential(key, value, envKeyRule))
+		protected.Env[key], err = protect("env."+key, value, runtimeEnvCarriesTypedCredential(key, value, rule))
 		if err != nil {
 			return nil, nil, false, err
 		}
 	}
-	protected.BaseURL, err = protect("base_url", protected.BaseURL, runtimeRootURLCarriesTypedCredential(protected.BaseURL))
+	protected.BaseURL, err = protect("base_url", protected.BaseURL, runtimeRootURLCarriesTypedCredentialUnder(rule, protected.BaseURL))
 	if err != nil {
 		return nil, nil, false, err
 	}
@@ -197,8 +199,10 @@ func protectRuntimeOverrideSecretsSealing(scope, sealScope string, groupIndex in
 		http := protected.HTTP
 		authActive := http.Auth.Type != "" || http.Auth.Password != "" || http.Auth.Token != ""
 		// A credential-shaped username is sealed as the masked read hides
-		// it, as for the SOAP UsernameToken.
-		http.Auth.Username, err = protect("http.auth.username", http.Auth.Username, authActive || sensitiveEnvValue(http.Auth.Username))
+		// it, as for the SOAP UsernameToken. A stored row keeps one it was
+		// written with.
+		shapedUsername := rule == runtimeCredentialRuleCurrent && sensitiveEnvValue(http.Auth.Username)
+		http.Auth.Username, err = protect("http.auth.username", http.Auth.Username, authActive || shapedUsername)
 		if err != nil {
 			return nil, nil, false, err
 		}
@@ -210,13 +214,15 @@ func protectRuntimeOverrideSecretsSealing(scope, sealScope string, groupIndex in
 		if err != nil {
 			return nil, nil, false, err
 		}
-		http.Proxy.URL, err = protect("http.proxy.url", http.Proxy.URL, runtimeRootURLCarriesTypedCredential(http.Proxy.URL))
+		http.Proxy.URL, err = protect("http.proxy.url", http.Proxy.URL, runtimeRootURLCarriesTypedCredentialUnder(rule, http.Proxy.URL))
 		if err != nil {
 			return nil, nil, false, err
 		}
-		// A PAC file URL carries proxy credentials in its userinfo or query
-		// like the proxy URL; the plan write rule refuses it typed too.
-		http.Proxy.PACURL, err = protect("http.proxy.pac_url", http.Proxy.PACURL, runtimeRootURLCarriesTypedCredential(http.Proxy.PACURL))
+		// A PAC file URL carries proxy credentials in its query like the
+		// proxy URL; the plan write rule refuses it typed too. A stored row
+		// keeps a PAC URL it was written with.
+		pacCredential := rule == runtimeCredentialRuleCurrent && runtimeRootURLCarriesTypedCredential(http.Proxy.PACURL)
+		http.Proxy.PACURL, err = protect("http.proxy.pac_url", http.Proxy.PACURL, pacCredential)
 		if err != nil {
 			return nil, nil, false, err
 		}
@@ -232,7 +238,7 @@ func protectRuntimeOverrideSecretsSealing(scope, sealScope string, groupIndex in
 			http.DefaultHeaders[name], err = protect(
 				"http.default_headers."+name,
 				value,
-				runtimeHeaderCarriesTypedCredential(name, value),
+				runtimeHeaderCarriesTypedCredentialUnder(rule, name, value),
 			)
 			if err != nil {
 				return nil, nil, false, err
@@ -243,7 +249,7 @@ func protectRuntimeOverrideSecretsSealing(scope, sealScope string, groupIndex in
 			header.Value, err = protect(
 				fmt.Sprintf("http.default_header_list.%d.%s", index, header.Name),
 				header.Value,
-				runtimeHeaderCarriesTypedCredential(header.Name, header.Value),
+				runtimeHeaderCarriesTypedCredentialUnder(rule, header.Name, header.Value),
 			)
 			if err != nil {
 				return nil, nil, false, err
@@ -253,7 +259,7 @@ func protectRuntimeOverrideSecretsSealing(scope, sealScope string, groupIndex in
 	if protected.SOAP != nil && protected.SOAP.WSSecurity != nil && protected.SOAP.WSSecurity.UsernameToken != nil {
 		token := protected.SOAP.WSSecurity.UsernameToken
 		authActive := token.PasswordType != "" || token.Password != ""
-		token.Username, err = protect("soap.ws_security.username_token.username", token.Username, authActive || sensitiveEnvValue(token.Username))
+		token.Username, err = protect("soap.ws_security.username_token.username", token.Username, authActive || rule.envValue(token.Username))
 		if err != nil {
 			return nil, nil, false, err
 		}
@@ -273,7 +279,7 @@ func protectRuntimeOverrideSecretsSealing(scope, sealScope string, groupIndex in
 		if err != nil {
 			return nil, nil, false, err
 		}
-		browser.Proxy.Server, err = protect("browser.proxy.server", browser.Proxy.Server, runtimeRootURLCarriesTypedCredential(browser.Proxy.Server))
+		browser.Proxy.Server, err = protect("browser.proxy.server", browser.Proxy.Server, runtimeRootURLCarriesTypedCredentialUnder(rule, browser.Proxy.Server))
 		if err != nil {
 			return nil, nil, false, err
 		}
@@ -319,7 +325,7 @@ func protectRuntimeOverrideSecretsSealing(scope, sealScope string, groupIndex in
 			}
 		}
 	}
-	if err := protectRuntimeProtocolSecrets(protected, protect); err != nil {
+	if err := protectRuntimeProtocolSecrets(protected, rule, protect); err != nil {
 		return nil, nil, false, err
 	}
 	return protected, values, changed, nil

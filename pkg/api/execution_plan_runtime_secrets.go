@@ -130,13 +130,19 @@ func urlWithoutReferenceParams(rest string) string {
 // credential-shaped header when it is one exact reference or an
 // Authorization scheme followed by one ("Bearer {{secret.API_TOKEN}}").
 func runtimeHeaderCarriesTypedCredential(name, value string) bool {
+	return runtimeHeaderCarriesTypedCredentialUnder(runtimeCredentialRuleCurrent, name, value)
+}
+
+// runtimeHeaderCarriesTypedCredentialUnder is
+// runtimeHeaderCarriesTypedCredential with the name classified by rule.
+func runtimeHeaderCarriesTypedCredentialUnder(rule runtimeCredentialRule, name, value string) bool {
 	if strings.TrimSpace(value) == "" {
 		return false
 	}
 	if strings.EqualFold(strings.TrimSpace(name), "Cookie") {
 		return !isExecutionPlanSecretReference(value) && !executionPlanCookieOfReferences(value)
 	}
-	if runtimeHTTPHeaderSecretBearing(name, value) {
+	if runtimeHTTPHeaderSecretBearingUnder(rule, name, value) {
 		return !isExecutionPlanSchemedSecretReference(value)
 	}
 	return false
@@ -146,11 +152,11 @@ func runtimeHeaderCarriesTypedCredential(name, value string) bool {
 // material other than project references, by its key (under sensitiveKey,
 // the rule the row is classified by) or its shape. One exact reference, or an
 // Authorization scheme followed by one, holds none.
-func runtimeEnvCarriesTypedCredential(key, value string, sensitiveKey func(string) bool) bool {
+func runtimeEnvCarriesTypedCredential(key, value string, rule runtimeCredentialRule) bool {
 	if strings.TrimSpace(value) == "" || isExecutionPlanSchemedSecretReference(value) {
 		return false
 	}
-	return sensitiveKey(key) || sensitiveEnvValue(value)
+	return rule.envKey(key) || rule.envValue(value)
 }
 
 // runtimeRootURLCarriesTypedCredential reports a base_url, http.proxy.url or
@@ -159,7 +165,13 @@ func runtimeEnvCarriesTypedCredential(key, value string, sensitiveKey func(strin
 // references. A URL whose every such part is one exact non-reserved
 // reference holds none.
 func runtimeRootURLCarriesTypedCredential(value string) bool {
-	return maskURLSecrets(value) != value && executionPlanURLCarriesTypedCredential(value)
+	return runtimeRootURLCarriesTypedCredentialUnder(runtimeCredentialRuleCurrent, value)
+}
+
+// runtimeRootURLCarriesTypedCredentialUnder is
+// runtimeRootURLCarriesTypedCredential with query names classified by rule.
+func runtimeRootURLCarriesTypedCredentialUnder(rule runtimeCredentialRule, value string) bool {
+	return rule.maskURL(value) != value && executionPlanURLCarriesTypedCredential(value)
 }
 
 func executionPlanVMParameterNeedsReference(parameter string) bool {
@@ -271,7 +283,7 @@ func executionPlanTypedCredentials(overrides *RuntimeSettingsOverride) []executi
 	}
 	executionPlanProtocolCredentials(overrides, add)
 	for key, value := range overrides.Env {
-		if runtimeEnvCarriesTypedCredential(key, value, sensitiveEnvKey) {
+		if runtimeEnvCarriesTypedCredential(key, value, runtimeCredentialRuleCurrent) {
 			add("env."+key, value, false, "env", executionPlanMapKey(key))
 		}
 	}

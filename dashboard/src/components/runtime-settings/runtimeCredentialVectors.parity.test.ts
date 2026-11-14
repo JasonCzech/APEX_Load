@@ -69,6 +69,29 @@ describe('runtime credential vectors shared with the server', () => {
     }
   })
 
+  // The plan write rule refuses a typed value at a secret leaf and a URL with
+  // literal userinfo at a secret or url leaf of the controller's HTTP, SOAP
+  // and browser leaf inventory, and nothing at an identity or plain leaf.
+  it('flags the leaves of the server\'s leaf inventory like the plan write rule', async () => {
+    // @ts-expect-error Vitest runs in Node, while the dashboard app intentionally omits Node types.
+    const { readFileSync } = await import('node:fs')
+    const source = readFileSync(new URL('../../../../pkg/api/testdata/runtime_credential_leaves.json', import.meta.url), 'utf8') as string
+    const leaves = (JSON.parse(source) as { leaves: Record<string, string> }).leaves
+    expect(Object.keys(leaves).length).toBeGreaterThan(20)
+    const rowWith = (path: string, value: string): PartialRuntimeSettingsOverride => {
+      let leaf: unknown = value
+      for (const segment of path.split('.').reverse()) {
+        leaf = /^\d+$/.test(segment) ? [leaf] : { [segment]: leaf }
+      }
+      return leaf as PartialRuntimeSettingsOverride
+    }
+    const typed = 'typed-leaf-4471'
+    for (const [path, leafClass] of Object.entries(leaves)) {
+      expect(planEntryTypedCredentialPaths(rowWith(path, typed)).length > 0, `${path} (${leafClass}) typed`).toBe(leafClass === 'secret')
+      expect(planEntryTypedCredentialPaths(rowWith(path, `https://ops:${typed}@leaf.example.test/`)).length > 0, `${path} (${leafClass}) url`).toBe(leafClass === 'secret' || leafClass === 'url')
+    }
+  })
+
   it('classifies separated credential names alike in every letter case', () => {
     for (const name of ['X-RapidAPI-Key', 'Ocp-Apim-Subscription-Key', 'x-functions-key', 'SIGNING_KEY', 'client-secret']) {
       for (const spelling of [name, name.toLowerCase(), name.toUpperCase()]) {

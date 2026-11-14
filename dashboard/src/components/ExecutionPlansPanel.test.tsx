@@ -1122,6 +1122,29 @@ describe('ExecutionPlansPanel', () => {
       expect(saved.entries[0].runtime_overrides).toEqual(v1)
     })
 
+    it('keeps stored Kafka and gRPC sections through a sibling edit, in v1 and partial rows', async () => {
+      const kafka = { topic: 'orders', acks: 'leader' }
+      const grpc = { metadata: { 'x-trace': '1' } }
+      await openEditor([
+        { order: 0, scenario_id: 's1', enabled: true, runtime_overrides: { kafka: structuredClone(kafka), grpc: structuredClone(grpc), pacing: { type: 'fixed_delay', delay_ms: 5 } } },
+        { order: 1, scenario_id: 's2', enabled: true, runtime_overrides: { kafka: { topic: 'orders' }, grpc: structuredClone(grpc), http: { request_timeout_ms: 5000 }, override_fields: ['kafka.topic', 'grpc.metadata.x-trace', 'http.request_timeout_ms'] } },
+      ])
+      let dialog = await openEntryRuntime(1)
+      await clickIn(dialog, 'Clear Pacing override')
+      await clickIn(dialog, 'Apply to entry')
+      dialog = await openEntryRuntime(2)
+      await clickIn(dialog, 'Clear HTTP transport override')
+      await clickIn(dialog, 'Apply to entry')
+      const saved = await savePlan()
+      // A v1 row's untouched sections stay whole; a partial row keeps its listed leaves.
+      const v1 = saved.entries[0].runtime_overrides
+      expect(v1?.kafka).toEqual(kafka)
+      expect(v1?.grpc).toEqual(grpc)
+      expect(v1?.override_fields).toEqual(expect.arrayContaining(['kafka', 'grpc']))
+      expect(v1?.pacing).toBeUndefined()
+      expect(saved.entries[1].runtime_overrides).toEqual({ kafka: { topic: 'orders' }, grpc, override_fields: ['kafka.topic', 'grpc.metadata.x-trace'] })
+    })
+
     it('removes the overrides when every field is reset and Cancel discards edits', async () => {
       await openEditor([{ order: 0, scenario_id: 's1', enabled: true, runtime_overrides: { http: { request_timeout_ms: 5000 }, override_fields: ['http.request_timeout_ms'] } }])
       let dialog = await openEntryRuntime(1)

@@ -361,7 +361,8 @@ export function runtimeDraftFromOverride(override?: PartialRuntimeSettingsOverri
 }
 
 /** Deep copies of the native protocol sections a row carries (a null section reads as absent). */
-function protocolSectionsOf(source: RuntimeProtocolOverrideSections): RuntimeProtocolOverrideSections {
+/** A clone of the native protocol override sections a row carries. */
+export function protocolSectionsOf(source: RuntimeProtocolOverrideSections): RuntimeProtocolOverrideSections {
   const out: Record<string, unknown> = {}
   for (const section of RUNTIME_PROTOCOL_OVERRIDE_SECTIONS) {
     const value = source[section]

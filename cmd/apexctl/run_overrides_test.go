@@ -647,6 +647,66 @@ func TestRunTestRuntimeOverrideCreateRefusalIsConfigurationError(t *testing.T) {
 	}
 }
 
+// runtimeLeafRow builds an override JSON row holding value at a JSON path
+// (a numeric segment is a list index).
+func runtimeLeafRow(path, value string) []byte {
+	segments := strings.Split(path, ".")
+	var leaf any = value
+	for index := len(segments) - 1; index >= 0; index-- {
+		if _, err := strconv.Atoi(segments[index]); err == nil {
+			leaf = []any{leaf}
+			continue
+		}
+		leaf = map[string]any{segments[index]: leaf}
+	}
+	raw, _ := json.Marshal(leaf)
+	return raw
+}
+
+// The CLI lists a typed value or a URL with literal userinfo at exactly the
+// HTTP, SOAP and browser leaves the controller seals for a run, by the
+// controller's leaf inventory (pkg/api/testdata/runtime_credential_leaves.json):
+// a typed value at a secret or identity leaf, a credentialed URL at any leaf
+// but a plain one.
+func TestRuntimeOverrideCredentialsMatchControllerLeafInventory(t *testing.T) {
+	raw, err := os.ReadFile(filepath.Join("..", "..", "pkg", "api", "testdata", "runtime_credential_leaves.json"))
+	if err != nil {
+		t.Fatal(err)
+	}
+	var inventory struct {
+		Leaves map[string]string `json:"leaves"`
+	}
+	if err := json.Unmarshal(raw, &inventory); err != nil || len(inventory.Leaves) < 20 {
+		t.Fatalf("decode leaf inventory: %v (%d leaves)", err, len(inventory.Leaves))
+	}
+	const typed = "typed-leaf-4471"
+	for path, class := range inventory.Leaves {
+		for _, value := range []string{typed, "https://ops:" + typed + "@leaf.example.test/"} {
+			overrides, err := parseRuntimeOverridesJSON(runtimeLeafRow(path, value))
+			if err != nil {
+				// The CLI refuses what the controller would refuse too.
+				if class == "plain" {
+					t.Errorf("%s=%q: refused a plain leaf: %v", path, value, err)
+				}
+				continue
+			}
+			listed := false
+			for _, credential := range overrides.credentials {
+				if strings.Contains(credential, typed) {
+					listed = true
+				}
+			}
+			want := class == "secret" || class == "identity"
+			if value != typed {
+				want = class != "plain"
+			}
+			if listed != want {
+				t.Errorf("%s (%s) = %q: listed %v, want %v", path, class, value, listed, want)
+			}
+		}
+	}
+}
+
 // The CLI lists a credential for exactly the shared vector rows the
 // controller seals or refuses (pkg/api/testdata/runtime_credential_vectors.json):
 // a row of references only carries none, so no false service-account warning.

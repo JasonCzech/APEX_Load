@@ -113,6 +113,33 @@ type compiledRule struct {
 type compiledPolicy struct {
 	policy Policy
 	rules  []compiledRule
+	// names classifies credential field, parameter and query names; nil is
+	// SensitiveName. LegacyValue and LegacyValueURL set LegacySensitiveName.
+	names func(string) bool
+}
+
+// sensitiveName classifies a credential name under the compiled policy's rule.
+func (cp compiledPolicy) sensitiveName(name string) bool {
+	if cp.names != nil {
+		return cp.names(name)
+	}
+	return SensitiveName(name)
+}
+
+// sensitiveXMLName is SensitiveXMLName with the local name classified by the
+// compiled policy's rule.
+func (cp compiledPolicy) sensitiveXMLName(name string) bool {
+	if cp.names == nil {
+		return SensitiveXMLName(name)
+	}
+	if credential.SensitiveXMLName(name) {
+		return true
+	}
+	local := name
+	if separator := strings.LastIndexByte(local, ':'); separator >= 0 {
+		local = local[separator+1:]
+	}
+	return cp.names(local)
 }
 
 // Compile compiles the policy's ExtraPatterns once, returning the invalid
@@ -169,6 +196,18 @@ func (p Policy) SensitiveHeader(name string) bool {
 	return false
 }
 
+// LegacySensitiveHeader is SensitiveHeader under the zero Policy as it was
+// before qualified API-key names: credential.LegacyAlwaysSensitiveHeader, the
+// cookie headers and LegacySensitiveName. It is frozen for stored runtime rows,
+// as LegacySensitiveName is.
+func LegacySensitiveHeader(name string) bool {
+	lower := strings.ToLower(strings.TrimSpace(name))
+	if credential.LegacyAlwaysSensitiveHeader(name) || credential.CookieHeader(lower) {
+		return true
+	}
+	return LegacySensitiveName(name)
+}
+
 // Headers returns a copy of the map with sensitive headers redacted.
 func Headers(headers map[string]string, policy Policy) map[string]string {
 	if len(headers) == 0 {
@@ -222,6 +261,26 @@ func ValueURL(value string, policy Policy) string {
 	return cp.valueURL(value)
 }
 
+// LegacyValueURL is ValueURL under the zero Policy with query and fragment
+// names classified by LegacySensitiveName. Like that rule it is frozen: pkg/api
+// classifies and hashes stored runtime rows by it, so a URL a stored row kept
+// is never re-masked or repaired under a wider rule it was not written under.
+func LegacyValueURL(value string) string {
+	if value == "" {
+		return value
+	}
+	return compiledPolicy{names: LegacySensitiveName}.valueURL(value)
+}
+
+// LegacyValue is Value under the zero Policy with field, parameter and query
+// names classified by LegacySensitiveName, frozen as LegacyValueURL is.
+func LegacyValue(value string) string {
+	if value == "" {
+		return value
+	}
+	return compiledPolicy{names: LegacySensitiveName}.value(value)
+}
+
 // value applies the built-in body/query token patterns and the policy's
 // pre-compiled custom rules to a string, reusing the compiled regexps.
 func (cp compiledPolicy) value(value string) string {
@@ -245,18 +304,18 @@ func (cp compiledPolicy) valueWithBareTokenHeuristics(value string, redactBare b
 		return value
 	}
 	value, restoreURLs := cp.protectEmbeddedURLs(value)
-	redactedJSON, jsonChanged, validJSON := redactSensitiveJSON(value)
+	redactedJSON, jsonChanged, validJSON := redactSensitiveJSONNamed(value, cp.sensitiveName)
 	if jsonChanged {
 		value = redactedJSON
 	}
 	if !validJSON {
-		value = redactSensitiveJSONFallback(value)
+		value = redactJSONFallbackFields(value, cp.sensitiveName)
 	}
 	// Scrub XML before generic name=value patterns. Invalid unquoted XML
 	// attributes otherwise let the generic matcher consume structural `/>`
 	// bytes along with the value. The marker guards below keep the already
 	// classified XML span and its surrounding syntax intact.
-	value = redactXMLFields(value, SensitiveXMLName)
+	value = redactXMLFields(value, cp.sensitiveXMLName)
 	value = sensitiveParamPattern.ReplaceAllStringFunc(value, func(parameter string) string {
 		matches := sensitiveParamPattern.FindStringSubmatch(parameter)
 		if len(matches) != 3 || strings.HasPrefix(matches[2], Redacted) {
@@ -266,13 +325,13 @@ func (cp compiledPolicy) valueWithBareTokenHeuristics(value string, redactBare b
 	})
 	value = encodedParamPattern.ReplaceAllStringFunc(value, func(parameter string) string {
 		matches := encodedParamPattern.FindStringSubmatch(parameter)
-		if len(matches) != 4 || !SensitiveName(matches[2]) ||
+		if len(matches) != 4 || !cp.sensitiveName(matches[2]) ||
 			strings.HasPrefix(matches[3], Redacted) {
 			return parameter
 		}
 		return matches[1] + matches[2] + "=" + Redacted
 	})
-	value = redactMultipartFields(value, SensitiveName)
+	value = redactMultipartFields(value, cp.sensitiveName)
 	value = opaqueDSNCredential.ReplaceAllString(value, "${1}"+Redacted+"${3}")
 	value = namedSecretText.ReplaceAllString(value, "${1}${2}${3}"+Redacted+"${5}")
 	if redactBare {
@@ -398,14 +457,14 @@ func (cp compiledPolicy) valueURL(value string) string {
 	if value == "" {
 		return value
 	}
-	out := redactURLBuiltIns(value, 0)
+	out := redactURLBuiltIns(value, 0, cp.sensitiveName)
 	for _, rule := range cp.rules {
 		out = rule.pattern.ReplaceAllString(out, rule.replacement)
 	}
 	return out
 }
 
-func redactURLBuiltIns(value string, depth int) string {
+func redactURLBuiltIns(value string, depth int, names func(string) bool) string {
 	// Split scheme/host/path from the query and fragment by hand (NOT url.Parse +
 	// String(), which would re-encode/normalize parts a token-redaction touched).
 	// Query/fragment param VALUES are redacted individually so the param NAME is
@@ -416,16 +475,16 @@ func redactURLBuiltIns(value string, depth int) string {
 	path, query, hasQuery := strings.Cut(base, "?")
 	out := redactURLUserinfo(path)
 	if hasQuery {
-		out += "?" + redactURLParamsDepth(query, depth)
+		out += "?" + redactURLParamsDepth(query, depth, names)
 	}
 	if hasFragment {
-		out += "#" + redactURLParamsDepth(fragment, depth)
+		out += "#" + redactURLParamsDepth(fragment, depth, names)
 	}
 	// Rescan every query-like assignment rather than relying only on the outer
 	// key/value split. A malformed percent escape can corrupt a nested URL's
 	// scheme prefix (h%ZZttps://...) while its own ?password= query remains
 	// recognizable and must still fail closed.
-	return redactSensitiveQueryAssignments(out, SensitiveName)
+	return redactSensitiveQueryAssignments(out, names)
 }
 
 // redactURLUserinfo removes credentials from the authority without parsing and
@@ -460,10 +519,10 @@ func redactURLUserinfo(path string) string {
 // is still caught) is checked with the credential-shape heuristics. Bare segments
 // with no '=' are treated as a single opaque token.
 func redactURLParams(segment string) string {
-	return redactURLParamsDepth(segment, 0)
+	return redactURLParamsDepth(segment, 0, SensitiveName)
 }
 
-func redactURLParamsDepth(segment string, depth int) string {
+func redactURLParamsDepth(segment string, depth int, names func(string) bool) string {
 	if segment == "" {
 		return segment
 	}
@@ -485,11 +544,11 @@ func redactURLParamsDepth(segment string, depth int) string {
 			if urlTokenLooksSensitive(part) {
 				part = Redacted
 			}
-		} else if SensitiveName(key) {
+		} else if names(key) {
 			part = key + "=" + Redacted
-		} else if nested, changed, nestedURL := sanitizeNestedHTTPURL(val, depth); changed {
+		} else if nested, changed, nestedURL := sanitizeNestedHTTPURL(val, depth, names); changed {
 			part = key + "=" + nested
-		} else if nested, changed, nestedPath := sanitizeNestedRelativePath(val, depth); changed {
+		} else if nested, changed, nestedPath := sanitizeNestedRelativePath(val, depth, names); changed {
 			part = key + "=" + nested
 		} else if !nestedURL && !nestedPath && !PublicCacheKey(key, val) && urlTokenLooksSensitive(val) {
 			part = key + "=" + Redacted
@@ -511,7 +570,7 @@ type rawDecodedByte struct {
 // judge it whole as well. Judged whole, its host and path read as one
 // high-entropy token and hid the URL, with any project-secret reference
 // bound inside it.
-func sanitizeNestedHTTPURL(raw string, depth int) (sanitizedValue string, changed, nestedURL bool) {
+func sanitizeNestedHTTPURL(raw string, depth int, names func(string) bool) (sanitizedValue string, changed, nestedURL bool) {
 	decoded, spans, ok := queryUnescapeWithSpans(raw)
 	if !ok {
 		// Once a query value has established an HTTP(S) prefix, a malformed
@@ -530,7 +589,7 @@ func sanitizeNestedHTTPURL(raw string, depth int) (sanitizedValue string, change
 
 	sanitized := Redacted
 	if depth < maxNestedURLSanitizeDepth {
-		sanitized = redactURLBuiltIns(decoded, depth+1)
+		sanitized = redactURLBuiltIns(decoded, depth+1, names)
 	}
 	if sanitized == decoded {
 		return raw, false, true
@@ -553,14 +612,14 @@ func sanitizeNestedHTTPURL(raw string, depth int) (sanitizedValue string, change
 //
 // Only a path made entirely of recognizably non-secret segments qualifies
 // (see siteRelativePath); anything else is judged whole as before.
-func sanitizeNestedRelativePath(raw string, depth int) (sanitizedValue string, changed, nestedPath bool) {
+func sanitizeNestedRelativePath(raw string, depth int, names func(string) bool) (sanitizedValue string, changed, nestedPath bool) {
 	decoded, spans, ok := queryUnescapeWithSpans(raw)
 	if !ok || !siteRelativePath(decoded) {
 		return raw, false, false
 	}
 	sanitized := Redacted
 	if depth < maxNestedURLSanitizeDepth {
-		sanitized = redactURLBuiltIns(decoded, depth+1)
+		sanitized = redactURLBuiltIns(decoded, depth+1, names)
 	}
 	if sanitized == decoded {
 		return raw, false, true
@@ -1431,7 +1490,7 @@ func looksLikeJWT(candidate string) bool {
 	return looksSensitiveToken(strings.ReplaceAll(candidate, ".", ""))
 }
 
-func redactSensitiveJSON(value string) (string, bool, bool) {
+func redactSensitiveJSONNamed(value string, names func(string) bool) (string, bool, bool) {
 	trimmed := strings.TrimSpace(value)
 	if trimmed == "" || (trimmed[0] != '{' && trimmed[0] != '[') {
 		return value, false, false
@@ -1446,7 +1505,7 @@ func redactSensitiveJSON(value string) (string, bool, bool) {
 	if err := decoder.Decode(&extra); err != io.EOF {
 		return value, false, false
 	}
-	if !redactSensitiveJSONNode(parsed) {
+	if !redactSensitiveJSONNodeNamed(parsed, names) {
 		return value, false, true
 	}
 	out, err := json.Marshal(parsed)
@@ -1454,10 +1513,6 @@ func redactSensitiveJSON(value string) (string, bool, bool) {
 		return value, false, true
 	}
 	return string(out), true, true
-}
-
-func redactSensitiveJSONFallback(value string) string {
-	return redactJSONFallbackFields(value, SensitiveName)
 }
 
 func redactJSONFallbackFields(value string, sensitiveName func(string) bool) string {
@@ -1724,12 +1779,12 @@ func closingJSONStringQuote(value string, start int) (int, bool) {
 	return 0, false
 }
 
-func redactSensitiveJSONNode(node any) bool {
+func redactSensitiveJSONNodeNamed(node any, names func(string) bool) bool {
 	changed := false
 	switch typed := node.(type) {
 	case map[string]any:
 		for key, value := range typed {
-			if SensitiveName(key) {
+			if names(key) {
 				redacted, valueChanged := redactSensitiveJSONSecretValue(value)
 				if valueChanged {
 					typed[key] = redacted
@@ -1737,13 +1792,13 @@ func redactSensitiveJSONNode(node any) bool {
 				}
 				continue
 			}
-			if redactSensitiveJSONNode(value) {
+			if redactSensitiveJSONNodeNamed(value, names) {
 				changed = true
 			}
 		}
 	case []any:
 		for _, item := range typed {
-			if redactSensitiveJSONNode(item) {
+			if redactSensitiveJSONNodeNamed(item, names) {
 				changed = true
 			}
 		}

@@ -13,6 +13,7 @@ import {
   isPartialRuntimeDraft,
   normalizeRuntimeOverrideFields,
   overrideFieldValue,
+  protocolSectionsOf,
   resetOverrideField,
   setOverrideField,
 } from './runtimeSettingsModel'
@@ -115,6 +116,9 @@ export function buildRuntimeSettingsDraft(settings?: RuntimeSettingsOverride): S
   const partial = isPartialRuntimeDraft(stored)
   return hydrateCanonicalRuntimeControls({
     ...(stored?.soap !== undefined ? { soap: cloneValue(stored.soap) } : {}),
+    // The native protocol sections (kafka, grpc, ...) ride along like soap,
+    // so a sibling edit, a plan entry save or a revised run keeps them.
+    ...(stored ? protocolSectionsOf(stored) : {}),
     ...(partial ? { override_fields: normalizeRuntimeOverrideFields(stored?.override_fields) } : {}),
     iterations: settings?.iterations,
     pacing: cloneValue(settings?.pacing) ?? undefined,

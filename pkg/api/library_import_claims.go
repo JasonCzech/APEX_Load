@@ -1089,16 +1089,34 @@ func (s *Server) libraryScenarioRecoveryHash(scenario *StoredScenario) string {
 	return s.libraryScenarioRequestRecoveryHash(createScenarioRequestFromStored(maskStoredScenario(scenario)))
 }
 
+// libraryScenarioRecoveryHashMatches reports whether expected is the
+// scenario's recovery hash, or the one it had under the earlier credential
+// rule, which an import claim prepared before an upgrade still holds.
+func (s *Server) libraryScenarioRecoveryHashMatches(scenario *StoredScenario, expected string) bool {
+	if scenario == nil || strings.TrimSpace(expected) == "" {
+		return false
+	}
+	if s.libraryScenarioRecoveryHash(scenario) == expected {
+		return true
+	}
+	legacy := createScenarioRequestFromStored(maskStoredScenarioUnderStoredRule(scenario))
+	return s.libraryScenarioRequestRecoveryHashWith(legacy, maskRuntimeSettingsUnderStoredRule) == expected
+}
+
 func (s *Server) libraryScenarioRequestRecoveryHash(req CreateScenarioRequest) string {
+	return s.libraryScenarioRequestRecoveryHashWith(req, maskRuntimeSettings)
+}
+
+func (s *Server) libraryScenarioRequestRecoveryHashWith(req CreateScenarioRequest, mask func(*RuntimeSettingsOverride) *RuntimeSettingsOverride) string {
 	req = cloneScenarioRequestForLibrary(req)
 	// Preserve semantically default historical receipts without discarding any
 	// non-default authored mode, shape, runtime section or group SLA evidence.
 	req = normalizePortableScenarioRequestDefaults(req)
 	req.ScenarioMode = normalizeScenarioMode(req.ScenarioMode)
-	req.RuntimeSettings = maskRuntimeSettings(req.RuntimeSettings)
+	req.RuntimeSettings = mask(req.RuntimeSettings)
 	for index := range req.Groups {
 		group := &req.Groups[index]
-		group.RuntimeSettings = maskRuntimeSettings(group.RuntimeSettings)
+		group.RuntimeSettings = mask(group.RuntimeSettings)
 		protocol := ""
 		if s != nil && s.runner != nil {
 			if script, exists := s.runner.getScriptIncludingPending(group.ScriptID); exists && script != nil {
@@ -1215,9 +1233,9 @@ func (s *Server) recoverLibraryImportClaim(claim libraryImportClaim) error {
 		if !exists || current == nil {
 			journal.recordItem(claim.RemoteID, claim.ProjectID, claim.Kind, claim.SourceInstanceID, claim.SourceItemID, claim.BeforeLink, ownedLink, nil)
 		} else if claim.BeforeScenario == nil {
-			matchesImport := s.libraryScenarioRecoveryHash(current) == claim.IntendedHash
+			matchesImport := s.libraryScenarioRecoveryHashMatches(current, claim.IntendedHash)
 			if ownedLink != nil && strings.TrimSpace(ownedLink.LocalContentHash) != "" {
-				matchesImport = hashLibraryScenario(current) == ownedLink.LocalContentHash
+				matchesImport = libraryScenarioHashMatches(current, ownedLink.LocalContentHash)
 			}
 			if !matchesImport {
 				journal.recordItem(claim.RemoteID, claim.ProjectID, claim.Kind, claim.SourceInstanceID, claim.SourceItemID, claim.BeforeLink, ownedLink, nil)
@@ -1226,7 +1244,7 @@ func (s *Server) recoverLibraryImportClaim(claim libraryImportClaim) error {
 			journal.recordScenario(nil, current, claim.RemoteID, claim.ProjectID, claim.Kind, claim.SourceInstanceID, claim.SourceItemID, claim.BeforeLink, ownedLink)
 		} else if s.libraryScenarioRecoveryHash(current) == s.libraryScenarioRecoveryHash(claim.BeforeScenario) {
 			journal.recordItem(claim.RemoteID, claim.ProjectID, claim.Kind, claim.SourceInstanceID, claim.SourceItemID, claim.BeforeLink, ownedLink, nil)
-		} else if s.libraryScenarioRecoveryHash(current) == claim.IntendedHash || (ownedLink != nil && strings.TrimSpace(ownedLink.LocalContentHash) != "" && hashLibraryScenario(current) == ownedLink.LocalContentHash) {
+		} else if s.libraryScenarioRecoveryHashMatches(current, claim.IntendedHash) || (ownedLink != nil && strings.TrimSpace(ownedLink.LocalContentHash) != "" && libraryScenarioHashMatches(current, ownedLink.LocalContentHash)) {
 			journal.recordScenario(claim.BeforeScenario, current, claim.RemoteID, claim.ProjectID, claim.Kind, claim.SourceInstanceID, claim.SourceItemID, claim.BeforeLink, ownedLink)
 		} else {
 			journal.recordItem(claim.RemoteID, claim.ProjectID, claim.Kind, claim.SourceInstanceID, claim.SourceItemID, claim.BeforeLink, ownedLink, nil)
