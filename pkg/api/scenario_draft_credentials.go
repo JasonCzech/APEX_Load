@@ -1,0 +1,181 @@
+package api
+
+import (
+	"encoding/json"
+	"fmt"
+	"sort"
+	"strconv"
+	"strings"
+)
+
+// Scenario drafts are stored and returned as written to every project viewer,
+// so the runtime override rows inside one (the builder's form.runtime_settings
+// and each form.groups[].runtimeSettings, and their baselineForm copies) are
+// checked with the same typed-credential classifier execution plan rows use
+// (executionPlanTypedCredentials): every catalog credential leaf, header,
+// env value, URL and native protocol credential must be a {{secret.NAME}}
+// reference. The name-list walk (scenarioDraftInlineCredential) still runs
+// beside it for anything outside those rows.
+
+// scenarioDraftRuntimeRowKeys are the keys under which the builder keeps a
+// runtime override row: the scenario's (runtime_settings) and a group's
+// (runtimeSettings).
+var scenarioDraftRuntimeRowKeys = map[string]bool{"runtime_settings": true, "runtimeSettings": true}
+
+// scenarioDraftWithheldCredentialsKey is the document key a draft read adds
+// when it withheld typed credentials stored before drafts refused them. It
+// lists where they were, so the builder can say what to re-enter.
+const scenarioDraftWithheldCredentialsKey = "withheldCredentials"
+
+// scenarioDraftRuntimeRow is one runtime override row of a draft document and
+// its place in the document.
+type scenarioDraftRuntimeRow struct {
+	path   string
+	object map[string]any
+}
+
+// scenarioDraftRuntimeRows finds the runtime override rows of a decoded
+// draft document.
+func scenarioDraftRuntimeRows(document any) []scenarioDraftRuntimeRow {
+	type frame struct {
+		path  string
+		value any
+	}
+	var rows []scenarioDraftRuntimeRow
+	stack := []frame{{value: document}}
+	join := func(prefix, key string) string {
+		if prefix == "" {
+			return key
+		}
+		return prefix + "." + key
+	}
+	for visited := 0; len(stack) > 0 && visited <= 100_000; visited++ {
+		item := stack[len(stack)-1]
+		stack = stack[:len(stack)-1]
+		switch typed := item.value.(type) {
+		case []any:
+			for index, child := range typed {
+				stack = append(stack, frame{path: join(item.path, strconv.Itoa(index)), value: child})
+			}
+		case map[string]any:
+			for key, child := range typed {
+				path := join(item.path, key)
+				if object, isObject := child.(map[string]any); isObject && scenarioDraftRuntimeRowKeys[key] {
+					rows = append(rows, scenarioDraftRuntimeRow{path: path, object: object})
+					continue
+				}
+				stack = append(stack, frame{path: path, value: child})
+			}
+		}
+	}
+	sort.Slice(rows, func(i, j int) bool { return rows[i].path < rows[j].path })
+	return rows
+}
+
+// scenarioDraftRowCredentials classifies one runtime override row. The
+// builder's form row is the wire row plus UI-only keys, so it is decoded
+// leniently: a field of another shape is skipped (encoding/json completes
+// the rest), and the name-list walk still covers it.
+func scenarioDraftRowCredentials(row map[string]any) []executionPlanTypedCredential {
+	raw, err := json.Marshal(row)
+	if err != nil {
+		return nil
+	}
+	var override RuntimeSettingsOverride
+	_ = json.Unmarshal(raw, &override)
+	return executionPlanTypedCredentials(&override)
+}
+
+// withoutRedactionMasks copies a decoded document without the redaction
+// placeholder a masked scenario read returns: an object member whose string
+// carries it is dropped, an array string that carries it becomes empty (so
+// indices stay). The placeholder carries no secret; a scenario save restores
+// it from the stored row.
+func withoutRedactionMasks(value any) any {
+	switch typed := value.(type) {
+	case map[string]any:
+		out := make(map[string]any, len(typed))
+		for key, child := range typed {
+			if text, isString := child.(string); isString && containsRedactionSentinel(text) {
+				continue
+			}
+			out[key] = withoutRedactionMasks(child)
+		}
+		return out
+	case []any:
+		out := make([]any, len(typed))
+		for index, child := range typed {
+			if text, isString := child.(string); isString && containsRedactionSentinel(text) {
+				out[index] = ""
+				continue
+			}
+			out[index] = withoutRedactionMasks(child)
+		}
+		return out
+	default:
+		return value
+	}
+}
+
+// scenarioDraftTypedCredentialPaths lists the typed credentials of a draft
+// document's runtime override rows, as document paths.
+func scenarioDraftTypedCredentialPaths(document any) []string {
+	var paths []string
+	for _, row := range scenarioDraftRuntimeRows(document) {
+		for _, credential := range scenarioDraftRowCredentials(row.object) {
+			paths = append(paths, row.path+"."+credential.path)
+		}
+	}
+	sort.Strings(paths)
+	return paths
+}
+
+// scenarioDraftCredentialProblem says why a draft document may not be
+// stored, or "" when it may. A draft that edits a scenario may echo the
+// value-free redaction placeholder of that scenario's stored credentials.
+func scenarioDraftCredentialProblem(document any, editsScenario bool) string {
+	checked := document
+	if editsScenario {
+		checked = withoutRedactionMasks(document)
+	}
+	// The typed check first: it names the fields.
+	if paths := scenarioDraftTypedCredentialPaths(checked); len(paths) > 0 {
+		return fmt.Sprintf("drafts are visible to the whole project, so they cannot hold typed credentials (%s); use {{secret.NAME}} references to project credentials", strings.Join(paths, ", "))
+	}
+	return scenarioDraftInlineCredential(checked)
+}
+
+// withholdScenarioDraftCredentials blanks the typed credentials of a stored
+// draft (one saved before drafts refused them) and records where they were
+// under scenarioDraftWithheldCredentialsKey. It returns the document to send,
+// unchanged when it holds none.
+func withholdScenarioDraftCredentials(document string) string {
+	var parsed any
+	if json.Unmarshal([]byte(document), &parsed) != nil {
+		return document
+	}
+	object, isObject := parsed.(map[string]any)
+	if !isObject {
+		return document
+	}
+	var withheld []string
+	for _, row := range scenarioDraftRuntimeRows(object) {
+		// Placeholders are not credentials; their places are left as they are.
+		for _, credential := range scenarioDraftRowCredentials(withoutRedactionMasks(row.object).(map[string]any)) {
+			if setExecutionPlanRowValue(row.object, credential.location, "") {
+				withheld = append(withheld, row.path+"."+credential.path)
+			}
+		}
+	}
+	if len(withheld) == 0 {
+		return document
+	}
+	sort.Strings(withheld)
+	object[scenarioDraftWithheldCredentialsKey] = withheld
+	out, err := json.Marshal(object)
+	if err != nil {
+		// Never send a document whose credentials could not be withheld.
+		return `{}`
+	}
+	return string(out)
+}

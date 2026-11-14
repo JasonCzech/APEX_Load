@@ -1016,6 +1016,31 @@ describe('TestHub', () => {
     }
   })
 
+  it('says when builder progress could not be autosaved instead of skipping it silently', async () => {
+    await act(async () => root.render(<TestHub testStatuses={{}} onSelectTest={vi.fn()} initialView="builder" />))
+    await flushPromises()
+    await chooseLibraryScriptForGroup()
+    const setItem = Storage.prototype.setItem
+    const blocked = vi.spyOn(Storage.prototype, 'setItem').mockImplementation(function (this: Storage, name: string, value: string) {
+      if (name.startsWith('apexload.scenario.authoring.')) throw new Error('Drafts can\'t keep typed credentials: kafka.sasl_password (group 1).')
+      setItem.call(this, name, value)
+    })
+    vi.useFakeTimers({ toFake: ['setTimeout', 'clearTimeout'] })
+    try {
+      await act(async () => setInputValue(container.querySelector<HTMLInputElement>('input[placeholder="Scenario name"]')!, 'Not autosaved'))
+      await act(async () => { vi.advanceTimersByTime(2000) })
+      expect(container.querySelector('[data-testid="scenario-autosave-skipped"]')?.textContent).toBe('Not autosaved in this browser: Drafts can\'t keep typed credentials: kafka.sasl_password (group 1).')
+      blocked.mockRestore()
+      await act(async () => setInputValue(container.querySelector<HTMLInputElement>('input[placeholder="Scenario name"]')!, 'Autosaved again'))
+      await act(async () => { vi.advanceTimersByTime(2000) })
+    } finally {
+      vi.useRealTimers()
+      blocked.mockRestore()
+    }
+    expect(container.querySelector('[data-testid="scenario-autosave-skipped"]')).toBeNull()
+    expect(window.localStorage.getItem('apexload.scenario.authoring.v1.project-1')).toContain('Autosaved again')
+  })
+
   it('resumes unsaved work on a project draft as that draft, so its Save updates it', async () => {
     await act(async () => root.render(<TestHub testStatuses={{}} onSelectTest={vi.fn()} initialView="builder" />))
     await flushPromises()
@@ -5674,6 +5699,19 @@ describe('TestHub', () => {
     await flushPromises()
     expect(apiMock.updateScenarioDraft).not.toHaveBeenCalled()
     expect(apiMock.createScenarioDraft).toHaveBeenCalledWith('project-1', expect.objectContaining({ name: 'Checkout changes' }))
+  })
+
+  it('opens a project draft whose typed credentials were withheld and says what to re-enter', async () => {
+    const summary = { id: 'scenario-draft-9', project_id: 'project-1', name: 'Old draft', revision: 1, created_at: '', updated_at: '' }
+    apiMock.listScenarioDrafts.mockResolvedValue({ drafts: [summary], count: 1 })
+    const form = { ...emptyFormForDraft('Old draft'), runtime_settings: { kafka: { sasl_password: '' } } }
+    apiMock.getScenarioDraft.mockResolvedValueOnce({ ...summary, document: { version: 3, projectId: 'project-1', savedAt: '2026-10-13T10:00:00Z', editingId: null, editingUpdatedAt: '', form, source: 'shape', startChoice: '', shapeId: '', templateId: '', cloneId: '', step: 'scripts', visited: 0, withheldCredentials: ['form.runtime_settings.kafka.sasl_password'] } })
+    await act(async () => root.render(<TestHub testStatuses={{}} onSelectTest={vi.fn()} />))
+    await flushPromises()
+    await act(async () => container.querySelector<HTMLButtonElement>('[aria-label="Continue the draft Old draft"]')!.click())
+    await flushPromises()
+    expect(container.querySelector<HTMLInputElement>('input[placeholder="Scenario name"]')?.value).toBe('Old draft')
+    expect(container.querySelector('.scenario-save-notice')?.textContent).toContain('Typed credentials this draft held were removed: form.runtime_settings.kafka.sasl_password. Re-enter them as {{secret.NAME}} references')
   })
 
   it('refuses a draft this builder cannot read, and shows a viewer the drafts with nothing to change', async () => {

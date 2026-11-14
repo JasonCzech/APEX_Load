@@ -5,6 +5,7 @@ import { legacyFlatFormFieldsValid, migrateLegacyFlatForm } from './scenarioAuth
 import { emptyScenarioForm, emptyScenarioGroup } from './scenarioFormModel'
 import { scenarioGroupNameAfterScriptSelection } from './scenarioGroupUtils'
 import { isAuthoringCreateIntent, type AuthoringCreateIntent } from './authoringCreateIntent'
+import { draftTypedCredentialPaths, scenarioFormRuntimeRows, withholdDraftTypedCredentials, withoutRedactionMasks } from './draftCredentialGuard'
 
 /** Authoring checkpoints are browser-local and can never be used as run payloads. */
 export interface ScenarioAuthoringDraft {
@@ -42,6 +43,12 @@ export interface ScenarioAuthoringDraft {
    * part of a project draft.
    */
   createIntent?: AuthoringCreateIntent
+  /**
+   * On a read only, never stored: the typed credentials a draft saved before
+   * drafts refused them held, removed when it was opened, so the builder can
+   * say what to re-enter as {{secret.NAME}} references.
+   */
+  withheldCredentials?: string[]
 }
 const key = (project: string) => `apexload.scenario.authoring.v1.${encodeURIComponent(project)}`
 const record = (value: unknown): value is Record<string, unknown> => !!value && typeof value === 'object' && !Array.isArray(value)
@@ -193,7 +200,23 @@ export function migrateScenarioDraftCheckpoint(value: Record<string, unknown>): 
 // ({{ secret.NAME }}).
 const SECRET_REFERENCE = /^\s*\{\{\s*secret\.[\w.-]+\s*\}\}\s*$/
 
-export function assertDraftHasNoInlineCredentials(value: unknown): void {
+/**
+ * Refuses a draft (a scenario form) that holds typed credentials. A draft of
+ * an existing scenario (allowMasks) may echo the value-free redaction
+ * placeholder of the scenario's stored credentials; the scenario save restores
+ * them from the stored row.
+ */
+export function assertDraftHasNoInlineCredentials(value: unknown, options: { allowMasks?: boolean } = {}): void {
+  const checked = options.allowMasks ? withoutRedactionMasks(value) : value
+  // The typed-credential check first: it names the fields.
+  const typed = draftTypedCredentialPaths(scenarioFormRuntimeRows(checked))
+  if (typed.length > 0) {
+    throw new Error(`Drafts can't keep typed credentials: ${typed.join(', ')}. Use {{secret.NAME}} references to project credentials before saving; your edits remain here.`)
+  }
+  assertNoNamedInlineCredentials(checked)
+}
+
+function assertNoNamedInlineCredentials(value: unknown): void {
   const stack: unknown[] = [value]
   let count = 0
   while (stack.length) {
@@ -213,6 +236,11 @@ export function assertDraftHasNoInlineCredentials(value: unknown): void {
       if (typeof child === 'string' && /^https?:\/\//i.test(child)) {
         const url = new URL(child)
         if (url.username || url.password || url.search) throw new Error('Remove credentials and query values from runtime URLs before saving. Your edits remain here.')
+      } else if (typeof child === 'string' && child.includes('://')) {
+        // A broker, database or socket URL (kafka://, amqp://, postgres://) with a typed password.
+        let password = ''
+        try { password = decodeURIComponent(new URL(child.trim()).password) } catch { password = '' }
+        if (password && !SECRET_REFERENCE.test(password)) throw new Error('Remove credentials from runtime URLs before saving. Your edits remain here.')
       }
       if (child && typeof child === 'object') stack.push(child)
     }
@@ -221,8 +249,11 @@ export function assertDraftHasNoInlineCredentials(value: unknown): void {
 
 export function saveScenarioAuthoringDraft(draft: ScenarioAuthoringDraft): void {
   if (!draft.projectId) throw new Error('Select a project before saving draft progress.')
-  assertDraftHasNoInlineCredentials(draft.form)
-  const json = JSON.stringify(draft)
+  assertDraftHasNoInlineCredentials(draft.form, { allowMasks: Boolean(draft.editingId) })
+  // What a read withheld is a notice, never part of the checkpoint.
+  const stored: Partial<ScenarioAuthoringDraft> = { ...draft }
+  delete stored.withheldCredentials
+  const json = JSON.stringify(stored)
   if (json.length > 2_000_000) throw new Error('The authoring draft exceeds the browser draft limit of 2 MB.')
   // Let storage errors reach the UI. Never announce a checkpoint that was not written.
   window.localStorage.setItem(key(draft.projectId), json)
@@ -290,7 +321,16 @@ export function parseScenarioDraftCheckpoint(parsed: unknown, project: string): 
     if (record(joint) && !((joint.population === 'action' || joint.population === 'transaction') && Array.isArray(joint.dimensions) && joint.dimensions.every(dimension => typeof dimension === 'string'))) return null
     if (f.telemetry_acceptance_policy_id !== undefined && typeof f.telemetry_acceptance_policy_id !== 'string') return null
     if (f.telemetry_budget_policy_id !== undefined && typeof f.telemetry_budget_policy_id !== 'string') return null
-    assertDraftHasNoInlineCredentials(f)
+    // A draft saved before drafts refused typed credentials still opens:
+    // they are removed and named, and the rest of the work is kept.
+    const allowMasks = typeof d.editingId === 'string' && d.editingId !== ''
+    const withheld = [
+      ...(Array.isArray(d.withheldCredentials) ? d.withheldCredentials.filter((path): path is string => typeof path === 'string') : []),
+      ...withholdDraftTypedCredentials(scenarioFormRuntimeRows(f)),
+    ]
+    delete d.withheldCredentials
+    if (withheld.length > 0) d.withheldCredentials = withheld
+    assertNoNamedInlineCredentials(allowMasks ? withoutRedactionMasks(f) : f)
     // An intent belongs to a new scenario in this project; anything else is dropped.
     if (d.createIntent !== undefined && !(d.editingId === null && isAuthoringCreateIntent(d.createIntent) && d.createIntent.purpose === 'scenario_create' && d.createIntent.projectId === project)) delete d.createIntent
     const link = d.projectDraft

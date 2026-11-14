@@ -5,6 +5,7 @@ import (
 	"encoding/json"
 	"net/http"
 	"net/http/httptest"
+	"os"
 	"strings"
 	"testing"
 	"time"
@@ -85,8 +86,8 @@ func TestScenarioDraftsSaveToTheProjectAndNeverLaunch(t *testing.T) {
 	// Drafts are visible to the project, so inline credentials are refused.
 	for name, form := range map[string]any{
 		"runtime env":    map[string]any{"runtime_settings": map[string]any{"env": map[string]any{"API_KEY": "plain"}}},
-		"header":         map[string]any{"groups": []any{map[string]any{"runtimeSettings": map[string]any{"headers": map[string]any{"Authorization": "Bearer x"}}}}},
-		"url user info":  map[string]any{"runtime_settings": map[string]any{"proxy": "http://user:pass@proxy:8080"}},
+		"header":         map[string]any{"groups": []any{map[string]any{"runtimeSettings": map[string]any{"http": map[string]any{"default_headers": map[string]any{"Authorization": "Bearer x"}}}}}},
+		"url user info":  map[string]any{"runtime_settings": map[string]any{"http": map[string]any{"proxy": map[string]any{"url": "http://user:pass@proxy:8080"}}}},
 		"password field": map[string]any{"password": "hunter2"},
 	} {
 		refused := call(http.MethodPost, "/api/v1/projects/draft-p/scenario-drafts", map[string]any{"name": "x", "document": map[string]any{"version": 3, "form": form}})
@@ -153,5 +154,163 @@ func TestScenarioDraftsSaveToTheProjectAndNeverLaunch(t *testing.T) {
 	// A draft is not a scenario: no run can name it.
 	if run := call(http.MethodPost, "/api/v1/tests", map[string]any{"scenario_id": draft.ID, "project_id": "draft-p"}); run.Code < 400 {
 		t.Fatalf("a run started from a draft id: %d %s", run.Code, run.Body)
+	}
+}
+
+// scenarioDraftTestCall serves one request against the draft routes.
+func scenarioDraftTestCall(t *testing.T, s *Server, method, path string, body any) *httptest.ResponseRecorder {
+	t.Helper()
+	raw, _ := json.Marshal(body)
+	if body == nil {
+		raw = nil
+	}
+	r := httptest.NewRequest(method, path, bytes.NewReader(raw))
+	r.Header.Set("Content-Type", "application/json")
+	w := httptest.NewRecorder()
+	s.mux.ServeHTTP(w, r)
+	return w
+}
+
+// scenarioDraftCredentialRows are runtime override rows as the builder writes
+// them, shared with the dashboard's draft guard test.
+type scenarioDraftCredentialRow struct {
+	Name      string          `json:"name"`
+	Row       json.RawMessage `json:"row"`
+	Path      string          `json:"path"`
+	Reference json.RawMessage `json:"reference"`
+}
+
+func loadScenarioDraftCredentialRows(t *testing.T) []scenarioDraftCredentialRow {
+	t.Helper()
+	raw, err := os.ReadFile("testdata/scenario_draft_credential_rows.json")
+	if err != nil {
+		t.Fatalf("read rows: %v", err)
+	}
+	var file struct {
+		Rows []scenarioDraftCredentialRow `json:"rows"`
+	}
+	if err := json.Unmarshal(raw, &file); err != nil || len(file.Rows) == 0 {
+		t.Fatalf("decode rows: %v", err)
+	}
+	return file.Rows
+}
+
+func TestScenarioDraftsRefuseTypedRuntimeCredentials(t *testing.T) {
+	s, store := newAuditTestServer(t)
+	defer store.Close()
+	if err := store.SaveProject(&storage.Project{ID: "draft-p", Name: "draft-p", CreatedAt: time.Now().UTC()}); err != nil {
+		t.Fatalf("SaveProject: %v", err)
+	}
+	forms := map[string]func(row any) map[string]any{
+		"scenario": func(row any) map[string]any {
+			return map[string]any{"name": "", "runtime_settings": row, "groups": []any{}}
+		},
+		"group": func(row any) map[string]any {
+			return map[string]any{"name": "", "groups": []any{map[string]any{"name": "g", "runtimeSettings": row}}}
+		},
+	}
+	for _, tc := range loadScenarioDraftCredentialRows(t) {
+		for place, form := range forms {
+			var row any
+			if err := json.Unmarshal(tc.Row, &row); err != nil {
+				t.Fatalf("%s: %v", tc.Name, err)
+			}
+			refused := scenarioDraftTestCall(t, s, http.MethodPost, "/api/v1/projects/draft-p/scenario-drafts", map[string]any{"name": "x", "document": map[string]any{"version": 3, "form": form(row)}})
+			if refused.Code != http.StatusBadRequest || strings.Contains(refused.Body.String(), "typed-1") {
+				t.Errorf("%s in the %s row: %d %s", tc.Name, place, refused.Code, refused.Body)
+			} else if !strings.Contains(refused.Body.String(), tc.Path) {
+				t.Errorf("%s in the %s row: the refusal does not name %s: %s", tc.Name, place, tc.Path, refused.Body)
+			}
+			if len(tc.Reference) == 0 {
+				continue
+			}
+			var reference any
+			if err := json.Unmarshal(tc.Reference, &reference); err != nil {
+				t.Fatalf("%s: %v", tc.Name, err)
+			}
+			if allowed := scenarioDraftTestCall(t, s, http.MethodPost, "/api/v1/projects/draft-p/scenario-drafts", map[string]any{"name": "refs", "document": map[string]any{"version": 3, "form": form(reference)}}); allowed.Code != http.StatusCreated {
+				t.Errorf("%s reference in the %s row: %d %s", tc.Name, place, allowed.Code, allowed.Body)
+			}
+		}
+	}
+}
+
+func TestScenarioDraftsOfAScenarioKeepItsMaskedCredentials(t *testing.T) {
+	s, store := newAuditTestServer(t)
+	defer store.Close()
+	if err := store.SaveProject(&storage.Project{ID: "draft-p", Name: "draft-p", CreatedAt: time.Now().UTC()}); err != nil {
+		t.Fatalf("SaveProject: %v", err)
+	}
+	s.runner.StoreScript(&dsl.Script{ID: "masked-script", Name: "S", Protocol: "http", Version: "1.0.0", ProjectID: "draft-p", Actions: []dsl.Action{{Name: "a", Type: "request", Target: "/"}}})
+	scenario, err := s.runner.StoreScenario(CreateScenarioRequest{Name: "masked", ProjectID: "draft-p", Duration: "1m", Groups: []CreateGroupEntry{{ScriptID: "masked-script", VUsers: 1}}})
+	if err != nil {
+		t.Fatalf("StoreScenario: %v", err)
+	}
+	// What a masked scenario read hands the builder for stored credentials.
+	masked := map[string]any{
+		"http":            map[string]any{"auth": map[string]any{"type": "basic", "username": "u", "password": "[REDACTED]"}, "default_headers": map[string]any{"X-Api-Key": "[REDACTED]"}, "proxy": map[string]any{"url": "http://[REDACTED]@proxy:8080"}},
+		"kafka":           map[string]any{"sasl_password": "[REDACTED]", "brokers": []any{"[REDACTED]@b:9092"}},
+		"env":             map[string]any{"API_KEY": "[REDACTED]"},
+		"override_fields": []any{"http", "kafka", "env"},
+	}
+	document := map[string]any{"version": 3, "form": map[string]any{"name": "masked", "runtime_settings": masked, "groups": []any{}}}
+	if linked := scenarioDraftTestCall(t, s, http.MethodPost, "/api/v1/projects/draft-p/scenario-drafts", map[string]any{"name": "edit", "scenario_id": scenario.ID, "document": document}); linked.Code != http.StatusCreated {
+		t.Fatalf("draft of the scenario with its masked credentials: %d %s", linked.Code, linked.Body)
+	}
+	// A new scenario's draft has no stored values behind a placeholder.
+	if unlinked := scenarioDraftTestCall(t, s, http.MethodPost, "/api/v1/projects/draft-p/scenario-drafts", map[string]any{"name": "new", "document": document}); unlinked.Code != http.StatusBadRequest {
+		t.Fatalf("new scenario draft with placeholders: %d %s", unlinked.Code, unlinked.Body)
+	}
+	// A placeholder does not excuse a typed credential beside it.
+	masked["kafka"].(map[string]any)["properties"] = map[string]any{"ssl.key.password": "typed-2"}
+	if mixed := scenarioDraftTestCall(t, s, http.MethodPost, "/api/v1/projects/draft-p/scenario-drafts", map[string]any{"name": "edit", "scenario_id": scenario.ID, "document": document}); mixed.Code != http.StatusBadRequest || strings.Contains(mixed.Body.String(), "typed-2") {
+		t.Fatalf("typed credential beside placeholders: %d %s", mixed.Code, mixed.Body)
+	}
+}
+
+func TestScenarioDraftReadsWithholdTypedCredentialsStoredEarlier(t *testing.T) {
+	s, store := newAuditTestServer(t)
+	defer store.Close()
+	if err := store.SaveProject(&storage.Project{ID: "draft-p", Name: "draft-p", CreatedAt: time.Now().UTC()}); err != nil {
+		t.Fatalf("SaveProject: %v", err)
+	}
+	// Saved before drafts refused typed protocol credentials.
+	stored := `{"version":3,"form":{"name":"old","runtime_settings":{"kafka":{"sasl_password":"typed-3","brokers":["b:9092"]},"http":{"auth":{"password":"[REDACTED]"}}},"groups":[{"name":"g","runtimeSettings":{"http":{"default_header_list":[{"name":"X-Api-Key","value":"typed-4"}]}}}]}}`
+	if err := store.CreateScenarioDraft(&storage.ScenarioDraft{ID: "scenario-draft-old", ProjectID: "draft-p", Name: "old", Document: stored}); err != nil {
+		t.Fatalf("CreateScenarioDraft: %v", err)
+	}
+	read := scenarioDraftTestCall(t, s, http.MethodGet, "/api/v1/projects/draft-p/scenario-drafts/scenario-draft-old", nil)
+	if read.Code != http.StatusOK || strings.Contains(read.Body.String(), "typed-3") || strings.Contains(read.Body.String(), "typed-4") {
+		t.Fatalf("read %d %s", read.Code, read.Body)
+	}
+	var response ScenarioDraftResponse
+	if err := json.Unmarshal(read.Body.Bytes(), &response); err != nil {
+		t.Fatalf("decode: %v", err)
+	}
+	var document struct {
+		Withheld []string `json:"withheldCredentials"`
+		Form     struct {
+			RuntimeSettings struct {
+				Kafka struct {
+					Brokers []string `json:"brokers"`
+				} `json:"kafka"`
+				HTTP struct {
+					Auth struct {
+						Password string `json:"password"`
+					} `json:"auth"`
+				} `json:"http"`
+			} `json:"runtime_settings"`
+		} `json:"form"`
+	}
+	if err := json.Unmarshal(response.Document, &document); err != nil {
+		t.Fatalf("decode document: %v", err)
+	}
+	want := []string{"form.groups.0.runtimeSettings.http.default_header_list.X-Api-Key", "form.runtime_settings.kafka.sasl_password"}
+	if strings.Join(document.Withheld, "|") != strings.Join(want, "|") {
+		t.Fatalf("withheld = %v, want %v", document.Withheld, want)
+	}
+	// The rest of the draft, placeholders included, is kept.
+	if len(document.Form.RuntimeSettings.Kafka.Brokers) != 1 || document.Form.RuntimeSettings.HTTP.Auth.Password != "[REDACTED]" {
+		t.Fatalf("document = %s", response.Document)
 	}
 }
