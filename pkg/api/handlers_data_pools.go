@@ -803,6 +803,18 @@ func (s *Server) handleUpdateScenarioDataPools(w http.ResponseWriter, r *http.Re
 		writeError(w, http.StatusBadRequest, err.Error())
 		return
 	}
+	for i, ref := range scenario.Scripts {
+		stored, ok := s.runner.GetScript(ref.ScriptID)
+		if !ok || stored == nil || stored.Script == nil {
+			continue
+		}
+		groupName := effectiveGroupName(ref.Name, stored.Name, i, len(scenario.Scripts))
+		patched, _ := dsl.ApplyParameterPatches(stored.Script.Parameters, ref.ParameterOverrides)
+		if _, err := checkScenarioBindingReplacement(s.store, scenario.ProjectID, groupName, stored.Script, patched, bindings); err != nil {
+			writeError(w, http.StatusBadRequest, fmt.Sprintf("group %q: %s", groupName, err))
+			return
+		}
+	}
 	var updatedAt time.Time
 	var revision string
 	var updated bool

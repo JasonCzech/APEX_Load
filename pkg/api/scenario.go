@@ -502,10 +502,24 @@ func (tr *TestRunner) storeScenarioLockedWithSources(id string, req CreateScenar
 	if err != nil {
 		return nil, err
 	}
+	bindingChecks := tr.scenarioBindingChecksLocked(groups, testGroups)
 	poolStore := tr.dataPoolStore
 	tr.mu.Unlock()
 	poolProjectErr := validateDataPoolProjects(poolStore, projectID, dataPools)
 	poolArchiveErr := validateDataPoolsNotArchived(poolStore, dataPools)
+	var bindingReplaceErr error
+	if poolProjectErr == nil {
+		for _, check := range bindingChecks {
+			if check.script == nil {
+				continue
+			}
+			patched, _ := dsl.ApplyParameterPatches(check.script.Parameters, check.overrides)
+			if _, replaceErr := checkScenarioBindingReplacement(poolStore, projectID, check.name, check.script, patched, dataPools); replaceErr != nil {
+				bindingReplaceErr = fmt.Errorf("group %q: %w", check.name, replaceErr)
+				break
+			}
+		}
+	}
 	var livePolicyErr error
 	if hasLiveDataPools(dataPools) {
 		livePolicyErr = tr.validateLiveTablePolicy(projectID)
@@ -530,6 +544,9 @@ func (tr *TestRunner) storeScenarioLockedWithSources(id string, req CreateScenar
 	tr.mu.Lock()
 	if poolProjectErr != nil {
 		return nil, poolProjectErr
+	}
+	if bindingReplaceErr != nil {
+		return nil, bindingReplaceErr
 	}
 	if telemetryPolicyErr != nil {
 		return nil, telemetryPolicyErr

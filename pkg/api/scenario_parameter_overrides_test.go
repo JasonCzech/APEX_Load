@@ -7,6 +7,7 @@ import (
 	"net/http/httptest"
 	"strings"
 	"testing"
+	"time"
 
 	"github.com/jasonczech/apexload/pkg/dsl"
 	"github.com/jasonczech/apexload/pkg/storage"
@@ -183,5 +184,182 @@ func TestGetScenarioWarnsAfterScriptParameterRemoved(t *testing.T) {
 	}
 	if len(decoded.InputWarnings) != 1 || decoded.InputWarnings[0].Code != "unknown_parameter" {
 		t.Fatalf("GET input_warnings = %#v, want 1 warning with code=unknown_parameter", decoded.InputWarnings)
+	}
+}
+
+func TestStoreScenarioRejectsBindingReplacingFileSource(t *testing.T) {
+	store, err := storage.NewSQLiteStore(t.TempDir() + "/apexload.db")
+	if err != nil {
+		t.Fatalf("NewSQLiteStore: %v", err)
+	}
+	defer store.Close()
+
+	now := time.Now().UTC()
+	if err := store.SaveDataPool(&storage.SharedDataPool{
+		ID:        "pool-payload",
+		Name:      "Payload",
+		Columns:   []string{"id"},
+		CreatedAt: now,
+		UpdatedAt: now,
+	}); err != nil {
+		t.Fatalf("SaveDataPool: %v", err)
+	}
+
+	server := NewServer(ServerConfig{Store: store, MaxConcurrent: 2, Addr: ":8080"})
+	server.runner.StoreScript(&dsl.Script{
+		ID:       "script-file-source",
+		Name:     "Upload",
+		Protocol: "http",
+		Version:  "1.0.0",
+		DataSources: []dsl.DataSource{{
+			Name:       "payload",
+			Type:       "file",
+			InlineData: "x",
+		}},
+		Actions: []dsl.Action{{Name: "Post", Type: "POST", Target: "/upload", Body: "{{file.payload}}"}},
+	})
+
+	_, err = server.runner.StoreScenario(CreateScenarioRequest{
+		Name:     "Reject file replace",
+		Duration: "1m",
+		DataPools: []storage.ScenarioDataPoolBinding{{
+			PoolID:            "pool-payload",
+			Alias:             "payload",
+			AccessMode:        "read_only",
+			SelectionStrategy: "sequential",
+		}},
+		Groups: []CreateGroupEntry{{Name: "Uploaders", ScriptID: "script-file-source", VUsers: 1}},
+	})
+	if err == nil || !strings.Contains(err.Error(), `cannot replace script data source "payload"`) {
+		t.Fatalf("StoreScenario err = %v, want file source replacement error", err)
+	}
+}
+
+func TestStoreScenarioRejectsReplacementMissingParameterColumn(t *testing.T) {
+	store, err := storage.NewSQLiteStore(t.TempDir() + "/apexload.db")
+	if err != nil {
+		t.Fatalf("NewSQLiteStore: %v", err)
+	}
+	defer store.Close()
+
+	now := time.Now().UTC()
+	if err := store.SaveDataPool(&storage.SharedDataPool{
+		ID:        "pool-users",
+		Name:      "Users",
+		Columns:   []string{"id"},
+		CreatedAt: now,
+		UpdatedAt: now,
+	}); err != nil {
+		t.Fatalf("SaveDataPool: %v", err)
+	}
+	if err := store.SaveDataPoolRow(&storage.SharedDataPoolRow{
+		ID:        "row-1",
+		PoolID:    "pool-users",
+		Data:      map[string]string{"id": "1"},
+		CreatedAt: now,
+		UpdatedAt: now,
+	}); err != nil {
+		t.Fatalf("SaveDataPoolRow: %v", err)
+	}
+
+	server := NewServer(ServerConfig{Store: store, MaxConcurrent: 2, Addr: ":8080"})
+	server.runner.StoreScript(&dsl.Script{
+		ID:       "script-users-email",
+		Name:     "Users Email",
+		Protocol: "http",
+		Version:  "1.0.0",
+		DataSources: []dsl.DataSource{{
+			Name:           "users",
+			Type:           "csv",
+			FirstRowHeader: true,
+			InlineData:     "email\nx@example.test\n",
+		}},
+		Parameters: []dsl.Parameter{{
+			Name:       "user_email",
+			Type:       "file",
+			DataSource: "users",
+			Column:     "email",
+			Selection:  "sequential",
+		}},
+		Actions: []dsl.Action{{Name: "Open", Type: "GET", Target: "/?e={{param.user_email}}"}},
+	})
+
+	_, err = server.runner.StoreScenario(CreateScenarioRequest{
+		Name:     "Missing column save",
+		Duration: "1m",
+		DataPools: []storage.ScenarioDataPoolBinding{{
+			PoolID:            "pool-users",
+			Alias:             "users",
+			AccessMode:        "read_only",
+			SelectionStrategy: "sequential",
+		}},
+		Groups: []CreateGroupEntry{{Name: "Buyers", ScriptID: "script-users-email", VUsers: 1}},
+	})
+	if err == nil || !strings.Contains(err.Error(), `has no column "email"`) {
+		t.Fatalf("StoreScenario err = %v, want missing column \"email\" error", err)
+	}
+}
+
+func TestStoreScenarioAcceptsReplacementWhenHintIsStale(t *testing.T) {
+	store, err := storage.NewSQLiteStore(t.TempDir() + "/apexload.db")
+	if err != nil {
+		t.Fatalf("NewSQLiteStore: %v", err)
+	}
+	defer store.Close()
+
+	now := time.Now().UTC()
+	if err := store.SaveDataPool(&storage.SharedDataPool{
+		ID:        "pool-users",
+		Name:      "Users",
+		Columns:   []string{"id"},
+		CreatedAt: now,
+		UpdatedAt: now,
+	}); err != nil {
+		t.Fatalf("SaveDataPool: %v", err)
+	}
+	if err := store.SaveDataPoolRow(&storage.SharedDataPoolRow{
+		ID:        "row-1",
+		PoolID:    "pool-users",
+		Data:      map[string]string{"id": "1", "email": "a@example.test"},
+		CreatedAt: now,
+		UpdatedAt: now,
+	}); err != nil {
+		t.Fatalf("SaveDataPoolRow: %v", err)
+	}
+
+	server := NewServer(ServerConfig{Store: store, MaxConcurrent: 2, Addr: ":8080"})
+	server.runner.StoreScript(&dsl.Script{
+		ID:       "script-users-email",
+		Name:     "Users Email",
+		Protocol: "http",
+		Version:  "1.0.0",
+		DataSources: []dsl.DataSource{{
+			Name:           "users",
+			Type:           "csv",
+			FirstRowHeader: true,
+			InlineData:     "email\nx@example.test\n",
+		}},
+		Parameters: []dsl.Parameter{{
+			Name:       "user_email",
+			Type:       "file",
+			DataSource: "users",
+			Column:     "email",
+			Selection:  "sequential",
+		}},
+		Actions: []dsl.Action{{Name: "Open", Type: "GET", Target: "/?e={{param.user_email}}"}},
+	})
+
+	if _, err := server.runner.StoreScenario(CreateScenarioRequest{
+		Name:     "Stale hint save",
+		Duration: "1m",
+		DataPools: []storage.ScenarioDataPoolBinding{{
+			PoolID:            "pool-users",
+			Alias:             "users",
+			AccessMode:        "read_only",
+			SelectionStrategy: "sequential",
+		}},
+		Groups: []CreateGroupEntry{{Name: "Buyers", ScriptID: "script-users-email", VUsers: 1}},
+	}); err != nil {
+		t.Fatalf("StoreScenario unexpected error: %v", err)
 	}
 }

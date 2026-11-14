@@ -1,9 +1,11 @@
 package api
 
 import (
+	"context"
 	"errors"
 	"fmt"
 	"reflect"
+	"regexp"
 	"slices"
 	"sort"
 	"strings"
@@ -209,18 +211,25 @@ func unmatchedPlanEntryParameterOverrideError(byGroup map[string]map[string]dsl.
 	return nil
 }
 
+var validationIssueIndex = regexp.MustCompile(`\[\d+\]`)
+
+// introducedValidationIssues returns the issues of the merged script that
+// the unmodified script does not already have. Positional indexes are
+// ignored so dropping a replaced data source does not make an old issue
+// look new.
 func introducedValidationIssues(baseline, candidate []string) []string {
 	if len(candidate) == 0 {
 		return nil
 	}
 	counts := make(map[string]int, len(baseline))
 	for _, issue := range baseline {
-		counts[issue]++
+		counts[validationIssueIndex.ReplaceAllString(issue, "[]")]++
 	}
 	var added []string
 	for _, issue := range candidate {
-		if counts[issue] > 0 {
-			counts[issue]--
+		key := validationIssueIndex.ReplaceAllString(issue, "[]")
+		if counts[key] > 0 {
+			counts[key]--
 			continue
 		}
 		added = append(added, issue)
@@ -320,6 +329,417 @@ func dataBindingAliases(bindings []storage.ScenarioDataPoolBinding) []string {
 		}
 	}
 	return aliases
+}
+
+func containsColumnFold(columns []string, target string) bool {
+	trimmed := strings.TrimSpace(target)
+	if trimmed == "" {
+		return false
+	}
+	for _, col := range columns {
+		if strings.EqualFold(strings.TrimSpace(col), trimmed) {
+			return true
+		}
+	}
+	return false
+}
+
+func appendUniqueColumns(dst []string, seen map[string]bool, cols ...string) []string {
+	for _, raw := range cols {
+		col := strings.TrimSpace(raw)
+		if col == "" {
+			continue
+		}
+		lower := strings.ToLower(col)
+		if seen[lower] {
+			continue
+		}
+		seen[lower] = true
+		dst = append(dst, col)
+	}
+	return dst
+}
+
+// replaceBoundScriptDataSources returns the script's data sources without
+// those a binding alias (or a shared source name) replaces, and the replaced
+// names. Matching is case-insensitive on the trimmed name.
+func replaceBoundScriptDataSources(sources []dsl.DataSource, bindings []storage.ScenarioDataPoolBinding, shared []dsl.DataSource) (kept []dsl.DataSource, replaced []string, err error) {
+	if len(sources) == 0 {
+		return nil, nil, nil
+	}
+	bound := make(map[string]string, len(bindings)+len(shared))
+	for _, binding := range bindings {
+		alias := strings.TrimSpace(binding.Alias)
+		if alias == "" {
+			continue
+		}
+		lower := strings.ToLower(alias)
+		if _, exists := bound[lower]; !exists {
+			bound[lower] = alias
+		}
+	}
+	for _, src := range shared {
+		name := strings.TrimSpace(src.Name)
+		if name == "" {
+			continue
+		}
+		lower := strings.ToLower(name)
+		if _, exists := bound[lower]; !exists {
+			bound[lower] = name
+		}
+	}
+
+	kept = make([]dsl.DataSource, 0, len(sources))
+	for _, source := range sources {
+		lower := strings.ToLower(strings.TrimSpace(source.Name))
+		alias, isBound := bound[lower]
+		if !isBound {
+			kept = append(kept, cloneDataSources([]dsl.DataSource{source})[0])
+			continue
+		}
+		if strings.EqualFold(strings.TrimSpace(source.Type), "file") {
+			return nil, nil, fmt.Errorf(
+				"data binding %q cannot replace script data source %q: it is a file data source read with {{file.%s}}; rename the binding alias",
+				alias, source.Name, source.Name,
+			)
+		}
+		replaced = append(replaced, source.Name)
+	}
+	return kept, replaced, nil
+}
+
+// validateBoundParameterColumns rejects file and list parameters that read a
+// bound alias the binding cannot serve.
+func validateBoundParameterColumns(parameters []dsl.Parameter, bindings []storage.ScenarioDataPoolBinding, shared []dsl.DataSource) error {
+	if len(parameters) == 0 || (len(bindings) == 0 && len(shared) == 0) {
+		return nil
+	}
+	bindingByLower := make(map[string]storage.ScenarioDataPoolBinding, len(bindings))
+	for _, binding := range bindings {
+		if alias := strings.TrimSpace(binding.Alias); alias != "" {
+			lower := strings.ToLower(alias)
+			if _, exists := bindingByLower[lower]; !exists {
+				bindingByLower[lower] = binding
+			}
+		}
+	}
+	sharedByLower := make(map[string]dsl.DataSource, len(shared))
+	for _, src := range shared {
+		if name := strings.TrimSpace(src.Name); name != "" {
+			lower := strings.ToLower(name)
+			if _, exists := sharedByLower[lower]; !exists {
+				sharedByLower[lower] = src
+			}
+		}
+	}
+
+	for _, param := range parameters {
+		canonicalType := dsl.CanonicalParameterType(param.Type)
+		if canonicalType != "file" && canonicalType != "list" {
+			continue
+		}
+		ds := strings.TrimSpace(param.DataSource)
+		if ds == "" {
+			continue
+		}
+		lower := strings.ToLower(ds)
+		binding, isBound := bindingByLower[lower]
+		sharedSource, inShared := sharedByLower[lower]
+		if !isBound && !inShared {
+			continue
+		}
+		alias := ds
+		if isBound && strings.TrimSpace(binding.Alias) != "" {
+			alias = strings.TrimSpace(binding.Alias)
+		} else if inShared && strings.TrimSpace(sharedSource.Name) != "" {
+			alias = strings.TrimSpace(sharedSource.Name)
+		}
+		if isBound && binding.AccessMode == "live" {
+			return fmt.Errorf(
+				"parameter %q reads %q as a %s parameter, but the data binding %q is a live table; bind a read-only data pool or read the table with {{data.%s.<column>}}",
+				param.Name, param.DataSource, canonicalType, alias, alias,
+			)
+		}
+		if inShared && len(sharedSource.Columns) > 0 && strings.TrimSpace(param.Column) != "" && !containsColumnFold(sharedSource.Columns, param.Column) {
+			return fmt.Errorf(
+				"data binding %q has no column %q, which parameter %q reads (columns: %s)",
+				alias, param.Column, param.Name, strings.Join(sharedSource.Columns, ", "),
+			)
+		}
+	}
+	return nil
+}
+
+// boundColumnsForBinding returns the columns a binding supplies when they
+// are known without reading rows: a read-only pool's Columns plus Schema
+// keys; a run-scoped live table's declared columns (plus the pool's unless
+// seed_policy is "empty"; unknown for "original_seed"); a project table's
+// configured columns.
+func boundColumnsForBinding(poolStore dataPoolPersistence, projectID string, binding storage.ScenarioDataPoolBinding) ([]string, bool) {
+	seen := make(map[string]bool)
+	var cols []string
+
+	mergePoolCols := func(poolID string) {
+		id := strings.TrimSpace(poolID)
+		if poolStore == nil || id == "" {
+			return
+		}
+		pool, err := poolStore.GetDataPool(id)
+		if err != nil || pool == nil {
+			return
+		}
+		cols = appendUniqueColumns(cols, seen, pool.Columns...)
+		if len(pool.Schema) > 0 {
+			schemaKeys := make([]string, 0, len(pool.Schema))
+			for key := range pool.Schema {
+				schemaKeys = append(schemaKeys, key)
+			}
+			sort.Strings(schemaKeys)
+			cols = appendUniqueColumns(cols, seen, schemaKeys...)
+		}
+	}
+
+	if binding.Scope == "project" {
+		if poolStore == nil || strings.TrimSpace(binding.ProjectTableID) == "" {
+			return nil, false
+		}
+		projectStore, ok := poolStore.(storage.ProjectLiveTableStore)
+		if !ok {
+			return nil, false
+		}
+		ctx, cancel := context.WithTimeout(context.Background(), projectLiveTableServiceTimeout)
+		defer cancel()
+		def, err := projectStore.GetProjectLiveTable(ctx, normalizeProjectID(projectID), strings.TrimSpace(binding.ProjectTableID))
+		if err != nil || def == nil {
+			return nil, false
+		}
+		cols = appendUniqueColumns(cols, seen, def.Config.Columns...)
+		if len(cols) == 0 {
+			return nil, false
+		}
+		return cols, true
+	}
+
+	if binding.AccessMode == "live" {
+		if binding.LiveOptions != nil {
+			cols = appendUniqueColumns(cols, seen, binding.LiveOptions.Columns...)
+		}
+		switch {
+		case liveTableBindingUsesFrozenSeed(binding):
+			// Unknown from metadata alone unless declared columns are set on live_options.
+		case liveTableBindingHasNoPool(binding):
+			// Empty seed never inherits columns from a pool.
+		default:
+			mergePoolCols(binding.PoolID)
+		}
+		if len(cols) == 0 {
+			return nil, false
+		}
+		return cols, true
+	}
+
+	mergePoolCols(binding.PoolID)
+	if len(cols) == 0 {
+		return nil, false
+	}
+	return cols, true
+}
+
+// exactDataPoolColumns reads the pool's active rows and returns the union of
+// their keys (the columns a run would get). known is false when the pool has
+// no active rows or cannot be read.
+func exactDataPoolColumns(poolStore dataPoolPersistence, poolID string) ([]string, bool) {
+	id := strings.TrimSpace(poolID)
+	if poolStore == nil || id == "" {
+		return nil, false
+	}
+	rows, err := poolStore.ListDataPoolRows(id)
+	if err != nil {
+		return nil, false
+	}
+	active := activeDataPoolRows(rows)
+	if len(active) == 0 {
+		return nil, false
+	}
+	cols, err := dataPoolRowColumns(active)
+	if err != nil || len(cols) == 0 {
+		return nil, false
+	}
+	return cols, true
+}
+
+type scenarioBindingCheck struct {
+	name      string
+	script    *dsl.Script
+	overrides map[string]dsl.ParameterPatch
+}
+
+func (tr *TestRunner) scenarioBindingChecksLocked(groups []CreateGroupEntry, testGroups []TestGroup) []scenarioBindingCheck {
+	checks := make([]scenarioBindingCheck, 0, len(groups))
+	for i, grp := range groups {
+		var name string
+		if i < len(testGroups) {
+			name = testGroups[i].Name
+		}
+		var scriptCopy *dsl.Script
+		if stored, ok := tr.scripts[tr.resolveRefKeyLocked(grp.ScriptID)]; ok && stored != nil && stored.Script != nil {
+			sc := *stored.Script
+			sc.Parameters = cloneScriptParameters(stored.Script.Parameters)
+			sc.DataSources = cloneDataSources(stored.Script.DataSources)
+			scriptCopy = &sc
+			if name == "" {
+				name = stored.Name
+			}
+		}
+		checks = append(checks, scenarioBindingCheck{
+			name:      name,
+			script:    scriptCopy,
+			overrides: dsl.CloneParameterPatches(grp.ParameterOverrides),
+		})
+	}
+	return checks
+}
+
+// checkScenarioBindingReplacement applies the WS2-08 rules to one group
+// without building rows. It returns the first blocking problem as an error
+// and non-blocking column gaps as issues.
+func checkScenarioBindingReplacement(poolStore dataPoolPersistence, projectID, groupName string, script *dsl.Script, parameters []dsl.Parameter, bindings []storage.ScenarioDataPoolBinding) ([]EffectiveInputsIssue, error) {
+	if script == nil || len(bindings) == 0 {
+		return nil, nil
+	}
+	_, replaced, err := replaceBoundScriptDataSources(script.DataSources, bindings, nil)
+	if err != nil {
+		return nil, err
+	}
+
+	replacedByLower := make(map[string]string, len(replaced))
+	for _, name := range replaced {
+		if lower := strings.ToLower(strings.TrimSpace(name)); lower != "" {
+			replacedByLower[lower] = name
+		}
+	}
+
+	bindingByLower := make(map[string]storage.ScenarioDataPoolBinding, len(bindings))
+	for _, binding := range bindings {
+		if alias := strings.TrimSpace(binding.Alias); alias != "" {
+			lower := strings.ToLower(alias)
+			if _, exists := bindingByLower[lower]; !exists {
+				bindingByLower[lower] = binding
+			}
+		}
+	}
+
+	type cachedColumns struct {
+		cols          []string
+		known         bool
+		resolvedHints bool
+		checkedExact  bool
+	}
+	cache := make(map[string]*cachedColumns, len(bindingByLower))
+	getHintCols := func(lower string, binding storage.ScenarioDataPoolBinding) *cachedColumns {
+		entry := cache[lower]
+		if entry == nil {
+			entry = &cachedColumns{}
+			cache[lower] = entry
+		}
+		if !entry.resolvedHints {
+			entry.cols, entry.known = boundColumnsForBinding(poolStore, projectID, binding)
+			entry.resolvedHints = true
+		}
+		return entry
+	}
+	confirmExactForReadOnly := func(entry *cachedColumns, binding storage.ScenarioDataPoolBinding) {
+		if binding.Scope == "project" || binding.AccessMode == "live" || entry.checkedExact {
+			return
+		}
+		entry.checkedExact = true
+		if exactCols, exactKnown := exactDataPoolColumns(poolStore, binding.PoolID); exactKnown {
+			entry.cols = exactCols
+			entry.known = true
+		}
+	}
+
+	for _, param := range parameters {
+		canonicalType := dsl.CanonicalParameterType(param.Type)
+		if canonicalType != "file" && canonicalType != "list" {
+			continue
+		}
+		ds := strings.TrimSpace(param.DataSource)
+		if ds == "" {
+			continue
+		}
+		lower := strings.ToLower(ds)
+		binding, isBound := bindingByLower[lower]
+		if !isBound {
+			continue
+		}
+		alias := strings.TrimSpace(binding.Alias)
+		if binding.AccessMode == "live" {
+			return nil, fmt.Errorf(
+				"parameter %q reads %q as a %s parameter, but the data binding %q is a live table; bind a read-only data pool or read the table with {{data.%s.<column>}}",
+				param.Name, param.DataSource, canonicalType, alias, alias,
+			)
+		}
+		col := strings.TrimSpace(param.Column)
+		if col == "" {
+			continue
+		}
+		entry := getHintCols(lower, binding)
+		if !entry.known || !containsColumnFold(entry.cols, col) {
+			confirmExactForReadOnly(entry, binding)
+		}
+		if entry.known && !containsColumnFold(entry.cols, col) {
+			return nil, fmt.Errorf(
+				"data binding %q has no column %q, which parameter %q reads (columns: %s)",
+				alias, param.Column, param.Name, strings.Join(entry.cols, ", "),
+			)
+		}
+	}
+
+	scriptForRefs := *script
+	scriptForRefs.Parameters = parameters
+	var issues []EffectiveInputsIssue
+	for _, ref := range dsl.ScriptDataReferences(&scriptForRefs) {
+		if !ref.ReadsEachIteration {
+			continue
+		}
+		lower := strings.ToLower(strings.TrimSpace(ref.Alias))
+		binding, isBound := bindingByLower[lower]
+		if !isBound {
+			continue
+		}
+		alias := strings.TrimSpace(binding.Alias)
+		entry := getHintCols(lower, binding)
+		if !entry.known {
+			confirmExactForReadOnly(entry, binding)
+		}
+		if !entry.known {
+			continue
+		}
+		for _, column := range ref.Columns {
+			if containsColumnFold(entry.cols, column) {
+				continue
+			}
+			confirmExactForReadOnly(entry, binding)
+			if containsColumnFold(entry.cols, column) {
+				continue
+			}
+			if replacedSource, isReplaced := replacedByLower[lower]; isReplaced {
+				return nil, fmt.Errorf(
+					"data binding %q replaces script data source %q but has no column %q, which the script reads as {{data.%s.%s}} (columns: %s)",
+					alias, replacedSource, column, ref.Alias, column, strings.Join(entry.cols, ", "),
+				)
+			}
+			issues = append(issues, EffectiveInputsIssue{
+				Severity: "warning",
+				Code:     "binding_missing_column",
+				Group:    groupName,
+				Alias:    alias,
+				Message:  fmt.Sprintf("%s has no column %q, which the script reads as {{data.%s.%s}}.", alias, column, ref.Alias, column),
+			})
+		}
+	}
+	return issues, nil
 }
 
 // planEntryParameterOverrideError checks a plan entry's overrides against

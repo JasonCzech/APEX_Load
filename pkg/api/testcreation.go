@@ -3139,8 +3139,17 @@ func (tr *TestRunner) compileManagedTestGroupForModeWithRevisionLocked(index int
 			}
 		}
 	}
-	if !runtimeAlreadyApplied && len(sharedDataSources) > 0 {
-		scriptCopy.DataSources = append(cloneDataSources(scriptCopy.DataSources), sharedDataSources...)
+	if !runtimeAlreadyApplied {
+		if len(sharedDataSources) > 0 || len(group.dataBindings) > 0 {
+			kept, replaced, err := replaceBoundScriptDataSources(scriptCopy.DataSources, group.dataBindings, sharedDataSources)
+			if err != nil {
+				return TestGroup{}, engine.GroupConfig{}, fmt.Errorf("group[%d]: %w", index, err)
+			}
+			scriptCopy.DataSources = append(kept, sharedDataSources...)
+			testGroup.ReplacedScriptSources = replaced
+		}
+	} else if revisionGroup != nil {
+		testGroup.ReplacedScriptSources = append([]string(nil), revisionGroup.ReplacedScriptSources...)
 	}
 	overridesApplied := false
 	if !runtimeAlreadyApplied && !group.deferParameterOverrides {
@@ -3164,7 +3173,12 @@ func (tr *TestRunner) compileManagedTestGroupForModeWithRevisionLocked(index int
 		testGroup.ParameterOverrides = mergeInheritedParameterOverrides(revisionGroup.ParameterOverrides, testGroup.ParameterOverrides)
 		testGroup.ParameterOverrideSources = mergeInheritedParameterOverrideSources(revisionGroup.ParameterOverrideSources, testGroup.ParameterOverrideSources)
 	}
-	_ = overridesApplied // read by WS2-10
+	if !runtimeAlreadyApplied && (len(group.dataBindings) > 0 || len(sharedDataSources) > 0) {
+		if err := validateBoundParameterColumns(scriptCopy.Parameters, group.dataBindings, sharedDataSources); err != nil {
+			return TestGroup{}, engine.GroupConfig{}, fmt.Errorf("group[%d]: %w", index, err)
+		}
+	}
+	mergedByInputs := !runtimeAlreadyApplied && (overridesApplied || len(testGroup.ReplacedScriptSources) > 0 || len(sharedDataSources) > 0)
 	runtimeScope := strings.TrimSpace(group.runtimeSecretScope)
 	if runtimeScope == "" {
 		runtimeScope = "ephemeral:" + strings.TrimSpace(group.ScriptID)
@@ -3206,6 +3220,13 @@ func (tr *TestRunner) compileManagedTestGroupForModeWithRevisionLocked(index int
 		}
 		if issues := validateStoredExecutionScript(&scriptCopy); len(issues) > 0 {
 			return TestGroup{}, engine.GroupConfig{}, fmt.Errorf("group[%d]: %s", index, strings.Join(issues, "; "))
+		}
+	}
+	if mergedByInputs && executionRuntimeSettings == nil {
+		if issues := validateStoredExecutionScript(&scriptCopy); len(issues) > 0 {
+			if introduced := introducedValidationIssues(validateStoredExecutionScript(script.Script), issues); len(introduced) > 0 {
+				return TestGroup{}, engine.GroupConfig{}, fmt.Errorf("group[%d]: %s", index, strings.Join(introduced, "; "))
+			}
 		}
 	}
 	// The scenario's continue-on-error policy is applied after the runtime
@@ -3333,8 +3354,10 @@ func (tr *TestRunner) compileManagedTestGroupForModeWithRevisionLocked(index int
 	// the executable surface (lifecycle actions, or the code-selecting
 	// classpath / JDK / additional VM parameters) must NOT be re-blessed under
 	// the reviewer's approval; it is rejected here so the change goes back
-	// through authoring review. dsl.ValidateScriptIssues above only checks
-	// syntax (no classpath allowlist), so it cannot be the governance boundary.
+	// through authoring review. validateStoredExecutionScript above runs when
+	// runtime settings, shared data sources, or parameter overrides changed
+	// the script, and only checks syntax (no classpath allowlist), so it
+	// cannot be the governance boundary.
 	// The metadata tree is deep-cloned first because scriptCopy shares the
 	// stored script's Metadata pointer and stamping in place would corrupt the
 	// stored approval.
@@ -3571,7 +3594,7 @@ func validateDataPoolsNotArchived(poolStore dataPoolPersistence, bindings []stor
 	return nil
 }
 
-func inlineCSVFromDataPoolRows(rows []*storage.SharedDataPoolRow) (string, []string, error) {
+func dataPoolRowColumns(rows []*storage.SharedDataPoolRow) ([]string, error) {
 	columnSet := map[string]struct{}{}
 	for _, row := range rows {
 		for key := range row.Data {
@@ -3582,13 +3605,21 @@ func inlineCSVFromDataPoolRows(rows []*storage.SharedDataPoolRow) (string, []str
 		}
 	}
 	if len(columnSet) == 0 {
-		return "", nil, fmt.Errorf("data pool rows must include at least one column")
+		return nil, fmt.Errorf("data pool rows must include at least one column")
 	}
 	columns := make([]string, 0, len(columnSet))
 	for key := range columnSet {
 		columns = append(columns, key)
 	}
 	sort.Strings(columns)
+	return columns, nil
+}
+
+func inlineCSVFromDataPoolRows(rows []*storage.SharedDataPoolRow) (string, []string, error) {
+	columns, err := dataPoolRowColumns(rows)
+	if err != nil {
+		return "", nil, err
+	}
 
 	var buf bytes.Buffer
 	writer := csv.NewWriter(&buf)
