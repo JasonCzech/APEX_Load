@@ -216,3 +216,57 @@ func TestSessionAndAuthNamedSettingsAreNotSealedButCredentialsAre(t *testing.T) 
 		}
 	}
 }
+
+func TestLiveGroupSettingsEditKeepsShortSealedUserNameOutOfTheMatcher(t *testing.T) {
+	server, _ := newRuntimeOverrideTestServer(t)
+	server.runner.StoreScript(parameterizedHTTPScript("script-a", "Checkout"))
+	const password = "Http-pw-7731"
+	test, err := server.runner.CreateTest(CreateTestRequest{
+		Name:     "Short sealed user name",
+		Duration: "5m",
+		Groups: []CreateGroupEntry{{
+			Name:     "Buyers",
+			ScriptID: "script-a",
+			VUsers:   5,
+			RuntimeSettings: &RuntimeSettingsOverride{
+				Pacing:         &dsl.PacingConfig{Type: "fixed_delay", DelayMs: 500},
+				HTTP:           &dsl.HTTPConfig{Auth: dsl.AuthConfig{Type: "basic", Username: "app", Password: password}},
+				OverrideFields: []string{"pacing", "http.auth.type", "http.auth.username", "http.auth.password"},
+			},
+		}},
+	})
+	if err != nil {
+		t.Fatalf("CreateTest: %v", err)
+	}
+	runner := server.runner
+	// A restored or pre-provisioning run holds the sealed values in the
+	// group's in-memory overlay; a live edit carries that overlay forward.
+	runner.mu.Lock()
+	managed := runner.tests[test.ID]
+	auth := managed.Groups[0].RuntimeSettings.HTTP.Auth
+	secretName := func(ref string) string {
+		return strings.TrimSuffix(strings.TrimPrefix(ref, "{{secret."), "}}")
+	}
+	managed.Groups[0].runtimeSecretValues = map[string]string{secretName(auth.Username): "app", secretName(auth.Password): password}
+	runner.mu.Unlock()
+	assertMatcher := func(stage string) {
+		t.Helper()
+		runner.mu.Lock()
+		config := runner.tests[test.ID].groupSpecs[0].RedactionConfig
+		carried := len(runner.tests[test.ID].Groups[0].runtimeSecretValues)
+		runner.mu.Unlock()
+		if carried == 0 {
+			t.Fatalf("%s: no sealed override values carried; the test no longer exercises the matcher", stage)
+		}
+		if text := "Content-Type: application/json"; config.ScrubText(text) != text {
+			t.Errorf("%s: short user name rewrote %q to %q", stage, text, config.ScrubText(text))
+		}
+		if got := config.ScrubText("pw " + password); strings.Contains(got, password) {
+			t.Errorf("%s: sealed password survived: %q", stage, got)
+		}
+	}
+	if _, err := runner.UpdateTestGroupRuntimeSettings(test.ID, "Buyers", mustGroupSettingsRevision(t, runner, test.ID, "Buyers"), &RuntimeSettingsOverride{Pacing: &dsl.PacingConfig{Type: "fixed_delay", DelayMs: 1777}}, []string{"pacing"}); err != nil {
+		t.Fatalf("group settings edit: %v", err)
+	}
+	assertMatcher("after live edit")
+}

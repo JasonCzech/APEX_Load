@@ -675,7 +675,9 @@ func (tr *TestRunner) UpdateTestGroupRuntimeSettings(id string, groupName string
 		newSpec.SecretResolver = overlayRuntimeSecretResolver(newGroup.runtimeSecretValues, tr.boundSecretResolverForRunGroup(test, index, newSpec.Script.ProjectID))
 	}
 	if len(newGroup.runtimeSecretValues) > 0 {
-		augmented, redactErr := engine.WithSecretValueRedactionChecked(newSpec.RedactionConfig, runtimeSecretValueList(newGroup.runtimeSecretValues))
+		// Short identity-only user names stay out of the bare-substring
+		// matcher, as on the create and restore paths.
+		augmented, redactErr := engine.WithSecretValueRedactionChecked(newSpec.RedactionConfig, runtimeSecretValueList(engine.WithoutShortIdentityOverrideSecrets(newSpec.Script, newGroup.runtimeSecretValues)))
 		if redactErr != nil {
 			return nil, fmt.Errorf("prepare runtime credential redaction: %w", redactErr)
 		}
