@@ -19,6 +19,7 @@ import {
   isRuntimeProtocolSectionApplicable,
   RUNTIME_PROTOCOL_OVERRIDE_SECTIONS,
   isRuntimeDraftEmpty,
+  isBrowserEmulationTabApplicable,
   isExchangeCaptureApplicable,
   isRuntimeFieldApplicable,
   overlayRuntimeOverrideSection,
@@ -155,6 +156,9 @@ export interface RuntimeSettingsGroupEditorProps {
   /** Scenario- or test-wide mounts: whether any member group runs LLM actions,
    *  which gates the LLM quota editor. Unset offers the editor. */
   scopeUsesLLMActions?: boolean
+  /** Scenario- or test-wide mounts: whether any member HTTP group runs ws_*
+   *  steps, which gates the WebSocket section. Unset offers the section. */
+  scopeUsesWebSocketSteps?: boolean
 }
 
 const FIELD_LABELS: Record<RuntimeFieldKey, string> = {
@@ -437,6 +441,7 @@ export default function RuntimeSettingsGroupEditor({
   inheritedDefaultLabel,
   applicableProtocols,
   scopeUsesLLMActions,
+  scopeUsesWebSocketSteps,
 }: RuntimeSettingsGroupEditorProps) {
   const tabPrefix = useId()
   const [applyOpen, setApplyOpen] = useState(false)
@@ -455,14 +460,18 @@ export default function RuntimeSettingsGroupEditor({
   const focusGroup = groups[index]
   // Scenario-/test-wide mounts pass every member protocol; per-group mounts use
   // the focus group's own protocol.
+  const scopeMount = Boolean(applicableProtocols && applicableProtocols.length > 0)
   const fieldApplicable = (field: RuntimeFieldKey): boolean => {
-    const protocols = applicableProtocols && applicableProtocols.length > 0 ? applicableProtocols : [focusGroup?.protocol]
+    const protocols = scopeMount ? applicableProtocols! : [focusGroup?.protocol]
     if (!protocols.some(protocol => isRuntimeFieldApplicable(field, protocol))) return false
     if (field === 'websocket' && !protocols.some(protocol => runtimeProtocolFamily(protocol) === 'websocket')) {
       // HTTP scripts use the WebSocket settings only through ws_* steps: offer
-      // the section when the group's script has them or a value is set.
+      // the section when a value is set, when the scope's or the group's
+      // script runs them, or when the host does not know the script's steps.
       const setHere = overrides[index]?.websocket !== undefined || scenarioDefault?.websocket !== undefined || focusGroup?.scriptConfig?.websocket !== undefined
-      return setHere || (protocols.length === 1 && scriptUsesWebSocketSteps({ actions: focusGroup?.scriptActions }))
+      if (setHere) return true
+      if (scopeMount) return scopeUsesWebSocketSteps ?? true
+      return focusGroup?.scriptActions === undefined || scriptUsesWebSocketSteps({ actions: focusGroup.scriptActions })
     }
     return true
   }
@@ -473,7 +482,9 @@ export default function RuntimeSettingsGroupEditor({
     : isExchangeCaptureApplicable(focusGroup?.protocol)
   // Live catalog (bundled fallback until it resolves) so this editor offers the
   // same browsers the engine can actually resolve — see useBrowserEmulationCatalog.
-  const browserEmulationCatalog = useBrowserEmulationCatalog(fieldApplicable('browser_emulation'))
+  const browserEmulationCatalog = useBrowserEmulationCatalog(
+    fieldApplicable('browser_emulation') && (scopeMount ? applicableProtocols! : [focusGroup?.protocol]).some(protocol => isBrowserEmulationTabApplicable(protocol)),
+  )
 
   if (groups.length === 0) {
     return (
@@ -553,7 +564,10 @@ export default function RuntimeSettingsGroupEditor({
   const javaVuserApplicable = fieldApplicable('java_vuser')
   const soapApplicable = (applicableProtocols && applicableProtocols.length > 0 ? applicableProtocols : [focusGroup.protocol])
     .some(protocol => normalizeRuntimeProtocol(protocol) === 'soap')
+  // The Browser Emulation tab is the HTTP replay identity; a browser group
+  // edits the new-user cache toggle under HTTP Transport.
   const browserEmulationApplicable = fieldApplicable('browser_emulation')
+    && (scopeMount ? applicableProtocols! : [focusGroup.protocol]).some(protocol => isBrowserEmulationTabApplicable(protocol))
 
   const inheritedBrowserEmulation: BrowserEmulationSettings = structuredClone(inheritedOverride?.browser_emulation ?? {})
   const effectiveBrowserEmulation: BrowserEmulationSettings =
@@ -964,6 +978,10 @@ export default function RuntimeSettingsGroupEditor({
       for (const blocked of report?.uncopyableCredentialTargets ?? []) {
         notices.push(`Not applied to ${nameOf(blocked.target)}: ${blocked.paths.join(', ')} carry credentials, which are never copied between groups. Use the section's secret fields in ${groupLabel(focusGroup, index)}, then apply again.`)
       }
+      const keptCapture = report?.exchangeCaptureNotCopiedTargets ?? []
+      if (keptCapture.length > 0) {
+        notices.push(`Exchange capture not copied to ${keptCapture.map(nameOf).join(', ')}: it records HTTP exchanges only, so ${keptCapture.length === 1 ? 'that group keeps its own setting' : 'those groups keep their own setting'}.`)
+      }
     }
     const notice = notices.length > 0 ? notices.join(' ') : null
     setApplyNotice(notice)
@@ -1059,7 +1077,7 @@ export default function RuntimeSettingsGroupEditor({
   const railProvenance: Record<string, RuntimeValueProvenance> = {}
   for (const path of listedPaths) railProvenance[path] = groupProvenance
   const selectCanonicalGroup = (groupId: CanonicalRuntimeGroupId, focusPaths: string[]) => {
-    const destination = getCanonicalGroupDestinationForPaths(groupId, railProtocol, focusPaths)
+    const destination = getCanonicalGroupDestinationForPaths(groupId, railProtocol, focusPaths, { webSocketSteps: fieldApplicable('websocket') })
     const destinationTab = SECTION_TAB[destination.section]
     const tab = destinationTab && visibleTabs.some(candidate => candidate.id === destinationTab) ? destinationTab : 'summary'
     const sub = tab === 'http_transport' ? httpSubTabForTransport(destination.httpTransportTab) : httpSubTab

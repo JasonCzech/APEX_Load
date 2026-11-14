@@ -227,6 +227,9 @@ func (tr *TestRunner) ApplyScenarioRuntimeToGroups(id string, req ApplyRuntimeTo
 			}
 			refs[target].RuntimeSettings = keepTargetMessageDetail(refs[target].RuntimeSettings, priorTargetRuntime)
 		}
+		if slices.Contains(applicable, "browser_emulation") && protocolFamilyIsBrowser(proto) {
+			refs[target].RuntimeSettings = browserReadBrowserEmulation(refs[target].RuntimeSettings)
+		}
 		for _, section := range runtimeProtocolOverrideSections {
 			if !slices.Contains(applicable, section) {
 				continue
@@ -990,9 +993,15 @@ func fieldApplicableForProtocol(field, protocol string) bool {
 	case "soap":
 		return strings.EqualFold(strings.TrimSpace(protocol), "soap")
 	case "browser_emulation":
-		// Browser emulation drives the HTTP replay engine only. The browser
-		// protocol's emulation home stays browser_config.
-		return isHTTPProtocol(protocol)
+		// Browser emulation drives the HTTP replay engine; the browser adapter
+		// reads only its new-user cache rows (browserReadBrowserEmulation), and
+		// the browser protocol's emulation home stays browser_config.
+		return isHTTPProtocol(protocol) || protocolFamilyIsBrowser(protocol)
+	case "base_url":
+		// The protocols whose adapter targets config.base_url (the catalog's
+		// protocol tags); messaging, database, network, Appium and Java VUser
+		// scripts have none.
+		return catalogPathAppliesToProtocol("config.base_url", protocol)
 	case "results", "results.property_analytics":
 		// Property analytics and CSV exports run for every protocol.
 		return true
@@ -1010,10 +1019,56 @@ func fieldApplicableForProtocol(field, protocol string) bool {
 	case "java_vuser":
 		return strings.EqualFold(strings.TrimSpace(protocol), "java_vuser")
 	default:
-		// iterations, pacing, think_time, error_handling, log, run_logic, log_level,
-		// auto_transactions, base_url are universal.
+		// iterations, pacing, think_time, error_handling, log, run_logic, log_level
+		// and auto_transactions are universal.
 		return true
 	}
+}
+
+// catalogPathAppliesToProtocol reports whether the config catalog lists path
+// for the protocol (an empty protocol lists every row).
+func catalogPathAppliesToProtocol(path, protocol string) bool {
+	for _, entry := range dsl.ConfigCatalogForFilter(protocol, "") {
+		if entry.Path == path {
+			return true
+		}
+	}
+	return false
+}
+
+// browserReadBrowserEmulation trims a copied browser emulation section to the
+// rows the browser adapter reads (the new-user cache rows), for a copy onto a
+// browser group; the HTTP replay identity and cache simulation stay off it.
+func browserReadBrowserEmulation(next *RuntimeSettingsOverride) *RuntimeSettingsOverride {
+	if next == nil {
+		return nil
+	}
+	if next.BrowserEmulation != nil {
+		var trimmed *dsl.BrowserEmulationConfig
+		if cache := next.BrowserEmulation.Cache; cache != nil && (cache.NewUserEachIteration != nil || cache.ClearCacheForNewUser != nil) {
+			trimmed = &dsl.BrowserEmulationConfig{Cache: &dsl.BrowserCacheSimulationConfig{
+				NewUserEachIteration: cache.NewUserEachIteration,
+				ClearCacheForNewUser: cache.ClearCacheForNewUser,
+			}}
+		}
+		next.BrowserEmulation = trimmed
+	}
+	if len(next.OverrideFields) > 0 {
+		next.OverrideFields = slices.DeleteFunc(slices.Clone(next.OverrideFields), func(path string) bool {
+			if !strings.HasPrefix(path, "browser_emulation.") {
+				return false
+			}
+			switch path {
+			case "browser_emulation.cache", "browser_emulation.cache.new_user_each_iteration", "browser_emulation.cache.clear_cache_for_new_user":
+				return false
+			}
+			return true
+		})
+	}
+	if runtimeSettingsOverrideEmpty(next) {
+		return nil
+	}
+	return next
 }
 
 // keepTargetMessageDetail restores the target's own exchange capture setting

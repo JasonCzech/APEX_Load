@@ -29,6 +29,14 @@ func TestRuntimeResultsAndWebSocketApplicability(t *testing.T) {
 		{"websocket", "http/1.1", true},
 		{"websocket", "soap", false},
 		{"websocket", "grpc", false},
+		// The browser reads the new-user cache rows of browser emulation.
+		{"browser_emulation", "browser", true},
+		{"browser_emulation", "kafka", false},
+		// Messaging, database and Java VUser scripts have no base URL.
+		{"base_url", "kafka", false},
+		{"base_url", "java_vuser", false},
+		{"base_url", "grpc", true},
+		{"base_url", "", true},
 	} {
 		if got := fieldApplicableForProtocol(tc.field, tc.protocol); got != tc.want {
 			t.Errorf("fieldApplicableForProtocol(%q, %q) = %v, want %v", tc.field, tc.protocol, got, tc.want)
@@ -47,6 +55,8 @@ func TestRuntimeFieldApplicabilityMatchesConfigCatalog(t *testing.T) {
 		"results.message_detail": "config.results.message_detail.",
 		"java_vuser":             "config.java_vuser.",
 		"soap":                   "config.soap.",
+		"browser_emulation":      "config.browser_emulation.",
+		"base_url":               "config.base_url",
 	}
 	for field, prefix := range sections {
 		for _, protocol := range protocols {
@@ -110,5 +120,54 @@ func TestApplyScenarioRuntimeToGroupsCopiesPropertyAnalyticsToNonHTTPGroups(t *t
 	}
 	if runtime.Results.MessageDetail != nil {
 		t.Fatalf("target message detail = %#v, want the HTTP-only exchange capture left off the gRPC group", runtime.Results.MessageDetail)
+	}
+}
+
+// Apply to groups gives a browser group the new-user cache rows of browser
+// emulation, the only part the browser adapter reads.
+func TestApplyScenarioRuntimeToGroupsCopiesNewUserCacheRowsToBrowserGroups(t *testing.T) {
+	server, _ := newRuntimeOverrideTestServer(t)
+	server.runner.StoreScript(httpScript("emulation-source", "emulation-source"))
+	server.runner.StoreScript(&dsl.Script{
+		ID: "emulation-target", Name: "emulation-target", Protocol: "browser", Version: "1.0",
+		Config:  dsl.ScriptConfig{BaseURL: "https://shop.example.test"},
+		Actions: []dsl.Action{{Name: "home", Type: "browser_navigate", Target: "/"}},
+	})
+	yes, no := true, false
+	scenario, err := server.runner.StoreScenario(CreateScenarioRequest{
+		Name:     "Emulation apply",
+		Duration: "1m",
+		Groups: []CreateGroupEntry{
+			{Name: "Source", ScriptID: "emulation-source", VUsers: 1, RuntimeSettings: &RuntimeSettingsOverride{BrowserEmulation: &dsl.BrowserEmulationConfig{
+				Mode: "specific", BrowserType: "firefox",
+				Cache: &dsl.BrowserCacheSimulationConfig{NewUserEachIteration: &yes, ClearCacheForNewUser: &no, SimulateCache: &yes},
+			}}},
+			{Name: "Target", ScriptID: "emulation-target", VUsers: 1},
+		},
+	})
+	if err != nil {
+		t.Fatalf("StoreScenario: %v", err)
+	}
+	resp, ok, err := server.runner.ApplyScenarioRuntimeToGroups(scenario.ID, ApplyRuntimeToGroupsRequest{
+		SourceGroup:  0,
+		TargetGroups: []int{1},
+		Fields:       []string{"browser_emulation"},
+	})
+	if err != nil || !ok {
+		t.Fatalf("ApplyScenarioRuntimeToGroups: ok=%v err=%v", ok, err)
+	}
+	if len(resp.Skipped) != 0 {
+		t.Fatalf("skipped = %+v, want browser emulation applied to the browser group", resp.Skipped)
+	}
+	runtime := server.runner.scenarios[scenario.ID].Scripts[1].RuntimeSettings
+	if runtime == nil || runtime.BrowserEmulation == nil || runtime.BrowserEmulation.Cache == nil {
+		t.Fatalf("target runtime = %#v, want the new-user cache rows", runtime)
+	}
+	got := runtime.BrowserEmulation
+	if got.Mode != "" || got.BrowserType != "" || got.Cache.SimulateCache != nil {
+		t.Fatalf("target browser emulation = %#v, want only the rows the browser reads", got)
+	}
+	if got.Cache.NewUserEachIteration == nil || !*got.Cache.NewUserEachIteration || got.Cache.ClearCacheForNewUser == nil || *got.Cache.ClearCacheForNewUser {
+		t.Fatalf("target cache = %#v, want new_user_each_iteration on and clear_cache_for_new_user off", got.Cache)
 	}
 }

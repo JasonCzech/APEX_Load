@@ -2,7 +2,7 @@ import { useEffect, useRef, useState } from 'react'
 
 import { LoadStageDraft, StoredScript, ScenarioDraftGroup, ScenarioMode, SystemInventoryGenerator } from '../types'
 import type { RuntimeSettingsOverride, ScenarioRuntimeSettingsDraft } from '../types/runtimeSettings'
-import type { ScriptConfig } from '../types/scripts'
+import type { ScriptActionDefinition, ScriptConfig } from '../types/scripts'
 import { useScriptApi } from '../hooks/api/useScriptApi'
 import { useSystemApi } from '../hooks/api/useSystemApi'
 import { useModalDialog } from '../hooks/useModalDialog'
@@ -95,6 +95,12 @@ function scriptConfigOf(script?: StoredScript): ScriptConfig | undefined {
   return script?.script?.config
 }
 
+/** The script's steps (init, actions, teardown) when the full definition is loaded. */
+function scriptActionsOf(script?: StoredScript): ScriptActionDefinition[] | undefined {
+  const body = script?.script
+  return body ? [...(body.init || []), ...(body.actions || []), ...(body.teardown || [])] : undefined
+}
+
 /**
  * The per-group runtime settings drawer: the shared group editor mounted on one group, with the
  * test-wide row as its scenario-default layer and the group's own script config (fetched when
@@ -115,7 +121,7 @@ function GroupRuntimeSettingsDrawer({ groups, scripts, index, testRuntimeSetting
   const { getConfigDefaults } = useSystemApi()
   const group = groups[index]
   const listed = scripts.find(script => script.id === group?.scriptId)
-  const [fetchedConfig, setFetchedConfig] = useState<{ scriptId: string; config?: ScriptConfig; failed?: boolean }>()
+  const [fetchedConfig, setFetchedConfig] = useState<{ scriptId: string; config?: ScriptConfig; actions?: ScriptActionDefinition[]; failed?: boolean }>()
   const [engineDefaults, setEngineDefaults] = useState<ScriptConfig | undefined>()
   const [draft, setDraft] = useState<ScenarioRuntimeSettingsDraft | undefined>(group?.runtimeSettings)
   const [touched, setTouched] = useState(false)
@@ -126,7 +132,7 @@ function GroupRuntimeSettingsDrawer({ groups, scripts, index, testRuntimeSetting
     let cancelled = false
     const scriptId = group.scriptId
     getScript(scriptId)
-      .then(full => { if (!cancelled) setFetchedConfig({ scriptId, config: scriptConfigOf(full) }) })
+      .then(full => { if (!cancelled) setFetchedConfig({ scriptId, config: scriptConfigOf(full), actions: scriptActionsOf(full) }) })
       .catch(() => { if (!cancelled) setFetchedConfig({ scriptId, failed: true }) })
     return () => { cancelled = true }
   }, [getScript, group?.scriptId, needsScriptFetch])
@@ -147,6 +153,9 @@ function GroupRuntimeSettingsDrawer({ groups, scripts, index, testRuntimeSetting
       scriptId: candidate.scriptId,
       protocol: script?.protocol,
       scriptConfig: candidateIndex === index ? scriptConfig : scriptConfigOf(script),
+      scriptActions: candidateIndex === index && !scriptConfigOf(listed) && fetchedConfig?.scriptId === group.scriptId
+        ? fetchedConfig.actions
+        : scriptActionsOf(script),
     }
   })
   const overrides = groups.map((candidate, candidateIndex) => (candidateIndex === index ? draft : candidate.runtimeSettings))

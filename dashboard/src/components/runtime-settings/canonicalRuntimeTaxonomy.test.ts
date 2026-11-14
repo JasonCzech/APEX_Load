@@ -252,6 +252,14 @@ describe('canonicalRuntimeTaxonomy', () => {
     ).toBe(false)
   })
 
+  it('locates WebSocket settings on an HTTP script only when it runs ws_* steps', () => {
+    expect(getRuntimeFieldLocation('config.websocket.reconnect.enabled', 'http')).toBeNull()
+    expect(getRuntimeFieldLocation('config.websocket.reconnect.enabled', 'http', { webSocketSteps: true })).toEqual({ section: 'websocket' })
+    expect(getRuntimeFieldLocation('config.websocket.reconnect.enabled', 'websocket')).toEqual({ section: 'websocket' })
+    expect(getCanonicalGroupDestinationForPaths('transport_connections', 'http', ['config.websocket.reconnect.enabled'], { webSocketSteps: true }))
+      .toEqual({ section: 'websocket' })
+  })
+
   it('locates fields whose panel is outside their group default panel', () => {
     expect(getRuntimeFieldLocation('config.http.max_redirects', 'http')).toEqual({ section: 'http', httpTransportTab: 'connection' })
     expect(getRuntimeFieldLocation('config.http.challenge_delay_ms', 'http')).toEqual({ section: 'http', httpTransportTab: 'timeouts' })

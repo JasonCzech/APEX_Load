@@ -196,7 +196,8 @@ describe('RuntimeSettingsGroupEditor', () => {
 
   it('shows HTTP Transport + Web/HTTP tabs for http and browser groups, hidden for other protocols', () => {
     const groups: RuntimeEditorGroup[] = [
-      { name: 'Api', scriptId: 's1', protocol: 'http' },
+      // Known steps without ws_* steps: no WebSocket tab for the HTTP group.
+      { name: 'Api', scriptId: 's1', protocol: 'http', scriptActions: [] },
       { name: 'Experience', scriptId: 's2', protocol: 'browser' },
       { name: 'Stream', scriptId: 's3', protocol: 'grpc' },
     ]

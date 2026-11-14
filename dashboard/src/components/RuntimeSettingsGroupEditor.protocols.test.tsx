@@ -43,9 +43,10 @@ interface HarnessProps {
   scenarioDefaultLabel?: string
   applicableProtocols?: string[]
   scopeUsesLLMActions?: boolean
+  scopeUsesWebSocketSteps?: boolean
 }
 
-function Harness({ group, initial, scenarioDefault, engineDefaults, overrideLabel, scenarioDefaultLabel, applicableProtocols, scopeUsesLLMActions }: HarnessProps) {
+function Harness({ group, initial, scenarioDefault, engineDefaults, overrideLabel, scenarioDefaultLabel, applicableProtocols, scopeUsesLLMActions, scopeUsesWebSocketSteps }: HarnessProps) {
   const [draft, setDraft] = useState<ScenarioRuntimeSettingsDraft | undefined>(initial)
   return (
     <RuntimeSettingsGroupEditor
@@ -59,6 +60,7 @@ function Harness({ group, initial, scenarioDefault, engineDefaults, overrideLabe
       scenarioDefaultLabel={scenarioDefaultLabel}
       applicableProtocols={applicableProtocols}
       scopeUsesLLMActions={scopeUsesLLMActions}
+      scopeUsesWebSocketSteps={scopeUsesWebSocketSteps}
       onChange={(_, next) => {
         latest = next
         setDraft(next)
@@ -237,6 +239,28 @@ describe('RuntimeSettingsGroupEditor protocol override tabs', () => {
     expect(tabs()).toContain('WebSocket')
     clickTab('WebSocket')
     expect(container.textContent).toContain('Reconnect')
+  })
+
+  it('offers the WebSocket tab to an HTTP scope whose groups run ws_* steps, and where the steps are unknown', () => {
+    const tabs = () => Array.from(container.querySelectorAll('[role="tab"]')).map(tab => (tab.textContent || '').trim())
+    const remount = (props: HarnessProps) => {
+      act(() => root.unmount())
+      root = createRoot(container)
+      mount(props)
+    }
+    const scope = { name: 'Scenario defaults', scriptId: 'scenario' }
+    mount({ group: scope, applicableProtocols: ['http'], scopeUsesWebSocketSteps: true, overrideLabel: 'Scenario default' })
+    expect(tabs()).toContain('WebSocket')
+    clickTab('WebSocket')
+    expect(container.textContent).toContain('Reconnect')
+    remount({ group: scope, applicableProtocols: ['http'], scopeUsesWebSocketSteps: false, overrideLabel: 'Scenario default' })
+    expect(tabs()).not.toContain('WebSocket')
+    // A scope mount that cannot see its groups' steps offers the section.
+    remount({ group: scope, applicableProtocols: ['http', 'kafka'], overrideLabel: 'Scenario default' })
+    expect(tabs()).toContain('WebSocket')
+    // A per-group mount without the script's steps (a run dialog) offers it too.
+    remount({ group: { name: 'HTTP', scriptId: 'h1', protocol: 'http' } })
+    expect(tabs()).toContain('WebSocket')
   })
 
   it('gives a group on a versioned HTTP alias (http/2) the same tabs as an http group', () => {
@@ -458,6 +482,25 @@ describe('RuntimeSettingsGroupEditor protocol override tabs', () => {
     const notice = container.querySelector('[data-testid="runtime-apply-notice"]')?.textContent ?? ''
     expect(notice).toContain('Not applied to Refunds stream')
     expect(notice).toContain('kafka.brokers')
+  })
+
+  it('says which targets kept their own exchange capture after Apply to groups', () => {
+    const groups: RuntimeEditorGroup[] = [{ name: 'Checkout', scriptId: 'h1', protocol: 'http' }, { name: 'Pricing RPC', scriptId: 'g1', protocol: 'grpc' }]
+    act(() => root.render(
+      <RuntimeSettingsGroupEditor
+        groups={groups}
+        focusedIndex={0}
+        onFocusChange={() => {}}
+        overrides={[undefined, undefined]}
+        onChange={() => {}}
+        onApplyToGroups={() => ({ missingSOAPCredentialTargets: [], exchangeCaptureNotCopiedTargets: [1] })}
+      />,
+    ))
+    click(button('Apply to groups…'))
+    click(container.querySelector('.runtime-apply-target input')!)
+    click(button('Apply'))
+    const notice = container.querySelector('[data-testid="runtime-apply-notice"]')?.textContent ?? ''
+    expect(notice).toContain('Exchange capture not copied to Pricing RPC')
   })
 
   it('shows a map key the scenario default sets key by key as inherited (Scenario default)', () => {

@@ -69,11 +69,12 @@ describe('runtimeSettingsModel', () => {
     expect(isRuntimeFieldApplicable('java_vuser', undefined)).toBe(false)
   })
 
-  it('applies browser_emulation to HTTP-transport protocols only', () => {
+  it('applies browser_emulation to HTTP-transport protocols and the browser\'s new-user cache rows', () => {
     expect(isRuntimeFieldApplicable('browser_emulation', 'http')).toBe(true)
     expect(isRuntimeFieldApplicable('browser_emulation', 'soap')).toBe(true)
     expect(isRuntimeFieldApplicable('browser_emulation', 'java_http')).toBe(true)
-    expect(isRuntimeFieldApplicable('browser_emulation', 'browser')).toBe(false)
+    // The browser adapter reads the new-user cache rows (backend parity).
+    expect(isRuntimeFieldApplicable('browser_emulation', 'browser')).toBe(true)
     expect(isRuntimeFieldApplicable('browser_emulation', 'grpc')).toBe(false)
     expect(isRuntimeFieldApplicable('browser_emulation', undefined)).toBe(false)
   })

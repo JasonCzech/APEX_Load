@@ -6,6 +6,7 @@ import type {
   RuntimeSettingsSectionId,
 } from '../scriptEditorRuntimeSettingsModel'
 import ScriptRuntimeSettingsView from '../ScriptRuntimeSettingsView'
+import { scriptUsesWebSocketSteps } from '../runtimeSettingsModel'
 import {
   getCanonicalGroupDestinationForPaths,
   getCanonicalGroupForSection,
@@ -127,7 +128,7 @@ export function RuntimeSettingsEditor({
 
   const handleSelectCanonicalGroup = (groupId: CanonicalRuntimeGroupId, focusPaths: string[]) => {
     onSelectGroup?.(groupId)
-    const destination = getCanonicalGroupDestinationForPaths(groupId, effectiveProtocol, focusPaths)
+    const destination = getCanonicalGroupDestinationForPaths(groupId, effectiveProtocol, focusPaths, { webSocketSteps: scriptUsesWebSocketSteps(script) })
     pinReachedRef.current = false
     setPinnedGroup({ groupId, ...destination })
     handleSelectSection(destination.section)

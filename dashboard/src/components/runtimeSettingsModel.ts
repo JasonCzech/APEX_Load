@@ -181,6 +181,31 @@ export function isExchangeCaptureApplicable(protocol?: string): boolean {
  * steps (LoadRunner web_websocket_*) run on the same config.websocket values.
  * Mirrors the backend fieldApplicableForProtocol("websocket").
  */
+/**
+ * The Browser Emulation tab (HTTP replay identity and cache simulation) is
+ * for HTTP-family groups; a browser group edits the new-user cache toggle
+ * under HTTP Transport.
+ */
+export function isBrowserEmulationTabApplicable(protocol?: string): boolean {
+  return isHTTPProtocol(protocol)
+}
+
+/**
+ * The rows of a browser emulation section the browser adapter reads (the
+ * new-user cache rows), for a copy onto a browser group. Mirrors the backend
+ * browserReadBrowserEmulation.
+ */
+export function browserReadBrowserEmulation<T extends { cache?: { new_user_each_iteration?: boolean; clear_cache_for_new_user?: boolean } }>(
+  section: T | undefined,
+): T | undefined {
+  const cache = section?.cache
+  if (!cache || (cache.new_user_each_iteration === undefined && cache.clear_cache_for_new_user === undefined)) return undefined
+  const kept: { new_user_each_iteration?: boolean; clear_cache_for_new_user?: boolean } = {}
+  if (cache.new_user_each_iteration !== undefined) kept.new_user_each_iteration = cache.new_user_each_iteration
+  if (cache.clear_cache_for_new_user !== undefined) kept.clear_cache_for_new_user = cache.clear_cache_for_new_user
+  return { cache: kept } as T
+}
+
 export function isWebSocketSettingsProtocol(protocol?: string): boolean {
   const family = runtimeProtocolFamily(protocol)
   return family === 'websocket' || family === 'http' || family === 'https' || family === 'web' || family === 'web_http'
@@ -225,9 +250,9 @@ export function isRuntimeFieldApplicable(field: RuntimeFieldKey, protocol?: stri
     case 'web_runtime':
       return isBrowser || isHTTPProtocol(protocol)
     case 'browser_emulation':
-      // Browser emulation drives the HTTP replay engine only; the browser
-      // protocol's emulation home stays browser_config.
-      return isHTTPProtocol(protocol)
+      // Browser emulation drives the HTTP replay engine; the browser adapter
+      // reads only its new-user cache rows (browserReadBrowserEmulation).
+      return isHTTPProtocol(protocol) || isBrowser
     case 'java_vuser':
       return (protocol || '').trim().toLowerCase() === 'java_vuser'
     default:

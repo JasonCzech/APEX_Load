@@ -51,7 +51,7 @@ import { buildRuntimeSettingsPayload } from './scenarioPayloadUtils'
 import RuntimeSettingsGroupEditor from './RuntimeSettingsGroupEditor'
 import { readImportedJavaVMParameters } from './scriptEditorImportModel'
 import GroupPlacementEditor from './GroupPlacementEditor'
-import { effectiveRuntimeSection, formatPacing, formatThinkTime, formatErrorHandling, isPartialRuntimeDraft, resolveRuntimeRowsValue, runtimeBrowserSettings, runtimeOverrideRowFromDraft, runtimeSectionSource } from './runtimeSettingsModel'
+import { effectiveRuntimeSection, formatPacing, formatThinkTime, formatErrorHandling, isPartialRuntimeDraft, resolveRuntimeRowsValue, runtimeBrowserSettings, runtimeOverrideRowFromDraft, runtimeSectionSource, scriptUsesWebSocketSteps } from './runtimeSettingsModel'
 import { applyEffectiveRuntimeSettingsToGroupsWithReport, type RuntimeApplyReport } from './runtimeSettingsApply'
 import { adaptScenarioShapeDefaults, availableScenarioModelFamilies, BROWSER_DEFAULT_GROUP_VUSERS, DEFAULT_GROUP_VUSERS, shapeFamilyFor, type ScenarioModelFamilyId,buildClosedVUserPlan, buildScenarioModelPreview, buildScenarioShapeCatalog, buildShapeStages, buildSteppedRampPlan, formatModelTimeLabel, getScenarioShapePreset, isGuidedClosedVUserOwned, MAX_STEPPED_RAMP_STEPS, remapClosedRampDownHistory, remapGoalDrivenIndexedState, ScenarioModelPreview, ScenarioSeed, ScenarioShapePreset, ScenarioSourceMode, ScenarioWizardStep, shapeStageStrategyFor, validateStageTimeline } from './scenarioWizardUtils'
 import ReplaceScenarioScriptsModal from './ReplaceScenarioScriptsModal'
@@ -2586,6 +2586,14 @@ function TestHub({ onScriptWorkflowChange, applicationRepository, onSelectTest, 
       .filter((protocol): protocol is string => Boolean(protocol && protocol.trim()))
     return protocols.length > 0 ? protocols : ['http', 'browser', 'java_vuser']
   })()
+  // Whether any group's script runs ws_* steps, so the scenario-defaults editor
+  // offers the WebSocket section to HTTP groups; unknown while a group's script
+  // body is not loaded (the editor then offers it).
+  const scenarioUsesWebSocketSteps = (() => {
+    const bodies = formGroups.map(group => findScriptById(scripts, group.script_id)?.script)
+    if (bodies.length === 0 || bodies.some(body => !body)) return undefined
+    return bodies.some(body => scriptUsesWebSocketSteps(body))
+  })()
 
   // The scenario-defaults editor owns the canonical runtime_settings object.
   const applyScenarioDefaultRuntime = (next: ScenarioRuntimeSettingsDraft | undefined) => {
@@ -5097,6 +5105,7 @@ function TestHub({ onScriptWorkflowChange, applicationRepository, onSelectTest, 
                 onFocusChange={() => {}}
                 engineDefaults={engineDefaults}
                 applicableProtocols={scenarioDefaultProtocols}
+                scopeUsesWebSocketSteps={scenarioUsesWebSocketSteps}
                 overrides={[runtimeSettingsFromForm(form)]}
                 onChange={(_, next) => applyScenarioDefaultRuntime(next)}
                 onApplyToGroups={() => {}}
