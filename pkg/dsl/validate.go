@@ -14,6 +14,7 @@ import (
 	"strings"
 	"time"
 	"unicode"
+	"unicode/utf8"
 
 	"github.com/jasonczech/apexload/pkg/fileasset"
 	"github.com/jasonczech/apexload/pkg/internal/bodyencoding"
@@ -1186,10 +1187,11 @@ func validateDataSourceIssues(script *Script) []string {
 		if name == "" {
 			issues = append(issues, label+": name is required")
 		} else {
-			if _, ok := seen[name]; ok {
+			key := strings.ToLower(name)
+			if _, ok := seen[key]; ok {
 				issues = append(issues, fmt.Sprintf("%s %q: duplicate name", label, name))
 			}
-			seen[name] = struct{}{}
+			seen[key] = struct{}{}
 		}
 		sourceType := strings.ToLower(strings.TrimSpace(source.Type))
 		if staged := strings.TrimSpace(source.StagedAsset); staged != "" {
@@ -2127,7 +2129,7 @@ func validateParameterIssues(script *Script) []string {
 		if param.StartRow < 0 || param.StartRow > MaxParameterRowIndex {
 			issues = append(issues, fmt.Sprintf("%s %q: start_row must be between 0 and %d", label, name, MaxParameterRowIndex))
 		}
-		if param.AutoAllocate && (param.Selection != "unique" || (param.Type != "file" && param.Type != "list")) {
+		if param.AutoAllocate && (param.Selection != "unique" || (paramType != "file" && paramType != "list")) {
 			issues = append(issues, fmt.Sprintf("%s %q: auto_allocate requires a unique file/list parameter", label, name))
 		}
 		if param.BlockSize < 0 || param.BlockSize > MaxParameterRowIndex {
@@ -2135,6 +2137,9 @@ func validateParameterIssues(script *Script) []string {
 		}
 		if param.PadWidth < 0 || param.PadWidth > MaxGeneratedParameterBytes {
 			issues = append(issues, fmt.Sprintf("%s %q: pad_width must be between 0 and %d", label, name, MaxGeneratedParameterBytes))
+		}
+		if param.PadChar != "" && (!utf8.ValidString(param.PadChar) || utf8.RuneCountInString(param.PadChar) != 1) {
+			issues = append(issues, fmt.Sprintf("%s %q: pad_char must be exactly one character", label, name))
 		}
 		if len(param.Charset) > MaxParameterCharsetBytes {
 			issues = append(issues, fmt.Sprintf("%s %q: charset must not exceed %d bytes", label, name, MaxParameterCharsetBytes))
@@ -2153,7 +2158,7 @@ func validateParameterIssues(script *Script) []string {
 				issues = append(issues, fmt.Sprintf("%s %q: same_line_as cannot reference itself", label, name))
 			} else if paramType != "file" && paramType != "list" {
 				issues = append(issues, fmt.Sprintf("%s %q: same_line_as requires a file or list parameter", label, name))
-			} else if referenceType := strings.ToLower(strings.TrimSpace(reference.Type)); referenceType != "file" && referenceType != "list" {
+			} else if referenceType := CanonicalParameterType(reference.Type); referenceType != "file" && referenceType != "list" {
 				// same_line_as uses the row number the referenced parameter
 				// picked, so it must reference a row-based parameter. Like
 				// LoadRunner, the row number may index another data file.

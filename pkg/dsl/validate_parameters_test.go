@@ -215,3 +215,57 @@ func TestValidateSameLineAsAcrossDataSources(t *testing.T) {
 		t.Fatalf("issues = %v, want only the non-row reference rejected", issues)
 	}
 }
+
+func TestValidateScriptIssues_PadCharIsOneCharacter(t *testing.T) {
+	base := func(padChar string) *Script {
+		return &Script{
+			Name: "pad", Version: "1.0.0", Protocol: "http",
+			Config:     ScriptConfig{BaseURL: "https://example.com"},
+			Parameters: []Parameter{{Name: "seq", Type: "counter", Start: 1, Step: 1, PadWidth: 4, PadChar: padChar}},
+			Actions:    []Action{{Name: "call", Type: "request", Method: "GET", Target: "/ping"}},
+		}
+	}
+	for _, valid := range []string{"", "_", "é", "·"} {
+		if issues := ValidateScriptIssues(base(valid)); len(issues) != 0 {
+			t.Fatalf("valid pad_char %q rejected: %v", valid, issues)
+		}
+	}
+	for _, invalid := range []string{"ab", "00", "\xff"} {
+		issues := ValidateScriptIssues(base(invalid))
+		if len(issues) != 1 || !strings.Contains(issues[0], "pad_char must be exactly one character") {
+			t.Fatalf("invalid pad_char %q issues = %v", invalid, issues)
+		}
+	}
+}
+
+func TestValidateScriptIssues_AutoAllocateUsesCanonicalType(t *testing.T) {
+	script := &Script{
+		Name: "auto allocate", Version: "1.0.0", Protocol: "http",
+		Config:      ScriptConfig{BaseURL: "https://example.com"},
+		DataSources: []DataSource{{Name: "users", Type: "csv", InlineData: "id\n1\n", FirstRowHeader: true}},
+		Parameters: []Parameter{
+			{Name: "id", Type: " File ", DataSource: "users", Column: "id", Selection: "unique", AutoAllocate: true},
+			{Name: "linked", Type: "list", Values: []string{"a", "b"}, SameLineAs: "id"},
+		},
+		Actions: []Action{{Name: "call", Type: "request", Method: "GET", Target: "/ping"}},
+	}
+	if issues := ValidateScriptIssues(script); len(issues) != 0 {
+		t.Fatalf("canonical file/list type rejected: %v", issues)
+	}
+}
+
+func TestValidateScriptIssues_RejectsDataSourcesDifferingOnlyByCase(t *testing.T) {
+	script := &Script{
+		Name: "dup ds", Version: "1.0.0", Protocol: "http",
+		Config: ScriptConfig{BaseURL: "https://example.com"},
+		DataSources: []DataSource{
+			{Name: "Users", Type: "csv", InlineData: "id\n1\n", FirstRowHeader: true},
+			{Name: "users", Type: "csv", InlineData: "id\n2\n", FirstRowHeader: true},
+		},
+		Actions: []Action{{Name: "call", Type: "request", Method: "GET", Target: "/ping"}},
+	}
+	issues := ValidateScriptIssues(script)
+	if len(issues) != 1 || !strings.Contains(issues[0], "duplicate name") {
+		t.Fatalf("case-insensitive duplicate data_sources issues = %v", issues)
+	}
+}

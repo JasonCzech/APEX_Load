@@ -5,11 +5,13 @@ import (
 	"regexp"
 	"strings"
 
+	"github.com/jasonczech/apexload/pkg/dsl"
 	"github.com/jasonczech/apexload/pkg/storage"
 )
 
 const (
-	maxLiveTablesPerRun     = 16
+	maxLiveTablesPerRun     = dsl.MaxLiveTableBindings
+	maxLiveTableColumns     = 128
 	maxLiveTableDataBytes   = 8 << 20
 	maxLiveTableResultBytes = 256 << 10
 )
@@ -68,8 +70,8 @@ func normalizeLiveTableBinding(binding storage.ScenarioDataPoolBinding) (storage
 	if options.SeedPolicy != "original_seed" && options.SeedRunID != "" {
 		return binding, fmt.Errorf("seed_run_id requires original_seed")
 	}
-	if len(options.Columns) > 128 {
-		return binding, fmt.Errorf("live table supports at most 128 declared columns")
+	if len(options.Columns) > maxLiveTableColumns {
+		return binding, fmt.Errorf("live table supports at most %d declared columns", maxLiveTableColumns)
 	}
 	columns := map[string]bool{}
 	for i, column := range options.Columns {

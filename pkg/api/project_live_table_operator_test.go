@@ -4,6 +4,8 @@ import (
 	"bytes"
 	"context"
 	"encoding/json"
+	"errors"
+	"fmt"
 	"math"
 	"net/http"
 	"net/http/httptest"
@@ -499,5 +501,102 @@ func TestProjectLiveTableOperatorRetainedReceiptAfterResetAndArchive(t *testing.
 				t.Fatalf("retry added an operator transition or audit: %d %v", len(events), err)
 			}
 		})
+	}
+}
+
+func TestProjectLiveTableCreateMergesSeedPoolColumns(t *testing.T) {
+	server, store, base := newProjectOperatorServer(t)
+	ctx := context.Background()
+	pool := &storage.SharedDataPool{
+		ID:        uuid.NewString(),
+		ProjectID: base.ProjectID,
+		Name:      "Seed columns pool",
+		Schema:    map[string]string{"email": "string", "region": "string", "tier": "string"},
+		Columns:   []string{"email", "region"},
+	}
+	if err := store.SaveDataPool(pool); err != nil {
+		t.Fatal(err)
+	}
+	if err := store.SaveDataPoolRow(&storage.SharedDataPoolRow{
+		ID:     "row-" + uuid.NewString(),
+		PoolID: pool.ID,
+		Data:   map[string]string{"value": "v1", "email": "a@example.com", "region": "us", "tier": "gold"},
+		Status: "available",
+	}); err != nil {
+		t.Fatal(err)
+	}
+	d, err := server.runner.projectLiveTableService().Create(ctx, ProjectLiveTableCreateInput{
+		ProjectID:    base.ProjectID,
+		Name:         "Merged seed columns",
+		ActorSubject: "dev-mode",
+		SeedPoolID:   pool.ID,
+		Config:       storage.ProjectLiveTableConfig{Columns: []string{"value"}, MaxRows: 10},
+	})
+	if err != nil {
+		t.Fatalf("Create failed: %v", err)
+	}
+	wantCols := []string{"value", "email", "region", "tier"}
+	if !reflect.DeepEqual(d.Config.Columns, wantCols) {
+		t.Fatalf("merged columns = %v, want %v", d.Config.Columns, wantCols)
+	}
+	res, err := server.runner.projectLiveTableService().Inspect(ctx, d.ProjectID, d.ID, d.CurrentInstanceID, 0, 0, 10)
+	if err != nil || len(res.Rows) != 1 || res.Rows[0].Values["tier"] != "gold" {
+		t.Fatalf("seeded rows = %+v (%v)", res, err)
+	}
+}
+
+func TestProjectLiveTableCreateRejectsSeedPoolBeyondColumnLimit(t *testing.T) {
+	server, store, base := newProjectOperatorServer(t)
+	ctx := context.Background()
+	schema := make(map[string]string, maxLiveTableColumns)
+	rowData := make(map[string]string, maxLiveTableColumns)
+	for i := 0; i < maxLiveTableColumns; i++ {
+		col := fmt.Sprintf("col_%03d", i)
+		schema[col] = "string"
+		rowData[col] = "x"
+	}
+	pool := &storage.SharedDataPool{
+		ID:        uuid.NewString(),
+		ProjectID: base.ProjectID,
+		Name:      "Too many columns",
+		Schema:    schema,
+	}
+	if err := store.SaveDataPool(pool); err != nil {
+		t.Fatal(err)
+	}
+	if err := store.SaveDataPoolRow(&storage.SharedDataPoolRow{
+		ID:     "row-" + uuid.NewString(),
+		PoolID: pool.ID,
+		Data:   rowData,
+		Status: "available",
+	}); err != nil {
+		t.Fatal(err)
+	}
+	_, err := server.runner.projectLiveTableService().Create(ctx, ProjectLiveTableCreateInput{
+		ProjectID:    base.ProjectID,
+		Name:         "Too wide",
+		ActorSubject: "dev-mode",
+		SeedPoolID:   pool.ID,
+		Config:       storage.ProjectLiveTableConfig{Columns: []string{"value"}, MaxRows: 10},
+	})
+	var seedErr *projectTableSeedError
+	if !errors.As(err, &seedErr) || !strings.Contains(seedErr.Error(), "128 columns beyond the 1 declared") {
+		t.Fatalf("expected projectTableSeedError with column counts, got %v", err)
+	}
+	body, err := json.Marshal(map[string]any{
+		"name":         "Too wide via HTTP",
+		"profile":      "native_queue",
+		"columns":      []string{"value"},
+		"seed_pool_id": pool.ID,
+		"limits":       map[string]any{},
+	})
+	if err != nil {
+		t.Fatal(err)
+	}
+	path := "/api/v1/projects/" + base.ProjectID + "/live-tables"
+	response := httptest.NewRecorder()
+	server.mux.ServeHTTP(response, httptest.NewRequest(http.MethodPost, path, bytes.NewReader(body)))
+	if response.Code != http.StatusBadRequest {
+		t.Fatalf("expected 400 Bad Request, got %d: %s", response.Code, response.Body.String())
 	}
 }

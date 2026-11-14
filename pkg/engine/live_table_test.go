@@ -4,6 +4,7 @@ import (
 	"context"
 	"encoding/json"
 	"errors"
+	"fmt"
 	"reflect"
 	"strings"
 	"sync"
@@ -471,6 +472,10 @@ func TestLiveTableNativeAndVTSOperationsUseRealCore(t *testing.T) {
 			run("next", nil)
 			if profile == livetable.ProfileNative {
 				run("update", map[string]any{"record_id": "{{var.result.record_id}}", "expected_version": "{{var.result.record_version}}", "values": map[string]string{"id": "2"}})
+				run("clear", map[string]any{"record_id": "{{var.result.record_id}}", "expected_version": "{{var.result.record_version}}", "columns": []string{"id"}})
+				if vu.Variables["result.values.id"] != "" {
+					t.Fatalf("native clear left a value: %v", vu.Variables)
+				}
 				run("lease", nil)
 				run("ack", map[string]any{"lease_ref": "result"})
 			} else {
@@ -480,6 +485,7 @@ func TestLiveTableNativeAndVTSOperationsUseRealCore(t *testing.T) {
 					t.Fatal(vu.Variables)
 				}
 				run("rotate", nil)
+				run("clear", map[string]any{"position": 1, "columns": []string{"id"}})
 			}
 			run("push", map[string]any{"values": map[string]string{"id": "3"}})
 			run("pop", nil)
@@ -660,5 +666,152 @@ func TestLiveTableRejectedRetryCannotClearOriginalUnknownOutcome(t *testing.T) {
 				t.Fatal("target action allowed after uncertain original")
 			}
 		})
+	}
+}
+
+func TestLiveTableIterationReadExportsNativeRecordIdentity(t *testing.T) {
+	cases := []struct {
+		name           string
+		profile        livetable.Profile
+		row            livetable.Row
+		wantVars       map[string]string
+		wantAbsentKeys []string
+	}{
+		{
+			name:    "native exports record identity",
+			profile: livetable.ProfileNative,
+			row:     livetable.Row{ID: "rec-7", Version: 3, Values: map[string]string{"id": "42"}},
+			wantVars: map[string]string{
+				"work.id":             "42",
+				"work.record_id":      "rec-7",
+				"work.record_version": "3",
+			},
+		},
+		{
+			name:    "native column named record_id wins",
+			profile: livetable.ProfileNative,
+			row:     livetable.Row{ID: "rec-7", Version: 3, Values: map[string]string{"record_id": "from-column"}},
+			wantVars: map[string]string{
+				"work.record_id":      "from-column",
+				"work.record_version": "3",
+			},
+		},
+		{
+			name:           "vts omits native identity",
+			profile:        livetable.ProfileVTS,
+			row:            livetable.Row{ID: "ignored", Version: 9, Values: map[string]string{"id": "42"}},
+			wantVars:       map[string]string{"work.id": "42"},
+			wantAbsentKeys: []string{"work.record_id", "work.record_version"},
+		},
+	}
+	for _, tc := range cases {
+		t.Run(tc.name, func(t *testing.T) {
+			row := tc.row
+			client := liveTableClientFunc(func(context.Context, string, livetable.Request) (livetable.Result, error) {
+				return livetable.Result{Status: livetable.StatusOK, Row: &row}, nil
+			})
+			vu := liveTestVU(client)
+			vu.LiveTableBindings[0].Strategy = "sequential"
+			vu.LiveTableBindings[0].Profile = tc.profile
+			if err := vu.prepareLiveTables(); err != nil {
+				t.Fatalf("prepareLiveTables: %v", err)
+			}
+			if err := vu.beginLiveTableIteration(context.Background()); err != nil {
+				t.Fatalf("beginLiveTableIteration: %v", err)
+			}
+			for key, want := range tc.wantVars {
+				if got := vu.Variables[key]; got != want {
+					t.Fatalf("vu.Variables[%q] = %q, want %q", key, got, want)
+				}
+			}
+			for _, key := range tc.wantAbsentKeys {
+				if _, exists := vu.Variables[key]; exists {
+					t.Fatalf("unexpected variable %q = %q", key, vu.Variables[key])
+				}
+			}
+		})
+	}
+}
+
+func TestLiveTableBindingLimitMatchesTheSharedConstant(t *testing.T) {
+	bindings := make([]LiveTableBinding, dsl.MaxLiveTableBindings+1)
+	for i := range bindings {
+		bindings[i] = LiveTableBinding{
+			Alias:    fmt.Sprintf("t%02d", i),
+			TableID:  fmt.Sprintf("table-%d", i),
+			Strategy: "none",
+			Profile:  livetable.ProfileNative,
+			Columns:  []string{"id"},
+		}
+	}
+	client := liveTableClientFunc(func(context.Context, string, livetable.Request) (livetable.Result, error) {
+		return livetable.Result{}, nil
+	})
+	script := &dsl.Script{Name: "s", Protocol: "http"}
+	if err := validateLiveTableBindings(script, client, "incarnation", bindings[:dsl.MaxLiveTableBindings]); err != nil {
+		t.Fatalf("expected %d bindings accepted, got %v", dsl.MaxLiveTableBindings, err)
+	}
+	if err := validateLiveTableBindings(script, client, "incarnation", bindings); err == nil || !strings.Contains(err.Error(), "at most 16") {
+		t.Fatalf("expected binding cap error, got %v", err)
+	}
+}
+
+func TestLiveTableActionAliasIsCaseInsensitive(t *testing.T) {
+	client, _, identity, err := NewLiveTableSandbox([]LiveTableSandboxSeed{{
+		Alias:   "Orders",
+		Profile: livetable.ProfileNative,
+		Columns: []string{"id"},
+		Rows:    []livetable.Row{{Values: map[string]string{"id": "ord-1"}}},
+	}})
+	if err != nil {
+		t.Fatal(err)
+	}
+	vu := &VUser{
+		ID:                1,
+		Script:            &dsl.Script{Name: "case-alias", Protocol: "http", Actions: []dsl.Action{{Name: "next", Type: "live_table", Params: map[string]any{"alias": "orders", "operation": "next", "result_prefix": "result"}}}},
+		Variables:         map[string]string{},
+		LiveTableClient:   client,
+		LiveTableClientID: identity,
+		LiveTableBindings: []LiveTableBinding{{Alias: "Orders", TableID: "", Strategy: "next", Profile: livetable.ProfileNative, Columns: []string{"id"}}},
+	}
+	// Resolve sandbox table ID created above via client manager listing not needed; reuse NewLiveTableSandbox bindings:
+	_, sandboxBindings, identity, err := NewLiveTableSandbox([]LiveTableSandboxSeed{{
+		Alias:   "Orders",
+		Profile: livetable.ProfileNative,
+		Columns: []string{"id"},
+		Rows:    []livetable.Row{{Values: map[string]string{"id": "ord-1"}}},
+	}})
+	if err != nil {
+		t.Fatal(err)
+	}
+	client, sandboxBindings, identity, err = NewLiveTableSandbox([]LiveTableSandboxSeed{{
+		Alias:   "Orders",
+		Profile: livetable.ProfileNative,
+		Columns: []string{"id"},
+		Rows:    []livetable.Row{{Values: map[string]string{"id": "ord-1"}}},
+	}})
+	if err != nil {
+		t.Fatal(err)
+	}
+	sandboxBindings[0].Strategy = "sequential"
+	vu = &VUser{
+		ID:                1,
+		Script:            &dsl.Script{Name: "case-alias", Protocol: "http", Actions: []dsl.Action{{Name: "pop", Type: "live_table", Params: map[string]any{"alias": "orders", "operation": "pop", "result_prefix": "result"}}}},
+		Variables:         map[string]string{},
+		LiveTableClient:   client,
+		LiveTableClientID: identity,
+		LiveTableBindings: sandboxBindings,
+	}
+	if err := vu.prepareLiveTables(); err != nil {
+		t.Fatalf("prepareLiveTables: %v", err)
+	}
+	if err := vu.beginLiveTableIteration(context.Background()); err != nil {
+		t.Fatalf("beginLiveTableIteration: %v", err)
+	}
+	if vu.Variables["Orders.id"] != "ord-1" {
+		t.Fatalf("expected declared-case Orders.id binding, got %v", vu.Variables)
+	}
+	if err := vu.executeLiveTableAction(context.Background(), dsl.Action{Name: "push", Type: "live_table", Params: map[string]any{"alias": "ORDERS", "operation": "push", "values": map[string]string{"id": "ord-2"}}}); err != nil {
+		t.Fatalf("case-insensitive action executeLiveTableAction failed: %v", err)
 	}
 }

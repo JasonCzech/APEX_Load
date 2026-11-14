@@ -46113,6 +46113,8 @@ export interface operations {
                   "vusers_per_jvm"?: number;
                   "warnings"?: Array<string>;
                 }) | null;
+                "parameter_offset"?: number;
+                "parameter_population"?: number;
                 "runtime_resource_admission"?: (Record<string, unknown>) | null;
                 "runtime_resource_claim"?: (Record<string, unknown>) | null;
                 "shard_count"?: number;
@@ -56444,6 +56446,8 @@ export interface operations {
                 "vusers_per_jvm"?: number;
                 "warnings"?: Array<string>;
               }) | null;
+              "parameter_offset"?: number;
+              "parameter_population"?: number;
               "runtime_resource_admission"?: (Record<string, unknown>) | null;
               "runtime_resource_claim"?: (Record<string, unknown>) | null;
               "shard_count"?: number;
@@ -71991,6 +71995,8 @@ export interface operations {
                 "group": string;
                 "java_host"?: (Record<string, unknown>) | null;
                 "java_vm"?: (Record<string, unknown>) | null;
+                "parameter_offset"?: number;
+                "parameter_population"?: number;
                 "runtime_resource_admission"?: (Record<string, unknown>) | null;
                 "runtime_resource_claim"?: (Record<string, unknown>) | null;
                 "shard_count"?: number;
@@ -90099,6 +90105,8 @@ export interface operations {
                   "vusers_per_jvm"?: number;
                   "warnings"?: Array<string>;
                 }) | null;
+                "parameter_offset"?: number;
+                "parameter_population"?: number;
                 "runtime_resource_admission"?: (Record<string, unknown>) | null;
                 "runtime_resource_claim"?: (Record<string, unknown>) | null;
                 "shard_count"?: number;
@@ -94363,6 +94371,8 @@ export interface operations {
                   "vusers_per_jvm"?: number;
                   "warnings"?: Array<string>;
                 }) | null;
+                "parameter_offset"?: number;
+                "parameter_population"?: number;
                 "runtime_resource_admission"?: (Record<string, unknown>) | null;
                 "runtime_resource_claim"?: (Record<string, unknown>) | null;
                 "shard_count"?: number;
@@ -95564,6 +95574,8 @@ export interface operations {
                   "vusers_per_jvm"?: number;
                   "warnings"?: Array<string>;
                 }) | null;
+                "parameter_offset"?: number;
+                "parameter_population"?: number;
                 "runtime_resource_admission"?: (Record<string, unknown>) | null;
                 "runtime_resource_claim"?: (Record<string, unknown>) | null;
                 "shard_count"?: number;
@@ -102468,6 +102480,8 @@ export interface operations {
                   "group": string;
                   "java_host"?: (Record<string, unknown>) | null;
                   "java_vm"?: (Record<string, unknown>) | null;
+                  "parameter_offset"?: number;
+                  "parameter_population"?: number;
                   "runtime_resource_admission"?: (Record<string, unknown>) | null;
                   "runtime_resource_claim"?: (Record<string, unknown>) | null;
                   "shard_count"?: number;
@@ -103011,6 +103025,8 @@ export interface operations {
                   "group": string;
                   "java_host"?: (Record<string, unknown>) | null;
                   "java_vm"?: (Record<string, unknown>) | null;
+                  "parameter_offset"?: number;
+                  "parameter_population"?: number;
                   "runtime_resource_admission"?: (Record<string, unknown>) | null;
                   "runtime_resource_claim"?: (Record<string, unknown>) | null;
                   "shard_count"?: number;
@@ -113046,6 +113062,8 @@ export interface operations {
                 "vusers_per_jvm"?: number;
                 "warnings"?: Array<string>;
               }) | null;
+              "parameter_offset"?: number;
+              "parameter_population"?: number;
               "runtime_resource_admission"?: (Record<string, unknown>) | null;
               "runtime_resource_claim"?: (Record<string, unknown>) | null;
               "shard_count"?: number;
@@ -121422,6 +121440,8 @@ export interface operations {
                   "vusers_per_jvm"?: number;
                   "warnings"?: Array<string>;
                 }) | null;
+                "parameter_offset"?: number;
+                "parameter_population"?: number;
                 "runtime_resource_admission"?: (Record<string, unknown>) | null;
                 "runtime_resource_claim"?: (Record<string, unknown>) | null;
                 "shard_count"?: number;
@@ -122117,6 +122137,8 @@ export interface operations {
                   "vusers_per_jvm"?: number;
                   "warnings"?: Array<string>;
                 }) | null;
+                "parameter_offset"?: number;
+                "parameter_population"?: number;
                 "runtime_resource_admission"?: (Record<string, unknown>) | null;
                 "runtime_resource_claim"?: (Record<string, unknown>) | null;
                 "shard_count"?: number;
@@ -122922,6 +122944,8 @@ export interface operations {
                   "vusers_per_jvm"?: number;
                   "warnings"?: Array<string>;
                 }) | null;
+                "parameter_offset"?: number;
+                "parameter_population"?: number;
                 "runtime_resource_admission"?: (Record<string, unknown>) | null;
                 "runtime_resource_claim"?: (Record<string, unknown>) | null;
                 "shard_count"?: number;
@@ -141342,6 +141366,8 @@ export interface operations {
                 "vusers_per_jvm"?: number;
                 "warnings"?: Array<string>;
               }) | null;
+              "parameter_offset"?: number;
+              "parameter_population"?: number;
               "runtime_resource_admission"?: (Record<string, unknown>) | null;
               "runtime_resource_claim"?: (Record<string, unknown>) | null;
               "shard_count"?: number;
@@ -163161,6 +163187,8 @@ export interface operations {
                   "vusers_per_jvm"?: number;
                   "warnings"?: Array<string>;
                 }) | null;
+                "parameter_offset"?: number;
+                "parameter_population"?: number;
                 "runtime_resource_admission"?: (Record<string, unknown>) | null;
                 "runtime_resource_claim"?: (Record<string, unknown>) | null;
                 "shard_count"?: number;
@@ -166051,6 +166079,8 @@ export interface operations {
                   "vusers_per_jvm"?: number;
                   "warnings"?: Array<string>;
                 }) | null;
+                "parameter_offset"?: number;
+                "parameter_population"?: number;
                 "runtime_resource_admission"?: (Record<string, unknown>) | null;
                 "runtime_resource_claim"?: (Record<string, unknown>) | null;
                 "shard_count"?: number;
@@ -168941,6 +168971,8 @@ export interface operations {
                   "vusers_per_jvm"?: number;
                   "warnings"?: Array<string>;
                 }) | null;
+                "parameter_offset"?: number;
+                "parameter_population"?: number;
                 "runtime_resource_admission"?: (Record<string, unknown>) | null;
                 "runtime_resource_claim"?: (Record<string, unknown>) | null;
                 "shard_count"?: number;
@@ -171831,6 +171863,8 @@ export interface operations {
                   "vusers_per_jvm"?: number;
                   "warnings"?: Array<string>;
                 }) | null;
+                "parameter_offset"?: number;
+                "parameter_population"?: number;
                 "runtime_resource_admission"?: (Record<string, unknown>) | null;
                 "runtime_resource_claim"?: (Record<string, unknown>) | null;
                 "shard_count"?: number;
@@ -174721,6 +174755,8 @@ export interface operations {
                   "vusers_per_jvm"?: number;
                   "warnings"?: Array<string>;
                 }) | null;
+                "parameter_offset"?: number;
+                "parameter_population"?: number;
                 "runtime_resource_admission"?: (Record<string, unknown>) | null;
                 "runtime_resource_claim"?: (Record<string, unknown>) | null;
                 "shard_count"?: number;
@@ -181206,6 +181242,8 @@ export interface operations {
                 "vusers_per_jvm"?: number;
                 "warnings"?: Array<string>;
               }) | null;
+              "parameter_offset"?: number;
+              "parameter_population"?: number;
               "runtime_resource_admission"?: (Record<string, unknown>) | null;
               "runtime_resource_claim"?: (Record<string, unknown>) | null;
               "shard_count"?: number;
@@ -214250,6 +214288,8 @@ export interface operations {
                 "vusers_per_jvm"?: number;
                 "warnings"?: Array<string>;
               }) | null;
+              "parameter_offset"?: number;
+              "parameter_population"?: number;
               "runtime_resource_admission"?: (Record<string, unknown>) | null;
               "runtime_resource_claim"?: (Record<string, unknown>) | null;
               "shard_count"?: number;

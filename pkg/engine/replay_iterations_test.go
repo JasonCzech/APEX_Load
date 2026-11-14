@@ -188,3 +188,62 @@ func TestReplayDebugActionCarriesMainIteration(t *testing.T) {
 		t.Fatalf("observed main iterations = %v, want %v (init, iteration 1, iteration 2)", recorder.iterations, want)
 	}
 }
+
+func TestReplayDataOverridesPersistAcrossIterations(t *testing.T) {
+	var mu sync.Mutex
+	var targets []string
+	name := registerReplayProtocol(t, func(action *protocol.Action) (*protocol.Result, error) {
+		mu.Lock()
+		targets = append(targets, action.Target)
+		mu.Unlock()
+		return &protocol.Result{ActionName: action.Name, Success: true, StatusCode: 200}, nil
+	})
+	script := &dsl.Script{
+		Name:     "DataOverride",
+		Protocol: name,
+		DataSources: []dsl.DataSource{{
+			Name:           "users",
+			Type:           "csv",
+			InlineData:     "id,tier\nrow-1,gold\nrow-2,base\nrow-3,gold\n",
+			FirstRowHeader: true,
+			Strategy:       "sequential",
+		}},
+		Actions: []dsl.Action{{Name: "get", Type: "GET", Method: "GET", Target: "/u/{{data.users.id}}/{{data.users.tier}}"}},
+	}
+	for _, tc := range []struct {
+		name      string
+		vars      map[string]string
+		wantExact []string
+		wantPref  string
+	}{
+		{name: "no override", vars: nil, wantExact: []string{"/u/row-1/gold", "/u/row-2/base", "/u/row-3/gold"}},
+		{name: "raw variable override", vars: map[string]string{"users.id": "pinned"}, wantExact: []string{"/u/pinned/gold", "/u/pinned/base", "/u/pinned/gold"}},
+		{name: "data prefixed case-insensitive override", vars: map[string]string{"data.Users.id": "pinned"}, wantExact: []string{"/u/pinned/gold", "/u/pinned/base", "/u/pinned/gold"}},
+		{name: "raw overrides data prefix", vars: map[string]string{"users.id": "exact", "data.users.id": "prefixed"}, wantPref: "/u/exact/"},
+	} {
+		t.Run(tc.name, func(t *testing.T) {
+			mu.Lock()
+			targets = nil
+			mu.Unlock()
+			if _, err := ReplayScript(context.Background(), script, ReplayOptions{IgnoreThinkTime: true, Iterations: 3, Variables: tc.vars}); err != nil {
+				t.Fatalf("ReplayScript: %v", err)
+			}
+			mu.Lock()
+			got := append([]string(nil), targets...)
+			mu.Unlock()
+			if tc.wantExact != nil && !slices.Equal(got, tc.wantExact) {
+				t.Fatalf("targets = %v, want %v", got, tc.wantExact)
+			}
+			if tc.wantPref != "" {
+				if len(got) != 3 {
+					t.Fatalf("targets = %v, want 3 entries", got)
+				}
+				for _, target := range got {
+					if !strings.HasPrefix(target, tc.wantPref) {
+						t.Fatalf("target %q does not start with %q", target, tc.wantPref)
+					}
+				}
+			}
+		})
+	}
+}

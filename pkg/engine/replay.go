@@ -757,6 +757,10 @@ func replayScript(ctx context.Context, script *dsl.Script, opts ReplayOptions, d
 	for key, value := range opts.Variables {
 		vu.Variables[key] = value
 	}
+	dataOverrides := vu.replayDataOverrides(opts.Variables)
+	for key, value := range dataOverrides {
+		vu.Variables[key] = value
+	}
 	if err := vu.refreshImportedCredentialRuntimeValues(); err != nil {
 		return nil, fmt.Errorf("prepare replay credential redaction: %s", err)
 	}
@@ -802,6 +806,9 @@ func replayScript(ctx context.Context, script *dsl.Script, opts ReplayOptions, d
 				report.Error = "prepare replay iteration: " + vu.replayPublicationError(err)
 				shouldContinue = false
 				break
+			}
+			for key, value := range dataOverrides {
+				vu.Variables[key] = value
 			}
 			if vu.Parameters != nil {
 				vu.Parameters.RefreshIteration()
@@ -885,6 +892,46 @@ func replayScript(ctx context.Context, script *dsl.Script, opts ReplayOptions, d
 	}
 	reported = true
 	return report, nil
+}
+
+// replayDataOverrides returns the replay variables that pin a data-source
+// column, keyed as loadDataRow writes it ("<declared source>.<column>"). A
+// key may be written "<source>.<column>" or "data.<source>.<column>", with
+// the source in any letter case; the column must match exactly. loadDataRow
+// rewrites these keys every iteration, so the replay re-applies them.
+func (vu *VUser) replayDataOverrides(variables map[string]string) map[string]string {
+	if vu.DataProvider == nil || len(variables) == 0 {
+		return nil
+	}
+	keys := make([]string, 0, len(variables))
+	for key := range variables {
+		keys = append(keys, key)
+	}
+	sort.Strings(keys)
+	// "data."-prefixed spellings first, so an exact "<source>.<column>" key wins.
+	sort.SliceStable(keys, func(i, j int) bool {
+		return strings.HasPrefix(keys[i], "data.") && !strings.HasPrefix(keys[j], "data.")
+	})
+	var overrides map[string]string
+	for _, key := range keys {
+		name := strings.TrimPrefix(key, "data.")
+		for _, source := range vu.DataProvider.sources {
+			prefix := source.name + "."
+			if len(name) <= len(prefix) || !strings.EqualFold(name[:len(prefix)], prefix) {
+				continue
+			}
+			column := name[len(prefix):]
+			for _, declared := range source.columns {
+				if declared == column {
+					if overrides == nil {
+						overrides = make(map[string]string)
+					}
+					overrides[prefix+column] = variables[key]
+				}
+			}
+		}
+	}
+	return overrides
 }
 
 // appendReplayAsyncEvent reports one background conversation response

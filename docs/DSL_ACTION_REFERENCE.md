@@ -167,7 +167,7 @@ Execution posture: `supported` — Requires an admitted live-table binding. Unma
 | `params.columns` | array |  | Distinct static column identifiers. Required for column operations. |
 | `params.values` | object |  | Column-to-string values. Missing keys remain absent; empty strings remain present. Managed secrets are prohibited. |
 | `params.expected` | object |  | Expected column values for supported conditional operations. |
-| `params.expected_version` | string |  | Required native update version as a positive decimal string or template. |
+| `params.expected_version` | string |  | Required native update or clear version as a positive decimal string or template. |
 | `params.delta` | int64 |  | Signed 64-bit increment, as a number or a decimal string; overflow and nonnumeric cells fail. |
 | `params.lease_ref` | string |  | Private lease reference created by an earlier lease action's result_prefix. Tokens are never exposed as variables. |
 | `params.lease_ms` | int |  | Lease/renew duration, at most 300000 ms; zero uses the admitted binding duration. |
@@ -187,7 +187,7 @@ Operations (`params.operation`):
 | `push` | Add a row | `params.values` | `params.result_prefix` |
 | `update` | Update a row | `params.values`, one of `params.record_id` + `params.expected_version` or `params.position` | `params.result_prefix`, `params.expected`, `params.on_condition` |
 | `increment` | Add to a number | `params.columns`, one of `params.record_id` or `params.position` | `params.result_prefix`, `params.delta`, `params.expected`, `params.on_condition` |
-| `clear` | Clear cells in a row | `params.position` | `params.result_prefix`, `params.columns`, `params.expected`, `params.on_condition` |
+| `clear` | Clear cells in a row | one of `params.record_id` + `params.expected_version` or `params.position` | `params.result_prefix`, `params.columns`, `params.expected`, `params.on_condition` |
 | `pop` | Remove the next row |  | `params.result_prefix`, `params.columns`, `params.wait_ms`, `params.on_empty` |
 | `lease` | Lease a row | `params.result_prefix` | `params.lease_ms`, `params.wait_ms`, `params.on_empty` |
 | `renew` | Renew a lease | `params.lease_ref` | `params.result_prefix`, `params.lease_ms` |

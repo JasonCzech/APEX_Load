@@ -52,7 +52,7 @@ func (vu *VUser) prepareNativeServices() error {
 		if vu.liveTables == nil {
 			return nativeError("binding_unavailable")
 		}
-		binding, ok := vu.liveTables.bindings[requirement.Alias]
+		binding, ok := vu.liveTables.bindings[dataSourceKey(requirement.Alias)]
 		if !ok {
 			return nativeError("binding_unavailable")
 		}
@@ -63,7 +63,7 @@ func (vu *VUser) prepareNativeServices() error {
 			}
 			ops[op] = true
 		}
-		b.allowed[requirement.Alias] = ops
+		b.allowed[dataSourceKey(requirement.Alias)] = ops
 	}
 	if len(requirements) > 0 {
 		if setter, ok := vu.Proto.(protocol.RuntimeNativeServicesSetter); ok {
@@ -212,7 +212,7 @@ func (i *nativeInvocation) Call(ctx context.Context, sequence uint64, request pr
 
 func (b *nativeServices) execute(ctx context.Context, request protocol.NativeDataRequest) (protocol.NativeDataResult, error) {
 	var empty protocol.NativeDataResult
-	if !b.allowed[request.Alias][request.Operation] {
+	if !b.allowed[dataSourceKey(request.Alias)][request.Operation] {
 		return empty, nativeError("operation_not_declared")
 	}
 	data, err := json.Marshal(request)
@@ -243,7 +243,7 @@ func (b *nativeServices) execute(ctx context.Context, request protocol.NativeDat
 		return empty, nativeError("request_invalid")
 	}
 	vu := b.vu
-	binding, ok := vu.liveTables.bindings[request.Alias]
+	binding, ok := vu.liveTables.bindings[dataSourceKey(request.Alias)]
 	if !ok {
 		return empty, nativeError("binding_unavailable")
 	}

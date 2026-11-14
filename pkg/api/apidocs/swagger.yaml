@@ -71172,6 +71172,12 @@ paths:
                                 type: object
                                 additionalProperties: true
                                 nullable: true
+                              parameter_offset:
+                                type: integer
+                                format: int64
+                              parameter_population:
+                                type: integer
+                                format: int64
                               runtime_resource_admission:
                                 type: object
                                 description: 'Go type: pb.RuntimeResourceAdmission'
@@ -108390,6 +108396,12 @@ paths:
                               required:
                                 - mode
                               nullable: true
+                            parameter_offset:
+                              type: integer
+                              format: int64
+                            parameter_population:
+                              type: integer
+                              format: int64
                             runtime_resource_admission:
                               type: object
                               description: 'Go type: pb.RuntimeResourceAdmission'
@@ -117447,6 +117459,12 @@ paths:
                               required:
                                 - mode
                               nullable: true
+                            parameter_offset:
+                              type: integer
+                              format: int64
+                            parameter_population:
+                              type: integer
+                              format: int64
                             runtime_resource_admission:
                               type: object
                               description: 'Go type: pb.RuntimeResourceAdmission'
@@ -126499,6 +126517,12 @@ paths:
                               required:
                                 - mode
                               nullable: true
+                            parameter_offset:
+                              type: integer
+                              format: int64
+                            parameter_population:
+                              type: integer
+                              format: int64
                             runtime_resource_admission:
                               type: object
                               description: 'Go type: pb.RuntimeResourceAdmission'
@@ -135563,6 +135587,12 @@ paths:
                               required:
                                 - mode
                               nullable: true
+                            parameter_offset:
+                              type: integer
+                              format: int64
+                            parameter_population:
+                              type: integer
+                              format: int64
                             runtime_resource_admission:
                               type: object
                               description: 'Go type: pb.RuntimeResourceAdmission'
@@ -144627,6 +144657,12 @@ paths:
                               required:
                                 - mode
                               nullable: true
+                            parameter_offset:
+                              type: integer
+                              format: int64
+                            parameter_population:
+                              type: integer
+                              format: int64
                             runtime_resource_admission:
                               type: object
                               description: 'Go type: pb.RuntimeResourceAdmission'
@@ -153691,6 +153727,12 @@ paths:
                               required:
                                 - mode
                               nullable: true
+                            parameter_offset:
+                              type: integer
+                              format: int64
+                            parameter_population:
+                              type: integer
+                              format: int64
                             runtime_resource_admission:
                               type: object
                               description: 'Go type: pb.RuntimeResourceAdmission'
@@ -162755,6 +162797,12 @@ paths:
                               required:
                                 - mode
                               nullable: true
+                            parameter_offset:
+                              type: integer
+                              format: int64
+                            parameter_population:
+                              type: integer
+                              format: int64
                             runtime_resource_admission:
                               type: object
                               description: 'Go type: pb.RuntimeResourceAdmission'
@@ -438261,6 +438309,12 @@ paths:
                           required:
                             - mode
                           nullable: true
+                        parameter_offset:
+                          type: integer
+                          format: int64
+                        parameter_population:
+                          type: integer
+                          format: int64
                         runtime_resource_admission:
                           type: object
                           description: 'Go type: pb.RuntimeResourceAdmission'
@@ -461780,6 +461834,12 @@ paths:
                           required:
                             - mode
                           nullable: true
+                        parameter_offset:
+                          type: integer
+                          format: int64
+                        parameter_population:
+                          type: integer
+                          format: int64
                         runtime_resource_admission:
                           type: object
                           description: 'Go type: pb.RuntimeResourceAdmission'
@@ -488355,6 +488415,12 @@ paths:
                               required:
                                 - mode
                               nullable: true
+                            parameter_offset:
+                              type: integer
+                              format: int64
+                            parameter_population:
+                              type: integer
+                              format: int64
                             runtime_resource_admission:
                               type: object
                               description: 'Go type: pb.RuntimeResourceAdmission'
@@ -491918,6 +491984,12 @@ paths:
                               required:
                                 - mode
                               nullable: true
+                            parameter_offset:
+                              type: integer
+                              format: int64
+                            parameter_population:
+                              type: integer
+                              format: int64
                             runtime_resource_admission:
                               type: object
                               description: 'Go type: pb.RuntimeResourceAdmission'
@@ -515443,6 +515515,12 @@ paths:
                                   description: 'Go type: JavaVMShardOutcome'
                                   additionalProperties: true
                                   nullable: true
+                                parameter_offset:
+                                  type: integer
+                                  format: int64
+                                parameter_population:
+                                  type: integer
+                                  format: int64
                                 runtime_resource_admission:
                                   type: object
                                   description: 'Go type: pb.RuntimeResourceAdmission'
@@ -517178,6 +517256,12 @@ paths:
                                   description: 'Go type: JavaVMShardOutcome'
                                   additionalProperties: true
                                   nullable: true
+                                parameter_offset:
+                                  type: integer
+                                  format: int64
+                                parameter_population:
+                                  type: integer
+                                  format: int64
                                 runtime_resource_admission:
                                   type: object
                                   description: 'Go type: pb.RuntimeResourceAdmission'
@@ -543406,6 +543490,12 @@ paths:
                           required:
                             - mode
                           nullable: true
+                        parameter_offset:
+                          type: integer
+                          format: int64
+                        parameter_population:
+                          type: integer
+                          format: int64
                         runtime_resource_admission:
                           type: object
                           description: 'Go type: pb.RuntimeResourceAdmission'
@@ -566758,6 +566848,12 @@ paths:
                           required:
                             - mode
                           nullable: true
+                        parameter_offset:
+                          type: integer
+                          format: int64
+                        parameter_population:
+                          type: integer
+                          format: int64
                         runtime_resource_admission:
                           type: object
                           description: 'Go type: pb.RuntimeResourceAdmission'
@@ -599012,6 +599108,12 @@ paths:
                           required:
                             - mode
                           nullable: true
+                        parameter_offset:
+                          type: integer
+                          format: int64
+                        parameter_population:
+                          type: integer
+                          format: int64
                         runtime_resource_admission:
                           type: object
                           description: 'Go type: pb.RuntimeResourceAdmission'
@@ -619512,6 +619614,12 @@ paths:
                               required:
                                 - mode
                               nullable: true
+                            parameter_offset:
+                              type: integer
+                              format: int64
+                            parameter_population:
+                              type: integer
+                              format: int64
                             runtime_resource_admission:
                               type: object
                               description: 'Go type: pb.RuntimeResourceAdmission'
@@ -621494,6 +621602,12 @@ paths:
                               required:
                                 - mode
                               nullable: true
+                            parameter_offset:
+                              type: integer
+                              format: int64
+                            parameter_population:
+                              type: integer
+                              format: int64
                             runtime_resource_admission:
                               type: object
                               description: 'Go type: pb.RuntimeResourceAdmission'
@@ -623865,6 +623979,12 @@ paths:
                               required:
                                 - mode
                               nullable: true
+                            parameter_offset:
+                              type: integer
+                              format: int64
+                            parameter_population:
+                              type: integer
+                              format: int64
                             runtime_resource_admission:
                               type: object
                               description: 'Go type: pb.RuntimeResourceAdmission'

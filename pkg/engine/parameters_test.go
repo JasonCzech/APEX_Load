@@ -458,3 +458,61 @@ func TestParameterRuntime_SameLineFollowsMasterUpdate(t *testing.T) {
 		runtime.RefreshIteration()
 	}
 }
+
+func TestFormatNumericValuePadsWithFirstCharacter(t *testing.T) {
+	cases := []struct {
+		name  string
+		value int
+		param dsl.Parameter
+		want  string
+	}{
+		{name: "default zero pad", value: 7, param: dsl.Parameter{PadWidth: 3, PadChar: ""}, want: "007"},
+		{name: "ascii pad", value: 7, param: dsl.Parameter{PadWidth: 3, PadChar: "x"}, want: "xx7"},
+		{name: "multibyte utf8 rune pad e-acute", value: 7, param: dsl.Parameter{PadWidth: 3, PadChar: "é"}, want: "éé7"},
+		{name: "multibyte utf8 rune pad middot", value: 7, param: dsl.Parameter{PadWidth: 4, PadChar: "·"}, want: "···7"},
+		{name: "multi-char pad uses first rune", value: 7, param: dsl.Parameter{PadWidth: 3, PadChar: "ab"}, want: "aa7"},
+		{name: "longer than width", value: 1234, param: dsl.Parameter{PadWidth: 3, PadChar: "0"}, want: "1234"},
+		{name: "zero pad width", value: 7, param: dsl.Parameter{PadWidth: 0, PadChar: "x"}, want: "7"},
+	}
+	for _, tc := range cases {
+		t.Run(tc.name, func(t *testing.T) {
+			if got := formatNumericValue(tc.value, tc.param); got != tc.want {
+				t.Fatalf("formatNumericValue(%d, %+v) = %q, want %q", tc.value, tc.param, got, tc.want)
+			}
+		})
+	}
+}
+
+func TestParameterRuntime_VUserIDUsesDenseOrdinalAndPadding(t *testing.T) {
+	cases := []struct {
+		name       string
+		vuserID    int
+		allocation *ParameterAllocation
+		padWidth   int
+		padChar    string
+		want       string
+	}{
+		{name: "no allocation fallback", vuserID: 4, want: "5"},
+		{name: "dense allocation overrides sparse transport id", vuserID: 2147483650, allocation: &ParameterAllocation{Population: 100, Offset: 7}, want: "8"},
+		{name: "default zero padding", vuserID: 0, padWidth: 4, want: "0001"},
+		{name: "custom pad char with offset", vuserID: 9, allocation: &ParameterAllocation{Population: 100, Offset: 11}, padWidth: 3, padChar: "x", want: "x12"},
+		{name: "negative lifecycle fallback clamps to 1", vuserID: -1, allocation: &ParameterAllocation{Population: 100, Offset: 0}, want: "1"},
+		{name: "multibyte rune pad char", vuserID: 0, allocation: &ParameterAllocation{Population: 100, Offset: 0}, padWidth: 3, padChar: "é", want: "éé1"},
+	}
+	for _, tc := range cases {
+		t.Run(tc.name, func(t *testing.T) {
+			runtime := NewParameterRuntime([]dsl.Parameter{{
+				Name:     "vu",
+				Type:     "vuser_id",
+				Update:   "once",
+				PadWidth: tc.padWidth,
+				PadChar:  tc.padChar,
+			}}, nil, tc.vuserID)
+			runtime.allocation = tc.allocation
+			runtime.Prime()
+			if got, ok := runtime.ResolveNamed("vu"); !ok || got != tc.want {
+				t.Fatalf("ResolveNamed(vu) = %q (%v), want %q", got, ok, tc.want)
+			}
+		})
+	}
+}

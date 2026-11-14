@@ -47,7 +47,7 @@ func allocationValues(p dsl.Parameter, d *DataProvider) ([]string, bool) {
 	if d == nil {
 		return nil, false
 	}
-	ds := d.sources[p.DataSource]
+	ds := d.source(p.DataSource)
 	if ds == nil {
 		return nil, false
 	}

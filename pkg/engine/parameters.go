@@ -6,6 +6,7 @@ import (
 	"strconv"
 	"strings"
 	"time"
+	"unicode/utf8"
 
 	"github.com/google/uuid"
 	"github.com/jasonczech/apexload/pkg/dsl"
@@ -81,6 +82,21 @@ func NewParameterRuntime(parameters []dsl.Parameter, provider *DataProvider, vus
 		runtime.states[param.Name] = state
 	}
 	return runtime
+}
+
+// vuserOrdinal is the VUser's dense 0-based logical ordinal: the run's
+// allocation offset (group or shard offset plus the local index) when the
+// engine planned one, otherwise the local VUser index. It never uses a
+// distributed transport VUser ID, which is sparse.
+func (pr *ParameterRuntime) vuserOrdinal() int {
+	ordinal := pr.vuserID
+	if pr.allocation != nil {
+		ordinal = pr.allocation.Offset
+	}
+	if ordinal < 0 {
+		return 0
+	}
+	return ordinal
 }
 
 func (pr *ParameterRuntime) Prime() {
@@ -324,7 +340,7 @@ func (pr *ParameterRuntime) generate(param dsl.Parameter, state *parameterState,
 		}
 		return generateCounterValue(iterationParam, state)
 	case "vuser_id":
-		return strconv.Itoa(pr.vuserID + 1), true
+		return formatNumericValue(pr.vuserOrdinal()+1, param), true
 	case "host":
 		return generateHostValue(param)
 	case "uuid":
@@ -537,7 +553,9 @@ func formatNumericValue(value int, param dsl.Parameter) string {
 	}
 	padChar := "0"
 	if param.PadChar != "" {
-		padChar = string(param.PadChar[0])
+		if r, size := utf8.DecodeRuneInString(param.PadChar); size > 0 && r != utf8.RuneError {
+			padChar = string(r)
+		}
 	}
 	if len(formatted) >= param.PadWidth {
 		return formatted
@@ -587,7 +605,11 @@ func (pr *ParameterRuntime) valuesForParameter(param dsl.Parameter, state *param
 	if stride == 0 {
 		stride = 1
 	}
-	if pr.allocation != nil && dsl.AllocatesUniqueRows(param) {
+	// Rows a VUser addresses by its ordinal (a unique block, any block_size, or
+	// value_for_each_vuser) are counted over the whole column, not this
+	// generator's shard partition, so the dense ordinal picks the same row
+	// wherever the VUser runs.
+	if pr.allocation != nil && (dsl.AllocatesUniqueRows(param) || param.BlockSize > 0 || param.ValueForEachVUser) {
 		values, ok = allocationValues(param, pr.provider)
 		baseOffset, stride = 0, 1
 	}
@@ -633,13 +655,7 @@ func (pr *ParameterRuntime) applyParameterRowAllocationWithOffset(values []strin
 		return values, offset
 	}
 	if param.BlockSize > 0 {
-		vuserID := pr.vuserID
-		if pr.allocation != nil && param.Selection == "unique" {
-			vuserID = pr.allocation.Offset
-		}
-		if vuserID < 0 {
-			vuserID = 0
-		}
+		vuserID := pr.vuserOrdinal()
 		blockStart := 0
 		if vuserID <= (len(values)-1)/param.BlockSize {
 			blockStart = vuserID * param.BlockSize
@@ -667,10 +683,7 @@ func (pr *ParameterRuntime) applyParameterRowAllocationWithOffset(values []strin
 		offset += blockStart
 	}
 	if param.ValueForEachVUser && param.BlockSize == 0 {
-		index := pr.vuserID
-		if index < 0 {
-			index = 0
-		}
+		index := pr.vuserOrdinal()
 		if index >= len(values) {
 			switch effectiveOnExhaustion(param) {
 			case "wrap":

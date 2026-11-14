@@ -30,6 +30,7 @@ import (
 	"slices"
 	"sort"
 	"strings"
+	"unicode"
 	"unicode/utf8"
 
 	"github.com/jasonczech/apexload/pkg/dsl"
@@ -1338,9 +1339,10 @@ func inlineDataRowCount(source dsl.DataSource) int {
 	}
 
 	reader := csv.NewReader(strings.NewReader(source.InlineData))
-	reader.Comma = dsl.ResolveDataSourceDelimiter(source, source.InlineData)
+	delimiter := dsl.ResolveDataSourceDelimiter(source, source.InlineData)
+	reader.Comma = delimiter
 	reader.LazyQuotes = true
-	reader.TrimLeadingSpace = true
+	reader.TrimLeadingSpace = !unicode.IsSpace(delimiter)
 	rows := 0
 	for {
 		_, err := reader.Read()

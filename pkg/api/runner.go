@@ -1081,6 +1081,11 @@ type GeneratorShardSummary struct {
 	ShardOrdinal  uint32              `json:"shard_ordinal,omitempty"`
 	ShardCount    uint32              `json:"shard_count,omitempty"`
 	VUserIDOffset uint64              `json:"vuser_id_offset,omitempty"`
+	// ParameterOffset and ParameterPopulation are this shard's range of dense
+	// logical VUser ordinals (engine.ParameterAllocation). They are fixed at
+	// placement and resent unchanged when the shard is scaled or moved.
+	ParameterOffset     uint32 `json:"parameter_offset,omitempty"`
+	ParameterPopulation uint32 `json:"parameter_population,omitempty"`
 }
 
 // JavaVMShardOutcome is a generator's value-free shared-JVM outcome: "shared"

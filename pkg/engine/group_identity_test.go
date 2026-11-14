@@ -302,3 +302,40 @@ func TestScaledGroupReusesReleasedRuntimeIdentity(t *testing.T) {
 	}
 	t.Fatalf("released runtime identity was not reused: captures = %#v", state.snapshot("buyers"))
 }
+
+func TestShardedGroupParametersUseDenseLogicalOrdinals(t *testing.T) {
+	state := installGroupIdentityCapture(t, 3)
+	script := identityCaptureScript("shard")
+	script.DataSources = nil
+	script.Parameters = []dsl.Parameter{
+		{Name: "vu", Type: "vuser_id", PadWidth: 4},
+		{Name: "row", Type: "list", Values: []string{"a", "b", "c", "d", "e", "f"}, ValueForEachVUser: true, Update: "once"},
+	}
+	script.Actions[0].Target = "/identity/{{param.vu}}/{{param.row}}"
+	mge, err := NewMultiGroup(MultiGroupConfig{
+		Groups: []GroupConfig{{
+			Name:                "shard",
+			Script:              script,
+			VUsers:              3,
+			VUserIDOffset:       1 << 31,
+			VUserIDSpan:         3,
+			ParameterAllocation: ParameterAllocation{Population: 6, Offset: 3},
+		}},
+		Duration: 5 * time.Second,
+	})
+	if err != nil {
+		t.Fatalf("NewMultiGroup: %v", err)
+	}
+	cancel, finished, runErr := runGroupIdentityEngine(t, mge)
+	defer stopGroupIdentityEngine(t, cancel, finished, runErr)
+	waitForIdentityCaptures(t, state)
+	got := state.snapshot("shard")
+	for _, wantKey := range []string{"/identity/0004/d", "/identity/0005/e", "/identity/0006/f"} {
+		if got[wantKey] == 0 {
+			t.Fatalf("missing expected dense ordinal capture %s; got %#v", wantKey, got)
+		}
+	}
+	if len(got) != 3 {
+		t.Fatalf("unexpected capture keys = %#v, want 3 exact dense ordinal keys", got)
+	}
+}

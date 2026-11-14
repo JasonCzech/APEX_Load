@@ -1442,6 +1442,7 @@ func (b *distributedExecutionBackend) Run(tr *TestRunner, test *ManagedTest) {
 			return
 		}
 		shardNamespaceBase += uint64(len(peakShards))
+		shards = assignShardParameterRanges(shards, peakShards, allocationByGroup[group.Name])
 		_, _, resourceInitStrategy := distributedGroupRuntimeConfig(test, group)
 		for i := range shards {
 			peak := shardVUsersForTarget(peakShards, shards[i].Target)
@@ -1949,6 +1950,10 @@ func (b *distributedExecutionBackend) assignDistributedGroupTargets(ctx context.
 				assignment.ParameterPopulation = template.ParameterPopulation
 			}
 			assignment.ParameterOffset = allocationOffsets[shard.ShardOrdinal]
+			if shard.ParameterPopulation > 0 {
+				// The placement already fixed this shard's range (peak-sized).
+				assignment.ParameterPopulation, assignment.ParameterOffset = shard.ParameterPopulation, shard.ParameterOffset
+			}
 			assignment.RedactionRules = cloneRedactionRules(template.RedactionRules)
 			assignmentTimeout := b.timeout
 			if shard.JavaHost != nil {
@@ -2066,6 +2071,41 @@ func decorateDistributedShardCoordinates(active []GeneratorShardSummary, peak []
 		decorated[activeIndex].VUserIDOffset = namespaceIndex * generatorrpc.DistributedVUserIDNamespaceSize
 	}
 	return decorated, nil
+}
+
+// assignShardParameterRanges gives every shard of one group a disjoint range
+// of dense logical VUser ordinals. A range is as long as the shard's planned
+// peak, so a stage-driven shard can grow without entering the next shard's
+// range. peak is indexed by ShardOrdinal (decorateDistributedShardCoordinates).
+func assignShardParameterRanges(active, peak []GeneratorShardSummary, allocation engine.ParameterAllocation) []GeneratorShardSummary {
+	out := cloneGeneratorShardSummaries(active)
+	spans := make([]int, len(peak))
+	for ordinal := range peak {
+		spans[ordinal] = max(0, peak[ordinal].VUsers)
+	}
+	for _, shard := range out {
+		if int(shard.ShardOrdinal) < len(spans) && shard.VUsers > spans[shard.ShardOrdinal] {
+			spans[shard.ShardOrdinal] = shard.VUsers
+		}
+	}
+	offsets := make([]int, len(spans))
+	next := allocation.Offset
+	for ordinal, span := range spans {
+		offsets[ordinal] = next
+		next += span
+	}
+	population := allocation.Population
+	if population <= 0 {
+		population = next
+	}
+	for i := range out {
+		if int(out[i].ShardOrdinal) >= len(offsets) {
+			continue
+		}
+		out[i].ParameterOffset = uint32(offsets[out[i].ShardOrdinal])
+		out[i].ParameterPopulation = uint32(population)
+	}
+	return out
 }
 
 func distributedGroupRuntimeConfig(test *ManagedTest, group TestGroup) (time.Duration, time.Duration, string) {
@@ -2714,6 +2754,8 @@ func preserveShardCoordinatesByTarget(next []GeneratorShardSummary, previous []G
 		out[index].ShardOrdinal = prior.ShardOrdinal
 		out[index].ShardCount = prior.ShardCount
 		out[index].VUserIDOffset = prior.VUserIDOffset
+		out[index].ParameterOffset = prior.ParameterOffset
+		out[index].ParameterPopulation = prior.ParameterPopulation
 		out[index].RuntimeResourceClaim = shardRuntimeResourceClaim(prior)
 		out[index].RuntimeResourceAdmission = generatorrpc.CloneRuntimeResourceAdmission(prior.RuntimeResourceAdmission)
 		// Scaling keeps the JVMs staged at assignment, so their outcome stands.

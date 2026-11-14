@@ -118,11 +118,16 @@ func (vu *VUser) loadDataRow() error {
 		row, receipt := vu.DataProvider.getRowWithReceipt(name, vu.ID)
 		vu.recordReplayRuntimeRow("datasource", name, name, receipt)
 		// A missing row must never retain a previous iteration's bindings.
-		source := vu.DataProvider.sources[name]
+		source := vu.DataProvider.source(name)
 		for _, column := range source.columns {
 			delete(vu.Variables, name+"."+column)
 		}
 		if row == nil && source.strategy == "pop" {
+			if !vu.DataProvider.rowBindingsReferenced(vu.Script, name) {
+				// Nothing in the script reads this source's row; running out of
+				// rows must not end the VUser.
+				continue
+			}
 			return fmt.Errorf("data source %q exhausted", name)
 		}
 		for k, v := range row {
@@ -1729,8 +1734,14 @@ func (vu *VUser) resolveTemplateValue(expr string) (string, bool) {
 	case strings.HasPrefix(expr, "data."):
 		// Data variables are stored as "source.column", so map data.source.column -> source.column.
 		key := strings.TrimSpace(strings.TrimPrefix(expr, "data."))
-		value, ok := vu.Variables[key]
-		return value, ok
+		if value, ok := vu.Variables[key]; ok {
+			return value, true
+		}
+		if canonical, ok := vu.canonicalDataBindingKey(key); ok {
+			value, ok := vu.Variables[canonical]
+			return value, ok
+		}
+		return "", false
 	case strings.HasPrefix(expr, "env."):
 		key := strings.TrimSpace(strings.TrimPrefix(expr, "env."))
 		value, ok := lookupScriptEnv(key)
@@ -1749,6 +1760,37 @@ func (vu *VUser) resolveTemplateValue(expr string) (string, bool) {
 	default:
 		return "", false
 	}
+}
+
+// canonicalDataBindingKey rewrites "<Source>.<column>" to the declared
+// spelling of a data source or live table alias written in another letter
+// case. The column part is kept as written (columns match exactly). The
+// longest matching name wins so "a.b" is preferred over "a" for "A.B.c".
+func (vu *VUser) canonicalDataBindingKey(key string) (string, bool) {
+	best := ""
+	consider := func(name string) {
+		if len(name) > len(best) && len(key) > len(name) && key[len(name)] == '.' && key[:len(name)] != name && strings.EqualFold(key[:len(name)], name) {
+			best = name
+		}
+	}
+	if vu.DataProvider != nil {
+		for _, source := range vu.DataProvider.sources {
+			consider(source.name)
+		}
+	}
+	if vu.liveTables != nil {
+		for alias, binding := range vu.liveTables.bindings {
+			if binding.Alias != "" {
+				consider(binding.Alias)
+			} else {
+				consider(alias)
+			}
+		}
+	}
+	if best == "" {
+		return "", false
+	}
+	return best + key[len(best):], true
 }
 
 func (vu *VUser) secretResolver() SecretResolver {
@@ -2002,9 +2044,9 @@ func (vu *VUser) currentDataBindings() map[string]string {
 		return nil
 	}
 	bindings := make(map[string]string)
-	for name, source := range vu.DataProvider.sources {
+	for _, source := range vu.DataProvider.sources {
 		for _, column := range source.columns {
-			key := name + "." + column
+			key := source.name + "." + column
 			if value, ok := vu.Variables[key]; ok {
 				bindings[key] = value
 			}
@@ -2017,9 +2059,9 @@ func (vu *VUser) restoreDataBindings(bindings map[string]string) {
 	if vu.DataProvider == nil {
 		return
 	}
-	for name, source := range vu.DataProvider.sources {
+	for _, source := range vu.DataProvider.sources {
 		for _, column := range source.columns {
-			delete(vu.Variables, name+"."+column)
+			delete(vu.Variables, source.name+"."+column)
 		}
 	}
 	for key, value := range bindings {

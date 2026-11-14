@@ -188,7 +188,7 @@ func (s *SQLiteStore) InitializeLiveTable(ctx context.Context, r LiveTableRecord
 		return nil, err
 	}
 	defer tx.Rollback()
-	if _, err := lockProjectForOwnedMutation(tx, r.ProjectID); err != nil {
+	if _, err := lockProjectForOwnedMutationContext(ctx, tx, r.ProjectID); err != nil {
 		return nil, err
 	}
 	var projectID, status string
