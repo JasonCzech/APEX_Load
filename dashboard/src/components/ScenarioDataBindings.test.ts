@@ -1,6 +1,6 @@
 import { describe, expect, it } from 'vitest'
-import type { ScenarioDataPoolBinding, StoredScript } from '../types'
-import { aliasForPool, bindingColumns, bindingForNeed, dataBindingErrors, dataBindingMismatches, scenarioDataNeeds, scenarioDataRequirements, tableChoicePatch, touchedDataBindingErrors } from './scenarioDataBindingModel'
+import type { ScenarioDataPoolBinding, SharedDataPool, StoredScript } from '../types'
+import { aliasForPool, bindingColumns, bindingForNeed, dataBindingErrors, dataBindingMismatches, poolForImportAlias, scenarioDataNeeds, scenarioDataRequirements, tableChoicePatch, touchedDataBindingErrors } from './scenarioDataBindingModel'
 const binding = (alias: string, pool_id = 'pool-1'): ScenarioDataPoolBinding => ({ alias, pool_id, access_mode: 'read_only', selection_strategy: 'sequential' })
 describe('scenario data bindings', () => {
   it('keeps project bindings explicit and rejects run-specific seed/output settings', () => {
@@ -98,5 +98,19 @@ describe('what the scripts need from bindings', () => {
     const manual = { ...binding('users'), ...tableChoicePatch(binding('users'), 'project', [], undefined) }
     expect(dataBindingMismatches(manual, needs[1], { columns: ['email'], kind: 'native_queue' })).toEqual(['Worker reads {{data.users.…}} every iteration, but this table hands out no row then. Under At each iteration, choose to read, remove or lease the next row.'])
     expect(dataBindingMismatches(binding('users'), undefined, { columns: [] })).toEqual([])
+  })
+
+  it('finds the pool an import alias was filled from', () => {
+    const first = { id: 'pool-1', name: 'Users', row_count: 2, columns: ['email'], rows: [] } as unknown as SharedDataPool
+    const second = { id: 'pool-2', name: 'Users!', row_count: 3, columns: ['token'], rows: [] } as unknown as SharedDataPool
+    const other = { id: 'pool-3', name: 'Orders', row_count: 1, columns: ['order_id'], rows: [] } as unknown as SharedDataPool
+
+    expect(poolForImportAlias([first, second, other], undefined, 'email', undefined)).toBeUndefined()
+    expect(poolForImportAlias([first, second, other], 'users', 'email', '')).toBeUndefined()
+    expect(poolForImportAlias([first, second, other], 'users', 'token', undefined)?.id).toBe('pool-2')
+    expect(poolForImportAlias([first, second, other], 'users', 'missing', undefined)?.id).toBe('pool-1')
+    expect(poolForImportAlias([first, second, other], 'users', 'email', 'pool-2')?.id).toBe('pool-2')
+    expect(poolForImportAlias([first, second, other], 'users', 'email', 'pool-3')?.id).toBe('pool-1')
+    expect(poolForImportAlias([first, second, other], 'unknown', 'email', undefined)).toBeUndefined()
   })
 })

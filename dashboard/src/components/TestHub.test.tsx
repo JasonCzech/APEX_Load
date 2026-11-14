@@ -2866,7 +2866,7 @@ describe('TestHub', () => {
   })
 
   it('attaches an empty pool without submitting an invalid default row', async () => {
-    apiMock.getAuthEffectiveAccess.mockResolvedValueOnce({ resources: [{ id: 'authoring', operations: [{ id: 'manage_tests', allowed: true }, { id: 'manage_scripts', allowed: true }] }] })
+    apiMock.getAuthEffectiveAccess.mockResolvedValueOnce({ resources: [{ id: 'authoring', operations: [{ id: 'manage_tests', allowed: true }, { id: 'manage_scripts', allowed: true }, { id: 'manage_data_pools', allowed: true }] }] })
     apiMock.createDataPool.mockResolvedValueOnce({ id: 'empty-pool', name: 'Empty pool' })
     await act(async () => root.render(<TestHub testStatuses={{}} onSelectTest={vi.fn()} initialView="builder" />))
     await flushPromises()
@@ -2880,9 +2880,23 @@ describe('TestHub', () => {
     expect(findControlByLabel<HTMLSelectElement>(container,'Data pool','select')?.value).toBe('empty-pool')
   })
 
+  it('gates inline data pool creation on the data-pool permission', async () => {
+    apiMock.getAuthEffectiveAccess.mockResolvedValueOnce({ resources: [{ id: 'authoring', operations: [{ id: 'manage_tests', allowed: true }, { id: 'manage_scripts', allowed: true }, { id: 'manage_data_pools', allowed: false }] }] })
+    await act(async () => root.render(<TestHub testStatuses={{}} onSelectTest={vi.fn()} initialView="builder" />))
+    await flushPromises()
+    await clickWizardStep('Data')
+    expect(container.textContent).toContain('Creating a data pool requires data-pool management permission.')
+    expect(container.textContent).not.toContain('Requires permission to manage data pools')
+    const input = Array.from(container.querySelectorAll('label')).find(label => label.textContent?.startsWith('New data pool name'))?.querySelector<HTMLInputElement>('input')
+    if (!input) throw new Error('Pool name input missing')
+    await act(async () => setInputValue(input, 'Customers'))
+    const createBtn = Array.from(container.querySelectorAll<HTMLButtonElement>('button')).find(button => button.textContent === 'Create and attach data pool')
+    expect(createBtn?.disabled).toBe(true)
+  })
+
   it('does not attach a late data-pool result to a replacement draft', async () => {
     let finish!: (pool: { id: string; name: string }) => void
-    apiMock.getAuthEffectiveAccess.mockResolvedValueOnce({ resources: [{ id: 'authoring', operations: [{ id: 'manage_tests', allowed: true }, { id: 'manage_scripts', allowed: true }] }] })
+    apiMock.getAuthEffectiveAccess.mockResolvedValueOnce({ resources: [{ id: 'authoring', operations: [{ id: 'manage_tests', allowed: true }, { id: 'manage_scripts', allowed: true }, { id: 'manage_data_pools', allowed: true }] }] })
     apiMock.createDataPool.mockImplementationOnce(() => new Promise(resolve => { finish = resolve }))
     const confirm = vi.spyOn(window, 'confirm').mockReturnValue(true)
     await act(async () => root.render(<TestHub testStatuses={{}} onSelectTest={vi.fn()} initialView="builder" />))
@@ -2906,7 +2920,7 @@ describe('TestHub', () => {
   })
 
   it('refuses inline pool columns that scripts could not reference', async () => {
-    apiMock.getAuthEffectiveAccess.mockResolvedValueOnce({ resources: [{ id: 'authoring', operations: [{ id: 'manage_tests', allowed: true }, { id: 'manage_scripts', allowed: true }] }] })
+    apiMock.getAuthEffectiveAccess.mockResolvedValueOnce({ resources: [{ id: 'authoring', operations: [{ id: 'manage_tests', allowed: true }, { id: 'manage_scripts', allowed: true }, { id: 'manage_data_pools', allowed: true }] }] })
     apiMock.createDataPool.mockClear()
     await act(async () => root.render(<TestHub testStatuses={{}} onSelectTest={vi.fn()} initialView="builder" />))
     await flushPromises()
@@ -3405,7 +3419,7 @@ describe('TestHub', () => {
     expect(onNavigate).not.toHaveBeenCalled()
   })
 
-  it('clones an existing scenario draft with data pool bindings from the wizard source step', async () => {
+  it('copies a scenario load model onto kept scripts and keeps the draft data bindings', async () => {
     const onSelectTest = vi.fn()
     const onOpenCommandCenter = vi.fn()
     apiMock.listScripts.mockResolvedValue({
@@ -3555,13 +3569,9 @@ describe('TestHub', () => {
         vusers: 20,
         ramp_up: '1m',
       })],
-      data_pools: [expect.objectContaining({
-        pool_id: 'pool-1',
-        alias: 'customers',
-        access_mode: 'read_only',
-        selection_strategy: 'unique',
-      })],
     }))
+    const saved = apiMock.createScenario.mock.calls[0][0] as { data_pools?: unknown[] }
+    expect(saved.data_pools ?? []).toEqual([])
   })
 
   it('copies directly into a blank draft and asks before replacing chosen scripts', async () => {
@@ -4040,7 +4050,7 @@ describe('TestHub', () => {
     expect(clonedPayload.data_pools.every((binding: { id?: string }) => binding.id === undefined)).toBe(true)
   })
 
-  it('clearing the wizard pool selection removes only the visible binding and preserves the rest', async () => {
+  it('removing a wizard pool binding removes only that binding and preserves the rest', async () => {
     const onSelectTest = vi.fn()
     apiMock.listScripts.mockResolvedValue({
       scripts: [{ id: 'script-1', name: 'Orders Flow', protocol: 'http', version: '1.0.0', created_at: '2026-05-12T00:00:00Z' }],
@@ -4094,6 +4104,11 @@ describe('TestHub', () => {
       setSelectValue(poolSelect, '')
     })
 
+    await clickButton('Save scenario')
+    await flushPromises()
+    expect(apiMock.updateScenario).not.toHaveBeenCalled()
+
+    await clickButton('Remove binding 1')
     await clickButton('Save scenario')
     await flushPromises()
 

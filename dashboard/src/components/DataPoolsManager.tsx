@@ -3,6 +3,7 @@ import { forwardRef, useCallback, useEffect, useImperativeHandle, useMemo, useRe
 import { ApiError } from '../hooks/apiClient'
 import { type DataPoolImportResult } from '../hooks/api/useScriptApi'
 import { useApi } from '../hooks/useApi'
+import { useNavigationGuard, type NavigationGuard } from '../hooks/NavigationGuardProvider'
 import type { Project, SharedDataPool, SharedDataPoolRow } from '../types'
 import { downloadBlob } from '../utils/fileUtils'
 import { getErrorMessage } from '../utils/errorUtils'
@@ -648,6 +649,23 @@ const DataPoolsManager = forwardRef<DataPoolsDraftController, Props>(function Da
     },
   }))
 
+  // The same draft, for Shared assets: closing the dialog or leaving the page asks about it.
+  const draftDirtyRef = useRef(draftDirty)
+  draftDirtyRef.current = draftDirty
+  const saveDraftRef = useRef<() => Promise<boolean>>(async () => true)
+  saveDraftRef.current = async () => !draftDirty || createDataPool()
+  const discardDraftRef = useRef<() => void>(() => undefined)
+  discardDraftRef.current = () => { setDataPoolName(''); setDataPoolDescription(''); setDataPoolProjectId('') }
+  const draftGuard = useMemo<NavigationGuard>(() => ({
+    id: `data-pool-draft-${activeProject?.id || 'none'}`,
+    label: 'New data pool',
+    canSave: draftReady,
+    isDirty: () => draftDirtyRef.current,
+    save: () => saveDraftRef.current(),
+    discard: () => discardDraftRef.current(),
+  }), [activeProject?.id, draftReady])
+  useNavigationGuard(draftGuard, draftDirty)
+
   return <>
     <div className="settings-group">
       {canManage ? <div className="settings-subsection">
@@ -684,7 +702,7 @@ const DataPoolsManager = forwardRef<DataPoolsDraftController, Props>(function Da
             aria-label="Pool description"
           />
           <button className="btn btn-secondary btn-sm" type="button" onClick={createDataPool} disabled={!dataPoolName.trim() || dataPoolCatalogMutationBusy || !dataPoolCreateProjectId}>
-            Add pool
+            Create data pool
           </button>
         </div>
         {dataPoolCreateProjectId ? (

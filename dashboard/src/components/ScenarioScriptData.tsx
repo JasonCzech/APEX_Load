@@ -55,7 +55,7 @@ export default function ScenarioScriptData({ scripts, details, loading, unavaila
   return <section className="scenario-script-data" aria-label="Script data & parameters">
     <div className="scenario-wizard-panel-header">
       <h4>Script data &amp; parameters</h4>
-      <p>No shared data pools are attached. Each script uses its own data sources and parameter settings. This is a read-only view; edit these settings in Scripts.</p>
+      <p>The data sources and parameters each script defines itself. Data bindings above supply shared data by alias. This is a read-only view; edit these settings in Scripts.</p>
     </div>
     {!scripts.length ? <p>Select scripts in the Start step to review their data and parameters.</p>
       : loading ? <p role="status">Loading script data and parameters…</p> : <>

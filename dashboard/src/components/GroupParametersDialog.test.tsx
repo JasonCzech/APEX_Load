@@ -8,6 +8,11 @@ import GroupParametersDialog from './GroupParametersDialog'
 
 ;(globalThis as typeof globalThis & { IS_REACT_ACT_ENVIRONMENT?: boolean }).IS_REACT_ACT_ENVIRONMENT = true
 
+const confirmActionMock = vi.hoisted(() => vi.fn().mockResolvedValue(true))
+vi.mock('./ux/confirmAction', () => ({
+  confirmAction: confirmActionMock,
+}))
+
 describe('GroupParametersDialog', () => {
   let container: HTMLDivElement
   let root: Root
@@ -328,5 +333,88 @@ describe('GroupParametersDialog', () => {
     expect(putBodies).toHaveLength(1)
     expect(putBodies[0].parameters?.[0]?.min).toBe(1)
     expect('max' in (putBodies[0].parameters?.[0] || {})).toBe(false)
+  })
+
+  it('asks before discarding edited parameters', async () => {
+    confirmActionMock.mockReset()
+    confirmActionMock.mockResolvedValueOnce(false).mockResolvedValueOnce(true)
+    vi.spyOn(globalThis, 'fetch').mockImplementation(async (input) => {
+      const url = requestUrl(input)
+      if (url.includes('/parameters')) return jsonResponse(editableView)
+      return jsonResponse({})
+    })
+    const onClose = vi.fn()
+    await act(async () => {
+      root.render(
+        <GroupParametersDialog testId="queued-1" groupName="Buyers" onClose={onClose} onSaved={() => {}} />,
+      )
+    })
+    await flush()
+
+    const dialog = document.querySelector('.group-run-settings-dialog') as HTMLElement
+    const listButtons = Array.from(dialog.querySelectorAll('.group-parameters-list button'))
+    await act(async () => {
+      ;(listButtons[1] as HTMLButtonElement).click()
+    })
+    const valuesInput = Array.from(dialog.querySelectorAll('label'))
+      .find(label => label.textContent?.includes('Inline Values'))
+      ?.querySelector('textarea') as HTMLTextAreaElement
+    await act(async () => {
+      const setter = Object.getOwnPropertyDescriptor(HTMLTextAreaElement.prototype, 'value')?.set
+      setter?.call(valuesInput, 'east\nwest\nnorth')
+      valuesInput.dispatchEvent(new Event('input', { bubbles: true }))
+      valuesInput.dispatchEvent(new Event('change', { bubbles: true }))
+    })
+
+    const cancelButton = Array.from(dialog.querySelectorAll('button'))
+      .find(button => button.textContent?.trim() === 'Cancel') as HTMLButtonElement
+    await act(async () => {
+      cancelButton.click()
+    })
+    await flush()
+
+    expect(confirmActionMock).toHaveBeenCalledWith(
+      'Discard the parameter changes you have not saved to this run?',
+      {
+        title: 'Discard changes',
+        confirmLabel: 'Discard changes',
+        destructive: true,
+      },
+    )
+    expect(onClose).not.toHaveBeenCalled()
+
+    await act(async () => {
+      cancelButton.click()
+    })
+    await flush()
+
+    expect(onClose).toHaveBeenCalledTimes(1)
+  })
+
+  it('closes without asking when nothing changed', async () => {
+    confirmActionMock.mockReset().mockResolvedValue(true)
+    vi.spyOn(globalThis, 'fetch').mockImplementation(async (input) => {
+      const url = requestUrl(input)
+      if (url.includes('/parameters')) return jsonResponse(editableView)
+      return jsonResponse({})
+    })
+    const onClose = vi.fn()
+    await act(async () => {
+      root.render(
+        <GroupParametersDialog testId="queued-1" groupName="Buyers" onClose={onClose} onSaved={() => {}} />,
+      )
+    })
+    await flush()
+
+    const dialog = document.querySelector('.group-run-settings-dialog') as HTMLElement
+    const cancelButton = Array.from(dialog.querySelectorAll('button'))
+      .find(button => button.textContent?.trim() === 'Cancel') as HTMLButtonElement
+    await act(async () => {
+      cancelButton.click()
+    })
+    await flush()
+
+    expect(confirmActionMock).not.toHaveBeenCalled()
+    expect(onClose).toHaveBeenCalledTimes(1)
   })
 })

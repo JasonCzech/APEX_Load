@@ -87,6 +87,7 @@ import { clampVUsersForRole, maxSharedVUsersForRoles, maxVUsersForRole, OBSERVER
 import { validateGeneratorAssignment } from './generatorAssignmentValidation'
 import {
   scenarioScriptConflict,
+  mergeCloneWithScriptSelections,
   assignmentFromForm,
   cloneAssignment,
   ensureScenarioGroups,
@@ -206,29 +207,6 @@ const runSettingsSections: Array<{ label: string; tab: RunSettingsTab; section?:
 
 function runSettingsTabId(item: { tab: RunSettingsTab; section?: ScenarioSettingsSection }) {
   return item.section ? `scenario-settings-${item.section}-tab` : `scenario-run-settings-${item.tab}-tab`
-}
-
-
-function mergeCloneWithScriptSelections(current: ScenarioFormState, cloned: ScenarioFormState): ScenarioFormState {
-  const groups = cloned.groups.map((clonedGroup, index) => {
-    const authoredGroup = current.groups[index]
-    if (!authoredGroup?.script_id) return clonedGroup
-    return {
-      ...clonedGroup,
-      name: authoredGroup.name,
-      script_id: authoredGroup.script_id,
-      initialization: authoredGroup.initialization,
-      role: authoredGroup.role,
-    }
-  })
-  for (const authoredGroup of current.groups.slice(cloned.groups.length)) {
-    if (authoredGroup.script_id) groups.push(authoredGroup)
-  }
-  return {
-    ...cloned,
-    name: current.name.trim() ? current.name : cloned.name,
-    groups: ensureScenarioGroups(groups),
-  }
 }
 
 type LoadStageType = 'ramp_up' | 'hold' | 'ramp_down'
@@ -1298,6 +1276,7 @@ function TestHub({ onScriptWorkflowChange, applicationRepository, onSelectTest, 
     [effectiveAuthAccessResources],
   )
   const canManageScripts = isEffectiveOperationAllowed(effectiveAuthAccessResources, 'manage_scripts')
+  const canManageDataPools = isEffectiveOperationAllowed(effectiveAuthAccessResources, 'manage_data_pools')
   const canManageProjects = useMemo(
     () => isEffectiveOperationAllowed(effectiveAuthAccessResources, 'manage_projects'),
     [effectiveAuthAccessResources],
@@ -5182,11 +5161,12 @@ function TestHub({ onScriptWorkflowChange, applicationRepository, onSelectTest, 
             <p>Attach data pools for scripts that need coordinated parameter data.</p>
           </div>
           <details><summary>Create a data pool without leaving this draft</summary>
-            {!canManageScripts && <p>Data pool creation requires editor permission. Ask an editor or a project administrator to create it in Shared assets › Test data.</p>}
-            <p>Requires permission to manage data pools. Name the pool and its columns; add rows afterwards in the pool's row editor, or import a CSV from the binding's preview.</p>
+            <p>{canManageDataPools
+              ? "Name the data pool and its columns; add rows afterwards in the data pool's row editor, or import a CSV from the binding's preview."
+              : 'Creating a data pool requires data-pool management permission. Ask an editor or a project administrator to create it in Shared assets › Test data.'}</p>
             <label>New data pool name<input value={newPoolName} onChange={event => setNewPoolName(event.target.value)} /></label>
             <label>Columns (parameter names, separated by commas)<input value={newPoolColumns} placeholder="customer_id, email" onChange={event => setNewPoolColumns(event.target.value)} /></label>
-            <button className="btn btn-secondary" disabled={!canManageScripts || poolCreating || !newPoolName.trim()} onClick={async () => {
+            <button className="btn btn-secondary" disabled={!canManageDataPools || poolCreating || !newPoolName.trim()} onClick={async () => {
               const project = activeProjectId
               const generation = scenarioDraftGenerationRef.current
               const isCurrentDraft = () => currentProjectIdRef.current === project && scenarioDraftGenerationRef.current === generation
@@ -5210,7 +5190,7 @@ function TestHub({ onScriptWorkflowChange, applicationRepository, onSelectTest, 
           </details>
 
           {editingId && activeProjectId && <ScenarioMonitorBindings key={editingId} projectId={activeProjectId} scenarioId={editingId} canEdit={canManageTests} scenarioTag={scenarioBaseline?.etag} onSaved={() => void adoptBaselineAfterBindingsSave()} onScenarioChanged={() => setScenarioConflict(conflict => conflict || { reason: scenarioConflictReason(new ApiError('scenario changed', 412)), loading: false, current: null })} />}
-          <ScenarioDataBindings projectId={activeProjectId} bindings={scenarioBindings} pools={dataPools} scripts={scripts.filter(script => form.groups.some(group => group.script_id === script.id))} canManage={canManageScripts} canManageLiveOutput={isEffectiveOperationAllowed(effectiveAuthAccessResources, 'manage_data_pools')} onChange={updateDataBindings} onPoolsChanged={() => void reloadDataPools()} />
+          <ScenarioDataBindings projectId={activeProjectId} bindings={scenarioBindings} pools={dataPools} scripts={scripts.filter(script => form.groups.some(group => group.script_id === script.id))} canManage={canManageDataPools} canManageLiveOutput={canManageDataPools} onChange={updateDataBindings} onPoolsChanged={() => void reloadDataPools()} />
         </section>
       )
     }

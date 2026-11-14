@@ -72,6 +72,25 @@ describe('NavigationGuardProvider', () => {
     expect(proceed).toHaveBeenCalledOnce()
   })
 
+  it('states what leaving loses when the guard says so', async () => {
+    const proceed = vi.fn()
+    const discard = vi.fn()
+    function DescribedWork() {
+      useUnsavedWorkGuard('pending-command', 'Live table command', true, discard, undefined, 'Leaving loses the retry key.')
+      return null
+    }
+    await act(async () => root.render(<NavigationGuardProvider>
+      <Runner proceed={proceed} />
+      <DescribedWork />
+    </NavigationGuardProvider>))
+    await click('Navigate')
+    expect(container.textContent).toContain('Leaving loses the retry key.')
+    expect(container.textContent).not.toContain('has work that is not saved yet')
+    await click('Discard changes')
+    expect(discard).toHaveBeenCalledOnce()
+    expect(proceed).toHaveBeenCalledOnce()
+  })
+
   it('proceeds immediately when no registered guard is dirty', async () => {
     const proceed = vi.fn()
 

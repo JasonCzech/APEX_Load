@@ -93,6 +93,28 @@ export function ensureScenarioGroups(groups: ScenarioFormGroup[]): ScenarioFormG
 }
 
 /**
+ * A copied scenario laid over a draft whose scripts the author keeps: the
+ * copy's load model and settings, the draft's scripts and the data bindings
+ * those scripts read.
+ */
+export function mergeCloneWithScriptSelections(current: ScenarioFormState, cloned: ScenarioFormState): ScenarioFormState {
+  const groups = cloned.groups.map((clonedGroup, index) => {
+    const authoredGroup = current.groups[index]
+    if (!authoredGroup?.script_id) return clonedGroup
+    return { ...clonedGroup, name: authoredGroup.name, script_id: authoredGroup.script_id, initialization: authoredGroup.initialization, role: authoredGroup.role }
+  })
+  for (const authoredGroup of current.groups.slice(cloned.groups.length)) {
+    if (authoredGroup.script_id) groups.push(authoredGroup)
+  }
+  return {
+    ...cloned,
+    name: current.name.trim() ? current.name : cloned.name,
+    groups: ensureScenarioGroups(groups),
+    data_pools: current.data_pools,
+  }
+}
+
+/**
  * Rebuild the shape-controlled group fields without discarding advanced group
  * configuration already authored by the operator.
  */

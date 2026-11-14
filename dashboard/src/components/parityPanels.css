@@ -483,6 +483,10 @@
 .pp-entry-pool input {
   width: 96px;
 }
+.pp-entry-pool-error {
+  color: var(--danger-text);
+  font-size: 12px;
+}
 
 /* One-time secret token reveal ------------------------------------------- */
 .pp-token {

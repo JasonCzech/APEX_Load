@@ -126,13 +126,14 @@ describe('ScenarioDataBindings script-level data', () => {
     expect(rows[1].textContent).toContain('Generated at runtime')
     expect(rows[1].textContent).not.toContain('configured values')
   })
-  it('hides the local panel only when a shared pool is attached and restores it on removal', async () => {
-    await render([stored], [{ pool_id: '', alias: '', access_mode: 'read_only', selection_strategy: 'sequential' }])
-    expect(container.querySelector('.scenario-script-data')).not.toBeNull()
+  it('keeps the script data panel when a data pool is attached', async () => {
+    api.getDataPool.mockResolvedValue({ rows: [], total: 0 })
     await render([stored], [{ pool_id: 'pool', alias: 'users', access_mode: 'read_only', selection_strategy: 'sequential' }])
-    expect(container.querySelector('.scenario-script-data')).toBeNull()
-    await render([stored])
-    expect(container.querySelector('.scenario-script-data')).not.toBeNull()
+    const panel = container.querySelector('.scenario-script-data')
+    expect(panel).not.toBeNull()
+    expect(panel?.textContent).toContain('1 sources · 4 parameters')
+    expect(panel?.textContent).toContain('The data sources and parameters each script defines itself.')
+    expect(panel?.textContent).not.toContain('No shared data pools are attached')
   })
   it('does not let one script source hide another script’s missing data reference', async () => {
     await render([stored, { ...stored, id: 'other', name: 'Other script', script: { ...stored.script!, data_sources: [] } }])
@@ -239,6 +240,39 @@ describe('ScenarioDataBindings adding a binding', () => {
     await render([{ pool_id: 'pool-1', alias: 'buyers', access_mode: 'read_only', selection_strategy: 'sequential' }], onChange)
     await choose(0, 'pool-2')
     expect(onChange.mock.lastCall![0][0]).toMatchObject({ pool_id: 'pool-2', alias: 'buyers' })
+  })
+
+  it('keeps the binding when its data pool is cleared', async () => {
+    const onChange = vi.fn()
+    await render([{
+      pool_id: 'pool-1',
+      pool_name: 'Customer accounts',
+      alias: 'buyers',
+      access_mode: 'live',
+      selection_strategy: 'next',
+      scope: 'run',
+      live_options: { profile: 'native_queue', seed_policy: 'current_at_start', columns: ['id'] },
+    }], onChange)
+    await choose(0, '')
+    expect(onChange.mock.lastCall![0]).toHaveLength(1)
+    expect(onChange.mock.lastCall![0][0]).toMatchObject({
+      pool_id: '',
+      alias: 'buyers',
+      access_mode: 'live',
+      selection_strategy: 'next',
+      live_options: { profile: 'native_queue', seed_policy: 'current_at_start', columns: ['id'] },
+    })
+    expect(onChange.mock.lastCall![0][0].pool_name).toBeUndefined()
+    await act(async () => [...container.querySelectorAll('button')].find(button => button.textContent === 'Remove binding 1')!.click())
+    expect(onChange.mock.lastCall![0]).toEqual([])
+  })
+
+  it('offers the four snapshot strategies and keeps a stored pop', async () => {
+    await render([{ pool_id: 'pool-1', alias: 'vouchers', access_mode: 'read_only', selection_strategy: 'pop' }], vi.fn())
+    const select = [...container.querySelectorAll('label')].find(label => label.querySelector('span')?.textContent === 'Selection strategy')!.querySelector('select')!
+    expect([...select.options].map(option => option.textContent)).toEqual(['Sequential rows', 'Random rows', 'Unique rows', 'Each row once'])
+    expect(select.value).toBe('pop')
+    expect(container.textContent).toContain('Each row is used once and is not handed out again in the run.')
   })
 })
 

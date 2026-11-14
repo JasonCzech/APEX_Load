@@ -240,3 +240,32 @@ it('avoids existing project secret collisions, honors previous secret bindings, 
   })
   expect(container.textContent).toContain('The project already has API_TOKEN: these scripts will send its value.')
 })
+
+it('keeps a typed alias in the alias field when a data pool has the same alias', async () => {
+  const loadDataPools = vi.fn(async () => pools)
+  const bindingsChanged = vi.fn()
+  const envCandidate = [candidates[1]]
+  function Harness() {
+    const [values, setValues] = useState<Record<string, string>>({})
+    const [bindings, setBindings] = useState<Record<string, import('./brunoReviewState').BrunoInputBinding>>({})
+    return <BrunoDataReview candidates={envCandidate} shared={shared} values={values} onChange={setValues}
+      bindings={bindings} onBindingsChange={next => { bindingsChanged(next); setBindings(next) }}
+      loadDataPools={loadDataPools} onInspect={() => {}} onCredentials={() => {}} disabled={false} />
+  }
+  await act(async () => { root.render(<Harness />); await Promise.resolve() })
+  const select = (label: string) => Array.from(container.querySelectorAll('label')).find(item => item.textContent?.startsWith(label))!.querySelector('select')!
+  const choose = (element: HTMLSelectElement, value: string) => act(() => {
+    Object.getOwnPropertyDescriptor(HTMLSelectElement.prototype, 'value')!.set!.call(element, value)
+    element.dispatchEvent(new Event('change', { bubbles: true }))
+  })
+  choose(select('Supply env'), 'data')
+  const aliasLabel = Array.from(container.querySelectorAll('label')).find(item => item.textContent?.startsWith('Alias for env'))!
+  const aliasInput = aliasLabel.querySelector('input')!
+  act(() => {
+    Object.getOwnPropertyDescriptor(HTMLInputElement.prototype, 'value')!.set!.call(aliasInput, 'subscribers')
+    aliasInput.dispatchEvent(new Event('input', { bubbles: true }))
+  })
+  expect(Array.from(container.querySelectorAll('label')).find(item => item.textContent?.startsWith('Alias for env'))).toBeDefined()
+  expect(select('Data pool for env').value).toBe('')
+  expect(bindingsChanged).toHaveBeenLastCalledWith({ 'env-id': { mode: 'data', alias: 'subscribers', column: '' } })
+})

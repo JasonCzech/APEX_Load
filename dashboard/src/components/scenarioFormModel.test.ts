@@ -2,6 +2,8 @@ import { describe, expect, it } from 'vitest'
 
 import type { ScenarioFormState } from '../types/scenarioAuthoring'
 import {
+  emptyScenarioForm,
+  mergeCloneWithScriptSelections,
   scenarioFormStateFromStoredScenario,
   runtimeSettingsFromForm,
   replaceScenarioRuntimeDefaults,
@@ -224,5 +226,38 @@ describe('partial runtime overrides in the scenario form', () => {
     const runtime = scenarioFormStateFromStoredScenario(stored, 's').groups[0].runtimeSettings
     expect(runtime?.override_fields).toEqual(['http.version', 'run_logic.iterations'])
     expect(runtime?.run_logic).toEqual({ iterations: 6 })
+  })
+})
+
+describe('mergeCloneWithScriptSelections', () => {
+  it('keeps the draft data bindings and scripts and takes the copy load model', () => {
+    const current = {
+      ...emptyScenarioForm('mine'),
+      name: 'Mine',
+      data_pools: [{ pool_id: 'pool-1', alias: 'users', access_mode: 'read_only' as const, selection_strategy: 'unique' as const }],
+    }
+    const cloned = {
+      ...emptyScenarioForm('theirs'),
+      name: 'Theirs',
+      duration: '7m',
+      data_pools: [{ pool_id: 'pool-2', alias: 'orders', access_mode: 'read_only' as const, selection_strategy: 'sequential' as const }],
+    }
+    const result = mergeCloneWithScriptSelections(current, cloned)
+    expect(result.name).toBe('Mine')
+    expect(result.duration).toBe('7m')
+    expect(result.groups[0].script_id).toBe('mine')
+    expect(result.data_pools).toEqual(current.data_pools)
+  })
+
+  it('leaves a draft without bindings without any', () => {
+    const current = { ...emptyScenarioForm('mine'), name: 'Mine', data_pools: undefined }
+    const cloned = {
+      ...emptyScenarioForm('theirs'),
+      name: 'Theirs',
+      duration: '7m',
+      data_pools: [{ pool_id: 'pool-2', alias: 'orders', access_mode: 'read_only' as const, selection_strategy: 'sequential' as const }],
+    }
+    const result = mergeCloneWithScriptSelections(current, cloned)
+    expect(result.data_pools).toBeUndefined()
   })
 })

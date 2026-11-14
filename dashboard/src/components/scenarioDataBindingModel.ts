@@ -63,6 +63,23 @@ export function dataTableChoice(binding: ScenarioDataPoolBinding): DataTableChoi
   return binding.access_mode !== 'live' ? 'snapshot' : binding.scope === 'project' ? 'project' : 'run'
 }
 
+/** How a read-only snapshot hands out its rows, as the Scenario Builder and the plan editor label it. */
+export type SnapshotStrategy = 'sequential' | 'random' | 'unique' | 'pop'
+
+const REUSING_ROWS_HELP = 'Sequential and random selection can reuse rows. Use unique selection when identities must not be reused.'
+
+export const SNAPSHOT_STRATEGY_CHOICES: { value: SnapshotStrategy; label: string; help: string }[] = [
+  { value: 'sequential', label: 'Sequential rows', help: REUSING_ROWS_HELP },
+  { value: 'random', label: 'Random rows', help: REUSING_ROWS_HELP },
+  { value: 'unique', label: 'Unique rows', help: 'Unique selection assigns a stable row per VUser, reused across its iterations. The runtime wraps when rows are insufficient; scenario validation blocks known unique-row shortages. Validate the pool against peak VUsers before running.' },
+  { value: 'pop', label: 'Each row once', help: 'Each row is used once and is not handed out again in the run. When the rows run out, an iteration that needs a row fails with a data-source-exhausted error; scenario validation flags a load model that draws more rows than the data pool holds.' },
+]
+
+/** The choice for a stored strategy; an unknown or missing one reads as sequential. */
+export function snapshotStrategyChoice(strategy: string | undefined) {
+  return SNAPSHOT_STRATEGY_CHOICES.find(choice => choice.value === strategy) ?? SNAPSHOT_STRATEGY_CHOICES[0]
+}
+
 /** A run table's starting kind: shared columns only for column steps. */
 function profileFor(need?: Pick<ScenarioDataNeed, 'kinds'>): LiveTableKind {
   return need?.kinds.includes('vts_columns') && !need.kinds.includes('native_queue') ? 'vts_columns' : 'native_queue'
@@ -208,6 +225,16 @@ export function aliasForPool(name: string, taken: readonly string[]): string {
   return alias
 }
 
+export function poolForImportAlias(pools: readonly SharedDataPool[], alias: string | undefined, column: string | undefined, choice: string | undefined): SharedDataPool | undefined {
+  if (!alias || choice === '') return undefined
+  const gives = (pool: SharedDataPool) => aliasForPool(pool.name, []) === alias
+  if (choice !== undefined) {
+    const chosen = pools.find(pool => pool.id === choice)
+    if (chosen && gives(chosen)) return chosen
+  }
+  return pools.find(pool => gives(pool) && dataPoolColumnNames(pool).includes(column || '')) ?? pools.find(gives)
+}
+
 /** A pool's columns in its own order (or its schema's, for older pools). */
 export function dataPoolColumnNames(pool?: SharedDataPool): string[] {
   return pool?.columns?.length ? [...pool.columns] : Object.keys(pool?.schema || {})
@@ -241,7 +268,7 @@ export function describeDataBinding(binding: ScenarioDataPoolBinding, poolName: 
   const alias = binding.alias || 'Unnamed alias'
   const pool = binding.pool_name || (binding.pool_id ? poolName(binding.pool_id) || binding.pool_id : '')
   if (binding.access_mode !== 'live') {
-    return { text: `${alias}: ${pool || 'no pool'} (read-only snapshot, ${binding.selection_strategy || 'sequential'} rows)`, writesBack: false }
+    return { text: `${alias}: ${pool || 'no pool'} (read-only snapshot, ${snapshotStrategyChoice(binding.selection_strategy).label.toLowerCase()})`, writesBack: false }
   }
   if (binding.scope === 'project') {
     return { text: `${alias}: project live table, shared across project runs`, writesBack: false }

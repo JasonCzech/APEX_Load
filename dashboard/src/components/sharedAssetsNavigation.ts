@@ -9,8 +9,8 @@ export type SharedAssetsSection = 'test-data' | 'live-tables' | 'secrets' | 'cor
  * it, where a script names it in a value.
  */
 export const SHARED_ASSET_SECTIONS: ReadonlyArray<{ id: SharedAssetsSection; title: string; usage?: string }> = [
-  { id: 'test-data', title: 'Test data', usage: 'Scenarios bind a pool by alias, and scripts read its rows as {{data.alias.column}}.' },
-  { id: 'live-tables', title: 'Live tables', usage: 'Scenarios bind a project table by alias, and scripts read it as {{data.alias.column}}, as they read a pool.' },
+  { id: 'test-data', title: 'Test data', usage: 'Scenarios bind a data pool by alias, and scripts read its rows as {{data.alias.column}}.' },
+  { id: 'live-tables', title: 'Live tables', usage: 'Scenarios bind a project table by alias, and scripts read it as {{data.alias.column}}, as they read a data pool.' },
   { id: 'secrets', title: 'Secrets', usage: 'Scripts read a secret as {{secret.NAME}}. Its value is never shown once it is saved.' },
   { id: 'correlation-rules', title: 'Correlation rules' },
   { id: 'object-repositories', title: 'Object repositories' },

@@ -230,6 +230,26 @@ describe('ExecutionPlansPanel', () => {
     expect(saved.entries[0].data_pools).toEqual([live])
   })
 
+  it('saves a read-only override back with the strategy it was saved with', async () => {
+    const uniqueOverride = { pool_id: 'pool-1', pool_name: 'Customers', alias: 'customers', access_mode: 'read_only' as const, selection_strategy: 'unique' as const }
+    const existing = plan({ entries: [{ order: 0, scenario_id: 's1', enabled: true, data_pools: [uniqueOverride] }] })
+    plansApiMock.listExecutionPlans.mockResolvedValue({ execution_plans: [existing], count: 1 })
+    plansApiMock.updateExecutionPlan.mockResolvedValue(existing)
+    await act(async () => {
+      root.render(<ExecutionPlansPanel projectId="proj-a" canManage />)
+    })
+    await flush()
+    await act(async () => {
+      Array.from(container.querySelectorAll<HTMLButtonElement>('button')).find(button => button.textContent === 'Edit')?.click()
+    })
+    await act(async () => setValue(container.querySelector('input[placeholder="e.g. nightly regression"]'), 'renamed'))
+    await act(async () => {
+      Array.from(container.querySelectorAll<HTMLButtonElement>('.pp-modal-actions button')).find(button => button.textContent === 'Save')?.click()
+    })
+    await flush()
+    expect(plansApiMock.updateExecutionPlan.mock.calls[0][1].entries[0].data_pools).toEqual([uniqueOverride])
+  })
+
   it('shows a refused save inside the open editor', async () => {
     plansApiMock.listExecutionPlans.mockResolvedValue({ execution_plans: [plan({ revision: 7 })], count: 1 })
     plansApiMock.updateExecutionPlan.mockRejectedValue(new ApiError('schedule "nightly" files its runs under a release of another application', 409))
@@ -382,6 +402,98 @@ describe('ExecutionPlansPanel', () => {
     }
     expect(payload.entries[0].timeslot_id).toBe('slot-1')
     expect(payload.entries[0].data_pools?.[0]).toMatchObject({ pool_id: 'pool-1', alias: 'users' })
+  })
+
+  it('authors a strategy for a read-only override', async () => {
+    plansApiMock.listExecutionPlans.mockResolvedValue({ execution_plans: [], count: 0 })
+    plansApiMock.createExecutionPlan.mockResolvedValue(plan({}))
+    await act(async () => {
+      root.render(<ExecutionPlansPanel projectId="proj-a" canManage />)
+    })
+    await flush()
+    const newBtn = [...container.querySelectorAll('button')].find(b => b.textContent === 'New execution plan')
+    await act(async () => {
+      ;(newBtn as HTMLElement).click()
+    })
+    await flush()
+    await act(async () => {
+      setValue(container.querySelector('input[placeholder="e.g. nightly regression"]'), 'plan x')
+      setValue(container.querySelector('input[placeholder="scenario id"]'), 's1')
+    })
+    await flush()
+    const addPoolBtn = [...container.querySelectorAll('button')].find(b => b.textContent === '+ Add data pool')
+    await act(async () => {
+      ;(addPoolBtn as HTMLElement).click()
+    })
+    await flush()
+    await act(async () => {
+      setValue(container.querySelector('input[placeholder="pool id"]'), 'pool-1')
+      setValue(container.querySelector('input[placeholder="alias"]'), 'users')
+    })
+    await flush()
+    const strategySelect = container.querySelector<HTMLSelectElement>('select[aria-label="Entry 1 data pool 1 strategy"]')!
+    expect([...strategySelect.options].map(option => option.textContent)).toEqual(['Sequential rows', 'Random rows', 'Unique rows', 'Each row once'])
+    await act(async () => {
+      strategySelect.value = 'pop'
+      strategySelect.dispatchEvent(new Event('change', { bubbles: true }))
+    })
+    await flush()
+    const createBtn = [...container.querySelectorAll('button')].find(b => b.textContent === 'Create')
+    await act(async () => {
+      ;(createBtn as HTMLElement).click()
+    })
+    await flush()
+    const payload = plansApiMock.createExecutionPlan.mock.calls[0][0] as {
+      entries: { data_pools?: unknown[] }[]
+    }
+    expect(payload.entries[0].data_pools?.[0]).toEqual({ pool_id: 'pool-1', alias: 'users', access_mode: 'read_only', selection_strategy: 'pop' })
+  })
+
+  it('blocks the save while a data pool override is incomplete', async () => {
+    plansApiMock.listExecutionPlans.mockResolvedValue({ execution_plans: [], count: 0 })
+    plansApiMock.createExecutionPlan.mockResolvedValue(plan({}))
+    await act(async () => {
+      root.render(<ExecutionPlansPanel projectId="proj-a" canManage />)
+    })
+    await flush()
+    const newBtn = [...container.querySelectorAll('button')].find(b => b.textContent === 'New execution plan')
+    await act(async () => {
+      ;(newBtn as HTMLElement).click()
+    })
+    await flush()
+    await act(async () => {
+      setValue(container.querySelector('input[placeholder="e.g. nightly regression"]'), 'plan x')
+      setValue(container.querySelector('input[placeholder="scenario id"]'), 's1')
+    })
+    await flush()
+    const addPoolBtn = [...container.querySelectorAll('button')].find(b => b.textContent === '+ Add data pool')
+    await act(async () => {
+      ;(addPoolBtn as HTMLElement).click()
+    })
+    await flush()
+    await act(async () => {
+      setValue(container.querySelector('input[placeholder="pool id"]'), 'pool-1')
+    })
+    await flush()
+    const createBtn = [...container.querySelectorAll('button')].find(b => b.textContent === 'Create')
+    await act(async () => {
+      ;(createBtn as HTMLElement).click()
+    })
+    await flush()
+    expect(plansApiMock.createExecutionPlan).not.toHaveBeenCalled()
+    expect(container.textContent).toContain('Enter an alias, or remove this override.')
+    expect(container.textContent).toContain('Complete or remove the marked data pool overrides.')
+
+    await act(async () => {
+      setValue(container.querySelector('input[placeholder="alias"]'), 'users')
+    })
+    await flush()
+    await act(async () => {
+      ;(createBtn as HTMLElement).click()
+    })
+    await flush()
+    expect(plansApiMock.createExecutionPlan).toHaveBeenCalledTimes(1)
+    expect(plansApiMock.createExecutionPlan.mock.calls[0][0].entries[0].data_pools).toHaveLength(1)
   })
 
   it('opens the schedules modal for a plan', async () => {

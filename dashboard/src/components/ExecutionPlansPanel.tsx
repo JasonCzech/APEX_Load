@@ -52,7 +52,7 @@ import './parityPanels.css'
 import LoadingState from './ux/LoadingState'
 import EmptyState from './ux/EmptyState'
 import PlanEntryDataNote from './PlanEntryDataNote'
-import { liveBindingSummary } from './scenarioDataBindingModel'
+import { SNAPSHOT_STRATEGY_CHOICES, liveBindingSummary } from './scenarioDataBindingModel'
 import RowActions from './ux/RowActions'
 import { scenarioNameCounts, scenarioNameKey } from './scenarioNames'
 import { planEntryRuntimeSecretError } from './executionPlanRuntimeSecrets'
@@ -149,9 +149,9 @@ interface Props {
   onSeedConsumed?: () => void
 }
 
-// An override is a read-only snapshot chosen here, or a live binding saved
-// through the API, which the editor keeps as it was saved (binding).
-type DataPoolDraft = { pool_id: string; alias: string; binding?: ScenarioDataPoolBinding }
+// One override row is the whole binding as it will be saved. A live binding
+// is saved through the API and shown here as it was saved, not edited.
+type DataPoolDraft = ScenarioDataPoolBinding
 
 type EntryDraft = {
   scenario_id: string
@@ -194,6 +194,17 @@ const emptyEntry: EntryDraft = {
   failure_policy: 'halt',
   timeslot_id: '',
   data_pools: [],
+}
+
+/** Why an override row cannot be saved ('' when it can). A live row is kept as saved. */
+function dataPoolRowProblem(row: DataPoolDraft): string {
+  if (row.access_mode === 'live') return ''
+  const pool = (row.pool_id ?? '').trim()
+  const alias = (row.alias ?? '').trim()
+  if (!pool && !alias) return 'Choose a data pool and enter an alias, or remove this override.'
+  if (!pool) return 'Choose a data pool, or remove this override.'
+  if (!alias) return 'Enter an alias, or remove this override.'
+  return ''
 }
 
 // A new plan files its runs where the workspace is, as New run does.
@@ -317,12 +328,14 @@ export default function ExecutionPlansPanel({ projectId, canManage = false, canA
   const [error, setError] = useState<string | null>(null)
   const [draft, setDraft] = useState<PlanDraft | null>(null)
   const [runtimeEntryIndex, setRuntimeEntryIndex] = useState<number | null>(null)
+  const [showPoolRowProblems, setShowPoolRowProblems] = useState(false)
   // Timeslots and data pools are chosen by name, not typed as IDs. When they
   // cannot be listed, the editor falls back to ID fields.
   const { listTimeslots } = useCapacityApi()
   const { listDataPools } = useScriptApi()
   const [planReferences, setPlanReferences] = useState<{ timeslots: CapacityTimeslot[] | null; pools: { id: string; name: string }[] | null }>({ timeslots: null, pools: null })
   const draftOpen = draft !== null
+  useEffect(() => { if (!draftOpen) setShowPoolRowProblems(false) }, [draftOpen])
   useEffect(() => {
     if (!draftOpen || !projectId) return undefined
     let cancelled = false
@@ -596,14 +609,9 @@ export default function ExecutionPlansPanel({ projectId, canManage = false, canA
     entries
       .filter(e => e.scenario_id.trim())
       .map((e, index) => {
-        const pools: ScenarioDataPoolBinding[] = e.data_pools
-          .filter(dp => dp.binding || (dp.pool_id.trim() && dp.alias.trim()))
-          .map(dp => dp.binding ? { ...dp.binding } : {
-            pool_id: dp.pool_id.trim(),
-            alias: dp.alias.trim(),
-            access_mode: 'read_only',
-            selection_strategy: 'sequential',
-          })
+        const pools: ScenarioDataPoolBinding[] = e.data_pools.map(dp => dp.access_mode === 'live'
+          ? structuredClone(dp)
+          : { ...dp, pool_id: dp.pool_id.trim(), alias: dp.alias.trim() })
         return {
           order: index,
           scenario_id: e.scenario_id.trim(),
@@ -620,6 +628,11 @@ export default function ExecutionPlansPanel({ projectId, canManage = false, canA
 
 	const submitDraft = useCallback(async (): Promise<boolean> => {
 		if (!draft || !projectId) return false
+    if (draft.entries.some(e => e.scenario_id.trim() && e.data_pools.some(dp => dataPoolRowProblem(dp)))) {
+      setShowPoolRowProblems(true)
+      setError('Complete or remove the marked data pool overrides.')
+      return false
+    }
     const scope = { ...scopeRef.current }
     const entries = draftToEntries(draft.entries)
     setBusy(true)
@@ -775,7 +788,7 @@ export default function ExecutionPlansPanel({ projectId, canManage = false, canA
               enabled: e.enabled !== false,
               failure_policy: e.failure_policy || 'halt',
               timeslot_id: e.timeslot_id || '',
-              data_pools: (e.data_pools || []).map(dp => ({ pool_id: dp.pool_id, alias: dp.alias, ...(dp.access_mode === 'live' ? { binding: dp } : {}) })),
+              data_pools: (e.data_pools || []).map(dp => dp.access_mode === 'live' ? structuredClone(dp) : { ...dp, access_mode: 'read_only' as const }),
               ...(hasPlanEntryRuntimeOverrides(e.runtime_overrides)
                 ? { runtime_overrides: structuredClone(e.runtime_overrides) }
                 : {}),
@@ -818,7 +831,7 @@ export default function ExecutionPlansPanel({ projectId, canManage = false, canA
   const addPool = (entryIdx: number) =>
     setDraft(d =>
       d
-        ? { ...d, entries: d.entries.map((e, i) => (i === entryIdx ? { ...e, data_pools: [...e.data_pools, { pool_id: '', alias: '' }] } : e)) }
+        ? { ...d, entries: d.entries.map((e, i) => (i === entryIdx ? { ...e, data_pools: [...e.data_pools, { pool_id: '', alias: '', access_mode: 'read_only', selection_strategy: 'sequential' }] } : e)) }
         : d,
     )
 
@@ -1196,9 +1209,9 @@ export default function ExecutionPlansPanel({ projectId, canManage = false, canA
                         <div className="pp-entry-pools">
                           <span className="pp-entry-advanced-label">Data pool overrides</span>
                           <PlanEntryDataNote bindings={scenarioOptions?.find(option => option.id === entry.scenario_id)?.data_pools} sequential={draft.run_mode === 'sequential'} />
-                          {entry.data_pools.map((dp, di) => dp.binding ? (
+                          {entry.data_pools.map((dp, di) => dp.access_mode === 'live' ? (
                             <div className="pp-entry-pool" key={di}>
-                              <span>{liveBindingSummary(dp.binding)}</span>
+                              <span>{liveBindingSummary(dp)}</span>
                               <button type="button" className="btn btn-ghost btn-sm" onClick={() => removePool(index, di)} title="Remove data pool" aria-label={`Remove data pool ${di + 1} from entry ${index + 1}`}>
                                 ✕
                               </button>
@@ -1206,18 +1219,27 @@ export default function ExecutionPlansPanel({ projectId, canManage = false, canA
                           ) : (
                             <div className="pp-entry-pool" key={di}>
                               {planReferences.pools ? (
-                                <select aria-label={`Entry ${index + 1} data pool ${di + 1}`} value={dp.pool_id} onChange={e => updatePool(index, di, { pool_id: e.target.value })}>
+                                <select aria-label={`Entry ${index + 1} data pool ${di + 1}`} aria-invalid={showPoolRowProblems && !dp.pool_id.trim() ? true : undefined} value={dp.pool_id} onChange={e => updatePool(index, di, { pool_id: e.target.value, pool_name: undefined })}>
                                   <option value="">Choose a data pool</option>
                                   {dp.pool_id && !planReferences.pools.some(pool => pool.id === dp.pool_id) && <option value={dp.pool_id}>Unknown pool ({dp.pool_id})</option>}
                                   {planReferences.pools.map(pool => <option key={pool.id} value={pool.id}>{pool.name}</option>)}
                                 </select>
                               ) : (
-                                <input aria-label={`Entry ${index + 1} data pool ${di + 1} ID`} value={dp.pool_id} placeholder="pool id" onChange={e => updatePool(index, di, { pool_id: e.target.value })} />
+                                <input aria-label={`Entry ${index + 1} data pool ${di + 1} ID`} aria-invalid={showPoolRowProblems && !dp.pool_id.trim() ? true : undefined} value={dp.pool_id} placeholder="pool id" onChange={e => updatePool(index, di, { pool_id: e.target.value, pool_name: undefined })} />
                               )}
-                              <input aria-label={`Entry ${index + 1} data pool ${di + 1} alias`} value={dp.alias} placeholder="alias" onChange={e => updatePool(index, di, { alias: e.target.value })} />
+                              <input aria-label={`Entry ${index + 1} data pool ${di + 1} alias`} aria-invalid={showPoolRowProblems && !dp.alias.trim() ? true : undefined} value={dp.alias} placeholder="alias" onChange={e => updatePool(index, di, { alias: e.target.value })} />
+                              <select
+                                aria-label={`Entry ${index + 1} data pool ${di + 1} strategy`}
+                                value={dp.selection_strategy}
+                                onChange={e => updatePool(index, di, { selection_strategy: e.target.value as ScenarioDataPoolBinding['selection_strategy'] })}
+                              >
+                                {!SNAPSHOT_STRATEGY_CHOICES.some(choice => choice.value === dp.selection_strategy) && <option value={dp.selection_strategy}>{dp.selection_strategy}</option>}
+                                {SNAPSHOT_STRATEGY_CHOICES.map(choice => <option key={choice.value} value={choice.value}>{choice.label}</option>)}
+                              </select>
                               <button type="button" className="btn btn-ghost btn-sm" onClick={() => removePool(index, di)} title="Remove data pool" aria-label={`Remove data pool ${di + 1} from entry ${index + 1}`}>
                                 ✕
                               </button>
+                              {showPoolRowProblems && dataPoolRowProblem(dp) && <span className="pp-entry-pool-error" role="alert">{dataPoolRowProblem(dp)}</span>}
                             </div>
                           ))}
                           <button type="button" className="btn btn-ghost btn-sm" onClick={() => addPool(index)}>

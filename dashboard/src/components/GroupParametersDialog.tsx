@@ -9,6 +9,7 @@ import { getErrorMessage } from '../utils/errorUtils'
 import type { TestGroupParametersUpdateResult, TestGroupParametersView } from '../types'
 import type { ScriptParameterDefinition } from '../types/scripts'
 import { ParameterSettingsBody } from './ScriptEditorParameterFeatures'
+import { confirmAction } from './ux/confirmAction'
 import './ScriptEditor.css'
 import './GroupRunSettingsDialog.css'
 
@@ -54,15 +55,32 @@ export default function GroupParametersDialog({ testId, groupName, onClose, onSa
   const [status, setStatus] = useState('')
   const [conflict, setConflict] = useState(false)
 
-  const requestClose = useCallback(() => {
+  const editable = Boolean(view?.editable)
+  const isDirty = useMemo(
+    () => view != null && JSON.stringify(drafts) !== JSON.stringify(view.parameters || []),
+    [drafts, view],
+  )
+
+  const requestClose = useCallback(async () => {
     if (saving) return
+    if (editable && isDirty) {
+      const confirmed = await confirmAction(
+        'Discard the parameter changes you have not saved to this run?',
+        {
+          title: 'Discard changes',
+          confirmLabel: 'Discard changes',
+          destructive: true,
+        },
+      )
+      if (!confirmed) return
+    }
     onClose()
-  }, [onClose, saving])
+  }, [editable, isDirty, onClose, saving])
 
   useModalDialog({
     dialogRef,
     initialFocusRef: closeButtonRef,
-    onClose: saving ? undefined : requestClose,
+    onClose: saving ? undefined : () => { void requestClose() },
     returnFocusSelector,
   })
 
@@ -117,12 +135,7 @@ export default function GroupParametersDialog({ testId, groupName, onClose, onSa
     void loadView()
   }, [loadView])
 
-  const editable = Boolean(view?.editable)
   const selectedParameter = drafts[selectedIndex]
-  const isDirty = useMemo(
-    () => view != null && JSON.stringify(drafts) !== JSON.stringify(view.parameters || []),
-    [drafts, view],
-  )
 
   const updateSelectedParameter = useCallback((field: keyof ScriptParameterDefinition, value: unknown) => {
     setDrafts(current => current.map((parameter, index) => {
@@ -198,7 +211,7 @@ export default function GroupParametersDialog({ testId, groupName, onClose, onSa
               {view ? `run ${view.ref_key || view.test_id}` : 'Loading run details…'}
             </p>
           </div>
-          <button ref={closeButtonRef} type="button" className="btn btn-sm" onClick={requestClose} disabled={saving}>
+          <button ref={closeButtonRef} type="button" className="btn btn-sm" onClick={() => { void requestClose() }} disabled={saving}>
             Close
           </button>
         </header>
@@ -284,7 +297,7 @@ export default function GroupParametersDialog({ testId, groupName, onClose, onSa
                 Reload parameters
               </button>
             )}
-            <button type="button" className="btn" onClick={requestClose} disabled={saving}>
+            <button type="button" className="btn" onClick={() => { void requestClose() }} disabled={saving}>
               Cancel
             </button>
             {editable && (

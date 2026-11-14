@@ -8,8 +8,9 @@ import DataRowGrid from './ux/DataRowGrid'
 import SharedAssetUsedBy from './SharedAssetUsedBy'
 import { useSharedAssetUsage } from './useSharedAssetUsage'
 import type { SharedAssetScenarioUse } from '../types/sharedAssets'
-import { decimalInteger, projectTableCreateErrors, projectTableLifecycleBlock } from './projectLiveTableModel'
+import { decimalInteger, parseTableColumns, projectTableCreateErrors, projectTableLifecycleBlock } from './projectLiveTableModel'
 import { dataPoolColumnNames } from './scenarioDataBindingModel'
+import { useNavigationGuardRunner, useUnsavedWorkGuard } from '../hooks/NavigationGuardProvider'
 import './ProjectLiveTablesPanel.css'
 
 const profileLabel = (profile: string) => profile === 'native_queue' ? 'Native work queue' : 'Shared columns'
@@ -28,7 +29,15 @@ export default function ProjectLiveTablesPanel({ projectId, projectName, canCrea
   const [refresh, setRefresh] = useState(0)
   const [creating, setCreating] = useState(false)
   const [create, setCreate] = useState<ProjectLiveTableCreate>({ name: '', profile: 'native_queue', columns: [], limits: { max_rows: 10000, max_bytes: 8388608 } })
+  const [columnsText, setColumnsText] = useState('')
   const [attempted, setAttempted] = useState(false)
+  const createGuardId = `project-live-table-create-${projectId || 'none'}`
+  const createDirty = Boolean(create.name.trim() || columnsText.trim() || create.seed_pool_id)
+  useUnsavedWorkGuard(createGuardId, 'New project live table', createDirty, () => {
+    setCreate({ name: '', profile: 'native_queue', columns: [], limits: { max_rows: 10000, max_bytes: 8388608 } })
+    setColumnsText(''); setAttempted(false)
+  })
+  const runner = useNavigationGuardRunner()
   useEffect(() => { if (selectedId) setSelected(selectedId) }, [selectedId])
   // The scenarios that bind each table, refreshed with the list.
   const { usage, error: usageError, refresh: refreshUsage } = useSharedAssetUsage(projectId, 'live_tables')
@@ -54,7 +63,7 @@ export default function ProjectLiveTablesPanel({ projectId, projectName, canCrea
     setCreating(true); setError('')
     try {
       const result = await api.createProjectLiveTable(projectId, { ...create, name: create.name.trim(), seed_pool_id: create.seed_pool_id || undefined })
-      setSelected(result.id); setRefresh(value => value + 1); setCreate({ ...create, name: '', seed_pool_id: undefined }); setAttempted(false)
+      setSelected(result.id); setRefresh(value => value + 1); setCreate({ ...create, name: '', columns: [], seed_pool_id: undefined }); setColumnsText(''); setAttempted(false)
     } catch (cause) { setError(getErrorMessage(cause, 'Unable to create the table.')) }
     finally { setCreating(false) }
   }
@@ -64,14 +73,18 @@ export default function ProjectLiveTablesPanel({ projectId, projectName, canCrea
       <button type="button" className="btn btn-secondary" onClick={reload}>Refresh project tables</button>
       {error && <p role="alert">{error}</p>}
       {usageError && <p role="status">{usageError}</p>}
-      {loading ? <p role="status">Loading project live tables…</p> : tables.length === 0 && !error ? <p>No project live tables yet. Create one to share runtime data between runs.</p> : <label>Project live table<select value={selected} onChange={event => setSelected(event.target.value)}><option value="">Select a table</option>{tables.map(table => <option key={table.id} value={table.id}>{table.name} · {profileLabel(table.profile)} · {table.state}{tableUses(table.id) ? ` · ${boundByCount(tableUses(table.id)!.length)}` : ''}</option>)}</select></label>}
+      {loading ? <p role="status">Loading project live tables…</p> : tables.length === 0 && !error ? <p>No project live tables yet. Create one to share runtime data between runs.</p> : <label>Project live table<select value={selected} onChange={event => { const next = event.target.value; runner.runGuarded(() => setSelected(next), [createGuardId]) }}><option value="">Select a table</option>{tables.map(table => <option key={table.id} value={table.id}>{table.name} · {profileLabel(table.profile)} · {table.state}{tableUses(table.id) ? ` · ${boundByCount(tableUses(table.id)!.length)}` : ''}</option>)}</select></label>}
       {canCreate && <details><summary>Create project live table</summary><fieldset disabled={creating}><legend>Starting definition</legend>
         <p>The source pool is read once at creation. Recovery uses durable encrypted state. Leaving the source empty creates an empty table with the declared columns.</p>
         <div className="settings-grid">
           <label>Name<input value={create.name} maxLength={200} onChange={event => setCreate({ ...create, name: event.target.value })} /></label>
           <label>Table behavior<select value={create.profile} onChange={event => setCreate({ ...create, profile: event.target.value as ProjectLiveTableCreate['profile'] })}><option value="native_queue">Native work queue</option><option value="vts_columns">Shared columns</option></select></label>
-          <label>Columns<input value={create.columns.join(',')} placeholder="id,email" onChange={event => setCreate({ ...create, columns: event.target.value.split(',').map(column => column.trim()) })} /></label>
-          <label>Seed from pool<select value={create.seed_pool_id || ''} onChange={event => setCreate({ ...create, seed_pool_id: event.target.value, ...(event.target.value && !create.columns.length ? { columns: dataPoolColumnNames(pools.find(pool => pool.id === event.target.value)) } : {}) })}><option value="">Start empty</option>{pools.map(pool => <option key={pool.id} value={pool.id}>{pool.name}</option>)}</select></label>
+          <label>Columns<input value={columnsText} placeholder="id,email" onChange={event => { setColumnsText(event.target.value); setCreate({ ...create, columns: parseTableColumns(event.target.value) }) }} /></label>
+          <label>Seed from pool<select value={create.seed_pool_id || ''} onChange={event => {
+            const seedColumns = event.target.value && !create.columns.length ? dataPoolColumnNames(pools.find(pool => pool.id === event.target.value)) : null
+            if (seedColumns) setColumnsText(seedColumns.join(', '))
+            setCreate({ ...create, seed_pool_id: event.target.value, ...(seedColumns ? { columns: seedColumns } : {}) })
+          }}><option value="">Start empty</option>{pools.map(pool => <option key={pool.id} value={pool.id}>{pool.name}</option>)}</select></label>
           <label>Maximum rows<input type="number" min={1} max={100000} value={create.limits.max_rows} onChange={event => setCreate({ ...create, limits: { ...create.limits, max_rows: Number(event.target.value) } })} /></label>
           <label>Maximum table size (bytes)<input type="number" min={1024} max={8388608} value={create.limits.max_bytes} onChange={event => setCreate({ ...create, limits: { ...create.limits, max_bytes: Number(event.target.value) } })} /></label>
         </div>
@@ -113,6 +126,21 @@ function ProjectTableDetail({ projectId, tableId, uses, onChanged }: { projectId
   const mounted = useRef(true)
   const currentTable = useRef<ProjectLiveTableView | null>(null)
   const previewEpoch = useRef(0)
+  const rowDirty = Boolean(edit) || Object.keys(values).length > 0 || columns.length > 0
+  useUnsavedWorkGuard(`project-live-table-row-${tableId}`, edit ? 'Live table row edit' : 'New live table row', rowDirty, () => {
+    setEdit(null); setValues({}); setColumns([]); setOperation('append'); setDelta('1')
+  })
+  useUnsavedWorkGuard(`project-live-table-lifecycle-${tableId}`, 'Live table lifecycle reason', Boolean(reason.trim()), () => {
+    setReason(''); setConfirmed(false)
+  })
+  useUnsavedWorkGuard(
+    `project-live-table-pending-${tableId}`,
+    'Live table command',
+    Boolean(pending),
+    () => { setPending(null); setPendingExpired(false); setReconciliationReviewed(false) },
+    undefined,
+    `A command sent to ${table?.name || 'this table'} has an unknown outcome. Its retry key is kept only on this page: if you leave, the same command can no longer be retried and its original outcome can no longer be recovered here. Keep editing to retry it, or discard it and review the table before sending a new command.`,
+  )
   useEffect(() => { mounted.current = true; return () => { mounted.current = false; currentTable.current = null } }, [])
   useEffect(() => {
     const abort = new AbortController()

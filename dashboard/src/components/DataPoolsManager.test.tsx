@@ -6,6 +6,8 @@ import { createRoot, type Root } from 'react-dom/client'
 import { afterEach, beforeEach, describe, expect, it, vi } from 'vitest'
 
 import DataPoolsManager from './DataPoolsManager'
+import { NavigationGuardProvider } from '../hooks/NavigationGuardRoot'
+import { useNavigationGuardRunner } from '../hooks/NavigationGuardProvider'
 import type { Project } from '../types'
 import { ApiError } from '../hooks/apiClient'
 
@@ -322,7 +324,7 @@ describe('DataPoolsManager', () => {
     if (!nameInput) return
     await setFieldValue(nameInput, 'Customers')
     const addPool = Array.from(section?.querySelectorAll('button') || [])
-      .find(button => button.textContent === 'Add pool')
+      .find(button => button.textContent === 'Create data pool')
     expect(addPool).toBeTruthy()
     if (!addPool) return
     await act(async () => {
@@ -1445,6 +1447,78 @@ describe('DataPoolsManager', () => {
     expect(apiMock.getDataPool).toHaveBeenNthCalledWith(4, 'pool-1', { limit: 100, cursor: 'after-100' })
     expect(dataPoolCell(section, 'customer_id, row 101')?.value).toBe('C-mine')
     expect(section?.textContent).toContain('101 rows')
+  })
+
+  it('asks before a typed data pool is lost', async () => {
+    const leave = vi.fn()
+    function Probe() {
+      const runner = useNavigationGuardRunner()
+      return (
+        <button type="button" onClick={() => { void runner.runGuarded(leave) }}>
+          Leave page
+        </button>
+      )
+    }
+
+    await act(async () => {
+      root.render(
+        <NavigationGuardProvider>
+          <div id="settings-section-data-pools">
+            <DataPoolsManager
+              activeProject={projectContextMock.activeProject}
+              projects={projectContextMock.projects}
+              canManage={true}
+            />
+          </div>
+          <Probe />
+        </NavigationGuardProvider>,
+      )
+    })
+    await Promise.resolve()
+
+    const section = container.querySelector('#settings-section-data-pools') as HTMLElement
+    const createBtn = Array.from(section.querySelectorAll('button'))
+      .find(btn => btn.textContent?.includes('Create data pool')) as HTMLButtonElement
+    await act(async () => {
+      createBtn.click()
+    })
+
+    const nameInput = section.querySelector('input') as HTMLInputElement
+    await act(async () => {
+      const setter = Object.getOwnPropertyDescriptor(HTMLInputElement.prototype, 'value')?.set
+      setter?.call(nameInput, 'Fresh accounts')
+      nameInput.dispatchEvent(new Event('input', { bubbles: true }))
+      nameInput.dispatchEvent(new Event('change', { bubbles: true }))
+    })
+
+    const leaveBtn = Array.from(container.querySelectorAll('button'))
+      .find(btn => btn.textContent?.trim() === 'Leave page') as HTMLButtonElement
+    await act(async () => {
+      leaveBtn.click()
+    })
+
+    expect(leave).not.toHaveBeenCalled()
+    expect(document.body.textContent).toContain('New data pool has unsaved changes')
+
+    const keepEditingBtn = Array.from(document.body.querySelectorAll<HTMLButtonElement>('button'))
+      .find(btn => btn.textContent?.trim() === 'Keep editing')!
+    await act(async () => {
+      keepEditingBtn.click()
+    })
+    expect(leave).not.toHaveBeenCalled()
+
+    await act(async () => {
+      leaveBtn.click()
+    })
+    expect(document.body.textContent).toContain('New data pool has unsaved changes')
+
+    const discardBtn = Array.from(document.body.querySelectorAll<HTMLButtonElement>('button'))
+      .find(btn => btn.textContent?.trim() === 'Discard changes')!
+    await act(async () => {
+      discardBtn.click()
+    })
+    expect(leave).toHaveBeenCalledOnce()
+    expect(nameInput.value).toBe('')
   })
 })
 

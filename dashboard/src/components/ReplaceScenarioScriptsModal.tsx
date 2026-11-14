@@ -40,7 +40,7 @@ export default function ReplaceScenarioScriptsModal({ sourceLabel, onReplace, on
           <div>
             <h3 id={titleId}>Replace Selected Scripts?</h3>
             <p id={descriptionId} className="page-subtitle">
-              {sourceLabel} has its own scripts. Use them in place of the scripts already chosen for this draft, or keep your scripts and copy only its load model and settings.
+              {sourceLabel} has its own scripts. Use them in place of the scripts already chosen for this draft, or keep your scripts and their data bindings and copy only its load model and settings.
             </p>
           </div>
           <button type="button" className="btn btn-secondary btn-sm" aria-label="Close replace scripts dialog" onClick={onCancel}>Close</button>
