@@ -1167,10 +1167,90 @@ func applySOAPDefaultsWithDefaultHeaders(action *protocol.Action, version, chars
 		}
 	} else {
 		deleteHeaderCanonical(action.Headers, "SOAPAction")
+		if soapAction != "" {
+			addSOAP12ActionParameter(action, soapAction, defaultHeaders, defaultHeaderList)
+		}
 	}
 	if !hasConfiguredHeader("Accept", action.Headers, action.HeaderList, defaultHeaders, defaultHeaderList) {
 		setHeaderCanonical(action.Headers, "Accept", "text/xml, application/soap+xml")
 	}
+}
+
+// addSOAP12ActionParameter carries the SOAP 1.2 action on an authored
+// application/soap+xml Content-Type that has no action parameter. SOAP 1.2
+// has no SOAPAction header, so without the parameter a configured action
+// would be sent nowhere. The header list is copied, never edited in place.
+// A Content-Type that comes only from the script default headers is copied
+// onto the action with the parameter added.
+func addSOAP12ActionParameter(action *protocol.Action, soapAction string, defaultHeaders map[string]string, defaultHeaderList protocol.HeaderList) {
+	if !hasConfiguredHeader("Content-Type", action.Headers, action.HeaderList, nil, nil) {
+		if value, ok := effectiveDefaultHeader("Content-Type", defaultHeaders, defaultHeaderList); ok {
+			if updated, changed := soap12ContentTypeWithAction(value, soapAction); changed {
+				setHeaderCanonical(action.Headers, "Content-Type", updated)
+			}
+		}
+		return
+	}
+	for key, value := range action.Headers {
+		if strings.EqualFold(key, "Content-Type") {
+			if updated, ok := soap12ContentTypeWithAction(value, soapAction); ok {
+				action.Headers[key] = updated
+			}
+		}
+	}
+	var list protocol.HeaderList
+	for i, entry := range action.HeaderList {
+		if !strings.EqualFold(strings.TrimSpace(entry.Name), "Content-Type") {
+			continue
+		}
+		updated, ok := soap12ContentTypeWithAction(entry.Value, soapAction)
+		if !ok {
+			continue
+		}
+		if list == nil {
+			list = append(protocol.HeaderList(nil), action.HeaderList...)
+		}
+		list[i].Value = updated
+	}
+	if list != nil {
+		action.HeaderList = list
+	}
+}
+
+// effectiveDefaultHeader returns the script default header value the HTTP
+// transport would send: an enabled header-list entry wins, and the map only
+// counts when the list does not name the header.
+func effectiveDefaultHeader(name string, defaultHeaders map[string]string, defaultHeaderList protocol.HeaderList) (string, bool) {
+	value, found := "", false
+	for _, entry := range defaultHeaderList {
+		if entry.Enabled != nil && !*entry.Enabled {
+			continue
+		}
+		if strings.EqualFold(strings.TrimSpace(entry.Name), name) {
+			value, found = entry.Value, true
+		}
+	}
+	if found {
+		return value, true
+	}
+	if hasAnyHeaderInList(defaultHeaderList, name) {
+		return "", false
+	}
+	return getHeaderValue(defaultHeaders, name)
+}
+
+func soap12ContentTypeWithAction(value, soapAction string) (string, bool) {
+	parts := strings.Split(value, ";")
+	if !strings.EqualFold(strings.TrimSpace(parts[0]), "application/soap+xml") {
+		return value, false
+	}
+	for _, param := range parts[1:] {
+		name, _, _ := strings.Cut(param, "=")
+		if strings.EqualFold(strings.TrimSpace(name), "action") {
+			return value, false
+		}
+	}
+	return strings.TrimRight(strings.TrimSpace(value), "; ") + "; action=\"" + strings.Trim(soapAction, `"`) + "\"", true
 }
 
 func hasConfiguredHeader(name string, actionHeaders map[string]string, actionHeaderList protocol.HeaderList, defaultHeaders map[string]string, defaultHeaderList protocol.HeaderList) bool {

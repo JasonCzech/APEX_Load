@@ -1169,3 +1169,91 @@ func TestSOAPWSSecurityScriptPasswordPreservedInSnapshotsAndEvidence(t *testing.
 		}
 	}
 }
+
+func TestSOAPExecuteSOAP12AuthoredContentTypeCarriesAction(t *testing.T) {
+	cases := []struct {
+		name   string
+		init   map[string]any
+		action *protocol.Action
+		want   string
+	}{
+		{
+			name:   "script default header without action parameter",
+			init:   map[string]any{"default_headers": map[string]string{"content-type": "application/soap+xml"}},
+			action: &protocol.Action{},
+			want:   `application/soap+xml; action="urn:auth#Lookup"`,
+		},
+		{
+			name: "header map without action parameter",
+			action: &protocol.Action{
+				Headers: map[string]string{"Content-Type": "application/soap+xml"},
+			},
+			want: `application/soap+xml; action="urn:auth#Lookup"`,
+		},
+		{
+			name: "header list without action parameter",
+			action: &protocol.Action{
+				HeaderList: protocol.HeaderList{{Name: "content-type", Value: "application/soap+xml; charset=utf-8"}},
+			},
+			want: `application/soap+xml; charset=utf-8; action="urn:auth#Lookup"`,
+		},
+		{
+			name: "authored action parameter is kept",
+			action: &protocol.Action{
+				Headers: map[string]string{"Content-Type": `application/soap+xml; action="urn:other"`},
+			},
+			want: `application/soap+xml; action="urn:other"`,
+		},
+		{
+			name: "non-SOAP media type is kept",
+			action: &protocol.Action{
+				Headers: map[string]string{"Content-Type": "text/xml"},
+			},
+			want: "text/xml",
+		},
+	}
+	for _, tc := range cases {
+		t.Run(tc.name, func(t *testing.T) {
+			var seenContentType, seenSOAPAction string
+			ts := httptest.NewServer(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
+				seenContentType = r.Header.Get("Content-Type")
+				seenSOAPAction = r.Header.Get("SOAPAction")
+				w.WriteHeader(http.StatusOK)
+				_, _ = w.Write([]byte(`<env:Envelope xmlns:env="http://www.w3.org/2003/05/soap-envelope"></env:Envelope>`))
+			}))
+			defer ts.Close()
+
+			config := map[string]any{
+				"base_url":     ts.URL,
+				"soap_version": "1.2",
+			}
+			for key, value := range tc.init {
+				config[key] = value
+			}
+			s := &SOAP{}
+			if err := s.Init(context.Background(), config); err != nil {
+				t.Fatalf("Init returned error: %v", err)
+			}
+			action := tc.action
+			action.Name = "lookup"
+			action.Target = "/AuthService"
+			action.Body = []byte(`<Envelope><Body><Lookup/></Body></Envelope>`)
+			action.SOAP = &protocol.SOAPActionConfig{Action: "urn:auth#Lookup"}
+			originalList := append(protocol.HeaderList(nil), action.HeaderList...)
+			if _, err := s.Execute(context.Background(), action); err != nil {
+				t.Fatalf("Execute returned error: %v", err)
+			}
+			if seenContentType != tc.want {
+				t.Fatalf("content-type = %q, want %q", seenContentType, tc.want)
+			}
+			if seenSOAPAction != "" {
+				t.Fatalf("SOAPAction = %q, want empty for SOAP 1.2", seenSOAPAction)
+			}
+			for i := range originalList {
+				if action.HeaderList[i] != originalList[i] {
+					t.Fatalf("authored header list was mutated: %#v", action.HeaderList)
+				}
+			}
+		})
+	}
+}
