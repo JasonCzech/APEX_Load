@@ -2,8 +2,10 @@ package harsynth
 
 import (
 	"bytes"
+	"encoding/json"
 	"strings"
 	"testing"
+	"time"
 
 	"github.com/jasonczech/apexload/pkg/protocol"
 )
@@ -44,5 +46,60 @@ func TestSyntheticHARKeepsEngineMarkedAuthoredRequest(t *testing.T) {
 				t.Fatalf("marked=%v: %q present=%v: %s", marked, want, !marked, text)
 			}
 		}
+	}
+}
+
+// The _apexload block counts the entries whose request side kept the
+// script-authored values, while the sensitivity label stays "scrubbed".
+func TestSyntheticHARCountsAuthoredRequestRetainedEntries(t *testing.T) {
+	for _, tc := range []struct {
+		name   string
+		marked []bool
+		want   int64
+	}{
+		{name: "one retained of two", marked: []bool{true, false}, want: 1},
+		{name: "none retained", marked: []bool{false}, want: 0},
+	} {
+		t.Run(tc.name, func(t *testing.T) {
+			var out bytes.Buffer
+			w := NewWriter(&out, Metadata{})
+			for _, marked := range tc.marked {
+				if err := w.Add(Entry{RecordTime: time.Unix(1700000000, 0), Network: protocol.NetworkEntry{
+					AuthoredRequestRetained: marked,
+					URL:                     "https://api.example.test/login",
+					Method:                  "POST",
+				}}); err != nil {
+					t.Fatal(err)
+				}
+			}
+			if _, err := w.Close(); err != nil {
+				t.Fatal(err)
+			}
+			var doc struct {
+				Log struct {
+					Sensitivity string         `json:"_apexloadSensitivity"`
+					Meta        map[string]any `json:"_apexload"`
+				} `json:"log"`
+			}
+			if err := json.Unmarshal(out.Bytes(), &doc); err != nil {
+				t.Fatal(err)
+			}
+			if doc.Log.Meta["entry_count"] != float64(len(tc.marked)) {
+				t.Fatalf("entry_count = %v, want %d", doc.Log.Meta["entry_count"], len(tc.marked))
+			}
+			if doc.Log.Sensitivity != "scrubbed" {
+				t.Fatalf("sensitivity = %q, want scrubbed", doc.Log.Sensitivity)
+			}
+			got, present := doc.Log.Meta["authored_request_retained_entries"]
+			if tc.want == 0 {
+				if present {
+					t.Fatalf("authored_request_retained_entries = %v, want absent", got)
+				}
+				return
+			}
+			if got != float64(tc.want) {
+				t.Fatalf("authored_request_retained_entries = %v, want %d", got, tc.want)
+			}
+		})
 	}
 }

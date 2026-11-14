@@ -141,7 +141,7 @@ func TestMessagingArchiveWriterPreservesMissingSourceCoverage(t *testing.T) {
 				t.Fatal(err)
 			}
 			defer budget.close()
-			if err := writeMergedRemoteArchiveFilesWithBudget(root, manifest, bundles, nil, budget); err != nil {
+			if err := writeMergedRemoteArchiveFilesWithBudget(root, manifest, bundles, nil, budget, nil); err != nil {
 				t.Fatal(err)
 			}
 			records := readMergedSummaries(t, filepath.Join(root, manifest.IntervalSummariesFile))

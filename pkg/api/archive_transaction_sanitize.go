@@ -10,6 +10,7 @@ import (
 	"io"
 	"strings"
 
+	"github.com/jasonczech/apexload/pkg/engine"
 	"github.com/jasonczech/apexload/pkg/protocol"
 	"github.com/jasonczech/apexload/pkg/scrub"
 	"github.com/jasonczech/apexload/pkg/storage"
@@ -215,8 +216,10 @@ func sanitizeArchivedStringMap(values map[string]string, policy scrub.Policy) ma
 	return out
 }
 
-// archivedEvidenceAuthoredMarker mirrors engine.ProtocolEvidenceAuthoredRequestMarker.
-const archivedEvidenceAuthoredMarker = "authored_request_retained"
+// archivedEvidenceAuthoredMarker is the engine's marker; the authored key sets
+// below come from pkg/engine too, so the archive keeps exactly what the live
+// view kept.
+const archivedEvidenceAuthoredMarker = engine.ProtocolEvidenceAuthoredRequestMarker
 
 // sanitizeArchivedProtocolEvidence is sanitizeArchivedEvidenceValue for a
 // transaction's protocol_evidence. When the engine marked the evidence (the
@@ -239,8 +242,6 @@ func sanitizeArchivedProtocolEvidence(value any, policy scrub.Policy) any {
 	for key, item := range evidence {
 		switch key {
 		case archivedEvidenceAuthoredMarker:
-		case "target", "operation":
-			kept[key] = item
 		case "metadata":
 			if typed, ok := item.(map[string]any); ok {
 				metadata = typed
@@ -248,7 +249,11 @@ func sanitizeArchivedProtocolEvidence(value any, policy scrub.Policy) any {
 				rest[key] = item
 			}
 		default:
-			rest[key] = item
+			if engine.IsProtocolEvidenceAuthoredKey(key) {
+				kept[key] = item
+			} else {
+				rest[key] = item
+			}
 		}
 	}
 	out, _ := sanitizeArchivedEvidenceValue(rest, policy).(map[string]any)
@@ -262,10 +267,9 @@ func sanitizeArchivedProtocolEvidence(value any, policy scrub.Policy) any {
 		metadataRest := make(map[string]any, len(metadata))
 		metadataKept := map[string]any{}
 		for key, item := range metadata {
-			switch key {
-			case "headers", "params", "soap":
+			if engine.IsProtocolEvidenceAuthoredMetadataKey(key) {
 				metadataKept[key] = item
-			default:
+			} else {
 				metadataRest[key] = item
 			}
 		}

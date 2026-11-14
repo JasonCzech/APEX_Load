@@ -1321,15 +1321,6 @@ func snapshotRemoteArchiveTargetHistory(tr *TestRunner, test *ManagedTest) []rem
 	return compacted
 }
 
-func writeMergedRemoteArchiveFiles(rootDir string, manifest *RunArchiveManifest, bundles []remoteArchiveBundle, targetHistory []remoteArchiveTargetSnapshot, tests ...*ManagedTest) error {
-	budget, err := newArchiveMergeBudget(rootDir)
-	if err != nil {
-		return err
-	}
-	defer budget.close()
-	return writeMergedRemoteArchiveFilesWithBudget(rootDir, manifest, bundles, targetHistory, budget, tests...)
-}
-
 // Bind expectations from immutable controller admission claims. A peer that has
 // never published progress (including a legacy peer) is still an expected
 // processor source; unrelated producer/HTTP peers are not. Copy the bundle view
@@ -1357,15 +1348,17 @@ func remoteArchiveBundlesWithProgressExpectations(manifest *RunArchiveManifest, 
 	return out
 }
 
-func writeMergedRemoteArchiveFilesWithBudget(rootDir string, manifest *RunArchiveManifest, bundles []remoteArchiveBundle, targetHistory []remoteArchiveTargetSnapshot, budget *archiveOutputBudget, tests ...*ManagedTest) error {
+// writeMergedRemoteArchiveFilesWithBudget merges the remote bundles into the
+// controller archive under rootDir. test is the run's test and is required: its
+// groups' scripts decide which remote authored-request markers survive
+// (authoredRequestRetentionForTest) and its message-detail budgets apply. A nil
+// test is legal and fails safe: every marker is cleared (full scrub) and no
+// controller message-detail budget applies.
+func writeMergedRemoteArchiveFilesWithBudget(rootDir string, manifest *RunArchiveManifest, bundles []remoteArchiveBundle, targetHistory []remoteArchiveTargetSnapshot, budget *archiveOutputBudget, test *ManagedTest) error {
 	bundles = remoteArchiveBundlesWithProgressExpectations(manifest, bundles)
 	transactionsPath, err := archiveArtifactPath(rootDir, manifest.TransactionsFile)
 	if err != nil {
 		return err
-	}
-	var test *ManagedTest
-	if len(tests) > 0 {
-		test = tests[0]
 	}
 	manifest.authoredRequestGroups = authoredRequestRetentionForTest(test)
 	if err := mergeRemoteArchiveTransactions(transactionsPath, manifest, bundles, messageDetailBudgetsForTest(test), budget); err != nil {

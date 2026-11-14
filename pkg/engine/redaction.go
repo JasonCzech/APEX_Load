@@ -2101,7 +2101,7 @@ func scrubBrowserDocumentEvidence(evidence *protocol.BrowserDocumentEvidence, co
 // ProtocolEvidenceAuthoredRequestMarker is the protocol_evidence key the engine
 // sets (to true) when it scrubbed the request-describing entries of the
 // evidence under a script that left config.log.redact_run_evidence off. Those
-// entries (protocolEvidenceAuthoredKeys, and metadata.headers/params/soap) then
+// entries (IsProtocolEvidenceAuthoredKey and IsProtocolEvidenceAuthoredMetadataKey) then
 // hold what the script authored with only exact platform-managed values and
 // project rules applied, so the archive sanitizer keeps them as they are.
 const ProtocolEvidenceAuthoredRequestMarker = "authored_request_retained"
@@ -2111,6 +2111,44 @@ const ProtocolEvidenceAuthoredRequestMarker = "authored_request_retained"
 // Every other metadata entry (error, extractions, status, ...) is result or
 // response content and keeps the full scrub.
 var protocolEvidenceAuthoredMetadataKeys = map[string]struct{}{"headers": {}, "params": {}, "soap": {}}
+
+// protocolEvidenceAuthoredTopLevelKeys are the top-level protocol_evidence
+// entries that describe the request the action authored.
+var protocolEvidenceAuthoredTopLevelKeys = map[string]struct{}{"target": {}, "operation": {}}
+
+// IsProtocolEvidenceAuthoredKey reports whether a top-level protocol_evidence
+// entry describes the authored request (and so follows the authored rule when
+// the evidence carries ProtocolEvidenceAuthoredRequestMarker).
+func IsProtocolEvidenceAuthoredKey(key string) bool {
+	_, ok := protocolEvidenceAuthoredTopLevelKeys[key]
+	return ok
+}
+
+// IsProtocolEvidenceAuthoredMetadataKey reports whether a
+// protocol_evidence.metadata entry describes the authored request.
+func IsProtocolEvidenceAuthoredMetadataKey(key string) bool {
+	_, ok := protocolEvidenceAuthoredMetadataKeys[key]
+	return ok
+}
+
+// ProtocolEvidenceAuthoredKeys returns the top-level authored entries, sorted.
+func ProtocolEvidenceAuthoredKeys() []string {
+	return sortedKeySet(protocolEvidenceAuthoredTopLevelKeys)
+}
+
+// ProtocolEvidenceAuthoredMetadataKeys returns the authored metadata entries, sorted.
+func ProtocolEvidenceAuthoredMetadataKeys() []string {
+	return sortedKeySet(protocolEvidenceAuthoredMetadataKeys)
+}
+
+func sortedKeySet(set map[string]struct{}) []string {
+	keys := make([]string, 0, len(set))
+	for key := range set {
+		keys = append(keys, key)
+	}
+	sort.Strings(keys)
+	return keys
+}
 
 // scrubSensitiveProtocolEvidence scrubs a result's protocol_evidence. With
 // authored scrubbing on (or no script decision) it is scrubSensitiveEvidenceMap.
@@ -2142,8 +2180,6 @@ func scrubSensitiveProtocolEvidence(input map[string]any, config *RedactionConfi
 	for key, value := range input {
 		switch key {
 		case ProtocolEvidenceAuthoredRequestMarker:
-		case "target", "operation":
-			authored[key] = value
 		case "metadata":
 			if typed, ok := normalizeEvidenceValue(value).(map[string]any); ok {
 				metadata = typed
@@ -2151,7 +2187,11 @@ func scrubSensitiveProtocolEvidence(input map[string]any, config *RedactionConfi
 				rest[key] = value
 			}
 		default:
-			rest[key] = value
+			if IsProtocolEvidenceAuthoredKey(key) {
+				authored[key] = value
+			} else {
+				rest[key] = value
+			}
 		}
 	}
 	out := scrubSensitiveEvidenceMap(rest, config)
@@ -2165,7 +2205,7 @@ func scrubSensitiveProtocolEvidence(input map[string]any, config *RedactionConfi
 		metadataRest := make(map[string]any, len(metadata))
 		metadataAuthored := map[string]any{}
 		for key, value := range metadata {
-			if _, ok := protocolEvidenceAuthoredMetadataKeys[key]; ok {
+			if IsProtocolEvidenceAuthoredMetadataKey(key) {
 				metadataAuthored[key] = value
 			} else {
 				metadataRest[key] = value

@@ -16,9 +16,6 @@ func TestArchiveSanitizerHonoursProtocolEvidenceAuthoredMarker(t *testing.T) {
 		literal  = "lit-archive-evidence-8201"
 		response = "resp-archive-evidence-8202"
 	)
-	if archivedEvidenceAuthoredMarker != engine.ProtocolEvidenceAuthoredRequestMarker {
-		t.Fatalf("archive marker %q drifted from the engine's %q", archivedEvidenceAuthoredMarker, engine.ProtocolEvidenceAuthoredRequestMarker)
-	}
 	for _, marked := range []bool{true, false} {
 		evidence := map[string]any{
 			"protocol":  "network",
@@ -55,6 +52,51 @@ func TestArchiveSanitizerHonoursProtocolEvidenceAuthoredMarker(t *testing.T) {
 		}
 		if got, _ := event.ProtocolEvidence[archivedEvidenceAuthoredMarker].(bool); got != marked {
 			t.Fatalf("marker = %v, want %v", got, marked)
+		}
+	}
+}
+
+// Every entry the engine treats as authored request content (its exported key
+// sets) keeps a sensitively named authored literal in the archive when the
+// evidence is marked, and loses it when unmarked, so the archive cannot drift
+// from the live view.
+func TestArchiveSanitizerKeepsEveryEngineAuthoredEvidenceKey(t *testing.T) {
+	const literal = "lit-archive-authored-key-8301"
+	topLevel := engine.ProtocolEvidenceAuthoredKeys()
+	metadataKeys := engine.ProtocolEvidenceAuthoredMetadataKeys()
+	if len(topLevel) == 0 || len(metadataKeys) == 0 {
+		t.Fatalf("engine authored key sets are empty: %v %v", topLevel, metadataKeys)
+	}
+	for _, marked := range []bool{true, false} {
+		evidence := map[string]any{"protocol": "network"}
+		metadata := map[string]any{}
+		for _, key := range topLevel {
+			evidence[key] = map[string]any{"password": literal}
+		}
+		for _, key := range metadataKeys {
+			metadata[key] = map[string]any{"password": literal}
+		}
+		evidence["metadata"] = metadata
+		if marked {
+			evidence[engine.ProtocolEvidenceAuthoredRequestMarker] = true
+		}
+		event := TransactionEvent{ActionName: "authored", ProtocolEvidence: evidence}
+		sanitizeArchivedTransaction(&event)
+		gotMetadata, _ := event.ProtocolEvidence["metadata"].(map[string]any)
+		check := func(where string, value any) {
+			encoded, err := json.Marshal(value)
+			if err != nil {
+				t.Fatal(err)
+			}
+			if kept := strings.Contains(string(encoded), literal); kept != marked {
+				t.Fatalf("marked=%v: %s kept literal = %v: %s", marked, where, kept, encoded)
+			}
+		}
+		for _, key := range topLevel {
+			check(key, event.ProtocolEvidence[key])
+		}
+		for _, key := range metadataKeys {
+			check("metadata."+key, gotMetadata[key])
 		}
 	}
 }

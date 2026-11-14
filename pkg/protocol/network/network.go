@@ -76,37 +76,18 @@ func (n *Network) currentAuthoredRedactor() protocol.TextRedactor {
 	return redactor
 }
 
-// redactAuthoredText scrubs script-authored REQUEST content. With
+// authoredEvidence is the shared authored-request rule for this adapter. With
 // config.log.redact_run_evidence on it is redactActionText. Off, only the
 // engine's exact runtime matcher (platform-managed secrets, their SASL/Basic
 // composites, runtime-minted tokens) and project rules apply, so an authored
 // literal password or token stays visible.
-func (n *Network) redactAuthoredText(action *protocol.Action, value string) string {
-	if !n.retainAuthoredEvidence {
-		return n.redactActionText(action, value)
-	}
-	if value == "" {
-		return ""
-	}
-	if redactor := n.currentAuthoredRedactor(); redactor != nil {
-		return redactor(value)
-	}
-	return value
+func (n *Network) authoredEvidence() protocol.AuthoredEvidenceRedactor {
+	return protocol.AuthoredEvidenceRedactor{Retain: n.retainAuthoredEvidence, Full: n.redactActionText, Authored: n.currentAuthoredRedactor()}
 }
 
-// redactAuthoredNamedValue scrubs one authored value whose NAME is sensitive
-// (a header like Authorization, a param like password). With the setting on the
-// name masks it; off, it is masked only when it carries an exact platform-managed
-// value.
-func (n *Network) redactAuthoredNamedValue(action *protocol.Action, value string) string {
-	if !n.retainAuthoredEvidence {
-		return scrub.Redacted
-	}
-	scrubbed := n.redactAuthoredText(action, value)
-	if scrubbed != value {
-		return scrub.Redacted
-	}
-	return scrubbed
+// redactAuthoredText scrubs one script-authored REQUEST string.
+func (n *Network) redactAuthoredText(value string) string {
+	return n.authoredEvidence().Text(value)
 }
 
 func (n *Network) SetRuntimeTextRedactor(redactor protocol.TextRedactor) {
@@ -127,7 +108,7 @@ func (n *Network) currentRedactor() protocol.TextRedactor {
 // config.log.redact_run_evidence to true, the script-sourced literal
 // credentials and their SASL wire forms) and the generic value-shape scrub.
 // Configured literal credentials are deliberately not masked here by value.
-func (n *Network) redactActionText(_ *protocol.Action, value string) string {
+func (n *Network) redactActionText(value string) string {
 	if value == "" {
 		return ""
 	}
@@ -197,7 +178,7 @@ func (n *Network) Execute(ctx context.Context, action *protocol.Action) (*protoc
 		result.Duration = time.Since(start)
 		result.Success = false
 		result.StatusCode = 500
-		result.ErrorMessage = n.redactActionText(action, err.Error())
+		result.ErrorMessage = n.redactActionText(err.Error())
 		result.Snapshot = n.networkSnapshot(action, result)
 		result.ProtocolEvidence = protocol.BuildProtocolEvidence(n.redactedEvidenceAction(action), result)
 		return result, nil
@@ -245,9 +226,9 @@ func (n *Network) Execute(ctx context.Context, action *protocol.Action) (*protoc
 		result.ErrorMessage = assertionErr
 	}
 	if !n.unredactedDebugSnapshots {
-		result.DependencyTarget = n.redactActionText(action, result.DependencyTarget)
-		result.ResponseBody = n.redactActionText(action, result.ResponseBody)
-		result.ErrorMessage = n.redactActionText(action, result.ErrorMessage)
+		result.DependencyTarget = n.redactActionText(result.DependencyTarget)
+		result.ResponseBody = n.redactActionText(result.ResponseBody)
+		result.ErrorMessage = n.redactActionText(result.ErrorMessage)
 	}
 	if !result.Success {
 		result.Snapshot = n.networkSnapshot(action, result)
@@ -852,112 +833,15 @@ func numericNetworkAssertionValue(value any) (int, bool) {
 	}
 }
 
-func (n *Network) redactHeaders(action *protocol.Action) map[string]string {
-	if action == nil || (len(action.Headers) == 0 && len(action.RedactedHeaders) == 0) {
-		return nil
-	}
-	out := make(map[string]string, len(action.Headers)+len(action.RedactedHeaders))
-	policy := scrub.Policy{}
-	for key, value := range action.Headers {
-		if policy.SensitiveHeader(key) {
-			out[key] = n.redactAuthoredNamedValue(action, value)
-		} else {
-			out[key] = n.redactAuthoredText(action, value)
-		}
-	}
-	for key, value := range action.RedactedHeaders {
-		if policy.SensitiveHeader(key) {
-			out[key] = n.redactAuthoredNamedValue(action, value)
-		} else {
-			out[key] = n.redactAuthoredText(action, value)
-		}
-	}
-	return out
-}
-
-func (n *Network) redactParamsMap(action *protocol.Action, redacted, raw map[string]any) map[string]any {
-	src := raw
-	if len(redacted) > 0 {
-		src = redacted
-	}
-	if len(src) == 0 {
-		return nil
-	}
-	out := make(map[string]any, len(src))
-	for k, v := range src {
-		if scrub.SensitiveName(k) {
-			if text, ok := v.(string); ok {
-				out[k] = n.redactAuthoredNamedValue(action, text)
-				continue
-			}
-			if !n.retainAuthoredEvidence {
-				out[k] = scrub.Redacted
-				continue
-			}
-		}
-		out[k] = n.redactParamValue(action, v, 0)
-	}
-	return out
-}
-
-func (n *Network) redactParamValue(action *protocol.Action, v any, depth int) any {
-	if v == nil {
-		return nil
-	}
-	if depth > 8 {
-		return scrub.Redacted
-	}
-	switch typed := v.(type) {
-	case string:
-		return n.redactAuthoredText(action, typed)
-	case []string:
-		cp := make([]string, len(typed))
-		for i, item := range typed {
-			cp[i] = n.redactAuthoredText(action, item)
-		}
-		return cp
-	case []any:
-		cp := make([]any, len(typed))
-		for i, item := range typed {
-			cp[i] = n.redactParamValue(action, item, depth+1)
-		}
-		return cp
-	case map[string]string:
-		cp := make(map[string]string, len(typed))
-		for k, item := range typed {
-			if scrub.SensitiveName(k) {
-				cp[k] = n.redactAuthoredNamedValue(action, item)
-			} else {
-				cp[k] = n.redactAuthoredText(action, item)
-			}
-		}
-		return cp
-	case map[string]any:
-		cp := make(map[string]any, len(typed))
-		for k, item := range typed {
-			if text, ok := item.(string); ok && scrub.SensitiveName(k) {
-				cp[k] = n.redactAuthoredNamedValue(action, text)
-			} else if scrub.SensitiveName(k) && !n.retainAuthoredEvidence {
-				cp[k] = scrub.Redacted
-			} else {
-				cp[k] = n.redactParamValue(action, item, depth+1)
-			}
-		}
-		return cp
-	default:
-		return v
-	}
-}
-
 func (n *Network) redactedEvidenceAction(action *protocol.Action) *protocol.Action {
 	if action == nil || n.unredactedDebugSnapshots {
 		return action
 	}
 	copied := *action
 	target := protocol.FirstNonEmpty(action.RedactedTarget, action.Target)
-	copied.RedactedTarget = n.redactAuthoredText(action, target)
-	copied.RedactedHeaders = n.redactHeaders(action)
-	copied.RedactedParams = n.redactParamsMap(action, action.RedactedParams, action.Params)
+	copied.RedactedTarget = n.redactAuthoredText(target)
+	copied.RedactedHeaders = n.authoredEvidence().Headers(action)
+	copied.RedactedParams = n.authoredEvidence().Params(action.RedactedParams, action.Params)
 	return &copied
 }
 
@@ -989,11 +873,11 @@ func (n *Network) networkSnapshot(action *protocol.Action, result *protocol.Resu
 	}
 	return &protocol.ErrorSnapshot{
 		RequestMethod:  action.Type,
-		RequestURL:     n.redactAuthoredText(action, requestURL),
-		RequestHeaders: n.redactHeaders(action),
-		RequestBody:    n.redactAuthoredText(action, requestBody),
+		RequestURL:     n.redactAuthoredText(requestURL),
+		RequestHeaders: n.authoredEvidence().Headers(action),
+		RequestBody:    n.redactAuthoredText(requestBody),
 		ResponseStatus: result.StatusCode,
-		ResponseBody:   n.redactActionText(action, result.ResponseBody),
+		ResponseBody:   n.redactActionText(result.ResponseBody),
 	}
 }
 
