@@ -2176,6 +2176,11 @@ func createTestRequestFromScenarioRevision(req CreateTestRequest, scenario *Stor
 	}
 	if req.RuntimeSettings == nil {
 		req.RuntimeSettings = cloneRuntimeSettings(rootRuntime)
+	} else if req.runtimeLayersOverScenario {
+		// A plan entry row overrides only what it sets: its partial paths (or
+		// v1 whole sections) merge onto the scenario root, which keeps the
+		// scenario's other defaults, env values and redaction rules.
+		req.RuntimeSettings = mergeRuntimeSettings(rootRuntime, req.RuntimeSettings)
 	} else {
 		// Run-only editors submit a complete clone of a masked runtime profile so
 		// advanced siblings survive a one-field edit. A revised queued run must

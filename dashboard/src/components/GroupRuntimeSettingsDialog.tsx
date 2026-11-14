@@ -18,6 +18,7 @@ import {
   isPartialRuntimeDraft,
   legacyRuntimeOverrideFields,
   RUNTIME_FIELD_SOURCE_LABEL,
+  RUNTIME_PROTOCOL_OVERRIDE_SECTIONS,
   runtimeOverrideFieldPaths,
   runtimeRowCoversPath,
   sameRuntimeValue,
@@ -247,9 +248,10 @@ function runtimeValueSource(view: TestGroupRuntimeSettingsView, key: string): { 
     : { source: 'engine', label: RUNTIME_FIELD_SOURCE_LABEL.engine }
 }
 
-/** The field keys the PATCH may name: the shared editable set plus the SOAP section,
- * which the backend accepts (runtimeOverrideFieldKeys) but the shared set omits. */
-const PATCH_FIELD_KEYS: readonly string[] = [...EDITABLE_RUNTIME_FIELD_KEYS, 'soap']
+/** The field keys the PATCH may name: the shared editable set plus the SOAP and
+ * native protocol sections, which the backend accepts (runtimeOverrideFieldKeys)
+ * but the shared set omits. */
+const PATCH_FIELD_KEYS: readonly string[] = [...EDITABLE_RUNTIME_FIELD_KEYS, 'soap', ...RUNTIME_PROTOCOL_OVERRIDE_SECTIONS]
 
 const COMPACT_BROWSER_PATHS = new Set(['browser.headless', 'browser.device_profile', 'browser.touch_mode', 'browser.orientation'])
 
@@ -283,6 +285,9 @@ function changedGroupRuntimePatchFields(
 ): string[] {
   const changed = new Set(changedRuntimeFieldKeys(baseline, payload))
   if (!sameRuntimeValue(baseline?.soap, payload?.soap)) changed.add('soap')
+  for (const section of RUNTIME_PROTOCOL_OVERRIDE_SECTIONS) {
+    if (!sameRuntimeValue(baseline?.[section] ?? undefined, payload?.[section] ?? undefined)) changed.add(section)
+  }
   if (isPartialRuntimeDraft(baseline) || isPartialRuntimeDraft(payload)) {
     const before = rowOverridePaths(baseline)
     const after = rowOverridePaths(payload)

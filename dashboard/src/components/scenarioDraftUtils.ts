@@ -13,8 +13,12 @@ import {
   isPartialRuntimeDraft,
   normalizeRuntimeOverrideFields,
   overrideFieldValue,
+  partialRuntimeOverrideFromDraft,
+  protocolSectionsOf,
   resetOverrideField,
+  sameRuntimeValue,
   setOverrideField,
+  upgradeRuntimeDraftToPartial,
 } from './runtimeSettingsModel'
 
 export type ScenarioRuntimeSettings = ScenarioDraft['runtimeSettings']
@@ -115,6 +119,9 @@ export function buildRuntimeSettingsDraft(settings?: RuntimeSettingsOverride): S
   const partial = isPartialRuntimeDraft(stored)
   return hydrateCanonicalRuntimeControls({
     ...(stored?.soap !== undefined ? { soap: cloneValue(stored.soap) } : {}),
+    // Native protocol sections (kafka, jms, grpc, ...) round-trip whole; dropping
+    // them while keeping their override_fields would zero the script's values.
+    ...(stored ? protocolSectionsOf(stored) : {}),
     ...(partial ? { override_fields: normalizeRuntimeOverrideFields(stored?.override_fields) } : {}),
     iterations: settings?.iterations,
     pacing: cloneValue(settings?.pacing) ?? undefined,
@@ -151,6 +158,24 @@ export function buildRuntimeSettingsDraft(settings?: RuntimeSettingsOverride): S
     env: cloneValue(settings?.env),
     redaction_rules: cloneValue(settings?.redaction_rules),
   })
+}
+
+/** A stored or edited override row as the partial row it applies, with its
+ * override_fields in a stable order, so rows that apply the same thing compare
+ * equal (a v1 row and its partial form, or a path reset then set again). */
+function comparableRuntimeOverrideRow(row?: RuntimeSettingsOverride | PartialRuntimeSettingsOverride | null): PartialRuntimeSettingsOverride | undefined {
+  if (!row) return undefined
+  const partial = partialRuntimeOverrideFromDraft(upgradeRuntimeDraftToPartial(buildRuntimeSettingsDraft(row as RuntimeSettingsOverride)))
+  if (!partial) return undefined
+  return partial.override_fields ? { ...partial, override_fields: [...partial.override_fields].sort() } : partial
+}
+
+/** Whether two override rows apply the same settings (order and v1/partial shape aside). */
+export function sameRuntimeOverrideRow(
+  left?: RuntimeSettingsOverride | PartialRuntimeSettingsOverride | null,
+  right?: RuntimeSettingsOverride | PartialRuntimeSettingsOverride | null,
+): boolean {
+  return sameRuntimeValue(comparableRuntimeOverrideRow(left) ?? null, comparableRuntimeOverrideRow(right) ?? null)
 }
 
 const FLAT_ERROR_HANDLING_FIELDS = new Set<string>([

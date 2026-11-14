@@ -5386,7 +5386,7 @@ function TestHub({ onScriptWorkflowChange, applicationRepository, onSelectTest, 
             projectId={activeProject?.id}
             canManage={canManageTests}
             canAdmin={canManageProjects}
-            scenarioOptions={scenarios.map(scenario => ({ id: scenario.id, name: scenario.name, ref_key: scenario.ref_key, data_pools: scenario.data_pools }))}
+            scenarioOptions={scenarios.map(scenario => ({ id: scenario.id, name: scenario.name, ref_key: scenario.ref_key, data_pools: scenario.data_pools, runtime_settings: scenario.runtime_settings }))}
             onOpenTest={onSelectTest}
             seedScenarioId={planSeedScenarioId ?? undefined}
             onSeedConsumed={() => setPlanSeedScenarioId(null)}

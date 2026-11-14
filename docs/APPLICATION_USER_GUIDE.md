@@ -1374,6 +1374,13 @@ uses a release of its own, the plan keeps its application.
 Each run a plan starts names its plan on the run's page ("Plan: Nightly regression,
 entry 2 of 3"), linked to **Scenarios › Execution plans**.
 
+An entry's runtime settings layer over the scenario's runtime defaults: only the fields the
+entry sets change for that run, and the scenario's other defaults, its env values and its
+redaction rules still apply. An entry saved before per-field overrides replaces each whole
+section it carries (for example all of pacing) and keeps the scenario's other sections. An
+entry with no runtime settings, or an empty `runtime_overrides` object, runs with the
+scenario's defaults unchanged.
+
 An entry's data pool overrides replace the scenario's binding for the same alias; the
 scenario's other bindings, its live tables included, stay as the scenario sets them.
 In a sequential plan each entry is its own run, so a run-scoped live table starts

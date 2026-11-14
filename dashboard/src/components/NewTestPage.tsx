@@ -123,9 +123,9 @@ import { useModalDialog } from '../hooks/useModalDialog'
 import { dialogBackdropProps } from './dialogBackdropProps'
 import { effectiveGroupVUsers, maxVUsersForRole, validateAggregateVUserDemand, validateGroupExecutionEnvelope } from './observerGroupModel'
 import { trafficProfileMappingForGroup, trafficProfilePeak } from './trafficProfilePreviewModel'
-import { effectiveRuntimeSection, isPartialRuntimeDraft, partialRuntimeOverrideFromDraft, resolveRuntimeRowsValue, runtimeRowCoversPath, sameRuntimeValue, upgradeRuntimeDraftToPartial } from './runtimeSettingsModel'
+import { effectiveRuntimeSection, isPartialRuntimeDraft, partialRuntimeOverrideFromDraft, resolveRuntimeRowsValue, runtimeRowCoversPath, upgradeRuntimeDraftToPartial } from './runtimeSettingsModel'
 import RuntimeSettingsGroupEditor from './RuntimeSettingsGroupEditor'
-import { buildRuntimeSettingsDraft } from './scenarioDraftUtils'
+import { buildRuntimeSettingsDraft, sameRuntimeOverrideRow } from './scenarioDraftUtils'
 import { buildRuntimeSettingsPayload } from './scenarioPayloadUtils'
 import type { ScenarioRuntimeSettingsDraft } from '../types/runtimeSettings'
 import type { ScriptConfig } from '../types/scripts'
@@ -288,9 +288,9 @@ function RunGroupRuntimeEditorDialog({ label, protocol, groupRow, runLevelRow, s
   useModalDialog({ dialogRef, onClose })
   const apply = () => {
     if (!touched) { onClose(); return }
-    const baseline = groupRow ? buildRuntimeSettingsPayload(buildRuntimeSettingsDraft(groupRow)) : undefined
     const payload = draft ? buildRuntimeSettingsPayload(draft) : undefined
-    if (sameRuntimeValue(payload ?? null, baseline ?? null)) { onClose(); return }
+    // An undone edit (in any path order, or a v1 row re-expressed as paths) is no change.
+    if (sameRuntimeOverrideRow(payload, groupRow)) { onClose(); return }
     // The model writes partial rows; a reset of everything leaves an explicit empty partial row.
     const row = draft && isPartialRuntimeDraft(draft)
       ? partialRuntimeOverrideFromDraft(draft)

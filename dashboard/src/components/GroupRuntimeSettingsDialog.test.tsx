@@ -189,6 +189,30 @@ describe('GroupRuntimeSettingsDialog', () => {
     expect(patchBody?.runtime_settings.override_fields ?? []).not.toContain('log.level')
   })
 
+  it('shows a stored Kafka override and saves a Kafka edit as the kafka field', async () => {
+    let patchBody: { runtime_settings: RuntimeSettingsOverride & RuntimeOverrideFieldsExtension; fields: string[] } | undefined
+    vi.spyOn(globalThis, 'fetch').mockImplementation(async (input, init) => {
+      const url = requestUrl(input)
+      if (url.includes('/runtime-settings') && init?.method === 'PATCH') { patchBody = JSON.parse(String(init.body)); return jsonResponse({}) }
+      if (url.includes('/runtime-settings')) return jsonResponse({ test_id: 'kafka-run', group: 'Orders', group_index: 0, protocol: 'kafka', status: 'QUEUED', editable: true, revision: 'sha256:kafka', editable_fields: ['kafka'], runtime_settings: { kafka: { client_id: 'orders' }, override_fields: ['kafka.client_id'] }, effective_settings: {} })
+      if (url.includes('/dsl/config-defaults')) return jsonResponse({ config: {} })
+      return jsonResponse({})
+    })
+    await act(async () => root.render(<GroupRuntimeSettingsDialog testId="kafka-run" groupName="Orders" onClose={() => {}} onSaved={() => {}} />))
+    await flush()
+    const dialog = document.querySelector('.group-run-settings-dialog') as HTMLElement
+    const kafkaTab = Array.from(dialog.querySelectorAll<HTMLButtonElement>('[role="tab"]')).find(tab => (tab.textContent || '').trim() === 'Kafka')
+    if (kafkaTab) { await act(async () => kafkaTab.click()); await flush() }
+    const input = Array.from(dialog.querySelectorAll('label')).find(label => label.querySelector('span')?.textContent === 'Kafka client ID')?.querySelector('input')
+    expect(input?.value).toBe('orders')
+    await act(async () => { Object.getOwnPropertyDescriptor(HTMLInputElement.prototype, 'value')!.set!.call(input, 'changed'); input!.dispatchEvent(new Event('input', { bubbles: true })) })
+    await act(async () => Array.from(dialog.querySelectorAll('button')).find(button => button.textContent?.includes('Save to run'))!.click())
+    await flush()
+    expect(dialog.textContent).not.toContain('No changes to save.')
+    expect(patchBody?.fields).toEqual(['kafka'])
+    expect(patchBody?.runtime_settings.kafka).toEqual({ client_id: 'changed' })
+  })
+
   it('keeps an untouched SOAP section and its masked password out of a sibling reset', async () => {
     let patchBody: { runtime_settings: RuntimeSettingsOverride & RuntimeOverrideFieldsExtension; fields: string[] } | undefined
     const soap = { version: '1.2', ws_security: { username_token: { username: 'svc', password: '[REDACTED]' } } }

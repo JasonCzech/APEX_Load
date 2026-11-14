@@ -2705,6 +2705,23 @@ describe('NewTestPage', () => {
       expect(resolveRuntimeOverrideFields(groupRow)).toEqual(['log.level'])
       expect(groupRow?.http).toBeUndefined()
     })
+
+    it('keeps a stored v1 Kafka override when the full editor clears a sibling override', async () => {
+      scenarioWith({ kafka: { client_id: 'orders' }, http: { request_timeout_ms: 5000 } })
+      const modal = await openGroupDialog()
+      await act(async () => { (modal.querySelector('[data-testid="run-group-open-full-runtime"]') as HTMLButtonElement).click() })
+      await flushPromises()
+      const editor = document.querySelector('[data-testid="run-group-runtime-editor"]') as HTMLElement
+      await act(async () => { (editor.querySelector('button[aria-label="Clear HTTP transport override"]') as HTMLButtonElement).click() })
+      const apply = Array.from(editor.querySelectorAll('button')).find(button => button.textContent === 'Apply for this run')
+      await act(async () => { apply?.dispatchEvent(new MouseEvent('click', { bubbles: true })) })
+      const close = Array.from(modal.querySelectorAll('button')).find(button => button.textContent === 'Close')
+      await act(async () => { close?.dispatchEvent(new MouseEvent('click', { bubbles: true })) })
+      const groupRow = await createAndReadGroupRow()
+      expect(resolveRuntimeOverrideFields(groupRow)).toEqual(['kafka'])
+      expect(groupRow?.http).toBeUndefined()
+      expect((groupRow as { kafka?: unknown } | undefined)?.kafka).toEqual({ client_id: 'orders' })
+    })
   })
 
   it('names a hidden untyped partial think time override in the group dialog and resets its leaves', async () => {
