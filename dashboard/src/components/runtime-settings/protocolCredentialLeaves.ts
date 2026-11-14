@@ -255,12 +255,17 @@ export function freeTextSecretBearing(key: string, value: string, capability = f
  * secret name or one exact {{secret.NAME}} reference, never a reserved name.
  * The engine reads anything else as the credential text itself.
  */
-export function secretNameFieldIssue(value: string): string | undefined {
+export function secretNameFieldIssue(value: string, path?: string): string | undefined {
   const trimmed = value.trim()
   if (!trimmed) return undefined
   const exact = EXACT_REFERENCE.exec(trimmed)
   const name = exact ? exact[1] : trimmed
   if (!exact && (trimmed.includes('{{') || !LOGICAL_SECRET_NAME.test(trimmed))) {
+    if (path === 'jms.tls.ca_cert_secret') {
+      // A script may give a CA file path or inline PEM here; an override
+      // takes only a project secret name (pkg/api runtimeSecretNameFieldIssue).
+      return 'Name a project secret (NAME or {{secret.NAME}}), not a CA certificate path or PEM; store the CA certificate as a project secret and name it here.'
+    }
     return 'Name a secret (NAME or {{secret.NAME}}); enter the credential itself in the Credentials store.'
   }
   if (normalizedSecretName(name).startsWith(RESERVED_PREFIX)) {

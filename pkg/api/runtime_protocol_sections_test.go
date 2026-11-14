@@ -622,6 +622,32 @@ func TestKafkaOAuthTokenURLCredentialQueryIsRefusedByName(t *testing.T) {
 		t.Fatalf("error %q", err)
 	}
 
+	// A credential in the user info is named as such, not as a query.
+	userinfo := &RuntimeSettingsOverride{
+		OverrideFields: []string{"kafka.oauth.token_url"},
+		Kafka:          &dsl.KafkaConfig{OAuth: &dsl.KafkaOAuthConfig{TokenURL: "https://client:" + protocolSecret + "@idp.example.test/token"}},
+	}
+	_, _, err = protectRuntimeOverrideSecrets("scope", 0, nil, userinfo, true)
+	if err == nil || !strings.Contains(err.Error(), "in its user info;") || strings.Contains(err.Error(), "query") || strings.Contains(err.Error(), protocolSecret) {
+		t.Fatalf("user info credential error = %v", err)
+	}
+	both := &RuntimeSettingsOverride{
+		OverrideFields: []string{"kafka.oauth.token_url"},
+		Kafka:          &dsl.KafkaConfig{OAuth: &dsl.KafkaOAuthConfig{TokenURL: "https://client:" + protocolSecret + "@idp.example.test/token?client_secret=" + protocolSecret}},
+	}
+	_, _, err = protectRuntimeOverrideSecrets("scope", 0, nil, both, true)
+	if err == nil || !strings.Contains(err.Error(), "in its user info and query;") {
+		t.Fatalf("user info and query credential error = %v", err)
+	}
+	referenced := &RuntimeSettingsOverride{
+		OverrideFields: []string{"kafka.oauth.token_url"},
+		Kafka:          &dsl.KafkaConfig{OAuth: &dsl.KafkaOAuthConfig{TokenURL: "https://{{secret.IDP_USER}}:{{secret.IDP_PASS}}@idp.example.test/token?client_secret=" + protocolSecret}},
+	}
+	_, _, err = protectRuntimeOverrideSecrets("scope", 0, nil, referenced, true)
+	if err == nil || !strings.Contains(err.Error(), "in its query;") || strings.Contains(err.Error(), "user info") {
+		t.Fatalf("referenced user info with a query credential error = %v", err)
+	}
+
 	plain := &RuntimeSettingsOverride{Kafka: &dsl.KafkaConfig{OAuth: &dsl.KafkaOAuthConfig{TokenURL: "https://idp.example.test/token?audience=orders"}}}
 	if _, _, err := protectRuntimeOverrideSecrets("scope", 0, nil, plain, true); err != nil {
 		t.Fatalf("a token URL without credentials was refused: %v", err)

@@ -1,7 +1,7 @@
 import { describe, expect, it } from 'vitest'
 
 import { normalizeRuntimeOverrideFieldPath, RUNTIME_PROTOCOL_OVERRIDE_SECTIONS } from '../runtimeSettingsModel'
-import { KAFKA_EVENTHUBS_PROFILE_DEFAULTS, protocolOverrideProfileDefault, PROTOCOL_OVERRIDE_ENGINE_DEFAULTS, PROTOCOL_OVERRIDE_VALIDATOR_OPTIONS, PROTOCOL_OVERRIDE_FIELD_SPECS, type ProtocolOverrideSpecSection } from './protocolOverrideFieldSpecs'
+import { KAFKA_EVENTHUBS_PROFILE_DEFAULTS, protocolOverrideProfileDefault, PROTOCOL_OVERRIDE_ENGINE_DEFAULTS, PROTOCOL_OVERRIDE_VALIDATOR_OPTIONS, PROTOCOL_OVERRIDE_FIELD_SPECS, PROTOCOL_OVERRIDE_CREDENTIAL_SOURCE_PAIRS, type ProtocolOverrideSpecSection } from './protocolOverrideFieldSpecs'
 
 interface CatalogEntry {
   path: string
@@ -226,5 +226,24 @@ describe('protocol override field specs parity with pkg/dsl/config_catalog.go', 
     // catalog_kafka_validation.go and kafka.go trim and lowercase the profile before comparing.
     expect(kafka).toMatch(/Profile:\s+strings\.ToLower\(strings\.TrimSpace\(stringValue\(cfg, "kafka_profile"\)\)\)/)
     expect(protocolOverrideProfileDefault('kafka.security_protocol', eventhubs({ 'kafka.profile': ' EventHubs ' }))).toBe('sasl_ssl')
+  })
+})
+
+describe('protocol credential source pairs parity with pkg/api', () => {
+  it('pairs the same credential halves as runtimeCredentialSourcePairs, in both directions', async () => {
+    // @ts-expect-error Vitest runs in Node, while the dashboard app intentionally omits Node types.
+    const { readFileSync } = await import('node:fs')
+    const source = readFileSync(new URL('../../../../pkg/api/runtime_credential_sources.go', import.meta.url), 'utf8') as string
+    const table = /var runtimeCredentialSourcePairs = \[\]\[2\]string\{([\s\S]*?)\n\}/.exec(source)?.[1] ?? ''
+    const goPairs: Record<string, string> = {}
+    for (const match of table.matchAll(/\{"([a-z_.]+)", "([a-z_.]+)"\}/g)) {
+      goPairs[match[1]] = match[2]
+      goPairs[match[2]] = match[1]
+    }
+    expect(Object.keys(goPairs).length).toBeGreaterThanOrEqual(8)
+    expect(Object.fromEntries(Object.entries(PROTOCOL_OVERRIDE_CREDENTIAL_SOURCE_PAIRS).sort())).toEqual(Object.fromEntries(Object.entries(goPairs).sort()))
+    // Every half is an override field the editor offers.
+    const specPaths = new Set(Object.values(PROTOCOL_OVERRIDE_FIELD_SPECS).flat().map(spec => spec.path))
+    for (const path of Object.keys(goPairs)) expect(specPaths.has(path), path).toBe(true)
   })
 })

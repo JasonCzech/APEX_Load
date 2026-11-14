@@ -633,7 +633,7 @@ func protectRuntimeProtocolSecrets(o *RuntimeSettingsOverride, rule runtimeCrede
 			// Sealing the whole endpoint would leave a value the token
 			// endpoint validation cannot read as an HTTPS URL. Stored rows
 			// (the stored rule) keep sealing and stay masked.
-			return fmt.Errorf("runtime override %s carries a credential in its query; remove it from the URL and set kafka.oauth.client_secret or kafka.oauth.client_secret_ref instead", leaf.path)
+			return fmt.Errorf("runtime override %s carries a credential %s; remove it from the URL and set kafka.oauth.client_secret or kafka.oauth.client_secret_ref instead", leaf.path, runtimeURLCredentialPlace(value))
 		}
 		next, err := protect(leaf.path, value, sensitive)
 		if err != nil {
@@ -644,6 +644,28 @@ func protectRuntimeProtocolSecrets(o *RuntimeSettingsOverride, rule runtimeCrede
 		}
 	}
 	return nil
+}
+
+// runtimeURLCredentialPlace names where a credential URL carries its typed
+// credential (user info, query, or both) for a refusal message.
+func runtimeURLCredentialPlace(raw string) string {
+	value := strings.TrimSpace(raw)
+	rest := value
+	userinfo := false
+	if match := executionPlanAuthorityPattern.FindStringSubmatchIndex(value); match != nil {
+		userinfo = executionPlanURLCarriesTypedCredential(value[:match[3]+1] + "host")
+		rest = value[:match[2]] + value[match[3]+1:]
+	}
+	query := executionPlanURLCarriesTypedCredential(rest)
+	switch {
+	case userinfo && query:
+		return "in its user info and query"
+	case userinfo:
+		return "in its user info"
+	case query:
+		return "in its query"
+	}
+	return "in its text"
 }
 
 // maskedRuntimeBroker reports whether a kafka broker is (or carries) the

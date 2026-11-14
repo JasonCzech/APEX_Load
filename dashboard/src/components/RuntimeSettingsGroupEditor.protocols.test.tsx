@@ -288,6 +288,17 @@ describe('RuntimeSettingsGroupEditor protocol override tabs', () => {
     expect(lastRow()).toEqual({ kafka: { sasl_password_secret: 'KAFKA_PW' }, override_fields: ['kafka.sasl_password_secret'] })
   })
 
+  it('says the JMS CA certificate secret takes a secret name, not a CA path or PEM', () => {
+    mount({ group: JMS_GROUP })
+    clickTab('JMS')
+    setInput(control<HTMLInputElement>('JMS CA certificate secret', 'input'), '/etc/ssl/broker-ca.pem')
+    const alert = fieldFor('jms.tls.ca_cert_secret').querySelector('[role="alert"]')?.textContent ?? ''
+    expect(alert).toContain('not a CA certificate path or PEM')
+    expect(alert).not.toContain('Credentials store')
+    setInput(control<HTMLInputElement>('JMS CA certificate secret', 'input'), 'BROKER_CA')
+    expect(fieldFor('jms.tls.ca_cert_secret').querySelector('[role="alert"]')).toBeNull()
+  })
+
   it('edits a map key by key and removes an inherited key with an empty listed path', () => {
     mount({ group: JMS_GROUP })
     clickTab('JMS')

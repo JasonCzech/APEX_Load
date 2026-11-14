@@ -276,6 +276,7 @@ export function renderProtocolOverrideFields({ section, effectiveAt, inheritedAt
             <SecretNameOverrideInput
               key={path}
               label={label}
+              path={path}
               value={stringOverride(path)}
               inheritPlaceholder={inh(inheritedAt(path), 'Inherit (secret name or {{secret.NAME}})')}
               onChange={next => setOrReset(path, next)}
