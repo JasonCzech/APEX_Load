@@ -329,3 +329,108 @@ func TestApplyScenarioRuntimeToGroupsScriptLiteralsSurviveReload(t *testing.T) {
 		t.Fatalf("target http after reload = timeout %d auth %+v, want the copied timeout and its own credential", auth.RequestTimeoutMs, auth.Auth)
 	}
 }
+
+// A credential the source leaves empty is not copied either: the target keeps
+// the credential its own row or its script holds, whether or not the source
+// carries other credentials that force the copy to a partial row.
+func TestApplyScenarioRuntimeToGroupsEmptySourceCredentialKeepsTargets(t *testing.T) {
+	server, _ := newRuntimeOverrideTestServer(t)
+	source := httpScript("http-empty-src", "Source")
+	server.runner.StoreScript(source)
+	targetScript := httpScript("http-empty-tgt", "Target")
+	targetScript.Config.HTTP.Auth = dsl.AuthConfig{Type: "basic", Username: "tgt-script-user", Password: "{{secret.TGT_PW}}"}
+	server.runner.StoreScript(targetScript)
+	browserScript := func(id string, browser dsl.BrowserConfig) *dsl.Script {
+		return &dsl.Script{ID: id, Name: id, Protocol: "browser", Version: "1.0.0", Config: dsl.ScriptConfig{BaseURL: "https://example.test", Browser: browser}, Actions: []dsl.Action{{Name: "open", Type: "browser_navigate", Target: "/"}}}
+	}
+	server.runner.StoreScript(browserScript("browser-empty-src", dsl.BrowserConfig{
+		Locale: "fr-FR",
+		Proxy:  dsl.BrowserProxyConfig{Server: "http://proxy.example.test:3128", Username: "src-proxy", Password: "src-proxy-pw-77"},
+	}))
+	server.runner.StoreScript(browserScript("browser-empty-tgt", dsl.BrowserConfig{
+		HTTPCredentials: dsl.BrowserHTTPCredentials{Username: "tgt-script-user", Password: "{{secret.TGT_PW}}"},
+	}))
+	scenario, err := server.runner.StoreScenario(CreateScenarioRequest{
+		Name: "Empty source credentials", Duration: "1m",
+		Groups: []CreateGroupEntry{
+			{Name: "Proxy source", ScriptID: "http-empty-src", VUsers: 1, RuntimeSettings: &RuntimeSettingsOverride{HTTP: &dsl.HTTPConfig{
+				RequestTimeoutMs: 9000,
+				Proxy:            dsl.ProxyConfig{URL: "http://proxy.example.test:8080", Username: "src-proxy-user", Password: "src-proxy-pw-77"},
+			}}},
+			{Name: "Plain source", ScriptID: "http-empty-src", VUsers: 1, RuntimeSettings: &RuntimeSettingsOverride{HTTP: &dsl.HTTPConfig{RequestTimeoutMs: 7000}}},
+			{Name: "Inheriting", ScriptID: "http-empty-tgt", VUsers: 1},
+			{Name: "Own", ScriptID: "http-empty-src", VUsers: 1, RuntimeSettings: &RuntimeSettingsOverride{HTTP: &dsl.HTTPConfig{
+				Auth: dsl.AuthConfig{Type: "basic", Username: "own-user", Password: "own-typed-pw"},
+			}}},
+			{Name: "Browser source", ScriptID: "browser-empty-src", VUsers: 1},
+			{Name: "Browser target", ScriptID: "browser-empty-tgt", VUsers: 1},
+		},
+	})
+	if err != nil {
+		t.Fatalf("StoreScenario: %v", err)
+	}
+	ownSealed := server.runner.scenarios[scenario.ID].Scripts[3].RuntimeSettings.HTTP.Auth
+
+	for _, sourceGroup := range []int{0, 1} {
+		if _, ok, err := server.runner.ApplyScenarioRuntimeToGroups(scenario.ID, ApplyRuntimeToGroupsRequest{SourceGroup: sourceGroup, TargetGroups: []int{2, 3}, Fields: []string{"http"}}); err != nil || !ok {
+			t.Fatalf("apply http from group %d: ok=%v err=%v", sourceGroup, ok, err)
+		}
+		inheriting := effectiveGroupConfigForApply(t, server, scenario.ID, 2).HTTP
+		if inheriting.Auth.Type != "basic" || inheriting.Auth.Username != "tgt-script-user" || inheriting.Auth.Password != "{{secret.TGT_PW}}" {
+			t.Fatalf("source %d: inheriting target auth = %+v, want its script's %+v", sourceGroup, inheriting.Auth, targetScript.Config.HTTP.Auth)
+		}
+		wantTimeout := []int{9000, 7000}[sourceGroup]
+		if inheriting.RequestTimeoutMs != wantTimeout {
+			t.Fatalf("source %d: request timeout = %d, want %d copied", sourceGroup, inheriting.RequestTimeoutMs, wantTimeout)
+		}
+		own := server.runner.scenarios[scenario.ID].Scripts[3].RuntimeSettings.HTTP.Auth
+		if own.Password != ownSealed.Password || own.Username != ownSealed.Username || own.Type != "basic" {
+			t.Fatalf("source %d: own target auth = %+v, want %+v kept", sourceGroup, own, ownSealed)
+		}
+		if effective := effectiveGroupConfigForApply(t, server, scenario.ID, 3).HTTP; effective.Auth.Type != "basic" || effective.RequestTimeoutMs != wantTimeout {
+			t.Fatalf("source %d: own target effective http = %+v", sourceGroup, effective)
+		}
+	}
+
+	if _, ok, err := server.runner.ApplyScenarioRuntimeToGroups(scenario.ID, ApplyRuntimeToGroupsRequest{SourceGroup: 4, TargetGroups: []int{5}, Fields: []string{"browser_config"}}); err != nil || !ok {
+		t.Fatalf("apply browser_config: ok=%v err=%v", ok, err)
+	}
+	browser := effectiveGroupConfigForApply(t, server, scenario.ID, 5).Browser
+	if browser.HTTPCredentials.Username != "tgt-script-user" || browser.HTTPCredentials.Password != "{{secret.TGT_PW}}" {
+		t.Fatalf("browser target credentials = %+v, want its script's", browser.HTTPCredentials)
+	}
+	if browser.Locale != "fr-FR" || browser.Proxy.Server != "http://proxy.example.test:3128" || browser.Proxy.Password != "" {
+		t.Fatalf("browser target settings = %+v", browser)
+	}
+}
+
+// A native protocol copy whose source holds no SASL credential keeps the
+// target's own and does not report it as withheld.
+func TestApplyScenarioRuntimeToGroupsEmptySourceProtocolCredentialKeepsTargets(t *testing.T) {
+	server, _ := newRuntimeOverrideTestServer(t)
+	source := kafkaScriptForProtocolApply("kafka-empty-src")
+	source.Config.Kafka.Topic = "copied"
+	target := kafkaScriptForProtocolApply("kafka-empty-tgt")
+	target.Config.Kafka.SASLMechanism = "plain"
+	target.Config.Kafka.SASLUsername = "own-user"
+	target.Config.Kafka.SASLPasswordSecret = "OWN_PW"
+	server.runner.StoreScript(source)
+	server.runner.StoreScript(target)
+	scenario, err := server.runner.StoreScenario(CreateScenarioRequest{Name: "empty kafka", Duration: "1m", Groups: []CreateGroupEntry{
+		{Name: "Source", ScriptID: source.ID, VUsers: 1}, {Name: "Target", ScriptID: target.ID, VUsers: 1},
+	}})
+	if err != nil {
+		t.Fatalf("StoreScenario: %v", err)
+	}
+	resp, _, err := server.runner.ApplyScenarioRuntimeToGroups(scenario.ID, ApplyRuntimeToGroupsRequest{SourceGroup: 0, TargetGroups: []int{1}, Fields: []string{"kafka"}})
+	if err != nil {
+		t.Fatalf("ApplyScenarioRuntimeToGroups: %v", err)
+	}
+	if withheld := withheldFor(resp, 1); len(withheld) != 0 {
+		t.Fatalf("withheld = %v, want none: the source holds no credential", withheld)
+	}
+	k := effectiveGroupConfigForApply(t, server, scenario.ID, 1).Kafka
+	if k.Topic != "copied" || k.SASLUsername != "own-user" || k.SASLPasswordSecret != "OWN_PW" {
+		t.Fatalf("target kafka = user %q secret %q topic %q, want its own credential and the copied topic", k.SASLUsername, k.SASLPasswordSecret, k.Topic)
+	}
+}

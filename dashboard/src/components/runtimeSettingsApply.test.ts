@@ -513,4 +513,39 @@ describe('Apply to groups never copies http, base URL, browser or JVM credential
     expect(kafka).toMatchObject({ topic: 'copied', sasl_username: 'own-user', sasl_password_secret: 'OWN_PW' })
     expect(kafka?.sasl_password).toBeUndefined()
   })
+
+  it('keeps a target credential the source leaves empty', () => {
+    const targetAuth = { type: 'basic', username: 'tgt-user', password: '{{secret.TGT_PW}}' }
+    for (const sourceHTTP of [
+      { request_timeout_ms: 9000, proxy: { url: 'http://proxy.example.test:8080', username: 'p-user', password: 'p-pw' } },
+      { request_timeout_ms: 9000 },
+    ]) {
+      const scripts = [
+        { id: 'src', protocol: 'http', script: { config: { base_url: '', http: sourceHTTP } } },
+        { id: 'tgt', protocol: 'http', script: { config: { base_url: '', http: { auth: targetAuth } } } },
+      ] as unknown as StoredScript[]
+      const { groups, report } = apply(scripts)
+      const target = effective(scripts, groups[1].runtimeSettings)
+      expect(target?.http?.auth).toEqual(targetAuth)
+      expect(target?.http?.request_timeout_ms).toBe(9000)
+      expect(report.withheldCredentialTargets?.[0]?.paths ?? []).not.toContain('http.auth')
+      const own = draft({ http: { auth: { type: 'basic', username: 'own-user', password: '[REDACTED]' } } })
+      const ownRow = apply(scripts, own).groups[1].runtimeSettings!
+      expect(ownRow.http?.auth).toMatchObject({ type: 'basic', username: 'own-user', password: '[REDACTED]' })
+    }
+    const browserScripts = [
+      { id: 'src', protocol: 'browser', script: { config: { base_url: '', browser: { locale: 'fr-FR', proxy: { server: 'http://proxy.example.test:3128', username: 'p-user', password: 'p-pw' } } } } },
+      { id: 'tgt', protocol: 'browser', script: { config: { base_url: '', browser: { http_credentials: { username: 'tgt-user', password: '{{secret.TGT}}' } } } } },
+    ] as unknown as StoredScript[]
+    const browser = effective(browserScripts, apply(browserScripts).groups[1].runtimeSettings)?.browser_config
+    expect(browser?.http_credentials).toEqual({ username: 'tgt-user', password: '{{secret.TGT}}' })
+    expect(browser?.locale).toBe('fr-FR')
+    const kafkaScripts = [
+      { id: 'src', protocol: 'kafka', script: { config: { base_url: '', kafka: { topic: 'copied' } } } },
+      { id: 'tgt', protocol: 'kafka', script: { config: { base_url: '', kafka: { sasl_mechanism: 'plain', sasl_username: 'own-user', sasl_password_secret: 'OWN_PW' } } } },
+    ] as unknown as StoredScript[]
+    const kafkaApply = apply(kafkaScripts)
+    expect(effective(kafkaScripts, kafkaApply.groups[1].runtimeSettings)?.kafka).toMatchObject({ topic: 'copied', sasl_username: 'own-user', sasl_password_secret: 'OWN_PW' })
+    expect(kafkaApply.report.withheldCredentialTargets ?? []).toEqual([])
+  })
 })

@@ -70,6 +70,71 @@ func withRuntimeCredentialCarrierGroups(paths []string, leaves []runtimeCredenti
 	return paths
 }
 
+// runtimeCredentialCarrierParents are the carrier groups whose parent struct
+// holds nothing but that credential: when the source leaves the whole parent
+// empty, the target keeps the whole parent (its auth type and hosts with it).
+var runtimeCredentialCarrierParents = map[string]string{
+	"http.auth.username":                "http.auth",
+	"browser.http_credentials.username": "browser.http_credentials",
+}
+
+// runtimeEmptySourceCredentialKeepPaths lists the credentials of a copied
+// section (prefix) that the source leaves empty but the target holds: a
+// carrier group of which the copy (nextCfg) holds no member and paths names
+// none. Copying the empty group would clear the target's credential, so these
+// are kept like a withheld credential: priorCovers reports a path the
+// target's own prior row sets (kept when it holds a value), and a path the
+// prior row does not set is kept when an inherited layer holds a value.
+func runtimeEmptySourceCredentialKeepPaths(prefix string, paths []string, nextCfg dsl.ScriptConfig, priorCovers func(string) bool, priorCfg dsl.ScriptConfig, inheritedCfgs []dsl.ScriptConfig) []string {
+	var keep []string
+	for _, group := range runtimeCredentialCarrierGroups {
+		if overrideFieldTopSection(group[0]) != prefix {
+			continue
+		}
+		empty := true
+		for _, member := range group {
+			if slices.Contains(paths, member) || runtimeConfigPathHasValue(nextCfg, member) {
+				empty = false
+				break
+			}
+		}
+		if !empty {
+			continue
+		}
+		candidates := group
+		if parent, ok := runtimeCredentialCarrierParents[group[0]]; ok && !runtimeConfigPathHasValue(nextCfg, parent) {
+			candidates = []string{parent}
+		}
+		for _, path := range candidates {
+			if priorCovers(path) {
+				if runtimeConfigPathHasValue(priorCfg, path) {
+					keep = append(keep, path)
+				}
+				continue
+			}
+			for _, cfg := range inheritedCfgs {
+				if runtimeConfigPathHasValue(cfg, path) {
+					keep = append(keep, path)
+					break
+				}
+			}
+		}
+	}
+	return keep
+}
+
+// runtimeInheritedConfigs projects the target's inherited layers into script
+// configs for runtimeEmptySourceCredentialKeepPaths.
+func runtimeInheritedConfigs(targets []*RuntimeSettingsOverride) []dsl.ScriptConfig {
+	cfgs := make([]dsl.ScriptConfig, 0, len(targets))
+	for _, target := range targets {
+		if target != nil {
+			cfgs = append(cfgs, overrideToScriptConfig(target))
+		}
+	}
+	return cfgs
+}
+
 // runtimeCopyCredentialPrefix is the override_fields section a copied field's
 // credential leaves live under.
 var runtimeCopyCredentialPrefix = map[string]string{
@@ -249,23 +314,28 @@ func keepTargetCopiedCredentials(next, prior *RuntimeSettingsOverride, field str
 		return next, nil
 	}
 	paths := runtimeCopyCredentialFieldPaths(next, field)
-	if len(paths) == 0 {
-		return next, nil
-	}
 	if field == "java_vuser" {
+		if len(paths) == 0 {
+			return next, nil
+		}
 		return keepTargetJavaVMParameters(next, prior), paths
 	}
-	prefix := runtimeCopyCredentialPrefix[field]
+	prefix, copiesCredentials := runtimeCopyCredentialPrefix[field]
 	nextCfg, present := runtimeCopySectionConfig(next, field)
-	if !present {
+	if !copiesCredentials || !present {
 		return next, nil
 	}
 	priorCfg, priorOwns := runtimeCopySectionConfig(prior, field)
 	priorFields := resolveEffectiveOverrideFields(prior)
+	priorCovers := func(path string) bool { return priorOwns && overrideFieldsCoverPath(priorFields, path) }
+	kept := runtimeEmptySourceCredentialKeepPaths(prefix, paths, nextCfg, priorCovers, priorCfg, runtimeInheritedConfigs(inheritedTargets))
+	if len(paths) == 0 && len(kept) == 0 {
+		return next, nil
+	}
 	var empty dsl.ScriptConfig
 	inherited := map[string]bool{}
-	for _, path := range paths {
-		if priorOwns && overrideFieldsCoverPath(priorFields, path) && runtimeConfigPathHasValue(priorCfg, path) {
+	for _, path := range append(slices.Clone(paths), kept...) {
+		if priorCovers(path) && runtimeConfigPathHasValue(priorCfg, path) {
 			_ = applyConfigOverrideField(&nextCfg, &priorCfg, path)
 			continue
 		}

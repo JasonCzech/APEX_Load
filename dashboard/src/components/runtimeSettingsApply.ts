@@ -16,11 +16,13 @@ import {
   runtimeOverrideFromScriptConfig,
   runtimeOverrideMapParent,
   runtimeOverrideRowFromDraft,
+  runtimeRowCoversPath,
   runtimeRowMapKeys,
   setOverrideField,
   upgradeRuntimeDraftToPartial,
 } from './runtimeSettingsModel'
 import {
+  CREDENTIAL_CARRIER_GROUPS,
   protocolCredentialFieldPaths,
   protocolUncopyableCredentialPaths,
 } from './runtime-settings/protocolCredentialLeaves'
@@ -144,7 +146,8 @@ function keepTargetProtocolCredentials(
 ): { row: ScenarioRuntimeSettingsDraft; withheld: string[] } {
   if (row[section] === undefined) return { row, withheld: [] }
   const paths = protocolCredentialFieldPaths(row, section)
-  return { row: keepTargetCredentialPaths(row, prior, paths, inheritedTargets), withheld: paths }
+  const kept = emptySourceCredentialKeepPaths(row, prior, section, paths, inheritedTargets)
+  return { row: keepTargetCredentialPaths(row, prior, [...paths, ...kept], inheritedTargets), withheld: paths }
 }
 
 /**
@@ -161,10 +164,57 @@ function keepTargetCopiedCredentials(
 ): { row: ScenarioRuntimeSettingsDraft; withheld: string[] } {
   if (row[field] === undefined || row[field] === '') return { row, withheld: [] }
   const paths = copyCredentialFieldPaths(row, field)
-  return { row: keepTargetCredentialPaths(row, prior, paths, inheritedTargets), withheld: paths }
+  const prefix = COPY_CREDENTIAL_PREFIX[field]
+  const kept = prefix ? emptySourceCredentialKeepPaths(row, prior, prefix, paths, inheritedTargets) : []
+  return { row: keepTargetCredentialPaths(row, prior, [...paths, ...kept], inheritedTargets), withheld: paths }
 }
 
 type InheritedTargets = { script?: ScriptConfig; scenario?: ScenarioRuntimeSettingsDraft }
+
+/** The override_fields section a copied field's carrier groups live under. */
+const COPY_CREDENTIAL_PREFIX: Partial<Record<CopyCredentialField, string>> = { http: 'http', browser_config: 'browser' }
+
+/** runtimeCredentialCarrierParents: a parent holding nothing but that credential is kept whole. */
+const CREDENTIAL_CARRIER_PARENTS: Record<string, string> = {
+  'http.auth.username': 'http.auth',
+  'browser.http_credentials.username': 'browser.http_credentials',
+}
+
+function holdsRuntimeValue(value: unknown): boolean {
+  if (value === undefined || value === null || value === '' || value === false || value === 0) return false
+  if (Array.isArray(value)) return value.length > 0
+  if (typeof value === 'object') return Object.values(value as Record<string, unknown>).some(holdsRuntimeValue)
+  return true
+}
+
+/**
+ * runtimeEmptySourceCredentialKeepPaths mirrors the backend helper: a carrier
+ * group the copy holds no member of is kept too (the target's own value, or
+ * what it inherits), so copying the source's empty group never clears the
+ * target's credential. These paths are not reported: the source had none.
+ */
+function emptySourceCredentialKeepPaths(
+  row: ScenarioRuntimeSettingsDraft,
+  prior: ScenarioRuntimeSettingsDraft | undefined,
+  prefix: string,
+  paths: readonly string[],
+  inheritedTargets: InheritedTargets,
+): string[] {
+  const keep: string[] = []
+  for (const group of CREDENTIAL_CARRIER_GROUPS) {
+    if (group[0].split('.')[0] !== prefix) continue
+    if (group.some(member => paths.includes(member) || holdsRuntimeValue(overrideFieldValue(row, member)))) continue
+    const parent = CREDENTIAL_CARRIER_PARENTS[group[0]]
+    const candidates = parent && !holdsRuntimeValue(overrideFieldValue(row, parent)) ? [parent] : group
+    for (const path of candidates) {
+      const held = runtimeRowCoversPath(prior, path)
+        ? overrideFieldValue(prior, path)
+        : effectiveRuntimeValue(path, { script: inheritedTargets.script, scenario: inheritedTargets.scenario }).value
+      if (holdsRuntimeValue(held)) keep.push(path)
+    }
+  }
+  return keep
+}
 
 function keepTargetCredentialPaths(
   row: ScenarioRuntimeSettingsDraft,

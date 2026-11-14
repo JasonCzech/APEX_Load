@@ -907,17 +907,21 @@ func keepTargetProtocolCredentials(next, prior *RuntimeSettingsOverride, section
 		return next
 	}
 	paths := runtimeProtocolCredentialFieldPaths(next, section)
-	if len(paths) == 0 {
-		return next
-	}
 	nextCfg := overrideToScriptConfig(next)
 	priorFields := resolveEffectiveOverrideFields(prior)
 	priorCfg := overrideToScriptConfig(prior)
 	priorOwns := runtimeProtocolSectionPresent(prior, section)
+	priorCovers := func(path string) bool { return priorOwns && overrideFieldsCoverPath(priorFields, path) }
+	// A credential the source leaves empty is kept too, so the copy does not
+	// clear the target's own (runtimeEmptySourceCredentialKeepPaths).
+	kept := runtimeEmptySourceCredentialKeepPaths(section, paths, nextCfg, priorCovers, priorCfg, runtimeInheritedConfigs(inheritedTargets))
+	if len(paths) == 0 && len(kept) == 0 {
+		return next
+	}
 	var empty dsl.ScriptConfig
 	inherited := map[string]bool{}
-	for _, path := range paths {
-		if priorOwns && overrideFieldsCoverPath(priorFields, path) && runtimeConfigPathHasValue(priorCfg, path) {
+	for _, path := range append(slices.Clone(paths), kept...) {
+		if priorCovers(path) && runtimeConfigPathHasValue(priorCfg, path) {
 			_ = applyConfigOverrideField(&nextCfg, &priorCfg, path)
 			continue
 		}
