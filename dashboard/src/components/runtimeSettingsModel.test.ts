@@ -172,7 +172,9 @@ describe('runtimeSettingsModel', () => {
     const script = { pacing: { type: 'fixed_delay', delay_ms: 500 }, error_handling: { continue_on_error: true }, think_time: { type: 'fixed', mean_ms: 750 } } as Row
     const group = { pacing: { delay_ms: 0 }, error_handling: {} } as unknown as Row
     expect(formatEffectiveRuntimeField('pacing', group, undefined, script)).toEqual({ value: 'None', source: 'group' })
-    expect(formatEffectiveRuntimeField('error_handling', group, undefined, script)).toEqual({ value: 'Stop on error', source: 'group' })
+    // The group's {} clears retries and snapshot, but states no continue-on-error:
+    // test creation resolves the script's true, so the row never claims stop-on-error.
+    expect(formatEffectiveRuntimeField('error_handling', group, undefined, script)).toEqual({ value: 'Continue on error', source: 'group' })
     // A scenario v1 layer carrying the section wins over the script below it.
     expect(formatEffectiveRuntimeField('pacing', undefined, group, script)).toEqual({ value: 'None', source: 'scenario' })
     // A field the layer does not carry still falls through.
@@ -339,8 +341,25 @@ describe('runtimeSettingsModel', () => {
     expect(formatEffectiveRuntimeField('http', undefined, undefined, undefined, engineDefault)).toEqual({ value: expect.stringContaining('TLS 1.2'), source: 'engine' })
     expect(formatEffectiveRuntimeField('pacing', undefined, undefined, undefined, engineDefault)).toEqual({ value: 'None', source: 'engine' })
     expect(formatEffectiveRuntimeField('log_level', undefined, undefined, undefined, engineDefault)).toEqual({ value: 'standard', source: 'engine' })
-    // error_handling has no concrete engine value (omitempty) → descriptive fallback.
-    expect(formatEffectiveRuntimeField('error_handling', undefined, undefined, undefined, engineDefault)).toEqual({ value: 'Stop on error', source: 'engine' })
+    // error_handling: no layer states continue-on-error, so the scenario's
+    // enabled-by-default policy applies, never the engine's stop-on-error.
+    expect(formatEffectiveRuntimeField('error_handling', undefined, undefined, undefined, engineDefault)).toEqual({ value: 'Continue on error', source: 'scenario' })
+  })
+
+  it('resolves the error handling row\'s continue-on-error the way test creation does', () => {
+    type Row = Parameters<typeof formatEffectiveRuntimeField>[1]
+    const eh = (row: unknown) => row as Row
+    // Script disables it and nothing overrides it.
+    expect(formatEffectiveRuntimeField('error_handling', undefined, undefined, eh({ error_handling: { continue_on_error: false } }))).toEqual({ value: 'Stop on error', source: 'script' })
+    // The scenario default disables it.
+    expect(formatEffectiveRuntimeField('error_handling', undefined, eh({ error_handling: { continue_on_error: false } }), undefined)).toEqual({ value: 'Stop on error', source: 'scenario' })
+    // The group disables it over a script that enables it.
+    expect(formatEffectiveRuntimeField('error_handling', eh({ error_handling: { continue_on_error: false } }), undefined, eh({ error_handling: { continue_on_error: true } }))).toEqual({ value: 'Stop on error', source: 'group' })
+    // A v1 row with retries only states nothing about continue-on-error.
+    expect(formatEffectiveRuntimeField('error_handling', eh({ error_handling: { max_retries: 3 } }), undefined, undefined)).toEqual({ value: 'Continue on error · 3 retries', source: 'group' })
+    // A partial row that carries false without listing the path is ignored.
+    const partial = eh({ error_handling: { continue_on_error: false, max_retries: 2 }, override_fields: ['error_handling.max_retries'] })
+    expect(formatEffectiveRuntimeField('error_handling', partial, undefined, undefined).value).toBe('Continue on error · 2 retries')
   })
 
   it('projects a script config into the override shape (browser + run_logic mapping)', () => {

@@ -72,6 +72,7 @@ import {
   buildRunLoadProfilePreview,
   buildRuntimeSettingsForRun,
   cloneRuntimeSettingsForRun,
+  continueOnErrorInheritLabel,
   emptyGroupEditDraft,
   errorHandlingSectionIsPinned,
   errorHandlingSurvivesBooleanClear,
@@ -123,7 +124,7 @@ import { useModalDialog } from '../hooks/useModalDialog'
 import { dialogBackdropProps } from './dialogBackdropProps'
 import { effectiveGroupVUsers, maxVUsersForRole, validateAggregateVUserDemand, validateGroupExecutionEnvelope } from './observerGroupModel'
 import { trafficProfileMappingForGroup, trafficProfilePeak } from './trafficProfilePreviewModel'
-import { effectiveRuntimeSection, isPartialRuntimeDraft, partialRuntimeOverrideFromDraft, resolveRuntimeRowsValue, runtimeRowCoversPath, sameRuntimeValue, upgradeRuntimeDraftToPartial } from './runtimeSettingsModel'
+import { effectiveRuntimeSection, isPartialRuntimeDraft, partialRuntimeOverrideFromDraft, runtimeRowCoversPath, sameRuntimeValue, upgradeRuntimeDraftToPartial } from './runtimeSettingsModel'
 import RuntimeSettingsGroupEditor from './RuntimeSettingsGroupEditor'
 import { buildRuntimeSettingsDraft } from './scenarioDraftUtils'
 import { buildRuntimeSettingsPayload } from './scenarioPayloadUtils'
@@ -1481,17 +1482,16 @@ export default function NewTestPage({ activeApplication: workspaceApplication, a
   // continue_on_error has a scenario-level policy the other error-handling
   // booleans do not: it is enabled unless a layer explicitly disables it. Naming
   // the inherit option "Script default" there would promise a fallback the run
-  // never takes, so it says what the group would actually run with instead.
+  // never takes, so it says what the group would actually run with instead: the
+  // run-level row when it states the value, else the loaded script, else enabled.
   const continueOnErrorInherit = useMemo(() => {
-    if (groupErrorHandlingInherit.disabled) return groupErrorHandlingInherit
-    if (!scenario) return { label: 'Scenario default (enabled)', disabled: false }
-    const rootRuntime = buildRuntimeSettingsForRun(scenario, runDefaultOverrides) || scenario.runtime_settings
-    const scenarioValue = resolveRuntimeRowsValue('error_handling.continue_on_error', [rootRuntime]).value as boolean | undefined
-    if (scenarioValue !== undefined) {
-      return { label: `Scenario default (${scenarioValue ? 'enabled' : 'disabled'})`, disabled: false }
-    }
-    return { label: 'Scenario default (enabled)', disabled: false }
-  }, [groupErrorHandlingInherit, runDefaultOverrides, scenario])
+    const rootRuntime = scenario ? buildRuntimeSettingsForRun(scenario, runDefaultOverrides) || scenario.runtime_settings : undefined
+    const label = continueOnErrorInheritLabel([rootRuntime], editingGroup ? groupScriptConfigs[editingGroup.script_id] ?? undefined : undefined)
+    // The group's retry policy keeps its section on the wire, so the dialog cannot release
+    // this half on its own; the option still names what the run resolves.
+    if (groupErrorHandlingInherit.disabled) return { label: `${label}, kept by the group retry policy`, disabled: true }
+    return { label, disabled: false }
+  }, [editingGroup, groupErrorHandlingInherit, groupScriptConfigs, runDefaultOverrides, scenario])
   const groupTextInherit = useMemo(() => {
     const label = (field: GroupInheritableTextField) => groupTextInheritLabel(field, editingGroup && scenario
       ? groupInheritedRuntimeText(
@@ -2632,7 +2632,7 @@ export default function NewTestPage({ activeApplication: workspaceApplication, a
         <label>
           <span>{editingDefaultKey === 'continue_on_error' ? 'Continue on error' : 'Snapshot on error'}</span>
           <select className="settings-input" value={defaultEditDraft.value} onChange={event => setDefaultEditDraft(prev => ({ ...prev, value: event.target.value }))}>
-            <option value="">{editingDefaultKey === 'continue_on_error' ? 'Scenario default (enabled)' : 'Script default'}</option>
+            <option value="">{editingDefaultKey === 'continue_on_error' ? continueOnErrorInheritLabel([scenario?.runtime_settings]) : 'Script default'}</option>
             <option value="true">Enabled</option>
             <option value="false">Disabled</option>
           </select>
@@ -3681,7 +3681,7 @@ export default function NewTestPage({ activeApplication: workspaceApplication, a
                         const sourceGroup = scenario.scripts[index] || group
                         const key = groupOverrideKey(sourceGroup)
                         const override = groupRunOverrides[key]
-                        const runtimeValues = buildGroupRuntimeTableValues(sourceGroup, scenario, runDefaultOverrides, override)
+                        const runtimeValues = buildGroupRuntimeTableValues(sourceGroup, scenario, runDefaultOverrides, override, groupScriptConfigs[sourceGroup.script_id] ?? undefined)
                         const rowOverridden = hasGroupOverrideValues(override)
                         return (
                           <tr

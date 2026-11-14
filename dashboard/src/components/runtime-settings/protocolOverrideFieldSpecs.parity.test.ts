@@ -55,6 +55,11 @@ const JAVA_ENV_EDITOR_FIELDS = new Set([
   'skip_parameter_evaluation', 'jvm_sharing', 'vusers_per_jvm',
 ])
 
+// Catalog fields the override editor deliberately leaves out. jms.provider: the
+// script protocol (jms-solace, jms-servicebus, jms-ibmmq) fixes the provider, and
+// run creation refuses any other value, so an override could only restate it.
+const NOT_OFFERED_AS_OVERRIDE = new Set(['jms.provider'])
+
 // The standing database-driver rule: the editor offers SQLite and PostgreSQL (pgx) only.
 const RESTRICTED_OPTIONS: Record<string, string[]> = { 'database.driver': ['sqlite', 'postgres'] }
 
@@ -67,7 +72,7 @@ describe('protocol override field specs parity with pkg/dsl/config_catalog.go', 
     const catalog = await loadCatalog()
     const sections: ProtocolOverrideSpecSection[] = [...RUNTIME_PROTOCOL_OVERRIDE_SECTIONS, 'websocket', 'java_vuser']
     for (const section of sections) {
-      const expected = catalog.filter(entry => entry.path.startsWith(`${section}.`))
+      const expected = catalog.filter(entry => entry.path.startsWith(`${section}.`) && !NOT_OFFERED_AS_OVERRIDE.has(entry.path))
         .filter(entry => section !== 'java_vuser' || !JAVA_ENV_EDITOR_FIELDS.has(entry.path.slice('java_vuser.'.length)))
       const specs = PROTOCOL_OVERRIDE_FIELD_SPECS[section]
       expect(specs.map(spec => spec.path).sort()).toEqual(expected.map(entry => entry.path).sort())

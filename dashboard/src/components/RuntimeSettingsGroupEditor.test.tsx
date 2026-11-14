@@ -155,7 +155,9 @@ describe('RuntimeSettingsGroupEditor', () => {
     const valueCells = Array.from(container.querySelectorAll('.runtime-override-row td:nth-child(2)')).map(td => (td.textContent || '').trim())
     expect(valueCells).not.toContain('Script default')
     expect(valueCells).not.toContain('—')
-    expect(valueCells).toContain('Stop on error') // error_handling engine-default descriptive label
+    // No layer states continue-on-error: the scenario policy (enabled) applies.
+    expect(valueCells).toContain('Continue on error')
+    expect(valueCells).not.toContain('Stop on error')
   })
 
   it('attributes a v1 group row\'s whole {} error_handling and untyped pacing to the group, not the script', () => {
@@ -188,9 +190,10 @@ describe('RuntimeSettingsGroupEditor', () => {
       const cells = Array.from(tr.querySelectorAll('td')).map(td => (td.textContent || '').trim())
       return { value: cells[1], source: cells[2] }
     }
-    // Go v1 applies both sections whole: no pacing, and ContinueOnError=false.
+    // Go v1 applies both sections whole: no pacing, and no retries or snapshot. The
+    // {} states no continue-on-error, so test creation resolves the script's true.
     expect(row('Pacing')).toEqual({ value: 'None', source: 'Group override' })
-    expect(row('Error handling')).toEqual({ value: 'Stop on error', source: 'Group override' })
+    expect(row('Error handling')).toEqual({ value: 'Continue on error', source: 'Group override' })
     expect(container.textContent || '').not.toContain('Fixed delay · 0.5 seconds')
   })
 

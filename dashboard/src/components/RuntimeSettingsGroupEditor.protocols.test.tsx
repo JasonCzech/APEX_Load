@@ -426,6 +426,19 @@ describe('RuntimeSettingsGroupEditor protocol override tabs', () => {
     expect(fieldFor('java_vuser.startup_timeout_ms').textContent).toContain('no startup limit')
   })
 
+  it('does not offer the JMS broker provider, which the script protocol fixes', () => {
+    mount({ group: JMS_GROUP })
+    clickTab('JMS')
+    expect(container.querySelector('.runtime-override-field[data-override-path="jms.provider"]')).toBeNull()
+    expect(container.textContent).not.toContain('JMS broker provider')
+    expect(container.textContent).not.toContain('Azure Service Bus')
+    act(() => root.unmount())
+    root = createRoot(container)
+    mount({ group: { name: 'Scenario defaults', scriptId: 'scenario' }, applicableProtocols: ['jms-solace', 'jms-ibmmq'], overrideLabel: 'Scenario default' })
+    clickTab('JMS')
+    expect(container.textContent).not.toContain('JMS broker provider')
+  })
+
   it('says the Solace message VPN applies only with the sidecar adapter', () => {
     mount({ group: JMS_GROUP })
     clickTab('JMS')

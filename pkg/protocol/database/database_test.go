@@ -7,6 +7,7 @@ import (
 	"encoding/json"
 	"errors"
 	"io"
+	"slices"
 	"strings"
 	"testing"
 
@@ -23,6 +24,24 @@ func TestDatabaseInitRejectsUnboundedQueryTimeout(t *testing.T) {
 	})
 	if err == nil || !strings.Contains(err.Error(), "between 0") {
 		t.Fatalf("Init error = %v, want timeout cap rejection", err)
+	}
+}
+
+func TestDatabaseOfferedDriversAreLinkedAndUnlinkedOnesFailClearly(t *testing.T) {
+	linked := sql.Drivers()
+	for _, driver := range dsl.DatabaseDriversInBuild() {
+		if err := validateDatabaseDriver(driver); err != nil {
+			t.Fatalf("offered driver %q rejected: %v", driver, err)
+		}
+		if !slices.Contains(linked, normalizeDriver(driver)) {
+			t.Fatalf("offered driver %q maps to %q, not in sql.Drivers() %v", driver, normalizeDriver(driver), linked)
+		}
+	}
+	for _, driver := range []string{"mysql", "odbc", "oracle"} {
+		err := (&Database{}).Init(context.Background(), map[string]any{"database_driver": driver, "database_dsn": "user@tcp(db.example.test)/app"})
+		if err == nil || !strings.Contains(err.Error(), "not included in this build") {
+			t.Fatalf("Init(%s) error = %v, want a not-included-in-this-build error", driver, err)
+		}
 	}
 }
 

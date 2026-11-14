@@ -285,7 +285,11 @@ func applyImportSettings(source *dsl.Script, category string, changes []ImportSe
 			errors[key] = "Invalid value"
 			continue
 		}
-		if !validImportSettingValue(*field, value) {
+		// A select may carry an imported value the catalog no longer offers
+		// (a mysql/oracle/odbc database driver); re-sending it unchanged
+		// passes, while choosing such a value anew is refused.
+		keepsImported := field.Type == "select" && value != nil && reflect.DeepEqual(value, importSettingValue(wire, path))
+		if !keepsImported && !validImportSettingValue(*field, value) {
 			errors[key] = "Enter a valid " + field.Type + " value"
 			continue
 		}

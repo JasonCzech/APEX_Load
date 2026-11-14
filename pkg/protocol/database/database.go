@@ -811,8 +811,12 @@ func normalizeDriver(driver string) string {
 
 func validateDatabaseDriver(driver string) error {
 	switch driver {
-	case "sqlite", "sqlite3", "postgres", "mysql", "odbc", "oracle":
+	case "sqlite", "sqlite3", "postgres":
 		return nil
+	case "mysql", "odbc", "oracle":
+		// Stored and imported scripts may carry these names, but the build
+		// links only pgx and sqlite; say so instead of failing in sql.Open.
+		return errors.New(dsl.UnsupportedDatabaseDriverMessage(driver))
 	default:
 		return fmt.Errorf("unsupported database driver: %s", driver)
 	}

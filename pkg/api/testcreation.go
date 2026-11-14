@@ -3230,6 +3230,11 @@ func (tr *TestRunner) compileManagedTestGroupForModeWithRevisionLocked(index int
 		}
 		return TestGroup{}, engine.GroupConfig{}, fmt.Errorf("group[%d]: script must have at least one action", index)
 	}
+	// A stored or imported database script may carry a driver the build does
+	// not link; refuse it here rather than at VUser init in sql.Open.
+	if issue := dsl.UnsupportedDatabaseDriverIssue(&scriptCopy); issue != "" {
+		return TestGroup{}, engine.GroupConfig{}, fmt.Errorf("group[%d]: %s", index, issue)
+	}
 	if err := validateSuccessfulMessageDetailFeature(&scriptCopy, projectQuotas); err != nil {
 		return TestGroup{}, engine.GroupConfig{}, fmt.Errorf("group[%d]: %w", index, err)
 	}

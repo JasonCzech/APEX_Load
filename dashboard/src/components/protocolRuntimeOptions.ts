@@ -133,8 +133,9 @@ export const PROTOCOL_RUNTIME_SELECT_OPTIONS = {
   'config.java_http.body_encoding': [
     { value: 'base64', label: 'base64' },
   ],
-  // APEX Load ships the sqlite and postgres (pgx) drivers only; the catalog's
-  // other spellings (sqlite3, mysql, oracle, odbc) are not offered.
+  // APEX Load ships the sqlite and postgres (pgx) drivers only, as the catalog
+  // offers; its sqlite3 alias is not offered separately. Stored mysql, oracle
+  // or odbc values load but cannot run.
   'config.database.driver': [
     { value: 'sqlite', label: 'SQLite (in-memory)' },
     { value: 'postgres', label: 'PostgreSQL' },

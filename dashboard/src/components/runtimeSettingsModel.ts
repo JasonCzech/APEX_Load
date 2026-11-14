@@ -35,7 +35,8 @@ export const RUNTIME_FIELD_SOURCE_LABEL: Record<RuntimeFieldSource, string> = {
  */
 const ENGINE_FALLBACK_LABEL: Partial<Record<RuntimeFieldKey, string>> = {
   iterations: 'Duration-driven',
-  error_handling: 'Stop on error',
+  // error_handling has no fallback label: its row always states continue-on-error,
+  // resolved by resolveSummaryContinueOnError (enabled unless a layer disables it).
   web_runtime: 'None',
   think_time: 'None',
   pacing: 'None',
@@ -754,28 +755,102 @@ export function formatEffectiveRuntimeField(
     browser_emulation: (o) => formatBrowserEmulation(o?.browser_emulation),
     java_vuser: (o) => formatJavaVuserSummary(o?.java_vuser),
   }
-  const format = formatters[field]
+  if (field === 'error_handling') return formatEffectiveErrorHandling(group, scenario, script, engineDefault)
+  const resolved = resolveEffectiveRuntimeField(field, formatters[field], group, scenario, script, engineDefault)
+  // When even the engine config formats to null — e.g. a false/zero default dropped
+  // by JSON omitempty, or a purely behavioral default — fall back to a descriptive
+  // label so the effective value is never a blank placeholder.
+  return resolved.value === null ? { value: ENGINE_FALLBACK_LABEL[field] ?? fallbackLabel, source: resolved.source } : { value: resolved.value, source: resolved.source }
+}
+
+/**
+ * The layer chain behind formatEffectiveRuntimeField: the partial rows, then the v1
+ * group and scenario rows, the script and the engine default. `value` is null when
+ * the winning layer formats empty (a v1 section it carries whole) or none applies.
+ */
+function resolveEffectiveRuntimeField(
+  field: RuntimeFieldKey,
+  format: (o?: RuntimeSettingsOverride) => string | null,
+  group: RuntimeSettingsOverride | undefined,
+  scenario: RuntimeSettingsOverride | undefined,
+  script: RuntimeSettingsOverride | undefined,
+  engineDefault: RuntimeSettingsOverride | undefined,
+): { value: string | null; source: RuntimeFieldSource; layered: boolean } {
   if (isPartialRuntimeDraft(group) || isPartialRuntimeDraft(scenario)) {
     const partial = formatPartialEffectiveRuntimeField(field, format, group, scenario, script, engineDefault)
-    if (partial) return partial.value === null ? { value: ENGINE_FALLBACK_LABEL[field] ?? fallbackLabel, source: partial.source } : partial as { value: string; source: RuntimeFieldSource }
+    if (partial) return { ...partial, layered: true }
   }
   for (const [layer, source] of [[group, 'group'], [scenario, 'scenario']] as const) {
     const layerValue = format(layer)
-    if (layerValue !== null) return { value: layerValue, source }
+    if (layerValue !== null) return { value: layerValue, source, layered: true }
     // A v1 layer applies a section it carries whole (applyRuntimeOverrides), `{}` and
     // an untyped pacing included, so it supplies the field even when it formats empty.
-    if (v1LayerCarriesSection(layer, field)) return { value: ENGINE_FALLBACK_LABEL[field] ?? fallbackLabel, source }
+    if (v1LayerCarriesSection(layer, field)) return { value: null, source, layered: true }
   }
   const scriptValue = format(script)
-  if (scriptValue !== null) return { value: scriptValue, source: 'script' }
-  // Engine default (served by /api/v1/dsl/config-defaults). When even the engine
-  // config formats to null — e.g. a false/zero default dropped by JSON omitempty, or
-  // a purely behavioral default — fall back to a descriptive label so the effective
-  // value is never a blank placeholder.
+  if (scriptValue !== null) return { value: scriptValue, source: 'script', layered: true }
+  // Engine default (served by /api/v1/dsl/config-defaults).
   const engineValue = format(engineDefault)
-  if (engineValue !== null) return { value: engineValue, source: 'engine' }
-  return { value: ENGINE_FALLBACK_LABEL[field] ?? fallbackLabel, source: 'engine' }
+  return { value: engineValue, source: 'engine', layered: engineValue !== null }
 }
+
+/** Whether a stored row states continue-on-error: it supplies the path with a boolean
+ *  (a v1 section omitting it, or a partial row not listing it, states nothing). */
+function rowStatesContinueOnError(row: RuntimeSettingsOverride | undefined): boolean | undefined {
+  if (!row) return undefined
+  const { index, value } = resolveRuntimeRowsValue('error_handling.continue_on_error', [row])
+  return index === 0 && typeof value === 'boolean' ? value : undefined
+}
+
+/**
+ * Continue-on-error as test creation resolves it (pkg/api continue_on_error_policy.go):
+ * the group or scenario row only when it states a value, then the script, then the
+ * scenario's enabled-by-default policy. `stated` is false for that policy default.
+ */
+export function resolveSummaryContinueOnError(
+  group: RuntimeSettingsOverride | undefined,
+  scenario: RuntimeSettingsOverride | undefined,
+  script: RuntimeSettingsOverride | undefined,
+): { value: boolean; source: RuntimeFieldSource; stated: boolean } {
+  const groupValue = rowStatesContinueOnError(group)
+  if (groupValue !== undefined) return { value: groupValue, source: 'group', stated: true }
+  const scenarioValue = rowStatesContinueOnError(scenario)
+  if (scenarioValue !== undefined) return { value: scenarioValue, source: 'scenario', stated: true }
+  const scriptValue = script?.error_handling?.continue_on_error
+  if (typeof scriptValue === 'boolean') return { value: scriptValue, source: 'script', stated: true }
+  return { value: true, source: 'scenario', stated: false }
+}
+
+/**
+ * The Error handling Summary row: continue-on-error resolved on its own (it never
+ * falls to the engine's stop-on-error), followed by snapshot and retries from the
+ * normal layering, attributed to the most specific layer behind either part.
+ */
+function formatEffectiveErrorHandling(
+  group: RuntimeSettingsOverride | undefined,
+  scenario: RuntimeSettingsOverride | undefined,
+  script: RuntimeSettingsOverride | undefined,
+  engineDefault: RuntimeSettingsOverride | undefined,
+): { value: string; source: RuntimeFieldSource } {
+  const withoutContinue = (o?: RuntimeSettingsOverride) => {
+    if (!o?.error_handling) return null
+    const rest = { ...o.error_handling }
+    delete rest.continue_on_error
+    return formatErrorHandling(rest)
+  }
+  const continueOnError = resolveSummaryContinueOnError(group, scenario, script)
+  const rest = resolveEffectiveRuntimeField('error_handling', withoutContinue, group, scenario, script, engineDefault)
+  const value = [continueOnError.value ? 'Continue on error' : 'Stop on error', rest.value].filter(Boolean).join(' · ')
+  const sources: RuntimeFieldSource[] = []
+  if (continueOnError.stated) sources.push(continueOnError.source)
+  if (rest.layered) sources.push(rest.source)
+  if (sources.length === 0) return { value, source: continueOnError.source }
+  // The most specific layer behind either part names the row (a v1 group `{}` that
+  // clears retries stays a group override); a partial row already reads 'mixed'.
+  return { value, source: SUMMARY_SOURCE_PRECEDENCE.find(source => sources.includes(source)) ?? sources[0] }
+}
+
+const SUMMARY_SOURCE_PRECEDENCE: readonly RuntimeFieldSource[] = ['mixed', 'group', 'scenario', 'script', 'engine']
 
 /** The v1 wire section a summary field lives in, when v1 applies it whole. */
 const V1_WHOLE_SECTION_KEY: Partial<Record<RuntimeFieldKey, keyof PartialRuntimeSettingsOverride>> = {

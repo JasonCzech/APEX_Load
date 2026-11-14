@@ -137,7 +137,6 @@ export const PROTOCOL_OVERRIDE_FIELD_SPECS: Readonly<Record<ProtocolOverrideSpec
     { path: 'kafka.mock', label: 'Use in-memory mock Kafka broker', kind: 'bool', group: 'Kafka' },
   ],
   jms: [
-    { path: 'jms.provider', label: 'JMS broker provider', kind: 'select', group: 'JMS', options: ['solace', 'servicebus', 'ibmmq'] },
     { path: 'jms.broker_url', label: 'JMS broker URL', kind: 'url', group: 'JMS' },
     { path: 'jms.message_vpn', label: 'Solace message VPN', kind: 'text', group: 'JMS', help: JMS_MESSAGE_VPN_HELP },
     { path: 'jms.username', label: 'JMS broker username', kind: 'identity', group: 'JMS' },
@@ -267,9 +266,6 @@ export const PROTOCOL_OVERRIDE_OPTION_LABELS: Readonly<Record<string, string>> =
   'kafka.serialization:raw': 'Raw',
   'eventhubs.auth_type:connection_string': 'Connection string',
   'eventhubs.auth_type:aad': 'Microsoft Entra ID',
-  'jms.provider:solace': 'Solace',
-  'jms.provider:servicebus': 'Azure Service Bus',
-  'jms.provider:ibmmq': 'IBM MQ',
   // Embedded java_http refuses any value here: the only override is clearing one below.
   'java_http.object_schema:': 'Override with no value',
   'java_http.extractor_type:': 'Override with no value',

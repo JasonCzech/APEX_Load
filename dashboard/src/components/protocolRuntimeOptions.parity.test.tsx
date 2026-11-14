@@ -51,8 +51,8 @@ function catalogPathsWithPrefix(prefix: string): string[] {
 const NOT_OFFERED: Record<string, string[]> = {
   // Empty helper mode is the embedded default; the view offers embedded itself.
   'config.java_http.helper_mode': [''],
-  // APEX Load ships only the sqlite and postgres (pgx) database drivers.
-  'config.database.driver': ['mysql', 'oracle', 'odbc', 'sqlite3'],
+  // sqlite3 is an accepted alias of sqlite; the view offers sqlite itself.
+  'config.database.driver': ['sqlite3'],
 }
 
 describe('protocol runtime select options parity with pkg/dsl', () => {
@@ -70,11 +70,12 @@ describe('protocol runtime select options parity with pkg/dsl', () => {
     expect(problems).toEqual([])
   })
 
-  it('offers only the sqlite and postgres drivers, both of which validation accepts', () => {
+  it('offers only the sqlite and postgres drivers, the ones the build links', () => {
     expect(PROTOCOL_RUNTIME_SELECT_OPTIONS['config.database.driver'].map(option => option.value)).toEqual(['sqlite', 'postgres'])
-    const accepted = databaseValidationSource.match(/isAllowedValue\([^,]+,\s*([^)]*)\)/)?.[1] ?? ''
-    expect(accepted).toContain('"sqlite"')
-    expect(accepted).toContain('"postgres"')
+    const linked = databaseValidationSource.match(/databaseDriversInBuild = \[\]string\{([^}]*)\}/)?.[1] ?? ''
+    expect(linked).toContain('"sqlite"')
+    expect(linked).toContain('"postgres"')
+    expect(catalogOptions('config.database.driver')).toEqual(['postgres', 'sqlite', 'sqlite3'])
   })
 
   it('uses the only Kafka OAuth mode validation accepts', () => {

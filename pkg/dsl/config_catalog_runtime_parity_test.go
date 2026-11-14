@@ -286,6 +286,15 @@ var catalogClosedSelectVocabulary = map[string][]string{
 	"config.observability.trace_carrier":                   {"none", "w3c"},
 }
 
+// catalogAcceptedNotOffered lists values a closed select's validator accepts
+// on stored and imported scripts but the catalog deliberately does not offer.
+// config.database.driver: importers map Oracle, MySQL and ODBC sources to
+// these names and stored scripts must keep loading, but the build links only
+// postgres and sqlite, so run creation refuses them instead.
+var catalogAcceptedNotOffered = map[string][]string{
+	"config.database.driver": {"mysql", "oracle", "odbc"},
+}
+
 // catalogProbeProtocol is the protocol a validator probe for entry runs as.
 func catalogProbeProtocol(entry ConfigFieldMeta) string {
 	for _, protocol := range entry.Protocols {
@@ -388,6 +397,12 @@ func TestConfigCatalogSelectOptionsPassValidators(t *testing.T) {
 		protocol := catalogProbeProtocol(entry)
 		for _, candidate := range candidates {
 			accepted := len(catalogSelectIssues(t, protocol, entry.Path, candidate)) == 0
+			if accepted && slices.Contains(catalogAcceptedNotOffered[entry.Path], candidate) {
+				if slices.Contains(entry.Options, candidate) {
+					t.Errorf("%s: %q is accepted for storage only and must not be offered", entry.Path, candidate)
+				}
+				continue
+			}
 			if accepted != slices.Contains(entry.Options, candidate) {
 				t.Errorf("%s: validator accepts %q = %v, but catalog options %v", entry.Path, candidate, accepted, entry.Options)
 			}
