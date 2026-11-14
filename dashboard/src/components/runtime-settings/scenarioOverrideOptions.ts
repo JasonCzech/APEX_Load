@@ -75,6 +75,35 @@ export const SOAP_PASSWORD_TYPE_OPTIONS: readonly OverrideOption[] = [
   { value: 'digest', label: 'Digest' },
 ]
 
+export const PROXY_MODE_OPTIONS: readonly OverrideOption[] = [
+  { value: 'none', label: 'None' },
+  { value: 'system', label: 'System' },
+  { value: 'pac', label: 'PAC script' },
+  { value: 'custom', label: 'Custom' },
+]
+
+/** Auth types a group can choose; "None" (the explicit empty value) is offered apart from these. */
+export const AUTH_TYPE_OPTIONS: readonly OverrideOption[] = [
+  { value: 'basic', label: 'Basic' },
+  { value: 'bearer', label: 'Bearer' },
+  { value: 'ntlm', label: 'NTLM' },
+  { value: 'negotiate', label: 'Negotiate (NTLM)' },
+  { value: 'negotiate_any', label: 'Any challenge (Basic, Digest, NTLM, Negotiate)' },
+  { value: 'digest', label: 'Digest' },
+]
+
+export const IP_VERSION_OPTIONS: readonly OverrideOption[] = [
+  { value: 'auto', label: 'Automatic' },
+  { value: 'ipv4', label: 'IPv4' },
+  { value: 'ipv6', label: 'IPv6' },
+]
+
+export const LOG_LEVEL_OPTIONS: readonly OverrideOption[] = [
+  { value: 'disabled', label: 'Disabled' },
+  { value: 'standard', label: 'Standard' },
+  { value: 'extended', label: 'Extended' },
+]
+
 /** pkg/dsl validate: config.log.max_response_bytes must be between 0 and 1048576. */
 export const LOG_MAX_RESPONSE_BYTES = 1048576
 /** pkg/dsl validate: pacing.burstiness above 0 and at most 1000 for gamma arrivals. */

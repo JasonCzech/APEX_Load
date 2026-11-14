@@ -70,6 +70,26 @@ export interface ProtocolOverrideFieldSpec {
   credentialKeys?: 'setting' | 'header' | 'capability'
 }
 
+/** The unit a catalog label leaves out, by path suffix: milliseconds and bytes on every surface. */
+const RUNTIME_FIELD_UNITS: ReadonlyArray<readonly [RegExp, string]> = [
+  [/_ms$/, '(ms)'],
+  [/(_|^)bytes$/, '(bytes)'],
+  [/_pct$/, '(%)'],
+  [/_seconds$/, '(seconds)'],
+]
+
+/** A catalog label with the unit its path stores, unless the label already names one. */
+export function runtimeFieldLabelWithUnit(path: string, label: string): string {
+  if (label.includes('(')) return label
+  const unit = RUNTIME_FIELD_UNITS.find(([pattern]) => pattern.test(path))?.[1]
+  return unit ? `${label} ${unit}` : label
+}
+
+/** The name the override editor and the read-only views give a spec field. */
+export function protocolOverrideFieldLabel(spec: Pick<ProtocolOverrideFieldSpec, 'path' | 'label'>): string {
+  return runtimeFieldLabelWithUnit(spec.path, spec.label)
+}
+
 /** Sections the editor renders from these specs. */
 export type ProtocolOverrideSpecSection = RuntimeProtocolSectionKey | 'websocket' | 'java_vuser'
 

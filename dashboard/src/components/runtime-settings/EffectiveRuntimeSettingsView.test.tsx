@@ -46,15 +46,17 @@ describe('EffectiveRuntimeSettingsView', () => {
     expect(orders).toBeTruthy()
     if (!orders) return
     expect(orders.textContent).toContain('Orders · soap')
-    expect(Array.from(orders.querySelectorAll('[data-canonical-group] > h6')).map(heading => heading.textContent)).toEqual([
-      'Target & identity',
-      'Security, proxy & auth',
-      'Protocol behavior & session',
-      'Other runtime settings',
-    ])
-    expect(entry('Orders', 'soap.version')?.textContent).toBe('SOAP version1.2Group override')
-    expect(entry('Orders', 'base_url')?.getAttribute('data-provenance')).toBe('scenario_default')
-    expect(entry('Orders', 'base_url')?.textContent).toContain('Scenario default')
+    const categoryHeadings = (scope: Element) => Array.from(scope.querySelectorAll('[data-canonical-group] > h6')).map(heading => heading.firstChild?.textContent)
+    expect(categoryHeadings(orders)).toEqual(['Security, proxy & auth', 'Protocol behavior & session'])
+    expect(entry('Orders', 'soap.version')?.textContent).toBe('SOAP versionSOAP 1.2Group override')
+    // The scenario defaults both groups share read once, above the groups.
+    const shared = container.querySelector('[data-testid="effective-runtime-shared"]')
+    expect(shared).toBeTruthy()
+    if (!shared) return
+    expect(categoryHeadings(shared)).toEqual(['Target & identity', 'Other runtime settings'])
+    expect(shared.querySelector('[data-runtime-path="base_url"]')?.getAttribute('data-provenance')).toBe('scenario_default')
+    expect(shared.querySelector('[data-runtime-path="base_url"]')?.textContent).toContain('Scenario default')
+    expect(container.querySelectorAll('[data-runtime-path="base_url"]')).toHaveLength(1)
     expect(entry('Browse', 'http.tls.max_version')?.textContent).toBe('TLS max version1.3Script value')
     expect(container.textContent).toContain("Settings not listed here run with the script's own values.")
   })
@@ -72,6 +74,53 @@ describe('EffectiveRuntimeSettingsView', () => {
     const reference = entry('Orders', 'env.HOST')
     expect(reference?.querySelector('.secret-reference code')?.textContent).toBe('{{secret.SHOP_HOST}}')
     expect(entry('Orders', 'http.proxy.url')?.textContent).toContain('http://***@proxy.example.test:8080')
+  })
+
+  it('collapses a group with no override of its own and counts each group overrides', async () => {
+    await render(
+      <EffectiveRuntimeSettingsView
+        groups={[
+          { name: 'Orders', row: { log: { level: 'debug' }, override_fields: ['log.level'] } },
+          { name: 'Browse' },
+          { name: 'Search' },
+        ]}
+        scenarioRow={{ base_url: 'https://shop.example.test' }}
+      />,
+    )
+    const group = (name: string) => container.querySelector<HTMLDetailsElement>(`details[data-group-name="${name}"]`)
+    expect(group('Orders')?.open).toBe(true)
+    expect(group('Browse')?.open).toBe(false)
+    expect(group('Browse')?.querySelector('[data-testid="effective-runtime-override-count"]')?.textContent).toBe('0 group overrides')
+    expect(group('Orders')?.querySelector('[data-testid="effective-runtime-override-count"]')?.textContent).toBe('1 group override')
+    expect(container.querySelectorAll('[data-runtime-path="base_url"]')).toHaveLength(1)
+  })
+
+  it('titles finished-run overrides apart from a summary that knows the script', async () => {
+    await render(<EffectiveRuntimeSettingsView groups={[{ name: 'Run', row: { base_url: 'https://a.example.test' } }]} />)
+    expect(container.querySelector('h4')?.textContent).toBe('Runtime overrides')
+    await render(<EffectiveRuntimeSettingsView groups={[{ name: 'Queued', scriptConfig: { base_url: 'https://a.example.test' } as ScriptConfig }]} />)
+    expect(container.querySelector('h4')?.textContent).toBe('Effective runtime settings')
+  })
+
+  it('follows the given heading level and labels each category with its group', async () => {
+    await render(
+      <EffectiveRuntimeSettingsView
+        groups={[{ name: 'Orders', row: { base_url: 'https://a.example.test', log: { level: 'debug' }, override_fields: ['base_url', 'log.level'] } }]}
+        showGroupNames={false}
+        headingLevel={3}
+      />,
+    )
+    expect(container.querySelector('h3')?.textContent).toBe('Runtime overrides')
+    expect(container.querySelector('h5, h6')).toBeNull()
+    expect(container.querySelector('[role="region"], section')).toBeNull()
+    const categories = Array.from(container.querySelectorAll('[data-canonical-group]'))
+    expect(categories.length).toBe(2)
+    for (const category of categories) {
+      expect(category.getAttribute('role')).toBe('group')
+      const heading = document.getElementById(category.getAttribute('aria-labelledby') ?? '')
+      expect(heading?.tagName).toBe('H4')
+      expect(heading?.textContent).toContain('(Orders)')
+    }
   })
 
   it('says a group without overrides runs with its script settings', async () => {

@@ -93,9 +93,12 @@ import { provenanceLabel } from './runtime-settings/scenarioOverrideValues'
 import { RUN_EVIDENCE_REDACTION_LABEL, RUN_EVIDENCE_REDACTION_NOTE } from './runEvidenceRedactionCopy'
 import {
   ARRIVAL_PROCESS_OPTIONS,
+  AUTH_TYPE_OPTIONS,
+  LOG_LEVEL_OPTIONS,
   LOG_MAX_RESPONSE_BYTES,
   MAX_ARRIVAL_BURSTINESS,
   PACING_TYPE_OPTIONS,
+  PROXY_MODE_OPTIONS,
   RETRY_BACKOFF_OPTIONS,
   RETRY_ON_OPTIONS,
   TERMINATION_MODE_OPTIONS,
@@ -308,23 +311,6 @@ function inheritOptionLabel(options: ReadonlyArray<{ value: string; label: strin
   const wanted = inherited.trim().toLowerCase()
   return inheritLabel(options.find(option => option.value.toLowerCase() === wanted)?.label ?? inherited)
 }
-
-const PROXY_MODE_OPTIONS: ReadonlyArray<{ value: string; label: string }> = [
-  { value: 'none', label: 'None' },
-  { value: 'system', label: 'System' },
-  { value: 'pac', label: 'PAC script' },
-  { value: 'custom', label: 'Custom' },
-]
-
-/** Auth types a group can choose; "None" (the explicit empty value) is offered apart from these. */
-const AUTH_TYPE_OPTIONS: ReadonlyArray<{ value: string; label: string }> = [
-  { value: 'basic', label: 'Basic' },
-  { value: 'bearer', label: 'Bearer' },
-  { value: 'ntlm', label: 'NTLM' },
-  { value: 'negotiate', label: 'Negotiate (NTLM)' },
-  { value: 'negotiate_any', label: 'Any challenge (Basic, Digest, NTLM, Negotiate)' },
-  { value: 'digest', label: 'Digest' },
-]
 
 /** A typed timeout: 0 (or less) means "no timeout override" to every protocol, so it returns the field to inherited. */
 function timeoutPatchValue(raw: string): number | undefined {
@@ -1807,9 +1793,7 @@ export default function RuntimeSettingsGroupEditor({
                   <span>Log level</span>
                   <select className="settings-input" value={draft.log?.level ?? draft.log_level ?? ''} onChange={event => patchLog({ level: event.target.value || undefined })}>
                     <option value="">Inherit</option>
-                    <option value="disabled">Disabled</option>
-                    <option value="standard">Standard</option>
-                    <option value="extended">Extended</option>
+                    {LOG_LEVEL_OPTIONS.map(option => <option key={option.value} value={option.value}>{option.label}</option>)}
                   </select>
                 </label>
               ))}

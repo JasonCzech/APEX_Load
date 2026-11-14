@@ -388,7 +388,7 @@ describe('TestExecutionScenarioPreview', () => {
     // The partial group lists only continue_on_error, so the run's snapshot setting applies.
     expect(cardValue('.scenario-script-detail-card', 'Snapshot on error')).toBe('Enabled (scenario default)')
     expect(cardValue('.scenario-setting-card', 'Iterations')).toBe('7')
-    expect(cardValue('.scenario-setting-card', 'Log level')).toBe('extended')
+    expect(cardValue('.scenario-setting-card', 'Log level')).toBe('Extended')
     expect(cardValue('.scenario-setting-card', 'Continue on error')).toBe('Script-level value not exposed')
     expect(cardValue('.scenario-setting-card', 'Browser Runtime')).toBe('iphone-15')
     const text = container.textContent || ''

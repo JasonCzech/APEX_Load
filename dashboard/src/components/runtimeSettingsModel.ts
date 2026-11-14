@@ -964,9 +964,13 @@ export function normalizeRuntimeOverrideFieldPath(raw: string): string | undefin
  * entry the model cannot parse is kept verbatim: the API accepted the stored row. */
 export function normalizeRuntimeOverrideFields(fields?: readonly string[]): string[] {
   const out: string[] = []
+  const seen = new Set<string>()
   for (const raw of fields ?? []) {
     const canonical = normalizeRuntimeOverrideFieldPath(raw) ?? (raw ?? '').trim()
-    if (canonical && !out.includes(canonical)) out.push(canonical)
+    if (canonical && !seen.has(canonical)) {
+      seen.add(canonical)
+      out.push(canonical)
+    }
   }
   return out
 }
@@ -1419,9 +1423,8 @@ function compactBrowserPaths(browser?: RuntimeBrowserSettings): string[] {
 function resolvePartialOverrideFields(o: PartialRuntimeSettingsOverride, listed?: readonly string[]): string[] {
   // expandWholeRuntimeOverridePaths: `browser` names the full section, so a row
   // carrying only the compact block lists the leaves that block sets.
-  const fields = normalizeRuntimeOverrideFields(listed).flatMap(field =>
-    field === 'browser' && !o.browser_config && o.browser ? compactBrowserPaths(o.browser) : [field])
-    .filter((field, index, all) => all.indexOf(field) === index)
+  const fields = [...new Set(normalizeRuntimeOverrideFields(listed).flatMap(field =>
+    field === 'browser' && !o.browser_config && o.browser ? compactBrowserPaths(o.browser) : [field]))]
   if (nonEmptyRecord(o.env) && !fields.some(field => pathCoveredBy(field, 'env'))) fields.push('env')
   if ((o.redaction_rules?.length ?? 0) > 0 && !fields.includes('redaction_rules')) fields.push('redaction_rules')
   // appendImplicitCompactOverrideFields: only the compact iterations alias implies
@@ -2028,19 +2031,42 @@ export function runtimeRowCoversPath(row: ScenarioRuntimeSettingsDraft | Partial
  * A listed java_vuser, and a listed env carrying keys, overlay the rows below them
  * (layerPathValue): a leaf they leave unset resolves through the lower rows.
  */
+type RuntimeRowStack = ReadonlyArray<ScenarioRuntimeSettingsDraft | PartialRuntimeSettingsOverride | undefined | null>
+
+/**
+ * Rows read once for many resolveRuntimeRowsValue calls: each row's canonical wire
+ * and field list are built here, not per path. Only for callers that do not change
+ * the rows while reading (the read-only effective summary).
+ */
+export interface PreparedRuntimeRows {
+  readonly prepared: true
+  readonly states: ReadonlyArray<PartialRuntimeState | undefined>
+}
+
+export function prepareRuntimeRows(rows: RuntimeRowStack): PreparedRuntimeRows {
+  return {
+    prepared: true,
+    states: rows.map(row => {
+      if (!row) return undefined
+      const legacy = row as PartialRuntimeSettingsOverride
+      return isPartialRuntimeDraft(row)
+        ? partialRuntimeState(row)
+        : { wire: canonicalLegacyOverride(legacy), fields: legacyRuntimeOverrideFields(legacy) } satisfies PartialRuntimeState
+    }),
+  }
+}
+
+function isPreparedRuntimeRows(rows: RuntimeRowStack | PreparedRuntimeRows): rows is PreparedRuntimeRows {
+  return (rows as PreparedRuntimeRows).prepared === true
+}
+
 export function resolveRuntimeRowsValue(
   path: string,
-  rows: ReadonlyArray<ScenarioRuntimeSettingsDraft | PartialRuntimeSettingsOverride | undefined | null>,
+  rows: RuntimeRowStack | PreparedRuntimeRows,
   base?: ScriptConfig,
 ): { index: number; value: unknown } {
   const canonical = normalizeRuntimeOverrideFieldPath(path) ?? path
-  const states = rows.map(row => {
-    if (!row) return undefined
-    const legacy = row as PartialRuntimeSettingsOverride
-    return isPartialRuntimeDraft(row)
-      ? partialRuntimeState(row)
-      : { wire: canonicalLegacyOverride(legacy), fields: legacyRuntimeOverrideFields(legacy) } satisfies PartialRuntimeState
-  })
+  const states = (isPreparedRuntimeRows(rows) ? rows : prepareRuntimeRows(rows)).states
   const blockFrom = (start: number): BlockPresentBelow => block => {
     for (let index = start; index < states.length; index++) {
       const state = states[index]
