@@ -399,3 +399,29 @@ describe('Appium secret references', () => {
     expect(container.querySelector<HTMLInputElement>('input')!.value).toBe('https://{{secret.CLOUD_USER}}:{{secret.CLOUD_KEY}}@hub/wd/hub')
   })
 })
+
+describe('WebSocket runtime section', () => {
+  function reconnectBox(): HTMLInputElement {
+    const label = Array.from(container.querySelectorAll('label')).find(candidate => candidate.textContent?.includes('Reconnect on failure'))
+    expect(label).toBeTruthy()
+    return label!.querySelector('input')!
+  }
+  const summary = () => Array.from(container.querySelectorAll('.section-toggle'))
+    .find(toggle => toggle.querySelector('.section-label')?.textContent === 'WebSocket Runtime')
+    ?.querySelector('.section-summary')?.textContent
+
+  it('shows reconnect on when unset, as the engine runs it, in both the summary and the checkbox', () => {
+    render(script('websocket', {}), 'websocket')
+    expect(reconnectBox().checked).toBe(true)
+    expect(summary()).toBe('Reconnect enabled')
+  })
+
+  it('saves an explicit false and reads it back as a single connection', () => {
+    const onUpdateField = render(script('websocket', { websocket: { reconnect: true } }), 'websocket')
+    click(reconnectBox())
+    expect(onUpdateField).toHaveBeenLastCalledWith('config.websocket', { reconnect: false })
+    render(script('websocket', { websocket: { reconnect: false } }), 'websocket')
+    expect(reconnectBox().checked).toBe(false)
+    expect(summary()).toBe('Single connection')
+  })
+})

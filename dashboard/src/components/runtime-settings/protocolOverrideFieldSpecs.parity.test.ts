@@ -137,6 +137,16 @@ describe('protocol override field specs parity with pkg/dsl/config_catalog.go', 
     expect(spec?.defaultValue).toBe(false)
   })
 
+  it('shows websocket reconnect inheriting the adapter default (on)', async () => {
+    // @ts-expect-error Vitest runs in Node, while the dashboard app intentionally omits Node types.
+    const { readFileSync } = await import('node:fs')
+    const catalog = readRepoFile('pkg/dsl/config_catalog.go', readFileSync)
+    const adapter = readRepoFile('pkg/protocol/websocket/websocket.go', readFileSync)
+    expect(adapter).toContain('w.reconnect = boolConfigDefault(config, "websocket_reconnect", true)')
+    expect(/Path:\s*"config\.websocket\.reconnect",[\s\S]*?Default:\s*true,/.test(catalog)).toBe(true)
+    expect(PROTOCOL_OVERRIDE_FIELD_SPECS.websocket.find(spec => spec.path === 'websocket.reconnect')?.defaultValue).toBe(true)
+  })
+
   it('shows the engine fallback, not the catalog default, as the inherit placeholder', async () => {
     // @ts-expect-error Vitest runs in Node, while the dashboard app intentionally omits Node types.
     const { readFileSync } = await import('node:fs')

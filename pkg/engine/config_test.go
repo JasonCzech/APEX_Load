@@ -1305,7 +1305,7 @@ func TestBuildProtoConfig_WebSocket(t *testing.T) {
 				Subprotocol:    "graphql-ws",
 				Origin:         "https://app.example.test",
 				Compression:    true,
-				Reconnect:      true,
+				Reconnect:      dsl.BoolPtr(true),
 			},
 		},
 	}

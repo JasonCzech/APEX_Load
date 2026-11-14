@@ -1869,7 +1869,7 @@ export function ScriptRuntimeSettingsView({
       <button className="section-toggle" onClick={() => selectRuntimeSettingsSection('websocket')}>
         <RuntimeSectionIcon section="websocket" />
         <span className="section-label">WebSocket Runtime</span>
-        <span className="section-summary">{script.config.websocket?.reconnect ? 'Reconnect enabled' : 'Single connection'}</span>
+        <span className="section-summary">{(script.config.websocket?.reconnect ?? true) ? 'Reconnect enabled' : 'Single connection'}</span>
         <span className="chevron">{runtimeSectionIsActive('websocket') ? '▾' : '▸'}</span>
       </button>
       {runtimeSectionIsActive('websocket') && (

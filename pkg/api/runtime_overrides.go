@@ -1328,6 +1328,20 @@ func applyRuntimeOverridesPartial(script *dsl.Script, overrides *RuntimeSettings
 	return nil
 }
 
+// partialOverrideListsField reports whether a partial row (non-empty
+// override_fields) lists exactly this canonical leaf path.
+func partialOverrideListsField(overrides *RuntimeSettingsOverride, canonicalPath string) bool {
+	if overrides == nil {
+		return false
+	}
+	for _, raw := range overrides.OverrideFields {
+		if path, err := normalizeOneRuntimeOverrideField(raw); err == nil && path == canonicalPath {
+			return true
+		}
+	}
+	return false
+}
+
 func overrideToScriptConfig(overrides *RuntimeSettingsOverride) dsl.ScriptConfig {
 	var cfg dsl.ScriptConfig
 	if overrides == nil {
@@ -1339,6 +1353,12 @@ func overrideToScriptConfig(overrides *RuntimeSettingsOverride) dsl.ScriptConfig
 	}
 	if overrides.WebSocket != nil {
 		cfg.WebSocket = *cloneViaJSON(overrides.WebSocket)
+	}
+	if cfg.WebSocket.Reconnect == nil && partialOverrideListsField(overrides, "websocket.reconnect") {
+		// reconnect was a plain omitempty bool, so a stored partial row that
+		// chose Disabled kept the path and lost the false. A listed path with
+		// no value is that explicit off (the editor reads it the same way).
+		cfg.WebSocket.Reconnect = dsl.BoolPtr(false)
 	}
 	if overrides.Pacing != nil {
 		cfg.Pacing = *overrides.Pacing

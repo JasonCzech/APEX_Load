@@ -3586,6 +3586,7 @@ paths:
                                 format: int64
                               reconnect:
                                 type: boolean
+                                nullable: true
                               subprotocol:
                                 type: string
                               write_timeout_ms:
@@ -21982,6 +21983,7 @@ paths:
                           format: int64
                         reconnect:
                           type: boolean
+                          nullable: true
                         subprotocol:
                           type: string
                         write_timeout_ms:
@@ -23467,6 +23469,7 @@ paths:
                               format: int64
                             reconnect:
                               type: boolean
+                              nullable: true
                             subprotocol:
                               type: string
                             write_timeout_ms:
@@ -24835,6 +24838,7 @@ paths:
                               format: int64
                             reconnect:
                               type: boolean
+                              nullable: true
                             subprotocol:
                               type: string
                             write_timeout_ms:
@@ -27067,6 +27071,7 @@ paths:
                               format: int64
                             reconnect:
                               type: boolean
+                              nullable: true
                             subprotocol:
                               type: string
                             write_timeout_ms:
@@ -29111,6 +29116,7 @@ paths:
                                 format: int64
                               reconnect:
                                 type: boolean
+                                nullable: true
                               subprotocol:
                                 type: string
                               write_timeout_ms:
@@ -68380,6 +68386,7 @@ paths:
                             format: int64
                           reconnect:
                             type: boolean
+                            nullable: true
                           subprotocol:
                             type: string
                           write_timeout_ms:
@@ -105189,6 +105196,7 @@ paths:
                           format: int64
                         reconnect:
                           type: boolean
+                          nullable: true
                         subprotocol:
                           type: string
                         write_timeout_ms:
@@ -106771,6 +106779,7 @@ paths:
                               format: int64
                             reconnect:
                               type: boolean
+                              nullable: true
                             subprotocol:
                               type: string
                             write_timeout_ms:
@@ -115512,6 +115521,7 @@ paths:
                                 format: int64
                               reconnect:
                                 type: boolean
+                                nullable: true
                               subprotocol:
                                 type: string
                               write_timeout_ms:
@@ -124569,6 +124579,7 @@ paths:
                                 format: int64
                               reconnect:
                                 type: boolean
+                                nullable: true
                               subprotocol:
                                 type: string
                               write_timeout_ms:
@@ -133621,6 +133632,7 @@ paths:
                                 format: int64
                               reconnect:
                                 type: boolean
+                                nullable: true
                               subprotocol:
                                 type: string
                               write_timeout_ms:
@@ -142685,6 +142697,7 @@ paths:
                                 format: int64
                               reconnect:
                                 type: boolean
+                                nullable: true
                               subprotocol:
                                 type: string
                               write_timeout_ms:
@@ -151749,6 +151762,7 @@ paths:
                                 format: int64
                               reconnect:
                                 type: boolean
+                                nullable: true
                               subprotocol:
                                 type: string
                               write_timeout_ms:
@@ -160813,6 +160827,7 @@ paths:
                                 format: int64
                               reconnect:
                                 type: boolean
+                                nullable: true
                               subprotocol:
                                 type: string
                               write_timeout_ms:
@@ -169877,6 +169892,7 @@ paths:
                                 format: int64
                               reconnect:
                                 type: boolean
+                                nullable: true
                               subprotocol:
                                 type: string
                               write_timeout_ms:
@@ -188812,6 +188828,7 @@ paths:
                                   format: int64
                                 reconnect:
                                   type: boolean
+                                  nullable: true
                                 subprotocol:
                                   type: string
                                 write_timeout_ms:
@@ -190431,6 +190448,7 @@ paths:
                                 format: int64
                               reconnect:
                                 type: boolean
+                                nullable: true
                               subprotocol:
                                 type: string
                               write_timeout_ms:
@@ -191729,6 +191747,7 @@ paths:
                           format: int64
                         reconnect:
                           type: boolean
+                          nullable: true
                         subprotocol:
                           type: string
                         write_timeout_ms:
@@ -194512,6 +194531,7 @@ paths:
                                 format: int64
                               reconnect:
                                 type: boolean
+                                nullable: true
                               subprotocol:
                                 type: string
                               write_timeout_ms:
@@ -195751,6 +195771,7 @@ paths:
                                       format: int64
                                     reconnect:
                                       type: boolean
+                                      nullable: true
                                     subprotocol:
                                       type: string
                                     write_timeout_ms:
@@ -198876,6 +198897,7 @@ paths:
                                 format: int64
                               reconnect:
                                 type: boolean
+                                nullable: true
                               subprotocol:
                                 type: string
                               write_timeout_ms:
@@ -200115,6 +200137,7 @@ paths:
                                       format: int64
                                     reconnect:
                                       type: boolean
+                                      nullable: true
                                     subprotocol:
                                       type: string
                                     write_timeout_ms:
@@ -202025,6 +202048,7 @@ paths:
                                     format: int64
                                   reconnect:
                                     type: boolean
+                                    nullable: true
                                   subprotocol:
                                     type: string
                                   write_timeout_ms:
@@ -203704,6 +203728,7 @@ paths:
                                 format: int64
                               reconnect:
                                 type: boolean
+                                nullable: true
                               subprotocol:
                                 type: string
                               write_timeout_ms:
@@ -205002,6 +205027,7 @@ paths:
                           format: int64
                         reconnect:
                           type: boolean
+                          nullable: true
                         subprotocol:
                           type: string
                         write_timeout_ms:
@@ -207784,6 +207810,7 @@ paths:
                             format: int64
                           reconnect:
                             type: boolean
+                            nullable: true
                           subprotocol:
                             type: string
                           write_timeout_ms:
@@ -209023,6 +209050,7 @@ paths:
                                   format: int64
                                 reconnect:
                                   type: boolean
+                                  nullable: true
                                 subprotocol:
                                   type: string
                                 write_timeout_ms:
@@ -212023,6 +212051,7 @@ paths:
                             format: int64
                           reconnect:
                             type: boolean
+                            nullable: true
                           subprotocol:
                             type: string
                           write_timeout_ms:
@@ -213262,6 +213291,7 @@ paths:
                                   format: int64
                                 reconnect:
                                   type: boolean
+                                  nullable: true
                                 subprotocol:
                                   type: string
                                 write_timeout_ms:
@@ -217154,6 +217184,7 @@ paths:
                             format: int64
                           reconnect:
                             type: boolean
+                            nullable: true
                           subprotocol:
                             type: string
                           write_timeout_ms:
@@ -218393,6 +218424,7 @@ paths:
                                   format: int64
                                 reconnect:
                                   type: boolean
+                                  nullable: true
                                 subprotocol:
                                   type: string
                                 write_timeout_ms:
@@ -220635,6 +220667,7 @@ paths:
                                 format: int64
                               reconnect:
                                 type: boolean
+                                nullable: true
                               subprotocol:
                                 type: string
                               write_timeout_ms:
@@ -224897,6 +224930,7 @@ paths:
                               format: int64
                             reconnect:
                               type: boolean
+                              nullable: true
                             subprotocol:
                               type: string
                             write_timeout_ms:
@@ -227355,6 +227389,7 @@ paths:
                                 format: int64
                               reconnect:
                                 type: boolean
+                                nullable: true
                               subprotocol:
                                 type: string
                               write_timeout_ms:
@@ -230015,6 +230050,7 @@ paths:
                                 format: int64
                               reconnect:
                                 type: boolean
+                                nullable: true
                               subprotocol:
                                 type: string
                               write_timeout_ms:
@@ -232223,6 +232259,7 @@ paths:
                               format: int64
                             reconnect:
                               type: boolean
+                              nullable: true
                             subprotocol:
                               type: string
                             write_timeout_ms:
@@ -234681,6 +234718,7 @@ paths:
                                 format: int64
                               reconnect:
                                 type: boolean
+                                nullable: true
                               subprotocol:
                                 type: string
                               write_timeout_ms:
@@ -236721,6 +236759,7 @@ paths:
                                 format: int64
                               reconnect:
                                 type: boolean
+                                nullable: true
                               subprotocol:
                                 type: string
                               write_timeout_ms:
@@ -238019,6 +238058,7 @@ paths:
                           format: int64
                         reconnect:
                           type: boolean
+                          nullable: true
                         subprotocol:
                           type: string
                         write_timeout_ms:
@@ -257919,6 +257959,7 @@ paths:
                                       format: int64
                                     reconnect:
                                       type: boolean
+                                      nullable: true
                                     subprotocol:
                                       type: string
                                     write_timeout_ms:
@@ -260349,6 +260390,7 @@ paths:
                               format: int64
                             reconnect:
                               type: boolean
+                              nullable: true
                             subprotocol:
                               type: string
                             write_timeout_ms:
@@ -263415,6 +263457,7 @@ paths:
                                     format: int64
                                   reconnect:
                                     type: boolean
+                                    nullable: true
                                   subprotocol:
                                     type: string
                                   write_timeout_ms:
@@ -266654,6 +266697,7 @@ paths:
                                     format: int64
                                   reconnect:
                                     type: boolean
+                                    nullable: true
                                   subprotocol:
                                     type: string
                                   write_timeout_ms:
@@ -268695,6 +268739,7 @@ paths:
                                     format: int64
                                   reconnect:
                                     type: boolean
+                                    nullable: true
                                   subprotocol:
                                     type: string
                                   write_timeout_ms:
@@ -271093,6 +271138,7 @@ paths:
                               format: int64
                             reconnect:
                               type: boolean
+                              nullable: true
                             subprotocol:
                               type: string
                             write_timeout_ms:
@@ -274156,6 +274202,7 @@ paths:
                                 format: int64
                               reconnect:
                                 type: boolean
+                                nullable: true
                               subprotocol:
                                 type: string
                               write_timeout_ms:
@@ -277300,6 +277347,7 @@ paths:
                                 format: int64
                               reconnect:
                                 type: boolean
+                                nullable: true
                               subprotocol:
                                 type: string
                               write_timeout_ms:
@@ -279613,6 +279661,7 @@ paths:
                               format: int64
                             reconnect:
                               type: boolean
+                              nullable: true
                             subprotocol:
                               type: string
                             write_timeout_ms:
@@ -284399,6 +284448,7 @@ paths:
                           format: int64
                         reconnect:
                           type: boolean
+                          nullable: true
                         subprotocol:
                           type: string
                         write_timeout_ms:
@@ -285657,6 +285707,7 @@ paths:
                               format: int64
                             reconnect:
                               type: boolean
+                              nullable: true
                             subprotocol:
                               type: string
                             write_timeout_ms:
@@ -291375,6 +291426,7 @@ paths:
                                 format: int64
                               reconnect:
                                 type: boolean
+                                nullable: true
                               subprotocol:
                                 type: string
                               write_timeout_ms:
@@ -293399,6 +293451,7 @@ paths:
                                 format: int64
                               reconnect:
                                 type: boolean
+                                nullable: true
                               subprotocol:
                                 type: string
                               write_timeout_ms:
@@ -297107,6 +297160,7 @@ paths:
                                 format: int64
                               reconnect:
                                 type: boolean
+                                nullable: true
                               subprotocol:
                                 type: string
                               write_timeout_ms:
@@ -299131,6 +299185,7 @@ paths:
                                 format: int64
                               reconnect:
                                 type: boolean
+                                nullable: true
                               subprotocol:
                                 type: string
                               write_timeout_ms:
@@ -302733,6 +302788,7 @@ paths:
                           format: int64
                         reconnect:
                           type: boolean
+                          nullable: true
                         subprotocol:
                           type: string
                         write_timeout_ms:
@@ -303947,6 +304003,7 @@ paths:
                               format: int64
                             reconnect:
                               type: boolean
+                              nullable: true
                             subprotocol:
                               type: string
                             write_timeout_ms:
@@ -306276,6 +306333,7 @@ paths:
                           format: int64
                         reconnect:
                           type: boolean
+                          nullable: true
                         subprotocol:
                           type: string
                         write_timeout_ms:
@@ -307534,6 +307592,7 @@ paths:
                               format: int64
                             reconnect:
                               type: boolean
+                              nullable: true
                             subprotocol:
                               type: string
                             write_timeout_ms:
@@ -313036,6 +313095,7 @@ paths:
                                 format: int64
                               reconnect:
                                 type: boolean
+                                nullable: true
                               subprotocol:
                                 type: string
                               write_timeout_ms:
@@ -316995,6 +317055,7 @@ paths:
                                 format: int64
                               reconnect:
                                 type: boolean
+                                nullable: true
                               subprotocol:
                                 type: string
                               write_timeout_ms:
@@ -319052,6 +319113,7 @@ paths:
                                 format: int64
                               reconnect:
                                 type: boolean
+                                nullable: true
                               subprotocol:
                                 type: string
                               write_timeout_ms:
@@ -321208,6 +321270,7 @@ paths:
                                 format: int64
                               reconnect:
                                 type: boolean
+                                nullable: true
                               subprotocol:
                                 type: string
                               write_timeout_ms:
@@ -323267,6 +323330,7 @@ paths:
                               format: int64
                             reconnect:
                               type: boolean
+                              nullable: true
                             subprotocol:
                               type: string
                             write_timeout_ms:
@@ -325270,6 +325334,7 @@ paths:
                                 format: int64
                               reconnect:
                                 type: boolean
+                                nullable: true
                               subprotocol:
                                 type: string
                               write_timeout_ms:
@@ -329392,6 +329457,7 @@ paths:
                                 format: int64
                               reconnect:
                                 type: boolean
+                                nullable: true
                               subprotocol:
                                 type: string
                               write_timeout_ms:
@@ -331893,6 +331959,7 @@ paths:
                               format: int64
                             reconnect:
                               type: boolean
+                              nullable: true
                             subprotocol:
                               type: string
                             write_timeout_ms:
@@ -336420,6 +336487,7 @@ paths:
                               format: int64
                             reconnect:
                               type: boolean
+                              nullable: true
                             subprotocol:
                               type: string
                             write_timeout_ms:
@@ -338435,6 +338503,7 @@ paths:
                                 format: int64
                               reconnect:
                                 type: boolean
+                                nullable: true
                               subprotocol:
                                 type: string
                               write_timeout_ms:
@@ -340690,6 +340759,7 @@ paths:
                                 format: int64
                               reconnect:
                                 type: boolean
+                                nullable: true
                               subprotocol:
                                 type: string
                               write_timeout_ms:
@@ -343063,6 +343133,7 @@ paths:
                           format: int64
                         reconnect:
                           type: boolean
+                          nullable: true
                         subprotocol:
                           type: string
                         write_timeout_ms:
@@ -344321,6 +344392,7 @@ paths:
                               format: int64
                             reconnect:
                               type: boolean
+                              nullable: true
                             subprotocol:
                               type: string
                             write_timeout_ms:
@@ -348793,6 +348865,7 @@ paths:
                               format: int64
                             reconnect:
                               type: boolean
+                              nullable: true
                             subprotocol:
                               type: string
                             write_timeout_ms:
@@ -351976,6 +352049,7 @@ paths:
                                 format: int64
                               reconnect:
                                 type: boolean
+                                nullable: true
                               subprotocol:
                                 type: string
                               write_timeout_ms:
@@ -353889,6 +353963,7 @@ paths:
                                 format: int64
                               reconnect:
                                 type: boolean
+                                nullable: true
                               subprotocol:
                                 type: string
                               write_timeout_ms:
@@ -356249,6 +356324,7 @@ paths:
                                 format: int64
                               reconnect:
                                 type: boolean
+                                nullable: true
                               subprotocol:
                                 type: string
                               write_timeout_ms:
@@ -358150,6 +358226,7 @@ paths:
                                 format: int64
                               reconnect:
                                 type: boolean
+                                nullable: true
                               subprotocol:
                                 type: string
                               write_timeout_ms:
@@ -360184,6 +360261,7 @@ paths:
                               format: int64
                             reconnect:
                               type: boolean
+                              nullable: true
                             subprotocol:
                               type: string
                             write_timeout_ms:
@@ -362274,6 +362352,7 @@ paths:
                                 format: int64
                               reconnect:
                                 type: boolean
+                                nullable: true
                               subprotocol:
                                 type: string
                               write_timeout_ms:
@@ -364981,6 +365060,7 @@ paths:
                                 format: int64
                               reconnect:
                                 type: boolean
+                                nullable: true
                               subprotocol:
                                 type: string
                               write_timeout_ms:
@@ -368214,6 +368294,7 @@ paths:
                               format: int64
                             reconnect:
                               type: boolean
+                              nullable: true
                             subprotocol:
                               type: string
                             write_timeout_ms:
@@ -370741,6 +370822,7 @@ paths:
                               format: int64
                             reconnect:
                               type: boolean
+                              nullable: true
                             subprotocol:
                               type: string
                             write_timeout_ms:
@@ -374486,6 +374568,7 @@ paths:
                                     format: int64
                                   reconnect:
                                     type: boolean
+                                    nullable: true
                                   subprotocol:
                                     type: string
                                   write_timeout_ms:
@@ -376514,6 +376597,7 @@ paths:
                                     format: int64
                                   reconnect:
                                     type: boolean
+                                    nullable: true
                                   subprotocol:
                                     type: string
                                   write_timeout_ms:
@@ -378474,6 +378558,7 @@ paths:
                                       format: int64
                                     reconnect:
                                       type: boolean
+                                      nullable: true
                                     subprotocol:
                                       type: string
                                     write_timeout_ms:
@@ -380228,6 +380313,7 @@ paths:
                                       format: int64
                                     reconnect:
                                       type: boolean
+                                      nullable: true
                                     subprotocol:
                                       type: string
                                     write_timeout_ms:
@@ -382368,6 +382454,7 @@ paths:
                                     format: int64
                                   reconnect:
                                     type: boolean
+                                    nullable: true
                                   subprotocol:
                                     type: string
                                   write_timeout_ms:
@@ -384396,6 +384483,7 @@ paths:
                                     format: int64
                                   reconnect:
                                     type: boolean
+                                    nullable: true
                                   subprotocol:
                                     type: string
                                   write_timeout_ms:
@@ -386356,6 +386444,7 @@ paths:
                                       format: int64
                                     reconnect:
                                       type: boolean
+                                      nullable: true
                                     subprotocol:
                                       type: string
                                     write_timeout_ms:
@@ -388110,6 +388199,7 @@ paths:
                                       format: int64
                                     reconnect:
                                       type: boolean
+                                      nullable: true
                                     subprotocol:
                                       type: string
                                     write_timeout_ms:
@@ -390723,6 +390813,7 @@ paths:
                               format: int64
                             reconnect:
                               type: boolean
+                              nullable: true
                             subprotocol:
                               type: string
                             write_timeout_ms:
@@ -392716,6 +392807,7 @@ paths:
                                 format: int64
                               reconnect:
                                 type: boolean
+                                nullable: true
                               subprotocol:
                                 type: string
                               write_timeout_ms:
@@ -394918,6 +395010,7 @@ paths:
                               format: int64
                             reconnect:
                               type: boolean
+                              nullable: true
                             subprotocol:
                               type: string
                             write_timeout_ms:
@@ -396746,6 +396839,7 @@ paths:
                                 format: int64
                               reconnect:
                                 type: boolean
+                                nullable: true
                               subprotocol:
                                 type: string
                               write_timeout_ms:
@@ -398481,6 +398575,7 @@ paths:
                               format: int64
                             reconnect:
                               type: boolean
+                              nullable: true
                             subprotocol:
                               type: string
                             write_timeout_ms:
@@ -400669,6 +400764,7 @@ paths:
                           format: int64
                         reconnect:
                           type: boolean
+                          nullable: true
                         subprotocol:
                           type: string
                         write_timeout_ms:
@@ -401883,6 +401979,7 @@ paths:
                               format: int64
                             reconnect:
                               type: boolean
+                              nullable: true
                             subprotocol:
                               type: string
                             write_timeout_ms:
@@ -404206,6 +404303,7 @@ paths:
                           format: int64
                         reconnect:
                           type: boolean
+                          nullable: true
                         subprotocol:
                           type: string
                         write_timeout_ms:
@@ -405464,6 +405562,7 @@ paths:
                               format: int64
                             reconnect:
                               type: boolean
+                              nullable: true
                             subprotocol:
                               type: string
                             write_timeout_ms:
@@ -409940,6 +410039,7 @@ paths:
                               format: int64
                             reconnect:
                               type: boolean
+                              nullable: true
                             subprotocol:
                               type: string
                             write_timeout_ms:
@@ -411949,6 +412049,7 @@ paths:
                               format: int64
                             reconnect:
                               type: boolean
+                              nullable: true
                             subprotocol:
                               type: string
                             write_timeout_ms:
@@ -413933,6 +414034,7 @@ paths:
                                     format: int64
                                   reconnect:
                                     type: boolean
+                                    nullable: true
                                   subprotocol:
                                     type: string
                                   write_timeout_ms:
@@ -415953,6 +416055,7 @@ paths:
                                     format: int64
                                   reconnect:
                                     type: boolean
+                                    nullable: true
                                   subprotocol:
                                     type: string
                                   write_timeout_ms:
@@ -418386,6 +418489,7 @@ paths:
                               format: int64
                             reconnect:
                               type: boolean
+                              nullable: true
                             subprotocol:
                               type: string
                             write_timeout_ms:
@@ -421088,6 +421192,7 @@ paths:
                               format: int64
                             reconnect:
                               type: boolean
+                              nullable: true
                             subprotocol:
                               type: string
                             write_timeout_ms:
@@ -433035,6 +433140,7 @@ paths:
                                 format: int64
                               reconnect:
                                 type: boolean
+                                nullable: true
                               subprotocol:
                                 type: string
                               write_timeout_ms:
@@ -434353,6 +434459,7 @@ paths:
                           format: int64
                         reconnect:
                           type: boolean
+                          nullable: true
                         subprotocol:
                           type: string
                         write_timeout_ms:
@@ -439690,6 +439797,7 @@ paths:
                                   format: int64
                                 reconnect:
                                   type: boolean
+                                  nullable: true
                                 subprotocol:
                                   type: string
                                 write_timeout_ms:
@@ -457237,6 +457345,7 @@ paths:
                             format: int64
                           reconnect:
                             type: boolean
+                            nullable: true
                           subprotocol:
                             type: string
                           write_timeout_ms:
@@ -463209,6 +463318,7 @@ paths:
                                   format: int64
                                 reconnect:
                                   type: boolean
+                                  nullable: true
                                 subprotocol:
                                   type: string
                                 write_timeout_ms:
@@ -480756,6 +480866,7 @@ paths:
                             format: int64
                           reconnect:
                             type: boolean
+                            nullable: true
                           subprotocol:
                             type: string
                           write_timeout_ms:
@@ -490241,6 +490352,7 @@ paths:
                                 format: int64
                               reconnect:
                                 type: boolean
+                                nullable: true
                               subprotocol:
                                 type: string
                               write_timeout_ms:
@@ -493804,6 +493916,7 @@ paths:
                                 format: int64
                               reconnect:
                                 type: boolean
+                                nullable: true
                               subprotocol:
                                 type: string
                               write_timeout_ms:
@@ -544835,6 +544948,7 @@ paths:
                                   format: int64
                                 reconnect:
                                   type: boolean
+                                  nullable: true
                                 subprotocol:
                                   type: string
                                 write_timeout_ms:
@@ -562382,6 +562496,7 @@ paths:
                             format: int64
                           reconnect:
                             type: boolean
+                            nullable: true
                           subprotocol:
                             type: string
                           write_timeout_ms:
@@ -568187,6 +568302,7 @@ paths:
                                   format: int64
                                 reconnect:
                                   type: boolean
+                                  nullable: true
                                 subprotocol:
                                   type: string
                                 write_timeout_ms:
@@ -585734,6 +585850,7 @@ paths:
                             format: int64
                           reconnect:
                             type: boolean
+                            nullable: true
                           subprotocol:
                             type: string
                           write_timeout_ms:
@@ -588752,6 +588869,7 @@ paths:
                             format: int64
                           reconnect:
                             type: boolean
+                            nullable: true
                           subprotocol:
                             type: string
                           write_timeout_ms:
@@ -590079,6 +590197,7 @@ paths:
                             format: int64
                           reconnect:
                             type: boolean
+                            nullable: true
                           subprotocol:
                             type: string
                           write_timeout_ms:
@@ -591364,6 +591483,7 @@ paths:
                             format: int64
                           reconnect:
                             type: boolean
+                            nullable: true
                           subprotocol:
                             type: string
                           write_timeout_ms:
@@ -592649,6 +592769,7 @@ paths:
                             format: int64
                           reconnect:
                             type: boolean
+                            nullable: true
                           subprotocol:
                             type: string
                           write_timeout_ms:
@@ -593984,6 +594105,7 @@ paths:
                           format: int64
                         reconnect:
                           type: boolean
+                          nullable: true
                         subprotocol:
                           type: string
                         write_timeout_ms:
@@ -595291,6 +595413,7 @@ paths:
                             format: int64
                           reconnect:
                             type: boolean
+                            nullable: true
                           subprotocol:
                             type: string
                           write_timeout_ms:
@@ -600441,6 +600564,7 @@ paths:
                                   format: int64
                                 reconnect:
                                   type: boolean
+                                  nullable: true
                                 subprotocol:
                                   type: string
                                 write_timeout_ms:
@@ -617988,6 +618112,7 @@ paths:
                             format: int64
                           reconnect:
                             type: boolean
+                            nullable: true
                           subprotocol:
                             type: string
                           write_timeout_ms:
@@ -620977,6 +621102,7 @@ paths:
                                 format: int64
                               reconnect:
                                 type: boolean
+                                nullable: true
                               subprotocol:
                                 type: string
                               write_timeout_ms:
@@ -622959,6 +623085,7 @@ paths:
                                 format: int64
                               reconnect:
                                 type: boolean
+                                nullable: true
                               subprotocol:
                                 type: string
                               write_timeout_ms:
@@ -624942,6 +625069,7 @@ paths:
                                   format: int64
                                 reconnect:
                                   type: boolean
+                                  nullable: true
                                 subprotocol:
                                   type: string
                                 write_timeout_ms:
@@ -651239,6 +651367,7 @@ paths:
                                 format: int64
                               reconnect:
                                 type: boolean
+                                nullable: true
                               subprotocol:
                                 type: string
                               write_timeout_ms:
@@ -652557,6 +652686,7 @@ paths:
                           format: int64
                         reconnect:
                           type: boolean
+                          nullable: true
                         subprotocol:
                           type: string
                         write_timeout_ms:
@@ -654233,6 +654363,7 @@ paths:
                                   format: int64
                                 reconnect:
                                   type: boolean
+                                  nullable: true
                                 subprotocol:
                                   type: string
                                 write_timeout_ms:
@@ -656254,6 +656385,7 @@ paths:
                           format: int64
                         reconnect:
                           type: boolean
+                          nullable: true
                         subprotocol:
                           type: string
                         write_timeout_ms:

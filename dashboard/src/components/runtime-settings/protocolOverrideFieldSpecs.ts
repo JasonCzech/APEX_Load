@@ -265,7 +265,8 @@ export const PROTOCOL_OVERRIDE_FIELD_SPECS: Readonly<Record<ProtocolOverrideSpec
     { path: 'websocket.subprotocol', label: 'WebSocket subprotocol', kind: 'text', group: 'WebSocket' },
     { path: 'websocket.origin', label: 'WebSocket Origin header', kind: 'text', group: 'WebSocket' },
     { path: 'websocket.compression', label: 'Enable per-message deflate compression', kind: 'bool', group: 'WebSocket' },
-    { path: 'websocket.reconnect', label: 'Reconnect on unexpected close', kind: 'bool', group: 'WebSocket' },
+    // The adapter reconnects when no layer sets the value (pkg/protocol/websocket).
+    { path: 'websocket.reconnect', label: 'Reconnect on unexpected close', kind: 'bool', group: 'WebSocket', defaultValue: true },
   ],
   java_vuser: [
     { path: 'java_vuser.startup_timeout_ms', label: 'JVM startup timeout', kind: 'number', group: 'Java Env', defaultValue: 30000 },

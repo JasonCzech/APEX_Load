@@ -460,7 +460,9 @@ type WebSocketConfig struct {
 	Subprotocol        string `json:"subprotocol,omitempty"`
 	Origin             string `json:"origin,omitempty"`
 	Compression        bool   `json:"compression,omitempty"`
-	Reconnect          bool   `json:"reconnect,omitempty"`
+	// Reconnect nil keeps the adapter default (reconnect on); an explicit
+	// false makes a dropped connection fail the step.
+	Reconnect *bool `json:"reconnect,omitempty"`
 }
 
 type GRPCConfig struct {

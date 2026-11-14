@@ -160,9 +160,11 @@ export function renderProtocolOverrideFields({ section, effectiveAt, inheritedAt
     const { path } = spec
     switch (spec.kind) {
       case 'bool': {
-        // Every boolean in these sections is a plain Go bool: the server drops
+        // Most booleans in these sections are plain Go bools: the server drops
         // false (omitempty) and keeps the path, so a covered path with no value
-        // is an explicit Disabled.
+        // is an explicit Disabled. websocket.reconnect is a *bool that keeps an
+        // explicit false; the server reads a listed path with no value (a row
+        // saved before it kept false) as Disabled too.
         const value = overridden(path) ? Boolean(overrideValue(path)) : undefined
         const below = inheritedAt(path)
         return (

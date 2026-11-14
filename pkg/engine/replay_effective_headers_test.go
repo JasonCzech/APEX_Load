@@ -225,7 +225,7 @@ func TestReplayWebSocketRejectedReconnectRetainsHandshake(t *testing.T) {
 	for _, debug := range []bool{true, false} {
 		count = 0
 		config := dsl.ScriptConfig{BaseURL: server.URL, ErrorHandling: dsl.ErrorHandlingConfig{ContinueOnError: dsl.ContinueOnErrorValue(true)}}
-		config.WebSocket.Reconnect = true
+		config.WebSocket.Reconnect = dsl.BoolPtr(true)
 		config.HTTP.DefaultHeaders = map[string]string{"X-Default": secret}
 		actions := []dsl.Action{{Name: "connect", Type: "ws_connect", Target: "/socket", HeaderList: dsl.HeaderList{{Name: "X-Multi", Value: "one"}, {Name: "X-Multi", Value: "two"}}}, {Name: "receive", Type: "ws_receive"}, {Name: "send", Type: "ws_send", Body: "hello", Target: "/different"}}
 		var progress *ReplayActionEvent

@@ -72,6 +72,9 @@ func TestConfigCatalogDefaultsMatchRuntimeBehavior(t *testing.T) {
 		{"config.http.max_idle_conns", httpcontract.DefaultMaxIdleConns},
 		{"config.http.traceparent_sampled", true},
 		{"config.soap.fault_handling.fail_on_fault", false},
+		// The WebSocket adapter reconnects when the key is absent
+		// (pkg/protocol/websocket boolConfigDefault(..., true)).
+		{"config.websocket.reconnect", true},
 		{"config.browser.viewport.width", browsercontract.DefaultViewportWidth},
 		{"config.browser.viewport.height", browsercontract.DefaultViewportHeight},
 		// Unset means a behaviour no explicit value reproduces, so the catalog

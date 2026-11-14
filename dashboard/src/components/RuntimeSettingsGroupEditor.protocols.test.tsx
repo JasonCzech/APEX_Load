@@ -334,6 +334,12 @@ describe('RuntimeSettingsGroupEditor protocol override tabs', () => {
     expect(latest).toBeUndefined()
   })
 
+  it('shows websocket reconnect inheriting on when no layer sets it', () => {
+    mount({ group: { name: 'Socket', scriptId: 'w1', protocol: 'websocket', scriptConfig: { base_url: '', websocket: { read_timeout_ms: 15000 } } } })
+    clickTab('WebSocket')
+    expect(control<HTMLSelectElement>('Reconnect on unexpected close', 'select').options[0].textContent).toBe('Inherit (Enabled)')
+  })
+
   it('edits every websocket field as its own listed path', () => {
     mount({ group: { name: 'Socket', scriptId: 'w1', protocol: 'websocket', scriptConfig: { base_url: '', websocket: { read_timeout_ms: 15000, reconnect: true } } } })
     clickTab('WebSocket')

@@ -238,8 +238,10 @@ func appendWebSocketConfig(cfg map[string]any, script *dsl.Script) {
 	if webSocketCfg.Compression {
 		cfg["websocket_compression"] = true
 	}
-	if webSocketCfg.Reconnect {
-		cfg["websocket_reconnect"] = true
+	// The adapter reconnects when the key is absent, so an explicit false
+	// must be sent for "off" to take effect.
+	if webSocketCfg.Reconnect != nil {
+		cfg["websocket_reconnect"] = *webSocketCfg.Reconnect
 	}
 }
 
