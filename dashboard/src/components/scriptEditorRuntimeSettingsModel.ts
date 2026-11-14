@@ -110,6 +110,14 @@ export interface RuntimeProtocolCapabilities {
   requiresBaseURL: boolean
   soap: boolean
   webSocket: boolean
+  /** WebSocket runtime settings apply: a WebSocket script, or an HTTP script
+   *  whose ws_* steps run on config.websocket. */
+  webSocketSettings: boolean
+}
+
+export interface RuntimeProtocolContext {
+  /** The script has ws_* steps (see scriptUsesWebSocketSteps). */
+  webSocketSteps?: boolean
 }
 
 export interface ScriptRuntimeSummary {
@@ -128,7 +136,7 @@ export interface RuntimeReviewSummary {
   warnings: string[]
 }
 
-export function getRuntimeProtocolCapabilities(protocol: string): RuntimeProtocolCapabilities {
+export function getRuntimeProtocolCapabilities(protocol: string, context: RuntimeProtocolContext = {}): RuntimeProtocolCapabilities {
   const normalized = protocol.trim().toLowerCase()
   const browser = normalized === 'browser'
   const http = normalized === 'http' || normalized === 'http/1.1' || normalized === 'http/2' || normalized === 'http/3'
@@ -161,16 +169,17 @@ export function getRuntimeProtocolCapabilities(protocol: string): RuntimeProtoco
     requiresBaseURL: !jms && !kafka && !database && !network && !javaVuser && !appium,
     soap,
     webSocket: normalized === 'websocket',
+    webSocketSettings: normalized === 'websocket' || (http && Boolean(context.webSocketSteps)),
   }
 }
 
-export function runtimeSettingsSectionIsAvailable(section: RuntimeSettingsSectionId, protocol: string): boolean {
-  const capability = getRuntimeProtocolCapabilities(protocol)
+export function runtimeSettingsSectionIsAvailable(section: RuntimeSettingsSectionId, protocol: string, context: RuntimeProtocolContext = {}): boolean {
+  const capability = getRuntimeProtocolCapabilities(protocol, context)
   switch (section) {
     case 'jms': return capability.jms
     case 'kafka': return capability.kafka
     case 'eventhubs': return capability.eventHubs
-    case 'websocket': return capability.webSocket
+    case 'websocket': return capability.webSocketSettings
     case 'grpc': return capability.grpc
     case 'database': return capability.database
     case 'network': return capability.network

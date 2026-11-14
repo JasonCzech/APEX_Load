@@ -6,6 +6,7 @@ import {
   effectiveRuntimeValue,
   isPartialRuntimeDraft,
   isRuntimeProtocolSectionApplicable,
+  isExchangeCaptureApplicable,
   isRuntimeDraftEmpty,
   isRuntimeFieldApplicable,
   overrideFieldValue,
@@ -62,6 +63,13 @@ export function copyRuntimeSettingsForProtocol(
   if (!isRuntimeFieldApplicable('websocket', protocol)) copy.websocket = undefined
   if (!isRuntimeFieldApplicable('web_runtime', protocol)) copy.web_runtime = undefined
   if (!isRuntimeFieldApplicable('java_vuser', protocol)) copy.java_vuser = undefined
+  if (copy.results?.message_detail !== undefined && !isExchangeCaptureApplicable(protocol)) {
+    // Exchange capture is HTTP-family only; the universal property analytics
+    // and CSV exports of the section still copy.
+    const results = { ...copy.results }
+    delete results.message_detail
+    copy.results = Object.keys(results).length > 0 ? results : undefined
+  }
   // runtimeProtocolFieldApplies: a native protocol section reaches only its own protocol.
   for (const section of RUNTIME_PROTOCOL_OVERRIDE_SECTIONS) {
     if (!isRuntimeProtocolSectionApplicable(section, protocol)) copy[section] = undefined
@@ -542,9 +550,13 @@ export function applyEffectiveRuntimeSettingsToGroupsWithReport<T extends Runtim
           redaction_rules: targetRedactionRules === undefined ? undefined : structuredClone(targetRedactionRules),
         }
       : undefined
-    let runtimeSettings: ScenarioRuntimeSettingsDraft | undefined = copied
+    const ownExchangeCapture = !isExchangeCaptureApplicable(protocol) ? group.runtimeSettings?.results?.message_detail : undefined
+    const copiedWithOwnCapture = copied && ownExchangeCapture !== undefined
+      ? { ...copied, results: { ...copied.results, message_detail: structuredClone(ownExchangeCapture) } }
+      : copied
+    let runtimeSettings: ScenarioRuntimeSettingsDraft | undefined = copiedWithOwnCapture
       ? keepTargetSOAPCredentials(
-          { ...copied, env: protectedTargetFields?.env, redaction_rules: protectedTargetFields?.redaction_rules },
+          { ...copiedWithOwnCapture, env: protectedTargetFields?.env, redaction_rules: protectedTargetFields?.redaction_rules },
           group.runtimeSettings,
         )
       : protectedTargetFields

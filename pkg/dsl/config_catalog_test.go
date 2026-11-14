@@ -299,3 +299,117 @@ func TestConfigCatalogForFilter(t *testing.T) {
 		}
 	}
 }
+
+func catalogPathsFor(protocol, scope string) map[string]bool {
+	out := map[string]bool{}
+	for _, entry := range ConfigCatalogForFilter(protocol, scope) {
+		out[entry.Path] = true
+	}
+	return out
+}
+
+func TestConfigCatalogBaseURLFollowsValidatorAndAdapters(t *testing.T) {
+	// Every protocol whose scripts the validator rejects without a base URL
+	// must find the field in the catalog, and so must the browser, whose
+	// adapter resolves relative navigation against it.
+	for _, protocol := range []string{"http", "http/2", "https", "soap", "java_http", "websocket", "grpc", "browser"} {
+		if !catalogPathsFor(protocol, "")["config.base_url"] {
+			t.Errorf("ConfigCatalogForFilter(%q) is missing config.base_url", protocol)
+		}
+		if !protocolAllowsEmptyBaseURL(protocol) && !catalogPathsFor(protocol, ConfigScopeImport)["config.base_url"] {
+			t.Errorf("import catalog for %q omits config.base_url although validation requires it", protocol)
+		}
+	}
+	for _, protocol := range []string{"kafka", "jms-solace", "database", "network", "java_vuser", "appium"} {
+		if catalogPathsFor(protocol, "")["config.base_url"] {
+			t.Errorf("ConfigCatalogForFilter(%q) lists config.base_url, which that adapter never reads", protocol)
+		}
+	}
+}
+
+func TestConfigCatalogBrowserReadsSharedHTTPRuntimeSettings(t *testing.T) {
+	browser := catalogPathsFor("browser", "")
+	for _, path := range []string{
+		"config.http.http_errors_as_warnings",
+		"config.web_runtime.download_filters.mode",
+		"config.web_runtime.download_filters.hosts",
+		"config.web_runtime.network_simulation.mode",
+		"config.web_runtime.network_simulation.preset",
+		"config.web_runtime.network_simulation.bandwidth_kbps",
+		"config.web_runtime.network_simulation.latency_ms",
+		// The engine maps the new-user cache pair onto the browser's
+		// per-iteration context policy.
+		"config.browser_emulation.cache.new_user_each_iteration",
+		"config.browser_emulation.cache.clear_cache_for_new_user",
+	} {
+		if !browser[path] {
+			t.Errorf("browser catalog is missing %s, which the browser adapter applies", path)
+		}
+	}
+	for _, path := range []string{"config.web_runtime.network_simulation.jitter_ms", "config.browser_emulation.cache.simulate_cache"} {
+		if browser[path] {
+			t.Errorf("browser catalog lists %s, which the browser adapter ignores", path)
+		}
+	}
+}
+
+func TestConfigCatalogLegacyHTTPSpellingsReturnHTTPFields(t *testing.T) {
+	want := catalogPathsFor("http", "")
+	for _, alias := range []string{"https", "web", "web_http", "HTTPS"} {
+		got := catalogPathsFor(alias, "")
+		if len(got) != len(want) {
+			t.Errorf("ConfigCatalogForFilter(%q) returned %d fields, want the %d http fields", alias, len(got), len(want))
+		}
+	}
+}
+
+func TestConfigCatalogWebSocketSettingsFollowWebSocketSteps(t *testing.T) {
+	stepProtocols := map[string]bool{}
+	for _, spec := range AllActionSpecs() {
+		if strings.HasPrefix(spec.Type, "ws_") {
+			for _, p := range spec.Protocols {
+				stepProtocols[p] = true
+			}
+		}
+	}
+	if len(stepProtocols) == 0 {
+		t.Fatal("no ws_* actions in the action catalog")
+	}
+	for _, entry := range ConfigCatalogForFilter("", "") {
+		if !strings.HasPrefix(entry.Path, "config.websocket.") {
+			continue
+		}
+		got := map[string]bool{}
+		for _, p := range entry.Protocols {
+			got[p] = true
+		}
+		for p := range stepProtocols {
+			if !got[p] {
+				t.Errorf("%s omits protocol %q, whose scripts run ws_* steps on it", entry.Path, p)
+			}
+		}
+		for p := range got {
+			if !stepProtocols[p] {
+				t.Errorf("%s lists protocol %q, which has no ws_* steps", entry.Path, p)
+			}
+		}
+	}
+	if !catalogPathsFor("http", ConfigScopeImport)["config.websocket.callback_interval_ms"] {
+		t.Error("http import catalog omits config.websocket.callback_interval_ms")
+	}
+	if catalogPathsFor("soap", "")["config.websocket.read_timeout_ms"] {
+		t.Error("soap catalog lists WebSocket settings although SOAP scripts have no ws_* steps")
+	}
+}
+
+func TestConfigCatalogExchangeCaptureIsHTTPFamilyOnly(t *testing.T) {
+	if catalogPathsFor("kafka", "")["config.results.message_detail.mode"] {
+		t.Error("kafka catalog offers exchange capture mode, whose sampled/adaptive options the engine rejects")
+	}
+	if !catalogPathsFor("kafka", "")["config.results.property_analytics"] {
+		t.Error("property analytics applies to every protocol")
+	}
+	if !catalogPathsFor("soap", "")["config.results.message_detail.mode"] {
+		t.Error("soap catalog is missing exchange capture mode")
+	}
+}

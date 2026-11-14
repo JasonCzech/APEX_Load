@@ -213,6 +213,32 @@ describe('RuntimeSettingsGroupEditor protocol override tabs', () => {
     expect(tabs()).not.toContain('Database')
   })
 
+  it('offers property analytics to a gRPC group without HTTP-only exchange capture', () => {
+    mount({ group: { name: 'gRPC', scriptId: 'g1', protocol: 'grpc' } })
+    clickTab('Error Handling')
+    const legends = Array.from(container.querySelectorAll('legend')).map(legend => (legend.textContent || '').trim())
+    expect(legends).toContain('Response property analytics')
+    const labels = Array.from(container.querySelectorAll('label')).map(label => (label.textContent || '').trim())
+    expect(labels.some(text => text.startsWith('Exchange capture'))).toBe(false)
+    act(() => root.unmount())
+    root = createRoot(container)
+    mount({ group: { name: 'HTTP', scriptId: 'h1', protocol: 'http' } })
+    clickTab('Error Handling')
+    expect(Array.from(container.querySelectorAll('label')).some(label => (label.textContent || '').trim().startsWith('Exchange capture'))).toBe(true)
+  })
+
+  it('offers the WebSocket tab to an HTTP group whose script runs ws_* steps', () => {
+    const tabs = () => Array.from(container.querySelectorAll('[role="tab"]')).map(tab => (tab.textContent || '').trim())
+    mount({ group: { name: 'HTTP', scriptId: 'h1', protocol: 'http', scriptActions: [{ name: 'home', type: 'request', method: 'GET', target: '/' }] } })
+    expect(tabs()).not.toContain('WebSocket')
+    act(() => root.unmount())
+    root = createRoot(container)
+    mount({ group: { name: 'HTTP socket', scriptId: 'h2', protocol: 'http', scriptActions: [{ name: 'open', type: 'ws_connect', target: '/socket' }] } })
+    expect(tabs()).toContain('WebSocket')
+    clickTab('WebSocket')
+    expect(container.textContent).toContain('Reconnect')
+  })
+
   it('gives a group on a versioned HTTP alias (http/2) the same tabs as an http group', () => {
     const tabs = () => Array.from(container.querySelectorAll('[role="tab"]')).map(tab => (tab.textContent || '').trim())
     mount({ group: { name: 'HTTP', scriptId: 'h1', protocol: 'http' } })

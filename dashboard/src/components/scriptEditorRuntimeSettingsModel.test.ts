@@ -74,6 +74,14 @@ describe('scriptEditorRuntimeSettingsModel', () => {
     expect(runtimeSettingsSectionIsAvailable('browser_emulation', protocol)).toBe(true)
     expect(httpTransportTabIsAvailable('browser', protocol)).toBe(false)
   })
+  it('offers the WebSocket section to HTTP scripts with ws_* steps', () => {
+    expect(runtimeSettingsSectionIsAvailable('websocket', 'websocket')).toBe(true)
+    expect(runtimeSettingsSectionIsAvailable('websocket', 'http')).toBe(false)
+    expect(runtimeSettingsSectionIsAvailable('websocket', 'http', { webSocketSteps: true })).toBe(true)
+    expect(runtimeSettingsSectionIsAvailable('websocket', 'http/2', { webSocketSteps: true })).toBe(true)
+    expect(runtimeSettingsSectionIsAvailable('websocket', 'soap', { webSocketSteps: true })).toBe(false)
+    expect(getRuntimeProtocolCapabilities('http', { webSocketSteps: true })).toMatchObject({ webSocket: false, webSocketSettings: true })
+  })
   it('derives protocol capabilities and section availability from one registry', () => {
     expect(getRuntimeProtocolCapabilities('browser')).toMatchObject({ browser: true, httpTransport: true, http: false })
     expect(getRuntimeProtocolCapabilities('java_http')).toMatchObject({ javaHttp: true, httpTransport: true })

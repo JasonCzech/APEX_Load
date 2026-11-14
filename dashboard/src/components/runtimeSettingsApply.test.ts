@@ -177,6 +177,24 @@ describe('materializeRuntimeSettingsForApply', () => {
     expect(materializeRuntimeSettingsForApply(undefined, undefined, { log_level: '', auto_transactions: '', soap: { version: '1.1' } }, { log_level: '', auto_transactions: '', soap: { version: '1.2' } })?.soap).toEqual({ version: '1.2' })
   })
 
+  it('copies property analytics to a gRPC group and keeps that group\'s own exchange capture', () => {
+    const analytics = [{ name: 'tier', extraction: 'tier', values: ['gold'] }]
+    const source: ScenarioRuntimeSettingsDraft = { log_level: '', auto_transactions: '', results: { property_analytics: analytics, message_detail: { mode: 'sampled', sample_rate: 0.2 } } }
+    expect(copyRuntimeSettingsForProtocol(source, 'grpc').results).toEqual({ property_analytics: analytics })
+    expect(copyRuntimeSettingsForProtocol(source, 'soap').results?.message_detail).toEqual({ mode: 'sampled', sample_rate: 0.2 })
+    const scripts = [
+      { id: 'src', protocol: 'http', script: { config: { base_url: '' } } },
+      { id: 'tgt', protocol: 'grpc', script: { config: { base_url: '' } } },
+    ] as unknown as StoredScript[]
+    const groups = [
+      { script_id: 'src', runtimeSettings: source },
+      { script_id: 'tgt', runtimeSettings: { log_level: '', auto_transactions: '', results: { message_detail: { mode: 'errors' } } } as ScenarioRuntimeSettingsDraft },
+    ]
+    const { groups: next } = applyEffectiveRuntimeSettingsToGroupsWithReport(groups, scripts, undefined, undefined, 0, [1])
+    expect(next[1].runtimeSettings?.results?.property_analytics).toEqual(analytics)
+    expect(next[1].runtimeSettings?.results?.message_detail).toEqual({ mode: 'errors' })
+  })
+
   it('keeps a partial target\'s env.KEY removal when Apply to groups copies the source profile', () => {
     const scripts = [
       { id: 'src', protocol: 'http', script: { config: { base_url: '', http: { request_timeout_ms: 9000 } } } },

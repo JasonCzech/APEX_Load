@@ -214,6 +214,19 @@ func (tr *TestRunner) ApplyScenarioRuntimeToGroups(id string, req ApplyRuntimeTo
 		// retained stale target values because nil/empty source fields were skipped.
 		priorTargetRuntime := refs[target].RuntimeSettings
 		refs[target].RuntimeSettings = replaceRuntimeFields(priorTargetRuntime, effective, applicable)
+		if slices.Contains(applicable, "results") && !fieldApplicableForProtocol("results.message_detail", proto) {
+			// Results carry HTTP-only exchange capture beside the universal
+			// property analytics: copy the analytics and keep the target's
+			// own capture setting.
+			if effective != nil && effective.Results != nil && effective.Results.MessageDetail != nil {
+				if len(skipped) > 0 && skipped[len(skipped)-1].Group == target {
+					skipped[len(skipped)-1].Fields = append(skipped[len(skipped)-1].Fields, "results.message_detail")
+				} else {
+					skipped = append(skipped, ApplyRuntimeToGroupsSkip{Group: target, Protocol: proto, Fields: []string{"results.message_detail"}})
+				}
+			}
+			refs[target].RuntimeSettings = keepTargetMessageDetail(refs[target].RuntimeSettings, priorTargetRuntime)
+		}
 		for _, section := range runtimeProtocolOverrideSections {
 			if !slices.Contains(applicable, section) {
 				continue
@@ -980,10 +993,18 @@ func fieldApplicableForProtocol(field, protocol string) bool {
 		// Browser emulation drives the HTTP replay engine only. The browser
 		// protocol's emulation home stays browser_config.
 		return isHTTPProtocol(protocol)
-	case "results":
+	case "results", "results.property_analytics":
+		// Property analytics and CSV exports run for every protocol.
+		return true
+	case "results.message_detail":
+		// Exchange capture records HTTP-family exchanges; the engine refuses
+		// sampled and adaptive capture for any other protocol.
 		return isHTTPProtocol(protocol)
 	case "websocket":
-		return strings.EqualFold(strings.TrimSpace(protocol), "websocket")
+		// WebSocket scripts, and HTTP scripts whose ws_* steps run on the
+		// same settings (the ws_* actions accept both protocols).
+		family := dsl.ProtocolFamily(strings.ToLower(strings.TrimSpace(protocol)))
+		return family == "websocket" || family == "http" || family == "https" || family == "web" || family == "web_http"
 	case "web_runtime":
 		return protocolFamilyIsBrowser(protocol) || isHTTPProtocol(protocol)
 	case "java_vuser":
@@ -993,6 +1014,56 @@ func fieldApplicableForProtocol(field, protocol string) bool {
 		// auto_transactions, base_url are universal.
 		return true
 	}
+}
+
+// keepTargetMessageDetail restores the target's own exchange capture setting
+// (value and override path) after a results copy onto a group whose protocol
+// does not capture exchanges.
+func keepTargetMessageDetail(next, prior *RuntimeSettingsOverride) *RuntimeSettingsOverride {
+	var priorDetail *dsl.MessageDetailConfig
+	if prior != nil && prior.Results != nil && prior.Results.MessageDetail != nil {
+		priorDetail = cloneViaJSON(prior.Results.MessageDetail)
+	}
+	if next == nil {
+		if priorDetail == nil {
+			return nil
+		}
+		next = &RuntimeSettingsOverride{}
+	}
+	if next.Results != nil {
+		results := *next.Results
+		results.MessageDetail = priorDetail
+		next.Results = &results
+	} else if priorDetail != nil {
+		next.Results = &dsl.ResultsConfig{MessageDetail: priorDetail}
+	}
+	if next.Results != nil && reflect.ValueOf(*next.Results).IsZero() {
+		next.Results = nil
+	}
+	if len(next.OverrideFields) > 0 {
+		isDetailPath := func(path string) bool {
+			return path == "results.message_detail" || strings.HasPrefix(path, "results.message_detail.")
+		}
+		fields := slices.DeleteFunc(slices.Clone(next.OverrideFields), isDetailPath)
+		if priorDetail != nil {
+			priorFields := resolveEffectiveOverrideFields(prior)
+			added := false
+			for _, path := range priorFields {
+				if isDetailPath(path) {
+					fields = append(fields, path)
+					added = true
+				}
+			}
+			if !added && !slices.Contains(fields, "results") {
+				fields = append(fields, "results.message_detail")
+			}
+		}
+		next.OverrideFields = fields
+	}
+	if runtimeSettingsOverrideEmpty(next) {
+		return nil
+	}
+	return next
 }
 
 func protocolFamilyIsBrowser(protocol string) bool {

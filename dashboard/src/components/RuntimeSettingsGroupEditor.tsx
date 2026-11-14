@@ -19,6 +19,7 @@ import {
   isRuntimeProtocolSectionApplicable,
   RUNTIME_PROTOCOL_OVERRIDE_SECTIONS,
   isRuntimeDraftEmpty,
+  isExchangeCaptureApplicable,
   isRuntimeFieldApplicable,
   overlayRuntimeOverrideSection,
   overrideFieldValue,
@@ -30,6 +31,8 @@ import {
   runtimeDraftFromOverride,
   runtimeOverrideFromScriptConfig,
   runtimeOverrideRowFromDraft,
+  runtimeProtocolFamily,
+  scriptUsesWebSocketSteps,
   RUNTIME_FIELD_SOURCE_LABEL,
   setOverrideField,
   type RuntimeFieldKey,
@@ -453,11 +456,21 @@ export default function RuntimeSettingsGroupEditor({
   // Scenario-/test-wide mounts pass every member protocol; per-group mounts use
   // the focus group's own protocol.
   const fieldApplicable = (field: RuntimeFieldKey): boolean => {
-    if (applicableProtocols && applicableProtocols.length > 0) {
-      return applicableProtocols.some(protocol => isRuntimeFieldApplicable(field, protocol))
+    const protocols = applicableProtocols && applicableProtocols.length > 0 ? applicableProtocols : [focusGroup?.protocol]
+    if (!protocols.some(protocol => isRuntimeFieldApplicable(field, protocol))) return false
+    if (field === 'websocket' && !protocols.some(protocol => runtimeProtocolFamily(protocol) === 'websocket')) {
+      // HTTP scripts use the WebSocket settings only through ws_* steps: offer
+      // the section when the group's script has them or a value is set.
+      const setHere = overrides[index]?.websocket !== undefined || scenarioDefault?.websocket !== undefined || focusGroup?.scriptConfig?.websocket !== undefined
+      return setHere || (protocols.length === 1 && scriptUsesWebSocketSteps({ actions: focusGroup?.scriptActions }))
     }
-    return isRuntimeFieldApplicable(field, focusGroup?.protocol)
+    return true
   }
+  // Exchange capture inside the results section records HTTP-family exchanges
+  // only; property analytics applies to every protocol.
+  const exchangeCaptureApplicable = applicableProtocols && applicableProtocols.length > 0
+    ? applicableProtocols.some(protocol => isExchangeCaptureApplicable(protocol))
+    : isExchangeCaptureApplicable(focusGroup?.protocol)
   // Live catalog (bundled fallback until it resolves) so this editor offers the
   // same browsers the engine can actually resolve — see useBrowserEmulationCatalog.
   const browserEmulationCatalog = useBrowserEmulationCatalog(fieldApplicable('browser_emulation'))
@@ -1674,7 +1687,7 @@ export default function RuntimeSettingsGroupEditor({
 
         {activeTab === 'error_handling' && (
           <>
-            {fieldApplicable('results') && <MessageDetailFields value={draft.results?.message_detail ?? inheritedOverride?.results?.message_detail} onChange={value => (value === undefined ? resetPaths('results.message_detail') : commit(setOverrideField(overrides[index], 'results.message_detail', value)))} />}
+            {fieldApplicable('results') && exchangeCaptureApplicable && <MessageDetailFields value={draft.results?.message_detail ?? inheritedOverride?.results?.message_detail} onChange={value => (value === undefined ? resetPaths('results.message_detail') : commit(setOverrideField(overrides[index], 'results.message_detail', value)))} />}
             {fieldApplicable('results') && <PropertyAnalyticsFields value={draft.results?.property_analytics ?? inheritedOverride?.results?.property_analytics} onChange={value => (value === undefined ? resetPaths('results.property_analytics') : commit(setOverrideField(overrides[index], 'results.property_analytics', value)))} />}
             <div className="scenario-browser-grid">
               {field('error_handling.continue_on_error', 'Continue on error', (

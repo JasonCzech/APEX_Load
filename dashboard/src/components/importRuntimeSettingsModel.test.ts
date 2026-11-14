@@ -15,6 +15,7 @@ import {
  resolveRuntimeSubgroup,
  runtimeSettingRows,
  settingIsRelevant,
+ settingOptionsForScript,
 } from './importRuntimeSettingsModel'
 
 const makeScript = (protocol = 'http', config: ScriptDefinition['config'] = { base_url: 'https://api.example.test' }): ScriptDefinition => ({
@@ -26,6 +27,30 @@ const makeScript = (protocol = 'http', config: ScriptDefinition['config'] = { ba
 })
 
 describe('importRuntimeSettingsModel', () => {
+ it('offers WebSocket settings to HTTP scripts with ws_* steps', () => {
+  const withSocket: ScriptDefinition = { ...makeScript('http'), actions: [{ name: 'open', type: 'ws_connect', target: '/socket' }] as ScriptDefinition['actions'] }
+  expect(settingIsRelevant(withSocket, 'config.websocket.read_timeout_ms')).toBe(true)
+  expect(settingIsRelevant(makeScript('http'), 'config.websocket.read_timeout_ms')).toBe(false)
+  expect(settingIsRelevant(makeScript('soap'), 'config.websocket.read_timeout_ms')).toBe(false)
+  expect(settingIsRelevant(makeScript('websocket'), 'config.websocket.read_timeout_ms')).toBe(true)
+  const rows = Object.values(runtimeSettingRows(withSocket)).flat().map(row => row.path)
+  expect(rows).toContain('config.websocket.callback_interval_ms')
+ })
+
+ it('offers exchange capture to HTTP-family scripts only, with off and errors elsewhere', () => {
+  expect(settingIsRelevant(makeScript('kafka', { base_url: '' }), 'config.results.message_detail.mode')).toBe(false)
+  expect(settingIsRelevant(makeScript('soap'), 'config.results.message_detail.mode')).toBe(true)
+  expect(settingIsRelevant(makeScript('kafka', { base_url: '' }), 'config.results.property_analytics')).toBe(true)
+  const options = ['off', 'errors', 'sampled', 'adaptive']
+  expect(settingOptionsForScript(makeScript('kafka', { base_url: '' }), 'config.results.message_detail.mode', options)).toEqual(['off', 'errors'])
+  expect(settingOptionsForScript(makeScript('http'), 'config.results.message_detail.mode', options)).toEqual(options)
+ })
+
+ it('offers HTTP errors as warnings to browser scripts, whose page loads honor it', () => {
+  expect(settingIsRelevant(makeScript('browser', { base_url: '' }), 'config.http.http_errors_as_warnings')).toBe(true)
+  expect(settingIsRelevant(makeScript('kafka', { base_url: '' }), 'config.http.http_errors_as_warnings')).toBe(false)
+ })
+
  it('resolves a path through the shared Author taxonomy and keeps category mapping for rows without a path', () => {
   const paths = [
    'config.http.user_agent',

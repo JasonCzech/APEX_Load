@@ -829,6 +829,7 @@ func validateExecutionResourceIssues(script *Script) []string {
 	issues = append(issues, validateThinkTimeResourceIssues("config.think_time", script.Config.ThinkTime)...)
 	issues = append(issues, validateErrorHandlingResourceIssues(script.Config.ErrorHandling)...)
 	issues = append(issues, validateMessageDetailResourceIssues(script.Config.Results.MessageDetail)...)
+	issues = append(issues, validateMessageDetailProtocolIssues(script.Protocol, script.Config.Results.MessageDetail)...)
 	issues = append(issues, validateProtocolMixExpectation(script.Config.Results.ProtocolMix)...)
 	for i, action := range script.Init {
 		issues = append(issues, validateControlResourceIssues(fmt.Sprintf("init[%d]", i), action)...)
@@ -859,6 +860,21 @@ func validateProtocolMixExpectation(expectation *ProtocolMixExpectation) []strin
 		issues = append(issues, "config.results.protocol_mix.min_samples must be between 0 and 1000000")
 	}
 	return issues
+}
+
+// validateMessageDetailProtocolIssues reports the exchange capture modes the
+// engine refuses at run start for the script protocol: sampled and adaptive
+// capture HTTP-family exchanges only, so a messaging or socket script fails
+// here instead of when the run starts.
+func validateMessageDetailProtocolIssues(protocolName string, config *MessageDetailConfig) []string {
+	if config == nil || strings.TrimSpace(protocolName) == "" {
+		return nil
+	}
+	mode := strings.ToLower(strings.TrimSpace(config.Mode))
+	if (mode == "sampled" || mode == "adaptive") && !IsHTTPFamilyProtocol(protocolName) {
+		return []string{fmt.Sprintf("config.results.message_detail.mode %q requires an HTTP, SOAP or Java-over-HTTP script; use off or errors for protocol %s", mode, strings.TrimSpace(protocolName))}
+	}
+	return nil
 }
 
 func validateMessageDetailResourceIssues(config *MessageDetailConfig) []string {

@@ -320,6 +320,7 @@ import type { HTTPRuntimeActionType } from './HttpRequestDefaultsEditor'
 import {
   transitionScriptProtocol,
 } from './scriptEditorRuntimeSettingsModel'
+import { scriptUsesWebSocketSteps } from './runtimeSettingsModel'
 import { useScriptRuntimeSettingsController } from './useScriptRuntimeSettingsController'
 import './ScriptEditor.css'
 
@@ -1685,6 +1686,7 @@ export default function ScriptEditor({ scriptId, initialScript, initialAuthoring
   const runtimeSettingsController = useScriptRuntimeSettingsController({
     onOpenRuntimeTab: () => openCenterTab('runtime-settings'),
     protocol: script.protocol,
+    webSocketSteps: scriptUsesWebSocketSteps(script),
     setOpenSections,
   })
   const {

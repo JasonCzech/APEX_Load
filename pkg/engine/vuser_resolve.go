@@ -37,7 +37,7 @@ func validateMessageDetailRuntimeSupport(script *dsl.Script) error {
 	case "", "off", "errors":
 		return nil
 	case "sampled", "adaptive":
-		if p := strings.ToLower(strings.TrimSpace(script.Protocol)); p != "http" && p != "http/1.1" && p != "http/2" && p != "http/3" && p != "soap" && p != "java_http" {
+		if !dsl.IsHTTPFamilyProtocol(script.Protocol) {
 			return fmt.Errorf("message detail mode %q currently requires the http protocol", mode)
 		}
 		return nil

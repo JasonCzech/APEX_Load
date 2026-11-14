@@ -21,6 +21,7 @@ import {
   isPartialRuntimeDraft,
   isRuntimeDraftEmpty,
   isHTTPFamilyProtocol,
+  isExchangeCaptureApplicable,
   isRuntimeFieldApplicable,
   legacyRuntimeOverrideFields,
   legacyRuntimeOverridePayload,
@@ -85,6 +86,26 @@ describe('runtimeSettingsModel', () => {
       expect(isRuntimeFieldApplicable('browser', protocol)).toBe(false)
       expect(isRuntimeFieldApplicable('browser_config', protocol)).toBe(false)
     }
+  })
+
+  it('applies property analytics to every protocol and exchange capture to the HTTP family', () => {
+    for (const protocol of ['grpc', 'kafka', 'websocket', 'browser', 'http']) {
+      expect(isRuntimeFieldApplicable('results', protocol)).toBe(true)
+    }
+    for (const protocol of ['http', 'http/2', 'soap', 'java_http']) {
+      expect(isExchangeCaptureApplicable(protocol)).toBe(true)
+    }
+    for (const protocol of ['grpc', 'kafka', 'websocket', 'browser', undefined]) {
+      expect(isExchangeCaptureApplicable(protocol)).toBe(false)
+    }
+  })
+
+  it('applies WebSocket settings to WebSocket scripts and HTTP scripts with ws_* steps', () => {
+    expect(isRuntimeFieldApplicable('websocket', 'websocket')).toBe(true)
+    expect(isRuntimeFieldApplicable('websocket', 'http')).toBe(true)
+    expect(isRuntimeFieldApplicable('websocket', 'http/2')).toBe(true)
+    expect(isRuntimeFieldApplicable('websocket', 'soap')).toBe(false)
+    expect(isRuntimeFieldApplicable('websocket', 'grpc')).toBe(false)
   })
 
   it('shares one HTTP-family predicate with the engine (http aliases, soap, java_http)', () => {

@@ -167,6 +167,45 @@ function isHTTPProtocol(protocol?: string): boolean {
   }
 }
 
+/**
+ * Exchange capture (results.message_detail) records HTTP-family exchanges; the
+ * engine refuses sampled and adaptive capture for any other protocol. Mirrors
+ * the backend fieldApplicableForProtocol("results.message_detail").
+ */
+export function isExchangeCaptureApplicable(protocol?: string): boolean {
+  return isHTTPProtocol(protocol)
+}
+
+/**
+ * WebSocket settings apply to WebSocket scripts and to HTTP scripts, whose ws_*
+ * steps (LoadRunner web_websocket_*) run on the same config.websocket values.
+ * Mirrors the backend fieldApplicableForProtocol("websocket").
+ */
+export function isWebSocketSettingsProtocol(protocol?: string): boolean {
+  const family = runtimeProtocolFamily(protocol)
+  return family === 'websocket' || family === 'http' || family === 'https' || family === 'web' || family === 'web_http'
+}
+
+/** Whether a script's steps (init, actions, teardown, nested) include a ws_* action. */
+export function scriptUsesWebSocketSteps(script?: { init?: unknown[]; actions?: unknown[]; teardown?: unknown[] }): boolean {
+  if (!script) return false
+  const stack: unknown[] = [...(script.init ?? []), ...(script.actions ?? []), ...(script.teardown ?? [])]
+  while (stack.length > 0) {
+    const node = stack.pop()
+    if (!node || typeof node !== 'object') continue
+    if (Array.isArray(node)) {
+      stack.push(...node)
+      continue
+    }
+    const record = node as Record<string, unknown>
+    if (typeof record.type === 'string' && record.type.trim().toLowerCase().startsWith('ws_')) return true
+    for (const value of Object.values(record)) {
+      if (value && typeof value === 'object') stack.push(value)
+    }
+  }
+  return false
+}
+
 export function isRuntimeFieldApplicable(field: RuntimeFieldKey, protocol?: string): boolean {
   const isBrowser = (protocol || '').trim().toLowerCase() === 'browser'
   switch (field) {
@@ -178,9 +217,11 @@ export function isRuntimeFieldApplicable(field: RuntimeFieldKey, protocol?: stri
       // editor) applies to HTTP-family protocols AND the browser protocol.
       return isHTTPProtocol(protocol) || isBrowser
     case 'results':
-      return isHTTPProtocol(protocol)
+      // Property analytics and CSV exports run for every protocol; exchange
+      // capture inside the section is gated by isExchangeCaptureApplicable.
+      return true
     case 'websocket':
-      return (protocol || '').trim().toLowerCase() === 'websocket'
+      return isWebSocketSettingsProtocol(protocol)
     case 'web_runtime':
       return isBrowser || isHTTPProtocol(protocol)
     case 'browser_emulation':

@@ -73,25 +73,37 @@ var (
 	sourceOwnedScopes = []string{ConfigScopeAuthor, ConfigScopeDebug}
 	retiredScopes     = []string{}
 
-	protoUniversal   = []string{"*"}
-	protoHTTPFamily  = []string{"http", "soap", "java_http"}
-	protoSOAP        = []string{"soap"}
-	protoJavaHTTP    = []string{"java_http"}
-	protoJavaVuser   = []string{"java_vuser"}
-	protoWebSocket   = []string{"websocket"}
-	protoGRPC        = []string{"grpc"}
-	protoDatabase    = []string{"database"}
-	protoNetwork     = []string{"network"}
-	protoAppium      = []string{"appium"}
-	protoBrowser     = []string{"browser"}
-	protoSAPGUI      = []string{"sap_gui"}
-	protoJMS         = []string{"jms-solace", "jms-ibmmq", "jms-servicebus"}
-	protoKafka       = []string{"kafka"}
-	protoEventHubs   = []string{"eventhubs"}
-	protoMessaging   = []string{"jms-solace", "jms-ibmmq", "jms-servicebus", "kafka", "eventhubs"}
-	protoJMeter      = []string{"jms-solace", "jms-ibmmq", "jms-servicebus", "kafka"}
-	protoNativeTable = []string{"http", "soap", "java_http", "java_vuser", "browser"}
-	protoBruno       = []string{"bruno"}
+	protoUniversal  = []string{"*"}
+	protoHTTPFamily = []string{"http", "soap", "java_http"}
+	protoSOAP       = []string{"soap"}
+	protoJavaHTTP   = []string{"java_http"}
+	protoJavaVuser  = []string{"java_vuser"}
+	// protoWebSocket covers WebSocket scripts and HTTP scripts, whose ws_*
+	// steps (LoadRunner web_websocket_*) open a socket that runs on the same
+	// config.websocket settings. It follows the ws_* ActionSpec protocols.
+	protoWebSocket = []string{"websocket", "http"}
+	// protoBaseURL is every protocol whose adapter reads config.base_url as
+	// its target: the HTTP family, WebSocket (origin), gRPC (target) and the
+	// browser (relative navigation base). It is the complement of
+	// protocolAllowsEmptyBaseURL for the validator-required protocols plus the
+	// browser.
+	protoBaseURL = []string{"http", "soap", "java_http", "websocket", "grpc", "browser"}
+	// protoHTTPAndBrowser marks HTTP-family settings the Playwright browser
+	// adapter also reads (it receives the HTTP config map).
+	protoHTTPAndBrowser = []string{"http", "soap", "java_http", "browser"}
+	protoGRPC           = []string{"grpc"}
+	protoDatabase       = []string{"database"}
+	protoNetwork        = []string{"network"}
+	protoAppium         = []string{"appium"}
+	protoBrowser        = []string{"browser"}
+	protoSAPGUI         = []string{"sap_gui"}
+	protoJMS            = []string{"jms-solace", "jms-ibmmq", "jms-servicebus"}
+	protoKafka          = []string{"kafka"}
+	protoEventHubs      = []string{"eventhubs"}
+	protoMessaging      = []string{"jms-solace", "jms-ibmmq", "jms-servicebus", "kafka", "eventhubs"}
+	protoJMeter         = []string{"jms-solace", "jms-ibmmq", "jms-servicebus", "kafka"}
+	protoNativeTable    = []string{"http", "soap", "java_http", "java_vuser", "browser"}
+	protoBruno          = []string{"bruno"}
 )
 
 var canonicalConfigGroups = []ConfigGroupMeta{
@@ -160,8 +172,14 @@ func ConfigCatalogForFilter(protocol, scope string) []ConfigFieldMeta {
 	protocol = strings.ToLower(strings.TrimSpace(protocol))
 	scope = strings.ToLower(strings.TrimSpace(scope))
 	if protocol != "" && protocol != "*" && !catalogHasExplicitProtocol(protocol, scope) {
-		// Versioned aliases (http/1.1, http/2, http/3) are HTTP-family scripts.
-		protocol = ProtocolFamily(protocol)
+		// Versioned aliases (http/1.1, http/2, http/3) and the legacy https,
+		// web and web_http spellings are HTTP scripts.
+		switch protocol {
+		case "https", "web", "web_http":
+			protocol = "http"
+		default:
+			protocol = ProtocolFamily(protocol)
+		}
 	}
 	if protocol != "" && protocol != "*" && !catalogHasExplicitProtocol(protocol, scope) {
 		return nil
@@ -313,7 +331,7 @@ var canonicalConfigCatalog = withScenarioScopePolicy([]ConfigFieldMeta{
 		Label:       "Base URL",
 		Description: "Default origin prepended to relative action targets.",
 		Type:        ConfigFieldTypeString,
-		Protocols:   protoHTTPFamily,
+		Protocols:   protoBaseURL,
 		Scopes:      allScopes,
 	},
 
@@ -1510,7 +1528,7 @@ var canonicalConfigCatalog = withScenarioScopePolicy([]ConfigFieldMeta{
 		Type:        ConfigFieldTypeBoolean,
 		Default:     false,
 		TriState:    true,
-		Protocols:   protoHTTPFamily,
+		Protocols:   protoHTTPAndBrowser,
 		Scopes:      allScopes,
 	},
 	{
@@ -1616,7 +1634,7 @@ var canonicalConfigCatalog = withScenarioScopePolicy([]ConfigFieldMeta{
 		Description: "Allowlist or denylist mode for embedded resource host filtering.",
 		Type:        ConfigFieldTypeSelect,
 		Options:     []string{"", "none", "allow_list", "block_list"},
-		Protocols:   protoHTTPFamily,
+		Protocols:   protoHTTPAndBrowser,
 		Scopes:      allScopes,
 	},
 	{
@@ -1626,7 +1644,7 @@ var canonicalConfigCatalog = withScenarioScopePolicy([]ConfigFieldMeta{
 		Label:       "Filtered resource hosts",
 		Description: "Host patterns matched by the resource download filter.",
 		Type:        ConfigFieldTypeStringList,
-		Protocols:   protoHTTPFamily,
+		Protocols:   protoHTTPAndBrowser,
 		Scopes:      allScopes,
 	},
 	{
@@ -1647,7 +1665,7 @@ var canonicalConfigCatalog = withScenarioScopePolicy([]ConfigFieldMeta{
 		Description: "Bandwidth and latency shaping mode.",
 		Type:        ConfigFieldTypeSelect,
 		Options:     []string{"", "max", "preset", "custom"},
-		Protocols:   protoHTTPFamily,
+		Protocols:   protoHTTPAndBrowser,
 		Scopes:      allScopes,
 	},
 	{
@@ -1658,7 +1676,7 @@ var canonicalConfigCatalog = withScenarioScopePolicy([]ConfigFieldMeta{
 		Description: "Named network link profile preset, used when the mode is preset.",
 		Type:        ConfigFieldTypeSelect,
 		Options:     []string{"", "56k", "dsl", "t1", "10mbps"},
-		Protocols:   protoHTTPFamily,
+		Protocols:   protoHTTPAndBrowser,
 		Scopes:      allScopes,
 	},
 	{
@@ -1669,7 +1687,7 @@ var canonicalConfigCatalog = withScenarioScopePolicy([]ConfigFieldMeta{
 		Description: "Bandwidth ceiling in kilobits per second.",
 		Type:        ConfigFieldTypeInt,
 		Default:     0,
-		Protocols:   protoHTTPFamily,
+		Protocols:   protoHTTPAndBrowser,
 		Scopes:      allScopes,
 	},
 	{
@@ -1681,7 +1699,7 @@ var canonicalConfigCatalog = withScenarioScopePolicy([]ConfigFieldMeta{
 		Type:        ConfigFieldTypeInt,
 		Unit:        "ms",
 		Default:     0,
-		Protocols:   protoHTTPFamily,
+		Protocols:   protoHTTPAndBrowser,
 		Scopes:      allScopes,
 	},
 	{
@@ -3345,7 +3363,7 @@ var canonicalConfigCatalog = withScenarioScopePolicy([]ConfigFieldMeta{
 		Type:        ConfigFieldTypeBoolean,
 		Default:     true,
 		TriState:    true,
-		Protocols:   protoHTTPFamily,
+		Protocols:   protoHTTPAndBrowser,
 		Scopes:      allScopes,
 	},
 	{
@@ -3400,7 +3418,7 @@ var canonicalConfigCatalog = withScenarioScopePolicy([]ConfigFieldMeta{
 		Description: "Reset cookies and user session state at the start of every iteration.",
 		Type:        ConfigFieldTypeBoolean,
 		TriState:    true,
-		Protocols:   protoHTTPFamily,
+		Protocols:   protoHTTPAndBrowser,
 		Scopes:      allScopes,
 	},
 	{
@@ -4556,11 +4574,11 @@ var canonicalConfigCatalog = withScenarioScopePolicy([]ConfigFieldMeta{
 		Group:       ConfigGroupErrorsLoggingDiagnostics,
 		Subgroup:    "Exchange capture",
 		Label:       "Exchange capture mode",
-		Description: "Archive detail capture policy (off, errors, sampled, or adaptive).",
+		Description: "Archive detail capture policy (off, errors, sampled, or adaptive). Exchange capture records HTTP-family exchanges; sampled and adaptive require an HTTP, SOAP or Java-over-HTTP script.",
 		Type:        ConfigFieldTypeSelect,
 		Options:     []string{"off", "errors", "sampled", "adaptive"},
 		Default:     "off",
-		Protocols:   protoUniversal,
+		Protocols:   protoHTTPFamily,
 		Scopes:      allScopes,
 	},
 	{
@@ -4571,7 +4589,7 @@ var canonicalConfigCatalog = withScenarioScopePolicy([]ConfigFieldMeta{
 		Description: "Fraction of exchanges captured in sampled or adaptive mode (0..1).",
 		Type:        ConfigFieldTypeFloat,
 		Default:     0.0,
-		Protocols:   protoUniversal,
+		Protocols:   protoHTTPFamily,
 		Scopes:      allScopes,
 	},
 	{
@@ -4594,7 +4612,7 @@ var canonicalConfigCatalog = withScenarioScopePolicy([]ConfigFieldMeta{
 		Description: "Maximum number of detailed exchanges retained per run.",
 		Type:        ConfigFieldTypeInt,
 		Default:     0,
-		Protocols:   protoUniversal,
+		Protocols:   protoHTTPFamily,
 		Scopes:      allScopes,
 	},
 	{
@@ -4606,7 +4624,7 @@ var canonicalConfigCatalog = withScenarioScopePolicy([]ConfigFieldMeta{
 		Type:        ConfigFieldTypeInt,
 		Unit:        "bytes",
 		Default:     0,
-		Protocols:   protoUniversal,
+		Protocols:   protoHTTPFamily,
 		Scopes:      allScopes,
 	},
 	{
@@ -4618,7 +4636,7 @@ var canonicalConfigCatalog = withScenarioScopePolicy([]ConfigFieldMeta{
 		Type:        ConfigFieldTypeInt,
 		Unit:        "bytes",
 		Default:     0,
-		Protocols:   protoUniversal,
+		Protocols:   protoHTTPFamily,
 		Scopes:      allScopes,
 	},
 	{

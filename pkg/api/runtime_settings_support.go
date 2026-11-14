@@ -132,6 +132,16 @@ func runtimeSettingsSupportMatrix() []RuntimeSettingsSupportEntry {
 		case "runtime_replay_snapshots", "runtime_snapshot_resources", "http_receive_buffer", "http_meta_refresh", "http_content_check_limit", "http_status_policy", "http_resource_policy", "http_resource_timeout_policy", "http_legacy_checks", "http_dns_cache", "http_auth_delay", "http_new_user_cache", "runtime_fail_error_message", "runtime_response_log_limit", "http_page_timeout", "http_ip_version", "http_cache_eviction", "http_html_parse":
 			protocols = []string{"http", "soap", "java_http", "source_web_http_html"}
 			scope = "native HTTP transport, including SOAP and Java-over-HTTP wrappers"
+		default:
+			// SOAP and Java-over-HTTP run on the HTTP replay adapter, so a
+			// source setting whose DSL fields the config catalog applies to
+			// them executes there too (think time, pacing, logging, TLS,
+			// proxy, authentication, ...).
+			for _, wrapper := range []string{"soap", "java_http"} {
+				if supportFieldsApplyToProtocol(entry.Fields, wrapper) {
+					protocols = append(protocols, wrapper)
+				}
+			}
 		}
 
 		matrix = append(matrix, RuntimeSettingsSupportEntry{
@@ -160,6 +170,25 @@ func runtimeSettingsSupportMatrix() []RuntimeSettingsSupportEntry {
 		return strings.Join(matrix[i].Protocols, ",") < strings.Join(matrix[j].Protocols, ",")
 	})
 	return matrix
+}
+
+// supportFieldsApplyToProtocol reports whether any of a support entry's DSL
+// fields (an exact catalog path or a section prefix such as config.pacing) is
+// a catalog setting for the script protocol.
+func supportFieldsApplyToProtocol(fields []string, protocol string) bool {
+	catalog := dsl.ConfigCatalogForFilter(protocol, "")
+	for _, field := range fields {
+		field = strings.TrimSpace(field)
+		if field == "" {
+			continue
+		}
+		for _, meta := range catalog {
+			if meta.Path == field || strings.HasPrefix(meta.Path, field+".") {
+				return true
+			}
+		}
+	}
+	return false
 }
 
 func javaVuserRuntimeSupportEntries() []RuntimeSettingsSupportEntry {

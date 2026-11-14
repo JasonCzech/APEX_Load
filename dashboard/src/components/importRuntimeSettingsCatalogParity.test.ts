@@ -49,7 +49,10 @@ function parseCatalog(source: string): CatalogEntry[] {
 
 const catalog = parseCatalog(catalogSource)
 const byPath = new Map(catalog.map(entry => [entry.path, entry]))
-const httpOrSoapImport = catalog.filter(entry => entry.scopes.includes('import') && entry.protocols.some(protocol => ['*', 'http', 'soap'].includes(protocol)))
+// WebSocket rows are tagged http too (HTTP scripts run ws_* steps on them) but
+// are filed under their own WebSocket category; the protocol family test below
+// covers their groups.
+const httpOrSoapImport = catalog.filter(entry => entry.scopes.includes('import') && !entry.path.startsWith('config.websocket.') && entry.protocols.some(protocol => ['*', 'http', 'soap'].includes(protocol)))
 const editableScalar = (entry: CatalogEntry) => !entry.secret && !['key_value_map', 'object_list', 'object'].includes(entry.type)
 // The remaining protocol families the import editor covers. A catalog secret
 // field is offered too, as a Credentials reference.

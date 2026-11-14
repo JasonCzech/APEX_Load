@@ -91,6 +91,7 @@ import {
   type RuntimeSettingsEditorMode,
 } from './runtime-settings'
 import { formatPacingTiming } from './runtimeTiming'
+import { scriptUsesWebSocketSteps } from './runtimeSettingsModel'
 import SecondsFromMillisecondsInput from './SecondsFromMillisecondsInput'
 import HttpRequestDefaultsEditor, {
   SocketCompatibilityPanel,
@@ -401,7 +402,8 @@ export function ScriptRuntimeSettingsView({
   )
   const ignoredSoapOnHttpNotice = hasIgnoredSoapConfigOnHttpScript(script.protocol, script.config)
   const readOnlyScheduleNotice = hasReadOnlyScheduleCompatibility(script.config)
-  const capabilities = getRuntimeProtocolCapabilities(script.protocol)
+  const webSocketSteps = scriptUsesWebSocketSteps(script)
+  const capabilities = getRuntimeProtocolCapabilities(script.protocol, { webSocketSteps })
   const {
     browser: isBrowserScript,
     database: isDatabaseScript,
@@ -416,6 +418,7 @@ export function ScriptRuntimeSettingsView({
     appium: isAppiumScript,
     soap: isSoapScript,
     webSocket: isWebSocketScript,
+    webSocketSettings: hasWebSocketSettings,
   } = capabilities
   const jmsProvider = jmsProviderForProtocol(script.protocol)
   const eventHubsSummary = script.config.eventhubs?.mock
@@ -603,7 +606,7 @@ export function ScriptRuntimeSettingsView({
       || (category.id === 'errors' && transactionRules.length > 0)
   const visibleCategories = RUNTIME_WORKSPACE_CATEGORIES.filter(category => {
     const terms = `${category.label} ${category.group} ${category.fields.join(' ')} ${RUNTIME_SEARCH_TERMS[category.id] || ''}`.toLowerCase()
-    return runtimeSettingsSectionIsAvailable(category.id, script.protocol) && (category.id !== 'imported_source' || hasImportedRuntimeFiles || hasPreservedRunOrder) && search.toLowerCase().trim().split(/\s+/).every(term => terms.includes(term)) && (!modifiedOnly || categoryModified(category))
+    return runtimeSettingsSectionIsAvailable(category.id, script.protocol, { webSocketSteps }) && (category.id !== 'imported_source' || hasImportedRuntimeFiles || hasPreservedRunOrder) && search.toLowerCase().trim().split(/\s+/).every(term => terms.includes(term)) && (!modifiedOnly || categoryModified(category))
   })
   const activeSectionIsVisible = visibleCategories.some(category => category.id === activeSection)
 
@@ -1864,7 +1867,7 @@ export function ScriptRuntimeSettingsView({
     </div>
   )}
 
-  {isWebSocketScript && (
+  {hasWebSocketSettings && (
     <div className={`settings-section ${runtimeSectionIsActive('websocket') ? 'open' : ''}`}>
       <button className="section-toggle" onClick={() => selectRuntimeSettingsSection('websocket')}>
         <RuntimeSectionIcon section="websocket" />

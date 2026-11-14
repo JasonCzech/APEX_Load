@@ -236,8 +236,10 @@ type ScriptConfig struct {
 	// BrowserEmulation drives HTTP-transport replay identity (User-Agent /
 	// Accept-Language) and browser-cache simulation. Nil means legacy behavior:
 	// http.user_agent / http.accept_language / http.cache_enabled stay in
-	// charge. The Playwright browser protocol ignores this section and keeps
-	// using Browser.
+	// charge. The Playwright browser protocol keeps using Browser for its
+	// identity and cache, and reads only cache.new_user_each_iteration and
+	// cache.clear_cache_for_new_user here, as its per-iteration context
+	// policy.
 	BrowserEmulation *BrowserEmulationConfig `json:"browser_emulation,omitempty"`
 	SAPGUI           SAPGUIConfig            `json:"sapgui,omitempty"`
 	JMS              JMSConfig               `json:"jms,omitempty"`

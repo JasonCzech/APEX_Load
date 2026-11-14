@@ -7,6 +7,7 @@ import { readImportedRuntimeFiles, readImportedRuntimeSettingDispositions } from
 import { draftRuntimeSettingNote, runtimeSettingEffects } from './importRuntimeSettingNotes'
 import { getCanonicalGroupForPath } from './runtime-settings/canonicalRuntimeTaxonomy'
 import { canonicalPacingType } from './runtimeWorkspaceModel'
+import { isExchangeCaptureApplicable, isWebSocketSettingsProtocol, scriptUsesWebSocketSteps } from './runtimeSettingsModel'
 import { canonicalThinkTimeType } from './thinkTimeConfig'
 
 export const CANONICAL_RUNTIME_GROUPS = [
@@ -135,6 +136,18 @@ export type RemoteImportRuntimeFieldsEnvelope = {
 type Field = ImportRuntimeField
 
 const HTTP_FAMILY_PROTOCOLS = ['http', 'http/1.1', 'http/2', 'http/3', 'browser', 'soap', 'java_http']
+// Exchange capture records HTTP-family exchanges (the engine refuses sampled and
+// adaptive capture elsewhere); WebSocket settings run for WebSocket scripts and
+// for HTTP scripts' ws_* steps. Both mirror the config catalog protocol tags.
+const EXCHANGE_CAPTURE_PROTOCOLS = ['http', 'http/1.1', 'http/2', 'http/3', 'soap', 'java_http']
+const WEBSOCKET_SETTINGS_PROTOCOLS = ['websocket', 'http', 'http/1.1', 'http/2', 'http/3']
+
+/** WebSocket settings apply: a WebSocket script, or an HTTP script with ws_* steps. */
+function webSocketSettingsApply(script: ScriptDefinition): boolean {
+ const protocol = (script.protocol || '').trim().toLowerCase()
+ if (protocol === 'websocket') return true
+ return isWebSocketSettingsProtocol(protocol) && scriptUsesWebSocketSteps(script)
+}
 
 const ADDITIONAL_SETTING_EFFECTS: Record<string, string> = {
  'config.base_url': 'Sets the base target origin prepended to relative request URLs during replay.',
@@ -517,12 +530,12 @@ const EXPANDED_HTTP_AND_SOAP_FIELDS: Array<Omit<ImportRuntimeField, 'group' | 'g
  { category: 'Logging', path: 'config.log.on_error_only', label: 'Log on error only', type: 'boolean' },
  { category: 'Logging', path: 'config.log.redact_run_evidence', label: 'Redact sensitive values in run evidence', type: 'boolean' },
  { category: 'Logging', path: 'config.log.extended_options', label: 'Extended log options', type: 'lines', options: ['parameter_substitution', 'data_returned', 'advanced_trace'] },
- { category: 'Diagnostics', path: 'config.results.message_detail.mode', label: 'Exchange capture', type: 'select', options: ['off', 'errors', 'sampled', 'adaptive'] },
- { category: 'Diagnostics', path: 'config.results.message_detail.sample_rate', label: 'Capture sample rate', type: 'number' },
- { category: 'Diagnostics', path: 'config.results.message_detail.include_resources', label: 'Include fetched resources', type: 'boolean' },
- { category: 'Diagnostics', path: 'config.results.message_detail.max_items', label: 'Retained exchange limit', type: 'number' },
- { category: 'Diagnostics', path: 'config.results.message_detail.max_item_bytes', label: 'Bytes per exchange', type: 'number' },
- { category: 'Diagnostics', path: 'config.results.message_detail.max_total_bytes', label: 'Total capture bytes', type: 'number' },
+ { category: 'Diagnostics', path: 'config.results.message_detail.mode', label: 'Exchange capture', type: 'select', options: ['off', 'errors', 'sampled', 'adaptive'], protocols: EXCHANGE_CAPTURE_PROTOCOLS },
+ { category: 'Diagnostics', path: 'config.results.message_detail.sample_rate', label: 'Capture sample rate', type: 'number', protocols: EXCHANGE_CAPTURE_PROTOCOLS },
+ { category: 'Diagnostics', path: 'config.results.message_detail.include_resources', label: 'Include fetched resources', type: 'boolean', protocols: EXCHANGE_CAPTURE_PROTOCOLS },
+ { category: 'Diagnostics', path: 'config.results.message_detail.max_items', label: 'Retained exchange limit', type: 'number', protocols: EXCHANGE_CAPTURE_PROTOCOLS },
+ { category: 'Diagnostics', path: 'config.results.message_detail.max_item_bytes', label: 'Bytes per exchange', type: 'number', protocols: EXCHANGE_CAPTURE_PROTOCOLS },
+ { category: 'Diagnostics', path: 'config.results.message_detail.max_total_bytes', label: 'Total capture bytes', type: 'number', protocols: EXCHANGE_CAPTURE_PROTOCOLS },
  { category: 'Diagnostics', path: 'config.results.protocol_mix.max_fallback_ratio', label: 'Maximum HTTP/3 TCP fallback ratio', type: 'number', protocols: HTTP_FAMILY_PROTOCOLS },
  { category: 'Diagnostics', path: 'config.results.protocol_mix.max_quic_failure_ratio', label: 'Maximum QUIC failure ratio', type: 'number', protocols: HTTP_FAMILY_PROTOCOLS },
  { category: 'Diagnostics', path: 'config.results.protocol_mix.min_samples', label: 'Minimum protocol mix samples', type: 'number', protocols: HTTP_FAMILY_PROTOCOLS },
@@ -630,14 +643,14 @@ const PROTOCOL_FIELDS: Array<Omit<ImportRuntimeField, 'groupId' | 'subgroup'>> =
  { category: 'gRPC', group: 'Transport & connections', path: 'config.grpc.timeout_ms', label: 'Default RPC timeout (ms)', type: 'number', protocols: ['grpc'] },
  { category: 'gRPC', group: 'Target & identity', path: 'config.grpc.authority', label: 'HTTP/2 :authority override', type: 'text', protocols: ['grpc'] },
  // WebSocket
- { category: 'WebSocket', group: 'Protocol behavior & session', path: 'config.websocket.callback_interval_ms', label: 'Callback dispatch interval (ms)', type: 'number', protocols: ['websocket'] },
- { category: 'WebSocket', group: 'Transport & connections', path: 'config.websocket.read_timeout_ms', label: 'WebSocket read timeout (ms)', type: 'number', protocols: ['websocket'] },
- { category: 'WebSocket', group: 'Transport & connections', path: 'config.websocket.write_timeout_ms', label: 'WebSocket write timeout (ms)', type: 'number', protocols: ['websocket'] },
- { category: 'WebSocket', group: 'Transport & connections', path: 'config.websocket.max_message_size', label: 'Maximum WebSocket message size (bytes)', type: 'number', protocols: ['websocket'] },
- { category: 'WebSocket', group: 'Protocol behavior & session', path: 'config.websocket.subprotocol', label: 'WebSocket subprotocol', type: 'text', protocols: ['websocket'] },
- { category: 'WebSocket', group: 'Target & identity', path: 'config.websocket.origin', label: 'WebSocket Origin header', type: 'text', protocols: ['websocket'] },
- { category: 'WebSocket', group: 'Transport & connections', path: 'config.websocket.compression', label: 'Enable per-message deflate compression', type: 'boolean', protocols: ['websocket'] },
- { category: 'WebSocket', group: 'Transport & connections', path: 'config.websocket.reconnect', label: 'Reconnect on unexpected close', type: 'boolean', protocols: ['websocket'] },
+ { category: 'WebSocket', group: 'Protocol behavior & session', path: 'config.websocket.callback_interval_ms', label: 'Callback dispatch interval (ms)', type: 'number', protocols: WEBSOCKET_SETTINGS_PROTOCOLS },
+ { category: 'WebSocket', group: 'Transport & connections', path: 'config.websocket.read_timeout_ms', label: 'WebSocket read timeout (ms)', type: 'number', protocols: WEBSOCKET_SETTINGS_PROTOCOLS },
+ { category: 'WebSocket', group: 'Transport & connections', path: 'config.websocket.write_timeout_ms', label: 'WebSocket write timeout (ms)', type: 'number', protocols: WEBSOCKET_SETTINGS_PROTOCOLS },
+ { category: 'WebSocket', group: 'Transport & connections', path: 'config.websocket.max_message_size', label: 'Maximum WebSocket message size (bytes)', type: 'number', protocols: WEBSOCKET_SETTINGS_PROTOCOLS },
+ { category: 'WebSocket', group: 'Protocol behavior & session', path: 'config.websocket.subprotocol', label: 'WebSocket subprotocol', type: 'text', protocols: WEBSOCKET_SETTINGS_PROTOCOLS },
+ { category: 'WebSocket', group: 'Target & identity', path: 'config.websocket.origin', label: 'WebSocket Origin header', type: 'text', protocols: WEBSOCKET_SETTINGS_PROTOCOLS },
+ { category: 'WebSocket', group: 'Transport & connections', path: 'config.websocket.compression', label: 'Enable per-message deflate compression', type: 'boolean', protocols: WEBSOCKET_SETTINGS_PROTOCOLS },
+ { category: 'WebSocket', group: 'Transport & connections', path: 'config.websocket.reconnect', label: 'Reconnect on unexpected close', type: 'boolean', protocols: WEBSOCKET_SETTINGS_PROTOCOLS },
  // Database
  { category: 'Database', group: 'Target & identity', path: 'config.database.driver', label: 'Database driver', type: 'select', options: ['sqlite', 'postgres'], protocols: ['database'] },
  { category: 'Database', group: 'Security, proxy & auth', path: 'config.database.dsn', label: 'Database connection string (DSN)', type: 'text', credentialReference: true, protocols: ['database'] },
@@ -1172,7 +1185,7 @@ export function runtimeSettingRows(
   ...(isHttpFamily ? ['HTTP', 'Browser emulation'] : []),
   ...(script.protocol === 'soap' ? ['SOAP'] : []),
   ...(script.protocol === 'browser' ? ['Browser'] : []),
-  ...(script.protocol === 'websocket' ? ['WebSocket'] : []),
+  ...(webSocketSettingsApply(script) ? ['WebSocket'] : []),
   ...(script.protocol === 'kafka' ? ['Kafka'] : []),
   ...(script.protocol?.startsWith('jms') ? ['JMS'] : []),
   ...(PROTOCOL_CATEGORIES[script.protocol] ? [PROTOCOL_CATEGORIES[script.protocol]] : []),
@@ -1247,9 +1260,10 @@ export function preferredRuntimeCategory(protocol?: string): string {
 
 // Protocol-specific sections an unconfigured setting is offered for. A
 // configured value is always shown, whatever the protocol.
-const PROTOCOL_SECTION_PREFIXES: Array<[string, (protocol: string) => boolean]> = [
+const PROTOCOL_SECTION_PREFIXES: Array<[string, (protocol: string, script: ScriptDefinition) => boolean]> = [
  ['config.browser.', protocol => protocol === 'browser'],
- ['config.websocket.', protocol => protocol === 'websocket'],
+ ['config.websocket.', (_protocol, script) => webSocketSettingsApply(script)],
+ ['config.results.message_detail.', protocol => isExchangeCaptureApplicable(protocol)],
  ['config.kafka.', protocol => protocol === 'kafka'],
  ['config.jms.', protocol => protocol.startsWith('jms')],
  ['config.eventhubs.', protocol => protocol === 'eventhubs'],
@@ -1262,14 +1276,29 @@ const PROTOCOL_SECTION_PREFIXES: Array<[string, (protocol: string) => boolean]> 
  ['config.observability.trace_carrier', protocol => protocol === 'kafka' || protocol === 'eventhubs' || protocol.startsWith('jms')],
 ]
 
+/**
+ * The options a setting offers for this script: exchange capture's sampled and
+ * adaptive modes run for HTTP-family scripts only, so other protocols get off
+ * and errors (a configured value stays listed so the review shows it).
+ */
+export function settingOptionsForScript(script: ScriptDefinition, path: string, options?: readonly string[]): string[] | undefined {
+ if (!options) return undefined
+ if (path !== 'config.results.message_detail.mode' || isExchangeCaptureApplicable(script.protocol)) return [...options]
+ const configured = String(readSetting(script, path) ?? '').trim().toLowerCase()
+ return options.filter(option => option === 'off' || option === 'errors' || option === configured)
+}
+
 export function settingIsRelevant(script: ScriptDefinition, path: string, isConfigured = false): boolean {
  if (path.startsWith('config.soap.') && script.protocol !== 'soap') return false
+ // The browser adapter also honors http_errors_as_warnings (a page load
+ // answered with an error status proceeds), so it is offered there too.
+ if (path === 'config.http.http_errors_as_warnings' && script.protocol === 'browser') return true
  const nativeReplayPolicies = ['http_errors_as_warnings', 'fail_noncritical_resources', 'resource_timeout_as_warning', 'legacy_html_checks', 'dns_cache', 'challenge_delay_ms']
  if (nativeReplayPolicies.some(key => path === `config.http.${key}`) && !['http', 'http/1.1', 'http/2', 'http/3', 'soap', 'java_http'].includes(script.protocol)) return false
  if (!isConfigured) {
   if ((path.startsWith('config.http.') || path.startsWith('config.browser_emulation.') || path.startsWith('config.web_runtime.')) && !HTTP_FAMILY_PROTOCOLS.includes(script.protocol)) return false
   const section = PROTOCOL_SECTION_PREFIXES.find(([prefix]) => path.startsWith(prefix))
-  if (section && !section[1](script.protocol || '')) return false
+  if (section && !section[1](script.protocol || '', script)) return false
  }
  // Runtime spellings: stored "TPS" is tps pacing, "Normal" is gaussian think time,
  // " Gamma " is the gamma arrival process (as Author and the engine read it).
