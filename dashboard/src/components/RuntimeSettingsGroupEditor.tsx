@@ -907,7 +907,9 @@ export default function RuntimeSettingsGroupEditor({
     error_handling: ['error_handling'],
     log: ['log'],
     run_logic: ['run_logic'],
-    http: ['http'],
+    // The HTTP cache toggle writes both cache paths (HTTP_CACHE_PATHS), so the
+    // transport row owns simulate_cache too: Clear must not leave half of it.
+    http: ['http', HTTP_CACHE_PATHS[1]],
     websocket: ['websocket'],
     web_runtime: ['web_runtime'],
     browser_config: ['browser'],

@@ -313,7 +313,7 @@ export function WebRuntimeCompatibilitySection({ script, sectionIsActive, onSele
             ? httpProxySummary
             : script.config.web_runtime?.content_checks?.length
             ? `${script.config.web_runtime.content_checks.length} content checks`
-            : script.config.web_runtime?.network_simulation?.mode || 'Compatibility settings'}
+            : effectiveNetworkSimulationMode(script.config.web_runtime?.network_simulation) || 'Compatibility settings'}
         </span>
         <span className="chevron">{runtimeSectionIsActive('web_runtime') ? '▾' : '▸'}</span>
       </button>

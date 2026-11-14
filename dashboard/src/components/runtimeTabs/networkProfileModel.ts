@@ -34,9 +34,19 @@ export function effectiveNetworkSimulationMode(sim?: NetworkSimulationConfig | n
  * A preset, bandwidth or latency typed while the mode inherits writes the mode
  * it implies, so the stored override says how it shapes. Jitter and packet loss
  * alone keep inheriting: they layer onto whatever mode the script runs.
+ *
+ * Given the block before the edit, a mode those earlier values implied is
+ * treated as implied, not chosen: it follows the new values, and goes away
+ * (back to Inherit) once nothing implies a mode. A mode picked in the Mode
+ * select that the values did not imply is kept.
  */
-export function withImpliedNetworkSimulationMode(sim: NetworkSimulationConfig): NetworkSimulationConfig {
-  if ((sim.mode || '').trim()) return sim
-  const implied = effectiveNetworkProfileMode(sim)
-  return implied ? { ...sim, mode: implied } : sim
+export function withImpliedNetworkSimulationMode(sim: NetworkSimulationConfig, previous?: NetworkSimulationConfig | null): NetworkSimulationConfig {
+  const mode = (sim.mode || '').trim()
+  const impliedBy = (values?: NetworkSimulationConfig | null) => (values ? effectiveNetworkProfileMode({ ...values, mode: undefined }) : '')
+  if (mode && (!previous || mode !== impliedBy(previous))) return sim
+  const implied = impliedBy(sim)
+  if (implied) return { ...sim, mode: implied }
+  const rest = { ...sim }
+  delete rest.mode
+  return rest
 }

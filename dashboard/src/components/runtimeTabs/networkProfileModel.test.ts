@@ -18,4 +18,13 @@ describe('networkProfileModel', () => {
     expect(withImpliedNetworkSimulationMode({ mode: 'max', latency_ms: 300 })).toEqual({ mode: 'max', latency_ms: 300 })
     expect(withImpliedNetworkSimulationMode({ jitter_ms: 5 })).toEqual({ jitter_ms: 5 })
   })
+
+  it('removes an implied mode again when the value that implied it is cleared', () => {
+    expect(withImpliedNetworkSimulationMode({ mode: 'custom' }, { mode: 'custom', latency_ms: 300 })).toEqual({})
+    expect(withImpliedNetworkSimulationMode({ mode: 'preset', preset: undefined }, { mode: 'preset', preset: 'dsl' })).toEqual({ preset: undefined })
+    expect(withImpliedNetworkSimulationMode({ mode: 'custom', latency_ms: 300 }, { mode: 'custom', latency_ms: 300, bandwidth_kbps: 512 })).toEqual({ mode: 'custom', latency_ms: 300 })
+    // A mode the previous values did not imply was chosen in the Mode select: keep it.
+    expect(withImpliedNetworkSimulationMode({ mode: 'custom', latency_ms: 300 }, { mode: 'custom' })).toEqual({ mode: 'custom', latency_ms: 300 })
+    expect(withImpliedNetworkSimulationMode({ mode: 'max' }, { mode: 'max', latency_ms: 300 })).toEqual({ mode: 'max' })
+  })
 })

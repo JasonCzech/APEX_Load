@@ -701,6 +701,22 @@ describe('RuntimeSettingsGroupEditor review fixes', () => {
     expect(resetButton('http.cache_enabled')).toBeNull()
   })
 
+  it('clears the paired simulate_cache override from the summary HTTP transport Clear', () => {
+    mount({
+      group: { ...HTTP_GROUP, scriptConfig: { base_url: '', browser_emulation: { cache: { simulate_cache: true } } } as ScriptConfig },
+      initial: runtimeDraftFromOverride({ pacing: { type: 'fixed_delay', delay_ms: 250 }, override_fields: ['pacing'] } as RuntimeSettingsOverride),
+    })
+    clickTab('HTTP Transport')
+    clickTab('Session & Cache')
+    setSelect(control<HTMLSelectElement>('HTTP cache override', 'select'), 'false')
+    expect(payload()?.override_fields).toEqual(expect.arrayContaining(['http.cache_enabled', 'browser_emulation.cache.simulate_cache']))
+    clickTab('Summary')
+    click(container.querySelector('button[aria-label="Clear HTTP transport override"]')!)
+    expect(payload()?.override_fields).toEqual(['pacing'])
+    expect(payload()?.browser_emulation).toBeUndefined()
+    expect(payload()?.http).toBeUndefined()
+  })
+
   it('marks the HTTP cache field overridden when only simulate_cache is overridden', () => {
     mount({
       group: { ...HTTP_GROUP, scriptConfig: { base_url: '', browser_emulation: { cache: { simulate_cache: true } } } as ScriptConfig },

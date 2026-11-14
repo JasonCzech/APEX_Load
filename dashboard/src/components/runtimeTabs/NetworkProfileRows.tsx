@@ -37,6 +37,12 @@ export interface NetworkProfileRowsProps {
   removeButtonClassName?: string
 }
 
+/** The readable hint beside a millisecond field, e.g. "300 ms (0.3 s)". */
+function millisecondsHint(valueMs?: number) {
+  if (valueMs === undefined || !Number.isFinite(valueMs)) return null
+  return <small className="form-hint">{`${valueMs} ms (${formatMillisecondsAsSecondsValue(valueMs)} s)`}</small>
+}
+
 /**
  * NetworkProfileRows is the one network-profile mix editor, shared by the
  * script editor and the scenario Web/HTTP tab. Each row carries its own mode
@@ -45,12 +51,6 @@ export interface NetworkProfileRowsProps {
  * (they apply in every mode). A row with no mode inherits the script-level
  * network simulation and shows every value it may layer onto it.
  */
-/** The readable hint beside a millisecond field, e.g. "300 ms (0.3 s)". */
-function millisecondsHint(valueMs?: number) {
-  if (valueMs === undefined || !Number.isFinite(valueMs)) return null
-  return <small className="form-hint">{`${valueMs} ms (${formatMillisecondsAsSecondsValue(valueMs)} s)`}</small>
-}
-
 export default function NetworkProfileRows({
   profiles,
   onChange,

@@ -118,6 +118,19 @@ describe('WebHttpTab', () => {
     expect(setWeb).toHaveBeenCalledWith(expect.objectContaining({ network_simulation: { mode: 'custom', latency_ms: 300 } }))
   })
 
+  it('returns the network simulation mode to Inherit when the latency that implied custom is cleared', () => {
+    const setWeb = vi.fn()
+    render({ network_simulation: { mode: 'custom', latency_ms: 300 } }, setWeb)
+    const latency = Array.from(container.querySelectorAll('label'))
+      .find(label => label.querySelector('span')?.textContent === 'Latency (ms)')
+      ?.querySelector('input') as HTMLInputElement
+    const setter = Object.getOwnPropertyDescriptor(window.HTMLInputElement.prototype, 'value')!.set!
+    setter.call(latency, '')
+    act(() => latency.dispatchEvent(new Event('input', { bubbles: true })))
+    const last = setWeb.mock.calls[setWeb.mock.calls.length - 1][0]
+    expect(last?.network_simulation?.mode).toBeUndefined()
+  })
+
   it('writes preset mode when a preset is picked while the network simulation mode inherits', () => {
     const setWeb = vi.fn()
     render(undefined, setWeb)
