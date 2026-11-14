@@ -313,10 +313,9 @@ describe('Help catalogue and content contracts', () => {
       /automatically (redact|scrub)[^.]*literal credentials/i,
       /literal credentials (in the DSL )?show as `\[REDACTED\]`/i,
     ]
-    for (const id of ['data', 'imports', 'administration', 'dsl-operator-guide', 'debugger']) {
-      const article = helpArticles.find(value => value.id === id)!
+    for (const article of helpArticles) {
       const source = await loadHelpSource(article)
-      for (const pattern of unconditional) expect(source, `${id} ${pattern}`).not.toMatch(pattern)
+      for (const pattern of unconditional) expect(source, `${article.id} ${pattern}`).not.toMatch(pattern)
     }
     const data = await loadHelpSource(helpArticles.find(value => value.id === 'data')!)
     expect(data).toMatch(/only when \*\*Redact script credentials in run\s+evidence\*\* \(`log\.redact_run_evidence`\) is on/)
