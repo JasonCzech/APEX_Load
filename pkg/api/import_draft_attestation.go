@@ -9,6 +9,7 @@ import (
 	"strings"
 	"time"
 
+	"github.com/jasonczech/apexload/pkg/convert/credentialpolicy"
 	"github.com/jasonczech/apexload/pkg/dsl"
 	"github.com/jasonczech/apexload/pkg/importsession"
 	"github.com/jasonczech/apexload/pkg/internal/importreview"
@@ -65,6 +66,12 @@ type importDraftAttestationClaim struct {
 	// release/completion unless the commit service explicitly takes ownership
 	// for durable source retention.
 	RawSource []byte
+	// RawSourceFormat and CredentialRequirements travel with RawSource so a
+	// server-owned mutation that rotates the capability re-registers the
+	// replacement candidate with the same retained source and requirements.
+	// Requirement values are credential material and are cleared with RawSource.
+	RawSourceFormat        string
+	CredentialRequirements []credentialpolicy.Requirement
 	// Script is the exact candidate reconciled with disclosure-safe edits from
 	// the submitted draft. Commit/mutation callers must use it instead of the
 	// browser-visible projection.
@@ -202,6 +209,23 @@ func (s *Server) attachImportDraftAttestationProjectingWithBaseline(
 	recordingBaseline *importreview.RecordingBaseline,
 	recordingSessionIDs ...string,
 ) (time.Time, *dsl.Script, error) {
+	return s.attachImportDraftAttestationCarrying(r, script, memo, disableExpiration, recordingBaseline, nil, recordingSessionIDs...)
+}
+
+// attachImportDraftAttestationCarrying attaches a capability and, on the
+// protected store, registers the replacement candidate with the retained
+// source and credential requirements of the claim it replaces (carry may be
+// nil). Without them a rotating review mutation would silently drop the
+// uploaded source, so commit would skip source retention.
+func (s *Server) attachImportDraftAttestationCarrying(
+	r *http.Request,
+	script *dsl.Script,
+	memo *importProjectionTextMemo,
+	disableExpiration bool,
+	recordingBaseline *importreview.RecordingBaseline,
+	carry *importDraftAttestationClaim,
+	recordingSessionIDs ...string,
+) (time.Time, *dsl.Script, error) {
 	if script == nil || script.Metadata == nil || script.Metadata.Import == nil || strings.TrimSpace(script.Metadata.Import.Source) == "" {
 		return time.Time{}, nil, nil
 	}
@@ -253,10 +277,18 @@ func (s *Server) attachImportDraftAttestationProjectingWithBaseline(
 			}
 			preserved[importDraftRecordingLineageMetadataKey] = lineageMap
 		}
-		sessionID, expiresAt, err := s.registerImportCandidateSessionWithExpirationPolicy(
+		var requirements []credentialpolicy.Requirement
+		var source importCandidateSource
+		if carry != nil {
+			requirements = carry.CredentialRequirements
+			source = importCandidateSource{Bytes: carry.RawSource, Format: carry.RawSourceFormat}
+		}
+		sessionID, expiresAt, err := s.registerImportCandidateSessionInternal(
 			r,
 			profile,
 			protectedCandidate,
+			requirements,
+			source,
 			disableExpiration,
 		)
 		if err != nil {
@@ -307,11 +339,13 @@ func (s *Server) completeImportDraftMutation(
 		return time.Time{}, nil
 	}
 	stripImportDraftAttestation(script)
-	expiresAt, err := s.attachImportDraftAttestationWithBaseline(
+	expiresAt, _, err := s.attachImportDraftAttestationCarrying(
 		r,
 		script,
+		nil,
 		claim.ExpirationDisabled,
 		claim.RecordingBaseline,
+		claim,
 		claim.RecordingSessionID,
 		claim.RecordingSnapshotDigest,
 	)
@@ -535,6 +569,8 @@ func (s *Server) claimProtectedImportDraftAttestationWithJavaReview(
 	// these bytes and clears or transfers them on every terminal path.
 	rawSource := candidate.RawSource
 	candidate.RawSource = nil
+	requirements := candidate.CredentialRequirements
+	candidate.CredentialRequirements = nil
 	release = false
 	claim := &importDraftAttestationClaim{
 		Token:                         token,
@@ -544,6 +580,8 @@ func (s *Server) claimProtectedImportDraftAttestationWithJavaReview(
 		ProtectedClaim:                protectedClaim,
 		ProtectedLease:                lease,
 		RawSource:                     rawSource,
+		RawSourceFormat:               candidate.RawSourceFormat,
+		CredentialRequirements:        requirements,
 		Script:                        restored,
 		JavaClasspathReviewChecked:    javaReviewDraft,
 		AttestedExecutionGraphDigest:  attestedFingerprint.ExecutionGraphDigest,
@@ -568,8 +606,7 @@ func (s *Server) releaseImportDraftAttestation(claim *importDraftAttestationClai
 	if s == nil || claim == nil {
 		return
 	}
-	clear(claim.RawSource)
-	claim.RawSource = nil
+	clearImportDraftAttestationClaimSource(claim)
 	if claim.ProtectedClaim != nil {
 		if claim.ProtectedLease != nil {
 			claim.ProtectedLease.stop()
@@ -591,8 +628,7 @@ func (s *Server) retainCommittedImportDraftAttestation(claim *importDraftAttesta
 	if s == nil || claim == nil {
 		return
 	}
-	clear(claim.RawSource)
-	claim.RawSource = nil
+	clearImportDraftAttestationClaimSource(claim)
 	if claim.ProtectedLease != nil {
 		claim.ProtectedLease.stop()
 	}
@@ -612,8 +648,7 @@ func (s *Server) completeImportDraftAttestation(claim *importDraftAttestationCla
 	if s == nil || claim == nil {
 		return nil
 	}
-	clear(claim.RawSource)
-	claim.RawSource = nil
+	clearImportDraftAttestationClaimSource(claim)
 	if claim.ProtectedClaim != nil {
 		if claim.ProtectedLease != nil {
 			if err := claim.ProtectedLease.assertOwned(); err != nil {
@@ -817,11 +852,13 @@ func (s *Server) completeImportDraftMutations(
 			return nil, false, err
 		}
 		stripImportDraftAttestation(scripts[index])
-		expiresAt, err := s.attachImportDraftAttestationWithBaseline(
+		expiresAt, _, err := s.attachImportDraftAttestationCarrying(
 			r,
 			scripts[index],
+			nil,
 			claim.ExpirationDisabled,
 			claim.RecordingBaseline,
+			claim,
 			claim.RecordingSessionID,
 			claim.RecordingSnapshotDigest,
 		)
@@ -854,4 +891,16 @@ func completeImportDraftAttestationBatch(
 		}
 	}
 	return cleanupErr
+}
+
+// clearImportDraftAttestationClaimSource zeroes the retained source and the
+// credential requirement values a claim carries.
+func clearImportDraftAttestationClaimSource(claim *importDraftAttestationClaim) {
+	if claim == nil {
+		return
+	}
+	clear(claim.RawSource)
+	claim.RawSource = nil
+	clearCredentialRequirementValues(claim.CredentialRequirements)
+	claim.CredentialRequirements = nil
 }

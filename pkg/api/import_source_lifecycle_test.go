@@ -1191,3 +1191,74 @@ func TestProtectedImportCreateReplaySurvivesStaleClaimRecovery(t *testing.T) {
 		t.Fatal("stale first claim unexpectedly completed")
 	}
 }
+
+func TestProtectedImportSettingsApplyKeepsRetainedSourceForCommit(t *testing.T) {
+	server, store, _ := newImportSourceLifecycleServer(t)
+	const credential = "settings-rotation-password-5d2e"
+	inspection := inspectProtectedPostmanSource(
+		t,
+		server,
+		storage.DefaultProjectID,
+		credential,
+		"/settings-rotation",
+	)
+	applyBody, err := json.Marshal(ImportSettingsRequest{
+		Script:   &inspection.Script,
+		Category: "HTTP",
+		Changes:  []ImportSettingsChange{settingChange("config.http.request_timeout_ms", "2500")},
+	})
+	if err != nil {
+		t.Fatal(err)
+	}
+	apply := httptest.NewRecorder()
+	applyRequest := httptest.NewRequest(http.MethodPost, "/api/v1/scripts/import/settings", bytes.NewReader(applyBody))
+	applyRequest.Header.Set("Content-Type", "application/json")
+	server.mux.ServeHTTP(apply, applyRequest)
+	if apply.Code != http.StatusOK {
+		t.Fatalf("apply status = %d body=%s", apply.Code, apply.Body.String())
+	}
+	var applied ImportSettingsResponse
+	if err := json.Unmarshal(apply.Body.Bytes(), &applied); err != nil {
+		t.Fatal(err)
+	}
+	rotated := importDraftAttestationToken(applied.Script)
+	if rotated == "" || rotated == importDraftAttestationToken(&inspection.Script) {
+		t.Fatalf("settings apply did not rotate the draft capability: %q", rotated)
+	}
+
+	claimRequest := httptest.NewRequest(http.MethodPost, "/api/v1/scripts/import/postman/save", nil)
+	claim, err := server.claimImportDraftAttestation(claimRequest, applied.Script)
+	if err != nil {
+		t.Fatalf("claim rotated draft: %v", err)
+	}
+	if len(claim.RawSource) == 0 || !strings.Contains(string(claim.RawSource), credential) ||
+		claim.RawSourceFormat != "postman" {
+		t.Fatalf("rotated draft source = %d bytes format %q, want the uploaded Postman source", len(claim.RawSource), claim.RawSourceFormat)
+	}
+	server.releaseImportDraftAttestation(claim)
+
+	commitBody, err := json.Marshal(map[string]any{"script": applied.Script, "project_id": storage.DefaultProjectID})
+	if err != nil {
+		t.Fatal(err)
+	}
+	commit := httptest.NewRecorder()
+	commitRequest := httptest.NewRequest(http.MethodPost, "/api/v1/scripts/import/postman/save", bytes.NewReader(commitBody))
+	commitRequest.Header.Set("Content-Type", "application/json")
+	server.mux.ServeHTTP(commit, commitRequest)
+	if commit.Code != http.StatusCreated {
+		t.Fatalf("commit status = %d body=%s", commit.Code, commit.Body.String())
+	}
+	var result struct {
+		StoredScript *StoredScript `json:"stored_script"`
+	}
+	if err := json.Unmarshal(commit.Body.Bytes(), &result); err != nil || result.StoredScript == nil {
+		t.Fatalf("commit response = %s (%v)", commit.Body.String(), err)
+	}
+	revisions, err := store.ListImportSourceRevisions(result.StoredScript.ID, storage.DefaultProjectID)
+	if err != nil {
+		t.Fatal(err)
+	}
+	if len(revisions) != 1 || !revisions[0].Active || revisions[0].SourceFormat != "postman" {
+		t.Fatalf("retained source revisions = %#v, want the uploaded Postman source", revisions)
+	}
+}

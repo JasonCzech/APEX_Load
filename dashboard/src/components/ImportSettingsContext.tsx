@@ -282,7 +282,7 @@ function LinesSettingInput({ value, onChange, ...props }: { value: unknown; onCh
  * unchanged; only a newly typed literal is refused.
  */
 export function credentialReferenceHint(path: string): string {
- if (path === 'config.http.proxy.username') return 'Enter a Credentials reference such as {{secret.PROXY_USER}}. The import refuses a typed username.'
+ if (path === 'config.http.proxy.username' || path === 'config.browser.proxy.username') return 'Enter a Credentials reference such as {{secret.PROXY_USER}}. The import refuses a typed username.'
  return 'Enter a Credentials reference such as {{secret.NAME}} to change this value. The import refuses a newly typed value; the imported value can stay as it is.'
 }
 
