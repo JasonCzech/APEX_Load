@@ -599,7 +599,7 @@ describe('RuntimeSettingsGroupEditor pacing and run logic', () => {
     expect(Array.from(termination.options).map(option => option.value)).toEqual(['', 'duration', 'iterations'])
     setSelect(termination, 'iterations')
     expect(payload()).toEqual({ run_logic: { termination_mode: 'iterations' }, override_fields: ['run_logic.termination_mode'] })
-    expect(container.querySelector('[data-testid="run-logic-termination-iterations-hint"]')).toBeTruthy()
+    expect(container.querySelector('[data-testid="run-logic-termination-iterations-hint"]')?.textContent).toContain("the run itself ends by the scenario's own termination setting")
     expect(container.querySelector('[data-testid="run-logic-blocks-summary"]')?.textContent).toContain('Browse · random · 2 steps')
     expect(badgeText('run_logic.blocks')).toBe('Script value')
   })

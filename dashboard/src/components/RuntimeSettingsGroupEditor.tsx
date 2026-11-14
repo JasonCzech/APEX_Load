@@ -1750,7 +1750,7 @@ export default function RuntimeSettingsGroupEditor({
             </div>
             {effectiveRunLogic.termination_mode === 'iterations' && (
               <p className="form-hint" data-testid="run-logic-termination-iterations-hint">
-                Iteration termination needs positive per-VUser iterations, the closed workload model, and no global iterations or max transactions.
+                Iteration termination needs positive per-VUser iterations, the closed workload model, and no global iterations or max transactions. This group's VUsers stop after their iterations; the run itself ends by the scenario's own termination setting.
               </p>
             )}
             {field('run_logic.blocks', 'Run logic blocks', (

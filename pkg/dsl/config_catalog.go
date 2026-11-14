@@ -32,12 +32,44 @@ const (
 	ConfigFieldTypeObject      = "object"
 )
 
-// Canonical configuration editing scopes.
+// Canonical configuration editing scopes. A field lists the surfaces that may
+// edit it:
+//   - import: the import review editor (POST /scripts/import/settings).
+//   - author: the script editor, which writes the field into the script.
+//   - debug: a debug session's runtime override. It travels as a
+//     RuntimeSettingsOverride, so it carries exactly what a scenario override
+//     carries (withOverrideScopePolicy).
+//   - scenario: a scenario group's or plan entry's runtime_settings override
+//     (override_fields).
 const (
 	ConfigScopeImport   = "import"
 	ConfigScopeAuthor   = "author"
 	ConfigScopeDebug    = "debug"
 	ConfigScopeScenario = "scenario"
+)
+
+// ValidConfigScope reports whether scope is empty (no filter) or one of the
+// canonical editing scopes.
+func ValidConfigScope(scope string) bool {
+	switch strings.ToLower(strings.TrimSpace(scope)) {
+	case "", ConfigScopeImport, ConfigScopeAuthor, ConfigScopeDebug, ConfigScopeScenario:
+		return true
+	}
+	return false
+}
+
+// Sealed markers: how the runtime override lifecycle (scenario groups, plan
+// entries and debug sessions) treats a typed value. A sealed value moves to
+// the project secret store and the API returns it as [REDACTED].
+const (
+	// ConfigSealedAlways seals any non-empty literal (passwords, tokens and
+	// the proxy usernames).
+	ConfigSealedAlways = "always"
+	// ConfigSealedConditional seals a value only when it is credential-shaped
+	// (URL userinfo or a credential query, a bearer value, a sensitive header
+	// or property) or when the section's authentication is active (a username
+	// beside a password or an auth type).
+	ConfigSealedConditional = "conditional"
 )
 
 // ConfigGroupMeta describes one of the 7 canonical runtime configuration groups.
@@ -59,9 +91,30 @@ type ConfigFieldMeta struct {
 	Options     []string `json:"options,omitempty"`
 	Default     any      `json:"default,omitempty"`
 	TriState    bool     `json:"tri_state,omitempty"`
-	Secret      bool     `json:"secret,omitempty"`
-	Protocols   []string `json:"protocols"`
-	Scopes      []string `json:"scopes"`
+	// Nullable marks a pointer leaf: unset (null) and the zero value are
+	// distinct settings. Derived from the Go type.
+	Nullable bool `json:"nullable,omitempty"`
+	// Min and Max bound a set numeric value, from the field's jsonschema tag;
+	// ExclusiveMin/ExclusiveMax make the bound itself invalid. Fields whose
+	// zero value means "use the default" still accept an unset value.
+	Min          *float64 `json:"min,omitempty"`
+	Max          *float64 `json:"max,omitempty"`
+	ExclusiveMin bool     `json:"exclusive_min,omitempty"`
+	ExclusiveMax bool     `json:"exclusive_max,omitempty"`
+	// Secret marks a credential value: import settings refuse a new typed
+	// literal and ask for a {{secret.*}} reference. It is not a masking
+	// contract; see Sealed.
+	Secret bool `json:"secret,omitempty"`
+	// Sealed says when the runtime override lifecycle seals and masks a typed
+	// value (ConfigSealedAlways or ConfigSealedConditional). Object-list rows
+	// (client certificates, session identities, header lists) stay unmarked:
+	// the lifecycle seals their credential leaves, not the whole list.
+	Sealed string `json:"sealed,omitempty"`
+	// ClearOnly marks a setting validation refuses whenever it holds a value:
+	// editors show a stored value with a remove action and offer no entry.
+	ClearOnly bool     `json:"clear_only,omitempty"`
+	Protocols []string `json:"protocols"`
+	Scopes    []string `json:"scopes"`
 }
 
 var (
@@ -155,15 +208,22 @@ func ConfigFieldForPath(path string) (ConfigFieldMeta, bool) {
 	return cloneConfigFieldMeta(canonicalConfigCatalog[idx]), true
 }
 
-// ConfigCatalogForFilter returns catalog entries matching optional protocol and scope filters.
+// ConfigCatalogForFilter returns catalog entries matching optional protocol and
+// scope filters. A known protocol always gets the universal rows of the scope,
+// even when none of its own rows carry it; an unknown protocol gets nil.
 func ConfigCatalogForFilter(protocol, scope string) []ConfigFieldMeta {
 	protocol = strings.ToLower(strings.TrimSpace(protocol))
 	scope = strings.ToLower(strings.TrimSpace(scope))
-	if protocol != "" && protocol != "*" && !catalogHasExplicitProtocol(protocol, scope) {
-		// Versioned aliases (http/1.1, http/2, http/3) are HTTP-family scripts.
-		protocol = ProtocolFamily(protocol)
+	if protocol != "" && protocol != "*" && !catalogHasExplicitProtocol(protocol) {
+		// Versioned aliases (http/1.1, http/2, http/3) are HTTP-family
+		// scripts. An unknown jms-* variant is not a JMS script.
+		family := ProtocolFamily(protocol)
+		if family == "jms" {
+			return nil
+		}
+		protocol = family
 	}
-	if protocol != "" && protocol != "*" && !catalogHasExplicitProtocol(protocol, scope) {
+	if protocol != "" && protocol != "*" && !catalogHasExplicitProtocol(protocol) {
 		return nil
 	}
 	var out []ConfigFieldMeta
@@ -179,19 +239,17 @@ func ConfigCatalogForFilter(protocol, scope string) []ConfigFieldMeta {
 	return out
 }
 
-func catalogHasExplicitProtocol(protocol, scope string) bool {
+// catalogHasExplicitProtocol reports whether any live row (one with at least
+// one scope) names protocol, whatever scope is requested. A protocol whose rows
+// are all retired (bruno) is not a live protocol. A bare "jms" (a draft before
+// its variant is chosen) names every jms-* variant.
+func catalogHasExplicitProtocol(protocol string) bool {
 	for _, entry := range canonicalConfigCatalog {
-		if scope != "" && !slices.Contains(entry.Scopes, scope) {
+		if len(entry.Scopes) == 0 {
 			continue
 		}
 		for _, p := range entry.Protocols {
-			if p == "*" {
-				continue
-			}
-			if strings.EqualFold(p, protocol) {
-				return true
-			}
-			if strings.HasPrefix(protocol, "jms") && strings.HasPrefix(strings.ToLower(p), "jms") {
+			if p != "*" && catalogProtocolMatches(p, protocol) {
 				return true
 			}
 		}
@@ -201,17 +259,29 @@ func catalogHasExplicitProtocol(protocol, scope string) bool {
 
 func configFieldMatchesProtocol(entry ConfigFieldMeta, protocol string) bool {
 	for _, p := range entry.Protocols {
-		if p == "*" || strings.EqualFold(p, protocol) {
-			return true
-		}
-		if strings.HasPrefix(protocol, "jms") && strings.HasPrefix(strings.ToLower(p), "jms") {
+		if p == "*" || catalogProtocolMatches(p, protocol) {
 			return true
 		}
 	}
 	return false
 }
 
+func catalogProtocolMatches(rowProtocol, protocol string) bool {
+	if strings.EqualFold(rowProtocol, protocol) {
+		return true
+	}
+	return protocol == "jms" && strings.HasPrefix(strings.ToLower(rowProtocol), "jms-")
+}
+
 func cloneConfigFieldMeta(in ConfigFieldMeta) ConfigFieldMeta {
+	if in.Min != nil {
+		low := *in.Min
+		in.Min = &low
+	}
+	if in.Max != nil {
+		high := *in.Max
+		in.Max = &high
+	}
 	in.Options = slices.Clone(in.Options)
 	in.Protocols = slices.Clone(in.Protocols)
 	in.Scopes = slices.Clone(in.Scopes)
@@ -290,21 +360,23 @@ func scenarioOverridableConfigPath(path string) bool {
 	return scenarioOverridableConfigSections[section]
 }
 
-// withScenarioScopePolicy drops the scenario scope from every entry whose path
-// a scenario override cannot carry.
-func withScenarioScopePolicy(entries []ConfigFieldMeta) []ConfigFieldMeta {
+// withOverrideScopePolicy drops the scenario and debug scopes from every entry
+// whose path a runtime override cannot carry. Debug sessions send a
+// RuntimeSettingsOverride through the scenario override path, so the two
+// scopes share one rule.
+func withOverrideScopePolicy(entries []ConfigFieldMeta) []ConfigFieldMeta {
 	for i, entry := range entries {
-		if !slices.Contains(entry.Scopes, ConfigScopeScenario) || scenarioOverridableConfigPath(entry.Path) {
+		if scenarioOverridableConfigPath(entry.Path) {
 			continue
 		}
 		entries[i].Scopes = slices.DeleteFunc(slices.Clone(entry.Scopes), func(scope string) bool {
-			return scope == ConfigScopeScenario
+			return scope == ConfigScopeScenario || scope == ConfigScopeDebug
 		})
 	}
 	return entries
 }
 
-var canonicalConfigCatalog = withScenarioScopePolicy([]ConfigFieldMeta{
+var canonicalConfigCatalog = withReflectedValueMetadata(withOverrideScopePolicy([]ConfigFieldMeta{
 	// Base URL
 	{
 		Path:        "config.base_url",
@@ -313,6 +385,7 @@ var canonicalConfigCatalog = withScenarioScopePolicy([]ConfigFieldMeta{
 		Label:       "Base URL",
 		Description: "Default origin prepended to relative action targets.",
 		Type:        ConfigFieldTypeString,
+		Sealed:      ConfigSealedConditional,
 		Protocols:   protoHTTPFamily,
 		Scopes:      allScopes,
 	},
@@ -565,7 +638,7 @@ var canonicalConfigCatalog = withScenarioScopePolicy([]ConfigFieldMeta{
 		Type:        ConfigFieldTypeBoolean,
 		Default:     false,
 		Protocols:   protoUniversal,
-		Scopes:      allScopes,
+		Scopes:      []string{ConfigScopeImport, ConfigScopeAuthor},
 	},
 
 	// Pacing
@@ -574,7 +647,7 @@ var canonicalConfigCatalog = withScenarioScopePolicy([]ConfigFieldMeta{
 		Group:       ConfigGroupRunLogicPacing,
 		Subgroup:    "Pacing",
 		Label:       "Pacing mode",
-		Description: "How inter-iteration pacing is scheduled across virtual users.",
+		Description: "How inter-iteration pacing is scheduled across VUsers.",
 		Type:        ConfigFieldTypeSelect,
 		Options:     []string{"none", "fixed_delay", "random_delay", "fixed_interval", "random_interval", "tps", "quota"},
 		Default:     "none",
@@ -767,7 +840,7 @@ var canonicalConfigCatalog = withScenarioScopePolicy([]ConfigFieldMeta{
 		Group:       ConfigGroupRunLogicPacing,
 		Subgroup:    "Quota pacing",
 		Label:       "Fallback tokens per request",
-		Description: "Fallback token count used when a response omits token usage metadata.",
+		Description: "Fallback per-request token estimate used when estimated_tokens_per_request is 0 (1000 when both are 0).",
 		Type:        ConfigFieldTypeInt,
 		Default:     0,
 		Protocols:   protoUniversal,
@@ -1014,7 +1087,7 @@ var canonicalConfigCatalog = withScenarioScopePolicy([]ConfigFieldMeta{
 		Group:       ConfigGroupTransportConnections,
 		Subgroup:    "HTTP transport",
 		Label:       "Per-VUser DNS cache",
-		Description: "Cache resolved host addresses per virtual user.",
+		Description: "Cache resolved host addresses per VUser.",
 		Type:        ConfigFieldTypeBoolean,
 		Default:     false,
 		TriState:    true,
@@ -1026,7 +1099,7 @@ var canonicalConfigCatalog = withScenarioScopePolicy([]ConfigFieldMeta{
 		Group:       ConfigGroupTransportConnections,
 		Subgroup:    "HTTP transport",
 		Label:       "Response read buffer",
-		Description: "Per-connection socket receive buffer size in bytes.",
+		Description: "Size in bytes of the buffer each response body is copied through while it is read (0 uses the default copy).",
 		Type:        ConfigFieldTypeInt,
 		Unit:        "bytes",
 		Default:     0,
@@ -1254,6 +1327,7 @@ var canonicalConfigCatalog = withScenarioScopePolicy([]ConfigFieldMeta{
 		Label:       "Proxy server URL",
 		Description: "Explicit HTTP/HTTPS proxy URL when proxy_mode is custom.",
 		Type:        ConfigFieldTypeString,
+		Sealed:      ConfigSealedConditional,
 		Protocols:   protoHTTPFamily,
 		Scopes:      allScopes,
 	},
@@ -1264,6 +1338,7 @@ var canonicalConfigCatalog = withScenarioScopePolicy([]ConfigFieldMeta{
 		Label:       "Proxy username",
 		Description: "Username for outbound proxy authentication.",
 		Type:        ConfigFieldTypeString,
+		Sealed:      ConfigSealedAlways,
 		Protocols:   protoHTTPFamily,
 		Scopes:      allScopes,
 	},
@@ -1274,6 +1349,7 @@ var canonicalConfigCatalog = withScenarioScopePolicy([]ConfigFieldMeta{
 		Label:       "Proxy password",
 		Description: "Secret reference or password for outbound proxy authentication.",
 		Type:        ConfigFieldTypeString,
+		Sealed:      ConfigSealedAlways,
 		Secret:      true,
 		Protocols:   protoHTTPFamily,
 		Scopes:      allScopes,
@@ -1306,6 +1382,7 @@ var canonicalConfigCatalog = withScenarioScopePolicy([]ConfigFieldMeta{
 		Label:       "Authentication username",
 		Description: "Username for Basic, Digest, NTLM, or Negotiate authentication.",
 		Type:        ConfigFieldTypeString,
+		Sealed:      ConfigSealedConditional,
 		Protocols:   protoHTTPFamily,
 		Scopes:      allScopes,
 	},
@@ -1316,6 +1393,7 @@ var canonicalConfigCatalog = withScenarioScopePolicy([]ConfigFieldMeta{
 		Label:       "Authentication password",
 		Description: "Secret reference or password for HTTP authentication.",
 		Type:        ConfigFieldTypeString,
+		Sealed:      ConfigSealedAlways,
 		Secret:      true,
 		Protocols:   protoHTTPFamily,
 		Scopes:      allScopes,
@@ -1327,6 +1405,7 @@ var canonicalConfigCatalog = withScenarioScopePolicy([]ConfigFieldMeta{
 		Label:       "Bearer token",
 		Description: "Secret reference or bearer token for HTTP authentication.",
 		Type:        ConfigFieldTypeString,
+		Sealed:      ConfigSealedAlways,
 		Secret:      true,
 		Protocols:   protoHTTPFamily,
 		Scopes:      allScopes,
@@ -1358,6 +1437,7 @@ var canonicalConfigCatalog = withScenarioScopePolicy([]ConfigFieldMeta{
 		Label:       "Default request headers",
 		Description: "Header key/value map sent on every HTTP request unless overridden.",
 		Type:        ConfigFieldTypeKeyValueMap,
+		Sealed:      ConfigSealedConditional,
 		Protocols:   protoHTTPFamily,
 		Scopes:      allScopes,
 	},
@@ -1779,7 +1859,7 @@ var canonicalConfigCatalog = withScenarioScopePolicy([]ConfigFieldMeta{
 		Group:       ConfigGroupTransportConnections,
 		Subgroup:    "IP spoofing",
 		Label:       "Local source IP pool",
-		Description: "Local source IP addresses bound by virtual users.",
+		Description: "Local source IP addresses bound by VUsers.",
 		Type:        ConfigFieldTypeStringList,
 		Protocols:   protoHTTPFamily,
 		Scopes:      allScopes,
@@ -1825,6 +1905,7 @@ var canonicalConfigCatalog = withScenarioScopePolicy([]ConfigFieldMeta{
 		Label:       "WS-Security username",
 		Description: "Username injected into the WS-Security UsernameToken header.",
 		Type:        ConfigFieldTypeString,
+		Sealed:      ConfigSealedConditional,
 		Protocols:   protoSOAP,
 		Scopes:      allScopes,
 	},
@@ -1835,6 +1916,7 @@ var canonicalConfigCatalog = withScenarioScopePolicy([]ConfigFieldMeta{
 		Label:       "WS-Security password",
 		Description: "Secret reference or password for the WS-Security UsernameToken header.",
 		Type:        ConfigFieldTypeString,
+		Sealed:      ConfigSealedAlways,
 		Secret:      true,
 		Protocols:   protoSOAP,
 		Scopes:      allScopes,
@@ -2054,6 +2136,7 @@ var canonicalConfigCatalog = withScenarioScopePolicy([]ConfigFieldMeta{
 		Label:       "Default gRPC metadata",
 		Description: "Key/value metadata headers attached to every gRPC call.",
 		Type:        ConfigFieldTypeKeyValueMap,
+		Sealed:      ConfigSealedConditional,
 		Protocols:   protoGRPC,
 		Scopes:      allScopes,
 	},
@@ -2131,8 +2214,9 @@ var canonicalConfigCatalog = withScenarioScopePolicy([]ConfigFieldMeta{
 		Group:       ConfigGroupProtocolBehaviorSession,
 		Subgroup:    "Java over HTTP",
 		Label:       "Java object class or schema",
-		Description: "Root Java class or schema descriptor for serialized payloads.",
+		Description: "Root Java class or schema descriptor for serialized payloads. Not supported by embedded java_http: validation refuses any value, so editors only offer to clear a stored one.",
 		Type:        ConfigFieldTypeString,
+		ClearOnly:   true,
 		Protocols:   protoJavaHTTP,
 		Scopes:      allScopes,
 	},
@@ -2141,8 +2225,9 @@ var canonicalConfigCatalog = withScenarioScopePolicy([]ConfigFieldMeta{
 		Group:       ConfigGroupProtocolBehaviorSession,
 		Subgroup:    "Java over HTTP",
 		Label:       "Request field mapping",
-		Description: "Logical field to serialized property path mappings for requests.",
+		Description: "Logical field to serialized property path mappings for requests. Not supported by embedded java_http: validation refuses any value, so editors only offer to clear a stored one.",
 		Type:        ConfigFieldTypeKeyValueMap,
+		ClearOnly:   true,
 		Protocols:   protoJavaHTTP,
 		Scopes:      allScopes,
 	},
@@ -2383,7 +2468,7 @@ var canonicalConfigCatalog = withScenarioScopePolicy([]ConfigFieldMeta{
 		Group:       ConfigGroupTransportConnections,
 		Subgroup:    "Java Vuser",
 		Label:       "VUsers per shared JVM",
-		Description: "Maximum virtual users assigned to each shared JVM process.",
+		Description: "Maximum VUsers assigned to each shared JVM process.",
 		Type:        ConfigFieldTypeInt,
 		Default:     0,
 		Protocols:   protoJavaVuser,
@@ -2409,6 +2494,7 @@ var canonicalConfigCatalog = withScenarioScopePolicy([]ConfigFieldMeta{
 		Label:       "Database connection string (DSN)",
 		Description: "Secret reference or connection string for the target database.",
 		Type:        ConfigFieldTypeString,
+		Sealed:      ConfigSealedAlways,
 		Secret:      true,
 		Protocols:   protoDatabase,
 		Scopes:      allScopes,
@@ -2543,6 +2629,7 @@ var canonicalConfigCatalog = withScenarioScopePolicy([]ConfigFieldMeta{
 		Label:       "Target host:port address",
 		Description: "Combined host:port endpoint address.",
 		Type:        ConfigFieldTypeString,
+		Sealed:      ConfigSealedConditional,
 		Protocols:   protoNetwork,
 		Scopes:      allScopes,
 	},
@@ -2576,6 +2663,7 @@ var canonicalConfigCatalog = withScenarioScopePolicy([]ConfigFieldMeta{
 		Label:       "Network username or bind DN",
 		Description: "Username or LDAP bind DN for authenticated network protocols.",
 		Type:        ConfigFieldTypeString,
+		Sealed:      ConfigSealedConditional,
 		Protocols:   protoNetwork,
 		Scopes:      allScopes,
 	},
@@ -2586,6 +2674,7 @@ var canonicalConfigCatalog = withScenarioScopePolicy([]ConfigFieldMeta{
 		Label:       "Network password",
 		Description: "Secret reference or password for authenticated network protocols.",
 		Type:        ConfigFieldTypeString,
+		Sealed:      ConfigSealedAlways,
 		Secret:      true,
 		Protocols:   protoNetwork,
 		Scopes:      allScopes,
@@ -2629,6 +2718,7 @@ var canonicalConfigCatalog = withScenarioScopePolicy([]ConfigFieldMeta{
 		Label:       "Appium WebDriver server URL",
 		Description: "Appium hub or local WebDriver URL (for example http://127.0.0.1:4723).",
 		Type:        ConfigFieldTypeString,
+		Sealed:      ConfigSealedConditional,
 		Protocols:   protoAppium,
 		Scopes:      allScopes,
 	},
@@ -2639,6 +2729,7 @@ var canonicalConfigCatalog = withScenarioScopePolicy([]ConfigFieldMeta{
 		Label:       "Desired device capabilities",
 		Description: "W3C/Appium capabilities map defining device, OS, and application under test.",
 		Type:        ConfigFieldTypeObject,
+		Sealed:      ConfigSealedConditional,
 		Protocols:   protoAppium,
 		Scopes:      allScopes,
 	},
@@ -3057,6 +3148,7 @@ var canonicalConfigCatalog = withScenarioScopePolicy([]ConfigFieldMeta{
 		Label:       "Pre-authenticated storage state secret",
 		Description: "Project secret reference containing a Playwright storageState JSON snapshot.",
 		Type:        ConfigFieldTypeString,
+		Sealed:      ConfigSealedAlways,
 		Secret:      true,
 		Protocols:   protoBrowser,
 		Scopes:      allScopes,
@@ -3068,6 +3160,7 @@ var canonicalConfigCatalog = withScenarioScopePolicy([]ConfigFieldMeta{
 		Label:       "Browser HTTP auth username",
 		Description: "Username for browser-level HTTP Basic/Digest authentication.",
 		Type:        ConfigFieldTypeString,
+		Sealed:      ConfigSealedAlways,
 		Protocols:   protoBrowser,
 		Scopes:      allScopes,
 	},
@@ -3078,6 +3171,7 @@ var canonicalConfigCatalog = withScenarioScopePolicy([]ConfigFieldMeta{
 		Label:       "Browser HTTP auth password",
 		Description: "Secret reference or password for browser HTTP authentication.",
 		Type:        ConfigFieldTypeString,
+		Sealed:      ConfigSealedAlways,
 		Secret:      true,
 		Protocols:   protoBrowser,
 		Scopes:      allScopes,
@@ -3110,6 +3204,7 @@ var canonicalConfigCatalog = withScenarioScopePolicy([]ConfigFieldMeta{
 		Label:       "Browser proxy server URL",
 		Description: "Outbound proxy server URL for browser traffic.",
 		Type:        ConfigFieldTypeString,
+		Sealed:      ConfigSealedConditional,
 		Protocols:   protoBrowser,
 		Scopes:      allScopes,
 	},
@@ -3130,6 +3225,7 @@ var canonicalConfigCatalog = withScenarioScopePolicy([]ConfigFieldMeta{
 		Label:       "Browser proxy username",
 		Description: "Username for browser proxy authentication.",
 		Type:        ConfigFieldTypeString,
+		Sealed:      ConfigSealedAlways,
 		Protocols:   protoBrowser,
 		Scopes:      allScopes,
 	},
@@ -3140,6 +3236,7 @@ var canonicalConfigCatalog = withScenarioScopePolicy([]ConfigFieldMeta{
 		Label:       "Browser proxy password",
 		Description: "Secret reference or password for browser proxy authentication.",
 		Type:        ConfigFieldTypeString,
+		Sealed:      ConfigSealedAlways,
 		Secret:      true,
 		Protocols:   protoBrowser,
 		Scopes:      allScopes,
@@ -3246,6 +3343,7 @@ var canonicalConfigCatalog = withScenarioScopePolicy([]ConfigFieldMeta{
 		Label:       "Salesforce JWT private key secret",
 		Description: "Project secret reference holding the PEM RSA private key.",
 		Type:        ConfigFieldTypeString,
+		Sealed:      ConfigSealedAlways,
 		Secret:      true,
 		Protocols:   protoBrowser,
 		Scopes:      allScopes,
@@ -3510,7 +3608,7 @@ var canonicalConfigCatalog = withScenarioScopePolicy([]ConfigFieldMeta{
 		Group:       ConfigGroupTargetIdentity,
 		Subgroup:    "JMS",
 		Label:       "JMS broker provider",
-		Description: "Target JMS broker family (solace, servicebus, or ibmmq).",
+		Description: "Target JMS broker family (solace, servicebus, or ibmmq). It must match the script protocol (jms-solace, jms-servicebus, or jms-ibmmq).",
 		Type:        ConfigFieldTypeSelect,
 		Options:     []string{"solace", "servicebus", "ibmmq"},
 		Protocols:   protoJMS,
@@ -3523,6 +3621,7 @@ var canonicalConfigCatalog = withScenarioScopePolicy([]ConfigFieldMeta{
 		Label:       "JMS broker URL",
 		Description: "Broker connection endpoint URL.",
 		Type:        ConfigFieldTypeString,
+		Sealed:      ConfigSealedConditional,
 		Protocols:   protoJMS,
 		Scopes:      allScopes,
 	},
@@ -3533,7 +3632,7 @@ var canonicalConfigCatalog = withScenarioScopePolicy([]ConfigFieldMeta{
 		Label:       "Solace message VPN",
 		Description: "Message VPN name for Solace PubSub+ brokers.",
 		Type:        ConfigFieldTypeString,
-		Protocols:   protoJMS,
+		Protocols:   []string{"jms-solace"},
 		Scopes:      allScopes,
 	},
 	{
@@ -3543,6 +3642,7 @@ var canonicalConfigCatalog = withScenarioScopePolicy([]ConfigFieldMeta{
 		Label:       "JMS broker username",
 		Description: "Username for JMS broker authentication.",
 		Type:        ConfigFieldTypeString,
+		Sealed:      ConfigSealedConditional,
 		Protocols:   protoJMS,
 		Scopes:      allScopes,
 	},
@@ -3553,6 +3653,7 @@ var canonicalConfigCatalog = withScenarioScopePolicy([]ConfigFieldMeta{
 		Label:       "JMS broker password",
 		Description: "Secret reference or password for JMS broker authentication.",
 		Type:        ConfigFieldTypeString,
+		Sealed:      ConfigSealedAlways,
 		Secret:      true,
 		Protocols:   protoJMS,
 		Scopes:      allScopes,
@@ -3652,6 +3753,7 @@ var canonicalConfigCatalog = withScenarioScopePolicy([]ConfigFieldMeta{
 		Label:       "JMS connection properties",
 		Description: "Provider-specific JMS connection and session properties.",
 		Type:        ConfigFieldTypeKeyValueMap,
+		Sealed:      ConfigSealedConditional,
 		Protocols:   protoJMS,
 		Scopes:      allScopes,
 	},
@@ -3706,6 +3808,7 @@ var canonicalConfigCatalog = withScenarioScopePolicy([]ConfigFieldMeta{
 		Label:       "Bootstrap broker addresses",
 		Description: "List of host:port Kafka bootstrap broker endpoints.",
 		Type:        ConfigFieldTypeStringList,
+		Sealed:      ConfigSealedConditional,
 		Protocols:   protoKafka,
 		Scopes:      allScopes,
 	},
@@ -3992,6 +4095,7 @@ var canonicalConfigCatalog = withScenarioScopePolicy([]ConfigFieldMeta{
 		Label:       "SASL username",
 		Description: "Username for SASL PLAIN or SCRAM authentication.",
 		Type:        ConfigFieldTypeString,
+		Sealed:      ConfigSealedConditional,
 		Protocols:   protoKafka,
 		Scopes:      allScopes,
 	},
@@ -4002,6 +4106,7 @@ var canonicalConfigCatalog = withScenarioScopePolicy([]ConfigFieldMeta{
 		Label:       "SASL password",
 		Description: "Secret reference or password for SASL authentication.",
 		Type:        ConfigFieldTypeString,
+		Sealed:      ConfigSealedAlways,
 		Secret:      true,
 		Protocols:   protoKafka,
 		Scopes:      allScopes,
@@ -4043,6 +4148,7 @@ var canonicalConfigCatalog = withScenarioScopePolicy([]ConfigFieldMeta{
 		Label:       "OAuth token endpoint URL",
 		Description: "OAuth 2.0 token endpoint URL for client-credentials grant.",
 		Type:        ConfigFieldTypeString,
+		Sealed:      ConfigSealedConditional,
 		Protocols:   protoKafka,
 		Scopes:      allScopes,
 	},
@@ -4063,6 +4169,7 @@ var canonicalConfigCatalog = withScenarioScopePolicy([]ConfigFieldMeta{
 		Label:       "OAuth client secret",
 		Description: "Secret reference or OAuth 2.0 client secret.",
 		Type:        ConfigFieldTypeString,
+		Sealed:      ConfigSealedAlways,
 		Secret:      true,
 		Protocols:   protoKafka,
 		Scopes:      allScopes,
@@ -4181,6 +4288,7 @@ var canonicalConfigCatalog = withScenarioScopePolicy([]ConfigFieldMeta{
 		Label:       "Schema Registry URL",
 		Description: "Confluent Schema Registry base URL.",
 		Type:        ConfigFieldTypeString,
+		Sealed:      ConfigSealedConditional,
 		Protocols:   protoKafka,
 		Scopes:      allScopes,
 	},
@@ -4220,8 +4328,10 @@ var canonicalConfigCatalog = withScenarioScopePolicy([]ConfigFieldMeta{
 		Group:       ConfigGroupProtocolBehaviorSession,
 		Subgroup:    "Kafka",
 		Label:       "Additional Kafka client properties",
-		Description: "Extra key/value client properties passed to the Kafka adapter.",
+		Description: "Raw Kafka client properties. Not executable: validation refuses any value (a blocked JMeter messaging import draft keeps its imported list for review), so editors only offer to clear it. Use the typed Kafka settings instead.",
 		Type:        ConfigFieldTypeKeyValueMap,
+		ClearOnly:   true,
+		Sealed:      ConfigSealedConditional,
 		Protocols:   protoKafka,
 		Scopes:      allScopes,
 	},
@@ -4277,6 +4387,7 @@ var canonicalConfigCatalog = withScenarioScopePolicy([]ConfigFieldMeta{
 		Label:       "Event Hubs SAS connection string",
 		Description: "Secret reference or SAS connection string for Event Hubs.",
 		Type:        ConfigFieldTypeString,
+		Sealed:      ConfigSealedAlways,
 		Secret:      true,
 		Protocols:   protoEventHubs,
 		Scopes:      allScopes,
@@ -4321,6 +4432,7 @@ var canonicalConfigCatalog = withScenarioScopePolicy([]ConfigFieldMeta{
 		Label:       "Checkpoint Blob container URL",
 		Description: "Azure Blob container URL used for processor checkpoint storage.",
 		Type:        ConfigFieldTypeString,
+		Sealed:      ConfigSealedConditional,
 		Protocols:   protoEventHubs,
 		Scopes:      allScopes,
 	},
@@ -4659,7 +4771,7 @@ var canonicalConfigCatalog = withScenarioScopePolicy([]ConfigFieldMeta{
 		Group:       ConfigGroupRunLogicPacing,
 		Subgroup:    "Run logic",
 		Label:       "Termination mode",
-		Description: "How the script determines when to stop iterating.",
+		Description: "How this script's VUsers stop iterating. As a group override, iterations makes the group's VUsers stop after their per-VUser iterations; the run itself still ends by the scenario's own termination setting.",
 		Type:        ConfigFieldTypeSelect,
 		Options:     []string{"", "duration", "iterations"},
 		Protocols:   protoUniversal,
@@ -4670,7 +4782,7 @@ var canonicalConfigCatalog = withScenarioScopePolicy([]ConfigFieldMeta{
 		Group:       ConfigGroupRunLogicPacing,
 		Subgroup:    "Run logic",
 		Label:       "Iterations per VUser",
-		Description: "Fixed iteration count per virtual user (0 runs until scenario duration).",
+		Description: "Fixed iteration count per VUser (0 runs until scenario duration).",
 		Type:        ConfigFieldTypeInt,
 		Default:     0,
 		Protocols:   protoUniversal,
@@ -4681,7 +4793,7 @@ var canonicalConfigCatalog = withScenarioScopePolicy([]ConfigFieldMeta{
 		Group:       ConfigGroupRunLogicPacing,
 		Subgroup:    "Run logic",
 		Label:       "Shared iteration quota",
-		Description: "Total iterations shared across all virtual users in the group.",
+		Description: "Total iterations shared across all VUsers in the group.",
 		Type:        ConfigFieldTypeInt,
 		Default:     0,
 		Protocols:   protoUniversal,
@@ -4692,7 +4804,7 @@ var canonicalConfigCatalog = withScenarioScopePolicy([]ConfigFieldMeta{
 		Group:       ConfigGroupRunLogicPacing,
 		Subgroup:    "Run logic",
 		Label:       "Shared transaction limit",
-		Description: "Total completed business transactions shared across all virtual users.",
+		Description: "Total completed business transactions shared across all VUsers.",
 		Type:        ConfigFieldTypeInt,
 		Default:     0,
 		Protocols:   protoUniversal,
@@ -4750,7 +4862,7 @@ var canonicalConfigCatalog = withScenarioScopePolicy([]ConfigFieldMeta{
 		Group:       ConfigGroupRunLogicPacing,
 		Subgroup:    "Run logic",
 		Label:       "Lifecycle section sequence",
-		Description: "Ordered lifecycle sections executed by each virtual user.",
+		Description: "Ordered lifecycle sections executed by each VUser.",
 		Type:        ConfigFieldTypeStringList,
 		Protocols:   protoUniversal,
 		Scopes:      allScopes,
@@ -4860,4 +4972,4 @@ var canonicalConfigCatalog = withScenarioScopePolicy([]ConfigFieldMeta{
 		Protocols:   protoUniversal,
 		Scopes:      allScopes,
 	},
-})
+}))

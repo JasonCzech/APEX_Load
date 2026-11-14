@@ -70,10 +70,15 @@ type dslConfigCatalogResponse struct {
 }
 
 // handleConfigCatalog returns the canonical ScriptConfig field metadata catalog.
-// Optional ?protocol= and ?scope= query parameters filter the returned fields.
+// Optional ?protocol= and ?scope= query parameters filter the returned fields;
+// a scope outside import, author, debug and scenario is a 400.
 func (s *Server) handleConfigCatalog(w http.ResponseWriter, r *http.Request) {
 	protocol := strings.TrimSpace(r.URL.Query().Get("protocol"))
 	scope := strings.TrimSpace(r.URL.Query().Get("scope"))
+	if !dsl.ValidConfigScope(scope) {
+		writeError(w, http.StatusBadRequest, "scope must be one of import, author, debug or scenario")
+		return
+	}
 	fields := dsl.ConfigCatalogForFilter(protocol, scope)
 	if fields == nil {
 		fields = []dsl.ConfigFieldMeta{}

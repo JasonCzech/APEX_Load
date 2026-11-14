@@ -66912,13 +66912,29 @@ paths:
                     items:
                       type: object
                       properties:
+                        clear_only:
+                          type: boolean
                         default: {}
                         description:
                           type: string
+                        exclusive_max:
+                          type: boolean
+                        exclusive_min:
+                          type: boolean
                         group:
                           type: string
                         label:
                           type: string
+                        max:
+                          type: number
+                          format: double
+                          nullable: true
+                        min:
+                          type: number
+                          format: double
+                          nullable: true
+                        nullable:
+                          type: boolean
                         options:
                           type: array
                           items:
@@ -66933,6 +66949,8 @@ paths:
                           type: array
                           items:
                             type: string
+                        sealed:
+                          type: string
                         secret:
                           type: boolean
                         subgroup:
@@ -66972,6 +66990,12 @@ paths:
                 required:
                   - fields
                   - groups
+        "400":
+          description: Bad Request
+          content:
+            application/json:
+              schema:
+                $ref: '#/components/schemas/ErrorResponse'
         "401":
           description: Authentication required or invalid.
           content:
@@ -393769,20 +393793,46 @@ paths:
                       properties:
                         category:
                           type: string
+                        clear_only:
+                          type: boolean
+                        description:
+                          type: string
+                        exclusive_max:
+                          type: boolean
+                        exclusive_min:
+                          type: boolean
                         group:
                           type: string
+                        integer:
+                          type: boolean
                         label:
                           type: string
+                        max:
+                          type: number
+                          format: double
+                          nullable: true
+                        min:
+                          type: number
+                          format: double
+                          nullable: true
+                        nullable:
+                          type: boolean
                         options:
                           type: array
                           items:
                             type: string
                         path:
                           type: string
+                        protocols:
+                          type: array
+                          items:
+                            type: string
                         secret:
                           type: boolean
                         subgroup:
                           type: string
+                        tri_state:
+                          type: boolean
                         type:
                           type: string
                         unit:

@@ -25,15 +25,30 @@ import (
 var importSettingsFieldsJSON []byte
 
 type importSettingField struct {
-	Category string   `json:"category"`
-	Group    string   `json:"group,omitempty"`
-	Subgroup string   `json:"subgroup,omitempty"`
-	Path     string   `json:"path"`
-	Label    string   `json:"label"`
-	Type     string   `json:"type"`
-	Unit     string   `json:"unit,omitempty"`
-	Options  []string `json:"options,omitempty"`
-	Secret   bool     `json:"secret,omitempty"`
+	Category    string `json:"category"`
+	Group       string `json:"group,omitempty"`
+	Subgroup    string `json:"subgroup,omitempty"`
+	Path        string `json:"path"`
+	Label       string `json:"label"`
+	Description string `json:"description,omitempty"`
+	// Type is the editor type the POST validates against: number is a
+	// non-negative number, signed any number; Integer narrows either to whole
+	// numbers.
+	Type    string   `json:"type"`
+	Integer bool     `json:"integer,omitempty"`
+	Unit    string   `json:"unit,omitempty"`
+	Options []string `json:"options,omitempty"`
+	// Min and Max bound a set value (from the catalog); ExclusiveMin and
+	// ExclusiveMax exclude the bound itself.
+	Min          *float64 `json:"min,omitempty"`
+	Max          *float64 `json:"max,omitempty"`
+	ExclusiveMin bool     `json:"exclusive_min,omitempty"`
+	ExclusiveMax bool     `json:"exclusive_max,omitempty"`
+	TriState     bool     `json:"tri_state,omitempty"`
+	Nullable     bool     `json:"nullable,omitempty"`
+	ClearOnly    bool     `json:"clear_only,omitempty"`
+	Secret       bool     `json:"secret,omitempty"`
+	Protocols    []string `json:"protocols,omitempty"`
 }
 
 var importSettingFields = func() []importSettingField {
@@ -94,8 +109,14 @@ func widenedImportSettingFields(protocol string) []importSettingField {
 			f.Unit = meta.Unit
 			f.Secret = meta.Secret
 			if len(f.Options) == 0 {
-				f.Options = append([]string(nil), meta.Options...)
+				f.Options = servedImportSettingOptions(meta.Options)
 			}
+			// The POST validates a signed catalog field as signed whatever
+			// the contract file says, so serve the type it enforces.
+			if isSignedConfigCatalogField(meta.Path) && (f.Type == "number" || f.Type == "int" || f.Type == "float") {
+				f.Type = "signed"
+			}
+			applyCatalogValueMetadata(&f, meta)
 		} else if protocol != "" {
 			continue
 		}
@@ -1397,7 +1418,7 @@ func importSettingFieldFromCatalogMeta(meta dsl.ConfigFieldMeta, category string
 	case "string_list":
 		fieldType = "lines"
 	}
-	return importSettingField{
+	field := importSettingField{
 		Category: category,
 		Group:    meta.Group,
 		Subgroup: meta.Subgroup,
@@ -1405,9 +1426,44 @@ func importSettingFieldFromCatalogMeta(meta dsl.ConfigFieldMeta, category string
 		Label:    meta.Label,
 		Type:     fieldType,
 		Unit:     meta.Unit,
-		Options:  append([]string(nil), meta.Options...),
+		Options:  servedImportSettingOptions(meta.Options),
 		Secret:   meta.Secret,
 	}
+	applyCatalogValueMetadata(&field, meta)
+	return field
+}
+
+// applyCatalogValueMetadata copies the catalog's value metadata onto a served
+// import field, so a client builds the same form the POST enforces.
+func applyCatalogValueMetadata(field *importSettingField, meta dsl.ConfigFieldMeta) {
+	field.Description = meta.Description
+	field.Integer = meta.Type == dsl.ConfigFieldTypeInt
+	field.Min, field.Max = cloneFloatBound(meta.Min), cloneFloatBound(meta.Max)
+	field.ExclusiveMin, field.ExclusiveMax = meta.ExclusiveMin, meta.ExclusiveMax
+	field.TriState = meta.TriState
+	field.Nullable = meta.Nullable
+	field.ClearOnly = meta.ClearOnly
+	field.Protocols = append([]string(nil), meta.Protocols...)
+}
+
+func cloneFloatBound(bound *float64) *float64 {
+	if bound == nil {
+		return nil
+	}
+	value := *bound
+	return &value
+}
+
+// servedImportSettingOptions drops the catalog's blank (unset) select entry:
+// the editor renders its own Default entry and the POST accepts "" anyway.
+func servedImportSettingOptions(options []string) []string {
+	var out []string
+	for _, option := range options {
+		if option != "" {
+			out = append(out, option)
+		}
+	}
+	return out
 }
 
 func isSignedConfigCatalogField(path string) bool {
