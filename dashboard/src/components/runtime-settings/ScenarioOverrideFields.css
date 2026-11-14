@@ -20,6 +20,10 @@
 .runtime-override-secret-clear {
   font-size: 12px;
 }
+.runtime-override-run-secret-hint {
+  font-size: 12px;
+  color: var(--text-secondary);
+}
 .runtime-override-panel-list {
   margin-top: 12px;
   padding: 10px 12px;

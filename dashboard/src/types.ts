@@ -807,6 +807,8 @@ export interface TestSummary {
   elk_capture?: { connection_id: string; connection_name?: string }
   dynatrace_capture?: { connection_id: string; connection_name?: string }
   monitor_warnings?: string[]
+  /** Groups whose script credential values exceeded the redaction matcher limit with run-evidence redaction on. */
+  script_sourced_redaction_dropped_groups?: string[]
   monitor_bindings?: { revision?: number; sources: import('./types/runMonitoring').MonitorBinding[] }
   activity?: import("./types/objectActivity").ObjectActivitySummary
   termination_mode?: "duration" | "iterations"
@@ -2320,6 +2322,7 @@ export interface RunArchiveReport {
   // Browser sessions whose browser major version differs from the driver's
   // tested build or from the recording's.
   browser_version_skews?: BrowserVersionSkew[]
+  browser_evidence_withheld?: BrowserEvidenceWithheld[]
   // Each transaction's times in cold and warm browser iterations.
   browser_iterations?: BrowserIterationTransaction[]
   // Each step's Salesforce EPT readings beside its own times (calibration).
@@ -2756,6 +2759,14 @@ export interface BrowserIterationTransaction {
   transaction: string
   cold?: BrowserIterationTimes
   warm?: BrowserIterationTimes
+}
+
+// One kind of browser evidence (HAR or screenshots) the run's sessions
+// withheld because the run uses secrets, with the sessions that reported it.
+export interface BrowserEvidenceWithheld {
+  code: string
+  message: string
+  sessions: number
 }
 
 // One browser version mismatch the run's sessions reported: the launched

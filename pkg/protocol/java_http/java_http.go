@@ -46,6 +46,7 @@ type JavaHTTP struct {
 	redactionMu              sync.RWMutex
 	redactor                 protocol.TextRedactor
 	authoredRedactor         protocol.TextRedactor
+	platformProbe            protocol.PlatformValueProbe
 	// retainAuthoredEvidence is the inverse of the script's
 	// config.log.redact_run_evidence (protocol.RedactsAuthoredEvidence).
 	retainAuthoredEvidence bool
@@ -69,7 +70,19 @@ var (
 	_ protocol.RuntimeTextRedactorSetter         = (*JavaHTTP)(nil)
 	_ protocol.RuntimeAuthoredTextRedactorSetter = (*JavaHTTP)(nil)
 	_ protocol.RuntimeSecretActivitySetter       = (*JavaHTTP)(nil)
+	_ protocol.RuntimePlatformValueProbeSetter   = (*JavaHTTP)(nil)
 )
+
+// SetRuntimePlatformValueProbe forwards the debugger's platform-value probe
+// to the HTTP transport (Digest auth evidence relies on it).
+func (j *JavaHTTP) SetRuntimePlatformValueProbe(probe protocol.PlatformValueProbe) {
+	j.redactionMu.Lock()
+	j.platformProbe = probe
+	j.redactionMu.Unlock()
+	if j.http != nil {
+		j.http.SetRuntimePlatformValueProbe(probe)
+	}
+}
 
 func (j *JavaHTTP) SetRuntimeAuthoredTextRedactor(redactor protocol.TextRedactor) {
 	j.redactionMu.Lock()
@@ -298,8 +311,10 @@ func (j *JavaHTTP) Init(ctx context.Context, config map[string]any) error {
 	j.http = &httpproto.HTTP{}
 	j.redactionMu.RLock()
 	authoredRedactor := j.authoredRedactor
+	platformProbe := j.platformProbe
 	j.redactionMu.RUnlock()
 	j.http.SetRuntimeAuthoredTextRedactor(authoredRedactor)
+	j.http.SetRuntimePlatformValueProbe(platformProbe)
 	if redactor := j.currentRedactor(); redactor != nil {
 		if setter, ok := any(j.http).(protocol.RuntimeTextRedactorSetter); ok {
 			setter.SetRuntimeTextRedactor(redactor)

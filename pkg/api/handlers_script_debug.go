@@ -267,6 +267,13 @@ func (s *Server) handleStartScriptDebugRequest(w http.ResponseWriter, r *http.Re
 			return
 		}
 	}
+	// Classic replay compiles the rule set before it answers; a debug session
+	// compiles it inside the worker, so check it here to answer 400 rather
+	// than start a session that then fails.
+	if _, err := engine.NewRedactionConfig(req.RedactionRules); err != nil {
+		writeError(w, http.StatusBadRequest, "redaction config: "+err.Error())
+		return
+	}
 	script = applyScriptDebugOverrides(script, &req)
 	if req.Iterations < 0 || req.Iterations > maxScriptDebugIterations {
 		writeError(w, http.StatusBadRequest, scriptDebugIterationsError)

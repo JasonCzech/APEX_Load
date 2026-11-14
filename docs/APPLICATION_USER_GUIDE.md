@@ -537,13 +537,33 @@ A script from an older import can reference a name ending in a hashed identity; 
 editor's Secret bindings, Author Problems and Checks, and the script library show it by
 its readable name, with the exact name in the details or on hover. Shared assets lists
 exact names.
-Values resolved through `{{secret.NAME}}` as well as literal credentials present in an
-imported or authored script are automatically redacted from logs, snapshots, failure
-samples, reports, and run archives during replay, debugging, and test runs. Turning on
-`log.redact_run_evidence` extends redaction to additional session and response evidence
-without modifying the script itself. Moving literal credentials into application or
-project secrets (`{{secret.NAME}}`) remains optional when you want centralized rotation
-or separate secret administration.
+Values resolved through `{{secret.NAME}}` from the project secret store are always hidden
+from logs, snapshots, failure samples, reports, and run archives during replay, debugging,
+shakeout, and test runs. Credentials written in an imported or authored script are not
+secrets: they are redacted from run evidence only when **Redact script credentials in run
+evidence** (`log.redact_run_evidence`) is on, and the setting is off by default. Turning it
+on also scrubs sensitive headers, cookies, and tokens the script sends by name and shape;
+it never changes the script itself. The interactive debugger shows script values whatever
+the setting says and hides only secret-store values. Credential-like values passed with
+`apexctl --env` are treated like script values. Moving literal credentials into
+application or project secrets (`{{secret.NAME}}`) is the way to keep a value hidden
+everywhere, and also gives you centralized rotation and separate secret administration.
+A group or scenario log override that does not set `log.redact_run_evidence` keeps the
+script's (or scenario's) choice; only an explicit off turns it off. The setting never fails
+a run: when a script carries more credential values than the redaction matcher holds (about
+100,000 values or 16 MB of them), the run proceeds without redacting those script values,
+secret-store values stay redacted, and the run says so: Command Center shows a note naming
+the affected groups while the run is live, the run report lists a redaction warning for them
+(local and distributed runs), and a replay or a pre-run shakeout returns the same warning.
+
+A credential typed into a group, scenario, run or debug override is stored as a run secret
+and is hidden like a project secret. Because a screenshot or a raw browser HAR cannot be
+scrubbed, a browser group whose run holds a project secret or such a run secret keeps no
+screenshots and records no browser HAR; the results carry the warnings
+`browser_screenshot_unavailable_runtime_secrets` and
+`browser_har_unavailable_har_runtime_secrets` once per browser context. The run report's
+browser section lists them under "Browser evidence withheld" with how many sessions reported
+each. The override editor notes this under each credential field.
 
 ## Validating And Replaying
 
@@ -800,8 +820,9 @@ identifiers, anti-forgery headers, and trace headers present in the imported art
 preserved directly in the converted DSL; credential review lists operator-supplied
 credentials (authorization headers, API and subscription keys, auth tokens, passwords) so
 you can optionally bind them to `{{secret.NAME}}` project secrets during import or later in
-the editor, and runtime replay and test execution automatically redact both `{{secret.NAME}}`
-and literal credentials from outputs and logs. An input the source references but never
+the editor. Runtime replay and test execution always hide `{{secret.NAME}}` values in
+outputs and logs; literal credentials kept in the script are redacted only when
+`log.redact_run_evidence` is on (see [Parameters, data & secrets](#parameterizing-and-data)). An input the source references but never
 supplies (**Required runtime inputs** under the review's data substitutions) takes one value
 for every user, a column of a data pool each virtual user reads its own row of
 (`{{data.alias.column}}`; bind the alias in the scenario's Data step), or a value generated

@@ -3271,8 +3271,12 @@ type AssignmentAck struct {
 	// Exact source descriptor staged before CommitWork. Absent for legacy work.
 	BrowserAuthoredDefinition   *BrowserAuthoredDefinition `protobuf:"bytes,8,opt,name=browser_authored_definition,json=browserAuthoredDefinition,proto3" json:"browser_authored_definition,omitempty"`
 	BrowserDocumentProofVersion uint32                     `protobuf:"varint,9,opt,name=browser_document_proof_version,json=browserDocumentProofVersion,proto3" json:"browser_document_proof_version,omitempty"`
-	unknownFields               protoimpl.UnknownFields
-	sizeCache                   protoimpl.SizeCache
+	// Groups whose config.log.redact_run_evidence is on but whose script
+	// credential values exceed the generator's redaction matcher limit, so they
+	// will not be redacted from this run's evidence. Value-free: group names only.
+	ScriptSourcedRedactionDroppedGroups []string `protobuf:"bytes,10,rep,name=script_sourced_redaction_dropped_groups,json=scriptSourcedRedactionDroppedGroups,proto3" json:"script_sourced_redaction_dropped_groups,omitempty"`
+	unknownFields                       protoimpl.UnknownFields
+	sizeCache                           protoimpl.SizeCache
 }
 
 func (x *AssignmentAck) Reset() {
@@ -3366,6 +3370,13 @@ func (x *AssignmentAck) GetBrowserDocumentProofVersion() uint32 {
 		return x.BrowserDocumentProofVersion
 	}
 	return 0
+}
+
+func (x *AssignmentAck) GetScriptSourcedRedactionDroppedGroups() []string {
+	if x != nil {
+		return x.ScriptSourcedRedactionDroppedGroups
+	}
+	return nil
 }
 
 // JavaVMOutcome is value-free: a mode, a stable reason code and counts.
@@ -11010,7 +11021,7 @@ const file_api_proto_generator_proto_rawDesc = "" +
 	"\vcontainment\x18\x04 \x01(\tR\vcontainment\x12\x1b\n" +
 	"\tmax_hosts\x18\x05 \x01(\x05R\bmaxHosts\x12\x1d\n" +
 	"\n" +
-	"max_vusers\x18\x06 \x01(\x05R\tmaxVusers\"\xd4\x04\n" +
+	"max_vusers\x18\x06 \x01(\x05R\tmaxVusers\"\xaa\x05\n" +
 	"\rAssignmentAck\x12\x1a\n" +
 	"\baccepted\x18\x01 \x01(\bR\baccepted\x12#\n" +
 	"\rerror_message\x18\x02 \x01(\tR\ferrorMessage\x12-\n" +
@@ -11020,7 +11031,9 @@ const file_api_proto_generator_proto_rawDesc = "" +
 	"\ajava_vm\x18\x06 \x01(\v2\x1a.apexload.v1.JavaVMOutcomeR\x06javaVm\x12O\n" +
 	"$browser_interaction_evidence_version\x18\a \x01(\rR!browserInteractionEvidenceVersion\x12f\n" +
 	"\x1bbrowser_authored_definition\x18\b \x01(\v2&.apexload.v1.BrowserAuthoredDefinitionR\x19browserAuthoredDefinition\x12C\n" +
-	"\x1ebrowser_document_proof_version\x18\t \x01(\rR\x1bbrowserDocumentProofVersion\"\x91\x01\n" +
+	"\x1ebrowser_document_proof_version\x18\t \x01(\rR\x1bbrowserDocumentProofVersion\x12T\n" +
+	"'script_sourced_redaction_dropped_groups\x18\n" +
+	" \x03(\tR#scriptSourcedRedactionDroppedGroups\"\x91\x01\n" +
 	"\rJavaVMOutcome\x12\x12\n" +
 	"\x04mode\x18\x01 \x01(\tR\x04mode\x12\x16\n" +
 	"\x06reason\x18\x02 \x01(\tR\x06reason\x12\x12\n" +

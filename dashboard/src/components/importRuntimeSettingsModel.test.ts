@@ -2,6 +2,7 @@ import { afterEach, describe, expect, it, vi } from 'vitest'
 import type { ScriptDefinition } from '../types/scripts'
 import { getCanonicalGroupForPath } from './runtime-settings/canonicalRuntimeTaxonomy'
 import { runtimeSettingEffects } from './importRuntimeSettingNotes'
+import { RUN_EVIDENCE_REDACTION_LABEL } from './runEvidenceRedactionCopy'
 import {
  CANONICAL_RUNTIME_GROUPS,
  CANONICAL_RUNTIME_GROUP_IDS,
@@ -528,5 +529,15 @@ describe('proxy and authentication secret rows', () => {
   const authPassword = row('config.http.auth.password')
   expect(authPassword?.imported).toContain('Password: basic-pass')
   expect(authPassword?.imported).not.toContain('UserName:')
+ })
+})
+
+describe('run-evidence redaction copy on Import', () => {
+ it('uses the Author label and states that only secret-store values are always hidden', () => {
+  const field = importRuntimeFields.find(candidate => candidate.path === 'config.log.redact_run_evidence')
+  expect(field?.label).toBe(RUN_EVIDENCE_REDACTION_LABEL)
+  const effect = runtimeSettingEffects['config.log.redact_run_evidence']
+  expect(effect).toContain('credentials written in the script')
+  expect(effect).toContain('project secret-store values are always hidden')
  })
 })

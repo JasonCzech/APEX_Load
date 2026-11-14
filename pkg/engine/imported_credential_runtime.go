@@ -26,7 +26,44 @@ const (
 
 	runtimeCredentialActionScope   = "resolved_action"
 	runtimeCredentialOAuthURLScope = "oauth_token_url"
+	// runtimeCredentialSecretDerivedPrefix names the platform-managed scopes
+	// of values a step derived from an input carrying a secret-store value.
+	runtimeCredentialSecretDerivedPrefix = "secret_derived:"
 )
+
+// minSecretDerivedValueBytes is the shortest derived value registered: a
+// shorter slice of a secret would mask unrelated evidence everywhere.
+const minSecretDerivedValueBytes = 6
+
+// registerSecretDerivedValues files the values a step derived from a resolved
+// input under the platform-managed scope secret_derived:<scope> when that input
+// carries a secret-store value (platformSecretCarrier: a script literal never
+// counts). A slice or re-encoding of a secret is not one of the fixed spellings
+// the matcher derives, so without this it would follow the script-value rules
+// and reach evidence (and the unredacted debugger) raw. The scope is replaced
+// on every call, so re-assigning from a literal drops the earlier values.
+// Errors are recorded on the VUser by the funnel and checked at the next
+// action boundary.
+func (vu *VUser) registerSecretDerivedValues(scope, input string, derived []string) {
+	if vu == nil {
+		return
+	}
+	scope = runtimeCredentialSecretDerivedPrefix + scope
+	var values []string
+	if input != "" && vu.platformSecretCarrier()(input) {
+		for _, value := range derived {
+			if len(value) >= minSecretDerivedValueBytes {
+				values = append(values, value)
+			}
+		}
+	}
+	if len(values) == 0 {
+		if _, registered := vu.runtimeCredentialScopes[scope]; !registered {
+			return
+		}
+	}
+	_ = vu.replaceRuntimeCredentialScope(scope, values)
+}
 
 func isScriptSourcedRuntimeCredentialScope(name string) bool {
 	return strings.HasPrefix(name, runtimeCredentialScriptScopePrefix)
@@ -206,6 +243,9 @@ func runtimeCredentialScopesEqual(left, right map[string][]string) bool {
 //     resolved_imported_credential_redaction.go.
 //   - runtimeCredentialOAuthURLScope — the same composites for an
 //     http_oauth2_token action's token_url, vuser_source_actions.go.
+//   - runtimeCredentialSecretDerivedPrefix — a value a source action
+//     (lr_save_var) or native_javascript derived from an input that carries a
+//     secret-store value, registerSecretDerivedValues.
 //   - "oauth:<save_as>" — the access token an http_oauth2_token action fetched,
 //     vuser_source_actions.go. That token is harvested from a token endpoint at
 //     run time, but the operator asked for it by writing an explicit action with
@@ -267,6 +307,7 @@ func (vu *VUser) noteScriptSourcedRedactionDropped() {
 	}
 	vu.scriptSourcedRedactionDropped = true
 	warnScriptSourcedRedactionDropped("vuser", vu.ID, "group", vu.Group)
+	vu.redactionNotices.record(vu.Group)
 }
 
 // runtimeCredentialScopeValues splits the live scopes by origin. Both halves are

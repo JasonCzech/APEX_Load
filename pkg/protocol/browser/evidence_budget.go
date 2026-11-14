@@ -404,6 +404,10 @@ func (b *Browser) resourceLimitReason() string {
 	return b.resourceLimit
 }
 
+// browserScreenshotUnavailableRuntimeSecrets says a context's screenshots
+// were withheld because the run holds secret-store material.
+const browserScreenshotUnavailableRuntimeSecrets = protocol.WarningBrowserScreenshotUnavailableRuntimeSecrets
+
 // applyEvidenceOutcome makes a resource-limit close an explicit failure of the
 // affected VUser's action and reports, once per context, evidence that could
 // not be recorded and network tasks dropped before evidence was discarded. It
@@ -417,11 +421,18 @@ func (b *Browser) applyEvidenceOutcome(result *protocol.Result) {
 	if b.harUnavailableReason != "" && !b.harUnavailableReported {
 		unavailable, b.harUnavailableReported = b.harUnavailableReason, true
 	}
+	screenshotWithheld := b.screenshotWithheld && !b.screenshotWithheldReported
+	if screenshotWithheld {
+		b.screenshotWithheldReported = true
+	}
 	dropped := b.networkTasksDropped > b.networkTasksDroppedReported
 	b.networkTasksDroppedReported = b.networkTasksDropped
 	b.mu.Unlock()
 	if unavailable != "" {
 		result.WarningCodes = append(result.WarningCodes, "browser_har_unavailable_"+unavailable)
+	}
+	if screenshotWithheld {
+		result.WarningCodes = append(result.WarningCodes, browserScreenshotUnavailableRuntimeSecrets)
 	}
 	if dropped {
 		result.WarningCodes = append(result.WarningCodes, "browser_network_tasks_dropped")

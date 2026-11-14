@@ -90,6 +90,7 @@ import {
   TriStateOverrideSelect,
 } from './runtime-settings/ScenarioOverrideFields'
 import { provenanceLabel } from './runtime-settings/scenarioOverrideValues'
+import { RUN_EVIDENCE_REDACTION_LABEL, RUN_EVIDENCE_REDACTION_NOTE } from './runEvidenceRedactionCopy'
 import {
   ARRIVAL_PROCESS_OPTIONS,
   LOG_MAX_RESPONSE_BYTES,
@@ -1932,7 +1933,7 @@ export default function RuntimeSettingsGroupEditor({
                   its literal credential values either way. */}
               <label className={`scenario-option-card ${effectiveLog.redact_run_evidence ? 'selected' : ''}`}>
                 <input type="checkbox" checked={Boolean(effectiveLog.redact_run_evidence)} onChange={event => patchLog({ redact_run_evidence: event.target.checked })} />
-                <div><strong>Redact credentials in run evidence</strong><span>Redacts additional session and response evidence in run logs, snapshots, reports, archives and debugger output; project secrets and DSL credentials are always redacted. Does not change the script itself.</span></div>
+                <div><strong>{RUN_EVIDENCE_REDACTION_LABEL}</strong><span>{RUN_EVIDENCE_REDACTION_NOTE}</span></div>
               </label>
               <label className={`scenario-option-card ${effectiveLog.extended_options?.includes('parameter_substitution') ? 'selected' : ''}`}>
                 <input type="checkbox" checked={Boolean(effectiveLog.extended_options?.includes('parameter_substitution'))} onChange={event => toggleLogOption('parameter_substitution', event.target.checked)} />

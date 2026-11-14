@@ -1418,7 +1418,7 @@ func restoreStoredEngineGroupSpecs(test *ManagedTest) ([]engine.GroupConfig, err
 			return nil, fmt.Errorf("group[%d]: %w", index, errLegacyRuntimeSecretSnapshot)
 		}
 		group.runtimeSecretValues = cloneRuntimeSecretValues(referencedRuntimeSecrets)
-		redactionConfig, err = engine.WithSecretValueRedactionChecked(redactionConfig, runtimeSecretValueList(referencedRuntimeSecrets))
+		redactionConfig, err = engine.WithSecretValueRedactionChecked(redactionConfig, runtimeSecretValueList(engine.WithoutShortIdentityOverrideSecrets(group.script, referencedRuntimeSecrets)))
 		if err != nil {
 			return nil, fmt.Errorf("group[%d] restore runtime credential redaction: %w", index, err)
 		}

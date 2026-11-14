@@ -92,6 +92,7 @@ import {
 } from './runtime-settings'
 import { formatPacingTiming } from './runtimeTiming'
 import SecondsFromMillisecondsInput from './SecondsFromMillisecondsInput'
+import { RUN_EVIDENCE_REDACTION_LABEL, RUN_EVIDENCE_REDACTION_NOTE } from './runEvidenceRedactionCopy'
 import HttpRequestDefaultsEditor, {
   SocketCompatibilityPanel,
   type HTTPRuntimeActionType,
@@ -2865,9 +2866,9 @@ export function ScriptRuntimeSettingsView({
             <label className="checkbox-label">
               <input type="checkbox" checked={Boolean(script.config.log?.redact_run_evidence)}
                 onChange={e => updateField('config.log', { ...script.config.log, redact_run_evidence: e.target.checked })} />
-              <span>Redact credentials in run evidence</span>
+              <span>{RUN_EVIDENCE_REDACTION_LABEL}</span>
             </label>
-            <p className="new-test-inline-note">Redacts additional session and response evidence in run logs, snapshots, reports, archives and debugger evidence; project secrets and DSL credentials are always redacted. Does not change the script itself.</p>
+            <p className="new-test-inline-note">{RUN_EVIDENCE_REDACTION_NOTE}</p>
             <label className="checkbox-label">
               <input type="checkbox" checked={script.config.log?.extended_options?.includes('parameter_substitution') || false}
                 onChange={e => updateField('config.log', {

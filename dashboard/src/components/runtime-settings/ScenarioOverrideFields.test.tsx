@@ -5,6 +5,7 @@ import { createRoot, type Root } from 'react-dom/client'
 import { afterEach, beforeEach, describe, expect, it, vi } from 'vitest'
 
 import {
+  MaskedTextOverrideInput,
   RuntimeOverrideField,
   RuntimeOverridePanelList,
   SecretOverrideInput,
@@ -99,6 +100,32 @@ describe('SecretOverrideInput', () => {
     render(<SecretOverrideInput label="Password" value="abc" inheritsValue onChange={onChange} />)
     change(container.querySelector('input') as HTMLInputElement, '')
     expect(onChange).toHaveBeenLastCalledWith(undefined)
+  })
+
+  it('says a typed credential is stored as a run secret that withholds browser screenshots and HAR', () => {
+    const hint = () => container.querySelector('.runtime-override-run-secret-hint')?.textContent ?? null
+    render(<SecretOverrideInput label="Password" value="typed-literal" inheritsValue={false} onChange={() => {}} />)
+    expect(hint()).toBe('Typed credentials are stored as run secrets; browser groups that use them keep no screenshots or HAR.')
+    render(<SecretOverrideInput label="Password" value={REDACTED_SECRET} inheritsValue={false} onChange={() => {}} />)
+    expect(hint()).not.toBeNull()
+    render(<SecretOverrideInput label="Password" value="{{secret.API_PASSWORD}}" inheritsValue={false} onChange={() => {}} />)
+    expect(hint()).toBeNull()
+    render(<SecretOverrideInput label="Password" value={undefined} inheritsValue onChange={() => {}} />)
+    expect(hint()).toBeNull()
+    render(<SecretOverrideInput label="Password" value="" inheritsValue onChange={() => {}} />)
+    expect(hint()).toBeNull()
+  })
+})
+
+describe('MaskedTextOverrideInput', () => {
+  it('shows the run secret hint for a typed user name only', () => {
+    const hint = () => container.querySelector('.runtime-override-run-secret-hint')
+    render(<MaskedTextOverrideInput label="User name" value="alice" onChange={() => {}} />)
+    expect(hint()).not.toBeNull()
+    render(<MaskedTextOverrideInput label="User name" value={undefined} onChange={() => {}} />)
+    expect(hint()).toBeNull()
+    render(<MaskedTextOverrideInput label="User name" value=" {{secret.USER}} " onChange={() => {}} />)
+    expect(hint()).toBeNull()
   })
 })
 

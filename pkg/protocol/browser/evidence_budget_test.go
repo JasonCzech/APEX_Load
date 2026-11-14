@@ -975,3 +975,33 @@ func runBrowserMemoryAdmissionChild(t *testing.T) {
 		t.Fatalf("live contexts after Teardown = %d, want 0", liveAfterTeardown)
 	}
 }
+
+// A screenshot withheld because the run holds secret-store material (a
+// project secret, or a typed credential sealed from a run or debug override)
+// says so once per context, as a withheld HAR does; a run without that
+// material keeps its screenshots and reports nothing.
+func TestRuntimeSecretScreenshotSuppressionIsReportedOncePerContext(t *testing.T) {
+	b := &Browser{runtimeSecretsActive: func() bool { return true }}
+	if shot, err := b.captureScreenshot(context.Background(), &protocol.Action{Type: "screenshot"}); err != nil || shot != "" {
+		t.Fatalf("screenshot with runtime secrets = %q, %v", shot, err)
+	}
+	result := &protocol.Result{Success: true}
+	b.applyCapturedPageStateWithNetwork(result, capturedBrowserPageState{screenshot: "aW1hZ2U="}, 0, nil)
+	if result.ScreenshotBase64 != "" {
+		t.Fatal("screenshot kept with runtime secrets")
+	}
+	first, second := &protocol.Result{Success: true}, &protocol.Result{Success: true}
+	b.applyEvidenceOutcome(first)
+	b.applyEvidenceOutcome(second)
+	if !first.Success || !slices.Equal(first.WarningCodes, []string{"browser_screenshot_unavailable_runtime_secrets"}) || len(second.WarningCodes) != 0 {
+		t.Fatalf("warnings %v / %v", first.WarningCodes, second.WarningCodes)
+	}
+
+	plain := &Browser{runtimeSecretsActive: func() bool { return false }}
+	kept := &protocol.Result{Success: true}
+	plain.applyCapturedPageStateWithNetwork(kept, capturedBrowserPageState{screenshot: "aW1hZ2U="}, 0, nil)
+	plain.applyEvidenceOutcome(kept)
+	if kept.ScreenshotBase64 == "" || len(kept.WarningCodes) != 0 {
+		t.Fatalf("screenshot %q warnings %v without runtime secrets", kept.ScreenshotBase64, kept.WarningCodes)
+	}
+}

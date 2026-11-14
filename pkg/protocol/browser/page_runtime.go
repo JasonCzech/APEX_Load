@@ -319,7 +319,7 @@ func (b *Browser) captureScreenshot(ctx context.Context, action *protocol.Action
 	if err := ctx.Err(); err != nil {
 		return "", err
 	}
-	if !b.debugDisclosureEnabled() && b.hasRuntimeSecretMaterial() {
+	if b.withholdsScreenshot() {
 		return "", nil
 	}
 	opts := playwright.PageScreenshotOptions{}

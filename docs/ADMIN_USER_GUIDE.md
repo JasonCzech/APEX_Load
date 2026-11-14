@@ -437,11 +437,16 @@ or via **Scrub sensitive credentials and headers** when starting a proxy or
 browser recording.
 
 During interactive replay, debugging, shakeout, and load test execution, the
-runtime automatically redacts both values resolved through `{{secret.NAME}}`
-and literal credentials present in the DSL from logs, protocol traces, failure
-samples, snapshots, reports, and run archives. Moving literal credentials into
-`{{secret.NAME}}` project secrets remains recommended when you want centralized
-secret rotation or separation between script authors and secret administrators.
+runtime always hides values resolved through `{{secret.NAME}}` from logs,
+protocol traces, failure samples, snapshots, reports, and run archives.
+Literal credentials present in the DSL are not secrets: they are redacted from
+run evidence only when the script (or a scenario or group override) turns on
+`log.redact_run_evidence`, which is off by default, and the interactive
+debugger shows them either way. Moving literal credentials into
+`{{secret.NAME}}` project secrets is the way to keep them hidden everywhere,
+and is recommended when you want centralized secret rotation or separation
+between script authors and secret administrators. See
+[Parameters, data & secrets](APPLICATION_USER_GUIDE.md#parameterizing-and-data).
 
 ### Distributed execution
 

@@ -334,7 +334,7 @@ func TestMessagingProgressArchiveUsesControllerAdmissionClaims(t *testing.T) {
 				manifest.InitialProvenance = &RunArchiveProvenance{GeneratorShards: []GeneratorShardSummary{{Target: "peer", RuntimeResourceClaim: claim}}}
 			}
 			root := t.TempDir()
-			if err := writeMergedRemoteArchiveFiles(root, manifest, bundles, nil); err != nil {
+			if err := writeMergedRemoteArchiveFiles(root, manifest, bundles, nil, nil); err != nil {
 				t.Fatal(err)
 			}
 			for _, bundle := range bundles {
@@ -382,7 +382,7 @@ func TestMessagingProgressArchiveReleasedPeerStopsExpectation(t *testing.T) {
 	claim := &pb.RuntimeResourceClaim{Requested: &pb.RuntimeResourceDemand{Processors: 1}}
 	manifest := &RunArchiveManifest{TransactionsFile: "transactions.jsonl", ResourceSamplesFile: "resources.jsonl", IntervalSummariesFile: "summaries.jsonl", Provenance: RunArchiveProvenance{GeneratorShards: []GeneratorShardSummary{{Target: "modern", RuntimeResourceClaim: claim}, {Target: "retired", RuntimeResourceClaim: claim}}}}
 	root := t.TempDir()
-	if err := writeMergedRemoteArchiveFiles(root, manifest, bundles, nil); err != nil {
+	if err := writeMergedRemoteArchiveFiles(root, manifest, bundles, nil, nil); err != nil {
 		t.Fatal(err)
 	}
 	rows := readMergedSummaries(t, filepath.Join(root, manifest.IntervalSummariesFile))
@@ -409,4 +409,15 @@ func TestMessagingProgressArchiveRemoteInitialProvenanceIsNotAdmission(t *testin
 			t.Fatalf("remote initial crossed controller admission boundary: %+v", bound)
 		}
 	}
+}
+
+// writeMergedRemoteArchiveFiles runs writeMergedRemoteArchiveFilesWithBudget
+// under the configured archive merge budget.
+func writeMergedRemoteArchiveFiles(rootDir string, manifest *RunArchiveManifest, bundles []remoteArchiveBundle, targetHistory []remoteArchiveTargetSnapshot, test *ManagedTest) error {
+	budget, err := newArchiveMergeBudget(rootDir)
+	if err != nil {
+		return err
+	}
+	defer budget.close()
+	return writeMergedRemoteArchiveFilesWithBudget(rootDir, manifest, bundles, targetHistory, budget, test)
 }

@@ -744,6 +744,20 @@ describe('partial runtime overrides (override_fields)', () => {
     expect(overlayRuntimeOverrideSection(inherited, { log_level: '', auto_transactions: '', http: { version: '2' } }, 'http')).toEqual({ version: '2' })
   })
 
+  it('keeps the inherited run-evidence redaction under a whole log section that leaves it unset', () => {
+    const scriptLog = { level: 'standard', redact_run_evidence: true }
+    const v1Row = { log_level: '', auto_transactions: '', log: { level: 'extended' } }
+    expect(overlayRuntimeOverrideSection(scriptLog, v1Row, 'log')).toEqual({ level: 'extended', redact_run_evidence: true })
+    expect(overlayRuntimeOverrideSection(scriptLog, { log: { level: 'extended' }, override_fields: ['log'] }, 'log')).toEqual({ level: 'extended', redact_run_evidence: true })
+    const script = { base_url: '', log: scriptLog }
+    expect(effectiveRuntimeValue('log.redact_run_evidence', { group: v1Row, script })).toEqual({ value: true, provenance: 'script' })
+    expect(resolveRuntimeRowsValue('log.redact_run_evidence', [v1Row, { log: { redact_run_evidence: true }, override_fields: ['log.redact_run_evidence'] }])).toEqual({ index: 1, value: true })
+    // An explicit false still turns it off, and a v1 section still replaces the other fields whole.
+    expect(overlayRuntimeOverrideSection(scriptLog, { log_level: '', auto_transactions: '', log: { redact_run_evidence: false } }, 'log')).toEqual({ redact_run_evidence: false })
+    expect(effectiveRuntimeValue('log.redact_run_evidence', { group: { log_level: '', auto_transactions: '', log: { redact_run_evidence: false } }, script })).toEqual({ value: false, provenance: 'group_override' })
+    expect(effectiveRuntimeValue('log.level', { group: { log_level: '', auto_transactions: '', log: { redact_run_evidence: false } }, script })).toEqual({ value: undefined, provenance: 'group_override' })
+  })
+
   it('carries SOAP and override_fields through the draft and the v1 payload', () => {
     const stored = { soap: { version: '1.2' } }
     const draft = runtimeDraftFromOverride(stored)

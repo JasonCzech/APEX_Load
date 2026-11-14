@@ -102,6 +102,12 @@ type HTTP struct {
 	// A keyed-hash credential (Digest response) is shown only when this
 	// redactor proves the credential halves carry no platform-managed value.
 	authoredRedactor atomic.Pointer[protocol.TextRedactor]
+	// platformProbe is bound in the unredacted debugger only
+	// (RuntimePlatformValueProbeSetter). There it replaces authoredRedactor
+	// as the origin test, because the debugger shows script values whatever
+	// config.log.redact_run_evidence says, and the authored redactor also
+	// matches script literals when that setting is on.
+	platformProbe atomic.Pointer[protocol.PlatformValueProbe]
 	// metaRefreshChild marks the client a meta-refresh follow-up runs on. Its
 	// request goes to a URL the server's page named, so its traffic is not the
 	// script's own request (protocol.NetworkEntry.ScriptRequest stays false).
@@ -2334,12 +2340,36 @@ func (h *HTTP) SetRuntimeAuthoredTextRedactor(redactor protocol.TextRedactor) {
 
 var _ protocol.RuntimeAuthoredTextRedactorSetter = (*HTTP)(nil)
 
+// SetRuntimePlatformValueProbe binds the engine's platform-value probe for the
+// unredacted debugger.
+func (h *HTTP) SetRuntimePlatformValueProbe(probe protocol.PlatformValueProbe) {
+	if probe == nil {
+		h.platformProbe.Store(nil)
+		return
+	}
+	h.platformProbe.Store(&probe)
+}
+
+var _ protocol.RuntimePlatformValueProbeSetter = (*HTTP)(nil)
+
 // authoredAuthCarriesNoRuntimeValue reports whether the bound authored
-// redactor leaves every credential half of auth unchanged. Without a bound
-// redactor origin cannot be proven, so the answer is no.
+// redactor leaves every credential half of auth unchanged. In the unredacted
+// debugger a bound platform-value probe answers instead: no half may carry a
+// platform-managed value. Without either origin cannot be proven, so the
+// answer is no.
 func (h *HTTP) authoredAuthCarriesNoRuntimeValue(auth *protocol.AuthConfig) bool {
 	if h == nil || auth == nil {
 		return false
+	}
+	if h.unredactedDebugSnapshots {
+		if probe := h.platformProbe.Load(); probe != nil && *probe != nil {
+			for _, value := range []string{auth.Username, auth.Password, auth.Domain, auth.Token} {
+				if value != "" && (*probe)(value) {
+					return false
+				}
+			}
+			return true
+		}
 	}
 	bound := h.authoredRedactor.Load()
 	if bound == nil || *bound == nil {

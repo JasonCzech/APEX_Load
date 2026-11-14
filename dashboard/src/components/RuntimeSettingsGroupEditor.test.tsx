@@ -1260,11 +1260,15 @@ describe('RuntimeSettingsGroupEditor', () => {
     })
     clickTab('Error Handling')
     const redact = Array.from(container.querySelectorAll('label')).find(label =>
-      (label.textContent || '').includes('Redact credentials in run evidence'),
+      (label.textContent || '').includes('Redact script credentials in run evidence'),
     ) as HTMLLabelElement
     const checkbox = redact.querySelector('input[type="checkbox"]') as HTMLInputElement
     // No layer sets the field, so it reads as the default OFF.
     expect(checkbox.checked).toBe(false)
+    // Only secret-store values are hidden unconditionally; script credentials follow the setting.
+    expect(redact.textContent).toContain('Project secret-store values are always hidden.')
+    expect(redact.textContent).toContain('When on, credentials written in the script')
+    expect(redact.textContent).not.toMatch(/credentials (are )?always redacted/i)
     expect(redact.className).not.toContain('selected')
 
     act(() => checkbox.dispatchEvent(new MouseEvent('click', { bubbles: true })))
@@ -1290,7 +1294,7 @@ describe('RuntimeSettingsGroupEditor', () => {
     })
     clickTab('Error Handling')
     const checkbox = Array.from(container.querySelectorAll('label')).find(label =>
-      (label.textContent || '').includes('Redact credentials in run evidence'),
+      (label.textContent || '').includes('Redact script credentials in run evidence'),
     )?.querySelector('input[type="checkbox"]') as HTMLInputElement
     expect(checkbox.checked).toBe(false)
 

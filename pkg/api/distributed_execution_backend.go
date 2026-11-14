@@ -1400,6 +1400,7 @@ func (b *distributedExecutionBackend) Run(tr *TestRunner, test *ManagedTest) {
 		}
 	}
 	var shardNamespaceBase uint64
+	var redactionDroppedGroups []string
 	for index, group := range test.Groups {
 		if group.script == nil {
 			failStartup(fmt.Sprintf("group %q has no compiled script", group.Name))
@@ -1655,12 +1656,16 @@ func (b *distributedExecutionBackend) Run(tr *TestRunner, test *ManagedTest) {
 						}
 					}
 				}
+				if outcomes[index].results[shardIndex].ScriptSourcedRedactionDropped {
+					redactionDroppedGroups = append(redactionDroppedGroups, group.Name)
+				}
 				snapshot.AvailableCapacity = outcomes[index].results[shardIndex].AvailableCapacity
 				snapshot.Stats.ActiveVUsers += int32(shard.VUsers)
 			}
 			loadByTarget[plan.target] = snapshot
 		}
 	}
+	tr.recordScriptSourcedRedactionDropped(test, redactionDroppedGroups...)
 
 	assignedClients := make(map[string]generatorClient, len(startedTargets))
 	for target, client := range clientsByTarget {

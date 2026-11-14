@@ -38,9 +38,23 @@ type SOAP struct {
 	// authoredRedactor is forwarded to the HTTP transport, which may bind it
 	// before Init creates that transport.
 	authoredRedactor protocol.TextRedactor
+	// platformProbe is forwarded the same way (unredacted debugger only).
+	platformProbe protocol.PlatformValueProbe
 }
 
-var _ protocol.RuntimeAuthoredTextRedactorSetter = (*SOAP)(nil)
+var (
+	_ protocol.RuntimeAuthoredTextRedactorSetter = (*SOAP)(nil)
+	_ protocol.RuntimePlatformValueProbeSetter   = (*SOAP)(nil)
+)
+
+// SetRuntimePlatformValueProbe forwards the debugger's platform-value probe
+// to the HTTP transport (Digest auth evidence relies on it).
+func (s *SOAP) SetRuntimePlatformValueProbe(probe protocol.PlatformValueProbe) {
+	s.platformProbe = probe
+	if s.http != nil {
+		s.http.SetRuntimePlatformValueProbe(probe)
+	}
+}
 
 // SetRuntimeAuthoredTextRedactor forwards the engine's exact-match authored
 // redactor to the HTTP transport (Digest auth evidence relies on it).
@@ -151,6 +165,7 @@ func (s *SOAP) Init(ctx context.Context, config map[string]any) error {
 	s.security = readSecurityConfig(config)
 	s.http = &httpproto.HTTP{}
 	s.http.SetRuntimeAuthoredTextRedactor(s.authoredRedactor)
+	s.http.SetRuntimePlatformValueProbe(s.platformProbe)
 	return s.http.Init(ctx, config)
 }
 

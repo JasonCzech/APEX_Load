@@ -150,6 +150,9 @@ type Writer struct {
 	closed   bool
 	err      error
 	maxBytes int64
+	// authoredRetained counts written entries whose request side kept the
+	// script-authored values (protocol.NetworkEntry.AuthoredRequestRetained).
+	authoredRetained int64
 }
 
 type countingWriter struct {
@@ -232,6 +235,9 @@ func (w *Writer) Add(e Entry) error {
 		return err
 	}
 	w.entries++
+	if e.Network.AuthoredRequestRetained {
+		w.authoredRetained++
+	}
 	if engine := cleanText(e.BrowserEngine, 32); engine != "" && len(w.engines) < 8 {
 		w.engines[engine] = true
 	}
@@ -282,6 +288,13 @@ func (w *Writer) Close() (Summary, error) {
 	}
 	if w.meta.NativeHARCoverageUnknown > 0 {
 		block["native_har_coverage_unknown"] = w.meta.NativeHARCoverageUnknown
+	}
+	// The sensitivity label stays "scrubbed": script-authored values are not
+	// secrets and the engine already withheld secret-store values. This field
+	// records that some request sides kept what the script authored because
+	// the script left config.log.redact_run_evidence off.
+	if w.authoredRetained > 0 {
+		block["authored_request_retained_entries"] = w.authoredRetained
 	}
 	if w.meta.HAROptions != nil {
 		block["capture_options"] = w.meta.HAROptions

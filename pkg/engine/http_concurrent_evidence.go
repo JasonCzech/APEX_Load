@@ -423,7 +423,7 @@ func attachConcurrentRuntimeMatcher(base, matcher *RedactionConfig) (*RedactionC
 	}
 	out := cloneRedactionPolicy(base)
 	out.secretReplacers, out.runtimeSecretValues, out.runtimeSecretVariants = matcher.secretReplacers, matcher.runtimeSecretValues, matcher.runtimeSecretVariants
-	out.runtimeSecretRawBytes, out.runtimePatternBytes, out.runtimeMatcherComplete = matcher.runtimeSecretRawBytes, matcher.runtimePatternBytes, matcher.runtimeMatcherComplete
+	out.runtimeSecretRawBytes, out.runtimePatternBytes = matcher.runtimeSecretRawBytes, matcher.runtimePatternBytes
 	out.runtimeScriptSourcedValues, out.runtimeParent = matcher.runtimeScriptSourcedValues, base
 	return out, nil
 }

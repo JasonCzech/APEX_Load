@@ -307,4 +307,22 @@ describe('Help catalogue and content contracts', () => {
     expect(articleForSection(article.path, results[0].section!, source)?.id).toBe(id)
   })
 
+  it('describes script-credential redaction as gated by redact_run_evidence and secret-store values as always hidden', async () => {
+    const unconditional = [
+      /literal credentials[^.]*automatically (redact|scrub)/i,
+      /automatically (redact|scrub)[^.]*literal credentials/i,
+      /literal credentials (in the DSL )?show as `\[REDACTED\]`/i,
+    ]
+    for (const article of helpArticles) {
+      const source = await loadHelpSource(article)
+      for (const pattern of unconditional) expect(source, `${article.id} ${pattern}`).not.toMatch(pattern)
+    }
+    const data = await loadHelpSource(helpArticles.find(value => value.id === 'data')!)
+    expect(data).toMatch(/only when \*\*Redact script credentials in run\s+evidence\*\* \(`log\.redact_run_evidence`\) is on/)
+    expect(data).toMatch(/off by default/)
+    const debuggerGuide = await loadHelpSource(helpArticles.find(value => value.id === 'debugger')!)
+    expect(debuggerGuide).toContain('the debugger shows them as the script holds them')
+    const changes = await loadHelpSource(helpArticles.find(value => value.id === 'changes')!)
+    for (const term of ['config.log.redact_run_evidence', 'override_fields', '`{{secret.NAME}}` references', 'fail_on_fault']) expect(changes).toContain(term)
+  })
 })

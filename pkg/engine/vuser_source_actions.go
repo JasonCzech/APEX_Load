@@ -1711,7 +1711,12 @@ func (vu *VUser) handleSourceParameterAction(function string, action dsl.Action)
 		}
 	case "lr_save_var":
 		if len(args) >= 4 {
-			vu.setResolvedSourceVariable(args[3], sourceSaveVarValue(vu.interpolate(values[0]), action.Params["source_offset"], args[1]))
+			source := vu.interpolate(values[0])
+			slice := sourceSaveVarValue(source, action.Params["source_offset"], args[1])
+			// Register the slice before the variable can reach evidence: a slice of
+			// a secret-store value is not one of the spellings the matcher derives.
+			vu.registerSecretDerivedValues("var:"+strings.ToLower(strings.TrimSpace(args[3])), source, []string{slice})
+			vu.setResolvedSourceVariable(args[3], slice)
 		}
 	case "lr_param_sprintf":
 		if len(args) >= 2 {

@@ -7015,7 +7015,8 @@ describe('ScriptEditor', () => {
     await act(async () => { findOpenDebuggerButton(container)?.dispatchEvent(new MouseEvent('click', { bubbles: true })) })
     const optionsButton = Array.from(container.querySelectorAll<HTMLButtonElement>('button')).find(button => button.textContent?.startsWith('Debug options'))!
     await act(async () => { optionsButton.click() })
-    expect(container.textContent).toContain('Secrets and credentials are redacted automatically; non-credential runtime values and response evidence can still appear in debugger sessions and exports unless run evidence redaction is enabled.')
+    expect(container.textContent).toContain('Project secret-store values are always hidden. Credentials and other values written in the script are shown in debugger sessions and exports.')
+    expect(container.textContent).not.toContain('redacted automatically')
     expect(container.textContent).not.toContain('unredacted credentials')
     const afterFailure = container.querySelector<HTMLSelectElement>('select[aria-label="After a failure"]')!
     // The default names what a test run of this script does (it opts out of continue-on-error).
@@ -10542,7 +10543,7 @@ describe('ScriptEditor', () => {
     expect(container.querySelector('.logging-settings-layout')).toBeTruthy()
     expect(container.querySelector('.logging-checkbox-group.runtime-checkbox-list')).toBeTruthy()
     // on_error_only + run-evidence redaction + the three extended_options toggles.
-    expect(activeRuntimeBodyText()).toContain('Redact credentials in run evidence')
+    expect(activeRuntimeBodyText()).toContain('Redact script credentials in run evidence')
     expect(container.querySelectorAll('.logging-checkbox-group .checkbox-label')).toHaveLength(5)
 
     await clickRuntimeCategory('Web HTTP/HTML Compatibility')
@@ -15555,6 +15556,8 @@ describe('ScriptEditor', () => {
       const effective = (term: string) => Array.from(container.querySelectorAll('.debugger-center .debug-effective-settings th[scope="row"]')).find(th => th.textContent === term)?.nextElementSibling?.textContent
       expect(effective('Iterations')).toBe('3')
       expect(effective('Network trace')).toBe('On')
+      // The script leaves redact_run_evidence unset: script values stay visible, secret-store values never are.
+      expect(effective('Redact run evidence')).toBe('Off (script values visible; project secret-store values always hidden)')
 
       // Run to breakpoint (passes breakpoints and pauses)
       await act(async () => { debugBtn().click() })

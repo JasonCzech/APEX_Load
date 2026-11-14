@@ -358,9 +358,10 @@ sequenceDiagram
 Just before a protocol action runs, `vu.resolveAction` (`pkg/engine/vuser_resolve.go`)
 expands every template in `target`, `headers`, `body`, and `params` via
 `interpolateWithSecrets`, producing a `*protocol.Action` with fully-resolved strings (plus
-redacted copies for logging; both resolved `{{secret.NAME}}` values and literal credentials in
-the DSL are automatically scrubbed from replay, debug, and load-test outputs, traces, failure
-samples, and run archives). See [DSL operator guide](HELP_DSL_OPERATOR_GUIDE.md#choose-data-and-variable-lifetimes) for operator guidance. Namespaces and runtime gates:
+redacted copies for logging; resolved `{{secret.NAME}}` values are always scrubbed from replay,
+debug, and load-test outputs, traces, failure samples, and run archives, while literal
+credentials in the DSL are scrubbed from run evidence only when `config.log.redact_run_evidence`
+is on and stay visible in the interactive debugger). See [DSL operator guide](HELP_DSL_OPERATOR_GUIDE.md#choose-data-and-variable-lifetimes) for operator guidance. Namespaces and runtime gates:
 
 | Template | Resolves to | Source & unresolved / security rules |
 |---|---|---|

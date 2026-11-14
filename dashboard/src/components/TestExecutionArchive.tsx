@@ -9,6 +9,7 @@ import BrowserResourceEvidence from './BrowserResourceEvidence'
 import ArchiveResourceInspectorDisclosure from './ArchiveResourceInspectorDisclosure'
 import AuraActionRollupTable from './AuraActionRollupTable'
 import BrowserVersionSkewTable from './BrowserVersionSkewTable'
+import BrowserEvidenceWithheldTable from './BrowserEvidenceWithheldTable'
 import BrowserIterationTable from './BrowserIterationTable'
 import SalesforceEPTTable from './SalesforceEPTTable'
 import AuraParityTable from './AuraParityTable'
@@ -1322,6 +1323,7 @@ export default function TestExecutionArchive({
             {archiveReport.browser_iterations && archiveReport.browser_iterations.length > 0 && <BrowserIterationTable rows={archiveReport.browser_iterations} />}
             {archiveReport.salesforce_ept && archiveReport.salesforce_ept.length > 0 && <SalesforceEPTTable rows={archiveReport.salesforce_ept} />}
             {archiveReport.aura_parity && archiveReport.aura_parity.length > 0 && <AuraParityTable rows={archiveReport.aura_parity} />}
+            {archiveReport.browser_evidence_withheld && archiveReport.browser_evidence_withheld.length > 0 && <BrowserEvidenceWithheldTable rows={archiveReport.browser_evidence_withheld} />}
             {archiveReport.browser_version_skews && archiveReport.browser_version_skews.length > 0 && <BrowserVersionSkewTable rows={archiveReport.browser_version_skews} />}
             {archiveReport.aura_actions && archiveReport.aura_actions.length > 0 && <AuraActionRollupTable rows={archiveReport.aura_actions} />}
             </>

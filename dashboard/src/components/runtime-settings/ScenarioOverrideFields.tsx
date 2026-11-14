@@ -1,6 +1,7 @@
 import type { ReactNode } from 'react'
 import './ScenarioOverrideFields.css'
 import { RUNTIME_VALUE_PROVENANCE_LABELS, type RuntimeValueProvenance } from './canonicalRuntimeTaxonomy'
+import { isProjectSecretReference } from './protocolCredentialLeaves'
 import { formatOverrideEntryValue, parseTriStateSelectValue, REDACTED_SECRET, triStateSelectValue } from './scenarioOverrideValues'
 import { useValueBeforeTyping } from './useValueBeforeTyping'
 
@@ -99,6 +100,26 @@ export function TriStateOverrideSelect({
   )
 }
 
+/**
+ * The controller seals a credential typed into an override as a run secret,
+ * and a browser group whose run holds secret material keeps no screenshots
+ * or HAR (pixels and raw HAR cannot be scrubbed). A {{secret.NAME}} reference
+ * is a project secret already; inheriting or clearing seals nothing.
+ */
+export const RUN_SECRET_EVIDENCE_HINT = 'Typed credentials are stored as run secrets; browser groups that use them keep no screenshots or HAR.'
+
+function sealsTypedCredential(value: string | undefined, sealsValue?: (value: string) => boolean): boolean {
+  if (value === undefined || value === '' || isProjectSecretReference(value)) return false
+  // A masked stored value was sealed by the server; a typed one is sealed
+  // only when the field's rule says it is credential material.
+  return value === REDACTED_SECRET || !sealsValue || sealsValue(value)
+}
+
+function RunSecretEvidenceHint({ value, sealsValue }: { value: string | undefined; sealsValue?: (value: string) => boolean }) {
+  if (!sealsTypedCredential(value, sealsValue)) return null
+  return <span className="form-hint runtime-override-run-secret-hint">{RUN_SECRET_EVIDENCE_HINT}</span>
+}
+
 export interface SecretOverrideInputProps {
   label: string
   ariaLabel?: string
@@ -146,6 +167,7 @@ export function SecretOverrideInput({ label, ariaLabel, value, inheritsValue, on
           {stored ? 'Clear stored secret' : 'Override with no value'}
         </button>
       )}
+      <RunSecretEvidenceHint value={value} />
     </label>
   )
 }
@@ -160,6 +182,12 @@ export interface MaskedTextOverrideInputProps {
   inheritsValue?: boolean
   /** undefined returns to inherited, "" overrides with no value, REDACTED_SECRET keeps the stored value. */
   onChange: (next: string | undefined) => void
+  /**
+   * Whether a typed value is credential material the controller seals as a
+   * run secret (a URL is only when it carries a credential). Omitted: every
+   * typed value is.
+   */
+  sealsValue?: (value: string) => boolean
 }
 
 /**
@@ -167,7 +195,7 @@ export interface MaskedTextOverrideInputProps {
  * stored value shows as a placeholder and is sent back as the mask until the
  * user types a replacement; erasing typed text restores the mask.
  */
-export function MaskedTextOverrideInput({ label, value, inheritPlaceholder, inheritsValue, onChange }: MaskedTextOverrideInputProps) {
+export function MaskedTextOverrideInput({ label, value, inheritPlaceholder, inheritsValue, onChange, sealsValue }: MaskedTextOverrideInputProps) {
   const stored = value === REDACTED_SECRET
   const emitFor = useValueBeforeTyping(value)
   return (
@@ -187,6 +215,7 @@ export function MaskedTextOverrideInput({ label, value, inheritPlaceholder, inhe
           Override with no value
         </button>
       )}
+      <RunSecretEvidenceHint value={value} sealsValue={sealsValue} />
     </label>
   )
 }

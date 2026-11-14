@@ -275,6 +275,7 @@ func (h *HTTP) metaRefreshClient() *HTTP {
 		replayHAR:                  h.replayHAR,
 	}
 	child.authoredRedactor.Store(h.authoredRedactor.Load())
+	child.platformProbe.Store(h.platformProbe.Load())
 	if h.resources != nil {
 		r := *h.resources
 		r.h = child

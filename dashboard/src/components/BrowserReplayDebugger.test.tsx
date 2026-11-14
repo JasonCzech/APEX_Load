@@ -106,6 +106,12 @@ describe('BrowserReplayDebugger', () => {
     await act(async () => root.render(<BrowserReplayDebugger report={retained} running={false} selectedEventIndex={0} />))
     expect(container.textContent).toContain('HTML capture failed: document unavailable')
   })
+  it('says why screenshots and HAR were withheld for run secrets', async () => {
+    const withheld = { ...report, events: [{ ...report.events[1], protocol_evidence: { warnings: ['browser_har_unavailable_har_runtime_secrets', 'browser_screenshot_unavailable_runtime_secrets'] } }] }
+    await act(async () => root.render(<BrowserReplayDebugger report={withheld} running={false} selectedEventIndex={0} />))
+    expect(container.textContent).toContain('Screenshots were not kept: this run uses secrets')
+    expect(container.textContent).toContain('No HAR was recorded: this run uses secrets')
+  })
 
   beforeEach(() => {
     container = document.createElement('div')

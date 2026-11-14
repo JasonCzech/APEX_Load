@@ -9,7 +9,6 @@ import (
 	"io"
 	"log/slog"
 	"net/http"
-	"regexp"
 	"strings"
 	"sync"
 	"time"
@@ -17,7 +16,6 @@ import (
 	"github.com/google/uuid"
 	"github.com/jasonczech/apexload/pkg/dsl"
 	"github.com/jasonczech/apexload/pkg/engine"
-	"github.com/jasonczech/apexload/pkg/scrub"
 	"github.com/jasonczech/apexload/pkg/storage"
 )
 
@@ -319,14 +317,11 @@ func (s *Server) applyReplayOrDebugRuntimeOverrides(
 		}
 		combinedRedactionRules = append(combinedRedactionRules, protectedOverrides.RedactionRules...)
 	}
-	for _, secretVal := range runtimeSecretValueList(referencedSecrets) {
-		if secretVal != "" {
-			combinedRedactionRules = append(combinedRedactionRules, engine.RedactionRule{
-				Pattern:     regexp.QuoteMeta(secretVal),
-				Replacement: scrub.Redacted,
-			})
-		}
-	}
+	// Sealed override values need no redaction rule of their own: they reach
+	// the engine through the overlay secret resolver, which registers every
+	// resolved value in the exact-value matcher and the debugger secret mask.
+	// A rule per value would also fail the run for a value over the rule
+	// pattern limit (a storage state, a large token) or one that is blank.
 	return scriptClone, referencedSecrets, combinedRedactionRules, true
 }
 

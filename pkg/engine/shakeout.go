@@ -25,6 +25,21 @@ func RunScriptShakeoutWithSecretResolver(ctx context.Context, groupName string, 
 // one dry execution pass. Direct callers use RunScriptShakeoutWithSecretResolver
 // and leave run.id unavailable, matching their lack of a managed test.
 func RunScriptShakeoutWithRunIDAndSecretResolver(ctx context.Context, groupName string, script *dsl.Script, runID string, resolver SecretResolver) error {
+	return runScriptShakeout(ctx, groupName, script, runID, resolver, nil)
+}
+
+// RunScriptShakeoutWithWarnings is RunScriptShakeoutWithRunIDAndSecretResolver
+// that also returns the operator-facing warnings the pass raised without
+// failing it, such as script-sourced run-evidence redaction dropped on a
+// matcher bound. The warnings are returned whether or not the pass failed and
+// never carry credential values.
+func RunScriptShakeoutWithWarnings(ctx context.Context, groupName string, script *dsl.Script, runID string, resolver SecretResolver) ([]string, error) {
+	notices := newScriptSourcedRedactionNotices(false)
+	err := runScriptShakeout(ctx, groupName, script, runID, resolver, notices)
+	return notices.warnings(), err
+}
+
+func runScriptShakeout(ctx context.Context, groupName string, script *dsl.Script, runID string, resolver SecretResolver, notices *scriptSourcedRedactionNotices) error {
 	if script == nil {
 		return fmt.Errorf("script is required")
 	}
@@ -53,6 +68,7 @@ func RunScriptShakeoutWithRunIDAndSecretResolver(ctx context.Context, groupName 
 	}
 	if scriptSourcedDropped {
 		warnScriptSourcedRedactionDropped("group", groupName, "script", script.Name)
+		notices.record(groupName)
 	}
 	redactionConfig = ensureDynamicSecretRegistry(redactionConfig)
 
@@ -85,6 +101,7 @@ func RunScriptShakeoutWithRunIDAndSecretResolver(ctx context.Context, groupName 
 		SecretResolver:               secretResolver,
 		RedactionConfig:              redactionConfig,
 		importedCredentialInspection: importedCredentials,
+		redactionNotices:             notices,
 	}
 	vu.bindRuntimeTextRedactor()
 	// Register DSL cleanup as soon as the protocol-backed VUser exists. It runs

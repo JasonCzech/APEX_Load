@@ -947,6 +947,18 @@ var reportSectionTemplates = template.Must(template.New("run-archive-report-sect
   </tbody>
 </table>
 {{end}}
+{{if .Report.BrowserEvidenceWithheld}}
+<h3>Browser evidence withheld</h3>
+<p class="muted">Screenshots and raw HAR cannot be scrubbed, so a run that uses secrets keeps neither for its browser sessions.</p>
+<table>
+  <thead><tr><th>Evidence</th><th>Code</th><th class="num">Sessions</th></tr></thead>
+  <tbody>
+    {{range .Report.BrowserEvidenceWithheld}}
+    <tr><td>{{.Message}}</td><td>{{.Code}}</td><td class="num">{{.Sessions}}</td></tr>
+    {{end}}
+  </tbody>
+</table>
+{{end}}
 {{if .Report.BrowserVersionSkews}}
 <h3>Browser version mismatches</h3>
 <p class="muted">Sessions whose browser's major version differs from the one the Playwright driver was tested with, or from the one the script was recorded with. Behavior and timings can differ between major versions.</p>

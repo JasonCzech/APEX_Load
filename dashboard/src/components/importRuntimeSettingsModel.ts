@@ -8,6 +8,7 @@ import { draftRuntimeSettingNote, runtimeSettingEffects } from './importRuntimeS
 import { getCanonicalGroupForPath } from './runtime-settings/canonicalRuntimeTaxonomy'
 import { canonicalPacingType } from './runtimeWorkspaceModel'
 import { canonicalThinkTimeType } from './thinkTimeConfig'
+import { RUN_EVIDENCE_REDACTION_EFFECT, RUN_EVIDENCE_REDACTION_LABEL } from './runEvidenceRedactionCopy'
 
 export const CANONICAL_RUNTIME_GROUPS = [
  'Target & identity',
@@ -222,7 +223,7 @@ const ADDITIONAL_SETTING_EFFECTS: Record<string, string> = {
  'config.error_handling.retry_backoff': 'Selects fixed, exponential, or Retry-After delay progression between action retries.',
  'config.error_handling.honor_retry_after': 'Honors HTTP 429 and 503 Retry-After response headers when scheduling retries.',
  'config.error_handling.retry_after_max_ms': 'Caps the maximum delay waited when honoring an HTTP Retry-After header.',
- 'config.log.redact_run_evidence': 'Redacts sensitive headers, cookies, and tokens from retained run evidence.',
+ 'config.log.redact_run_evidence': RUN_EVIDENCE_REDACTION_EFFECT,
 }
 
 Object.assign(runtimeSettingEffects, ADDITIONAL_SETTING_EFFECTS)
@@ -515,7 +516,7 @@ const EXPANDED_HTTP_AND_SOAP_FIELDS: Array<Omit<ImportRuntimeField, 'group' | 'g
  { category: 'Logging', path: 'config.log.error_buffer_bytes', label: 'Error history buffer (bytes)', type: 'number' },
  { category: 'Logging', path: 'config.log.max_response_bytes', label: 'Response-log limit (bytes; 0 uses engine bound)', type: 'number' },
  { category: 'Logging', path: 'config.log.on_error_only', label: 'Log on error only', type: 'boolean' },
- { category: 'Logging', path: 'config.log.redact_run_evidence', label: 'Redact sensitive values in run evidence', type: 'boolean' },
+ { category: 'Logging', path: 'config.log.redact_run_evidence', label: RUN_EVIDENCE_REDACTION_LABEL, type: 'boolean' },
  { category: 'Logging', path: 'config.log.extended_options', label: 'Extended log options', type: 'lines', options: ['parameter_substitution', 'data_returned', 'advanced_trace'] },
  { category: 'Diagnostics', path: 'config.results.message_detail.mode', label: 'Exchange capture', type: 'select', options: ['off', 'errors', 'sampled', 'adaptive'] },
  { category: 'Diagnostics', path: 'config.results.message_detail.sample_rate', label: 'Capture sample rate', type: 'number' },

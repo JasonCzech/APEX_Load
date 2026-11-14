@@ -1233,6 +1233,23 @@ function layerPathValue(
     }
     return { supplies: false }
   }
+  // redact_run_evidence is tri-state: a whole log section that leaves it unset has
+  // not stated it, so the layer below keeps supplying it (backend replaceLogSection).
+  // Only the leaf listed itself, or an explicit value, overrides it.
+  if (covering.every(field => field === 'log')) {
+    if (path === 'log.redact_run_evidence' && readOverridePath(state.wire, path) === undefined) return { supplies: false }
+    if (path === 'log') {
+      const section = cloneRuntimeValue(readOverridePath(state.wire, path))
+      const out: Record<string, unknown> = isPlainObject(section) ? section : {}
+      if (out.redact_run_evidence === undefined) {
+        const below = lower()
+        const inherited = isPlainObject(below) ? below.redact_run_evidence : undefined
+        if (inherited !== undefined) out.redact_run_evidence = inherited
+        else if (!isPlainObject(section)) return { supplies: true, value: section }
+      }
+      return { supplies: true, value: out }
+    }
+  }
   const overlay = (field: string) => field === 'java_vuser' || (field === 'env' && nonEmptyRecord(state.wire.env))
   if (covering.some(field => !overlay(field))) {
     return { supplies: true, value: cloneRuntimeValue(stateListedValue(state, path, blockBelow)) }

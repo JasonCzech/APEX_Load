@@ -604,8 +604,13 @@ type ManagedTest struct {
 	MonitorBindings *storage.MonitorBindings `json:"monitor_bindings,omitempty"`
 	TraceContext    *RunTraceContextSettings `json:"trace_context,omitempty"`
 	MonitorWarnings []string                 `json:"monitor_warnings,omitempty"`
-	Activity        *ObjectActivitySummary   `json:"activity,omitempty"`
-	preparationID   string
+	// ScriptSourcedRedactionDroppedGroups names the groups whose
+	// config.log.redact_run_evidence is on but whose script credential values
+	// exceed the redaction matcher limit, so they are not redacted from this
+	// run's evidence. Secret-store values stay redacted regardless.
+	ScriptSourcedRedactionDroppedGroups []string               `json:"script_sourced_redaction_dropped_groups,omitempty"`
+	Activity                            *ObjectActivitySummary `json:"activity,omitempty"`
+	preparationID                       string
 	// Immutable controller-resolved placement, protected by tr.mu. Preparations
 	// retain the authored assignment in their revision while provisioned targets
 	// are used for execution.
@@ -2882,6 +2887,9 @@ type ScriptShakeoutResult struct {
 	ScriptName string `json:"script_name,omitempty"`
 	Status     string `json:"status"`
 	Error      string `json:"error,omitempty"`
+	// Warnings are notes that do not fail the shakeout, such as script-sourced
+	// run-evidence redaction dropped on a matcher bound.
+	Warnings []string `json:"warnings,omitempty"`
 }
 
 type DraftCapacityEstimate struct {

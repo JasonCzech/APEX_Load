@@ -23,7 +23,7 @@ var runtimeOverrideExactSecretPattern = regexp.MustCompile(`^\{\{\s*secret\.(` +
 var runtimeOverrideSecretReferencePattern = regexp.MustCompile(`\{\{\s*secret\.\s*(` + engine.LogicalSecretNameInputPattern + `)\s*\}\}`)
 var runtimeOverrideAnySecretPattern = regexp.MustCompile(`\{\{\s*secret\.`)
 
-const runtimeOverrideSecretPrefix = "APEX_RUNTIME_OVERRIDE_"
+const runtimeOverrideSecretPrefix = engine.RuntimeOverrideSecretPrefix
 
 // rejectReservedRuntimeOverrideSecretReferences keeps the controller-owned
 // runtime-secret namespace out of user-authored settings. Those deterministic
@@ -688,7 +688,7 @@ func applyRuntimeOverridesLayer(script *dsl.Script, overrides *RuntimeSettingsOv
 		script.Config.Results = *cloneViaJSON(overrides.Results)
 	}
 	if overrides.Log != nil {
-		script.Config.Log = *cloneLogConfig(overrides.Log)
+		script.Config.Log = replaceLogSection(script.Config.Log, overrides.Log)
 	} else if overrides.LogLevel != "" {
 		script.Config.Log.Level = overrides.LogLevel
 	}
@@ -885,6 +885,33 @@ func cloneLogConfig(c *dsl.LogConfig) *dsl.LogConfig {
 		clone.RedactRunEvidence = &redact
 	}
 	return &clone
+}
+
+// replaceLogSection applies a whole log section over the layer below it. The
+// section replaces the lower layer field for field (v1 whole-section
+// semantics), with one exception: redact_run_evidence is tri-state, and a
+// section that leaves it nil has not stated it. The lower layer's value is
+// kept, so a row written to raise the log level cannot silently turn off the
+// run-evidence redaction the script (or scenario) asked for; only an explicit
+// false turns it off. continue_on_error follows the same nil-is-silence rule.
+func replaceLogSection(lower dsl.LogConfig, section *dsl.LogConfig) dsl.LogConfig {
+	replaced := *cloneLogConfig(section)
+	if replaced.RedactRunEvidence == nil && lower.RedactRunEvidence != nil {
+		redact := *lower.RedactRunEvidence
+		replaced.RedactRunEvidence = &redact
+	}
+	return replaced
+}
+
+// applyLogPreservingConfigOverrideField is applyConfigOverrideField with the
+// whole-section `log` path routed through replaceLogSection. A listed leaf
+// (log.redact_run_evidence) still copies exactly what the row holds.
+func applyLogPreservingConfigOverrideField(dstCfg, srcCfg *dsl.ScriptConfig, canonicalPath string) error {
+	if canonicalPath == "log" {
+		dstCfg.Log = replaceLogSection(dstCfg.Log, &srcCfg.Log)
+		return nil
+	}
+	return applyConfigOverrideField(dstCfg, srcCfg, canonicalPath)
 }
 
 // cloneRunLogicConfig deep-copies a run-logic override section (including ActionSequence).
@@ -1108,7 +1135,12 @@ func mergeRuntimeSettings(base *RuntimeSettingsOverride, group *RuntimeSettingsO
 		merged.ErrorHandling = cloneErrorHandlingConfig(group.ErrorHandling)
 	}
 	if group.Log != nil {
-		merged.Log = cloneLogConfig(group.Log)
+		var inherited dsl.LogConfig
+		if merged.Log != nil {
+			inherited = *merged.Log
+		}
+		replaced := replaceLogSection(inherited, group.Log)
+		merged.Log = &replaced
 	}
 	if group.RunLogic != nil {
 		merged.RunLogic = cloneRunLogicConfig(group.RunLogic)
@@ -1653,7 +1685,7 @@ func applyRuntimeOverridesPartial(script *dsl.Script, overrides *RuntimeSettings
 			}
 			continue
 		}
-		if err := applyConfigOverrideField(&script.Config, &srcCfg, path); err != nil {
+		if err := applyLogPreservingConfigOverrideField(&script.Config, &srcCfg, path); err != nil {
 			return err
 		}
 		reconcileDefaultHeaderOverride(&script.Config.HTTP, &srcCfg.HTTP, path)
@@ -2309,7 +2341,7 @@ func mergeRuntimeSettingsPartial(base, group *RuntimeSettingsOverride) *RuntimeS
 			}
 			continue
 		}
-		_ = applyConfigOverrideField(&mergedCfg, &baseSrcCfg, path)
+		_ = applyLogPreservingConfigOverrideField(&mergedCfg, &baseSrcCfg, path)
 	}
 
 	for _, path := range groupFields {
@@ -2322,7 +2354,7 @@ func mergeRuntimeSettingsPartial(base, group *RuntimeSettingsOverride) *RuntimeS
 			}
 			continue
 		}
-		_ = applyConfigOverrideField(&mergedCfg, &groupSrcCfg, path)
+		_ = applyLogPreservingConfigOverrideField(&mergedCfg, &groupSrcCfg, path)
 	}
 
 	combinedFields := combineOverrideFields(baseFields, groupFields)
