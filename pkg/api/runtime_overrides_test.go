@@ -734,3 +734,33 @@ func TestMergeRuntimeSettings_PartialDoesNotLeakUnselectedBaseFieldsAndPreserves
 		t.Fatalf("targetScript.Config.Browser = %#v, want SystemLanguage=en-US, DeviceProfile=pixel_8, Engine=chromium", targetScript.Config.Browser)
 	}
 }
+
+// A scenario-default SOAP namespace edited key by key (the scriptless editor
+// mounts write soap.namespaces.PREFIX) merges into each script's map, and a
+// listed prefix with no value removes only that prefix.
+func TestApplyRuntimeOverrides_ScenarioDefaultNamespaceKeysMergeIntoScriptMap(t *testing.T) {
+	scenarioDefault := &RuntimeSettingsOverride{
+		SOAP:           &dsl.SOAPConfig{Namespaces: map[string]string{"xsi": "http://www.w3.org/2001/XMLSchema-instance"}},
+		OverrideFields: []string{"soap.namespaces.xsi", "soap.namespaces.legacy"},
+	}
+	merged := mergeRuntimeSettings(scenarioDefault, nil)
+	if merged == nil {
+		t.Fatal("merged = nil")
+	}
+	script := &dsl.Script{Config: dsl.ScriptConfig{SOAP: dsl.SOAPConfig{Namespaces: map[string]string{
+		"soapenv": "http://schemas.xmlsoap.org/soap/envelope/",
+		"ord":     "urn:orders",
+		"legacy":  "urn:legacy",
+	}}}}
+	if err := applyRuntimeOverrides(script, merged); err != nil {
+		t.Fatalf("applyRuntimeOverrides: %v", err)
+	}
+	want := map[string]string{
+		"soapenv": "http://schemas.xmlsoap.org/soap/envelope/",
+		"ord":     "urn:orders",
+		"xsi":     "http://www.w3.org/2001/XMLSchema-instance",
+	}
+	if !reflect.DeepEqual(script.Config.SOAP.Namespaces, want) {
+		t.Fatalf("soap.namespaces = %#v, want %#v", script.Config.SOAP.Namespaces, want)
+	}
+}

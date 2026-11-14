@@ -921,10 +921,9 @@ export default function RuntimeSettingsGroupEditor({
       : focusGroup.scriptConfig?.web_runtime?.additional_attributes
         ? RUNTIME_FIELD_SOURCE_LABEL.script
         : engineBadgeLabel
-  const effectiveSocketAttributes = {
-    ...(inheritedWeb.additional_attributes || {}),
-    ...(draft.web_runtime?.additional_attributes || {}),
-  }
+  // additional_attributes is one override unit: a layer that sets it replaces
+  // the inherited map whole (the run never merges it key by key).
+  const effectiveSocketAttributes = effectiveWebRuntimeForHTTP3.additional_attributes ?? {}
   const requestDefaultErrorCount = countHTTPDefaultHeaderErrors(httpSettingsValue)
   const pinnedCookieErrorCount = countPinnedCookieErrors(httpSettingsValue)
   const patchHTTPSettings = (next: Partial<HTTPSettings>) => {
@@ -2558,7 +2557,7 @@ export default function RuntimeSettingsGroupEditor({
 
         {activeTab === 'web_http' && (
           <>
-            <WebHttpTab web={draft.web_runtime} inheritedWeb={inheritedWeb} setWeb={setWebRuntime} />
+            <WebHttpTab web={draft.web_runtime} inheritedWeb={inheritedWeb} setWeb={setWebRuntime} overridden={overridden} resetPath={path => resetPaths(path)} />
             {panelOverrides('web_http')}
           </>
         )}
@@ -2571,7 +2570,9 @@ export default function RuntimeSettingsGroupEditor({
               overridden={overridden}
               overrideValue={overrideValue}
               edit={update => commit(update(overrides[index]))}
-              renderField={field}
+              renderField={protocolField}
+              scriptless={!focusGroup.scriptConfig}
+              namespacesListedWhole={listedPaths.some(path => path === 'soap' || path === 'soap.namespaces')}
             />
             {panelOverrides('soap')}
           </>

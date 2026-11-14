@@ -1015,6 +1015,15 @@ describe('RuntimeSettingsGroupEditor explicit zero and empty overrides', () => {
     expect(autoDetect.checked).toBe(false)
   })
 
+  it('reads a saved 0 latency back as 0 over a non-zero script latency', () => {
+    mount({
+      group: { ...HTTP_GROUP, scriptConfig: { base_url: '', web_runtime: { network_simulation: { latency_ms: 100 } } } },
+      initial: runtimeDraftFromOverride({ web_runtime: { network_simulation: {} }, override_fields: ['web_runtime.network_simulation.latency_ms'] }),
+    })
+    clickTab('Web/HTTP')
+    expect(control<HTMLInputElement>('Latency (ms)', 'input').value).toBe('0')
+  })
+
   it('keeps the inherited auto-detect under a v1 row that does not set it', () => {
     mount({
       group: { ...HTTP_GROUP, scriptConfig: { base_url: '', web_runtime: { data_formatting: { auto_detect: true } } } },
@@ -1088,3 +1097,118 @@ function optionByText(select: HTMLSelectElement, text: string): HTMLOptionElemen
   if (!option) throw new Error(`option not found: ${text}`)
   return option
 }
+
+describe('RuntimeSettingsGroupEditor inherited list and map units', () => {
+  const THREE_CHECKS = [{ text: 'error' }, { text: 'denied' }, { text: 'timeout' }]
+  const checksGroup = (web: NonNullable<ScriptConfig['web_runtime']>): RuntimeEditorGroup => ({
+    ...HTTP_GROUP,
+    scriptConfig: { base_url: '', web_runtime: web },
+  })
+
+  it('shows inherited content checks and seeds the first added check from them', () => {
+    mount({ group: checksGroup({ content_checks: THREE_CHECKS }) })
+    clickTab('Web/HTTP')
+    const inherited = container.querySelector('[data-testid="web-content-checks-inherited"]')
+    expect(inherited?.querySelectorAll('li')).toHaveLength(3)
+    expect(inherited?.textContent).toContain('denied')
+    click(button('Add content check'))
+    expect(payload()?.web_runtime?.content_checks).toEqual([...THREE_CHECKS, {}])
+    expect(payload()?.override_fields).toEqual(['web_runtime.content_checks'])
+  })
+
+  it('keeps an explicit empty list when the last check is removed, whatever else the section sets', () => {
+    for (const initial of [
+      runtimeDraftFromOverride({ web_runtime: { content_checks: [{ text: 'mine' }] }, override_fields: ['web_runtime.content_checks'] }),
+      runtimeDraftFromOverride({ web_runtime: { content_checks: [{ text: 'mine' }], source_ips: ['10.0.0.1'] }, override_fields: ['web_runtime.content_checks', 'web_runtime.source_ips'] }),
+    ]) {
+      latest = undefined
+      mount({ group: checksGroup({ content_checks: THREE_CHECKS }), initial })
+      clickTab('Web/HTTP')
+      click(button('Remove'))
+      const after = latest as ScenarioRuntimeSettingsDraft | undefined
+      expect(after?.override_fields).toContain('web_runtime.content_checks')
+      expect(after?.web_runtime?.content_checks).toEqual([])
+      expect(container.querySelector('[data-testid="web-content-checks-none"]')?.textContent).toContain('replaces the 3 inherited')
+      act(() => root.unmount())
+      root = createRoot(container)
+    }
+  })
+
+  it('reads a stored empty list back as an explicit none and resets it to the inherited checks', () => {
+    // The server drops the empty list (omitempty) and keeps the path listed.
+    mount({ group: checksGroup({ content_checks: THREE_CHECKS }), initial: runtimeDraftFromOverride({ web_runtime: {}, override_fields: ['web_runtime.content_checks'] }) })
+    clickTab('Web/HTTP')
+    const none = container.querySelector('[data-testid="web-content-checks-none"]')
+    expect(none).not.toBeNull()
+    click(none!.querySelector('button')!)
+    expect(latest).toBeUndefined()
+    expect(container.querySelector('[data-testid="web-content-checks-inherited"]')?.querySelectorAll('li')).toHaveLength(3)
+  })
+
+  it('shows inherited source IPs and network profiles and copies them on request', () => {
+    mount({ group: checksGroup({ source_ips: ['10.1.1.1'], network_profiles: [{ name: 'lte', weight: 2 }] }) })
+    clickTab('Web/HTTP')
+    expect(container.querySelector('[data-testid="web-source-ips-inherited"]')?.textContent).toContain('Inherited source IPs (1)')
+    expect(control<HTMLInputElement>('Source IPs', 'input').placeholder).toBe('10.1.1.1')
+    click(button('Add network profile'))
+    expect(payload()?.web_runtime?.network_profiles).toEqual([{ name: 'lte', weight: 2 }, { name: '', weight: 1 }])
+    click(button('Edit inherited source IPs here'))
+    expect(payload()?.web_runtime?.source_ips).toEqual(['10.1.1.1'])
+  })
+
+  it('shows only this layer\'s socket attributes when it replaces the inherited map', () => {
+    mount({
+      group: checksGroup({ additional_attributes: { 'web_set_sockets_option.SCRIPT_ONLY': '1' } }),
+      initial: runtimeDraftFromOverride({ web_runtime: { additional_attributes: { 'web_set_sockets_option.GROUP_ONLY': '2' } }, override_fields: ['web_runtime.additional_attributes'] }),
+    })
+    clickTab('HTTP Transport')
+    clickTab('Connection')
+    const panel = container.querySelector('.http-socket-compatibility')
+    expect(panel?.textContent).toContain('GROUP_ONLY')
+    expect(panel?.textContent).not.toContain('SCRIPT_ONLY')
+  })
+})
+
+describe('RuntimeSettingsGroupEditor SOAP namespaces without a script', () => {
+  const SCENARIO_MOUNT: RuntimeEditorGroup = { name: 'Scenario defaults', scriptId: 'defaults' }
+
+  it('adds a namespace key by key so each script keeps its own namespaces', () => {
+    mount({ group: SCENARIO_MOUNT, applicableProtocols: ['soap'] })
+    clickTab('SOAP')
+    expect(container.textContent).not.toContain('No namespaces')
+    expect(container.querySelector('[data-testid="soap-namespaces-merge-hint"]')?.textContent).toContain('Each script keeps its own namespaces')
+    setInput(container.querySelector('input[aria-label="New namespace prefix"]') as HTMLInputElement, 'xsi')
+    setInput(container.querySelector('input[aria-label="New namespace URI"]') as HTMLInputElement, 'urn:xsi')
+    click(button('Add namespace'))
+    expect(payload()).toEqual({ soap: { namespaces: { xsi: 'urn:xsi' } }, override_fields: ['soap.namespaces.xsi'] })
+    click(container.querySelector('button[aria-label="Remove namespace xsi"]')!)
+    expect(latest).toBeUndefined()
+  })
+
+  it('removes a scenario-default prefix at test level as a listed key with no value', () => {
+    mount({
+      group: { name: 'Test overrides', scriptId: 'test-overrides' },
+      applicableProtocols: ['soap'],
+      scenarioDefault: { soap: { namespaces: { ord: 'urn:orders' } }, override_fields: ['soap.namespaces.ord'] } as RuntimeSettingsOverride,
+    })
+    clickTab('SOAP')
+    click(container.querySelector('button[aria-label="Remove namespace ord"]')!)
+    expect(latest?.override_fields).toEqual(['soap.namespaces.ord'])
+    expect(payload()?.soap?.namespaces?.ord).toBeUndefined()
+    expect(container.querySelector('[data-override-path="soap.namespaces.ord"]')?.textContent).toContain('Removed for this layer')
+  })
+
+  it('warns that a whole-map row replaces each script\'s namespaces', () => {
+    mount({
+      group: SCENARIO_MOUNT,
+      applicableProtocols: ['soap'],
+      initial: runtimeDraftFromOverride({ soap: { namespaces: { xsi: 'urn:xsi' } }, override_fields: ['soap.namespaces'] } as RuntimeSettingsOverride),
+    })
+    clickTab('SOAP')
+    expect(container.querySelector('[data-testid="soap-namespaces-replace-warning"]')).not.toBeNull()
+    setInput(container.querySelector('input[aria-label="New namespace prefix"]') as HTMLInputElement, 'ord')
+    setInput(container.querySelector('input[aria-label="New namespace URI"]') as HTMLInputElement, 'urn:orders')
+    click(button('Add namespace'))
+    expect(payload()).toEqual({ soap: { namespaces: { xsi: 'urn:xsi', ord: 'urn:orders' } }, override_fields: ['soap.namespaces'] })
+  })
+})

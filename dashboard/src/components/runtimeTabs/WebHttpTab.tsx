@@ -4,6 +4,8 @@ import {
   type NetworkProfileWeight,
   type WebRuntimeConfig,
 } from '../../types/scripts'
+import { type ReactNode } from 'react'
+
 import { formatKeyValues, formatList, inheritedPlaceholder as inh, parseKeyValues, parseList } from '../runtimeFieldParsers'
 
 export interface WebHttpTabProps {
@@ -14,13 +16,69 @@ export interface WebHttpTabProps {
    * runtime editor lists only the leaves that changed, so a control must not copy
    * inherited values into the section. */
   setWeb: (next: WebRuntimeConfig | undefined) => void
+  /** Whether this layer lists `path` (a stored empty list comes back without a value). */
+  overridden?: (path: string) => boolean
+  /** Returns one path to inherited. Without it the tab clears the value itself. */
+  resetPath?: (path: string) => void
+}
+
+/**
+ * Each list and map below (content checks, profiles, transforms, source IPs,
+ * filter hosts, attributes) is one override unit: a layer that sets it replaces
+ * the inherited one whole. These helpers show what is inherited and what an
+ * edit replaces, so adding one entry never silently drops the inherited ones.
+ */
+function InheritedUnitNote({ testId, inheritedCount, noun, listed, ownCount, entries, onCopy, onReset }: {
+  testId: string
+  inheritedCount: number
+  noun: string
+  listed: boolean
+  ownCount: number
+  entries?: ReactNode[]
+  onCopy?: () => void
+  onReset: () => void
+}) {
+  if (!listed) {
+    if (inheritedCount === 0) return null
+    return (
+      <div className="runtime-inherited-unit" data-testid={`${testId}-inherited`}>
+        <p className="form-hint">
+          Inherited {noun} ({inheritedCount}). Editing here replaces the inherited {noun} for this layer; the inherited entries are copied in first so you can keep them.
+        </p>
+        {entries && entries.length > 0 && (
+          <ul className="runtime-inherited-unit-list" aria-label={`Inherited ${noun}`}>
+            {entries.map((entry, index) => <li key={index}>{entry}</li>)}
+          </ul>
+        )}
+        {onCopy && <button type="button" className="link-button" onClick={onCopy}>Edit inherited {noun} here</button>}
+      </div>
+    )
+  }
+  if (ownCount > 0) {
+    return inheritedCount > 0
+      ? <p className="form-hint" data-testid={`${testId}-replaces`}>These {noun} replace the {inheritedCount} inherited for this layer. <button type="button" className="link-button" onClick={onReset}>Reset to inherited</button></p>
+      : null
+  }
+  return (
+    <p className="form-hint" data-testid={`${testId}-none`}>
+      No {noun} for this layer{inheritedCount > 0 ? `: this replaces the ${inheritedCount} inherited` : ''}. <button type="button" className="link-button" onClick={onReset}>Reset to inherited</button>
+    </p>
+  )
+}
+
+function contentCheckSummary(check: ContentCheckConfig): string {
+  const target = check.text || [check.left_boundary, check.right_boundary].filter(Boolean).join(' ... ') || 'Empty check'
+  const scope = check.scope === 'main_document' ? 'main document' : check.scope === 'resource' ? 'resource' : 'any response'
+  return `${target} (${check.fail_if_found !== false ? 'fail if found' : 'fail if missing'}, ${scope})`
 }
 
 function hasWebRuntimeValue(value: unknown): boolean {
   if (value === undefined || value === null || value === '') return false
-  // A non-empty collection may contain a newly added blank editor row; retain
-  // it so the operator can fill the row instead of having it disappear.
-  if (Array.isArray(value)) return value.length > 0
+  // A list is an override unit even when empty: removing its last entry keeps
+  // an explicit empty list (no entries for this layer) until it is reset,
+  // whatever else the section sets. A new blank row is retained too, so the
+  // operator can fill it instead of having it disappear.
+  if (Array.isArray(value)) return true
   if (typeof value === 'object') return Object.values(value as Record<string, unknown>).some(hasWebRuntimeValue)
   // Explicit false and zero are meaningful overrides.
   return true
@@ -46,15 +104,35 @@ function looksLikeIp(value: string): boolean {
  * edits into the section and collapses an emptied section back to undefined so
  * an all-cleared tab does not emit a spurious override.
  */
-export default function WebHttpTab({ web, inheritedWeb, setWeb }: WebHttpTabProps) {
+export default function WebHttpTab({ web, inheritedWeb, setWeb, overridden, resetPath }: WebHttpTabProps) {
   const patchWeb = (next: Partial<WebRuntimeConfig>) => {
     const merged = { ...web, ...next } as WebRuntimeConfig
     setWeb(isWebEmpty(merged) ? undefined : merged)
   }
+  const listed = (path: string, own: unknown) => own !== undefined || Boolean(overridden?.(`web_runtime.${path}`))
+  const reset = (path: string, clear: () => void) => () => (resetPath ? resetPath(`web_runtime.${path}`) : clear())
 
   const contentChecks = web?.content_checks ?? []
   const profiles = web?.network_profiles ?? []
   const chain = web?.data_formatting?.chain ?? []
+  const inheritedChecks = inheritedWeb?.content_checks ?? []
+  const inheritedProfiles = inheritedWeb?.network_profiles ?? []
+  const inheritedChain = inheritedWeb?.data_formatting?.chain ?? []
+  const inheritedSourceIps = inheritedWeb?.source_ips ?? []
+  const inheritedHosts = inheritedWeb?.download_filters?.hosts ?? []
+  const inheritedAttributes = inheritedWeb?.additional_attributes ?? {}
+  const checksListed = listed('content_checks', web?.content_checks)
+  const profilesListed = listed('network_profiles', web?.network_profiles)
+  const chainListed = listed('data_formatting.chain', web?.data_formatting?.chain)
+  const sourceIpsListed = listed('source_ips', web?.source_ips)
+  const hostsListed = listed('download_filters.hosts', web?.download_filters?.hosts)
+  const attributesListed = listed('additional_attributes', web?.additional_attributes)
+  // The first edit of an inherited list starts from the inherited entries, so
+  // adding one keeps the rest instead of replacing them with a single entry.
+  const baseChecks = checksListed ? contentChecks : inheritedChecks
+  const baseProfiles = profilesListed ? profiles : inheritedProfiles
+  const baseChain = chainListed ? chain : inheritedChain
+  const patchChain = (next: DFETransform[] | undefined) => patchWeb({ data_formatting: { ...web?.data_formatting, chain: next } })
   const hasInvalidSourceIp = (web?.source_ips ?? []).some(sourceIp => !looksLikeIp(sourceIp))
 
   const patchContentCheck = (index: number, next: Partial<ContentCheckConfig>) => {
@@ -84,9 +162,18 @@ export default function WebHttpTab({ web, inheritedWeb, setWeb }: WebHttpTabProp
               const ips = parseList(event.target.value)
               patchWeb({ source_ips: ips.length ? ips : undefined })
             }}
-            placeholder="10.0.0.1, 10.0.0.2"
+            placeholder={!sourceIpsListed && inheritedSourceIps.length ? formatList(inheritedSourceIps) : '10.0.0.1, 10.0.0.2'}
           />
           {hasInvalidSourceIp && <small className="settings-field-error" role="alert">Enter valid IPv4 or IPv6 addresses.</small>}
+          <InheritedUnitNote
+            testId="web-source-ips"
+            noun="source IPs"
+            inheritedCount={inheritedSourceIps.length}
+            listed={sourceIpsListed}
+            ownCount={web?.source_ips?.length ?? 0}
+            onCopy={() => patchWeb({ source_ips: [...inheritedSourceIps] })}
+            onReset={reset('source_ips', () => patchWeb({ source_ips: undefined }))}
+          />
         </label>
         <label>
           <span>Additional attributes</span>
@@ -98,7 +185,16 @@ export default function WebHttpTab({ web, inheritedWeb, setWeb }: WebHttpTabProp
               const map = parseKeyValues(event.target.value)
               patchWeb({ additional_attributes: Object.keys(map).length ? map : undefined })
             }}
-            placeholder={'key=value\none per line'}
+            placeholder={!attributesListed && Object.keys(inheritedAttributes).length ? formatKeyValues(inheritedAttributes) : 'key=value\none per line'}
+          />
+          <InheritedUnitNote
+            testId="web-additional-attributes"
+            noun="additional attributes"
+            inheritedCount={Object.keys(inheritedAttributes).length}
+            listed={attributesListed}
+            ownCount={Object.keys(web?.additional_attributes ?? {}).length}
+            onCopy={() => patchWeb({ additional_attributes: { ...inheritedAttributes } })}
+            onReset={reset('additional_attributes', () => patchWeb({ additional_attributes: undefined }))}
           />
         </label>
       </div>
@@ -130,7 +226,16 @@ export default function WebHttpTab({ web, inheritedWeb, setWeb }: WebHttpTabProp
               const hosts = parseList(event.target.value)
               patchWeb({ download_filters: { ...web?.download_filters, hosts: hosts.length ? hosts : undefined } })
             }}
-            placeholder="cdn.example.com, static.example.com"
+            placeholder={!hostsListed && inheritedHosts.length ? formatList(inheritedHosts) : 'cdn.example.com, static.example.com'}
+          />
+          <InheritedUnitNote
+            testId="web-filter-hosts"
+            noun="filter hosts"
+            inheritedCount={inheritedHosts.length}
+            listed={hostsListed}
+            ownCount={web?.download_filters?.hosts?.length ?? 0}
+            onCopy={() => patchWeb({ download_filters: { ...web?.download_filters, hosts: [...inheritedHosts] } })}
+            onReset={reset('download_filters.hosts', () => patchWeb({ download_filters: { ...web?.download_filters, hosts: undefined } }))}
           />
         </label>
       </div>
@@ -191,6 +296,16 @@ export default function WebHttpTab({ web, inheritedWeb, setWeb }: WebHttpTabProp
       <div className="scenario-assignment-header">
         <div><h4>Content checks</h4></div>
       </div>
+      <InheritedUnitNote
+        testId="web-content-checks"
+        noun="content checks"
+        inheritedCount={inheritedChecks.length}
+        listed={checksListed}
+        ownCount={contentChecks.length}
+        entries={inheritedChecks.map(contentCheckSummary)}
+        onCopy={() => patchWeb({ content_checks: structuredClone(inheritedChecks) })}
+        onReset={reset('content_checks', () => patchWeb({ content_checks: undefined }))}
+      />
       {contentChecks.map((check, index) => (
         <div className="scenario-browser-grid" key={`content-check-${index}`}>
           {(['left_boundary', 'right_boundary'] as const).map(field => <label key={field}><span>{field === 'left_boundary' ? 'Left boundary' : 'Right boundary'}</span><input className="settings-input" value={check[field] || ''} onChange={event => patchContentCheck(index, {[field]: event.target.value || undefined})} /></label>)}
@@ -215,11 +330,21 @@ export default function WebHttpTab({ web, inheritedWeb, setWeb }: WebHttpTabProp
           <button type="button" className="link-button" onClick={() => patchWeb({ content_checks: contentChecks.filter((_, i) => i !== index) })}>Remove</button>
         </div>
       ))}
-      <button type="button" className="btn btn-sm btn-secondary" onClick={() => patchWeb({ content_checks: [...contentChecks, {}] })}>Add content check</button>
+      <button type="button" className="btn btn-sm btn-secondary" onClick={() => patchWeb({ content_checks: [...structuredClone(baseChecks), {}] })}>Add content check</button>
 
       <div className="scenario-assignment-header">
         <div><h4>Network profile mix</h4></div>
       </div>
+      <InheritedUnitNote
+        testId="web-network-profiles"
+        noun="network profiles"
+        inheritedCount={inheritedProfiles.length}
+        listed={profilesListed}
+        ownCount={profiles.length}
+        entries={inheritedProfiles.map(profile => `${profile.name || 'Unnamed profile'} (weight ${profile.weight ?? 0}${profile.preset ? `, ${profile.preset}` : ''})`)}
+        onCopy={() => patchWeb({ network_profiles: structuredClone(inheritedProfiles) })}
+        onReset={reset('network_profiles', () => patchWeb({ network_profiles: undefined }))}
+      />
       {profiles.map((profile, index) => (
         <div className="scenario-browser-grid" key={`profile-${index}`}>
           <label><span>Name</span><input className="settings-input" type="text" value={profile.name || ''} onChange={event => patchProfile(index, { name: event.target.value })} placeholder="profile name" /></label>
@@ -239,7 +364,7 @@ export default function WebHttpTab({ web, inheritedWeb, setWeb }: WebHttpTabProp
           <button type="button" className="link-button" onClick={() => patchWeb({ network_profiles: profiles.filter((_, i) => i !== index) })}>Remove</button>
         </div>
       ))}
-      <button type="button" className="btn btn-sm btn-secondary" onClick={() => patchWeb({ network_profiles: [...profiles, { name: '', weight: 1 }] })}>Add network profile</button>
+      <button type="button" className="btn btn-sm btn-secondary" onClick={() => patchWeb({ network_profiles: [...structuredClone(baseProfiles), { name: '', weight: 1 }] })}>Add network profile</button>
 
       <div className="scenario-assignment-header">
         <div><h4>Data formatting</h4></div>
@@ -250,6 +375,16 @@ export default function WebHttpTab({ web, inheritedWeb, setWeb }: WebHttpTabProp
           <div><strong>Auto-detect formatting</strong><span>Detect and decode response encodings automatically.</span></div>
         </label>
       </div>
+      <InheritedUnitNote
+        testId="web-transform-chain"
+        noun="transforms"
+        inheritedCount={inheritedChain.length}
+        listed={chainListed}
+        ownCount={chain.length}
+        entries={inheritedChain.map(transform => transform.type || 'Untyped transform')}
+        onCopy={() => patchChain(structuredClone(inheritedChain))}
+        onReset={reset('data_formatting.chain', () => patchChain(undefined))}
+      />
       {chain.map((transform, index) => (
         <div className="scenario-browser-grid" key={`dfe-${index}`}>
           <label><span>Transform type</span><input className="settings-input" type="text" value={transform.type || ''} onChange={event => patchTransform(index, { type: event.target.value || undefined })} placeholder="e.g. base64_decode" /></label>
@@ -266,10 +401,10 @@ export default function WebHttpTab({ web, inheritedWeb, setWeb }: WebHttpTabProp
               placeholder={'key=value\nper line'}
             />
           </label>
-          <button type="button" className="link-button" onClick={() => patchWeb({ data_formatting: { ...web?.data_formatting, chain: chain.filter((_, i) => i !== index) } })}>Remove</button>
+          <button type="button" className="link-button" onClick={() => patchChain(chain.filter((_, i) => i !== index))}>Remove</button>
         </div>
       ))}
-      <button type="button" className="btn btn-sm btn-secondary" onClick={() => patchWeb({ data_formatting: { ...web?.data_formatting, chain: [...chain, {}] } })}>Add transform</button>
+      <button type="button" className="btn btn-sm btn-secondary" onClick={() => patchChain([...structuredClone(baseChain), {}])}>Add transform</button>
     </>
   )
 }
