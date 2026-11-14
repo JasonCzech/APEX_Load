@@ -2,6 +2,7 @@ import type { ImportReviewSection } from '../types/scriptImports'
 import type { ReplayPreflight, ScriptActionDefinition, ScriptDefinition, SourceReview } from '../types/scripts'
 import { countLabel } from '../utils/numberFormat'
 import { ADVISORY_CALLOUTS_METADATA_KEY, canonicalSecretName, ENCRYPTED_PROXY_PASSWORD_CODE, executionBlockerCodeBlocks, httpProxyCredentialsActive, proxyCredentialBlockerText } from './proxyCredentialSecrets'
+import { matchingSelectOptionValue } from './protocolRuntimeOptions'
 import { replayBlockingKinds } from './replayPreflightUtils'
 import { activeProxyOnlySecretRefs, inactiveProxyOnlySecretNames } from './scriptSecretReferenceModel'
 import { analyzeVariableReadiness } from './variableFlow'
@@ -75,6 +76,18 @@ const CONFIG_CODE = 'config_reference:'
 // `proxy_credential_unbound:<name>`, from replay readiness like a
 // configuration reference.
 const PROXY_CREDENTIAL_CODE = 'proxy_credential_unbound:'
+// A stored config.database.driver this build does not link (mysql, odbc,
+// oracle: imports keep an Oracle, MySQL or ODBC source driver). Run creation
+// and the replay preflight refuse it (dsl.UnsupportedDatabaseDriverIssue), so
+// the review lists it as one script-wide blocker, read from the live script:
+// it clears as soon as the driver is changed to postgres or sqlite.
+const DATABASE_DRIVER_CODE = 'database_driver_unsupported'
+export function unsupportedDatabaseDriverText(script: ScriptDefinition): string {
+  if (script.protocol !== 'database') return ''
+  const driver = (script.config?.database?.driver || '').trim()
+  if (!driver || matchingSelectOptionValue('config.database.driver', driver) !== undefined) return ''
+  return `config.database.driver "${driver}" is not included in this build; choose postgres or sqlite. Replay and runs are refused until the driver is changed in the import settings or the script's runtime settings.`
+}
 /**
  * Whether an issue is a configuration reference. It leads with its
  * configuration finding, and a step's finding for the same value folded into
@@ -87,7 +100,7 @@ export function configReferenceText(name: string): string {
 }
 export function findingCategory(code: string): IssueCategory {
   // Configuration is a runtime setting, whatever the value is called.
-  if (code.startsWith(CONFIG_CODE)) return 'runtime'
+  if (code.startsWith(CONFIG_CODE) || code === DATABASE_DRIVER_CODE) return 'runtime'
   if (/^(missing_producer|conditional_producer):/.test(code)) return 'values'
   if (code === 'restored_body_required') return 'bodies'
   if (/secret|credential|proxy_password/.test(code)) return 'credentials'
@@ -136,7 +149,7 @@ export function issueTitle(code: string): string {
   if (code.startsWith('missing_producer:')) return `Missing value: ${code.slice(17)}`
   if (code.startsWith('conditional_producer:')) return `Check producer order: ${code.slice(21)}`
   if (code.startsWith(CONFIG_CODE)) return `Replace configuration reference: ${code.slice(CONFIG_CODE.length)}`
-  return ({ 'diagnostic:warnings': 'Review conversion warnings', 'diagnostic:credential_bindings': 'Configure unresolved credential bindings', 'diagnostic:validation': 'Resolve draft validation checks', 'diagnostic:execution': 'Review execution prerequisites', 'diagnostic:runtime_settings_parity': 'Review runtime behavior differences', 'diagnostic:runtime_settings_migration_readiness': 'Review runtime migration coverage', restored_body_required: 'Restore protected request body', har_request_body_not_exported: 'Supply or remove unexported HAR request body', encrypted_proxy_password: 'Replace encrypted proxy password', legacy_tls_replacement: 'Choose supported TLS settings', import_review_required: 'Review imported behavior', jmeter_kafka_oauth_credentials_required: 'Bind the Kafka OAuth client credentials', jmeter_eventhubs_credentials_required: 'Bind the Event Hubs connection string', ...LOADRUNNER_PARITY_ISSUE_TITLES, ...HTTP3_ISSUE_TITLES } as Record<string, string>)[code] || (code.startsWith('diagnostic:') ? 'Review import requirement' : code.replace(/_/g, ' '))
+  return ({ 'diagnostic:warnings': 'Review conversion warnings', 'diagnostic:credential_bindings': 'Configure unresolved credential bindings', 'diagnostic:validation': 'Resolve draft validation checks', 'diagnostic:execution': 'Review execution prerequisites', [DATABASE_DRIVER_CODE]: 'Choose a supported database driver', 'diagnostic:runtime_settings_parity': 'Review runtime behavior differences', 'diagnostic:runtime_settings_migration_readiness': 'Review runtime migration coverage', restored_body_required: 'Restore protected request body', har_request_body_not_exported: 'Supply or remove unexported HAR request body', encrypted_proxy_password: 'Replace encrypted proxy password', legacy_tls_replacement: 'Choose supported TLS settings', import_review_required: 'Review imported behavior', jmeter_kafka_oauth_credentials_required: 'Bind the Kafka OAuth client credentials', jmeter_eventhubs_credentials_required: 'Bind the Event Hubs connection string', ...LOADRUNNER_PARITY_ISSUE_TITLES, ...HTTP3_ISSUE_TITLES } as Record<string, string>)[code] || (code.startsWith('diagnostic:') ? 'Review import requirement' : code.replace(/_/g, ' '))
 }
 // Converter warnings are raw messages. Known ones get a title saying what to
 // do; the rest keep their message, cut at a word. The full message stays in
@@ -446,6 +459,8 @@ export function importReviewFindings(input: ImportReviewInput): ImportFinding[] 
   // script-wide blocker per value, as the editor lists it.
   const configNames = preflight ? replayBlockingKinds(preflight, input.script).config : new Set(analyzeVariableReadiness(input.script).configBlocking)
   for (const name of [...configNames].sort()) extra.push({ code: `${CONFIG_CODE}${name}`, detail: configReferenceText(name), gate: 'execution' })
+  const driverText = unsupportedDatabaseDriverText(input.script)
+  if (driverText) extra.push({ code: DATABASE_DRIVER_CODE, detail: driverText, gate: 'execution' })
   // The inspection's readiness resolves secrets against the project and omits
   // a zero count; a preflight stamped without that resolver lists every
   // project secret as missing, so it counts only until an inspection answers.
@@ -484,6 +499,8 @@ export function importReviewFindings(input: ImportReviewInput): ImportFinding[] 
   const sections = (input.reviewSections || []).filter(section => IMPORT_NOTE_SECTIONS.has(section.key))
   const warningFallback = input.warnings?.length ? [{ key: 'warnings', title: 'Conversion warnings', severity: 'warning', summary: '', items: [...input.warnings] }] : []
   for (const finding of reviewSectionFindings([...sections, ...warningFallback], input.sourceReview)) {
+    // The importer's warning naming the driver is the driver blocker's finding, not a second note.
+    if (driverText && finding.code.startsWith(WARNING_CODE) && /config\.database\.driver "[^"]*" is not included in this build/.test(finding.detail)) continue
     extra.push(finding.gate === 'execution' && (explained || !replayBlocked) ? { ...finding, gate: 'promotion' } : finding)
   }
   if (replayBlocked && ![...base, ...extra].some(gatesExecution)) extra.push({ code: 'diagnostic:execution', detail: 'Additional protocol or execution checks need attention. Inspect conversion details and the related review sections before replay.', gate: 'execution' })
