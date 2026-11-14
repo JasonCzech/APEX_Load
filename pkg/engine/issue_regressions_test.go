@@ -9,6 +9,7 @@ import (
 	"time"
 
 	"github.com/jasonczech/apexload/pkg/dsl"
+	"github.com/jasonczech/apexload/pkg/protocol"
 )
 
 func TestZeroArgumentBuiltinsAcceptParentheses(t *testing.T) {
@@ -277,6 +278,169 @@ func TestUnreferencedPopSourceDoesNotEndTheVUser(t *testing.T) {
 			if strings.Contains(result.ErrorMessage, "exhausted") {
 				t.Fatalf("unexpected exhaustion error: %+v", result)
 			}
+		}
+	})
+}
+
+type teardownTargetProtocol struct {
+	captureProtocol
+	targets []string
+}
+
+func (p *teardownTargetProtocol) Execute(ctx context.Context, action *protocol.Action) (*protocol.Result, error) {
+	p.targets = append(p.targets, action.Target)
+	return p.captureProtocol.Execute(ctx, action)
+}
+
+func TestLifecycleTeardownRetainsExistingRowsWithoutPoppingOrAdvancing(t *testing.T) {
+	t.Run("unexhausted pop queue is not consumed or overwritten during teardown", func(t *testing.T) {
+		dp, err := NewDataProvider([]dsl.DataSource{{
+			Name:           "accounts",
+			Type:           "csv",
+			Strategy:       "pop",
+			FirstRowHeader: true,
+			InlineData:     "id\none\ntwo\nthree\n",
+		}})
+		if err != nil {
+			t.Fatal(err)
+		}
+		proto := &teardownTargetProtocol{}
+		vu := newControlFlowVUser(proto, nil, nil)
+		vu.DataProvider = dp
+		if err := vu.prepareRuntimeState(); err != nil {
+			t.Fatal(err)
+		}
+		if !vu.RunLifecycleBlock(context.Background(), []dsl.Action{{Name: "cleanup", Type: "GET", Target: "/cleanup/{{data.accounts.id}}"}}, "teardown") {
+			t.Fatal("teardown returned false")
+		}
+		if len(proto.targets) != 1 || proto.targets[0] != "/cleanup/one" {
+			t.Fatalf("teardown targets = %#v, want [/cleanup/one]", proto.targets)
+		}
+		if got := vu.Variables["accounts.id"]; got != "one" {
+			t.Fatalf("accounts.id = %q, want one", got)
+		}
+		if next := dp.GetRow("accounts", 2); next["accounts.id"] != "two" {
+			t.Fatalf("next pop row after teardown = %#v, want two (queue must not advance during teardown)", next)
+		}
+	})
+
+	t.Run("mixed sequential and unexhausted pop keep active rows and cursors during teardown", func(t *testing.T) {
+		dp, err := NewDataProvider([]dsl.DataSource{
+			{
+				Name:           "seq",
+				Type:           "csv",
+				Strategy:       "sequential",
+				FirstRowHeader: true,
+				InlineData:     "id\ns1\ns2\ns3\n",
+			},
+			{
+				Name:           "accounts",
+				Type:           "csv",
+				Strategy:       "pop",
+				FirstRowHeader: true,
+				InlineData:     "id\none\ntwo\nthree\n",
+			},
+		})
+		if err != nil {
+			t.Fatal(err)
+		}
+		proto := &teardownTargetProtocol{}
+		vu := newControlFlowVUser(proto, nil, nil)
+		vu.DataProvider = dp
+		if err := vu.prepareRuntimeState(); err != nil {
+			t.Fatal(err)
+		}
+		if !vu.RunLifecycleBlock(context.Background(), []dsl.Action{{Name: "cleanup", Type: "GET", Target: "/cleanup/{{data.seq.id}}/{{data.accounts.id}}"}}, "teardown") {
+			t.Fatal("teardown returned false")
+		}
+		if len(proto.targets) != 1 || proto.targets[0] != "/cleanup/s1/one" {
+			t.Fatalf("teardown targets = %#v, want [/cleanup/s1/one]", proto.targets)
+		}
+		if nextSeq := dp.GetRow("seq", 1); nextSeq["seq.id"] != "s2" {
+			t.Fatalf("next seq row after teardown = %#v, want s2", nextSeq)
+		}
+		if nextPop := dp.GetRow("accounts", 1); nextPop["accounts.id"] != "two" {
+			t.Fatalf("next pop row after teardown = %#v, want two", nextPop)
+		}
+	})
+
+	t.Run("manual data bindings on unprepared VUser survive teardown while parameters initialize", func(t *testing.T) {
+		dp := popTestProvider(t)
+		proto := &teardownTargetProtocol{}
+		vu := newControlFlowVUser(proto, map[string]string{"accounts.id": "held"}, nil)
+		vu.DataProvider = dp
+		vu.Script.Parameters = []dsl.Parameter{{Name: "tag", Type: "list", Values: []string{"ok"}}}
+		if !vu.RunLifecycleBlock(context.Background(), []dsl.Action{{Name: "cleanup", Type: "GET", Target: "/cleanup/{{data.accounts.id}}/{{param.tag}}"}}, "teardown") {
+			t.Fatal("teardown returned false")
+		}
+		if len(proto.targets) != 1 || proto.targets[0] != "/cleanup/held/ok" {
+			t.Fatalf("teardown targets = %#v, want [/cleanup/held/ok]", proto.targets)
+		}
+		if vu.Parameters == nil {
+			t.Fatal("vu.Parameters was not initialized for unprepared teardown")
+		}
+		if nextPop := dp.GetRow("accounts", 1); nextPop["accounts.id"] != "one" {
+			t.Fatalf("next pop row after teardown = %#v, want one", nextPop)
+		}
+	})
+
+	t.Run("prepared VUser with sequential-only data and no parameters retains row and cursor across init and teardown", func(t *testing.T) {
+		dp, err := NewDataProvider([]dsl.DataSource{{
+			Name:           "seq",
+			Type:           "csv",
+			Strategy:       "sequential",
+			FirstRowHeader: true,
+			InlineData:     "id\ns1\ns2\ns3\n",
+		}})
+		if err != nil {
+			t.Fatal(err)
+		}
+		proto := &teardownTargetProtocol{}
+		vu := newControlFlowVUser(proto, nil, nil)
+		vu.DataProvider = dp
+		if !vu.RunLifecycleBlock(context.Background(), []dsl.Action{{Name: "init", Type: "GET", Target: "/init/{{data.seq.id}}"}}, "init") {
+			t.Fatal("init returned false")
+		}
+		if !vu.RunLifecycleBlock(context.Background(), []dsl.Action{{Name: "cleanup", Type: "GET", Target: "/cleanup/{{data.seq.id}}"}}, "teardown") {
+			t.Fatal("teardown returned false")
+		}
+		if len(proto.targets) != 2 || proto.targets[0] != "/init/s1" || proto.targets[1] != "/cleanup/s1" {
+			t.Fatalf("targets = %#v, want [/init/s1 /cleanup/s1]", proto.targets)
+		}
+		if got := vu.Variables["seq.id"]; got != "s1" {
+			t.Fatalf("seq.id = %q, want s1", got)
+		}
+		if next := dp.GetRow("seq", 1); next["seq.id"] != "s2" {
+			t.Fatalf("next seq row after teardown = %#v, want s2", next)
+		}
+	})
+
+	t.Run("manual sequential data bindings on unprepared VUser survive teardown while parameters initialize", func(t *testing.T) {
+		dp, err := NewDataProvider([]dsl.DataSource{{
+			Name:           "seq",
+			Type:           "csv",
+			Strategy:       "sequential",
+			FirstRowHeader: true,
+			InlineData:     "id\ns1\ns2\n",
+		}})
+		if err != nil {
+			t.Fatal(err)
+		}
+		proto := &teardownTargetProtocol{}
+		vu := newControlFlowVUser(proto, map[string]string{"seq.id": "held"}, nil)
+		vu.DataProvider = dp
+		vu.Script.Parameters = []dsl.Parameter{{Name: "tag", Type: "list", Values: []string{"ok"}}}
+		if !vu.RunLifecycleBlock(context.Background(), []dsl.Action{{Name: "cleanup", Type: "GET", Target: "/cleanup/{{data.seq.id}}/{{param.tag}}"}}, "teardown") {
+			t.Fatal("teardown returned false")
+		}
+		if len(proto.targets) != 1 || proto.targets[0] != "/cleanup/held/ok" {
+			t.Fatalf("teardown targets = %#v, want [/cleanup/held/ok]", proto.targets)
+		}
+		if vu.Parameters == nil {
+			t.Fatal("vu.Parameters was not initialized for unprepared teardown")
+		}
+		if next := dp.GetRow("seq", 1); next["seq.id"] != "s1" {
+			t.Fatalf("next seq row after teardown = %#v, want s1", next)
 		}
 	})
 }

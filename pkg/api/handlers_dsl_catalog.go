@@ -54,6 +54,7 @@ func (s *Server) handleConfigDefaults(w http.ResponseWriter, r *http.Request) {
 
 func init() {
 	routeCatalogAuthRules = append(routeCatalogAuthRules,
+		routeAuth(http.MethodGet, "/api/v1/dsl/parameter-catalog", viewerGlobalAccess()),
 		routeAuth(http.MethodGet, "/api/v1/dsl/config-catalog", viewerGlobalAccess()),
 		routeAuth(http.MethodGet, "/api/v1/scripts/import/settings/fields", viewerGlobalAccess()),
 	)
@@ -83,6 +84,24 @@ func (s *Server) handleConfigCatalog(w http.ResponseWriter, r *http.Request) {
 		Scope:    scope,
 		Groups:   dsl.ConfigGroups(),
 		Fields:   fields,
+	})
+}
+
+// dslParameterCatalogResponse is the payload of GET /api/v1/dsl/parameter-catalog:
+// the parameter types, the fields each type uses, and the data source fields.
+type dslParameterCatalogResponse struct {
+	Types            []dsl.ParameterTypeMeta   `json:"types"`
+	Fields           []dsl.ParameterFieldMeta  `json:"fields"`
+	DataSourceFields []dsl.DataSourceFieldMeta `json:"data_source_fields"`
+}
+
+// handleParameterCatalog returns the canonical parameter contract.
+func (s *Server) handleParameterCatalog(w http.ResponseWriter, r *http.Request) {
+	catalog := dsl.ParameterCatalog()
+	writeJSON(w, http.StatusOK, dslParameterCatalogResponse{
+		Types:            catalog.Types,
+		Fields:           catalog.Fields,
+		DataSourceFields: catalog.DataSourceFields,
 	})
 }
 

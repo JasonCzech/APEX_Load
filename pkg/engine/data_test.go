@@ -757,3 +757,26 @@ func TestLoadDataSourceCommaStillTrimsLeadingSpace(t *testing.T) {
 		t.Fatalf("row = %#v, want leading spaces trimmed cleanly", row)
 	}
 }
+
+func TestDataSourceStrategyOptionsLoad(t *testing.T) {
+	for _, strategy := range dsl.DataSourceStrategyOptions() {
+		if _, err := NewDataProvider([]dsl.DataSource{{
+			Name:           "d",
+			Type:           "csv",
+			InlineData:     "id\n1\n",
+			FirstRowHeader: true,
+			Strategy:       strategy,
+		}}); err != nil {
+			t.Fatalf("strategy %q rejected by NewDataProvider: %v", strategy, err)
+		}
+	}
+	if _, err := NewDataProvider([]dsl.DataSource{{
+		Name:           "d",
+		Type:           "csv",
+		InlineData:     "id\n1\n",
+		FirstRowHeader: true,
+		Strategy:       "roundrobin",
+	}}); err == nil || !strings.Contains(err.Error(), "unsupported data source strategy") {
+		t.Fatalf("err = %v, want unsupported data source strategy", err)
+	}
+}

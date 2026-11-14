@@ -391,10 +391,18 @@ func (vu *VUser) RunLifecycleBlockWithContexts(actionCtx, boundaryCtx context.Co
 		}
 	}()
 	var cleanupBindings map[string]string
+	loadData := true
+	reinitParams := true
 	if ignoreErrors {
 		cleanupBindings = vu.currentDataBindings()
+		if vu.Parameters != nil || len(cleanupBindings) > 0 {
+			// Retain active row bindings and parameter cursors across teardown
+			// without consuming extra queue rows or advancing sequential data.
+			loadData = false
+			reinitParams = vu.Parameters == nil
+		}
 	}
-	if err := vu.prepareRuntimeState(); err != nil {
+	if err := vu.prepareRuntimeStateMode(loadData, reinitParams); err != nil {
 		if !ignoreErrors {
 			vu.recordDataRowError(err)
 			return false
@@ -407,6 +415,10 @@ func (vu *VUser) RunLifecycleBlockWithContexts(actionCtx, boundaryCtx context.Co
 }
 
 func (vu *VUser) prepareRuntimeState() error {
+	return vu.prepareRuntimeStateMode(true, true)
+}
+
+func (vu *VUser) prepareRuntimeStateMode(loadData, reinitParams bool) error {
 	if err := vu.prepareLiveTables(); err != nil {
 		return err
 	}
@@ -418,28 +430,32 @@ func (vu *VUser) prepareRuntimeState() error {
 	if vu.Variables == nil {
 		vu.Variables = make(map[string]string)
 	}
-	if vu.ParameterAllocation != nil {
-		var err error
-		vu.Parameters, err = newAllocatedParameterRuntime(vu.Script.Parameters, vu.DataProvider, vu.ID, *vu.ParameterAllocation)
-		if err != nil {
+	if reinitParams {
+		if vu.ParameterAllocation != nil {
+			var err error
+			vu.Parameters, err = newAllocatedParameterRuntime(vu.Script.Parameters, vu.DataProvider, vu.ID, *vu.ParameterAllocation)
+			if err != nil {
+				return err
+			}
+		} else {
+			vu.Parameters = NewParameterRuntime(vu.Script.Parameters, vu.DataProvider, vu.ID)
+		}
+		if vu.Parameters != nil {
+			if vu.replayRuntime != nil {
+				vu.Parameters.runtimeObservation = vu.replayRuntime
+				vu.Parameters.runtimeObservations = make(map[string]parameterRuntimeObservation)
+			}
+			vu.Parameters.sourceState = vu.sourceParameters
+			if vu.Script.Config.JMeter != nil {
+				vu.Parameters.sourcePlan = vu.Script.Config.JMeter.SourcePlanID
+			}
+			vu.Parameters.Prime()
+		}
+	}
+	if loadData {
+		if err := vu.loadDataRow(); err != nil {
 			return err
 		}
-	} else {
-		vu.Parameters = NewParameterRuntime(vu.Script.Parameters, vu.DataProvider, vu.ID)
-	}
-	if vu.Parameters != nil {
-		if vu.replayRuntime != nil {
-			vu.Parameters.runtimeObservation = vu.replayRuntime
-			vu.Parameters.runtimeObservations = make(map[string]parameterRuntimeObservation)
-		}
-		vu.Parameters.sourceState = vu.sourceParameters
-		if vu.Script.Config.JMeter != nil {
-			vu.Parameters.sourcePlan = vu.Script.Config.JMeter.SourcePlanID
-		}
-		vu.Parameters.Prime()
-	}
-	if err := vu.loadDataRow(); err != nil {
-		return err
 	}
 	_ = vu.refreshImportedCredentialRuntimeValues()
 	return nil

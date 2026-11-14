@@ -147,3 +147,29 @@ func TestHandleConfigDefaultsReturnsEngineDefaults(t *testing.T) {
 		t.Errorf("log level default not served: %q", result.Config.Log.Level)
 	}
 }
+
+func TestHandleParameterCatalogReturnsCatalog(t *testing.T) {
+	server := NewServer(ServerConfig{})
+
+	req := httptest.NewRequest(http.MethodGet, "/api/v1/dsl/parameter-catalog", nil)
+	resp := httptest.NewRecorder()
+	server.mux.ServeHTTP(resp, req)
+
+	if resp.Code != http.StatusOK {
+		t.Fatalf("status = %d, want %d body=%s", resp.Code, http.StatusOK, resp.Body.String())
+	}
+
+	var result dslParameterCatalogResponse
+	if err := json.Unmarshal(resp.Body.Bytes(), &result); err != nil {
+		t.Fatal(err)
+	}
+	if len(result.Types) != 12 {
+		t.Errorf("len(Types) = %d, want 12", len(result.Types))
+	}
+	if len(result.Fields) != 30 {
+		t.Errorf("len(Fields) = %d, want 30", len(result.Fields))
+	}
+	if len(result.DataSourceFields) != 14 {
+		t.Errorf("len(DataSourceFields) = %d, want 14", len(result.DataSourceFields))
+	}
+}

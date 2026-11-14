@@ -1219,6 +1219,16 @@ func validateDataSourceIssues(script *Script) []string {
 				}
 			}
 		}
+		if sourceType != "file" {
+			strategy := source.Strategy
+			if sourceType == "jsonl" {
+				// The JSONL loader trims the strategy; the CSV/DAT loader does not.
+				strategy = strings.TrimSpace(strategy)
+			}
+			if strategy != "" && !isAllowedValue(strategy, dataSourceStrategyOptions...) {
+				issues = append(issues, fmt.Sprintf("%s %q: strategy must be sequential, random, unique, or pop", label, name))
+			}
+		}
 		switch sourceType {
 		case "", "csv", "dat", "jsonl":
 			continue
@@ -2113,17 +2123,17 @@ func validateParameterIssues(script *Script) []string {
 			issues = append(issues, fmt.Sprintf("%s %q: type is required", label, name))
 			continue
 		}
-		if !isAllowedValue(paramType, "file", "list", "random_number", "date_time", "timestamp", "counter", "current_iteration", "vuser_id", "host", "time", "uuid", "random_string") {
+		if !isAllowedValue(paramType, parameterTypeNames...) {
 			issues = append(issues, fmt.Sprintf("%s %q: unsupported type %q", label, name, param.Type))
 		}
 
-		if param.Update != "" && !isAllowedValue(param.Update, "once", "each_iteration", "each_occurrence") {
+		if param.Update != "" && !isAllowedValue(param.Update, parameterUpdateOptions...) {
 			issues = append(issues, fmt.Sprintf("%s %q: update must be once, each_iteration, or each_occurrence", label, name))
 		}
-		if param.Selection != "" && !isAllowedValue(param.Selection, "sequential", "random", "unique") {
+		if param.Selection != "" && !isAllowedValue(param.Selection, parameterSelectionOptions...) {
 			issues = append(issues, fmt.Sprintf("%s %q: selection must be sequential, random, or unique", label, name))
 		}
-		if param.OnExhaustion != "" && !isAllowedValue(param.OnExhaustion, "wrap", "empty", "error", "last") {
+		if param.OnExhaustion != "" && !isAllowedValue(param.OnExhaustion, parameterOnExhaustionOptions...) {
 			issues = append(issues, fmt.Sprintf("%s %q: on_exhaustion must be wrap, empty, error, or last", label, name))
 		}
 		if param.StartRow < 0 || param.StartRow > MaxParameterRowIndex {
@@ -2193,7 +2203,7 @@ func validateParameterIssues(script *Script) []string {
 			validateParameterTimezone(&issues, label, name, param.Timezone)
 		case "timestamp":
 			validateParameterTimezone(&issues, label, name, param.Timezone)
-			if param.Format != "" && !isAllowedValue(param.Format, "unix", "unix_ms", "iso8601", "rfc3339", "rfc3339_nano") {
+			if param.Format != "" && !isAllowedValue(param.Format, parameterTimestampFormatOptions...) {
 				issues = append(issues, fmt.Sprintf("%s %q: format must be unix, unix_ms, iso8601, rfc3339, or rfc3339_nano", label, name))
 			}
 		case "counter":

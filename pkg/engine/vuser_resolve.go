@@ -2028,26 +2028,19 @@ func (vu *VUser) recordDataRowError(err error) {
 	}
 }
 
-// currentDataBindings captures only data-source bindings for lifecycle cleanup.
+// currentDataBindings captures active data-source bindings for lifecycle cleanup.
 func (vu *VUser) currentDataBindings() map[string]string {
-	if vu.DataProvider == nil {
+	if vu.DataProvider == nil || len(vu.DataProvider.sources) == 0 || len(vu.Variables) == 0 {
 		return nil
 	}
-	hasPop := false
-	for _, source := range vu.DataProvider.sources {
-		if source.strategy == "pop" {
-			hasPop = true
-			break
-		}
-	}
-	if !hasPop {
-		return nil
-	}
-	bindings := make(map[string]string)
+	var bindings map[string]string
 	for _, source := range vu.DataProvider.sources {
 		for _, column := range source.columns {
 			key := source.name + "." + column
 			if value, ok := vu.Variables[key]; ok {
+				if bindings == nil {
+					bindings = make(map[string]string)
+				}
 				bindings[key] = value
 			}
 		}

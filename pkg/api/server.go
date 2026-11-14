@@ -1339,6 +1339,7 @@ func (s *Server) routes(allowedOrigins []string) {
 	s.mux.Handle("POST /api/v1/dsl/parameter-preview", cors(log(auth(http.HandlerFunc(s.handlePreviewParameter)))))
 	s.mux.Handle("GET /api/v1/dsl/config-defaults", cors(log(auth(http.HandlerFunc(s.handleConfigDefaults)))))
 	s.mux.Handle("GET /api/v1/dsl/config-catalog", cors(log(auth(http.HandlerFunc(s.handleConfigCatalog)))))
+	s.mux.Handle("GET /api/v1/dsl/parameter-catalog", cors(log(auth(http.HandlerFunc(s.handleParameterCatalog)))))
 	s.mux.Handle("GET /api/v1/dsl/browser-emulation-catalog", cors(log(auth(http.HandlerFunc(s.handleBrowserEmulationCatalog)))))
 	s.mux.Handle("POST /api/v1/correlations/diagnose", cors(log(auth(http.HandlerFunc(s.handleDiagnoseCorrelations)))))
 	s.mux.Handle("POST /api/v1/correlations/diff", cors(log(auth(http.HandlerFunc(s.handleDiffCorrelations)))))

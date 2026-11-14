@@ -18,6 +18,9 @@ type ScriptValidationResponse struct {
 	RuntimeSettingsStatusCounts map[string]int                                      `json:"runtime_settings_status_counts,omitempty"`
 	MigrationReadiness          *enterprisearchive.RuntimeSettingMigrationReadiness `json:"migration_readiness,omitempty"`
 	DataSourceFit               *DataSourceFitReport                                `json:"data_source_fit,omitempty"`
+	// ParameterFieldIssues lists fields set on a parameter whose type ignores
+	// them. Advisory: not counted in Issues, Warnings, Valid or AuthoringHealth.
+	ParameterFieldIssues []dsl.ParameterFieldIssue `json:"parameter_field_issues,omitempty"`
 	AIGuardrails                *AIGuardrailReport                                  `json:"ai_guardrails,omitempty"`
 	AuthoringHealth             AuthoringHealth                                     `json:"authoring_health"`
 	// ValidatedFingerprint echoes the draft fingerprint the client sent, so a
@@ -129,6 +132,7 @@ func BuildScriptValidationResponseFromIssues(
 		RuntimeSettingsStatusCounts: counts,
 		MigrationReadiness:          readiness,
 		DataSourceFit:               dataSourceFit,
+		ParameterFieldIssues:        dsl.ParameterFieldApplicabilityIssues(script),
 		AIGuardrails:                aiGuardrails,
 		AuthoringHealth:             BuildAuthoringHealth(issues, warnings, counts, dataSourceFit, aiGuardrails, ScriptHasAuthoringProvenance(script), ReplayReviewGateIssues(script)...),
 	}

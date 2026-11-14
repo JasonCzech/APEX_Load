@@ -269,3 +269,51 @@ func TestValidateScriptIssues_RejectsDataSourcesDifferingOnlyByCase(t *testing.T
 		t.Fatalf("case-insensitive duplicate data_sources issues = %v", issues)
 	}
 }
+
+func TestValidateDataSourceStrategy(t *testing.T) {
+	wantMsg := `data_sources[0] "users": strategy must be sequential, random, unique, or pop`
+	hasMsg := func(issues []string) bool {
+		for _, issue := range issues {
+			if issue == wantMsg {
+				return true
+			}
+		}
+		return false
+	}
+
+	cases := []struct {
+		name       string
+		sourceType string
+		inline     string
+		strategy   string
+		wantIssue  bool
+	}{
+		{name: "empty strategy defaults sequential", sourceType: "csv", inline: "id\n1\n", strategy: "", wantIssue: false},
+		{name: "file asset ignores strategy", sourceType: "file", inline: "id\n1\n", strategy: "anything", wantIssue: false},
+		{name: "csv rejects leading space", sourceType: "csv", inline: "id\n1\n", strategy: " random", wantIssue: true},
+		{name: "jsonl trims strategy", sourceType: "jsonl", inline: "{\"id\":1}\n", strategy: " random ", wantIssue: false},
+		{name: "empty type rejects unknown strategy", sourceType: "", inline: "id\n1\n", strategy: "roundrobin", wantIssue: true},
+	}
+
+	for _, tc := range cases {
+		t.Run(tc.name, func(t *testing.T) {
+			issues := ValidateScriptIssues(&Script{
+				Name:     "ds strategy",
+				Version:  "1.0.0",
+				Protocol: "http",
+				Config:   ScriptConfig{BaseURL: "https://example.com"},
+				DataSources: []DataSource{{
+					Name:           "users",
+					Type:           tc.sourceType,
+					InlineData:     tc.inline,
+					FirstRowHeader: true,
+					Strategy:       tc.strategy,
+				}},
+				Actions: []Action{{Name: "call", Type: "request", Method: "GET", Target: "/ping"}},
+			})
+			if got := hasMsg(issues); got != tc.wantIssue {
+				t.Fatalf("hasMsg=%v (issues=%v), want %v", got, issues, tc.wantIssue)
+			}
+		})
+	}
+}

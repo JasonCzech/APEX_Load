@@ -1554,6 +1554,13 @@ export interface operations {
               }) | null;
               "issues": Array<string>;
               "migration_readiness"?: (Record<string, unknown>) | null;
+              "parameter_field_issues"?: Array<{
+                "field": string;
+                "index": number;
+                "message": string;
+                "parameter": string;
+                "type": string;
+              }>;
               "preflight"?: ({
                 "action_count": number;
                 "blocking_variables"?: Array<string>;
@@ -11048,6 +11055,13 @@ export interface operations {
               }) | null;
               "issues": Array<string>;
               "migration_readiness"?: (Record<string, unknown>) | null;
+              "parameter_field_issues"?: Array<{
+                "field": string;
+                "index": number;
+                "message": string;
+                "parameter": string;
+                "type": string;
+              }>;
               "preflight"?: ({
                 "action_count": number;
                 "blocking_variables"?: Array<string>;
@@ -25337,6 +25351,13 @@ export interface operations {
               }) | null;
               "issues": Array<string>;
               "migration_readiness"?: (Record<string, unknown>) | null;
+              "parameter_field_issues"?: Array<{
+                "field": string;
+                "index": number;
+                "message": string;
+                "parameter": string;
+                "type": string;
+              }>;
               "preflight"?: ({
                 "action_count": number;
                 "blocking_variables"?: Array<string>;
@@ -137400,6 +137421,59 @@ export interface operations {
       };
     };
   };
+  "handleParameterCatalog": {
+    parameters?: never;
+    requestBody?: never;
+    responses: {
+      "200": {
+        content: {
+          "application/json": {
+            "data_source_fields": Array<{
+              "description": string;
+              "group": string;
+              "kind": string;
+              "label": string;
+              "name": string;
+              "options"?: Array<string>;
+              "types": Array<string>;
+            }>;
+            "fields": Array<{
+              "advanced": boolean;
+              "description": string;
+              "group": string;
+              "kind": string;
+              "label": string;
+              "name": string;
+              "options"?: Array<string>;
+              "overridable": boolean;
+              "type_options"?: Record<string, Array<string>>;
+              "types": Array<string>;
+            }>;
+            "types": Array<{
+              "aliases"?: Array<string>;
+              "data_backed": boolean;
+              "label": string;
+              "summary": string;
+              "type": string;
+            }>;
+          };
+        };
+      };
+      "401": {
+        content: {
+          "application/json": components["schemas"]["ErrorResponse"];
+        };
+      };
+      "403": {
+        content: {
+          "application/json": components["schemas"]["ErrorResponse"];
+        };
+      };
+      "default": {
+        content?: never;
+      };
+    };
+  };
   "handlePatchDashboardDefinition": {
     parameters: {
       "path": {
@@ -158801,6 +158875,13 @@ export interface operations {
               }) | null;
               "issues": Array<string>;
               "migration_readiness"?: (Record<string, unknown>) | null;
+              "parameter_field_issues"?: Array<{
+                "field": string;
+                "index": number;
+                "message": string;
+                "parameter": string;
+                "type": string;
+              }>;
               "preflight"?: ({
                 "action_count": number;
                 "blocking_variables"?: Array<string>;
@@ -236772,6 +236853,13 @@ export interface operations {
             }) | null;
             "issues": Array<string>;
             "migration_readiness"?: (Record<string, unknown>) | null;
+            "parameter_field_issues"?: Array<{
+              "field": string;
+              "index": number;
+              "message": string;
+              "parameter": string;
+              "type": string;
+            }>;
             "preflight"?: ({
               "action_count": number;
               "blocking_variables"?: Array<string>;
@@ -238440,6 +238528,13 @@ export interface operations {
             }) | null;
             "issues": Array<string>;
             "migration_readiness"?: (Record<string, unknown>) | null;
+            "parameter_field_issues"?: Array<{
+              "field": string;
+              "index": number;
+              "message": string;
+              "parameter": string;
+              "type": string;
+            }>;
             "preflight"?: ({
               "action_count": number;
               "blocking_variables"?: Array<string>;
@@ -240897,6 +240992,9 @@ export interface paths {
   };
   "/api/v1/dsl/config-defaults": {
     "get": operations["handleConfigDefaults"];
+  };
+  "/api/v1/dsl/parameter-catalog": {
+    "get": operations["handleParameterCatalog"];
   };
   "/api/v1/dsl/parameter-preview": {
     "post": operations["handlePreviewParameter"];

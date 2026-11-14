@@ -4649,6 +4649,28 @@ paths:
                         description: 'Go type: enterprisearchive.RuntimeSettingMigrationReadiness'
                         additionalProperties: true
                         nullable: true
+                      parameter_field_issues:
+                        type: array
+                        items:
+                          type: object
+                          properties:
+                            field:
+                              type: string
+                            index:
+                              type: integer
+                              format: int64
+                            message:
+                              type: string
+                            parameter:
+                              type: string
+                            type:
+                              type: string
+                          required:
+                            - field
+                            - index
+                            - message
+                            - parameter
+                            - type
                       preflight:
                         type: object
                         properties:
@@ -30050,6 +30072,28 @@ paths:
                         description: 'Go type: enterprisearchive.RuntimeSettingMigrationReadiness'
                         additionalProperties: true
                         nullable: true
+                      parameter_field_issues:
+                        type: array
+                        items:
+                          type: object
+                          properties:
+                            field:
+                              type: string
+                            index:
+                              type: integer
+                              format: int64
+                            message:
+                              type: string
+                            parameter:
+                              type: string
+                            type:
+                              type: string
+                          required:
+                            - field
+                            - index
+                            - message
+                            - parameter
+                            - type
                       preflight:
                         type: object
                         properties:
@@ -68411,6 +68455,139 @@ paths:
       tags:
         - Dsl
       x-handler: handleConfigDefaults
+  /api/v1/dsl/parameter-catalog:
+    get:
+      summary: Parameter Catalog
+      description: '**Access Control:** Requires authentication; global roles: Viewer, Editor, ProjectAdmin, SystemAdmin; service-account scope: read'
+      operationId: handleParameterCatalog
+      responses:
+        "200":
+          description: OK
+          content:
+            application/json:
+              schema:
+                type: object
+                properties:
+                  data_source_fields:
+                    type: array
+                    items:
+                      type: object
+                      properties:
+                        description:
+                          type: string
+                        group:
+                          type: string
+                        kind:
+                          type: string
+                        label:
+                          type: string
+                        name:
+                          type: string
+                        options:
+                          type: array
+                          items:
+                            type: string
+                        types:
+                          type: array
+                          items:
+                            type: string
+                      required:
+                        - description
+                        - group
+                        - kind
+                        - label
+                        - name
+                        - types
+                  fields:
+                    type: array
+                    items:
+                      type: object
+                      properties:
+                        advanced:
+                          type: boolean
+                        description:
+                          type: string
+                        group:
+                          type: string
+                        kind:
+                          type: string
+                        label:
+                          type: string
+                        name:
+                          type: string
+                        options:
+                          type: array
+                          items:
+                            type: string
+                        overridable:
+                          type: boolean
+                        type_options:
+                          type: object
+                          additionalProperties:
+                            type: array
+                            items:
+                              type: string
+                        types:
+                          type: array
+                          items:
+                            type: string
+                      required:
+                        - advanced
+                        - description
+                        - group
+                        - kind
+                        - label
+                        - name
+                        - overridable
+                        - types
+                  types:
+                    type: array
+                    items:
+                      type: object
+                      properties:
+                        aliases:
+                          type: array
+                          items:
+                            type: string
+                        data_backed:
+                          type: boolean
+                        label:
+                          type: string
+                        summary:
+                          type: string
+                        type:
+                          type: string
+                      required:
+                        - data_backed
+                        - label
+                        - summary
+                        - type
+                required:
+                  - data_source_fields
+                  - fields
+                  - types
+        "401":
+          description: Authentication required or invalid.
+          content:
+            application/json:
+              schema:
+                $ref: '#/components/schemas/ErrorResponse'
+              example:
+                error: Authentication required or invalid.
+        "403":
+          description: Authenticated principal lacks the required role or service-account scope.
+          content:
+            application/json:
+              schema:
+                $ref: '#/components/schemas/ErrorResponse'
+              example:
+                error: Insufficient permissions for this operation.
+        default:
+          description: Additional handler-defined response.
+      x-roles: 'Requires authentication; global roles: Viewer, Editor, ProjectAdmin, SystemAdmin; service-account scope: read'
+      tags:
+        - Dsl
+      x-handler: handleParameterCatalog
   /api/v1/dsl/parameter-preview:
     post:
       summary: Preview Parameter
@@ -295484,6 +295661,28 @@ paths:
                         description: 'Go type: enterprisearchive.RuntimeSettingMigrationReadiness'
                         additionalProperties: true
                         nullable: true
+                      parameter_field_issues:
+                        type: array
+                        items:
+                          type: object
+                          properties:
+                            field:
+                              type: string
+                            index:
+                              type: integer
+                              format: int64
+                            message:
+                              type: string
+                            parameter:
+                              type: string
+                            type:
+                              type: string
+                          required:
+                            - field
+                            - index
+                            - message
+                            - parameter
+                            - type
                       preflight:
                         type: object
                         properties:
@@ -301216,6 +301415,28 @@ paths:
                         description: 'Go type: enterprisearchive.RuntimeSettingMigrationReadiness'
                         additionalProperties: true
                         nullable: true
+                      parameter_field_issues:
+                        type: array
+                        items:
+                          type: object
+                          properties:
+                            field:
+                              type: string
+                            index:
+                              type: integer
+                              format: int64
+                            message:
+                              type: string
+                            parameter:
+                              type: string
+                            type:
+                              type: string
+                          required:
+                            - field
+                            - index
+                            - message
+                            - parameter
+                            - type
                       preflight:
                         type: object
                         properties:
@@ -314179,6 +314400,28 @@ paths:
                     description: 'Go type: enterprisearchive.RuntimeSettingMigrationReadiness'
                     additionalProperties: true
                     nullable: true
+                  parameter_field_issues:
+                    type: array
+                    items:
+                      type: object
+                      properties:
+                        field:
+                          type: string
+                        index:
+                          type: integer
+                          format: int64
+                        message:
+                          type: string
+                        parameter:
+                          type: string
+                        type:
+                          type: string
+                      required:
+                        - field
+                        - index
+                        - message
+                        - parameter
+                        - type
                   preflight:
                     type: object
                     properties:
@@ -419397,6 +419640,28 @@ paths:
                     description: 'Go type: enterprisearchive.RuntimeSettingMigrationReadiness'
                     additionalProperties: true
                     nullable: true
+                  parameter_field_issues:
+                    type: array
+                    items:
+                      type: object
+                      properties:
+                        field:
+                          type: string
+                        index:
+                          type: integer
+                          format: int64
+                        message:
+                          type: string
+                        parameter:
+                          type: string
+                        type:
+                          type: string
+                      required:
+                        - field
+                        - index
+                        - message
+                        - parameter
+                        - type
                   preflight:
                     type: object
                     properties:

@@ -194,7 +194,7 @@ func validateJMeterCompatibility(s *Script, execution bool) []string {
 	walk(s.Actions)
 	walk(s.Teardown)
 	for _, p := range s.Parameters {
-		if p.Scope != "" && p.Scope != "vuser" && p.Scope != "source_engine" {
+		if p.Scope != "" && !isAllowedValue(p.Scope, parameterScopeOptions...) {
 			issues = append(issues, "parameter scope is unsupported")
 		}
 		if (p.Scope == "source_engine" || p.ScopeID != "") && (c == nil || !validCompatibilityID(p.ScopeID) || (p.Type != "counter" && p.Type != "random_number")) {
@@ -203,10 +203,10 @@ func validateJMeterCompatibility(s *Script, execution bool) []string {
 		if execution && p.RandomAlgorithm != "" && !blockedDraft {
 			issues = append(issues, "Java random sequence compatibility is not yet available for execution")
 		}
-		if p.RandomAlgorithm != "" && (p.RandomAlgorithm != "java48" || p.Type != "random_number") {
+		if p.RandomAlgorithm != "" && (!isAllowedValue(p.RandomAlgorithm, parameterRandomAlgorithmOptions...) || p.Type != "random_number") {
 			issues = append(issues, "parameter random algorithm is unsupported")
 		}
-		if p.FormatDialect != "" && p.FormatDialect != "java_simple_date_format" && p.FormatDialect != "loadrunner_strftime" {
+		if p.FormatDialect != "" && !isAllowedValue(p.FormatDialect, parameterFormatDialectOptions...) {
 			issues = append(issues, "parameter format dialect is unsupported")
 		}
 		if p.FormatDialect == "java_simple_date_format" && p.Type != "date_time" {
