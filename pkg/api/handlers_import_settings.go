@@ -340,7 +340,6 @@ func applyImportSettings(source *dsl.Script, category string, changes []ImportSe
 		}
 		setImportSettingValue(wire, path, value)
 	}
-	restoreImportSettingPresenceBlocks(wire, original)
 	if len(errors) > 0 {
 		return nil, errors
 	}
@@ -1550,24 +1549,6 @@ func importSettingValue(v any, path []string) any {
 	}
 	return nil
 }
-// importSettingPresenceBlocks are config blocks whose presence alone changes the
-// run: a SOAP timestamp block sends a wsu:Timestamp whatever its TTL. Clearing
-// a leaf inside one prunes the emptied parent like any other optional section,
-// which would silently turn the header off, so a block the draft had before
-// the change is kept (empty, so the runtime default applies).
-var importSettingPresenceBlocks = [][]string{{"config", "soap", "ws_security", "timestamp"}}
-
-func restoreImportSettingPresenceBlocks(wire, original map[string]any) {
-	for _, path := range importSettingPresenceBlocks {
-		if _, had := importSettingValue(original, path).(map[string]any); !had {
-			continue
-		}
-		if importSettingValue(wire, path) == nil {
-			setImportSettingValue(wire, path, map[string]any{})
-		}
-	}
-}
-
 func setImportSettingValue(v any, path []string, value any) {
 	if a, ok := v.([]any); ok {
 		var i int

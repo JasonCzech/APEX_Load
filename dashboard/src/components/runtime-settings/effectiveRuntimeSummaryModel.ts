@@ -135,6 +135,7 @@ const FIELD_LABELS: Readonly<Record<string, string>> = {
   'soap.ws_security.username_token.password_type': 'WS-Security password type',
   'soap.ws_security.username_token.nonce': 'WS-Security nonce',
   'soap.ws_security.username_token.created': 'WS-Security created timestamp',
+  'soap.ws_security.timestamp': 'WS-Security timestamp',
   'soap.ws_security.timestamp.ttl_seconds': 'WS-Security timestamp TTL (seconds)',
   'run_logic.iterations': 'Iterations',
   'log.level': 'Log level',

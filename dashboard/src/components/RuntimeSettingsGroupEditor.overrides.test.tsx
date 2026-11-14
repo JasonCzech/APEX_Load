@@ -275,6 +275,32 @@ describe('RuntimeSettingsGroupEditor override fields', () => {
     expect(container.querySelector('[data-testid="soap-token-needs-username"]')?.textContent).toContain('username and password')
   })
 
+  it('turns a script timestamp off by listing the block with no value, and back on or to inherit', () => {
+    const withTimestamp: RuntimeEditorGroup = {
+      ...SOAP_GROUP,
+      scriptConfig: { base_url: 'https://soap.example.com', soap: { version: '1.1', ws_security: { timestamp: { ttl_seconds: 60 } } } },
+    }
+    mount({ group: withTimestamp })
+    clickTab('SOAP')
+    const send = () => control<HTMLSelectElement>('Send WS-Security timestamp', 'select')
+    expect(send().value).toBe('')
+    expect(send().options[0].textContent).toBe('Inherit (Sent)')
+    setSelect(send(), 'false')
+    expect(payload()?.override_fields).toEqual(['soap.ws_security.timestamp'])
+    expect(payload()?.soap?.ws_security?.timestamp).toBeUndefined()
+    expect(send().value).toBe('false')
+    expect(() => control<HTMLInputElement>('Timestamp TTL (seconds)', 'input')).toThrow()
+    expect(container.textContent).toContain('No wsu:Timestamp is sent')
+
+    setSelect(send(), 'true')
+    expect(payload()?.override_fields).toEqual(['soap.ws_security.timestamp'])
+    expect(payload()?.soap?.ws_security?.timestamp).toEqual({})
+    expect(control<HTMLInputElement>('Timestamp TTL (seconds)', 'input').placeholder).toBe('300 (default)')
+
+    setSelect(send(), '')
+    expect(payload()?.override_fields ?? []).not.toContain('soap.ws_security.timestamp')
+  })
+
   it('shows the 300 s default for an inherited timestamp without a TTL', () => {
     const inheritedTimestamp: RuntimeEditorGroup = {
       ...SOAP_GROUP,

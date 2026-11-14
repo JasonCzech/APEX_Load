@@ -30,6 +30,7 @@ const VERSION = 'soap.version'
 const FAIL_ON_FAULT = 'soap.fault_handling.fail_on_fault'
 const NAMESPACES = 'soap.namespaces'
 const TOKEN = 'soap.ws_security.username_token'
+const TIMESTAMP = 'soap.ws_security.timestamp'
 const TTL = 'soap.ws_security.timestamp.ttl_seconds'
 
 const sameNamespaces = (a: Record<string, string>, b: Record<string, string>) => {
@@ -63,9 +64,26 @@ export default function SoapOverrideTab({ effective, inherited, overridden, over
   const tokenNeedsUsername = Boolean(effectiveToken) && !effectiveToken?.username &&
     ['username', 'password', 'password_type', 'nonce', 'created'].some(leaf => overridden(`${TOKEN}.${leaf}`))
   const inheritedTimestamp = inherited.ws_security?.timestamp
-  const ttlPlaceholder = inheritedTimestamp === undefined
-    ? 'Not sent'
-    : inheritedTimestamp.ttl_seconds && inheritedTimestamp.ttl_seconds > 0 ? String(inheritedTimestamp.ttl_seconds) : '300 (default)'
+  // The timestamp block's presence is what sends a wsu:Timestamp. This layer
+  // turns it off by listing the block with no value (override_fields names
+  // soap.ws_security.timestamp, the row carries none), and on by listing it
+  // with a block; a TTL override alone also sends one.
+  const ttlOverride = overridden(TTL) ? overrideValue(TTL) : undefined
+  const timestampOff = overridden(TIMESTAMP) && overrideValue(TIMESTAMP) === undefined && ttlOverride === undefined
+  const timestampOverride: boolean | undefined = timestampOff ? false : overrideValue(TIMESTAMP) !== undefined ? true : undefined
+  const ttlPlaceholder = timestampOverride === true
+    ? '300 (default)'
+    : inheritedTimestamp === undefined
+      ? 'Not sent'
+      : inheritedTimestamp.ttl_seconds && inheritedTimestamp.ttl_seconds > 0 ? String(inheritedTimestamp.ttl_seconds) : '300 (default)'
+  const setTimestamp = (next: boolean | undefined) => {
+    if (next === undefined) {
+      resetPath(TIMESTAMP)
+      return
+    }
+    const ttl = typeof ttlOverride === 'number' && ttlOverride > 0 ? ttlOverride : undefined
+    setPath(TIMESTAMP, next ? (ttl === undefined ? {} : { ttl_seconds: ttl }) : undefined)
+  }
   const namespaces = Object.entries(effective.namespaces ?? {})
 
   // Namespaces are one override leaf: an edit writes the whole effective map, and
@@ -274,7 +292,17 @@ export default function SoapOverrideTab({ effective, inherited, overridden, over
       )}
       <h5>WS-Security timestamp</h5>
       <div className="scenario-browser-grid">
-        {renderField(TTL, 'Timestamp TTL (seconds)', (
+        {renderField(TIMESTAMP, 'Send WS-Security timestamp', (
+          <TriStateOverrideSelect
+            label="Send WS-Security timestamp"
+            value={timestampOverride}
+            inheritedValue={inheritedTimestamp !== undefined}
+            enabledLabel="Sent"
+            disabledLabel="Not sent"
+            onChange={setTimestamp}
+          />
+        ))}
+        {!timestampOff && renderField(TTL, 'Timestamp TTL (seconds)', (
           <label>
             <span>Timestamp TTL (seconds)</span>
             <input
@@ -297,7 +325,9 @@ export default function SoapOverrideTab({ effective, inherited, overridden, over
         ))}
       </div>
       <p className="form-hint">
-        A TTL override sends a wsu:Timestamp on every request{inheritedTimestamp === undefined ? ', although the script sends none' : ''}. Leave it empty to inherit; the default TTL is 300 s (5 min).
+        {timestampOff
+          ? 'No wsu:Timestamp is sent, whatever the script or the layers below set.'
+          : `A TTL override sends a wsu:Timestamp on every request${inheritedTimestamp === undefined ? ', although the script sends none' : ''}. Leave it empty to inherit; the default TTL is 300 s (5 min). Choose Not sent to turn the timestamp off.`}
       </p>
     </div>
   )

@@ -422,39 +422,61 @@ func TestConfigCatalogEndpointAndImportSettingsFields(t *testing.T) {
 	}
 }
 
-// The timestamp block's presence is what sends a wsu:Timestamp, so clearing the
-// TTL of a draft's timestamp keeps the block (default TTL) instead of pruning it
-// and silently turning the header off, while clearing the TTL of a draft
-// without a timestamp does not create one.
-func TestImportSettingsClearingTimestampTTLKeepsTheTimestampBlock(t *testing.T) {
-	for _, tc := range []struct {
-		name     string
-		imported *dsl.SOAPTimestampConfig
-	}{
-		{name: "imported empty block", imported: &dsl.SOAPTimestampConfig{}},
-		{name: "imported block with ttl", imported: &dsl.SOAPTimestampConfig{TTLSeconds: 120}},
-		{name: "no imported block"},
-	} {
-		t.Run(tc.name, func(t *testing.T) {
-			draft := settingsTestScript()
-			draft.Protocol = "soap"
-			draft.Config.SOAP.Version = "1.1"
-			if tc.imported != nil {
-				draft.Config.SOAP.WSSecurity = &dsl.SOAPWSSecurityConfig{Timestamp: tc.imported}
-			}
-			updated, errs := applyImportSettings(draft, "all", []ImportSettingsChange{settingChange("config.soap.ws_security.timestamp.ttl_seconds", "null")})
-			if len(errs) > 0 {
-				t.Fatalf("clear ttl: %v", errs)
-			}
-			got := updated.Config.SOAP.WSSecurity != nil && updated.Config.SOAP.WSSecurity.Timestamp != nil
-			if want := tc.imported != nil; got != want {
-				t.Fatalf("timestamp present = %v, want %v (ws_security %+v)", got, want, updated.Config.SOAP.WSSecurity)
-			}
-			if got && updated.Config.SOAP.WSSecurity.Timestamp.TTLSeconds != 0 {
-				t.Fatalf("cleared ttl = %d, want 0 (runtime default)", updated.Config.SOAP.WSSecurity.Timestamp.TTLSeconds)
-			}
-		})
+// The timestamp block's presence is what sends a wsu:Timestamp. In import
+// review, clearing the TTL (null) removes the timestamp, so a TTL typed by
+// mistake on a draft without one, or an imported timestamp the user does not
+// want, can be taken away across requests; a TTL of 0 keeps the block and
+// sends the timestamp with the runtime default TTL (the editor's "on, default
+// TTL" state).
+func TestImportSettingsTimestampTTLClearRemovesAndZeroKeepsTheTimestamp(t *testing.T) {
+	soapDraft := func(ts *dsl.SOAPTimestampConfig) *dsl.Script {
+		draft := settingsTestScript()
+		draft.Protocol = "soap"
+		draft.Config.SOAP.Version = "1.1"
+		if ts != nil {
+			draft.Config.SOAP.WSSecurity = &dsl.SOAPWSSecurityConfig{Timestamp: ts}
+		}
+		return draft
 	}
+	apply := func(t *testing.T, draft *dsl.Script, value string) *dsl.Script {
+		t.Helper()
+		updated, errs := applyImportSettings(draft, "all", []ImportSettingsChange{settingChange("config.soap.ws_security.timestamp.ttl_seconds", value)})
+		if len(errs) > 0 {
+			t.Fatalf("ttl %s: %v", value, errs)
+		}
+		return updated
+	}
+	timestamp := func(s *dsl.Script) *dsl.SOAPTimestampConfig {
+		if s.Config.SOAP.WSSecurity == nil {
+			return nil
+		}
+		return s.Config.SOAP.WSSecurity.Timestamp
+	}
+	t.Run("set then clear on a draft without a timestamp leaves none", func(t *testing.T) {
+		step1 := apply(t, soapDraft(nil), "120")
+		if ts := timestamp(step1); ts == nil || ts.TTLSeconds != 120 {
+			t.Fatalf("after set: %+v", ts)
+		}
+		if ts := timestamp(apply(t, step1, "null")); ts != nil {
+			t.Fatalf("after clear: timestamp %+v survives", ts)
+		}
+	})
+	t.Run("clear removes an imported timestamp", func(t *testing.T) {
+		for _, imported := range []*dsl.SOAPTimestampConfig{{}, {TTLSeconds: 120}} {
+			if ts := timestamp(apply(t, soapDraft(imported), "null")); ts != nil {
+				t.Fatalf("imported %+v: timestamp %+v survives a clear", imported, ts)
+			}
+		}
+	})
+	t.Run("zero keeps the timestamp with the default ttl", func(t *testing.T) {
+		step1 := apply(t, soapDraft(&dsl.SOAPTimestampConfig{}), "120")
+		if ts := timestamp(apply(t, step1, "0")); ts == nil || ts.TTLSeconds != 0 {
+			t.Fatalf("after 0: %+v, want an empty block", ts)
+		}
+		if ts := timestamp(apply(t, soapDraft(nil), "0")); ts == nil {
+			t.Fatal("0 on a draft without a timestamp turns it on")
+		}
+	})
 }
 
 func TestWidenedImportSettingsFamiliesAndCredentialGuards(t *testing.T) {

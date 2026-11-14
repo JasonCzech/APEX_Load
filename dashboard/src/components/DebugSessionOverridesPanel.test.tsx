@@ -5,7 +5,8 @@ import { afterEach, beforeEach, describe, expect, it, vi } from 'vitest'
 
 import type { ScriptDefinition } from '../types/scripts'
 import DebugSessionOverridesPanel from './DebugSessionOverridesPanel'
-import { sessionOverrideValue, type DebugSessionOverrideDraft } from './debugSessionOverrides'
+import { isSessionOverridden, sessionOverrideValue, type DebugSessionOverrideDraft } from './debugSessionOverrides'
+import { partialRuntimeOverrideFromDraft } from './runtimeSettingsModel'
 import { DEBUG_OVERRIDE_FIELDS } from './debugSessionOverrideFields'
 import { effectiveRuntimeFieldLabel, hasCuratedRuntimeFieldLabel } from './runtime-settings/effectiveRuntimeSummaryModel'
 
@@ -118,6 +119,24 @@ describe('DebugSessionOverridesPanel', () => {
     expect(input?.min).toBe('1')
     await typeInto(input!, '0')
     expect(sessionOverrideValue(latest, 'soap.ws_security.timestamp.ttl_seconds')).toBe(1)
+  })
+
+  it('turns the script WS-Security timestamp off for the session, then back on with the script TTL kept', async () => {
+    await render(<Harness script={{ ...SCRIPT, protocol: 'soap', config: { ...SCRIPT.config, soap: { version: '1.1', ws_security: { timestamp: { ttl_seconds: 60 } } } } }} />)
+    await selectGroup('security_proxy_auth')
+    const send = () => field('soap.ws_security.timestamp')!.querySelector<HTMLSelectElement>('select')!
+    expect(send().options[0].textContent).toBe('Inherit (Sent)')
+    await typeInto(send(), 'false')
+    expect(isSessionOverridden(latest, 'soap.ws_security.timestamp')).toBe(true)
+    expect(sessionOverrideValue(latest, 'soap.ws_security.timestamp')).toBeUndefined()
+    const row = partialRuntimeOverrideFromDraft(latest)
+    expect(row?.override_fields).toEqual(['soap.ws_security.timestamp'])
+    expect(row?.soap?.ws_security?.timestamp).toBeUndefined()
+    expect(send().value).toBe('false')
+    await typeInto(send(), 'true')
+    expect(sessionOverrideValue(latest, 'soap.ws_security.timestamp')).toEqual({})
+    await typeInto(send(), '')
+    expect(latest).toBeUndefined()
   })
 
   it('overrides one timeout as a partial row with session provenance, then resets it', async () => {
