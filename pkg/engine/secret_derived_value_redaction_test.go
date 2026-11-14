@@ -135,3 +135,23 @@ func TestNativeJavaScriptOutputsFromSecretInputsAreRegistered(t *testing.T) {
 		t.Fatalf("output from a literal input registered: %q", got)
 	}
 }
+
+// A secret-store value holding a character JSON escapes (<, >, &, " or \)
+// still marks the outputs as derived: the carrier check reads the resolved
+// input strings, not their JSON encoding.
+func TestNativeJavaScriptOutputsFromSecretInputsWithJSONEscapedCharactersAreRegistered(t *testing.T) {
+	for _, platform := range []string{`PLAT<FORM>JS-INPUT-5521`, `PLAT"FORMJS-INPUT-5521`, `PLAT&FORMJS-INPUT-5521`, `PLAT\FORMJS-INPUT-5521`} {
+		config, err := WithSecretValueRedactionChecked(nil, []string{platform})
+		if err != nil {
+			t.Fatal(err)
+		}
+		vu := &VUser{RedactionConfig: config, Script: &dsl.Script{Name: "js"}, Variables: map[string]string{}}
+		inputs, _ := json.Marshal(map[string]any{"nested": map[string]any{"list": []any{"x", platform}}})
+		if err := vu.applyNativeJavaScriptOutput("out", inputs, json.RawMessage(`{"head":"PLATDERIVEDXX"}`)); err != nil {
+			t.Fatal(err)
+		}
+		if got := scrubRuntimeSecretText("X-Api-Key: PLATDERIVEDXX", vu.RedactionConfig); strings.Contains(got, "PLATDERIVEDXX") {
+			t.Errorf("secret %q: output derived from a secret input not registered: %q", platform, got)
+		}
+	}
+}

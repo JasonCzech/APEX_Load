@@ -17,6 +17,68 @@ const (
 	maxEvidenceDepth        = 6
 )
 
+// Browser evidence withheld because the run holds secret-store material (a
+// project secret, or a typed override credential sealed as a run secret):
+// pixels and raw HAR cannot be scrubbed, so they fail closed. A context
+// reports each code once in its step's warnings; the run report and the
+// debugger explain them.
+const (
+	WarningBrowserHARUnavailableRuntimeSecrets        = "browser_har_unavailable_har_runtime_secrets"
+	WarningBrowserScreenshotUnavailableRuntimeSecrets = "browser_screenshot_unavailable_runtime_secrets"
+)
+
+// IsEvidenceWithheldWarning reports whether code says browser evidence was
+// withheld for run secret material.
+func IsEvidenceWithheldWarning(code string) bool {
+	return code == WarningBrowserHARUnavailableRuntimeSecrets || code == WarningBrowserScreenshotUnavailableRuntimeSecrets
+}
+
+// AppendEvidenceWarning returns evidence with code in its "warnings" list. It
+// never changes the map it is given: when code is missing it returns a
+// shallow copy (a new map when evidence is nil). It accepts the []string the
+// engine writes and the []any a decoded copy holds.
+func AppendEvidenceWarning(evidence map[string]any, code string) map[string]any {
+	var codes []string
+	switch typed := evidence["warnings"].(type) {
+	case []string:
+		codes = append(codes, typed...)
+	case []any:
+		for _, item := range typed {
+			if text, ok := item.(string); ok {
+				codes = append(codes, text)
+			}
+		}
+	}
+	for _, existing := range codes {
+		if existing == code {
+			return evidence
+		}
+	}
+	out := make(map[string]any, len(evidence)+1)
+	for key, value := range evidence {
+		out[key] = value
+	}
+	out["warnings"] = append(codes, code)
+	return out
+}
+
+// WithEvidenceWithheldWarnings returns evidence carrying result's
+// evidence-withheld warning codes. A step whose adapter recorded no protocol
+// evidence otherwise keeps its warning codes only on the live result, so a
+// sink that stores protocol evidence (the run archive) would lose why its
+// screenshots or HAR are missing. The given map is never changed.
+func WithEvidenceWithheldWarnings(evidence map[string]any, result *Result) map[string]any {
+	if result == nil {
+		return evidence
+	}
+	for _, code := range result.WarningCodes {
+		if IsEvidenceWithheldWarning(code) {
+			evidence = AppendEvidenceWarning(evidence, code)
+		}
+	}
+	return evidence
+}
+
 func BuildProtocolEvidence(action *Action, result *Result) map[string]any {
 	if result == nil {
 		return nil

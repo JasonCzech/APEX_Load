@@ -5811,6 +5811,18 @@ paths:
                           type: integer
                           format: int64
                       nullable: true
+                    browser_evidence_withheld:
+                      type: array
+                      items:
+                        type: object
+                        properties:
+                          code:
+                            type: string
+                          message:
+                            type: string
+                          sessions:
+                            type: integer
+                            format: int64
                     browser_iterations:
                       type: array
                       items:
@@ -500293,6 +500305,22 @@ paths:
                       - metrics
                       - version
                     nullable: true
+                  browser_evidence_withheld:
+                    type: array
+                    items:
+                      type: object
+                      properties:
+                        code:
+                          type: string
+                        message:
+                          type: string
+                        sessions:
+                          type: integer
+                          format: int64
+                      required:
+                        - code
+                        - message
+                        - sessions
                   browser_iterations:
                     type: array
                     items:

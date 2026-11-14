@@ -1986,6 +1986,11 @@ export interface operations {
               }>) | null;
               "version"?: number;
             }) | null;
+            "browser_evidence_withheld"?: Array<{
+              "code"?: string;
+              "message"?: string;
+              "sessions"?: number;
+            }>;
             "browser_iterations"?: Array<{
               "cold"?: ({
                 "avg_ms"?: number;
@@ -97939,6 +97944,11 @@ export interface operations {
               }>) | null;
               "version": number;
             }) | null;
+            "browser_evidence_withheld"?: Array<{
+              "code": string;
+              "message": string;
+              "sessions": number;
+            }>;
             "browser_iterations"?: Array<{
               "cold"?: ({
                 "avg_ms": number;

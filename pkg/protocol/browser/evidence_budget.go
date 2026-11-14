@@ -406,7 +406,7 @@ func (b *Browser) resourceLimitReason() string {
 
 // browserScreenshotUnavailableRuntimeSecrets says a context's screenshots
 // were withheld because the run holds secret-store material.
-const browserScreenshotUnavailableRuntimeSecrets = "browser_screenshot_unavailable_runtime_secrets"
+const browserScreenshotUnavailableRuntimeSecrets = protocol.WarningBrowserScreenshotUnavailableRuntimeSecrets
 
 // applyEvidenceOutcome makes a resource-limit close an explicit failure of the
 // affected VUser's action and reports, once per context, evidence that could

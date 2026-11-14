@@ -8,6 +8,7 @@ import (
 	"os"
 	"os/exec"
 	"regexp"
+	"strings"
 	"time"
 
 	"github.com/google/uuid"
@@ -107,8 +108,39 @@ func (vu *VUser) applyNativeJavaScriptOutput(prefix string, inputs []byte, outpu
 		}
 		values[prefix+"."+key] = text
 	}
-	vu.registerSecretDerivedValues("native_javascript:"+prefix, string(inputs), derived)
+	vu.registerSecretDerivedValues("native_javascript:"+prefix, nativeJSResolvedInputText(inputs), derived)
 	return vu.mergeExtractions(&protocol.Result{Extractions: values})
+}
+
+// nativeJSResolvedInputText returns the resolved input strings, decoded from
+// the worker's JSON inputs and joined by NUL, for the platform-carrier check.
+// The encoded blob is not that text: JSON escapes <, >, &, " and \, so a
+// secret-store value holding any of them appears in it only escaped and a
+// substring check on the blob misses it.
+func nativeJSResolvedInputText(inputs []byte) string {
+	var decoded any
+	if json.Unmarshal(inputs, &decoded) != nil {
+		return string(inputs)
+	}
+	var leaves []string
+	var walk func(any)
+	walk = func(value any) {
+		switch typed := value.(type) {
+		case string:
+			leaves = append(leaves, typed)
+		case map[string]any:
+			for key, child := range typed {
+				leaves = append(leaves, key)
+				walk(child)
+			}
+		case []any:
+			for _, child := range typed {
+				walk(child)
+			}
+		}
+	}
+	walk(decoded)
+	return strings.Join(leaves, "\x00")
 }
 
 func nativeJSScanner(reader io.Reader) *bufio.Scanner {

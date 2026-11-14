@@ -5,6 +5,7 @@ import { inheritedPlaceholder as inh } from '../runtimeFieldParsers'
 import { resetOverrideField, setOverrideField } from '../runtimeSettingsModel'
 import { ClearableTextOverrideInput, MaskedTextOverrideInput, SecretOverrideInput, TriStateOverrideSelect } from '../runtime-settings/ScenarioOverrideFields'
 import { REDACTED_SECRET } from '../runtime-settings/scenarioOverrideValues'
+import { protocolLeafSecretBearing } from '../runtime-settings/protocolCredentialLeaves'
 import ListOverrideTextarea from './ListOverrideTextarea'
 import MapOverrideEditor from './MapOverrideEditor'
 import SecretNameOverrideInput from './SecretNameOverrideInput'
@@ -244,6 +245,7 @@ export function renderProtocolOverrideFields({ section, effectiveAt, inheritedAt
             value={stringOverride(path)}
             inheritPlaceholder={placeholderFor(spec)}
             onChange={next => setOrReset(path, next || undefined)}
+            sealsValue={spec.kind === 'url' ? typed => protocolLeafSecretBearing({ path, fieldPath: path, kind: 'url', value: typed }) : undefined}
           />
         )
       case 'secret_name':

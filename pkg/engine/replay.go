@@ -3118,6 +3118,11 @@ func scrubReplayActionEvent(event *ReplayActionEvent, config *RedactionConfig) {
 	event.PageTitle = scrubSensitiveTextWithConfig(event.PageTitle, config)
 	event.HTML = scrubSensitiveBodyTextWithConfig(event.HTML, config)
 	if config.HasRuntimeSecretMaterial() {
+		// Pixels cannot be scrubbed, so a run holding secret material keeps no
+		// screenshot even in debug disclosure; the event says why.
+		if event.Screenshot != "" {
+			event.ProtocolEvidence = protocol.AppendEvidenceWarning(event.ProtocolEvidence, protocol.WarningBrowserScreenshotUnavailableRuntimeSecrets)
+		}
 		event.Screenshot = ""
 		event.ScreenshotOmitted = false
 	}

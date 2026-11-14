@@ -712,6 +712,7 @@ type RunArchiveReport struct {
 	BrowserResources                  []BrowserResourceTiming                        `json:"browser_resources,omitempty"`
 	AuraActions                       []AuraActionRollup                             `json:"aura_actions,omitempty"`
 	BrowserVersionSkews               []BrowserVersionSkew                           `json:"browser_version_skews,omitempty"`
+	BrowserEvidenceWithheld           []BrowserEvidenceWithheld                      `json:"browser_evidence_withheld,omitempty"`
 	BrowserIterations                 []BrowserIterationTransaction                  `json:"browser_iterations,omitempty"`
 	SalesforceEPT                     []SalesforceEPTCalibration                     `json:"salesforce_ept,omitempty"`
 	AuraParity                        []AuraParityTransaction                        `json:"aura_parity,omitempty"`

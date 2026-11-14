@@ -2320,6 +2320,7 @@ export interface RunArchiveReport {
   // Browser sessions whose browser major version differs from the driver's
   // tested build or from the recording's.
   browser_version_skews?: BrowserVersionSkew[]
+  browser_evidence_withheld?: BrowserEvidenceWithheld[]
   // Each transaction's times in cold and warm browser iterations.
   browser_iterations?: BrowserIterationTransaction[]
   // Each step's Salesforce EPT readings beside its own times (calibration).
@@ -2761,6 +2762,14 @@ export interface BrowserIterationTransaction {
 // One browser version mismatch the run's sessions reported: the launched
 // browser's version and the one expected by the Playwright driver ('driver')
 // or the recording ('recording').
+// One kind of browser evidence (HAR or screenshots) the run's sessions
+// withheld because the run uses secrets, with the sessions that reported it.
+export interface BrowserEvidenceWithheld {
+  code: string
+  message: string
+  sessions: number
+}
+
 export interface BrowserVersionSkew {
   source: 'driver' | 'recording' | string
   actual: string

@@ -108,12 +108,15 @@ export function TriStateOverrideSelect({
  */
 export const RUN_SECRET_EVIDENCE_HINT = 'Typed credentials are stored as run secrets; browser groups that use them keep no screenshots or HAR.'
 
-function sealsTypedCredential(value: string | undefined): boolean {
-  return value !== undefined && value !== '' && !isProjectSecretReference(value)
+function sealsTypedCredential(value: string | undefined, sealsValue?: (value: string) => boolean): boolean {
+  if (value === undefined || value === '' || isProjectSecretReference(value)) return false
+  // A masked stored value was sealed by the server; a typed one is sealed
+  // only when the field's rule says it is credential material.
+  return value === REDACTED_SECRET || !sealsValue || sealsValue(value)
 }
 
-function RunSecretEvidenceHint({ value }: { value: string | undefined }) {
-  if (!sealsTypedCredential(value)) return null
+function RunSecretEvidenceHint({ value, sealsValue }: { value: string | undefined; sealsValue?: (value: string) => boolean }) {
+  if (!sealsTypedCredential(value, sealsValue)) return null
   return <span className="form-hint runtime-override-run-secret-hint">{RUN_SECRET_EVIDENCE_HINT}</span>
 }
 
@@ -177,6 +180,12 @@ export interface MaskedTextOverrideInputProps {
   inheritPlaceholder?: string
   /** undefined returns to inherited, REDACTED_SECRET keeps the stored value. */
   onChange: (next: string | undefined) => void
+  /**
+   * Whether a typed value is credential material the controller seals as a
+   * run secret (a URL is only when it carries a credential). Omitted: every
+   * typed value is.
+   */
+  sealsValue?: (value: string) => boolean
 }
 
 /**
@@ -184,7 +193,7 @@ export interface MaskedTextOverrideInputProps {
  * stored value shows as a placeholder and is sent back as the mask until the
  * user types a replacement; erasing typed text restores the mask.
  */
-export function MaskedTextOverrideInput({ label, value, inheritPlaceholder, onChange }: MaskedTextOverrideInputProps) {
+export function MaskedTextOverrideInput({ label, value, inheritPlaceholder, onChange, sealsValue }: MaskedTextOverrideInputProps) {
   const stored = value === REDACTED_SECRET
   const emitFor = useValueBeforeTyping(value)
   return (
@@ -199,7 +208,7 @@ export function MaskedTextOverrideInput({ label, value, inheritPlaceholder, onCh
         placeholder={stored ? 'Stored value (unchanged)' : value === '' ? 'Cleared' : inheritPlaceholder}
         onChange={event => onChange(emitFor(event.target.value))}
       />
-      <RunSecretEvidenceHint value={value} />
+      <RunSecretEvidenceHint value={value} sealsValue={sealsValue} />
     </label>
   )
 }

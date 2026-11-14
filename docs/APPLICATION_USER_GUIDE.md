@@ -550,8 +550,9 @@ and is hidden like a project secret. Because a screenshot or a raw browser HAR c
 scrubbed, a browser group whose run holds a project secret or such a run secret keeps no
 screenshots and records no browser HAR; the results carry the warnings
 `browser_screenshot_unavailable_runtime_secrets` and
-`browser_har_unavailable_har_runtime_secrets` once per browser context. The override
-editor notes this under each credential field.
+`browser_har_unavailable_har_runtime_secrets` once per browser context. The run report's
+browser section lists them under "Browser evidence withheld" with how many sessions reported
+each. The override editor notes this under each credential field.
 
 ## Validating And Replaying
 

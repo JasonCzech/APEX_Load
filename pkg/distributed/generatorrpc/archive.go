@@ -1207,7 +1207,7 @@ func (w *archiveRecorder) RecordResult(result *protocol.Result) error {
 		DOMSummary:            result.DOMSummary,
 		ClientMetrics:         cloneArchiveClientMetrics(result.ClientMetrics),
 		ServerTelemetry:       result.ServerTelemetry,
-		ProtocolEvidence:      result.ProtocolEvidence,
+		ProtocolEvidence:      protocol.WithEvidenceWithheldWarnings(result.ProtocolEvidence, result),
 		Extractions:           boundedArchiveExtractions(result.Extractions),
 		Snapshot:              engine.BoundErrorSnapshot(result.Snapshot, 1<<20),
 	}

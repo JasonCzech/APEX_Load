@@ -376,7 +376,7 @@ func (w *runArchiveWriter) RecordResult(result *protocol.Result) error {
 		DOMSummary:            cloneProtocolDOMSummary(result.DOMSummary),
 		ClientMetrics:         result.ClientMetrics,
 		ServerTelemetry:       result.ServerTelemetry,
-		ProtocolEvidence:      cloneAnyMap(result.ProtocolEvidence),
+		ProtocolEvidence:      protocol.WithEvidenceWithheldWarnings(cloneAnyMap(result.ProtocolEvidence), result),
 		Snapshot:              result.Snapshot,
 		SourceStepID:          result.SourceStepID,
 		SourceStepIndex:       result.SourceStepIndex,
