@@ -301,7 +301,7 @@ func (s *Server) prepareReplayOrDebugExecution(
 		return nil, false
 	}
 	secretResolver := overlayRuntimeSecretResolver(opts.RuntimeSecretValues, s.runner.secretResolverForScript(script))
-	preflight := buildReplayPreflight(script, opts.Variables, issues, warnings, secretResolver)
+	preflight := withoutSealedSessionSecretNames(script, buildReplayPreflight(script, opts.Variables, issues, warnings, secretResolver))
 	if !preflight.Valid {
 		writeJSON(w, http.StatusBadRequest, map[string]any{
 			"script_id": opts.ScriptID,

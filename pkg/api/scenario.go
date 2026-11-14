@@ -338,6 +338,11 @@ func (tr *TestRunner) storeScenarioLockedWithSources(id string, req CreateScenar
 		}
 		prior = source
 	}
+	if req.clientAuthoredRuntime {
+		if err := rejectAuthoredReservedScenarioRuntimeReferences(&req, prior); err != nil {
+			return nil, err
+		}
+	}
 	if err := reconcileScenarioRequestRuntimeSecrets(&req, prior); err != nil {
 		return nil, err
 	}

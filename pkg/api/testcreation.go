@@ -1353,6 +1353,16 @@ func (tr *TestRunner) buildManagedTestLocked(req CreateTestRequest, id string, s
 		if req.runtimeSecretReconcileErr != nil {
 			return nil, req.runtimeSecretReconcileErr
 		}
+	} else if req.clientAuthoredRuntime {
+		// A run of scripts alone has no stored rows to echo.
+		if err := rejectAuthoredReservedRuntimeSecretReferences("run", req.RuntimeSettings, nil); err != nil {
+			return nil, err
+		}
+		for i := range req.Groups {
+			if err := rejectAuthoredReservedRuntimeSecretReferences(runtimeReconcileGroupOwner(req.Groups[i].Name, i), req.Groups[i].RuntimeSettings, nil); err != nil {
+				return nil, err
+			}
+		}
 	}
 	archiveScripts := []string{tr.resolveRefKeyLocked(req.ScriptID)}
 	for _, group := range req.Groups {
@@ -2200,6 +2210,9 @@ func createTestRequestFromScenarioRevision(req CreateTestRequest, scenario *Stor
 		// Run-only editors submit a complete clone of a masked runtime profile so
 		// advanced siblings survive a one-field edit. A revised queued run must
 		// restore those masks from the source run, never from a mutable scenario.
+		if req.clientAuthoredRuntime && req.runtimeSecretReconcileErr == nil {
+			req.runtimeSecretReconcileErr = rejectAuthoredReservedRuntimeSecretReferences("run", req.RuntimeSettings, rootRuntime)
+		}
 		report := &runtimeReconcileReport{}
 		req.RuntimeSettings = reconcileGroupRuntimeSecretsReporting(req.RuntimeSettings, rootRuntime, report)
 		if err := report.err("run"); err != nil && req.runtimeSecretReconcileErr == nil {
@@ -2228,8 +2241,12 @@ func createTestRequestFromScenarioRevision(req CreateTestRequest, scenario *Stor
 			} else {
 				prior = existingGroupRuntime(scenario, req.Groups, i)
 			}
+			prior = groupRuntimeReconcilePrior(prior, rootRuntime)
+			if req.clientAuthoredRuntime && req.runtimeSecretReconcileErr == nil {
+				req.runtimeSecretReconcileErr = rejectAuthoredReservedRuntimeSecretReferences(runtimeReconcileGroupOwner(req.Groups[i].Name, i), req.Groups[i].RuntimeSettings, prior)
+			}
 			report := &runtimeReconcileReport{}
-			req.Groups[i].RuntimeSettings = reconcileGroupRuntimeSecretsReporting(req.Groups[i].RuntimeSettings, groupRuntimeReconcilePrior(prior, rootRuntime), report)
+			req.Groups[i].RuntimeSettings = reconcileGroupRuntimeSecretsReporting(req.Groups[i].RuntimeSettings, prior, report)
 			if err := report.err(runtimeReconcileGroupOwner(req.Groups[i].Name, i)); err != nil && req.runtimeSecretReconcileErr == nil {
 				req.runtimeSecretReconcileErr = err
 			}

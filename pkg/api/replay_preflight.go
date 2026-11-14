@@ -3,6 +3,9 @@ package api
 import "github.com/jasonczech/apexload/pkg/internal/importreview"
 
 import (
+	"fmt"
+	"strings"
+
 	"github.com/jasonczech/apexload/pkg/convert/requestimport"
 	"github.com/jasonczech/apexload/pkg/dsl"
 )
@@ -16,6 +19,46 @@ var replayTemplateRefPattern = importreview.ReplayTemplateRefPattern
 const replayPreflightMaxControlDepth = importreview.ReplayPreflightMaxControlDepth
 
 var buildReplayPreflight = importreview.BuildReplayPreflight
+
+// withoutSealedSessionSecretNames drops from a replay or debug preflight's
+// required secrets the controller-reserved names a session override's typed
+// credentials were sealed under: the session supplies them, so they are not
+// project secrets to configure. One the session could not supply stays
+// listed as missing. The secrets check then counts them as supplied.
+func withoutSealedSessionSecretNames(script *dsl.Script, preflight *ReplayPreflight) *ReplayPreflight {
+	if preflight == nil {
+		return preflight
+	}
+	missing := make(map[string]struct{}, len(preflight.MissingSecrets))
+	for _, name := range preflight.MissingSecrets {
+		missing[name] = struct{}{}
+	}
+	required := make([]string, 0, len(preflight.RequiredSecrets))
+	supplied := 0
+	for _, name := range preflight.RequiredSecrets {
+		if _, isMissing := missing[name]; !isMissing && strings.HasPrefix(name, runtimeOverrideSecretPrefix) {
+			supplied++
+			continue
+		}
+		required = append(required, name)
+	}
+	if supplied == 0 {
+		return preflight
+	}
+	preflight.RequiredSecrets = required
+	for index := range preflight.Checks {
+		check := &preflight.Checks[index]
+		if check.ID != "secrets" {
+			continue
+		}
+		if check.Status != "fail" {
+			check.Status = importreview.ReplayCheckStatus(true, len(required) > 0)
+		}
+		check.Detail = importreview.ReplaySecretCheckDetail(script, required, preflight.MissingSecrets) +
+			fmt.Sprintf("; %d session credential%s supplied", supplied, importreview.ReplayPluralSuffix(supplied))
+	}
+	return preflight
+}
 
 var replayMessagingPreflight = importreview.ReplayMessagingPreflight
 

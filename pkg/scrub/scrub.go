@@ -261,6 +261,15 @@ func ValueURL(value string, policy Policy) string {
 	return cp.valueURL(value)
 }
 
+// ValueURLWithNames is ValueURL under the zero Policy with query and fragment
+// names (nested URLs included) classified by names instead of SensitiveName.
+func ValueURLWithNames(value string, names func(string) bool) string {
+	if value == "" {
+		return value
+	}
+	return compiledPolicy{names: names}.valueURL(value)
+}
+
 // LegacyValueURL is ValueURL under the zero Policy with query and fragment
 // names classified by LegacySensitiveName. Like that rule it is frozen: pkg/api
 // classifies and hashes stored runtime rows by it, so a URL a stored row kept

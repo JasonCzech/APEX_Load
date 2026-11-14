@@ -719,6 +719,51 @@ func TestUpdateTestGroupRuntimeSettingsMaskedCredentialUsernamesSurviveSiblingEd
 		}
 	})
 
+	t.Run("sealed credentialed proxy URL", func(t *testing.T) {
+		server, _ := newRuntimeOverrideTestServer(t)
+		server.runner.StoreScript(parameterizedHTTPScript("script-http-proxy", "HTTP Proxy"))
+		test, err := server.runner.CreateTest(CreateTestRequest{
+			Name:     "HTTP Proxy Run",
+			Duration: "5m",
+			Groups: []CreateGroupEntry{{
+				Name:     "Buyers",
+				ScriptID: "script-http-proxy",
+				VUsers:   2,
+				// The proxy mode inherits, so the sealed URL is not
+				// validated as a custom proxy here.
+				RuntimeSettings: &RuntimeSettingsOverride{HTTP: &dsl.HTTPConfig{
+					Proxy: dsl.ProxyConfig{URL: "http://proxy-user:proxy-pass-7731@proxy.example.test:8080"},
+				}},
+			}},
+		})
+		if err != nil {
+			t.Fatalf("CreateTest: %v", err)
+		}
+		managed, _ := server.runner.GetTest(test.ID)
+		storedURL := managed.Groups[0].RuntimeSettings.HTTP.Proxy.URL
+		if !isReservedRuntimeOverrideSecretReference(storedURL) {
+			t.Fatalf("stored proxy URL = %q, want a sealed internal reference", storedURL)
+		}
+		view, err := server.runner.GetTestGroupRuntimeSettingsView(test.ID, "Buyers")
+		if err != nil {
+			t.Fatalf("GetTestGroupRuntimeSettingsView: %v", err)
+		}
+		if got := view.RuntimeSettings.HTTP.Proxy.URL; got != scrub.Redacted {
+			t.Fatalf("GET proxy URL = %q, want redacted", got)
+		}
+		if payload, _ := json.Marshal(view); strings.Contains(string(payload), runtimeOverrideSecretPrefix) || strings.Contains(string(payload), "proxy-pass-7731") {
+			t.Fatalf("GET view exposed the sealed proxy URL: %s", payload)
+		}
+		view.RuntimeSettings.HTTP.RequestTimeoutMs = 4321
+		if _, err := server.runner.UpdateTestGroupRuntimeSettings(test.ID, "Buyers", view.Revision, view.RuntimeSettings, []string{"http"}); err != nil {
+			t.Fatalf("masked HTTP sibling edit: %v", err)
+		}
+		managed, _ = server.runner.GetTest(test.ID)
+		if http := managed.Groups[0].RuntimeSettings.HTTP; http.Proxy.URL != storedURL || http.RequestTimeoutMs != 4321 {
+			t.Fatalf("HTTP sibling edit did not keep the sealed proxy URL: %#v", http.Proxy)
+		}
+	})
+
 	t.Run("browser HTTP credentials", func(t *testing.T) {
 		server, _ := newRuntimeOverrideTestServer(t)
 		script := server.runner.StoreScript(&dsl.Script{

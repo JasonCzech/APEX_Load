@@ -2545,6 +2545,11 @@ type CreateTestRequest struct {
 	scriptShakeoutProvided   bool
 	resourceBaselineProvided bool
 	creationActor            testCreationActor
+	// clientAuthoredRuntime marks a request body a client wrote (the run
+	// create route): its runtime rows may not author a controller-reserved
+	// secret reference, except an unchanged echo of the scenario's or the
+	// revised run's stored sealed leaf at the same place.
+	clientAuthoredRuntime bool
 	// allowLegacyDataPoolModes is set only by trusted materializers reading
 	// already-durable snapshots (currently execution plans). New API payloads
 	// must never set it and remain subject to the strict read-only contract.
@@ -2597,6 +2602,12 @@ type CreateScenarioRequest struct {
 	SourceScenarioID string `json:"source_scenario_id,omitempty"`
 
 	creationActor testCreationActor
+	// clientAuthoredRuntime marks a request body a client wrote (the
+	// scenario create and update routes): its runtime rows may not author a
+	// controller-reserved secret reference (an unchanged echo of a stored
+	// sealed leaf aside). Apply to groups and library import build their
+	// rows from stored content and leave it unset.
+	clientAuthoredRuntime bool
 }
 
 type GoalConfig = runcontract.GoalConfig

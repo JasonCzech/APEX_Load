@@ -1006,7 +1006,7 @@ func cliRuntimeURLSecretBearing(value string) bool {
 
 // cliSensitiveURL mirrors the controller's maskURLSecrets(raw) != raw for
 // base_url and proxy URLs: userinfo (also scheme-less user:password@host) or
-// a credential-shaped query or fragment value.
+// a credential-shaped query or fragment value, a signature (sig=) included.
 func cliSensitiveURL(raw string) bool {
 	trimmed := strings.TrimSpace(raw)
 	if trimmed == "" {
@@ -1015,7 +1015,7 @@ func cliSensitiveURL(raw string) bool {
 	if cliHasURLUserinfo(trimmed) {
 		return true
 	}
-	return scrub.ValueURL(raw, scrub.Policy{}) != raw
+	return scrub.ValueURLWithNames(raw, cliSensitiveQueryKey) != raw
 }
 
 // cliHasURLUserinfo is the controller's maskURLUserinfo(raw) != raw.

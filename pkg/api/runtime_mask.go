@@ -135,7 +135,11 @@ func (r runtimeCredentialRule) capabilityKey(name string) bool {
 	return credentialCapabilityKey(name)
 }
 
-// maskURL is maskURLSecrets under the rule.
+// maskURL is maskURLSecrets under the rule. Under the current rule a URL leaf
+// that is one controller-reserved reference (a credentialed URL sealed whole)
+// reads as the sentinel: the internal name is not the user's to see or echo,
+// and a masked echo restores the stored reference. The stored rule keeps the
+// form library hashes of stored content were taken from.
 func (r runtimeCredentialRule) maskURL(raw string) string {
 	if r == runtimeCredentialRuleStored {
 		masked := maskURLUserinfo(raw)
@@ -143,6 +147,9 @@ func (r runtimeCredentialRule) maskURL(raw string) string {
 			return masked
 		}
 		return scrub.LegacyValueURL(masked)
+	}
+	if isReservedRuntimeOverrideSecretReference(raw) {
+		return scrub.Redacted
 	}
 	return maskURLSecrets(raw)
 }
@@ -255,23 +262,37 @@ func maskRuntimeSettingsWithRule(o *RuntimeSettingsOverride, showReferences bool
 	}
 	clone := cloneRuntimeSettings(o)
 	for key, value := range clone.Env {
-		if showReferences && runtimeOverrideExactSecretPattern.MatchString(strings.TrimSpace(value)) && !isReservedRuntimeOverrideSecretReference(value) {
+		if showReferences && isProjectSecretReference(value) {
 			continue
 		}
-		if value != "" && (envRule.envKey(key) || rule.envValue(value)) {
+		// A value sealed to a controller-reserved reference was a
+		// credential (by key or by shape); its internal name stays hidden.
+		if value != "" && (envRule.envKey(key) || rule.envValue(value) ||
+			(rule == runtimeCredentialRuleCurrent && isReservedRuntimeOverrideSecretReference(value))) {
 			clone.Env[key] = scrub.Redacted
 		}
 	}
 	clone.BaseURL = rule.maskURL(clone.BaseURL)
-	maskHTTPSecrets(clone.HTTP, rule)
-	maskSOAPSecrets(clone.SOAP)
-	maskBrowserSecrets(clone.BrowserConfig, rule)
+	maskHTTPSecrets(clone.HTTP, showReferences, rule)
+	maskSOAPSecrets(clone.SOAP, showReferences)
+	maskBrowserSecrets(clone.BrowserConfig, showReferences, rule)
 	maskJavaVuserRuntimeSecrets(clone.JavaVuser)
 	maskRuntimeProtocolSecrets(clone, showReferences, rule)
 	return clone
 }
 
-func maskSOAPSecrets(soap *dsl.SOAPConfig) {
+// maskCredentialLeaf redacts a non-empty credential leaf. With showReferences
+// (the editor projection) a leaf that is one exact project-secret reference
+// names a secret rather than holding one, so it stays readable; a
+// controller-reserved reference is always redacted.
+func maskCredentialLeaf(value *string, showReferences bool) {
+	if *value == "" || (showReferences && isProjectSecretReference(*value)) {
+		return
+	}
+	*value = scrub.Redacted
+}
+
+func maskSOAPSecrets(soap *dsl.SOAPConfig, showReferences bool) {
 	if soap == nil || soap.WSSecurity == nil || soap.WSSecurity.UsernameToken == nil {
 		return
 	}
@@ -281,11 +302,9 @@ func maskSOAPSecrets(soap *dsl.SOAPConfig) {
 		(authActive ||
 			isReservedRuntimeOverrideSecretReference(token.Username) ||
 			sensitiveEnvValue(token.Username)) {
-		token.Username = scrub.Redacted
+		maskCredentialLeaf(&token.Username, showReferences)
 	}
-	if token.Password != "" {
-		token.Password = scrub.Redacted
-	}
+	maskCredentialLeaf(&token.Password, showReferences)
 }
 
 func maskJavaVuserRuntimeSecrets(java *RuntimeJavaVuserOverride) {
@@ -301,7 +320,7 @@ func maskJavaVuserRuntimeSecrets(java *RuntimeJavaVuserOverride) {
 
 // maskHTTPSecrets redacts the secret-bearing fields and header values of an HTTP
 // override section in place on a cloned section.
-func maskHTTPSecrets(http *dsl.HTTPConfig, rule runtimeCredentialRule) {
+func maskHTTPSecrets(http *dsl.HTTPConfig, showReferences bool, rule runtimeCredentialRule) {
 	if http == nil {
 		return
 	}
@@ -310,26 +329,23 @@ func maskHTTPSecrets(http *dsl.HTTPConfig, rule runtimeCredentialRule) {
 		(authActive ||
 			isReservedRuntimeOverrideSecretReference(http.Auth.Username) ||
 			rule.envValue(http.Auth.Username)) {
-		http.Auth.Username = scrub.Redacted
+		maskCredentialLeaf(&http.Auth.Username, showReferences)
 	}
-	if http.Auth.Password != "" {
-		http.Auth.Password = scrub.Redacted
-	}
-	if http.Auth.Token != "" {
-		http.Auth.Token = scrub.Redacted
-	}
-	if http.Proxy.Username != "" {
-		http.Proxy.Username = scrub.Redacted
-	}
-	if http.Proxy.Password != "" {
-		http.Proxy.Password = scrub.Redacted
-	}
+	maskCredentialLeaf(&http.Auth.Password, showReferences)
+	maskCredentialLeaf(&http.Auth.Token, showReferences)
+	maskCredentialLeaf(&http.Proxy.Username, showReferences)
+	maskCredentialLeaf(&http.Proxy.Password, showReferences)
 	http.Proxy.URL = rule.maskURL(http.Proxy.URL)
 	if rule == runtimeCredentialRuleCurrent || textHasReservedRuntimeSecretReference(http.Proxy.PACURL) {
 		http.Proxy.PACURL = rule.maskURL(http.Proxy.PACURL)
 	}
+	// The editor projection keeps a header that is a project-secret
+	// reference, alone or after an Authorization scheme, readable.
+	headerReference := func(value string) bool {
+		return showReferences && isExecutionPlanSchemedSecretReference(value)
+	}
 	for name, value := range http.DefaultHeaders {
-		if value != "" && runtimeHTTPHeaderSecretBearingUnder(rule, name, value) {
+		if value != "" && !headerReference(value) && runtimeHTTPHeaderSecretBearingUnder(rule, name, value) {
 			if strings.EqualFold(strings.TrimSpace(name), "Cookie") {
 				if masked, ok := maskCookieHeaderValue(value); ok {
 					http.DefaultHeaders[name] = masked
@@ -341,7 +357,7 @@ func maskHTTPSecrets(http *dsl.HTTPConfig, rule runtimeCredentialRule) {
 	}
 	for index := range http.DefaultHeaderList {
 		header := &http.DefaultHeaderList[index]
-		if header.Value != "" && runtimeHTTPHeaderSecretBearingUnder(rule, header.Name, header.Value) {
+		if header.Value != "" && !headerReference(header.Value) && runtimeHTTPHeaderSecretBearingUnder(rule, header.Name, header.Value) {
 			if strings.EqualFold(strings.TrimSpace(header.Name), "Cookie") {
 				if masked, ok := maskCookieHeaderValue(header.Value); ok {
 					header.Value = masked
@@ -417,27 +433,17 @@ func maskCookieHeaderValue(value string) (string, bool) {
 	return formatCookieHeaderValue(pairs), true
 }
 
-func maskBrowserSecrets(browser *dsl.BrowserConfig, rule runtimeCredentialRule) {
+func maskBrowserSecrets(browser *dsl.BrowserConfig, showReferences bool, rule runtimeCredentialRule) {
 	if browser == nil {
 		return
 	}
-	if browser.HTTPCredentials.Username != "" {
-		browser.HTTPCredentials.Username = scrub.Redacted
-	}
-	if browser.HTTPCredentials.Password != "" {
-		browser.HTTPCredentials.Password = scrub.Redacted
-	}
-	if browser.Proxy.Username != "" {
-		browser.Proxy.Username = scrub.Redacted
-	}
-	if browser.Proxy.Password != "" {
-		browser.Proxy.Password = scrub.Redacted
-	}
+	maskCredentialLeaf(&browser.HTTPCredentials.Username, showReferences)
+	maskCredentialLeaf(&browser.HTTPCredentials.Password, showReferences)
+	maskCredentialLeaf(&browser.Proxy.Username, showReferences)
+	maskCredentialLeaf(&browser.Proxy.Password, showReferences)
 	browser.Proxy.Server = rule.maskURL(browser.Proxy.Server)
 	for index := range browser.ClientCertificates {
-		if browser.ClientCertificates[index].Passphrase != "" {
-			browser.ClientCertificates[index].Passphrase = scrub.Redacted
-		}
+		maskCredentialLeaf(&browser.ClientCertificates[index].Passphrase, showReferences)
 	}
 	// The session leaves held only whole project-secret references before
 	// they were masked (the DSL requires that), so such a reference stays
@@ -534,7 +540,16 @@ func maskURLSecrets(raw string) string {
 	if masked == scrub.Redacted {
 		return masked
 	}
-	return scrub.ValueURL(masked, scrub.Policy{})
+	return scrub.ValueURLWithNames(masked, runtimeURLCredentialQueryName)
+}
+
+// runtimeURLCredentialQueryName reports a URL query or fragment name whose
+// value is a credential: a credential name (token, subscription-key, ...) or
+// a signature (a SAS sig=, X-Amz-Signature), the shapes the env value rule
+// recognizes. A bare code= stays readable (OAuth callbacks).
+func runtimeURLCredentialQueryName(name string) bool {
+	normalized := strings.ToLower(strings.TrimSpace(name))
+	return scrub.SensitiveName(name) || normalized == "sig" || strings.HasSuffix(normalized, "signature")
 }
 
 func isMaskedURLUserinfo(raw string) bool {
@@ -1532,6 +1547,21 @@ func reconcileScenarioRequestRuntimeSecrets(req *CreateScenarioRequest, existing
 		report := &runtimeReconcileReport{}
 		req.Groups[i].RuntimeSettings = reconcileGroupRuntimeSecretsReporting(req.Groups[i].RuntimeSettings, existingGroupRuntime(existing, req.Groups, i), report)
 		if err := report.err(runtimeReconcileGroupOwner(req.Groups[i].Name, i)); err != nil {
+			return err
+		}
+	}
+	return nil
+}
+
+// rejectAuthoredReservedScenarioRuntimeReferences applies the reserved-name
+// rule to a client-written scenario's root and group rows, against the rows
+// reconcileScenarioRequestRuntimeSecrets restores them from.
+func rejectAuthoredReservedScenarioRuntimeReferences(req *CreateScenarioRequest, existing *StoredScenario) error {
+	if err := rejectAuthoredReservedRuntimeSecretReferences("scenario", req.RuntimeSettings, existingRootRuntime(existing)); err != nil {
+		return err
+	}
+	for i := range req.Groups {
+		if err := rejectAuthoredReservedRuntimeSecretReferences(runtimeReconcileGroupOwner(req.Groups[i].Name, i), req.Groups[i].RuntimeSettings, existingGroupRuntime(existing, req.Groups, i)); err != nil {
 			return err
 		}
 	}

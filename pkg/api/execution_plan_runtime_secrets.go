@@ -304,7 +304,9 @@ func executionPlanTypedCredentialPaths(overrides *RuntimeSettingsOverride) []str
 func validateExecutionPlanRuntimeOverrideSecrets(overrides *RuntimeSettingsOverride) error {
 	paths := executionPlanTypedCredentialPaths(overrides)
 	if len(paths) == 0 {
-		return nil
+		// A plan row never holds a controller-reserved name, at a
+		// credential place or any other: no read returns one to echo.
+		return rejectAuthoredReservedRuntimeSecretReferences("entry", overrides, nil)
 	}
 	sort.Strings(paths)
 	return fmt.Errorf("entry runtime_overrides %s must be {{secret.NAME}} references to project credentials; typed passwords, tokens and URL credentials are not stored in execution plans", strings.Join(paths, ", "))

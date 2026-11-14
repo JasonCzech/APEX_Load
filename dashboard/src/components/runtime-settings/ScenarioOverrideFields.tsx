@@ -1,6 +1,7 @@
 import type { ReactNode } from 'react'
 import './ScenarioOverrideFields.css'
 import { RUNTIME_VALUE_PROVENANCE_LABELS, type RuntimeValueProvenance } from './canonicalRuntimeTaxonomy'
+import { isProjectSecretReference } from './protocolCredentialLeaves'
 import { formatOverrideEntryValue, parseTriStateSelectValue, REDACTED_SECRET, triStateSelectValue } from './scenarioOverrideValues'
 import { useValueBeforeTyping } from './useValueBeforeTyping'
 
@@ -119,6 +120,9 @@ export function SecretOverrideInput({ label, ariaLabel, value, inheritsValue, on
   const stored = value === REDACTED_SECRET
   const cleared = value === ''
   const emitFor = useValueBeforeTyping(value)
+  // The editor read keeps a project-secret reference readable; name the
+  // secret the field binds, since the password input hides it.
+  const boundSecret = value && isProjectSecretReference(value) ? /secret\.\s*([^}\s]+)/.exec(value)?.[1] : undefined
   const placeholder = stored
     ? 'Stored secret (unchanged)'
     : cleared
@@ -141,6 +145,7 @@ export function SecretOverrideInput({ label, ariaLabel, value, inheritsValue, on
         // stored secret, the cleared state the user chose, or inherit.
         onChange={event => onChange(emitFor(event.target.value))}
       />
+      {boundSecret && <span className="runtime-override-secret-reference">Uses project secret {boundSecret}</span>}
       {(stored || (inheritsValue && value === undefined)) && (
         <button type="button" className="link-button runtime-override-secret-clear" onClick={() => onChange('')}>
           {stored ? 'Clear stored secret' : 'Override with no value'}

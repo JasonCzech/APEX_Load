@@ -50,6 +50,75 @@ func rejectReservedRuntimeOverrideSecretReferences(overrides *RuntimeSettingsOve
 	return nil
 }
 
+// rejectAuthoredReservedRuntimeSecretReferences is the reserved-name rule for
+// a row a client wrote (a scenario save, a run create): a controller-reserved
+// reference is refused at any place unless prior (the stored row the request
+// is reconciled against) holds that same value at the same place, which is an
+// unchanged echo of a sealed leaf. Masked reads return such a leaf as
+// scrub.Redacted, and reconcile restores it, so an editor never needs one.
+// owner names the row in the refusal.
+func rejectAuthoredReservedRuntimeSecretReferences(owner string, incoming, prior *RuntimeSettingsOverride) error {
+	if incoming == nil {
+		return nil
+	}
+	held := runtimeOverrideStringValues(prior)
+	paths := make([]string, 0)
+	for path, value := range runtimeOverrideStringValues(incoming) {
+		if !textHasReservedRuntimeSecretReference(value) {
+			continue
+		}
+		if priorValue, ok := held[path]; ok && priorValue == value {
+			continue
+		}
+		paths = append(paths, path)
+	}
+	if len(paths) == 0 {
+		return nil
+	}
+	sort.Strings(paths)
+	return fmt.Errorf("%s runtime settings %s cannot author reserved internal secret references; keep masked credentials as %s or use a configured project secret with a non-reserved name", owner, strings.Join(paths, ", "), scrub.Redacted)
+}
+
+// runtimeOverrideStringValues lists every string of a row by its JSON place
+// (object keys and array indices joined by dots).
+func runtimeOverrideStringValues(overrides *RuntimeSettingsOverride) map[string]string {
+	values := map[string]string{}
+	if overrides == nil {
+		return values
+	}
+	payload, err := json.Marshal(overrides)
+	if err != nil {
+		return values
+	}
+	var root any
+	if json.Unmarshal(payload, &root) != nil {
+		return values
+	}
+	var walk func(prefix string, node any)
+	walk = func(prefix string, node any) {
+		join := func(key string) string {
+			if prefix == "" {
+				return key
+			}
+			return prefix + "." + key
+		}
+		switch value := node.(type) {
+		case map[string]any:
+			for key, child := range value {
+				walk(join(key), child)
+			}
+		case []any:
+			for index, child := range value {
+				walk(join(strconv.Itoa(index)), child)
+			}
+		case string:
+			values[prefix] = value
+		}
+	}
+	walk("", root)
+	return values
+}
+
 func isReservedRuntimeOverrideSecretReference(value string) bool {
 	trimmed := strings.TrimSpace(value)
 	match := runtimeOverrideSecretReferencePattern.FindStringSubmatch(trimmed)
