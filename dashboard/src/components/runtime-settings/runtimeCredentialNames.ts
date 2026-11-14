@@ -10,7 +10,8 @@ import { isCredentialLocatorName, isSensitiveCredentialPreviewName } from '../cr
 //     then SensitiveName). The broad import-time header heuristic
 //     (isSensitiveCredentialPreviewHeader) is deliberately not used: it
 //     flags Idempotency-Key or X-Auth-Mode, which the controller stores as typed.
-//   - isRuntimeSensitiveEnvKey: pkg/api sensitiveEnvKey.
+//   - isRuntimeSensitiveEnvKey: pkg/api sensitiveEnvKey (also native protocol
+//     property names, which the controller classifies by the env-key rule).
 // pkg/api/testdata/runtime_credential_vectors.json pins both sides.
 
 const TERMINAL_CAMEL_CREDENTIAL_NOUNS = new Set([
@@ -94,7 +95,17 @@ function identifierParts(name: string): string[] {
   return parts
 }
 
-/** pkg/scrub.SensitiveName. */
+/** pkg/credential.APIKeyQualifier: the part before a final "key" that makes the name an API key. */
+function apiKeyQualifier(word: string): boolean {
+  const lower = word.trim().toLowerCase()
+  return QUALIFIED_KEY_HEADER_WORDS.has(lower) || lower.endsWith('api')
+}
+
+/**
+ * pkg/scrub.SensitiveName: the stored-row rule (LegacySensitiveName), then
+ * a qualified final "key" and a credential suffix spanning the last two
+ * parts, so a separated name is classified alike in every letter case.
+ */
 export function isRuntimeSensitiveName(name: string): boolean {
   if (isSensitiveCredentialPreviewName(name)) return true
   if (isCredentialLocatorName(name)) return false
@@ -102,16 +113,28 @@ export function isRuntimeSensitiveName(name: string): boolean {
   if (parts.length === 0) return false
   const last = parts[parts.length - 1].toLowerCase()
   if (TERMINAL_CAMEL_CREDENTIAL_NOUNS.has(last)) return true
-  if (parts.length >= 2 && TERMINAL_CAMEL_CREDENTIAL_NOUNS.has(parts[parts.length - 2].toLowerCase() + last)) return true
-  return CONCATENATED_CREDENTIAL_SUFFIXES.some(suffix => last.endsWith(suffix))
+  if (parts.length < 2) return CONCATENATED_CREDENTIAL_SUFFIXES.some(suffix => last.endsWith(suffix))
+  const previous = parts[parts.length - 2].toLowerCase()
+  if (TERMINAL_CAMEL_CREDENTIAL_NOUNS.has(previous + last)) return true
+  if (CONCATENATED_CREDENTIAL_SUFFIXES.some(suffix => last.endsWith(suffix))) return true
+  if (last === 'key' && apiKeyQualifier(previous)) return true
+  return CONCATENATED_CREDENTIAL_SUFFIXES.some(suffix => (previous + last).endsWith(suffix))
 }
 
 /** pkg/credential qualifiedKeyHeader: Ocp-Apim-Subscription-Key, x-functions-key, x-rapidapi-key. */
 function qualifiedKeyHeader(lower: string): boolean {
   const parts = lower.split(/[-_. ]+/).filter(Boolean)
   if (parts.length < 2 || parts[parts.length - 1] !== 'key') return false
-  const qualifier = parts[parts.length - 2]
-  return QUALIFIED_KEY_HEADER_WORDS.has(qualifier) || qualifier.endsWith('api')
+  return apiKeyQualifier(parts[parts.length - 2])
+}
+
+/** pkg/credential.RuntimeCredentialEnvName: GITHUB_PAT, AUTH_JWT, DB_CREDS, SQL_CONN_STR. */
+export function isRuntimeCredentialEnvName(name: string): boolean {
+  const parts = name.trim().toUpperCase().split(/[-_. ]+/).filter(Boolean)
+  if (parts.length === 0) return false
+  const last = parts[parts.length - 1]
+  if (['PAT', 'JWT', 'BEARER', 'CREDS'].includes(last)) return true
+  return last === 'STR' && parts.length >= 2 && parts[parts.length - 2] === 'CONN'
 }
 
 /** scrub.Policy{}.SensitiveHeader, in any letter case. */
@@ -134,7 +157,7 @@ export function isReadableCredentialEnvName(name: string): boolean {
 
 /** pkg/api sensitiveEnvKey: a credential name, a readable one, or a DSN/connection-string name. */
 export function isRuntimeSensitiveEnvKey(name: string): boolean {
-  if (isRuntimeSensitiveName(name) || isReadableCredentialEnvName(name)) return true
+  if (isRuntimeSensitiveName(name) || isReadableCredentialEnvName(name) || isRuntimeCredentialEnvName(name)) return true
   const normalized = name.trim().toLowerCase().replace(/[-. ]/g, '_')
   return DSN_KEY_MARKERS.some(marker => normalized === marker || normalized.endsWith(`_${marker}`))
 }

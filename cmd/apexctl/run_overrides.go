@@ -366,10 +366,11 @@ func runtimeOverrideCredentials(o *cliRuntimeSettingsOverride) ([]string, error)
 		h := o.HTTP
 		authActive := h.Auth.Type != "" || h.Auth.Password != "" || h.Auth.Token != ""
 		entries = append(entries,
-			entry{"http.auth.username", h.Auth.Username, authActive},
+			entry{"http.auth.username", h.Auth.Username, authActive || cliSensitiveValue(h.Auth.Username)},
 			entry{"http.auth.password", h.Auth.Password, true},
 			entry{"http.auth.token", h.Auth.Token, true},
 			entry{"http.proxy.url", h.Proxy.URL, cliRootURLCarriesTypedCredential(h.Proxy.URL)},
+			entry{"http.proxy.pac_url", h.Proxy.PACURL, cliRootURLCarriesTypedCredential(h.Proxy.PACURL)},
 			entry{"http.proxy.username", h.Proxy.Username, true},
 			entry{"http.proxy.password", h.Proxy.Password, true},
 		)
@@ -635,7 +636,7 @@ var cliLegacyDSNEnvMarkers = []string{
 // cliSensitiveEnvKey mirrors the controller's sensitiveEnvKey (including
 // legacySensitiveEnvKey's DSN class).
 func cliSensitiveEnvKey(key string) bool {
-	if scrub.SensitiveName(key) || credential.SensitiveEnvName(key) {
+	if scrub.SensitiveName(key) || credential.SensitiveEnvName(key) || credential.RuntimeCredentialEnvName(key) {
 		return true
 	}
 	normalized := strings.NewReplacer("-", "_", ".", "_", " ", "_").Replace(strings.ToLower(strings.TrimSpace(key)))
@@ -773,17 +774,71 @@ func cliFreeTextCredentialParts(text string) []string {
 			}
 		}
 	}
+	pair := func(name, value string) bool {
+		if !material(value) {
+			return false
+		}
+		value = strings.TrimSpace(value)
+		return strings.EqualFold(name, "sig") && credential.MatchableNamedValue(name, value) ||
+			credential.SensitiveName(name) && !credential.NonCredentialName(name) && credential.MatchableNamedValue(name, value)
+	}
 	for _, match := range cliFreeTextAssignment.FindAllStringSubmatch(text, -1) {
 		name, value := match[1], strings.TrimSpace(match[2]+match[3]+match[4])
-		if !material(value) {
-			continue
-		}
-		if strings.EqualFold(name, "sig") && credential.MatchableNamedValue(name, value) ||
-			credential.SensitiveName(name) && !credential.NonCredentialName(name) && credential.MatchableNamedValue(name, value) {
+		if pair(name, value) {
 			parts = append(parts, value)
 		}
 	}
+	// The controller's importSettingNestedCredentialPairs: the name=value
+	// pairs an unquoted assignment value would otherwise swallow
+	// (next=https://h/c?token=..., a=b?sig=...). The text is split at
+	// whitespace, quotes and the query, fragment and parameter delimiters,
+	// and every '=' in a segment starts a pair.
+	segments := strings.FieldsFunc(text, func(r rune) bool {
+		switch r {
+		case '?', '#', '&', ';', ',', '"', '\'', ' ', '\t', '\n', '\r', '\v', '\f':
+			return true
+		}
+		return false
+	})
+	for _, segment := range segments {
+		for i := 0; i < len(segment); i++ {
+			if segment[i] != '=' {
+				continue
+			}
+			nameStart := i
+			for nameStart > 0 && cliFreeTextNameByte(segment[nameStart-1]) {
+				nameStart--
+			}
+			name := segment[nameStart:i]
+			if name == "" || !strings.EqualFold(name, "sig") && !credential.SensitiveName(name) {
+				continue
+			}
+			if value := cliTrimFreeTextToken(segment[i+1:]); pair(name, value) {
+				parts = append(parts, value)
+			}
+		}
+	}
 	return parts
+}
+
+func cliFreeTextNameByte(b byte) bool {
+	return b >= 'a' && b <= 'z' || b >= 'A' && b <= 'Z' || b >= '0' && b <= '9' || b == '_' || b == '.' || b == '-'
+}
+
+// cliTrimFreeTextToken is the controller's importSettingTrimToken: quotes and
+// punctuation, then unbalanced braces, are trimmed from the token's ends.
+func cliTrimFreeTextToken(token string) string {
+	token = strings.Trim(token, `"'(),;[]`)
+	open, closing := strings.Count(token, "{"), strings.Count(token, "}")
+	for closing > open && strings.HasSuffix(token, "}") {
+		token = token[:len(token)-1]
+		closing--
+	}
+	for open > closing && strings.HasPrefix(token, "{") {
+		token = token[1:]
+		open--
+	}
+	return strings.Trim(token, `"'(),;[]`)
 }
 
 // cliAuthorityUserinfo is the controller's importSettingAuthorityUserinfo:

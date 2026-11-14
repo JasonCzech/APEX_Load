@@ -466,6 +466,20 @@ describe('RuntimeSettingsGroupEditor protocol override tabs', () => {
     expect(lastRow()?.appium?.capabilities?.['appium:udid']).toBe('00008030')
   })
 
+  it('keeps a decimal point typed into a numeric capability (12.5)', () => {
+    const group: RuntimeEditorGroup = { name: 'Device', scriptId: 'a1', protocol: 'appium', scriptConfig: { base_url: '', appium: { capabilities: { 'appium:newCommandTimeout': 60 } } } }
+    mount({ group })
+    clickTab('Appium')
+    const timeout = container.querySelector('input[aria-label="Desired device capabilities appium:newCommandTimeout value"]') as HTMLInputElement
+    setInput(timeout, '')
+    typeInto(timeout, '12.5')
+    expect(timeout.value).toBe('12.5')
+    expect(timeout.getAttribute('aria-invalid')).toBeNull()
+    expect(lastRow()?.appium?.capabilities?.['appium:newCommandTimeout']).toBe(12.5)
+    blur(timeout)
+    expect(timeout.value).toBe('12.5')
+  })
+
   it('shows a removed inherited map key with Reset to inherited', () => {
     mount({ group: KAFKA_GROUP })
     clickTab('Kafka')

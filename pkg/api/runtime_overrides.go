@@ -148,7 +148,7 @@ func protectRuntimeOverrideSecretsSealing(scope, sealScope string, groupIndex in
 			return value, nil
 		}
 		if runtimeOverrideAnySecretPattern.MatchString(value) {
-			return "", fmt.Errorf("runtime override %s mixes literal material with a secret reference; use one exact {{secret.NAME}} reference", path)
+			return "", fmt.Errorf("runtime override %s mixes literal material with a secret reference; enter only {{secret.NAME}} references (with at most a scheme such as Bearer, cookie names or URL parts around them) or a typed value", path)
 		}
 		if strings.EqualFold(strings.TrimSpace(value), scrub.Redacted) {
 			if !deferRedacted {
@@ -196,7 +196,9 @@ func protectRuntimeOverrideSecretsSealing(scope, sealScope string, groupIndex in
 	if protected.HTTP != nil {
 		http := protected.HTTP
 		authActive := http.Auth.Type != "" || http.Auth.Password != "" || http.Auth.Token != ""
-		http.Auth.Username, err = protect("http.auth.username", http.Auth.Username, authActive)
+		// A credential-shaped username is sealed as the masked read hides
+		// it, as for the SOAP UsernameToken.
+		http.Auth.Username, err = protect("http.auth.username", http.Auth.Username, authActive || sensitiveEnvValue(http.Auth.Username))
 		if err != nil {
 			return nil, nil, false, err
 		}
@@ -209,6 +211,12 @@ func protectRuntimeOverrideSecretsSealing(scope, sealScope string, groupIndex in
 			return nil, nil, false, err
 		}
 		http.Proxy.URL, err = protect("http.proxy.url", http.Proxy.URL, runtimeRootURLCarriesTypedCredential(http.Proxy.URL))
+		if err != nil {
+			return nil, nil, false, err
+		}
+		// A PAC file URL carries proxy credentials in its userinfo or query
+		// like the proxy URL; the plan write rule refuses it typed too.
+		http.Proxy.PACURL, err = protect("http.proxy.pac_url", http.Proxy.PACURL, runtimeRootURLCarriesTypedCredential(http.Proxy.PACURL))
 		if err != nil {
 			return nil, nil, false, err
 		}

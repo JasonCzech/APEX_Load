@@ -15,6 +15,7 @@ import (
 	"path/filepath"
 	"reflect"
 	"regexp"
+	"slices"
 	"sort"
 	"strconv"
 	"strings"
@@ -682,6 +683,71 @@ func TestRuntimeOverrideCredentialsMatchSharedVectors(t *testing.T) {
 				t.Fatalf("credential row %v listed no credential", vector.TypedPaths)
 			}
 		})
+	}
+}
+
+// The CLI classifies env names as the controller's sensitiveEnvKey does
+// (pkg/api/testdata/runtime_credential_vectors.json env_names).
+func TestRuntimeOverrideEnvNamesMatchSharedVectors(t *testing.T) {
+	raw, err := os.ReadFile(filepath.Join("..", "..", "pkg", "api", "testdata", "runtime_credential_vectors.json"))
+	if err != nil {
+		t.Fatal(err)
+	}
+	var vectors struct {
+		EnvNames []struct {
+			Name      string `json:"name"`
+			Sensitive bool   `json:"sensitive"`
+		} `json:"env_names"`
+	}
+	if err := json.Unmarshal(raw, &vectors); err != nil || len(vectors.EnvNames) == 0 {
+		t.Fatalf("decode vectors: %v", err)
+	}
+	for _, vector := range vectors.EnvNames {
+		if got := cliSensitiveEnvKey(vector.Name); got != vector.Sensitive {
+			t.Errorf("cliSensitiveEnvKey(%q) = %v, want %v", vector.Name, got, vector.Sensitive)
+		}
+	}
+}
+
+// The CLI classifies free-text protocol values and env value shapes as the
+// controller does, and lists a nested literal for scrubbing.
+func TestRuntimeOverrideFreeTextMatchesSharedVectors(t *testing.T) {
+	raw, err := os.ReadFile(filepath.Join("..", "..", "pkg", "api", "testdata", "runtime_credential_vectors.json"))
+	if err != nil {
+		t.Fatal(err)
+	}
+	var vectors struct {
+		FreeText []struct {
+			Key        string `json:"key"`
+			Value      string `json:"value"`
+			Capability bool   `json:"capability"`
+			Carries    bool   `json:"carries"`
+			Literal    string `json:"literal"`
+		} `json:"free_text"`
+		EnvValues []struct {
+			Value     string `json:"value"`
+			Sensitive bool   `json:"sensitive"`
+		} `json:"env_values"`
+	}
+	if err := json.Unmarshal(raw, &vectors); err != nil || len(vectors.FreeText) == 0 || len(vectors.EnvValues) == 0 {
+		t.Fatalf("decode vectors: %v", err)
+	}
+	for _, vector := range vectors.FreeText {
+		bearing := cliFreeTextSecretBearing(vector.Key, vector.Value)
+		if vector.Capability {
+			bearing = bearing || cliCredentialCapabilityKey(vector.Key) && !cliRuntimeOverrideExactSecretPattern.MatchString(strings.TrimSpace(vector.Value))
+		}
+		if bearing != vector.Carries {
+			t.Errorf("free text (%q, %q, capability=%v) = %v, want %v", vector.Key, vector.Value, vector.Capability, bearing, vector.Carries)
+		}
+		if vector.Literal != "" && !slices.Contains(cliFreeTextCredentialParts(vector.Value), vector.Literal) {
+			t.Errorf("free text %q: literal %q not listed for scrubbing (got %q)", vector.Value, vector.Literal, cliFreeTextCredentialParts(vector.Value))
+		}
+	}
+	for _, vector := range vectors.EnvValues {
+		if got := cliSensitiveValue(vector.Value); got != vector.Sensitive {
+			t.Errorf("cliSensitiveValue(%q) = %v, want %v", vector.Value, got, vector.Sensitive)
+		}
 	}
 }
 

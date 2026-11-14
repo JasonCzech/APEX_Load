@@ -6,6 +6,7 @@ import { KAFKA_EVENTHUBS_PROFILE_DEFAULTS, protocolOverrideProfileDefault, PROTO
 interface CatalogEntry {
   path: string
   label: string
+  type: string
   options?: string[]
 }
 
@@ -18,10 +19,12 @@ async function loadCatalog(): Promise<CatalogEntry[]> {
   for (const match of source.matchAll(/\{\s*\n\s*Path:\s*"config\.([^"]+)",([\s\S]*?)\n\t\},/g)) {
     const body = match[2]
     const label = /\bLabel:\s*"([^"]*)"/.exec(body)?.[1] ?? ''
+    const type = /\bType:\s*ConfigFieldType(\w+)/.exec(body)?.[1] ?? ''
     const options = /\bOptions:\s*\[\]string\{([^}]*)\}/.exec(body)?.[1]
     entries.push({
       path: match[1],
       label,
+      type,
       // The catalog's "" choice is kept: it is an explicit none, distinct from Inherit.
       options: options === undefined ? undefined : Array.from(options.matchAll(/"([^"]*)"/g), option => option[1]),
     })
@@ -69,6 +72,35 @@ describe('protocol override field specs parity with pkg/dsl/config_catalog.go', 
         }
       }
     }
+  })
+
+  // The editor control follows the catalog Type: a Boolean becomes a
+  // three-state toggle, a number a numeric field, and so on. A String has
+  // several controls (credential kinds, URL, multi-line text), and a String
+  // with catalog Options, or with options the validator alone enforces
+  // (PROTOCOL_OVERRIDE_VALIDATOR_OPTIONS), is a select of them.
+  it('renders each field with a control its catalog type allows', async () => {
+    const allowed: Record<string, string[]> = {
+      Boolean: ['bool'],
+      Int: ['number'],
+      Float: ['number'],
+      Select: ['select'],
+      String: ['text', 'textarea', 'secret', 'identity', 'url', 'secret_name'],
+      StringList: ['list', 'brokers'],
+      KeyValueMap: ['map', 'capabilities'],
+      Object: ['capabilities'],
+    }
+    const catalog = new Map((await loadCatalog()).map(entry => [entry.path, entry]))
+    const mismatches: string[] = []
+    for (const specs of Object.values(PROTOCOL_OVERRIDE_FIELD_SPECS)) {
+      for (const spec of specs) {
+        const entry = catalog.get(spec.path)
+        if (!entry || spec.unsupported) continue
+        const kinds = [...(allowed[entry.type] ?? []), ...(entry.type === 'String' && (entry.options || PROTOCOL_OVERRIDE_VALIDATOR_OPTIONS[spec.path]) ? ['select'] : [])]
+        if (!kinds.includes(spec.kind)) mismatches.push(`${spec.path}: ${entry.type} as ${spec.kind}`)
+      }
+    }
+    expect(mismatches).toEqual([])
   })
 
   it('uses only paths the API accepts in override_fields', () => {

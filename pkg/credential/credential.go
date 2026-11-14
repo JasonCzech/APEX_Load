@@ -263,11 +263,18 @@ func qualifiedKeyHeader(lower string) bool {
 	if len(parts) < 2 || parts[len(parts)-1] != "key" {
 		return false
 	}
-	qualifier := parts[len(parts)-2]
-	if _, ok := qualifiedKeyHeaderWords[qualifier]; ok {
+	return APIKeyQualifier(parts[len(parts)-2])
+}
+
+// APIKeyQualifier reports whether word, the name part before a final "key",
+// makes the name an API key: qualifiedKeyHeaderWords, or a word ending in
+// "api" (x-rapidapi-key). It compares in any letter case.
+func APIKeyQualifier(word string) bool {
+	word = strings.ToLower(strings.TrimSpace(word))
+	if _, ok := qualifiedKeyHeaderWords[word]; ok {
 		return true
 	}
-	return strings.HasSuffix(qualifier, "api")
+	return strings.HasSuffix(word, "api")
 }
 
 // CookieHeader reports whether name carries HTTP cookie state.

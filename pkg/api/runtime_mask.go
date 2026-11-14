@@ -46,8 +46,10 @@ type managedTestMaskOptions struct {
 // and so its value must be redacted before it leaves the server.
 func sensitiveEnvKey(name string) bool {
 	// A readable name an import wrote for a credential (API_TKN for
-	// API_TOKEN) is one too.
-	return credential.SensitiveEnvName(name) || legacySensitiveEnvKey(name)
+	// API_TOKEN), an env-only abbreviation (GITHUB_PAT, SQL_CONN_STR) and a
+	// qualified key (LICENSE_KEY) are ones too.
+	return credential.SensitiveEnvName(name) || credential.RuntimeCredentialEnvName(name) ||
+		scrub.SensitiveName(name) || legacySensitiveEnvKey(name)
 }
 
 // legacySensitiveEnvKey is the rule stored rows were classified by before
@@ -56,7 +58,7 @@ func sensitiveEnvKey(name string) bool {
 // that repair keeps this rule: a stored CRED_ID or API_TKN literal written
 // under it is kept, while new saves use sensitiveEnvKey.
 func legacySensitiveEnvKey(name string) bool {
-	if scrub.SensitiveName(name) {
+	if scrub.LegacySensitiveName(name) {
 		return true
 	}
 	normalized := strings.NewReplacer("-", "_", ".", "_", " ", "_").Replace(strings.ToLower(strings.TrimSpace(name)))
@@ -222,6 +224,7 @@ func maskHTTPSecrets(http *dsl.HTTPConfig) {
 		http.Proxy.Password = scrub.Redacted
 	}
 	http.Proxy.URL = maskURLSecrets(http.Proxy.URL)
+	http.Proxy.PACURL = maskURLSecrets(http.Proxy.PACURL)
 	for name, value := range http.DefaultHeaders {
 		if value != "" && runtimeHTTPHeaderSecretBearing(name, value) {
 			if strings.EqualFold(strings.TrimSpace(name), "Cookie") {
@@ -874,11 +877,12 @@ func reconcileHTTPSecrets(incoming, prior *dsl.HTTPConfig) {
 	if incoming.Proxy.Password == scrub.Redacted {
 		incoming.Proxy.Password = priorProxyPassword
 	}
-	priorProxyURL := ""
+	priorProxyURL, priorPACURL := "", ""
 	if prior != nil {
-		priorProxyURL = prior.Proxy.URL
+		priorProxyURL, priorPACURL = prior.Proxy.URL, prior.Proxy.PACURL
 	}
 	incoming.Proxy.URL = reconcileMaskedURL(incoming.Proxy.URL, priorProxyURL)
+	incoming.Proxy.PACURL = reconcileMaskedURL(incoming.Proxy.PACURL, priorPACURL)
 	for name, value := range incoming.DefaultHeaders {
 		priorValue, hasPrior := caseInsensitiveMapValue(priorDefaultHeaders(prior), name)
 		if strings.EqualFold(strings.TrimSpace(name), "Cookie") && value != scrub.Redacted && value != "" {

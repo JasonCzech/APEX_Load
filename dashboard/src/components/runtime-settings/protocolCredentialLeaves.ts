@@ -1,5 +1,6 @@
 import type { RuntimeProtocolOverrideSections, RuntimeProtocolSectionKey } from '../../types/runtimeSettings'
 import { REDACTED_SECRET as REDACTED } from './scenarioOverrideValues'
+import { isCredentialLocatorName, isSensitiveCredentialPreviewName } from '../credentialPreviewPolicy'
 import { isRuntimeSensitiveEnvKey, isRuntimeSensitiveHeader, isRuntimeSensitiveName } from './runtimeCredentialNames'
 
 // Client mirror of the native protocol credential leaves
@@ -192,6 +193,49 @@ export function textCarriesCredential(text: string): boolean {
     const value = match[2] ?? match[3] ?? match[4] ?? ''
     if (!value || isProjectSecretReference(value)) continue
     if (isRuntimeSensitiveName(match[1])) return true
+  }
+  return nestedCredentialPair(text)
+}
+
+/** pkg/credential.PasswordLikeName: a value under such a name is a secret however short. */
+function passwordLikeName(name: string): boolean {
+  const normalized = name.toLowerCase().replace(/[^a-z0-9]+/g, '')
+  if (normalized === 'pw') return true
+  if (['password', 'passwd', 'passcode', 'passphrase', 'secret'].some(word => normalized.includes(word))) return true
+  return ['pwd', 'pass', 'pin', 'otp'].some(word => normalized.endsWith(word))
+}
+
+/** importSettingTrimToken: quotes and punctuation, then unbalanced braces, off the ends. */
+function trimToken(token: string): string {
+  const strip = (value: string) => value.replace(/^["'(),;[\]]+|["'(),;[\]]+$/g, '')
+  let out = strip(token)
+  let open = (out.match(/\{/g) ?? []).length
+  let closing = (out.match(/\}/g) ?? []).length
+  while (closing > open && out.endsWith('}')) { out = out.slice(0, -1); closing -= 1 }
+  while (open > closing && out.startsWith('{')) { out = out.slice(1); open -= 1 }
+  return strip(out)
+}
+
+const NAME_CHAR = /[A-Za-z0-9_.-]/
+
+/**
+ * importSettingNestedCredentialPairs: a name=value pair an unquoted
+ * assignment value would otherwise swallow (next=https://h/c?token=..., a=b?sig=...).
+ */
+function nestedCredentialPair(text: string): boolean {
+  for (const segment of text.split(/[?#&;,"'\s]+/)) {
+    for (let index = 0; index < segment.length; index += 1) {
+      if (segment[index] !== '=') continue
+      let start = index
+      while (start > 0 && NAME_CHAR.test(segment[start - 1])) start -= 1
+      const name = segment.slice(start, index)
+      const sig = name.toLowerCase() === 'sig'
+      if (!name || (!sig && !isSensitiveCredentialPreviewName(name))) continue
+      const value = trimToken(segment.slice(index + 1)).trim()
+      if (!value || EXACT_REFERENCE.test(value)) continue
+      if (!sig && isCredentialLocatorName(name)) continue
+      if (value.length >= 4 || passwordLikeName(name)) return true
+    }
   }
   return false
 }

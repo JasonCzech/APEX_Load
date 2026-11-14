@@ -2,12 +2,15 @@ import { describe, expect, it } from 'vitest'
 
 import type { PartialRuntimeSettingsOverride } from '../../types/runtimeSettings'
 import { planEntryTypedCredentialPaths } from '../executionPlanRuntimeSecrets'
-import { isRuntimeSensitiveEnvKey, isRuntimeSensitiveHeader } from './runtimeCredentialNames'
+import { freeTextSecretBearing, isCredentialShapedValue } from './protocolCredentialLeaves'
+import { isRuntimeSensitiveEnvKey, isRuntimeSensitiveHeader, isRuntimeSensitiveName } from './runtimeCredentialNames'
 
 interface CredentialVectors {
-  plan_rows: { name: string, typed_paths: string[], client?: boolean, row: PartialRuntimeSettingsOverride }[]
+  plan_rows: { name: string, typed_paths: string[], row: PartialRuntimeSettingsOverride }[]
   header_names: { name: string, sensitive: boolean }[]
   env_names: { name: string, sensitive: boolean }[]
+  free_text: { key: string, value: string, capability?: boolean, carries: boolean }[]
+  env_values: { value: string, sensitive: boolean, server_only?: boolean }[]
 }
 
 // The server's vectors are read at run time (pkg/api reads the same file), so
@@ -23,9 +26,11 @@ async function loadVectors(): Promise<CredentialVectors> {
 }
 
 describe('runtime credential vectors shared with the server', () => {
+  // Every row: the dashboard mirrors the plan write rule itself (a row's
+  // cli: false only leaves it out of the apexctl check).
   it('flags the same plan entry paths as the server', async () => {
     const vectors = await loadVectors()
-    for (const vector of vectors.plan_rows.filter(row => row.client !== false)) {
+    for (const vector of vectors.plan_rows) {
       expect([...planEntryTypedCredentialPaths(vector.row)].sort(), vector.name).toEqual([...vector.typed_paths].sort())
     }
   })
@@ -43,6 +48,37 @@ describe('runtime credential vectors shared with the server', () => {
     const vectors = await loadVectors()
     for (const vector of vectors.env_names) {
       expect(isRuntimeSensitiveEnvKey(vector.name), vector.name).toBe(vector.sensitive)
+    }
+  })
+
+  it('classifies free-text protocol values like the server', async () => {
+    const vectors = await loadVectors()
+    expect(vectors.free_text.length).toBeGreaterThan(0)
+    for (const vector of vectors.free_text) {
+      expect(freeTextSecretBearing(vector.key, vector.value, vector.capability ?? false), `${vector.key}=${vector.value}`).toBe(vector.carries)
+    }
+  })
+
+  // A server-only shape (a JWT, a high-entropy token found by scrub.Value)
+  // is deliberately not mirrored: the server refuses it at save.
+  it('classifies env value shapes like the server, except the server-only ones', async () => {
+    const vectors = await loadVectors()
+    expect(vectors.env_values.length).toBeGreaterThan(0)
+    for (const vector of vectors.env_values) {
+      expect(isCredentialShapedValue(vector.value), vector.value).toBe(vector.server_only ? false : vector.sensitive)
+    }
+  })
+
+  it('classifies separated credential names alike in every letter case', () => {
+    for (const name of ['X-RapidAPI-Key', 'Ocp-Apim-Subscription-Key', 'x-functions-key', 'SIGNING_KEY', 'client-secret']) {
+      for (const spelling of [name, name.toLowerCase(), name.toUpperCase()]) {
+        expect(isRuntimeSensitiveName(spelling), spelling).toBe(true)
+      }
+    }
+    for (const name of ['Idempotency-Key', 'Sec-WebSocket-Key', 'partition.key', 'sort_key', 'X-Request-Id']) {
+      for (const spelling of [name, name.toLowerCase(), name.toUpperCase()]) {
+        expect(isRuntimeSensitiveName(spelling), spelling).toBe(false)
+      }
     }
   })
 })

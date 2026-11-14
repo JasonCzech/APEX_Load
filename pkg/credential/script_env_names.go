@@ -109,6 +109,30 @@ func SensitiveEnvName(name string) bool {
 	return SensitiveName(name) || ReadableCredentialEnvName(name)
 }
 
+// RuntimeCredentialEnvName reports an environment variable name that names
+// credential material by an env-only abbreviation: a final PAT, JWT, BEARER
+// or CREDS component (GITHUB_PAT, AUTH_JWT, DB_CREDS), or a CONN_STR suffix
+// (SQL_CONN_STR). Runtime override saves (pkg/api sensitiveEnvKey) and
+// apexctl seal or warn on such a typed value. It is not part of
+// SensitiveEnvName or SensitiveName, which imports and evidence scrubbers use
+// on arbitrary names, and a word that is not last (JWT_ISSUER, PAT_EXPIRY)
+// names a property of the credential.
+func RuntimeCredentialEnvName(name string) bool {
+	parts := strings.FieldsFunc(strings.ToUpper(strings.TrimSpace(name)), func(r rune) bool {
+		return r == '_' || r == '-' || r == '.' || r == ' '
+	})
+	if len(parts) == 0 {
+		return false
+	}
+	switch parts[len(parts)-1] {
+	case "PAT", "JWT", "BEARER", "CREDS":
+		return true
+	case "STR":
+		return len(parts) >= 2 && parts[len(parts)-2] == "CONN"
+	}
+	return false
+}
+
 // ScriptEnvKey converts an authored field or header name into the {{env.KEY}}
 // name an import suggests for it: EnvKey's form, made readable by scripts.
 func ScriptEnvKey(name string) string {

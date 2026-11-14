@@ -41,6 +41,8 @@ func TestValidateExecutionPlanRejectsTypedRuntimeCredentials(t *testing.T) {
 		{"cookie header", "http.default_header_list.Cookie", map[string]any{"http": map[string]any{"default_header_list": []map[string]string{{"name": "Cookie", "value": "sid=hunter2"}}}}},
 		{"base url query credential", "base_url", map[string]any{"base_url": "https://api.example.test/?access_token=hunter2"}},
 		{"browser http credentials", "browser_config.http_credentials.password", map[string]any{"browser_config": map[string]any{"http_credentials": map[string]any{"username": "ops", "password": "hunter2"}}}},
+		{"http proxy pac url userinfo", "http.proxy.pac_url", map[string]any{"http": map[string]any{"proxy": map[string]any{"pac_url": "https://ops:hunter2@pac.example.test/proxy.pac"}}}},
+		{"browser proxy server userinfo", "browser_config.proxy.server", map[string]any{"browser_config": map[string]any{"proxy": map[string]any{"server": "http://ops:hunter2@proxy.example.test:3128"}}}},
 		{"browser proxy password", "browser_config.proxy.password", map[string]any{"browser_config": map[string]any{"proxy": map[string]any{"server": "http://proxy.example.test:8080", "password": "hunter2"}}}},
 		{"browser certificate passphrase", "browser_config.client_certificates.0.passphrase", map[string]any{"browser_config": map[string]any{"client_certificates": []map[string]any{{"origin": "https://app.example.test", "passphrase": "hunter2"}}}}},
 		{"java vm parameter", "java_vuser.additional_vm_parameters.0", map[string]any{"java_vuser": map[string]any{"additional_vm_parameters": []string{"-Djavax.net.ssl.keyStorePassword=hunter2"}}}},
@@ -540,6 +542,26 @@ func TestExecutionPlanApprovalHashCoversRuntimeOverridesSchema(t *testing.T) {
 	}
 	if err := server.runner.validateExecutionPlanApprovalMaterialization(plan.ID, "run-1", approval); err == nil {
 		t.Fatal("approval granted over the schema-0 row still covers the schema-1 row")
+	}
+	// Editing the row's content (here a reference to another secret) is a
+	// different plan too: the approval no longer covers it.
+	edited, err := store.GetExecutionPlan(plan.ID)
+	if err != nil || edited == nil {
+		t.Fatalf("GetExecutionPlan: %v", err)
+	}
+	approval.PlanContentHash = server.runner.executionPlanApprovalContentHash(edited)
+	if err := store.SaveExecutionPlanApproval(approval); err != nil {
+		t.Fatalf("SaveExecutionPlanApproval: %v", err)
+	}
+	if err := server.runner.validateExecutionPlanApprovalMaterialization(plan.ID, "run-1", approval); err != nil {
+		t.Fatalf("approval over the current row: %v", err)
+	}
+	edited.Entries[0].RuntimeOverrides = json.RawMessage(`{"database":{"driver":"postgres","dsn":"{{secret.OTHER_DSN}}"}}`)
+	if err := store.SaveExecutionPlan(edited); err != nil {
+		t.Fatalf("SaveExecutionPlan: %v", err)
+	}
+	if err := server.runner.validateExecutionPlanApprovalMaterialization(plan.ID, "run-1", approval); err == nil {
+		t.Fatal("approval granted over one row content still covers an edited row")
 	}
 	// Schema 0 adds nothing to the fingerprint, so approvals stored before
 	// the schema existed keep their hash.

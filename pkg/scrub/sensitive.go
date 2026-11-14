@@ -39,7 +39,45 @@ var concatenatedCredentialSuffixes = []string{
 // eddauthenticationtoken), including percent-encoded names, while avoiding
 // substring false positives on non-credential descriptors (tokenURL,
 // apiTokenCount, businessTokenLabel).
+//
+// A name is classified alike in every letter case when its parts are
+// separated (x-rapidapi-key, X-RapidAPI-Key, X-RAPIDAPI-KEY), and a final
+// "key" qualified as an API key (Ocp-Apim-Subscription-Key, licenseKey,
+// x-functions-key; see credential.APIKeyQualifier) is credential material,
+// while a bare *-key name (Idempotency-Key, partition.key) is not.
 func SensitiveName(name string) bool {
+	if LegacySensitiveName(name) {
+		return true
+	}
+	if credential.NonCredentialName(name) {
+		return false
+	}
+	parts := splitSensitiveIdentifierParts(name)
+	if len(parts) < 2 {
+		return false
+	}
+	last := strings.ToLower(parts[len(parts)-1])
+	previous := strings.ToLower(parts[len(parts)-2])
+	if last == "key" && credential.APIKeyQualifier(previous) {
+		return true
+	}
+	// A lower-case spelling loses the camelCase boundary inside a part
+	// (rapidapi), so a credential suffix spanning the last two parts counts
+	// as it does in the camelCase spelling (RapidAPI-Key).
+	compound := previous + last
+	for _, suffix := range concatenatedCredentialSuffixes {
+		if strings.HasSuffix(compound, suffix) {
+			return true
+		}
+	}
+	return false
+}
+
+// LegacySensitiveName is SensitiveName as it was before the case-folded and
+// qualified-key rules. It is frozen: pkg/api classifies stored runtime rows
+// (legacySensitiveEnvKey) and their library hashes by it, so a stored row is
+// never repaired or re-hashed under a rule it was not written under.
+func LegacySensitiveName(name string) bool {
 	if credential.SensitiveName(name) {
 		return true
 	}

@@ -2,6 +2,7 @@ package api
 
 import (
 	"encoding/json"
+	"net/http"
 	"os"
 	"slices"
 	"sort"
@@ -29,6 +30,16 @@ type runtimeCredentialVectors struct {
 		Name      string `json:"name"`
 		Sensitive bool   `json:"sensitive"`
 	} `json:"env_names"`
+	FreeText []struct {
+		Key        string `json:"key"`
+		Value      string `json:"value"`
+		Capability bool   `json:"capability"`
+		Carries    bool   `json:"carries"`
+	} `json:"free_text"`
+	EnvValues []struct {
+		Value     string `json:"value"`
+		Sensitive bool   `json:"sensitive"`
+	} `json:"env_values"`
 }
 
 func loadRuntimeCredentialVectors(t *testing.T) runtimeCredentialVectors {
@@ -41,7 +52,7 @@ func loadRuntimeCredentialVectors(t *testing.T) runtimeCredentialVectors {
 	if err := json.Unmarshal(raw, &vectors); err != nil {
 		t.Fatal(err)
 	}
-	if len(vectors.PlanRows) == 0 || len(vectors.HeaderNames) == 0 || len(vectors.EnvNames) == 0 {
+	if len(vectors.PlanRows) == 0 || len(vectors.HeaderNames) == 0 || len(vectors.EnvNames) == 0 || len(vectors.FreeText) == 0 || len(vectors.EnvValues) == 0 {
 		t.Fatal("runtime credential vectors are empty")
 	}
 	return vectors
@@ -110,6 +121,41 @@ func TestRuntimeCredentialVectorsEnvNames(t *testing.T) {
 	}
 }
 
+// Free-text protocol values (properties, metadata, capabilities) are
+// classified alike by the controller, apexctl and the dashboard, including a
+// literal pair nested in a URL query after a reference.
+func TestRuntimeCredentialVectorsFreeText(t *testing.T) {
+	for _, vector := range loadRuntimeCredentialVectors(t).FreeText {
+		if got := runtimeFreeTextSecretBearing(vector.Key, vector.Value, vector.Capability); got != vector.Carries {
+			t.Errorf("runtimeFreeTextSecretBearing(%q, %q, %v) = %v, want %v", vector.Key, vector.Value, vector.Capability, got, vector.Carries)
+		}
+	}
+}
+
+func TestRuntimeCredentialVectorsEnvValues(t *testing.T) {
+	for _, vector := range loadRuntimeCredentialVectors(t).EnvValues {
+		if got := sensitiveEnvValue(vector.Value); got != vector.Sensitive {
+			t.Errorf("sensitiveEnvValue(%q) = %v, want %v", vector.Value, got, vector.Sensitive)
+		}
+	}
+}
+
+// Native protocol property names (JMS, Kafka, AMQP properties) are
+// classified by the env-key rule, so a typed value under a credential
+// property name is sealed whatever its letter case.
+func TestRuntimeCredentialVectorsPropertyNamesInEveryCase(t *testing.T) {
+	for _, vector := range loadRuntimeCredentialVectors(t).EnvNames {
+		if got := runtimeFreeTextSecretBearing(vector.Name, "abc123", false); got != vector.Sensitive {
+			t.Errorf("property %q typed value classified %v, want %v", vector.Name, got, vector.Sensitive)
+		}
+	}
+	for _, name := range []string{"X-RapidAPI-Key", "x-rapidapi-key", "Ocp-Apim-Subscription-Key", "ocp-apim-subscription-key"} {
+		if !runtimeFreeTextSecretBearing(name, "abc123", false) {
+			t.Errorf("property %q typed value not classified as a credential", name)
+		}
+	}
+}
+
 // A plan entry override of references only reaches the compiled script of
 // the test the entry creates verbatim, with nothing sealed.
 func TestExecutionPlanReferenceRowsCompileIntoTheEntryTest(t *testing.T) {
@@ -156,6 +202,44 @@ func TestExecutionPlanReferenceRowsCompileIntoTheEntryTest(t *testing.T) {
 	compiled, _ := json.Marshal(config)
 	if strings.Contains(string(compiled), runtimeOverrideSecretPrefix) {
 		t.Fatalf("a plan-accepted row sealed a controller secret: %s", compiled)
+	}
+}
+
+// A masked plan read cannot be saved back (the placeholder is refused at
+// write), and a stored legacy row with a typed credential still runs: the
+// run seals the values into controller secrets, never compiles them in place.
+func TestExecutionPlanMaskedAndLegacyTypedRowsReachTheRun(t *testing.T) {
+	masked := `{"http":{"auth":{"type":"basic","username":"alice","password":"[REDACTED]"}}}`
+	if status, message := validateExecutionPlanRow(t, mustDecodeJSONMap(t, masked)); status != http.StatusBadRequest || !strings.Contains(message, "http.auth.password") {
+		t.Fatalf("masked echo validation = (%d, %q), want 400 naming http.auth.password", status, message)
+	}
+	server, _ := newRuntimeOverrideTestServer(t)
+	t.Cleanup(server.runner.beginShutdown)
+	server.runner.StoreScript(httpScript("plan-script", "Plan"))
+	scenario, err := server.runner.StoreScenario(CreateScenarioRequest{
+		Name: "Plan scenario", Duration: "1m",
+		Groups: []CreateGroupEntry{{Name: "A", ScriptID: "plan-script", VUsers: 1}},
+	})
+	if err != nil {
+		t.Fatal(err)
+	}
+	legacy := `{"http":{"auth":{"type":"basic","username":"alice","password":"hunter2"}}}`
+	req, err := buildPlanEntryCreateRequest("plan", storage.DefaultProjectID, nil, storage.ExecutionPlanEntry{ScenarioID: scenario.ID, RuntimeOverrides: json.RawMessage(legacy)})
+	if err != nil {
+		t.Fatal(err)
+	}
+	test, err := server.runner.CreateTest(req)
+	if err != nil {
+		t.Fatalf("CreateTest from a stored legacy row: %v", err)
+	}
+	// An active auth block's username is sealed with its password.
+	auth := test.Groups[0].script.Config.HTTP.Auth
+	if !strings.Contains(auth.Username, runtimeOverrideSecretPrefix) || !strings.Contains(auth.Password, runtimeOverrideSecretPrefix) {
+		t.Fatalf("compiled auth = %+v, want the credential pair sealed", auth)
+	}
+	compiled, _ := json.Marshal(test.Groups[0].script.Config)
+	if strings.Contains(string(compiled), "hunter2") || strings.Contains(string(compiled), "alice") {
+		t.Fatalf("compiled config holds the typed credential: %s", compiled)
 	}
 }
 

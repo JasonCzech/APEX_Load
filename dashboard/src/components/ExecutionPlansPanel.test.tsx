@@ -1151,10 +1151,18 @@ describe('ExecutionPlansPanel', () => {
       await clickIn(dialog, 'Apply to entry')
       expect(dialog.querySelector('[role="alert"]')?.textContent).toContain('{{secret.NAME}}')
       await clickIn(dialog, 'Cancel')
+      // The server refuses a row that still holds the placeholder
+      // (validateExecutionPlanRuntimeOverrideRedactions), so the save fails
+      // until the masked password is replaced, and the editor says why.
+      const refusal = 'entry runtime_overrides soap.ws_security.username_token.password still hold the [REDACTED] placeholder from a masked read; enter a {{secret.NAME}} reference or clear the value'
+      plansApiMock.updateExecutionPlan.mockRejectedValue(new ApiError(refusal, 400))
       const saved = await savePlan()
       expect(saved.entries[0].runtime_overrides).toEqual({ soap, override_fields: ['soap'] })
-      // The refused edit was not applied; the stored row is kept as it was.
+      // The refused edit was not applied; the stored row is sent as it was read.
       expect(saved.entries[1].runtime_overrides).toEqual({ soap: { ws_security: { username_token: { username: 'svc', password: '[REDACTED]' } } }, pacing: { type: 'fixed_delay', delay_ms: 5 } })
+      const editor = document.querySelector('[aria-labelledby="execution-plan-editor-title"]')
+      expect(editor, 'the editor stays open after a refused save').not.toBeNull()
+      expect(editor?.querySelector('[role="alert"]')?.textContent).toContain('still hold the [REDACTED] placeholder')
     })
 
     it('shows the SOAP tab so a typed SOAP password can be replaced with a reference', async () => {

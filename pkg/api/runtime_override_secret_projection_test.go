@@ -105,6 +105,11 @@ func TestRuntimeOverrideMixedLiteralAndSecretReferenceIsRejected(t *testing.T) {
 		if err == nil || !strings.Contains(err.Error(), "mixes literal material") {
 			t.Fatalf("mixed runtime credential %q error = %v", value, err)
 		}
+		// A schemed or composite reference is accepted, so the message
+		// must not say only one exact reference is.
+		if strings.Contains(err.Error(), "one exact") || !strings.Contains(err.Error(), "scheme such as Bearer") {
+			t.Fatalf("mixed runtime credential %q error misstates the rule: %v", value, err)
+		}
 	}
 	protected, values, err := protectRuntimeOverrideSecrets("test-scope", 0, script, &RuntimeSettingsOverride{
 		HTTP: &dsl.HTTPConfig{Auth: dsl.AuthConfig{Token: "{{secret.EXISTING}}"}},

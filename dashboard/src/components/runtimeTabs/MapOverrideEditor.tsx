@@ -69,7 +69,10 @@ function MapValueInput({ label, value, capability, secret, readOnly, owned, onVa
   /** Returns the key to inheriting from the layers below. */
   onInherit: () => void
 }) {
-  const [pending, setPending] = useState<string | null>(null)
+  // Text the field shows instead of the stored value: an entry that does not
+  // parse (invalid), or one that parses but would not show as typed (a
+  // trailing "12." of a number being typed), kept until the field is left.
+  const [draft, setDraft] = useState<{ text: string, invalid: boolean } | null>(null)
   const masked = value === REDACTED_SECRET
   const type = capability ? capabilityType(value) : 'text'
   // Erasing typed text over a masked value returns the key to what it was
@@ -94,26 +97,26 @@ function MapValueInput({ label, value, capability, secret, readOnly, owned, onVa
       spellCheck={secret ? false : undefined}
       readOnly={readOnly}
       aria-label={label}
-      aria-invalid={pending !== null ? true : undefined}
-      value={pending ?? (masked ? '' : capabilityText(value))}
+      aria-invalid={draft?.invalid ? true : undefined}
+      value={draft?.text ?? (masked ? '' : capabilityText(value))}
       placeholder={masked ? 'Stored secret (unchanged)' : undefined}
-      onBlur={() => setPending(null)}
+      onBlur={() => setDraft(null)}
       onChange={event => {
         if (readOnly) return
         const text = event.target.value
         const restore = restoreFor(text)
         if (restore) {
-          setPending(null)
+          setDraft(null)
           if (restore === 'mask') onValue(REDACTED_SECRET)
           else onInherit()
           return
         }
         const parsed = parseCapability(text, type)
         if (parsed === NOT_PARSED) {
-          setPending(text)
+          setDraft({ text, invalid: true })
           return
         }
-        setPending(null)
+        setDraft(capabilityText(parsed) === text ? null : { text, invalid: false })
         onValue(parsed)
       }}
     />
