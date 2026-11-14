@@ -2761,9 +2761,6 @@ export interface BrowserIterationTransaction {
   warm?: BrowserIterationTimes
 }
 
-// One browser version mismatch the run's sessions reported: the launched
-// browser's version and the one expected by the Playwright driver ('driver')
-// or the recording ('recording').
 // One kind of browser evidence (HAR or screenshots) the run's sessions
 // withheld because the run uses secrets, with the sessions that reported it.
 export interface BrowserEvidenceWithheld {
@@ -2772,6 +2769,9 @@ export interface BrowserEvidenceWithheld {
   sessions: number
 }
 
+// One browser version mismatch the run's sessions reported: the launched
+// browser's version and the one expected by the Playwright driver ('driver')
+// or the recording ('recording').
 export interface BrowserVersionSkew {
   source: 'driver' | 'recording' | string
   actual: string
