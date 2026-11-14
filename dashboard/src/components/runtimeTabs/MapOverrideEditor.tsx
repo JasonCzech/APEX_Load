@@ -51,6 +51,23 @@ function credentialKey(spec: ProtocolOverrideFieldSpec, key: string): boolean {
 const hasKey = (record: Record<string, unknown>, key: string) => Object.prototype.hasOwnProperty.call(record, key)
 
 /**
+ * Maps whose keys the run reads in any letter case as one name (gRPC metadata
+ * names), where an execution plan refuses case-variant keys
+ * (executionPlanCaseInsensitiveMaps). Other map keys are case-sensitive.
+ */
+const CASE_INSENSITIVE_MAP_PATHS = new Set(['grpc.metadata'])
+
+/** Groups of keys that differ only in letter case, each in key order. */
+function caseVariantKeyGroups(keys: string[]): string[][] {
+  const groups = new Map<string, string[]>()
+  for (const key of keys) {
+    const folded = key.toLowerCase()
+    groups.set(folded, [...(groups.get(folded) ?? []), key])
+  }
+  return [...groups.values()].filter(group => group.length > 1)
+}
+
+/**
  * One map value input. A capability keeps the type it has (a string stays a
  * string, a number a number); while a typed value does not parse yet ("12."),
  * the text is kept locally and nothing is written.
@@ -160,6 +177,8 @@ export default function MapOverrideEditor({ spec, effective, inherited, overridd
     </button>
   )
   const newParsed = capability ? parseCapability(newValue, newType) : newValue
+  const caseVariants = caseVariantKeyGroups(entries.map(([key]) => key))
+  const caseInsensitive = CASE_INSENSITIVE_MAP_PATHS.has(spec.path)
   return (
     <div className="runtime-override-kv-table" role="group" aria-label={spec.label}>
       <span>{spec.label}</span>
@@ -169,6 +188,13 @@ export default function MapOverrideEditor({ spec, effective, inherited, overridd
         </p>
       )}
       {entries.length === 0 && removed.length === 0 && <p className="form-hint">No entries.</p>}
+      {caseVariants.map(group => (
+        <p key={group.join('\u0000')} className="form-hint runtime-override-kv-warning" role="status" data-testid="map-override-case-variant-warning">
+          {caseInsensitive
+            ? `${group.join(', ')} are one name in any letter case, so an execution plan refuses them. Keep one.`
+            : `${group.join(', ')} differ only in letter case. They are kept as separate keys.`}
+        </p>
+      ))}
       {entries.map(([key, value]) => (
         <div key={key} className="runtime-override-kv-row" data-override-path={keyPath(key)}>
           <code>{key}</code>

@@ -6,6 +6,7 @@ import {
   isProjectSecretReference as isPlanSecretReference,
   isSchemedProjectSecretReference as isSchemedSecretReference,
   isSensitiveSettingName,
+  protocolCredentialLeaves,
   protocolPlanTypedCredentialPaths,
   urlCarriesTypedCredential,
 } from './runtime-settings/protocolCredentialLeaves'
@@ -24,15 +25,51 @@ import { isRuntimeSensitiveName } from './runtime-settings/runtimeCredentialName
  * vectors (pkg/api/testdata/runtime_credential_vectors.json) pin both sides.
  */
 
+/**
+ * executionPlanVMValueCarriesTypedCredential: without a scheme, name@host is
+ * an address (a mail recipient, a Kerberos principal), so it holds a
+ * credential only as user:password@host; with a scheme any userinfo counts.
+ */
+function vmValueCarriesTypedCredential(raw: string): boolean {
+  let value = raw.trim()
+  if (!value.includes('://')) {
+    const authority = /^([^/?#\s]*)@[^/?#\s]/.exec(value)
+    if (authority && !authority[1].includes(':')) value = value.slice(authority[1].length + 1)
+  }
+  return urlCarriesTypedCredential(value)
+}
+
 /** A -Dname=value VM parameter whose name or value carries a credential. */
 function vmParameterNeedsReference(parameter: string): boolean {
   const property = /^-D([^=]+)=(.*)$/i.exec(parameter.trim())
   if (property) {
     const [, name, value] = property
     if (!value.trim() || isSchemedSecretReference(value)) return false
-    return isRuntimeSensitiveName(name) || CREDENTIAL_SHAPED_VALUE.test(value.trim()) || urlCarriesTypedCredential(value)
+    return isRuntimeSensitiveName(name) || CREDENTIAL_SHAPED_VALUE.test(value.trim()) || vmValueCarriesTypedCredential(value)
   }
   return CREDENTIAL_SHAPED_VALUE.test(parameter.trim())
+}
+
+/**
+ * The JVM arguments of a plan entry row that hold a credential, typed or as a
+ * {{secret.NAME}} reference: JVM arguments are passed to the Java process as
+ * written, so neither can run (validateExecutionPlanJavaVMParameters).
+ */
+export function planEntryJVMCredentialPaths(overrides?: PartialRuntimeSettingsOverride | null): string[] {
+  const paths: string[] = []
+  overrides?.java_vuser?.additional_vm_parameters?.forEach((parameter, index) => {
+    if (vmParameterNeedsReference(parameter) || /\{\{\s*secret\./.test(parameter)) paths.push(`java_vuser.additional_vm_parameters.${index}`)
+  })
+  return paths
+}
+
+/**
+ * httpAuthUsernameIsSoleCredential: an active http.auth block whose username
+ * is its only credential (an API that takes its key as the Basic username).
+ */
+function httpAuthUsernameIsSoleCredential(auth?: { type?: string, username?: string, password?: string, token?: string }): boolean {
+  const type = (auth?.type ?? '').trim().toLowerCase()
+  return Boolean(auth?.username?.trim()) && type !== '' && type !== 'none' && !auth?.password?.trim() && !auth?.token?.trim()
 }
 
 /**
@@ -48,11 +85,20 @@ export function planEntryTypedCredentialPaths(overrides?: PartialRuntimeSettings
   const requireCleanURL = (path: string, value?: string) => {
     if (value && urlCarriesTypedCredential(value)) paths.push(path)
   }
+  // A plain username is an identity and may be typed; it must be a reference
+  // only when it is credential-shaped or the only credential of its block.
+  const requireIdentityReference = (path: string, value: string | undefined, sole = false) => {
+    if (!value || !value.trim() || isSchemedSecretReference(value)) return
+    if (sole || isCredentialShapedValue(value)) paths.push(path)
+  }
 
+  requireIdentityReference('soap.ws_security.username_token.username', overrides.soap?.ws_security?.username_token?.username)
   requireReference('soap.ws_security.username_token.password', overrides.soap?.ws_security?.username_token?.password)
 
   const http = overrides.http
   if (http) {
+    requireIdentityReference('http.auth.username', http.auth?.username, httpAuthUsernameIsSoleCredential(http.auth))
+    requireIdentityReference('http.proxy.username', http.proxy?.username)
     requireReference('http.auth.password', http.auth?.password)
     requireReference('http.auth.token', http.auth?.token)
     requireReference('http.proxy.password', http.proxy?.password)
@@ -70,6 +116,8 @@ export function planEntryTypedCredentialPaths(overrides?: PartialRuntimeSettings
 
   const browser = overrides.browser_config
   if (browser) {
+    requireIdentityReference('browser_config.http_credentials.username', browser.http_credentials?.username)
+    requireIdentityReference('browser_config.proxy.username', browser.proxy?.username)
     requireReference('browser_config.http_credentials.password', browser.http_credentials?.password)
     requireReference('browser_config.proxy.password', browser.proxy?.password)
     requireCleanURL('browser_config.proxy.server', browser.proxy?.server)
@@ -90,6 +138,10 @@ export function planEntryTypedCredentialPaths(overrides?: PartialRuntimeSettings
 
   // The native protocol sections' credential leaves (executionPlanProtocolCredentials).
   paths.push(...protocolPlanTypedCredentialPaths(overrides))
+  for (const leaf of protocolCredentialLeaves(overrides)) {
+    if (leaf.kind === 'identity') requireIdentityReference(leaf.path, leaf.value)
+  }
+  requireIdentityReference('websocket.subprotocol', overrides.websocket?.subprotocol)
 
   for (const [key, value] of Object.entries(overrides.env ?? {})) {
     if (!value || !value.trim() || isSchemedSecretReference(value)) continue
@@ -100,7 +152,49 @@ export function planEntryTypedCredentialPaths(overrides?: PartialRuntimeSettings
 
 /** The error shown when a plan entry row would store a typed credential. */
 export function planEntryRuntimeSecretError(overrides?: PartialRuntimeSettingsOverride | null): string {
+  const jvm = planEntryJVMCredentialPaths(overrides)
+  if (jvm.length > 0) {
+    return `Remove the credential from ${jvm.join(', ')}. JVM arguments are passed to the Java process as written, so neither a typed value nor a {{secret.NAME}} reference can run there.`
+  }
   const paths = planEntryTypedCredentialPaths(overrides)
   if (paths.length === 0) return ''
-  return `Use a {{secret.NAME}} reference to a project credential for ${paths.join(', ')}. Execution plans store runtime overrides as written, so typed passwords, tokens and URL credentials are not accepted.`
+  return `Use a {{secret.NAME}} reference to a project credential for ${paths.join(', ')}. Execution plans store runtime overrides as written, so typed passwords, tokens, URL credentials and credential-shaped usernames are not accepted.`
+}
+
+const PROTOCOL_SECTIONS = new Set(['kafka', 'jms', 'eventhubs', 'grpc', 'database', 'network', 'appium', 'java_http'])
+
+/**
+ * executionPlanPlaceholderInsideValue: the fields where a masked read can
+ * leave the placeholder inside a longer value (URLs, headers, native protocol
+ * sections). Elsewhere a masked read writes it as the whole value.
+ */
+function placeholderInsideValue(segments: string[]): boolean {
+  const at = (index: number, name: string) => segments[index]?.toLowerCase() === name
+  if (segments.length === 1 && at(0, 'base_url')) return true
+  if (PROTOCOL_SECTIONS.has(segments[0]?.toLowerCase() ?? '')) return true
+  if (at(0, 'http')) return at(1, 'default_headers') || at(1, 'default_header_list') || (at(1, 'proxy') && (at(2, 'url') || at(2, 'pac_url')))
+  if (at(0, 'browser_config')) return at(1, 'proxy') && at(2, 'server')
+  return false
+}
+
+/**
+ * executionPlanRedactedPaths: the paths of a plan entry row that still hold
+ * the [REDACTED] placeholder of a masked read, which the server refuses to
+ * store. A redaction rule's replacement text is not a masked credential.
+ */
+export function planEntryRedactedPaths(row: unknown): string[] {
+  const paths: string[] = []
+  const walk = (segments: string[], node: unknown) => {
+    if (Array.isArray(node)) {
+      node.forEach((child, index) => walk([...segments, String(index)], child))
+    } else if (node && typeof node === 'object') {
+      for (const [key, child] of Object.entries(node)) walk([...segments, key], child)
+    } else if (typeof node === 'string') {
+      if (segments.length === 3 && /^redaction_rules$/i.test(segments[0]) && /^replacement$/i.test(segments[2])) return
+      const whole = node.trim().toUpperCase() === '[REDACTED]'
+      if (whole || (placeholderInsideValue(segments) && /\[REDACTED\]|%5BREDACTED%5D/i.test(node))) paths.push(segments.join('.'))
+    }
+  }
+  walk([], row)
+  return paths.sort()
 }

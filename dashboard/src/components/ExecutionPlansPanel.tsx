@@ -55,7 +55,27 @@ import PlanEntryDataNote from './PlanEntryDataNote'
 import { liveBindingSummary } from './scenarioDataBindingModel'
 import RowActions from './ux/RowActions'
 import { scenarioNameCounts, scenarioNameKey } from './scenarioNames'
-import { planEntryRuntimeSecretError } from './executionPlanRuntimeSecrets'
+import { planEntryRedactedPaths, planEntryRuntimeSecretError } from './executionPlanRuntimeSecrets'
+
+/** The message for a row that still holds the placeholder of a masked read. */
+function planEntryRedactedMessage(paths: string[]): string {
+  return `${paths.join(', ')} still hold the [REDACTED] placeholder from a masked read. Enter a {{secret.NAME}} reference to a project credential or clear the value.`
+}
+
+/**
+ * The first entry whose row the server would refuse for a credential, named
+ * as the server names it ("Entry 2 (Checkout): ..."), so Save says which entry
+ * to open instead of sending the plan.
+ */
+function planEntriesCredentialError(entries: ExecutionPlanEntry[]): string {
+  for (const [index, entry] of entries.entries()) {
+    if (!hasPlanEntryRuntimeOverrides(entry.runtime_overrides)) continue
+    const redacted = planEntryRedactedPaths(entry.runtime_overrides)
+    const problem = redacted.length > 0 ? planEntryRedactedMessage(redacted) : planEntryRuntimeSecretError(entry.runtime_overrides)
+    if (problem) return `Entry ${index + 1} (${entry.scenario_name || entry.scenario_id}): ${problem}`
+  }
+  return ''
+}
 
 /** The paths an entry's stored row overrides, for its badge. */
 function planEntryOverridePaths(overrides?: PartialRuntimeSettingsOverride): string[] {
@@ -85,7 +105,12 @@ function PlanEntryRuntimeDialog({ entryLabel, value, onApply, onClose }: {
   const [engineDefaults, setEngineDefaults] = useState<ScriptConfig | undefined>()
   const [draft, setDraft] = useState<ScenarioRuntimeSettingsDraft | undefined>(() => (value ? buildRuntimeSettingsDraft(value) : undefined))
   const [touched, setTouched] = useState(false)
-  const [error, setError] = useState('')
+  // A stored row that still holds a masked credential is flagged on open, so
+  // the user sees what to replace before saving the plan.
+  const [error, setError] = useState(() => {
+    const redacted = value ? planEntryRedactedPaths(value) : []
+    return redacted.length > 0 ? planEntryRedactedMessage(redacted) : ''
+  })
   useModalDialog({ dialogRef, onClose })
   useEffect(() => {
     let cancelled = false
@@ -618,6 +643,11 @@ export default function ExecutionPlansPanel({ projectId, canManage = false, canA
 		if (!draft || !projectId) return false
     const scope = { ...scopeRef.current }
     const entries = draftToEntries(draft.entries)
+    const credentialError = planEntriesCredentialError(entries)
+    if (credentialError) {
+      setError(credentialError)
+      return false
+    }
     setBusy(true)
     setError(null)
     try {
@@ -1161,6 +1191,11 @@ export default function ExecutionPlansPanel({ projectId, canManage = false, canA
                         {hasPlanEntryRuntimeOverrides(entry.runtime_overrides) && (
                           <span className="pp-pill pp-pill-label" title={planEntryOverridePaths(entry.runtime_overrides).join(', ') || 'Runtime overrides'} data-testid={`entry-${index + 1}-runtime-overrides-badge`}>
                             Runtime overrides
+                          </span>
+                        )}
+                        {planEntryRedactedPaths(entry.runtime_overrides).length > 0 && (
+                          <span className="pp-pill pp-pill-warning" title={planEntryRedactedMessage(planEntryRedactedPaths(entry.runtime_overrides))} data-testid={`entry-${index + 1}-masked-credential-badge`}>
+                            Masked credential
                           </span>
                         )}
                         <button

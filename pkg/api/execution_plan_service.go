@@ -115,21 +115,29 @@ func (service *testRunnerExecutionPlanService) Validate(plan *storage.ExecutionP
 			return http.StatusBadRequest, "entry failure_policy must be halt or skip"
 		}
 		if len(entry.RuntimeOverrides) > 0 {
+			// Each refusal names the entry, so a plan with many entries
+			// says which one to open.
+			entryError := func(message string) (int, string) {
+				return http.StatusBadRequest, fmt.Sprintf("entry %d (%s): %s", entryIndex+1, executionEntryLabel(*entry), message)
+			}
 			if len(entry.RuntimeOverrides) > maxExecutionPlanRuntimeOverrideBytes {
-				return http.StatusBadRequest, fmt.Sprintf("entry runtime_overrides exceeds the %d-byte limit", maxExecutionPlanRuntimeOverrideBytes)
+				return entryError(fmt.Sprintf("runtime_overrides exceeds the %d-byte limit", maxExecutionPlanRuntimeOverrideBytes))
 			}
 			var runtimeOverrides *RuntimeSettingsOverride
 			if err := json.Unmarshal(entry.RuntimeOverrides, &runtimeOverrides); err != nil {
-				return http.StatusBadRequest, "entry runtime_overrides must be a valid runtime settings object"
+				return entryError("runtime_overrides must be a valid runtime settings object")
 			}
 			if err := validateExecutionPlanRuntimeOverrideKeys(entry.RuntimeOverrides); err != nil {
-				return http.StatusBadRequest, err.Error()
+				return entryError(err.Error())
 			}
 			if err := validateExecutionPlanRuntimeOverrideRedactions(entry.RuntimeOverrides); err != nil {
-				return http.StatusBadRequest, err.Error()
+				return entryError(err.Error())
 			}
 			if err := validateExecutionPlanRuntimeOverrideSecrets(runtimeOverrides); err != nil {
-				return http.StatusBadRequest, err.Error()
+				return entryError(err.Error())
+			}
+			if err := validateExecutionPlanRuntimeOverrideApplies(runtimeOverrides); err != nil {
+				return entryError(err.Error())
 			}
 			// The row was validated under the current schema, whatever the
 			// client sent, so its keys apply as this schema reads them.

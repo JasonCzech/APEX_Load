@@ -78,7 +78,7 @@ func TestRuntimeCredentialVectorsPlanRuleMatchesRunProtect(t *testing.T) {
 				t.Fatalf("plan typed paths = %v, want %v", paths, want)
 			}
 			for _, rejectExisting := range []bool{false, true} {
-				protected, values, err := protectRuntimeOverrideSecrets("test-id", -1, script, overrides, rejectExisting)
+				protected, values, err := protectPlanEntryRuntimeOverrideSecrets("test-id", -1, script, overrides, rejectExisting)
 				if len(want) == 0 {
 					if err != nil {
 						t.Fatalf("plan-accepted row refused at run (rejectExisting=%v): %v", rejectExisting, err)
@@ -232,13 +232,14 @@ func TestExecutionPlanMaskedAndLegacyTypedRowsReachTheRun(t *testing.T) {
 	if err != nil {
 		t.Fatalf("CreateTest from a stored legacy row: %v", err)
 	}
-	// An active auth block's username is sealed with its password.
+	// The password is sealed; the plan entry's plain username is an
+	// identity and runs as typed.
 	auth := test.Groups[0].script.Config.HTTP.Auth
-	if !strings.Contains(auth.Username, runtimeOverrideSecretPrefix) || !strings.Contains(auth.Password, runtimeOverrideSecretPrefix) {
-		t.Fatalf("compiled auth = %+v, want the credential pair sealed", auth)
+	if auth.Username != "alice" || !strings.Contains(auth.Password, runtimeOverrideSecretPrefix) {
+		t.Fatalf("compiled auth = %+v, want the password sealed and the username kept", auth)
 	}
 	compiled, _ := json.Marshal(test.Groups[0].script.Config)
-	if strings.Contains(string(compiled), "hunter2") || strings.Contains(string(compiled), "alice") {
+	if strings.Contains(string(compiled), "hunter2") {
 		t.Fatalf("compiled config holds the typed credential: %s", compiled)
 	}
 }

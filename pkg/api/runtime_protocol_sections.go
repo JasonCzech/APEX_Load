@@ -203,7 +203,14 @@ const (
 	// runtimeCredentialSecret is always secret material (catalog Secret).
 	runtimeCredentialSecret runtimeCredentialKind = iota
 	// runtimeCredentialIdentity is a username: secret only beside an active
-	// credential (or when credential-shaped), as http.auth.username.
+	// credential (or when credential-shaped), as http.auth.username. Whether
+	// the credential is active is read from the override row alone, never
+	// from the script it is applied to: a username alone is an identity, not
+	// a secret, so a row that lists only the username (its password staying
+	// in the script) keeps it readable, and a row that also carries the
+	// password or mechanism seals it with that credential. An execution plan
+	// entry keeps a plain username literal whatever the row's shape
+	// (protectPlanEntryRuntimeOverrideSecrets).
 	runtimeCredentialIdentity
 	// runtimeCredentialURL is a URL whose userinfo or credential query and
 	// fragment values are secret, as http.proxy.url.
@@ -604,7 +611,9 @@ func runtimeCredentialLeafSecretBearingUnder(rule runtimeCredentialRule, leaf ru
 // controller-owned reference through protect (the caller's closure, which
 // records the value) and refuses literals in secret-name fields. rule
 // classifies the leaves (runtimeCredentialRuleStored for stored-row repair).
-func protectRuntimeProtocolSecrets(o *RuntimeSettingsOverride, rule runtimeCredentialRule, protect func(path, value string, sensitive bool) (string, error)) error {
+// literalIdentities keeps a plain (not credential-shaped) username literal,
+// as for an execution plan entry (protectPlanEntryRuntimeOverrideSecrets).
+func protectRuntimeProtocolSecrets(o *RuntimeSettingsOverride, rule runtimeCredentialRule, literalIdentities bool, protect func(path, value string, sensitive bool) (string, error)) error {
 	for _, leaf := range runtimeProtocolCredentialLeaves(o) {
 		value := leaf.get()
 		if leaf.kind == runtimeCredentialSecretName {
@@ -617,6 +626,9 @@ func protectRuntimeProtocolSecrets(o *RuntimeSettingsOverride, rule runtimeCrede
 			return fmt.Errorf("runtime override %s is a masked credential broker that no longer matches a saved broker because the broker list changed; re-enter the credential brokers", leaf.path)
 		}
 		sensitive := runtimeCredentialLeafSecretBearingUnder(rule, leaf)
+		if leaf.kind == runtimeCredentialIdentity && literalIdentities {
+			sensitive = rule.envValue(value)
+		}
 		if leaf.kind == runtimeCredentialHeader {
 			// The plan write rule's header classifier: an Authorization
 			// scheme followed by one project reference is stored verbatim.

@@ -1420,6 +1420,7 @@ func (tr *TestRunner) buildManagedTestLocked(req CreateTestRequest, id string, s
 	for index := range groups {
 		groups[index].runtimeSecretScope = id
 		groups[index].iterationCompletion = req.TerminationMode == dsl.TerminationIterations
+		groups[index].literalRuntimeIdentities = req.planEntryRuntimeSettings
 	}
 	projectID, err := tr.resolveCreateTestProjectID(req.ProjectID, groups, revisionSource)
 	if err != nil {
@@ -1613,7 +1614,11 @@ func (tr *TestRunner) buildManagedTestLocked(req CreateTestRequest, id string, s
 	if err != nil {
 		return nil, err
 	}
-	protectedRuntimeSettings, _, err := protectRuntimeOverrideSecrets(id, -1, nil, effectiveRuntimeSettings, false)
+	protectRootRuntime := protectRuntimeOverrideSecrets
+	if req.planEntryRuntimeSettings {
+		protectRootRuntime = protectPlanEntryRuntimeOverrideSecrets
+	}
+	protectedRuntimeSettings, _, err := protectRootRuntime(id, -1, nil, effectiveRuntimeSettings, false)
 	if err != nil {
 		return nil, fmt.Errorf("protect test runtime credentials: %w", err)
 	}
@@ -2191,6 +2196,11 @@ func createTestRequestFromScenarioRevision(req CreateTestRequest, scenario *Stor
 	var rootRuntime *RuntimeSettingsOverride
 	if revisionSource != nil {
 		rootRuntime = revisionSource.RuntimeSettings
+		// A revised plan entry run keeps its plain usernames literal, as
+		// the run it revises did.
+		if revisionSource.ExecutionPlan != nil {
+			req.planEntryRuntimeSettings = true
+		}
 	} else if scenario != nil {
 		rootRuntime = scenario.RuntimeSettings
 	}
@@ -3180,7 +3190,11 @@ func (tr *TestRunner) compileManagedTestGroupForModeWithRevisionLocked(index int
 	if runtimeScope == "" {
 		runtimeScope = "ephemeral:" + strings.TrimSpace(group.ScriptID)
 	}
-	protectedRootSettings, rootRuntimeSecretValues, err := protectRuntimeOverrideSecrets(runtimeScope, -1, &scriptCopy, runtimeSettings, true)
+	protectRootRuntime := protectRuntimeOverrideSecrets
+	if group.literalRuntimeIdentities {
+		protectRootRuntime = protectPlanEntryRuntimeOverrideSecrets
+	}
+	protectedRootSettings, rootRuntimeSecretValues, err := protectRootRuntime(runtimeScope, -1, &scriptCopy, runtimeSettings, true)
 	if err != nil {
 		return TestGroup{}, engine.GroupConfig{}, fmt.Errorf("group[%d]: protect root runtime credentials: %w", index, err)
 	}

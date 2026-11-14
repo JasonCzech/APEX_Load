@@ -70,6 +70,19 @@ func protectRuntimeOverrideSecrets(scope string, groupIndex int, script *dsl.Scr
 	return protected, values, err
 }
 
+// protectPlanEntryRuntimeOverrideSecrets is protectRuntimeOverrideSecrets for
+// an execution plan entry's row, which the plan write rule already holds to
+// references. A plain username there is an identity the plan stores and
+// shows as typed, so it stays a literal instead of being sealed into the
+// project secret store (which a service account may not write). A username
+// is still sealed when it is credential-shaped, or when it is the only
+// credential of an active http.auth block (the cases the plan write rule
+// requires a reference for, so only rows stored before that rule reach it).
+func protectPlanEntryRuntimeOverrideSecrets(scope string, groupIndex int, script *dsl.Script, overrides *RuntimeSettingsOverride, rejectExistingRefs bool) (*RuntimeSettingsOverride, map[string]string, error) {
+	protected, values, _, err := protectRuntimeOverrideSecretsSealingIdentities(scope, scope, groupIndex, script, overrides, rejectExistingRefs, false, false, true)
+	return protected, values, err
+}
+
 // protectLegacyRuntimeOverrideSecrets has one deliberately narrower exception
 // than the request-time validator: an already-persisted [REDACTED] sentinel is
 // converted to a deterministic reference with no value. That makes the legacy
@@ -105,6 +118,13 @@ func protectRuntimeOverrideSecretsWithOptions(scope string, groupIndex int, scri
 }
 
 func protectRuntimeOverrideSecretsSealing(scope, sealScope string, groupIndex int, script *dsl.Script, overrides *RuntimeSettingsOverride, rejectExistingRefs, deferRedacted, storedKeyRule bool) (*RuntimeSettingsOverride, map[string]string, bool, error) {
+	return protectRuntimeOverrideSecretsSealingIdentities(scope, sealScope, groupIndex, script, overrides, rejectExistingRefs, deferRedacted, storedKeyRule, false)
+}
+
+// protectRuntimeOverrideSecretsSealingIdentities is
+// protectRuntimeOverrideSecretsSealing; literalIdentities keeps plain
+// usernames literal (protectPlanEntryRuntimeOverrideSecrets).
+func protectRuntimeOverrideSecretsSealingIdentities(scope, sealScope string, groupIndex int, script *dsl.Script, overrides *RuntimeSettingsOverride, rejectExistingRefs, deferRedacted, storedKeyRule, literalIdentities bool) (*RuntimeSettingsOverride, map[string]string, bool, error) {
 	protected := cloneRuntimeSettings(overrides)
 	if protected == nil {
 		return nil, nil, false, nil
@@ -180,6 +200,15 @@ func protectRuntimeOverrideSecretsSealing(scope, sealScope string, groupIndex in
 	if storedKeyRule {
 		rule = runtimeCredentialRuleStored
 	}
+	// identity decides whether a username is sealed: by default beside an
+	// active credential (or when credential-shaped); with literalIdentities
+	// only when credential-shaped.
+	identity := func(value string, active bool) bool {
+		if literalIdentities {
+			return rule.envValue(value)
+		}
+		return active || rule.envValue(value)
+	}
 	// Each carrier is classified by the rule the execution-plan write check
 	// uses (execution_plan_runtime_secrets.go), so a value holding only
 	// project references ("Bearer {{secret.T}}", a Cookie of references, a
@@ -202,7 +231,11 @@ func protectRuntimeOverrideSecretsSealing(scope, sealScope string, groupIndex in
 		// it, as for the SOAP UsernameToken. A stored row keeps one it was
 		// written with.
 		shapedUsername := rule == runtimeCredentialRuleCurrent && sensitiveEnvValue(http.Auth.Username)
-		http.Auth.Username, err = protect("http.auth.username", http.Auth.Username, authActive || shapedUsername)
+		usernameSensitive := authActive || shapedUsername
+		if literalIdentities {
+			usernameSensitive = shapedUsername || httpAuthUsernameIsSoleCredential(http.Auth)
+		}
+		http.Auth.Username, err = protect("http.auth.username", http.Auth.Username, usernameSensitive)
 		if err != nil {
 			return nil, nil, false, err
 		}
@@ -226,7 +259,7 @@ func protectRuntimeOverrideSecretsSealing(scope, sealScope string, groupIndex in
 		if err != nil {
 			return nil, nil, false, err
 		}
-		http.Proxy.Username, err = protect("http.proxy.username", http.Proxy.Username, true)
+		http.Proxy.Username, err = protect("http.proxy.username", http.Proxy.Username, identity(http.Proxy.Username, true))
 		if err != nil {
 			return nil, nil, false, err
 		}
@@ -259,7 +292,7 @@ func protectRuntimeOverrideSecretsSealing(scope, sealScope string, groupIndex in
 	if protected.SOAP != nil && protected.SOAP.WSSecurity != nil && protected.SOAP.WSSecurity.UsernameToken != nil {
 		token := protected.SOAP.WSSecurity.UsernameToken
 		authActive := token.PasswordType != "" || token.Password != ""
-		token.Username, err = protect("soap.ws_security.username_token.username", token.Username, authActive || rule.envValue(token.Username))
+		token.Username, err = protect("soap.ws_security.username_token.username", token.Username, identity(token.Username, authActive))
 		if err != nil {
 			return nil, nil, false, err
 		}
@@ -271,7 +304,7 @@ func protectRuntimeOverrideSecretsSealing(scope, sealScope string, groupIndex in
 	if protected.BrowserConfig != nil {
 		browser := protected.BrowserConfig
 		credentialsActive := browser.HTTPCredentials.Username != "" || browser.HTTPCredentials.Password != ""
-		browser.HTTPCredentials.Username, err = protect("browser.http_credentials.username", browser.HTTPCredentials.Username, credentialsActive)
+		browser.HTTPCredentials.Username, err = protect("browser.http_credentials.username", browser.HTTPCredentials.Username, identity(browser.HTTPCredentials.Username, credentialsActive))
 		if err != nil {
 			return nil, nil, false, err
 		}
@@ -283,7 +316,7 @@ func protectRuntimeOverrideSecretsSealing(scope, sealScope string, groupIndex in
 		if err != nil {
 			return nil, nil, false, err
 		}
-		browser.Proxy.Username, err = protect("browser.proxy.username", browser.Proxy.Username, true)
+		browser.Proxy.Username, err = protect("browser.proxy.username", browser.Proxy.Username, identity(browser.Proxy.Username, true))
 		if err != nil {
 			return nil, nil, false, err
 		}
@@ -325,7 +358,7 @@ func protectRuntimeOverrideSecretsSealing(scope, sealScope string, groupIndex in
 			}
 		}
 	}
-	if err := protectRuntimeProtocolSecrets(protected, rule, protect); err != nil {
+	if err := protectRuntimeProtocolSecrets(protected, rule, literalIdentities, protect); err != nil {
 		return nil, nil, false, err
 	}
 	return protected, values, changed, nil

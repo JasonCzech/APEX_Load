@@ -14,6 +14,7 @@ import (
 	"strings"
 	"unicode"
 
+	"github.com/jasonczech/apexload/pkg/dsl"
 	"github.com/jasonczech/apexload/pkg/javarunner"
 	"github.com/jasonczech/apexload/pkg/scrub"
 	"github.com/jasonczech/apexload/pkg/storage"
@@ -179,9 +180,68 @@ func executionPlanVMParameterNeedsReference(parameter string) bool {
 		if strings.TrimSpace(value) == "" || isExecutionPlanSchemedSecretReference(value) {
 			return false
 		}
-		return javarunner.ContainsSensitiveVMParameterValue(parameter) || executionPlanURLCarriesTypedCredential(value)
+		return javarunner.ContainsSensitiveVMParameterValue(parameter) || executionPlanVMValueCarriesTypedCredential(value)
 	}
 	return javarunner.ContainsSensitiveVMParameterValue(parameter)
+}
+
+// executionPlanVMValueCarriesTypedCredential is executionPlanURLCarriesTypedCredential
+// for a -D value. Without a scheme, name@host is an address (a mail
+// recipient, a Kerberos principal), not userinfo: it holds a credential only
+// as user:password@host, the run-side rule (hasSchemeLessURLUserinfo). With a
+// scheme any userinfo counts (https://token@host).
+func executionPlanVMValueCarriesTypedCredential(raw string) bool {
+	value := strings.TrimSpace(raw)
+	if !strings.Contains(value, "://") {
+		if match := executionPlanAuthorityPattern.FindStringSubmatchIndex(value); match != nil && !strings.Contains(value[match[2]:match[3]], ":") {
+			value = value[:match[2]] + value[match[3]+1:]
+		}
+	}
+	return executionPlanURLCarriesTypedCredential(value)
+}
+
+// executionPlanVMParameterCarriesCredential reports a JVM argument that holds
+// a credential, typed or as a reference. JVM arguments bypass reference
+// resolution (a template is refused when the run starts), so neither can run
+// from a plan entry.
+func executionPlanVMParameterCarriesCredential(parameter string) bool {
+	return executionPlanVMParameterNeedsReference(parameter) || runtimeOverrideAnySecretPattern.MatchString(parameter)
+}
+
+// validateExecutionPlanJavaVMParameters applies the run's JVM argument rules
+// to a plan entry row at save, so a row the run would refuse is never
+// stored. A credential (typed or a {{secret.NAME}} reference) gets its own
+// message: a reference cannot help there.
+func validateExecutionPlanJavaVMParameters(overrides *RuntimeSettingsOverride) error {
+	if overrides == nil || overrides.JavaVuser == nil || len(overrides.JavaVuser.AdditionalVMParameters) == 0 {
+		return nil
+	}
+	parameters := overrides.JavaVuser.AdditionalVMParameters
+	var credentials []string
+	for index, parameter := range parameters {
+		if executionPlanVMParameterCarriesCredential(parameter) {
+			credentials = append(credentials, "java_vuser.additional_vm_parameters."+strconv.Itoa(index))
+		}
+	}
+	if len(credentials) > 0 {
+		return fmt.Errorf("runtime_overrides %s cannot hold a credential: JVM arguments are passed to the Java process as written, so neither a typed value nor a {{secret.NAME}} reference can run there; remove the argument or set the credential through the script", strings.Join(credentials, ", "))
+	}
+	for _, issue := range javarunner.ValidateVMParametersForExecution(parameters) {
+		if issue.Index < 0 {
+			return fmt.Errorf("runtime_overrides java_vuser.additional_vm_parameters is invalid (%s); correct or remove the argument list", issue.Category)
+		}
+		return fmt.Errorf("runtime_overrides java_vuser.additional_vm_parameters.%d is invalid (%s); correct or remove the argument", issue.Index, issue.Category)
+	}
+	return nil
+}
+
+// httpAuthUsernameIsSoleCredential reports an active http.auth block whose
+// username is its only credential (no password, no token): an API that takes
+// its key as the Basic username. There the username is the secret.
+func httpAuthUsernameIsSoleCredential(auth dsl.AuthConfig) bool {
+	authType := strings.ToLower(strings.TrimSpace(auth.Type))
+	return strings.TrimSpace(auth.Username) != "" && authType != "" && authType != "none" &&
+		strings.TrimSpace(auth.Password) == "" && strings.TrimSpace(auth.Token) == ""
 }
 
 // javaSystemPropertyAssignment returns the value of a -Dname=value parameter.
@@ -214,7 +274,10 @@ type executionPlanTypedCredential struct {
 // executionPlanTypedCredentials lists the fields of a plan entry row that hold
 // a typed credential instead of a project credential reference. Empty means
 // the row is safe to store. Usernames are identities, not secrets, and may be
-// typed (as in the dashboard).
+// typed (as in the dashboard) and are run as typed; a username must be a
+// reference only when it is credential-shaped or the only credential of an
+// active http.auth block. A credential-shaped WebSocket subprotocol (a bearer
+// token or JWT passed as the subprotocol) must be a reference too.
 func executionPlanTypedCredentials(overrides *RuntimeSettingsOverride) []executionPlanTypedCredential {
 	if overrides == nil {
 		return nil
@@ -233,11 +296,24 @@ func executionPlanTypedCredentials(overrides *RuntimeSettingsOverride) []executi
 			add(path, value, true, location...)
 		}
 	}
+	// requireIdentityReference holds a username to the reference rule when
+	// it is credential-shaped or sole is set.
+	requireIdentityReference := func(path, value string, sole bool, location ...any) {
+		if strings.TrimSpace(value) == "" || isExecutionPlanSchemedSecretReference(value) {
+			return
+		}
+		if sole || sensitiveEnvValue(value) {
+			add(path, value, false, location...)
+		}
+	}
 
 	if soap := overrides.SOAP; soap != nil && soap.WSSecurity != nil && soap.WSSecurity.UsernameToken != nil {
+		requireIdentityReference("soap.ws_security.username_token.username", soap.WSSecurity.UsernameToken.Username, false, "soap", "ws_security", "username_token", "username")
 		requireReference("soap.ws_security.username_token.password", soap.WSSecurity.UsernameToken.Password, "soap", "ws_security", "username_token", "password")
 	}
 	if http := overrides.HTTP; http != nil {
+		requireIdentityReference("http.auth.username", http.Auth.Username, httpAuthUsernameIsSoleCredential(http.Auth), "http", "auth", "username")
+		requireIdentityReference("http.proxy.username", http.Proxy.Username, false, "http", "proxy", "username")
 		requireReference("http.auth.password", http.Auth.Password, "http", "auth", "password")
 		requireReference("http.auth.token", http.Auth.Token, "http", "auth", "token")
 		requireReference("http.proxy.password", http.Proxy.Password, "http", "proxy", "password")
@@ -256,6 +332,8 @@ func executionPlanTypedCredentials(overrides *RuntimeSettingsOverride) []executi
 	}
 	requireCleanURL("base_url", overrides.BaseURL, "base_url")
 	if browser := overrides.BrowserConfig; browser != nil {
+		requireIdentityReference("browser_config.http_credentials.username", browser.HTTPCredentials.Username, false, "browser_config", "http_credentials", "username")
+		requireIdentityReference("browser_config.proxy.username", browser.Proxy.Username, false, "browser_config", "proxy", "username")
 		requireReference("browser_config.http_credentials.password", browser.HTTPCredentials.Password, "browser_config", "http_credentials", "password")
 		requireReference("browser_config.proxy.password", browser.Proxy.Password, "browser_config", "proxy", "password")
 		// A Playwright cookies/localStorage snapshot is a session credential.
@@ -282,6 +360,14 @@ func executionPlanTypedCredentials(overrides *RuntimeSettingsOverride) []executi
 		}
 	}
 	executionPlanProtocolCredentials(overrides, add)
+	for _, leaf := range runtimeProtocolCredentialLeaves(overrides) {
+		if leaf.kind == runtimeCredentialIdentity {
+			requireIdentityReference(leaf.path, leaf.get(), false, leaf.location...)
+		}
+	}
+	if websocket := overrides.WebSocket; websocket != nil {
+		requireIdentityReference("websocket.subprotocol", websocket.Subprotocol, false, "websocket", "subprotocol")
+	}
 	for key, value := range overrides.Env {
 		if runtimeEnvCarriesTypedCredential(key, value, runtimeCredentialRuleCurrent) {
 			add("env."+key, value, false, "env", executionPlanMapKey(key))
@@ -301,51 +387,160 @@ func executionPlanTypedCredentialPaths(overrides *RuntimeSettingsOverride) []str
 
 // validateExecutionPlanRuntimeOverrideSecrets keeps typed credentials out of
 // plan entries, which are stored and returned verbatim.
+// JVM arguments are checked first by validateExecutionPlanJavaVMParameters,
+// whose message fits them (a reference cannot run there either).
 func validateExecutionPlanRuntimeOverrideSecrets(overrides *RuntimeSettingsOverride) error {
+	if err := validateExecutionPlanJavaVMParameters(overrides); err != nil {
+		return err
+	}
 	paths := executionPlanTypedCredentialPaths(overrides)
 	if len(paths) == 0 {
 		return nil
 	}
 	sort.Strings(paths)
-	return fmt.Errorf("entry runtime_overrides %s must be {{secret.NAME}} references to project credentials; typed passwords, tokens and URL credentials are not stored in execution plans", strings.Join(paths, ", "))
+	return fmt.Errorf("runtime_overrides %s must be {{secret.NAME}} references to project credentials; typed passwords, tokens, URL credentials and credential-shaped usernames are not stored in execution plans", strings.Join(paths, ", "))
+}
+
+// validateExecutionPlanRuntimeOverrideApplies dry-runs a plan entry row the
+// way its run applies it, so a row the run would refuse (an unknown or empty
+// override_fields path, a value the script validation rejects) is refused
+// when the plan is saved instead of when the entry runs. The row is applied
+// to a minimal HTTP script and a minimal browser script, and only an issue
+// the row adds to both is reported: the scenario's protocol is not known
+// here, and a section that applies to one protocol only is judged by the run.
+// Issues that weigh one setting against another the scenario may supply (an
+// open workload's pacing, an iteration limit's workload) are left to the run
+// too: a partial row layers over those. The stored row is never rewritten,
+// and unknown top-level keys stay ignored as on every runtime settings
+// endpoint.
+func validateExecutionPlanRuntimeOverrideApplies(overrides *RuntimeSettingsOverride) error {
+	if overrides == nil {
+		return nil
+	}
+	if len(overrides.OverrideFields) > 0 {
+		if _, err := normalizeRuntimeOverrideFields(overrides.OverrideFields); err != nil {
+			return fmt.Errorf("runtime_overrides %w", err)
+		}
+	}
+	var common []string
+	for index, protocol := range []string{"http", "browser"} {
+		baseline := map[string]bool{}
+		for _, issue := range dsl.ValidateScriptIssues(executionPlanDryRunScript(protocol)) {
+			baseline[issue] = true
+		}
+		script := executionPlanDryRunScript(protocol)
+		if err := applyRuntimeOverrides(script, cloneRuntimeSettings(overrides)); err != nil {
+			return fmt.Errorf("runtime_overrides cannot be applied: %w", err)
+		}
+		var added []string
+		for _, issue := range dsl.ValidateScriptIssues(script) {
+			if !baseline[issue] && !executionPlanIssueDependsOnScenario(issue) {
+				added = append(added, issue)
+			}
+		}
+		if index == 0 {
+			common = added
+			continue
+		}
+		common = slices.DeleteFunc(common, func(issue string) bool { return !slices.Contains(added, issue) })
+	}
+	if len(common) == 0 {
+		return nil
+	}
+	return fmt.Errorf("runtime_overrides is invalid: %s", strings.Join(common, "; "))
+}
+
+// executionPlanIssueDependsOnScenario reports a script issue that weighs one
+// setting against another the scenario may supply.
+func executionPlanIssueDependsOnScenario(issue string) bool {
+	return strings.HasPrefix(issue, "open workloads require") || strings.HasPrefix(issue, "iteration termination requires")
+}
+
+// executionPlanDryRunScript is a minimal script of protocol a plan entry row
+// is dry-run against.
+func executionPlanDryRunScript(protocol string) *dsl.Script {
+	action := dsl.Action{Name: "request", Type: "request", Method: "GET", Target: "/"}
+	if protocol == "browser" {
+		action = dsl.Action{Name: "open", Type: "navigate", Target: "https://plan-entry-check.example.test/"}
+	}
+	return &dsl.Script{
+		Name:     "execution plan entry check",
+		Protocol: protocol,
+		Config:   dsl.ScriptConfig{BaseURL: "https://plan-entry-check.example.test"},
+		Actions:  []dsl.Action{action},
+	}
 }
 
 // executionPlanRedactedPaths lists every string in a plan entry row that
 // carries the redaction placeholder a masked plan read returns. Plans have no
 // reconcile pass, so the placeholder would otherwise be stored and run as a
-// literal value.
+// literal value. A masked read writes the placeholder as a whole value,
+// except in URLs and headers (a URL's userinfo or query value, a Cookie
+// pair), so only those fields are checked for it inside a longer value
+// (executionPlanPlaceholderInsideValue). A redaction rule's replacement is
+// the text a run writes over a match, the placeholder included, never a
+// masked credential.
 func executionPlanRedactedPaths(raw json.RawMessage) []string {
 	var row any
 	if len(raw) == 0 || json.Unmarshal(raw, &row) != nil {
 		return nil
 	}
 	var paths []string
-	var walk func(prefix string, node any)
-	walk = func(prefix string, node any) {
-		join := func(key string) string {
-			if prefix == "" {
-				return key
-			}
-			return prefix + "." + key
+	var walk func(segments []string, node any)
+	walk = func(segments []string, node any) {
+		child := func(key string) []string {
+			return append(append([]string(nil), segments...), key)
 		}
 		switch value := node.(type) {
 		case map[string]any:
-			for key, child := range value {
-				walk(join(key), child)
+			for key, next := range value {
+				walk(child(key), next)
 			}
 		case []any:
-			for index, child := range value {
-				walk(join(strconv.Itoa(index)), child)
+			for index, next := range value {
+				walk(child(strconv.Itoa(index)), next)
 			}
 		case string:
-			if executionPlanValueCarriesRedaction(value) {
-				paths = append(paths, prefix)
+			if executionPlanRedactionReplacement(segments) {
+				return
+			}
+			if isRedactionSentinel(value) || executionPlanPlaceholderInsideValue(segments) && executionPlanValueCarriesRedaction(value) {
+				paths = append(paths, strings.Join(segments, "."))
 			}
 		}
 	}
-	walk("", row)
+	walk(nil, row)
 	sort.Strings(paths)
 	return paths
+}
+
+// executionPlanRedactionReplacement reports a redaction_rules[].replacement.
+func executionPlanRedactionReplacement(segments []string) bool {
+	return len(segments) == 3 && strings.EqualFold(segments[0], "redaction_rules") && strings.EqualFold(segments[2], "replacement")
+}
+
+// executionPlanPlaceholderInsideValue reports a field where a masked read
+// can leave the placeholder inside a longer value: a root or proxy URL, an
+// HTTP header, or a native protocol section (URLs, brokers, properties,
+// metadata and capabilities).
+func executionPlanPlaceholderInsideValue(segments []string) bool {
+	if len(segments) == 0 {
+		return false
+	}
+	at := func(index int, name string) bool {
+		return len(segments) > index && strings.EqualFold(segments[index], name)
+	}
+	switch {
+	case len(segments) == 1 && at(0, "base_url"):
+		return true
+	case isRuntimeProtocolOverrideSection(strings.ToLower(segments[0])):
+		return true
+	case at(0, "http"):
+		return at(1, "default_headers") || at(1, "default_header_list") || at(1, "proxy") && (at(2, "url") || at(2, "pac_url"))
+	case at(0, "browser_config"):
+		return at(1, "proxy") && at(2, "server")
+	}
+	return false
 }
 
 func executionPlanValueCarriesRedaction(value string) bool {
@@ -363,7 +558,7 @@ func validateExecutionPlanRuntimeOverrideRedactions(raw json.RawMessage) error {
 	if len(paths) == 0 {
 		return nil
 	}
-	return fmt.Errorf("entry runtime_overrides %s still hold the %s placeholder from a masked read; enter a {{secret.NAME}} reference or clear the value", strings.Join(paths, ", "), scrub.Redacted)
+	return fmt.Errorf("runtime_overrides %s still hold the %s redaction placeholder from a masked read; enter a {{secret.NAME}} reference or clear the value", strings.Join(paths, ", "), scrub.Redacted)
 }
 
 // maskExecutionPlanForResponse masks the typed credentials in a stored entry
@@ -480,6 +675,161 @@ func maskExecutionPlanOverridesFallback(overrides *RuntimeSettingsOverride, cred
 	return out
 }
 
+// executionPlanRowLevel is what a JSON object in a plan entry row decodes
+// into, which decides whether two keys differing only in letter case collide.
+type executionPlanRowLevel struct {
+	// typ is the Go type at this place in RuntimeSettingsOverride; nil when
+	// the row strays from it (an unknown key), which folds (fail closed).
+	typ reflect.Type
+	// path is the canonical dotted path of struct fields ("http.default_headers").
+	path string
+}
+
+var executionPlanRowRoot = executionPlanRowLevel{typ: reflect.TypeOf(RuntimeSettingsOverride{})}
+
+var jsonUnmarshalerType = reflect.TypeOf((*json.Unmarshaler)(nil)).Elem()
+
+// executionPlanCaseInsensitiveMaps are maps whose keys the run treats in any
+// letter case as one name (HTTP header names, gRPC metadata keys), so
+// case-variant keys there collide like struct fields.
+var executionPlanCaseInsensitiveMaps = map[string]bool{
+	"http.default_headers": true,
+	"grpc.metadata":        true,
+}
+
+func (level executionPlanRowLevel) concrete() reflect.Type {
+	typ := level.typ
+	for typ != nil && typ.Kind() == reflect.Pointer {
+		typ = typ.Elem()
+	}
+	if typ != nil && (typ.Implements(jsonUnmarshalerType) || reflect.PointerTo(typ).Implements(jsonUnmarshalerType)) {
+		return nil
+	}
+	return typ
+}
+
+// foldsKeys reports whether keys of an object at this level collide in any
+// letter case: struct fields (encoding/json matches their names
+// case-insensitively), case-insensitive maps and unknown levels do; the keys
+// of other maps (env names, properties, capabilities) are matched exactly,
+// so only an exact repeat collides there.
+func (level executionPlanRowLevel) foldsKeys() bool {
+	typ := level.concrete()
+	if typ == nil {
+		return true
+	}
+	switch typ.Kind() {
+	case reflect.Map:
+		return executionPlanCaseInsensitiveMaps[level.path]
+	case reflect.Interface:
+		return false
+	}
+	return true
+}
+
+// member is the level of an object member named key.
+func (level executionPlanRowLevel) member(key string) executionPlanRowLevel {
+	typ := level.concrete()
+	if typ == nil {
+		return executionPlanRowLevel{}
+	}
+	switch typ.Kind() {
+	case reflect.Struct:
+		name, fieldType, ok := executionPlanJSONField(typ, key)
+		if !ok {
+			return executionPlanRowLevel{}
+		}
+		path := name
+		if level.path != "" {
+			path = level.path + "." + name
+		}
+		return executionPlanRowLevel{typ: fieldType, path: path}
+	case reflect.Map:
+		return executionPlanRowLevel{typ: typ.Elem(), path: level.path + ".*"}
+	case reflect.Interface:
+		return level
+	}
+	return executionPlanRowLevel{}
+}
+
+// element is the level of an array element.
+func (level executionPlanRowLevel) element() executionPlanRowLevel {
+	typ := level.concrete()
+	if typ == nil {
+		return executionPlanRowLevel{}
+	}
+	switch typ.Kind() {
+	case reflect.Slice, reflect.Array:
+		return executionPlanRowLevel{typ: typ.Elem(), path: level.path + ".*"}
+	case reflect.Interface:
+		return level
+	}
+	return executionPlanRowLevel{}
+}
+
+// executionPlanJSONField finds the struct field encoding/json decodes key
+// into (an exact name first, then any case variant), with the fields of
+// untagged embedded structs promoted, and returns its canonical name.
+func executionPlanJSONField(typ reflect.Type, key string) (string, reflect.Type, bool) {
+	fields := executionPlanJSONFields(typ)
+	if fieldType, ok := fields[key]; ok {
+		return key, fieldType, true
+	}
+	names := make([]string, 0, len(fields))
+	for name := range fields {
+		names = append(names, name)
+	}
+	sort.Strings(names)
+	for _, name := range names {
+		if strings.EqualFold(name, key) {
+			return name, fields[name], true
+		}
+	}
+	return "", nil, false
+}
+
+func executionPlanJSONFields(typ reflect.Type) map[string]reflect.Type {
+	fields := map[string]reflect.Type{}
+	var collect func(reflect.Type, int)
+	collect = func(structType reflect.Type, depth int) {
+		var embedded []reflect.Type
+		for index := 0; index < structType.NumField(); index++ {
+			field := structType.Field(index)
+			tag := field.Tag.Get("json")
+			if tag == "-" {
+				continue
+			}
+			name := strings.Split(tag, ",")[0]
+			if field.Anonymous && name == "" {
+				embeddedType := field.Type
+				for embeddedType.Kind() == reflect.Pointer {
+					embeddedType = embeddedType.Elem()
+				}
+				if embeddedType.Kind() == reflect.Struct {
+					embedded = append(embedded, embeddedType)
+					continue
+				}
+			}
+			if field.PkgPath != "" {
+				continue
+			}
+			if name == "" {
+				name = field.Name
+			}
+			if _, taken := fields[name]; !taken {
+				fields[name] = field.Type
+			}
+		}
+		if depth < 8 {
+			for _, embeddedType := range embedded {
+				collect(embeddedType, depth+1)
+			}
+		}
+	}
+	collect(typ, 0)
+	return fields
+}
+
 // executionPlanFoldKey maps a key to one representative of its case-folding
 // class (the smallest rune of each rune's fold orbit), so two keys collide
 // exactly when encoding/json could match them to the same struct field.
@@ -502,8 +852,9 @@ func executionPlanFoldKey(key string) string {
 const maxExecutionPlanRowDepth = 10000
 
 // decodeExecutionPlanRowTree decodes a plan entry row token by token, so a
-// key repeated in the same object (exactly or in another letter case), which
-// a map or struct decode silently collapses, is seen. It returns the decoded
+// key repeated in the same object (exactly, or in another letter case where
+// the object's keys fold: executionPlanRowLevel.foldsKeys), which a map or
+// struct decode silently collapses, is seen. It returns the decoded
 // tree (numbers as json.Number, later exact duplicates winning as in
 // encoding/json) with every object that repeats a key redacted, plus the
 // sorted paths of the repeated keys. The struct scan only saw the last of
@@ -512,8 +863,8 @@ func decodeExecutionPlanRowTree(raw json.RawMessage) (any, []string, error) {
 	decoder := json.NewDecoder(bytes.NewReader(raw))
 	decoder.UseNumber()
 	var duplicates []string
-	var parse func(prefix string, depth int) (any, error)
-	parse = func(prefix string, depth int) (any, error) {
+	var parse func(prefix string, level executionPlanRowLevel, depth int) (any, error)
+	parse = func(prefix string, level executionPlanRowLevel, depth int) (any, error) {
 		if depth > maxExecutionPlanRowDepth {
 			return nil, fmt.Errorf("runtime_overrides nests deeper than %d levels", maxExecutionPlanRowDepth)
 		}
@@ -533,6 +884,7 @@ func decodeExecutionPlanRowTree(raw json.RawMessage) (any, []string, error) {
 			case '{':
 				object := map[string]any{}
 				seen := map[string]string{}
+				fold := level.foldsKeys()
 				// Keys of every repeated group, and whether any occurrence
 				// of a repeated key held a scalar.
 				repeatedKeys := map[string]bool{}
@@ -548,7 +900,10 @@ func decodeExecutionPlanRowTree(raw json.RawMessage) (any, []string, error) {
 					if !ok {
 						return nil, fmt.Errorf("runtime_overrides object key is not a string")
 					}
-					folded := executionPlanFoldKey(key)
+					folded := key
+					if fold {
+						folded = executionPlanFoldKey(key)
+					}
 					earlier, repeat := seen[folded]
 					if repeat {
 						duplicates = append(duplicates, join(earlier)+" / "+join(key))
@@ -556,7 +911,7 @@ func decodeExecutionPlanRowTree(raw json.RawMessage) (any, []string, error) {
 						seen[folded] = key
 					}
 					members[folded] = append(members[folded], key)
-					child, err := parse(join(key), depth+1)
+					child, err := parse(join(key), level.member(key), depth+1)
 					if err != nil {
 						return nil, err
 					}
@@ -596,7 +951,7 @@ func decodeExecutionPlanRowTree(raw json.RawMessage) (any, []string, error) {
 			case '[':
 				array := []any{}
 				for decoder.More() {
-					child, err := parse(join(strconv.Itoa(len(array))), depth+1)
+					child, err := parse(join(strconv.Itoa(len(array))), level.element(), depth+1)
 					if err != nil {
 						return nil, err
 					}
@@ -612,7 +967,7 @@ func decodeExecutionPlanRowTree(raw json.RawMessage) (any, []string, error) {
 			return token, nil
 		}
 	}
-	tree, err := parse("", 0)
+	tree, err := parse("", executionPlanRowRoot, 0)
 	if err != nil {
 		return nil, duplicates, err
 	}
@@ -651,18 +1006,20 @@ func redactExecutionPlanRowStrings(node any) {
 }
 
 // validateExecutionPlanRuntimeOverrideKeys rejects a row that repeats a key
-// in one object, exactly or in another letter case: encoding/json keeps the
-// last, so an earlier typed credential would be stored unchecked behind a
-// later reference.
+// in one object, exactly or (for setting and header names) in another letter
+// case: encoding/json keeps the last, so an earlier typed credential would be
+// stored unchecked behind a later reference. Env names and other map keys are
+// case-sensitive, so API_TOKEN and api_token are two variables, each checked
+// by the reference rule.
 func validateExecutionPlanRuntimeOverrideKeys(raw json.RawMessage) error {
 	_, duplicates, err := decodeExecutionPlanRowTree(raw)
 	if err != nil {
-		return fmt.Errorf("entry runtime_overrides must be a valid runtime settings object")
+		return fmt.Errorf("runtime_overrides must be a valid runtime settings object")
 	}
 	if len(duplicates) == 0 {
 		return nil
 	}
-	return fmt.Errorf("entry runtime_overrides repeats a key in the same object (keys may not differ only in letter case): %s", strings.Join(duplicates, ", "))
+	return fmt.Errorf("runtime_overrides repeats a key in the same object (setting names and header names may not differ only in letter case): %s", strings.Join(duplicates, ", "))
 }
 
 // setExecutionPlanRowValue replaces the string at location in a decoded JSON

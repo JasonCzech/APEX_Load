@@ -2554,6 +2554,10 @@ type CreateTestRequest struct {
 	// by execution-plan entries, whose overrides leave the scenario's other
 	// bindings (its live tables included) in place.
 	dataPoolOverridesByAlias bool
+	// planEntryRuntimeSettings marks RuntimeSettings as an execution plan
+	// entry's row (buildPlanEntryCreateRequest), whose plain usernames stay
+	// literal instead of being sealed (protectPlanEntryRuntimeOverrideSecrets).
+	planEntryRuntimeSettings bool
 	projectQuotaEvidence     projectQuotaEvidence
 	releaseContextEvidence   createTestReleaseEvidence
 	deferRunRefKey           bool
@@ -2750,6 +2754,9 @@ type CreateGroupEntry struct {
 	preserveJMeterDraft bool
 	runtimeSecretScope  string
 	iterationCompletion bool
+	// literalRuntimeIdentities protects the run's root runtime settings as an
+	// execution plan entry's row (CreateTestRequest.planEntryRuntimeSettings).
+	literalRuntimeIdentities bool
 }
 
 type StartTestOptions struct {

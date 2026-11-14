@@ -145,6 +145,10 @@ func buildPlanEntryCreateRequest(planName, projectID string, planTimeslot *strin
 		}
 		req.RuntimeSettings = parsed
 	}
+	// Whether the row or the scenario supplies the run's root settings, a
+	// plan run keeps plain usernames literal; its restore (linked to the
+	// plan) reads them the same way.
+	req.planEntryRuntimeSettings = true
 	if len(entry.DataPools) > 0 {
 		req.DataPools = append([]storage.ScenarioDataPoolBinding(nil), entry.DataPools...)
 		// Plan entries are durable snapshots. Older rows may carry access-mode
@@ -262,7 +266,7 @@ func (tr *TestRunner) preflightExecutionPlanRuntimeSecretAuthority(plan *storage
 		}
 		for _, group := range preview.Groups {
 			if len(group.runtimeSecretValues) > 0 {
-				return actorErr
+				return fmt.Errorf("execution plan entry %d (%s) carries typed runtime credentials the run must store as project secrets: %w", index+1, executionEntryLabel(entry), actorErr)
 			}
 		}
 	}
