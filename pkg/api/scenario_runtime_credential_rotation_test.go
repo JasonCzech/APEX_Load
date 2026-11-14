@@ -1,0 +1,345 @@
+package api
+
+import (
+	"context"
+	"strings"
+	"testing"
+	"time"
+
+	"github.com/jasonczech/apexload/pkg/dsl"
+	"github.com/jasonczech/apexload/pkg/scrub"
+	"github.com/jasonczech/apexload/pkg/storage"
+)
+
+// rotationFixture is a scenario editor backed by real SQLite storage and a
+// create-only governed secret store (ErrAlreadyExists on a duplicate name,
+// like the encrypted database provider).
+type rotationFixture struct {
+	t       *testing.T
+	server  *Server
+	records storage.Store
+	secrets *runtimeProjectionSecretStore
+}
+
+func newRotationFixture(t *testing.T, scriptIDs ...string) *rotationFixture {
+	t.Helper()
+	server, records := newRuntimeOverrideTestServer(t)
+	t.Cleanup(server.runner.beginShutdown)
+	for _, id := range scriptIDs {
+		server.runner.StoreScript(httpScript(id, "Script "+id))
+	}
+	return &rotationFixture{t: t, server: server, records: records, secrets: server.projectSecretStore.(*runtimeProjectionSecretStore)}
+}
+
+func tokenGroup(name, scriptID, token string) CreateGroupEntry {
+	return CreateGroupEntry{Name: name, ScriptID: scriptID, VUsers: 1, RuntimeSettings: &RuntimeSettingsOverride{Env: map[string]string{"API_TOKEN": token}}}
+}
+
+func basicAuthGroup(name, scriptID, password string) CreateGroupEntry {
+	return CreateGroupEntry{Name: name, ScriptID: scriptID, VUsers: 1, RuntimeSettings: &RuntimeSettingsOverride{
+		HTTP: &dsl.HTTPConfig{Auth: dsl.AuthConfig{Type: "basic", Username: "svc", Password: password}},
+	}}
+}
+
+func rotationScenario(groups ...CreateGroupEntry) CreateScenarioRequest {
+	return CreateScenarioRequest{Name: "Rotating credentials", Duration: "1m", ScenarioMode: "vuser_driven", Groups: groups}
+}
+
+func secretNameOf(t *testing.T, reference string) string {
+	t.Helper()
+	match := runtimeOverrideExactSecretPattern.FindStringSubmatch(strings.TrimSpace(reference))
+	if len(match) != 2 {
+		t.Fatalf("value %q is not a governed secret reference", reference)
+	}
+	return match[1]
+}
+
+// groupCredential returns the governed name a stored group's credential leaf
+// references and the value the secret store resolves for it.
+func (f *rotationFixture) groupCredential(scenarioID, groupName string, leaf func(*RuntimeSettingsOverride) string) (string, string) {
+	f.t.Helper()
+	f.server.runner.mu.RLock()
+	stored := f.server.runner.scenarios[scenarioID]
+	f.server.runner.mu.RUnlock()
+	for _, ref := range stored.Scripts {
+		if ref.Name != groupName {
+			continue
+		}
+		if ref.RuntimeSettings == nil || leaf(ref.RuntimeSettings) == "" {
+			return "", ""
+		}
+		name := secretNameOf(f.t, leaf(ref.RuntimeSettings))
+		value, _, err := f.secrets.Get(context.Background(), storage.DefaultProjectID, name)
+		if err != nil {
+			f.t.Fatalf("group %s references %s, which the secret store cannot resolve: %v", groupName, name, err)
+		}
+		return name, value
+	}
+	f.t.Fatalf("group %s not found in stored scenario", groupName)
+	return "", ""
+}
+
+func envToken(o *RuntimeSettingsOverride) string { return o.Env["API_TOKEN"] }
+func basicPassword(o *RuntimeSettingsOverride) string {
+	if o.HTTP == nil {
+		return ""
+	}
+	return o.HTTP.Auth.Password
+}
+
+// governed lists the reserved runtime credentials the secret store holds.
+func (f *rotationFixture) governed() map[string]string {
+	f.secrets.mu.Lock()
+	defer f.secrets.mu.Unlock()
+	out := map[string]string{}
+	for key, value := range f.secrets.values {
+		name := strings.TrimPrefix(key, storage.DefaultProjectID+"/")
+		if strings.HasPrefix(name, runtimeOverrideSecretPrefix) {
+			out[name] = value
+		}
+	}
+	return out
+}
+
+// assertNoOrphans checks that every governed runtime credential is one the
+// stored scenario references.
+func (f *rotationFixture) assertNoOrphans(scenarioID string) {
+	f.t.Helper()
+	f.server.runner.mu.RLock()
+	referenced := storedScenarioRuntimeSecretNames(f.server.runner.scenarios[scenarioID])
+	f.server.runner.mu.RUnlock()
+	for name := range f.governed() {
+		if _, ok := referenced[name]; !ok {
+			f.t.Fatalf("governed credential %s is no longer referenced but was kept", name)
+		}
+	}
+}
+
+func (f *rotationFixture) update(id string, req CreateScenarioRequest) {
+	f.t.Helper()
+	if _, ok, err := f.server.runner.UpdateScenario(id, req); err != nil || !ok {
+		f.t.Fatalf("UpdateScenario: ok=%v err=%v", ok, err)
+	}
+}
+
+func TestScenarioUpdateReplacesStoredRuntimeCredential(t *testing.T) {
+	cases := map[string]struct {
+		group func(value string) CreateGroupEntry
+		leaf  func(*RuntimeSettingsOverride) string
+	}{
+		"env token":          {group: func(v string) CreateGroupEntry { return tokenGroup("Group A", "script-a", v) }, leaf: envToken},
+		"http auth password": {group: func(v string) CreateGroupEntry { return basicAuthGroup("Group A", "script-a", v) }, leaf: basicPassword},
+	}
+	for label, tc := range cases {
+		t.Run(label, func(t *testing.T) {
+			f := newRotationFixture(t, "script-a")
+			scenario, err := f.server.runner.StoreScenario(rotationScenario(tc.group("pw-one")))
+			if err != nil {
+				t.Fatalf("StoreScenario: %v", err)
+			}
+			firstName, value := f.groupCredential(scenario.ID, "Group A", tc.leaf)
+			if value != "pw-one" {
+				t.Fatalf("first save resolves %q", value)
+			}
+
+			// Type a new value over the stored one.
+			f.update(scenario.ID, rotationScenario(tc.group("pw-two")))
+			secondName, value := f.groupCredential(scenario.ID, "Group A", tc.leaf)
+			if value != "pw-two" || secondName == firstName {
+				t.Fatalf("changed credential: name %s (was %s) resolves %q, want pw-two under a new name", secondName, firstName, value)
+			}
+			f.assertNoOrphans(scenario.ID)
+
+			// Re-saving the masked echo keeps the stored value.
+			f.update(scenario.ID, rotationScenario(tc.group(scrub.Redacted)))
+			if name, value := f.groupCredential(scenario.ID, "Group A", tc.leaf); name != secondName || value != "pw-two" {
+				t.Fatalf("masked echo: name %s resolves %q, want %s = pw-two", name, value, secondName)
+			}
+
+			// Clear, then enter a different value.
+			f.update(scenario.ID, rotationScenario(tc.group("")))
+			if name, _ := f.groupCredential(scenario.ID, "Group A", tc.leaf); name != "" {
+				t.Fatalf("cleared credential still references %s", name)
+			}
+			if _, kept := f.governed()[secondName]; kept {
+				t.Fatalf("cleared credential %s was kept in the secret store", secondName)
+			}
+			f.assertNoOrphans(scenario.ID)
+			f.update(scenario.ID, rotationScenario(tc.group("pw-three")))
+			if _, value := f.groupCredential(scenario.ID, "Group A", tc.leaf); value != "pw-three" {
+				t.Fatalf("re-entered credential resolves %q, want pw-three", value)
+			}
+			f.assertNoOrphans(scenario.ID)
+		})
+	}
+}
+
+func TestScenarioGroupEditsKeepEachGroupsOwnCredential(t *testing.T) {
+	f := newRotationFixture(t, "script-a", "script-b", "script-c", "script-x")
+	scenario, err := f.server.runner.StoreScenario(rotationScenario(
+		tokenGroup("Group A", "script-a", "a-secret"),
+		tokenGroup("Group B", "script-b", "b-secret"),
+	))
+	if err != nil {
+		t.Fatalf("StoreScenario: %v", err)
+	}
+
+	// Insert a credentialed group in front while the others echo masks.
+	f.update(scenario.ID, rotationScenario(
+		tokenGroup("Group X", "script-x", "x-secret"),
+		tokenGroup("Group A", "script-a", scrub.Redacted),
+		tokenGroup("Group B", "script-b", scrub.Redacted),
+	))
+	for group, want := range map[string]string{"Group X": "x-secret", "Group A": "a-secret", "Group B": "b-secret"} {
+		if _, value := f.groupCredential(scenario.ID, group, envToken); value != want {
+			t.Fatalf("after insert, %s resolves %q, want %q", group, value, want)
+		}
+	}
+
+	// Delete A and X, then add C where they were, with B's value.
+	f.update(scenario.ID, rotationScenario(tokenGroup("Group B", "script-b", scrub.Redacted)))
+	f.update(scenario.ID, rotationScenario(
+		tokenGroup("Group B", "script-b", scrub.Redacted),
+		tokenGroup("Group C", "script-c", "b-secret"),
+	))
+	bName, bValue := f.groupCredential(scenario.ID, "Group B", envToken)
+	cName, cValue := f.groupCredential(scenario.ID, "Group C", envToken)
+	if bValue != "b-secret" || cValue != "b-secret" || bName == cName {
+		t.Fatalf("B %s=%q and C %s=%q must hold their own secrets", bName, bValue, cName, cValue)
+	}
+
+	// And once more with a different value at the freed position.
+	f.update(scenario.ID, rotationScenario(
+		tokenGroup("Group B", "script-b", scrub.Redacted),
+		tokenGroup("Group C", "script-c", "c-secret"),
+	))
+	if _, value := f.groupCredential(scenario.ID, "Group C", envToken); value != "c-secret" {
+		t.Fatalf("C resolves %q, want c-secret", value)
+	}
+	if _, value := f.groupCredential(scenario.ID, "Group B", envToken); value != "b-secret" {
+		t.Fatalf("B resolves %q, want b-secret", value)
+	}
+	f.assertNoOrphans(scenario.ID)
+}
+
+// A run created from the scenario before the change keeps resolving the
+// credential it was created with.
+func TestScenarioCredentialChangeKeepsValuesARunStillReferences(t *testing.T) {
+	f := newRotationFixture(t, "script-a")
+	scenario, err := f.server.runner.StoreScenario(rotationScenario(tokenGroup("Group A", "script-a", "old-secret")))
+	if err != nil {
+		t.Fatalf("StoreScenario: %v", err)
+	}
+	oldName, _ := f.groupCredential(scenario.ID, "Group A", envToken)
+	run := &storage.TestRecord{
+		ID: "11111111-1111-4111-8111-111111111111", Name: "queued run", Status: "PENDING",
+		ProjectID: storage.DefaultProjectID, ScenarioID: scenario.ID, StartTime: time.Now().UTC(),
+		Groups: []map[string]any{{"script_id": "script-a", "runtime_settings": map[string]any{"env": map[string]any{"API_TOKEN": "{{secret." + oldName + "}}"}}}},
+	}
+	if err := f.records.SaveTest(run); err != nil {
+		t.Fatalf("SaveTest: %v", err)
+	}
+
+	f.update(scenario.ID, rotationScenario(tokenGroup("Group A", "script-a", "new-secret")))
+	if _, value := f.groupCredential(scenario.ID, "Group A", envToken); value != "new-secret" {
+		t.Fatalf("scenario resolves %q, want new-secret", value)
+	}
+	if value, ok := f.governed()[oldName]; !ok || value != "old-secret" {
+		t.Fatalf("credential a stored run references was removed: %q, %v", value, ok)
+	}
+}
+
+// A save that fails to commit leaves the stored credential in place and
+// removes the value it provisioned.
+func TestScenarioCredentialChangeThatFailsToCommitKeepsThePreviousValue(t *testing.T) {
+	f := newRotationFixture(t, "script-a")
+	scenario, err := f.server.runner.StoreScenario(rotationScenario(tokenGroup("Group A", "script-a", "kept-secret")))
+	if err != nil {
+		t.Fatalf("StoreScenario: %v", err)
+	}
+	name, _ := f.groupCredential(scenario.ID, "Group A", envToken)
+	stale := scenario.UpdatedAt.Add(-time.Hour)
+	if _, err := f.server.runner.UpdateScenarioIfUnchanged(scenario.ID, rotationScenario(tokenGroup("Group A", "script-a", "lost-secret")), stale); err == nil {
+		t.Fatal("UpdateScenarioIfUnchanged with a stale version succeeded")
+	}
+	if got, value := f.groupCredential(scenario.ID, "Group A", envToken); got != name || value != "kept-secret" {
+		t.Fatalf("after a failed commit the scenario references %s = %q, want %s = kept-secret", got, value, name)
+	}
+	if left := f.governed(); len(left) != 1 {
+		t.Fatalf("a failed commit left provisioned values behind: %v", left)
+	}
+}
+
+func TestDeletingAScenarioRetiresItsRuntimeCredentials(t *testing.T) {
+	f := newRotationFixture(t, "script-a", "script-b")
+	scenario, err := f.server.runner.StoreScenario(rotationScenario(tokenGroup("Group A", "script-a", "a-secret")))
+	if err != nil {
+		t.Fatalf("StoreScenario: %v", err)
+	}
+	other, err := f.server.runner.StoreScenario(rotationScenario(tokenGroup("Group B", "script-b", "b-secret")))
+	if err != nil {
+		t.Fatalf("StoreScenario: %v", err)
+	}
+	otherName, _ := f.groupCredential(other.ID, "Group B", envToken)
+	if deleted, err := f.server.runner.DeleteScenarioDurable(scenario.ID); err != nil || !deleted {
+		t.Fatalf("DeleteScenarioDurable = %v, %v", deleted, err)
+	}
+	left := f.governed()
+	if len(left) != 1 || left[otherName] != "b-secret" {
+		t.Fatalf("after deleting one scenario the governed values are %v, want only %s", left, otherName)
+	}
+}
+
+func TestDeletingARunRetiresTheRuntimeCredentialsOnlyItReferenced(t *testing.T) {
+	f := newRotationFixture(t, "script-a")
+	scenario, err := f.server.runner.StoreScenario(rotationScenario(tokenGroup("Group A", "script-a", "scenario-secret")))
+	if err != nil {
+		t.Fatalf("StoreScenario: %v", err)
+	}
+	scenarioName, _ := f.groupCredential(scenario.ID, "Group A", envToken)
+	const runID = "22222222-2222-4222-8222-222222222222"
+	runOwned := runtimeOverrideSecretName(runID, -1, "env.RUN_TOKEN")
+	if _, err := f.secrets.Create(context.Background(), storage.DefaultProjectID, runOwned, "run-secret", "runtime-test:"+runID+":attempt:a1"); err != nil {
+		t.Fatal(err)
+	}
+	run := &ManagedTest{
+		ID: runID, Name: "finished run", Status: "COMPLETED", ProjectID: storage.DefaultProjectID, ScenarioID: scenario.ID,
+		RuntimeSettings: &RuntimeSettingsOverride{Env: map[string]string{"RUN_TOKEN": "{{secret." + runOwned + "}}"}},
+		Groups:          []TestGroup{{ScriptID: "script-a", RuntimeSettings: &RuntimeSettingsOverride{Env: map[string]string{"API_TOKEN": "{{secret." + scenarioName + "}}"}}}},
+	}
+	if err := f.records.SaveTest(&storage.TestRecord{ID: runID, Name: run.Name, Status: run.Status, ProjectID: run.ProjectID, ScenarioID: run.ScenarioID, StartTime: time.Now().UTC(), Groups: run.Groups, RuntimeSettings: run.RuntimeSettings}); err != nil {
+		t.Fatalf("SaveTest: %v", err)
+	}
+	f.server.runner.mu.Lock()
+	f.server.runner.tests[runID] = run
+	f.server.runner.mu.Unlock()
+
+	if deleted, err := f.server.runner.DeleteTestDurable(runID); err != nil || !deleted {
+		t.Fatalf("DeleteTestDurable = %v, %v", deleted, err)
+	}
+	left := f.governed()
+	if _, kept := left[runOwned]; kept {
+		t.Fatalf("the deleted run's own credential %s was kept", runOwned)
+	}
+	if left[scenarioName] != "scenario-secret" {
+		t.Fatalf("the scenario's credential %s was removed with a run that shared it: %v", scenarioName, left)
+	}
+}
+
+// A governed name an operator replaced through the project credentials list
+// is theirs: retirement never removes it.
+func TestRuntimeCredentialRetirementKeepsAValueTheControllerDidNotCreate(t *testing.T) {
+	f := newRotationFixture(t, "script-a")
+	scenario, err := f.server.runner.StoreScenario(rotationScenario(tokenGroup("Group A", "script-a", "first")))
+	if err != nil {
+		t.Fatalf("StoreScenario: %v", err)
+	}
+	name, _ := f.groupCredential(scenario.ID, "Group A", envToken)
+	f.secrets.mu.Lock()
+	f.secrets.creators[storage.DefaultProjectID+"/"+name] = "user:operator"
+	f.secrets.mu.Unlock()
+	f.update(scenario.ID, rotationScenario(tokenGroup("Group A", "script-a", "second")))
+	if _, kept := f.governed()[name]; !kept {
+		t.Fatalf("an operator-owned value %s was retired", name)
+	}
+}

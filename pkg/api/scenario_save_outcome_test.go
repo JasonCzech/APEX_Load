@@ -62,13 +62,14 @@ func TestScenarioSaveWithALostCommitAckKeepsItsCredentialsForRecovery(t *testing
 	if !errors.Is(err, storage.ErrScenarioAuthoringOutcomeUnknown) {
 		t.Fatalf("lost commit acknowledgement: %v", err)
 	}
-	name := runtimeOverrideSecretName(created.ID, -1, "env.API_TOKEN")
+	attempts, err := records.ListRuntimeSecretProvisioningAttempts()
+	if err != nil || len(attempts) != 1 || len(attempts[0].SecretNames) != 1 {
+		t.Fatalf("the provisioning attempt was not left to recovery: %#v %v", attempts, err)
+	}
+	// An update seals under a name minted for that save; the journal names it.
+	name := attempts[0].SecretNames[0]
 	if value, _, getErr := secrets.Get(context.Background(), storage.DefaultProjectID, name); getErr != nil || value != secret {
 		t.Fatalf("a possibly committed save rolled back its credential: %q %v", value, getErr)
-	}
-	attempts, err := records.ListRuntimeSecretProvisioningAttempts()
-	if err != nil || len(attempts) != 1 {
-		t.Fatalf("the provisioning attempt was not left to recovery: %#v %v", attempts, err)
 	}
 }
 

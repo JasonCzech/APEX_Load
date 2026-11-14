@@ -73,6 +73,11 @@ func (tr *TestRunner) scheduleRuntimeOverrideSecretAttemptReconciliation() {
 		}
 		tr.scheduleRuntimeOverrideSecretAttempt(attempt.ID, attempt.LeaseExpiresAt)
 	}
+	// Another controller may journal an attempt and die, or leave it to
+	// recovery, without this process ever learning of it: keep a periodic
+	// sweep armed so the leader reconciles such a journal within about one
+	// lease rather than at its next restart or leadership change.
+	tr.scheduleRuntimeOverrideSecretAttempt("", now.Add(runtimeOverrideSecretRecoverySweep))
 }
 
 func (tr *TestRunner) scheduleRuntimeOverrideSecretAttempt(_ string, expiresAt time.Time) {
@@ -112,6 +117,9 @@ func (tr *TestRunner) scheduleRuntimeOverrideSecretAttempt(_ string, expiresAt t
 		tr.secretRecovery.mu.Unlock()
 		defer tr.endRuntimeOverrideSecretRecovery()
 		if !tr.holdsExecutionLeadership() {
+			// A follower keeps the sweep armed: leadership may move here
+			// without this process observing a term transition.
+			tr.scheduleRuntimeOverrideSecretAttempt("", time.Now().Add(runtimeOverrideSecretRecoverySweep))
 			return
 		}
 		if err := tr.reconcileExpiredRuntimeOverrideSecretAttempts(time.Now().UTC()); err != nil {

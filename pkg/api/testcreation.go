@@ -1726,6 +1726,9 @@ const (
 	runtimeOverrideSecretProviderTimeout = 10 * time.Second
 	runtimeOverrideSecretAttemptLease    = 5 * time.Minute
 	runtimeOverrideSecretRecoveryRetry   = time.Minute
+	// runtimeOverrideSecretRecoverySweep is how often a controller rescans the
+	// provisioning journal for expired attempts it did not schedule itself.
+	runtimeOverrideSecretRecoverySweep = runtimeOverrideSecretAttemptLease
 )
 
 var errServiceAccountRuntimeSecretWrite = errors.New("service accounts cannot create project secrets from runtime credentials; configure the secret with an authorized human user and reference it with {{secret.NAME}}")
@@ -1856,7 +1859,7 @@ func (tr *TestRunner) persistRuntimeOverrideSecretValuesForResource(projectID, r
 	}
 	now := time.Now().UTC()
 	attempt.LeaseExpiresAt = now.Add(runtimeOverrideSecretAttemptLease)
-	created, err := tr.secretAttemptStore.CreateRuntimeSecretProvisioningAttempt(&storage.RuntimeSecretProvisioningAttempt{
+	journalRecord := &storage.RuntimeSecretProvisioningAttempt{
 		ID:                    attempt.ID,
 		ProjectID:             normalizeProjectID(projectID),
 		ResourceType:          resourceType,
@@ -1871,12 +1874,23 @@ func (tr *TestRunner) persistRuntimeOverrideSecretValuesForResource(projectID, r
 		SecretNames:           append([]string(nil), names...),
 		LeaseExpiresAt:        attempt.LeaseExpiresAt,
 		CreatedAt:             now,
-	})
+	}
+	created, err := tr.secretAttemptStore.CreateRuntimeSecretProvisioningAttempt(journalRecord)
+	if err == nil && !created && tr.holdsExecutionLeadership() {
+		// The journal admits one attempt per resource. An expired one left by
+		// a controller that died (or by a follower) is reconciled here on the
+		// leader, then the insert is retried once.
+		if reconcileErr := tr.reconcileExpiredRuntimeOverrideSecretAttempts(time.Now().UTC()); reconcileErr != nil {
+			slog.Warn("expired runtime credential provisioning recovery before save failed", "resource_type", resourceType, "resource_id", resourceID, "error", reconcileErr)
+		} else {
+			created, err = tr.secretAttemptStore.CreateRuntimeSecretProvisioningAttempt(journalRecord)
+		}
+	}
 	if err != nil {
 		return runtimeOverrideSecretAttempt{}, fmt.Errorf("begin durable runtime credential provisioning: %w", err)
 	}
 	if !created {
-		return runtimeOverrideSecretAttempt{}, fmt.Errorf("runtime credential provisioning is already in progress for this %s", resourceType)
+		return runtimeOverrideSecretAttempt{}, fmt.Errorf("an earlier runtime credential save for this %s is still being completed; retry in a few minutes", resourceType)
 	}
 	releaseActive := tr.markRuntimeOverrideSecretAttemptActive(attempt.ID)
 	defer releaseActive()

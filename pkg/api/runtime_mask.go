@@ -751,7 +751,10 @@ func buildManagedTestSparkline(history []*LiveMetrics, live *LiveMetrics, limit 
 //
 //	value == scrub.Redacted -> keep the prior stored value (client echoed the mask)
 //	value == ""             -> clear (drop the key)
-//	any other value         -> persist verbatim (a real new value)
+//	any other value         -> persist verbatim (a real new value); the
+//	                           scenario save seals it under a fresh governed
+//	                           name and retires the superseded one after commit
+//	                           (the governed store is create-only)
 //
 // Non-Env fields pass through unchanged. The returned override is a clone; inputs
 // are never mutated.

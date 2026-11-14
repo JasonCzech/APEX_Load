@@ -87,7 +87,22 @@ func protectStoredRuntimeOverrideSecrets(scope string, groupIndex int, script *d
 	return protectRuntimeOverrideSecretsWithOptions(scope, groupIndex, script, overrides, false, true, true)
 }
 
+// protectScenarioUpdateRuntimeOverrideSecrets seals the literals of a saved
+// scenario's update. The governed store is create-only, so a value typed over
+// a stored credential cannot reuse the name the stored value lives under:
+// sealScope (unique to this save) mints names no existing governed value
+// holds, and the superseded value is retired once the scenario commits.
+// Deferred [REDACTED] sentinels keep the scenario-scoped name, which is where
+// a previously stored value lives.
+func protectScenarioUpdateRuntimeOverrideSecrets(scope, sealScope string, groupIndex int, overrides *RuntimeSettingsOverride) (*RuntimeSettingsOverride, map[string]string, bool, error) {
+	return protectRuntimeOverrideSecretsSealing(scope, sealScope, groupIndex, nil, overrides, false, true, false)
+}
+
 func protectRuntimeOverrideSecretsWithOptions(scope string, groupIndex int, script *dsl.Script, overrides *RuntimeSettingsOverride, rejectExistingRefs, deferRedacted, storedKeyRule bool) (*RuntimeSettingsOverride, map[string]string, bool, error) {
+	return protectRuntimeOverrideSecretsSealing(scope, scope, groupIndex, script, overrides, rejectExistingRefs, deferRedacted, storedKeyRule)
+}
+
+func protectRuntimeOverrideSecretsSealing(scope, sealScope string, groupIndex int, script *dsl.Script, overrides *RuntimeSettingsOverride, rejectExistingRefs, deferRedacted, storedKeyRule bool) (*RuntimeSettingsOverride, map[string]string, bool, error) {
 	protected := cloneRuntimeSettings(overrides)
 	if protected == nil {
 		return nil, nil, false, nil
@@ -117,12 +132,12 @@ func protectRuntimeOverrideSecretsWithOptions(scope string, groupIndex int, scri
 	// stored value.
 	held := heldReservedRuntimeSecretNames(protected)
 	sealName := func(path string) string {
-		name := runtimeOverrideSecretName(scope, groupIndex, path)
+		name := runtimeOverrideSecretName(sealScope, groupIndex, path)
 		for attempt := 1; ; attempt++ {
 			if _, taken := held[name]; !taken {
 				return name
 			}
-			name = runtimeOverrideSecretName(scope, groupIndex, fmt.Sprintf("%s#%d", path, attempt))
+			name = runtimeOverrideSecretName(sealScope, groupIndex, fmt.Sprintf("%s#%d", path, attempt))
 		}
 	}
 	protect := func(path, value string, sensitive bool) (string, error) {
