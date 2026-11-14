@@ -2,6 +2,7 @@ package api
 
 import (
 	"reflect"
+	"slices"
 	"strings"
 	"testing"
 
@@ -387,5 +388,75 @@ func TestReconcileRefusesMaskedIdentityAndCertificateAfterAnEdit(t *testing.T) {
 		if err == nil || !strings.Contains(err.Error(), path) {
 			t.Fatalf("edited identity/certificate: err=%v, want it to name %s", err, path)
 		}
+	}
+}
+
+func TestLibraryImportDropsMaskedBrowserCredentialsFromAPartialRow(t *testing.T) {
+	headless := true
+	row := &RuntimeSettingsOverride{
+		BrowserConfig: &dsl.BrowserConfig{
+			Headless:           &headless,
+			HTTPCredentials:    dsl.BrowserHTTPCredentials{Username: scrub.Redacted, Password: scrub.Redacted},
+			ClientCertificates: []dsl.BrowserClientCertificate{{Origin: "https://a.test", PfxPath: "/certs/a.pfx", Passphrase: scrub.Redacted}},
+		},
+		OverrideFields: []string{"browser.headless", "browser_config.http_credentials.username", "browser.http_credentials.password", "browser.client_certificates"},
+	}
+	req := CreateScenarioRequest{Groups: []CreateGroupEntry{{Name: "A", ScriptID: "s", RuntimeSettings: row}}}
+	notes := dropUnresolvedRuntimeSentinels(&req, nil)
+	if len(notes) != 1 || !strings.Contains(notes[0], "browser_config.http_credentials.password") || !strings.Contains(notes[0], "client_certificates.0.passphrase") {
+		t.Fatalf("notes = %q, want the browser credentials named", notes)
+	}
+	got := req.Groups[0].RuntimeSettings
+	if strings.Join(got.OverrideFields, ",") != "browser.headless" {
+		t.Fatalf("override_fields = %v, want only browser.headless", got.OverrideFields)
+	}
+	script := &dsl.Script{Protocol: "browser", Config: dsl.ScriptConfig{Browser: dsl.BrowserConfig{HTTPCredentials: dsl.BrowserHTTPCredentials{Username: "own-user", Password: "own-pw"}}}}
+	if err := applyRuntimeOverrides(script, got); err != nil {
+		t.Fatalf("apply: %v", err)
+	}
+	if script.Config.Browser.HTTPCredentials.Username != "own-user" || script.Config.Browser.HTTPCredentials.Password != "own-pw" {
+		t.Fatalf("browser credentials = %+v, want the script's own", script.Config.Browser.HTTPCredentials)
+	}
+}
+
+func TestLibraryImportKeepsScriptCredentialsUnderAMaskedWholeSectionRow(t *testing.T) {
+	row := basicAuthRuntime(scrub.Redacted, scrub.Redacted)
+	row.HTTP.MaxMetaRefresh = 3
+	row.Env = map[string]string{"API_TOKEN": scrub.Redacted, "REGION": "east"}
+	req := CreateScenarioRequest{Groups: []CreateGroupEntry{{Name: "A", ScriptID: "s", RuntimeSettings: row}}}
+	notes := dropUnresolvedRuntimeSentinels(&req, nil)
+	if len(notes) != 1 || !strings.Contains(notes[0], "http.auth.password") {
+		t.Fatalf("notes = %q, want the http credentials named", notes)
+	}
+	got := req.Groups[0].RuntimeSettings
+	script := &dsl.Script{Protocol: "http", Config: dsl.ScriptConfig{
+		HTTP: dsl.HTTPConfig{Auth: dsl.AuthConfig{Type: "basic", Username: "own-user", Password: "own-pw"}},
+	}}
+	if err := applyRuntimeOverrides(script, got); err != nil {
+		t.Fatalf("apply: %v", err)
+	}
+	auth := script.Config.HTTP.Auth
+	if auth.Type != "basic" || auth.Username != "own-user" || auth.Password != "own-pw" {
+		t.Fatalf("auth = %+v, want the script's own credentials (never basic with empty credentials)", auth)
+	}
+	if script.Config.HTTP.MaxMetaRefresh != 3 {
+		t.Fatalf("max_meta_refresh = %d, want the row's other setting kept", script.Config.HTTP.MaxMetaRefresh)
+	}
+	if slices.Contains(got.OverrideFields, "env.API_TOKEN") || !slices.Contains(got.OverrideFields, "env.REGION") || got.Env["REGION"] != "east" {
+		t.Fatalf("row = fields %v env %v, want the masked token dropped and the region kept", got.OverrideFields, got.Env)
+	}
+}
+
+func TestReconcileReportsAnUnmatchedMaskedJavaArgument(t *testing.T) {
+	incoming := &RuntimeSettingsOverride{JavaVuser: &RuntimeJavaVuserOverride{AdditionalVMParameters: []string{"-Xmx512m", scrub.Redacted}}}
+	report := &runtimeReconcileReport{}
+	reconcileGroupRuntimeSecretsReporting(incoming, nil, report)
+	if !slices.Contains(report.unresolved, "java_vuser.additional_vm_parameters") {
+		t.Fatalf("unresolved = %q, want the Java argument reported", report.unresolved)
+	}
+	req := CreateScenarioRequest{Groups: []CreateGroupEntry{{Name: "A", ScriptID: "s", RuntimeSettings: incoming}}}
+	dropUnresolvedRuntimeSentinels(&req, nil)
+	if got := req.Groups[0].RuntimeSettings; got != nil {
+		t.Fatalf("row = %#v, want no override once the masked Java argument is dropped", got)
 	}
 }

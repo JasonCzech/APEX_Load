@@ -450,6 +450,16 @@ function carriesRedactionMask(value: string): boolean {
   return upper.includes('[REDACTED]') || upper.includes('%5BREDACTED%5D')
 }
 
+// Canonical override path for comparing a JSON leaf with a listed field: the
+// server lists browser_config.* as browser.* and accepts a config. prefix.
+function canonicalOverridePath(path: string): string {
+  let lower = path.trim().toLowerCase()
+  if (lower.startsWith('config.')) lower = lower.slice('config.'.length)
+  if (lower === 'browser_config') return 'browser'
+  if (lower.startsWith('browser_config.')) return `browser.${lower.slice('browser_config.'.length)}`
+  return lower
+}
+
 export interface CopiedMaskedCredentials {
   runtime?: RuntimeSettingsOverride
   /** Partial-row paths no longer overridden: the script's own value applies. */
@@ -488,13 +498,15 @@ export function withoutCopiedMaskedCredentials(runtime?: RuntimeSettingsOverride
   const dropped: string[] = []
   const reenter: string[] = []
   for (const leaf of masked) {
-    const fieldIndex = fields.findIndex(field => field.trim().toLowerCase() === leaf.path.toLowerCase())
+    const path = canonicalOverridePath(leaf.path)
+    const fieldIndex = fields.findIndex(field => canonicalOverridePath(field) === path)
+    const shown = leaf.path.replace(/^browser_config\./, 'browser.')
     if (fieldIndex >= 0 && leaf.remove) {
       leaf.remove()
       fields.splice(fieldIndex, 1)
-      dropped.push(leaf.path)
+      dropped.push(shown)
     } else {
-      reenter.push(leaf.path)
+      reenter.push(shown)
     }
   }
   if (dropped.length === 0) return { runtime: clone, dropped, reenter }

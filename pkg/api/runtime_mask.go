@@ -24,6 +24,7 @@ package api
 import (
 	"fmt"
 	"net/url"
+	"reflect"
 	"regexp"
 	"slices"
 	"strings"
@@ -1008,6 +1009,9 @@ func reconcileGroupRuntimeSecretsReporting(incoming, prior *RuntimeSettingsOverr
 			priorJava = prior.JavaVuser
 		}
 		reconcileJavaVuserRuntimeSecrets(result.JavaVuser, priorJava)
+		if slices.ContainsFunc(result.JavaVuser.AdditionalVMParameters, isRedactionSentinel) {
+			report.unmatched("java_vuser.additional_vm_parameters")
+		}
 	}
 	reconcileRuntimeProtocolSecretsReporting(result, prior, report)
 	priorBaseURL := ""
@@ -1049,7 +1053,8 @@ func reconcileGroupRuntimeSecretsReporting(incoming, prior *RuntimeSettingsOverr
 // different system property. Cardinality changes are ambiguous even when the
 // remaining sentinel occupies a formerly sensitive position (for example,
 // deleting one of two adjacent masked arguments), so every sentinel is left
-// unresolved in that case. The Java argument validator then rejects the write.
+// unresolved in that case; the caller reports it, so a request write refuses
+// it rather than storing the sentinel as a JVM argument.
 func reconcileJavaVuserRuntimeSecrets(incoming, prior *RuntimeJavaVuserOverride) {
 	if incoming == nil || prior == nil ||
 		len(incoming.AdditionalVMParameters) != len(prior.AdditionalVMParameters) {
@@ -1534,20 +1539,26 @@ func dropUnresolvedRuntimeSentinels(req *CreateScenarioRequest, existing *Stored
 		if len(report.unresolved) == 0 {
 			return row
 		}
-		if len(reconciled.OverrideFields) > 0 {
-			kept := reconciled.OverrideFields[:0]
-			for _, field := range reconciled.OverrideFields {
-				if !slices.ContainsFunc(report.unresolved, func(path string) bool { return strings.EqualFold(path, strings.TrimSpace(field)) }) {
-					kept = append(kept, field)
-				}
-			}
-			if len(kept) == 0 {
-				// Nothing else was listed: an empty list would turn the
-				// row into a whole-section (v1) override.
-				reconciled = nil
-			} else {
-				reconciled.OverrideFields = kept
-			}
+		// A v1 row would let its section replace the script's credentials
+		// with the cleared leaf, so it becomes a partial row listing what
+		// it sets; either way the unresolved paths stop being listed and
+		// the script's own values apply.
+		fields := reconciled.OverrideFields
+		if len(fields) == 0 {
+			fields = effectiveLegacyOverrideFields(reconciled)
+		} else if normalized, err := normalizeRuntimeOverrideFields(fields); err == nil {
+			fields = normalized
+		}
+		kept := overrideFieldsWithoutPaths(reconciled, fields, report.unresolved)
+		if reconciled.JavaVuser != nil && !slices.Contains(kept, "java_vuser.additional_vm_parameters") && !slices.Contains(kept, "java_vuser") {
+			reconciled.JavaVuser.AdditionalVMParameters = nil
+		}
+		if len(kept) == 0 {
+			// Nothing else was listed: an empty list would turn the
+			// row into a whole-section (v1) override.
+			reconciled = nil
+		} else {
+			reconciled.OverrideFields = kept
 		}
 		notes = append(notes, fmt.Sprintf("%s: masked credential %s was not imported; re-enter it", owner, strings.Join(report.unresolved, ", ")))
 		return reconciled
@@ -1557,4 +1568,146 @@ func dropUnresolvedRuntimeSentinels(req *CreateScenarioRequest, existing *Stored
 		req.Groups[i].RuntimeSettings = drop(req.Groups[i].RuntimeSettings, existingGroupRuntime(existing, req.Groups, i), runtimeReconcileGroupOwner(req.Groups[i].Name, i))
 	}
 	return notes
+}
+
+// overrideFieldsWithoutPaths returns fields with every reconcile report path
+// in drop removed. A listed field that holds a dropped path deeper down (a
+// whole section, a struct, a map) is replaced by the fields below it that row
+// sets; a list holding one is dropped as a whole, since a list element cannot
+// be listed on its own.
+func overrideFieldsWithoutPaths(row *RuntimeSettingsOverride, fields, drop []string) []string {
+	canonical := make([]string, 0, len(drop))
+	for _, path := range drop {
+		path = strings.TrimSpace(path)
+		if strings.HasPrefix(strings.ToLower(path), "browser_config.") {
+			path = "browser." + path[len("browser_config."):]
+		}
+		canonical = append(canonical, path)
+	}
+	cfg := overrideToScriptConfig(row)
+	var out []string
+	var walk func(field string, value reflect.Value)
+	walk = func(field string, value reflect.Value) {
+		exact, below := false, false
+		for _, path := range canonical {
+			switch {
+			case strings.EqualFold(path, field):
+				exact = true
+			case len(path) > len(field) && strings.EqualFold(path[:len(field)], field) && (path[len(field)] == '.' || path[len(field)] == '['):
+				below = true
+			}
+		}
+		if exact {
+			return
+		}
+		if !below {
+			out = append(out, field)
+			return
+		}
+		for value.IsValid() && (value.Kind() == reflect.Pointer || value.Kind() == reflect.Interface) {
+			if value.IsNil() {
+				return
+			}
+			value = value.Elem()
+		}
+		switch value.Kind() {
+		case reflect.Struct:
+			for i := 0; i < value.NumField(); i++ {
+				sf := value.Type().Field(i)
+				tag := jsonTagName(sf)
+				if sf.PkgPath != "" || tag == "" || value.Field(i).IsZero() {
+					continue
+				}
+				walk(field+"."+tag, value.Field(i))
+			}
+		case reflect.Map:
+			if value.Type().Key().Kind() != reflect.String {
+				return
+			}
+			keys := value.MapKeys()
+			slices.SortFunc(keys, func(a, b reflect.Value) int { return strings.Compare(a.String(), b.String()) })
+			for _, key := range keys {
+				child := field + "." + key.String()
+				if slices.ContainsFunc(canonical, func(path string) bool {
+					return strings.EqualFold(path, anyMapLeafPath(field, key.String())) ||
+						strings.HasPrefix(strings.ToLower(path), strings.ToLower(child)+".") ||
+						strings.HasPrefix(strings.ToLower(path), strings.ToLower(anyMapLeafPath(field, key.String()))+"[")
+				}) {
+					// A map element cannot be listed below its key.
+					continue
+				}
+				walk(child, value.MapIndex(key))
+			}
+		}
+		// Any other kind (a list) holds the dropped path: drop it whole.
+	}
+	for _, field := range fields {
+		switch {
+		case field == "env":
+			keys := make([]string, 0, len(row.Env))
+			for key := range row.Env {
+				keys = append(keys, key)
+			}
+			slices.Sort(keys)
+			below := slices.ContainsFunc(canonical, func(path string) bool { return strings.HasPrefix(path, "env.") })
+			if !below {
+				out = append(out, field)
+				continue
+			}
+			for _, key := range keys {
+				if !slices.Contains(canonical, "env."+key) {
+					out = append(out, "env."+key)
+				}
+			}
+		case field == "java_vuser" || strings.HasPrefix(field, "java_vuser."):
+			if row.JavaVuser == nil {
+				out = append(out, field)
+				continue
+			}
+			value := reflect.ValueOf(*row.JavaVuser)
+			if field == "java_vuser" {
+				walk(field, value)
+				continue
+			}
+			sf, ok := findStructFieldByJSONTag(value.Type(), strings.TrimPrefix(field, "java_vuser."))
+			if !ok {
+				out = append(out, field)
+				continue
+			}
+			walk(field, value.FieldByIndex(sf.Index))
+		default:
+			walk(field, configFieldValue(reflect.ValueOf(cfg), field))
+		}
+	}
+	return out
+}
+
+// configFieldValue follows a canonical override path through a ScriptConfig
+// value, returning the invalid Value when the path leaves the struct tree.
+func configFieldValue(value reflect.Value, path string) reflect.Value {
+	segments := strings.Split(path, ".")
+	for i, seg := range segments {
+		for value.IsValid() && value.Kind() == reflect.Pointer {
+			if value.IsNil() {
+				return reflect.Value{}
+			}
+			value = value.Elem()
+		}
+		switch value.Kind() {
+		case reflect.Struct:
+			sf, ok := findStructFieldByJSONTag(value.Type(), strings.ToLower(seg))
+			if !ok {
+				return reflect.Value{}
+			}
+			value = value.FieldByIndex(sf.Index)
+		case reflect.Map:
+			if value.Type().Key().Kind() != reflect.String {
+				return reflect.Value{}
+			}
+			return value.MapIndex(reflect.ValueOf(strings.Join(segments[i:], ".")).Convert(value.Type().Key()))
+		default:
+			return reflect.Value{}
+		}
+	}
+	return value
 }

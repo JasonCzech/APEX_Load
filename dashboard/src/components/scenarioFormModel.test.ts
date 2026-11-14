@@ -266,4 +266,21 @@ describe('Copy from scenario with masked credentials', () => {
     expect(notice).toContain('Whole section: re-enter or clear http.auth.password before saving')
     expect(copiedMaskedCredentialNotice({ ...stored, scripts: [] } as typeof stored)).toBe('')
   })
+
+  it('drops a partial row\'s masked browser credentials listed under the browser path', () => {
+    const browserStored = {
+      ...stored,
+      scripts: [{
+        name: 'Browser', script_id: 's', vusers: 1, order: 0,
+        runtime_settings: {
+          browser_config: { headless: true, http_credentials: { username: '[REDACTED]', password: '[REDACTED]' } },
+          override_fields: ['browser.headless', 'browser.http_credentials.username', 'browser_config.http_credentials.password'],
+        },
+      }],
+    } as unknown as typeof stored
+    const runtime = scenarioFormStateFromStoredScenario(browserStored, 's', true).groups[0].runtimeSettings
+    expect(runtime?.override_fields).toEqual(['browser.headless'])
+    expect(JSON.stringify(runtime)).not.toContain('[REDACTED]')
+    expect(copiedMaskedCredentialNotice(browserStored)).toContain('Browser: browser.http_credentials.username, browser.http_credentials.password not copied')
+  })
 })
