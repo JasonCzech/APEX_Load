@@ -7,6 +7,7 @@ import { ClearableTextOverrideInput, MaskedTextOverrideInput, SecretOverrideInpu
 import { REDACTED_SECRET } from '../runtime-settings/scenarioOverrideValues'
 import ListOverrideTextarea from './ListOverrideTextarea'
 import MapOverrideEditor from './MapOverrideEditor'
+import { storedValueNotSupportedLabel } from '../protocolRuntimeOptions'
 import SecretNameOverrideInput from './SecretNameOverrideInput'
 import {
   PROTOCOL_OVERRIDE_FIELD_SPECS,
@@ -208,7 +209,7 @@ export function renderProtocolOverrideFields({ section, effectiveAt, inheritedAt
             >
               <option value="">Inherit ({below ? optionLabel(path, below) : 'Default'})</option>
               {offersNone && <option value={NONE_OPTION_VALUE}>{noneLabel}</option>}
-              {storedOutside && <option value={current}>{`${current} (stored value, not supported here)`}</option>}
+              {storedOutside && <option value={current}>{storedValueNotSupportedLabel(current)}</option>}
               {options.filter(option => option !== '').map(option => <option key={option} value={option}>{optionLabel(path, option)}</option>)}
             </select>
           </label>

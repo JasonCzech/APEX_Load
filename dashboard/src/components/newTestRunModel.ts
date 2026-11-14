@@ -395,15 +395,17 @@ export function applyGroupErrorHandlingDraftEdit(
  * One function owns the whole-section rule, because every cell of the truth table turns on it:
  *   * BOTH halves on inherit and no retry policy left -> the group transmits NOTHING (undefined),
  *     so the level above it wins intact. Seeding the run level's section back in would pin it and
- *     drive the halves the winner omits to false. A retry policy the dialog cannot edit keeps the
- *     section on the wire, so there the halves are resolved rather than dropped.
+ *     drive a snapshot half the winner omits to false. A retry policy the dialog cannot edit keeps
+ *     the section on the wire, so there the halves are resolved rather than dropped.
  *   * a half on inherit while the OTHER half still pins the section -> the section is transmitted
- *     regardless, so an omitted half would execute false rather than inherit. Materialise the
- *     value the option names when an ancestor pins a section; when nothing above the group pins
- *     one there is no value to materialise (this page never loads the script's own
- *     config.error_handling) and the half is left out, executing false exactly as before. That
- *     cell is unreachable from the dialog because applyGroupErrorHandlingDraftEdit turns the
- *     inherit option into a section-level clear.
+ *     regardless. An omitted snapshot_on_error would execute false rather than inherit; an omitted
+ *     continue_on_error states nothing, and test creation resolves it through the
+ *     continue-on-error policy (the next row that states it, then the script, then enabled).
+ *     Materialise the value the option names when an ancestor pins a section; when nothing above
+ *     the group pins one there is no value to materialise and the half is left out (snapshot
+ *     executes false, continue-on-error falls through to the policy). That cell is unreachable
+ *     from the dialog because applyGroupErrorHandlingDraftEdit turns the inherit option into a
+ *     section-level clear.
  *   * an untouched half keeps whatever the winning section already says, so the value saved stays
  *     the value the dialog displayed.
  */

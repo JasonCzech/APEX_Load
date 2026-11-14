@@ -213,8 +213,31 @@ export function selectOptionsWithStored(path: ProtocolRuntimeSelectPath, stored:
   if (match !== undefined) {
     return options.map(option => (option.value === match ? { value: stored, label: option.label } : option))
   }
-  options.push({ value: stored, label: `${stored} (stored value, not supported here)` })
+  options.push({ value: stored, label: storedValueNotSupportedLabel(stored) })
   return options
+}
+
+/**
+ * The label for a stored select value the backend rejects or cannot run here.
+ * Author, the scenario and group override tabs and Import all use it, so a
+ * stored 'odbc' driver reads the same wherever it is shown.
+ */
+export function storedValueNotSupportedLabel(stored: string): string {
+  return `${stored} (stored value, not supported here)`
+}
+
+/**
+ * The label Import gives an imported select value that is not one of the
+ * offered options: the shared not-supported wording when the Author view
+ * offers the path and the value does not run as one of its options, otherwise
+ * '(imported)'.
+ */
+export function importedSelectOptionLabel(path: string, stored: string): string {
+  if (Object.prototype.hasOwnProperty.call(PROTOCOL_RUNTIME_SELECT_OPTIONS, path)
+    && matchingSelectOptionValue(path as ProtocolRuntimeSelectPath, stored) === undefined) {
+    return storedValueNotSupportedLabel(stored)
+  }
+  return `${stored} (imported)`
 }
 
 export const DATABASE_DSN_PLACEHOLDERS: Record<string, string> = {

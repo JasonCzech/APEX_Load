@@ -1310,6 +1310,21 @@ func buildEnterpriseArchiveImportRepairSuggestions(result *enterprisearchive.Con
 		}
 	}
 
+	// Import preserves an Oracle, MySQL or ODBC source driver and the draft
+	// stays saveable, so the routing is not review-gated; the driver itself is
+	// the blocker. It is derived from the live script (not stored), so it
+	// clears as soon as the driver is changed to postgres or sqlite.
+	if issue := dsl.UnsupportedDatabaseDriverIssue(result.Script); issue != "" {
+		suggestions = append(suggestions, scriptImportRepairSuggestion{
+			ID:          "database:unsupported-driver",
+			Category:    "runtime",
+			Severity:    "blocker",
+			Title:       "Choose a supported database driver",
+			Description: issue + "; runs are refused until it is changed.",
+			Action:      "Change the database driver to postgres or sqlite in the import settings or the script's runtime settings, then set a connection string for it.",
+		})
+	}
+
 	if len(summary.RuntimeFiles) > 0 || summary.MappedRuntimeFile != "" {
 		suggestions = append(suggestions, scriptImportRepairSuggestion{
 			ID:          "runtime:review-preserved-settings",
