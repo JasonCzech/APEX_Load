@@ -2448,7 +2448,8 @@ export function ScriptRuntimeSettingsView({
               <SecondsFromMillisecondsInput valueMs={script.config.browser?.slow_mo_ms} emptyWhenUndefined placeholder="0.05"
                 onChangeMs={value => updateField('config.browser', { ...script.config.browser, slow_mo_ms: value })} /></label>
             <label><span>Capture screenshots</span>
-              <select value={script.config.browser?.capture_screenshots || 'per_action'}
+              {/* Unset is the engine default: a screenshot only for a failed action. */}
+              <select value={script.config.browser?.capture_screenshots || 'on_error'}
                 onChange={e => updateField('config.browser', { ...script.config.browser, capture_screenshots: e.target.value })}>
                 <option value="off">Off</option>
                 <option value="on_error">On error</option>

@@ -257,6 +257,12 @@ func TestConfigCatalogSelectOptionsPassValidators(t *testing.T) {
 		{"config.sapgui.session_behavior", "sap_gui", []string{"attach", "new_session", "reuse", "reset_per_iteration"}},
 		{"config.database.driver", "database", []string{"sqlite", "sqlite3", "postgres", "mysql", "odbc", "oracle", "sqlserver", "mssql"}},
 		{"config.jms.acknowledgement", "jms-solace", []string{"auto", "dups_ok", "client", "transacted", "none"}},
+		{"config.browser.capture_screenshots", "browser", []string{"off", "on_error", "per_action", "every_step"}},
+		{"config.browser.har_capture", "browser", []string{"off", "on_error", "on_sla_breach", "manual", "always", "redacted", "full"}},
+		{"config.network.subprotocol", "network", []string{"dns", "tcp", "udp", "winsock", "ftp", "smtp", "pop3", "imap", "ldap", "http"}},
+		{"config.kafka.serialization", "kafka", []string{"raw", "json_schema", "avro", "protobuf"}},
+		{"config.kafka.oauth.mode", "kafka", []string{"client_credentials", "device_code"}},
+		{"config.browser.device_profile", "browser", []string{"desktop_1080p", "galaxy_s24", "ipad_air", "iphone_15_pro", "iphone_se", "pixel_8", "nokia_3310"}},
 	} {
 		options := catalogEntry(t, tc.path).Options
 		for _, candidate := range tc.candidates {

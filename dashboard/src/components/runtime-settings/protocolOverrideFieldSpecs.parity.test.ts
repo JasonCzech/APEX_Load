@@ -1,7 +1,7 @@
 import { describe, expect, it } from 'vitest'
 
 import { normalizeRuntimeOverrideFieldPath, RUNTIME_PROTOCOL_OVERRIDE_SECTIONS } from '../runtimeSettingsModel'
-import { KAFKA_EVENTHUBS_PROFILE_DEFAULTS, protocolOverrideProfileDefault, PROTOCOL_OVERRIDE_ENGINE_DEFAULTS, PROTOCOL_OVERRIDE_VALIDATOR_OPTIONS, PROTOCOL_OVERRIDE_FIELD_SPECS, type ProtocolOverrideSpecSection } from './protocolOverrideFieldSpecs'
+import { KAFKA_EVENTHUBS_PROFILE_DEFAULTS, protocolOverrideProfileDefault, PROTOCOL_OVERRIDE_ENGINE_DEFAULTS, PROTOCOL_OVERRIDE_FIELD_SPECS, type ProtocolOverrideSpecSection } from './protocolOverrideFieldSpecs'
 
 interface CatalogEntry {
   path: string
@@ -92,16 +92,15 @@ describe('protocol override field specs parity with pkg/dsl/config_catalog.go', 
       .toEqual(specs.filter(spec => secretPaths.includes(spec.path)).map(spec => spec.path).sort())
   })
 
-  it('offers exactly the values the validator accepts where the catalog lists none', async () => {
+  it('takes closed validator vocabularies from the catalog select', async () => {
     // @ts-expect-error Vitest runs in Node, while the dashboard app intentionally omits Node types.
     const { readFileSync } = await import('node:fs')
     const validation = readRepoFile('pkg/dsl/catalog_kafka_validation.go', readFileSync)
     expect(validation).toContain('o.Mode != "client_credentials"')
-    expect(PROTOCOL_OVERRIDE_VALIDATOR_OPTIONS['kafka.oauth.mode']).toEqual(['client_credentials'])
-    for (const [path, options] of Object.entries(PROTOCOL_OVERRIDE_VALIDATOR_OPTIONS)) {
-      const spec = Object.values(PROTOCOL_OVERRIDE_FIELD_SPECS).flat().find(candidate => candidate.path === path)
-      expect([path, spec?.kind, spec?.options]).toEqual([path, 'select', options])
-    }
+    const catalog = await loadCatalog()
+    expect(catalog.find(entry => entry.path === 'kafka.oauth.mode')?.options).toEqual(['client_credentials'])
+    const spec = Object.values(PROTOCOL_OVERRIDE_FIELD_SPECS).flat().find(candidate => candidate.path === 'kafka.oauth.mode')
+    expect([spec?.kind, spec?.options]).toEqual(['select', ['client_credentials']])
   })
 
   it('never offers a java_http value the embedded validator rejects', async () => {

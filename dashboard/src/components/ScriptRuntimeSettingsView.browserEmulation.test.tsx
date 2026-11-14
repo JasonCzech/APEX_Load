@@ -215,6 +215,14 @@ describe('ScriptRuntimeSettingsView Browser Emulation', () => {
     expect(container.textContent).toContain('Browser Engine')
   })
 
+  it('shows an unset screenshot capture as the engine default, on error', () => {
+    render(browserScript(), { activeSection: 'http', activeHTTPTransportTab: 'browser' })
+    const label = Array.from(container.querySelectorAll('#http-transport-panel-browser label')).find(el => el.querySelector('span')?.textContent === 'Capture screenshots')
+    const select = label?.querySelector('select') as HTMLSelectElement
+    expect(select.value).toBe('on_error')
+    expect(Array.from(select.options).map(option => option.value)).toEqual(['off', 'on_error', 'per_action'])
+  })
+
   it('moves the User-Agent and Accept headers into Request Defaults', () => {
     render(
       httpScript({ browser_emulation: { mode: 'specific', browser_type: 'chrome' } }),

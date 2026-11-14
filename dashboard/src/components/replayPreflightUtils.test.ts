@@ -793,7 +793,7 @@ describe('buildLocalReplayPreflight', () => {
     expect(preflight.valid).toBe(true)
     expect(preflight.checks?.find(check => check.id === 'evidence_capture')).toMatchObject({
       status: 'warn',
-      detail: 'Screenshot capture is disabled; enable per_action or on_failure before using replay as promotion evidence.',
+      detail: 'Screenshot capture is disabled; enable per_action or on_error before using replay as promotion evidence.',
     })
   })
   it.each(['http', 'java_vuser', 'sap_gui'])('does not claim %s runtime availability from static checks', protocol => {

@@ -74,15 +74,6 @@ export interface ProtocolOverrideFieldSpec {
 export type ProtocolOverrideSpecSection = RuntimeProtocolSectionKey | 'websocket' | 'java_vuser'
 
 /**
- * Select values for fields the catalog documents as free text but the
- * validator restricts (catalog_kafka_validation.go accepts only
- * client_credentials for kafka.oauth.mode).
- */
-export const PROTOCOL_OVERRIDE_VALIDATOR_OPTIONS: Readonly<Record<string, readonly string[]>> = {
-  'kafka.oauth.mode': ['client_credentials'],
-}
-
-/**
  * Engine defaults that differ from the catalog's documented default. The
  * catalog says gRPC reflection defaults on, but GRPCConfig.UseReflection is a
  * plain omitempty bool and the engine reads an unset value as false
@@ -137,7 +128,7 @@ export const PROTOCOL_OVERRIDE_FIELD_SPECS: Readonly<Record<ProtocolOverrideSpec
     { path: 'kafka.sasl_password', label: 'SASL password', kind: 'secret', group: 'Kafka security' },
     { path: 'kafka.sasl_password_secret', label: 'SASL password secret name', kind: 'secret_name', group: 'Kafka security' },
     { path: 'kafka.oauth_scope', label: 'Managed identity OAuth scope', kind: 'text', group: 'Kafka OAuth' },
-    { path: 'kafka.oauth.mode', label: 'Kafka OAuth mode', kind: 'select', group: 'Kafka OAuth', options: PROTOCOL_OVERRIDE_VALIDATOR_OPTIONS['kafka.oauth.mode'] },
+    { path: 'kafka.oauth.mode', label: 'Kafka OAuth mode', kind: 'select', group: 'Kafka OAuth', options: ['client_credentials'] },
     { path: 'kafka.oauth.token_url', label: 'OAuth token endpoint URL', kind: 'url', group: 'Kafka OAuth' },
     { path: 'kafka.oauth.client_id', label: 'OAuth client ID', kind: 'text', group: 'Kafka OAuth' },
     { path: 'kafka.oauth.client_secret', label: 'OAuth client secret', kind: 'secret', group: 'Kafka OAuth' },
@@ -150,7 +141,7 @@ export const PROTOCOL_OVERRIDE_FIELD_SPECS: Readonly<Record<ProtocolOverrideSpec
     { path: 'kafka.tls.client_cert_file', label: 'Kafka client certificate file', kind: 'text', group: 'Kafka TLS' },
     { path: 'kafka.tls.client_key_file', label: 'Kafka client private key file', kind: 'text', group: 'Kafka TLS' },
     { path: 'kafka.tls.ca_cert_file', label: 'Kafka CA certificate file', kind: 'text', group: 'Kafka TLS' },
-    { path: 'kafka.serialization', label: 'Record value serialization', kind: 'select', group: 'Kafka schema registry', options: ['', 'json_schema', 'avro'] },
+    { path: 'kafka.serialization', label: 'Record value serialization', kind: 'select', group: 'Kafka schema registry', options: ['', 'raw', 'json_schema', 'avro'] },
     { path: 'kafka.schema_registry_url', label: 'Schema Registry URL', kind: 'url', group: 'Kafka schema registry' },
     { path: 'kafka.subject', label: 'Schema Registry subject', kind: 'text', group: 'Kafka schema registry' },
     { path: 'kafka.schema', label: 'Inline schema definition', kind: 'textarea', group: 'Kafka schema registry' },
@@ -219,7 +210,7 @@ export const PROTOCOL_OVERRIDE_FIELD_SPECS: Readonly<Record<ProtocolOverrideSpec
     { path: 'database.rollback_on_teardown', label: 'Rollback uncommitted transactions on teardown', kind: 'bool', group: 'Database' },
   ],
   network: [
-    { path: 'network.subprotocol', label: 'Network subprotocol', kind: 'select', group: 'Network', options: ['dns', 'tcp', 'udp', 'ftp', 'smtp', 'pop3', 'imap', 'ldap'] },
+    { path: 'network.subprotocol', label: 'Network subprotocol', kind: 'select', group: 'Network', options: ['dns', 'tcp', 'udp', 'winsock', 'ftp', 'smtp', 'pop3', 'imap', 'ldap'] },
     { path: 'network.host', label: 'Target host', kind: 'text', group: 'Network' },
     { path: 'network.port', label: 'Target port', kind: 'number', group: 'Network' },
     { path: 'network.address', label: 'Target host:port address', kind: 'url', group: 'Network' },
@@ -285,6 +276,7 @@ export const PROTOCOL_OVERRIDE_OPTION_LABELS: Readonly<Record<string, string>> =
   'kafka.profile:': 'None (plain Kafka)',
   'kafka.sasl_mechanism:': 'None (no SASL)',
   'kafka.serialization:': 'None (raw)',
+  'kafka.serialization:raw': 'Raw',
   'eventhubs.auth_type:connection_string': 'Connection string',
   'eventhubs.auth_type:aad': 'Microsoft Entra ID',
   'jms.provider:solace': 'Solace',

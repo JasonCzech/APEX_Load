@@ -78,7 +78,7 @@ func (b *Browser) resolveURL(target string) string {
 }
 
 func (b *Browser) captureRequestedArtifacts(ctx context.Context, action *protocol.Action, capturedHTML *string) (string, string, error) {
-	captureEveryAction := b.captureScreenshots == "per_action"
+	captureEveryAction := b.captureScreenshots == browsercontract.ScreenshotCapturePerAction
 	if action.Type != "browser_screenshot" && action.Capture == nil && !captureEveryAction {
 		if capturedHTML != nil {
 			return *capturedHTML, "", nil
@@ -132,7 +132,7 @@ func (b *Browser) capturePageStateWithHTML(ctx context.Context, action *protocol
 			}
 		}
 		var screenshotErr *browserScreenshotCaptureError
-		if screenshot == "" && ctx.Err() == nil && !errors.As(captureErr, &screenshotErr) {
+		if screenshot == "" && ctx.Err() == nil && !errors.As(captureErr, &screenshotErr) && b.captureScreenshots != browsercontract.ScreenshotCaptureOff {
 			var err error
 			screenshot, err = b.captureScreenshot(ctx, action)
 			if err != nil {

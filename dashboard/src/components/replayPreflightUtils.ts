@@ -441,19 +441,19 @@ function runtimePrerequisites(script: ScriptDefinition, browserRequired: boolean
   }
   return [
     `Browser engine: ${script.config.browser?.engine || 'chromium'}`,
-    `Screenshot capture: ${script.config.browser?.capture_screenshots || 'per_action'}`,
+    `Screenshot capture: ${script.config.browser?.capture_screenshots || 'on_error'}`,
   ]
 }
 
 function browserEvidenceCaptureCheck(script: ScriptDefinition) {
-  const capture = script.config.browser?.capture_screenshots?.trim() || 'per_action'
+  const capture = script.config.browser?.capture_screenshots?.trim() || 'on_error'
   const captureDisabled = ['off', 'none', 'disabled'].includes(capture.toLowerCase())
   return {
     id: 'evidence_capture',
     label: 'Evidence capture',
     status: captureDisabled ? 'warn' : 'pass',
     detail: captureDisabled
-      ? 'Screenshot capture is disabled; enable per_action or on_failure before using replay as promotion evidence.'
+      ? 'Screenshot capture is disabled; enable per_action or on_error before using replay as promotion evidence.'
       : 'Replay will capture screenshot, DOM, console, and network evidence for browser review.',
   }
 }

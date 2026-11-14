@@ -373,6 +373,12 @@ func applyImportSettings(source *dsl.Script, category string, changes []ImportSe
 	var after map[string]any
 	_ = decodeImportSettingJSON(afterRaw, &after)
 	maskedAfter := importSettingProjectTree(&draft, projectMasked)
+	if maskedAfter == nil {
+		// A failed projection is not a credential finding: without it every
+		// changed leaf would read as differing from its masked form.
+		errors["category"] = "These settings could not be checked for credential material"
+		return nil, errors
+	}
 	for _, change := range changes {
 		path := strings.Split(change.Path, ".")
 		key := change.Path

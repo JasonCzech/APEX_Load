@@ -2150,8 +2150,11 @@ export default function RuntimeSettingsGroupEditor({
                       <select className="settings-input" value={draft.browser_config?.engine || ''} onChange={event => patchBrowserConfig({ engine: event.target.value || undefined })}>
                         <option value="">Inherit</option>
                         <option value="chromium">Chromium</option>
-                        <option value="firefox">Firefox</option>
                         <option value="webkit">WebKit</option>
+                        {/* Script validation accepts only Chromium and WebKit; a stored Firefox override stays visible so it can be changed. */}
+                        {draft.browser_config?.engine && !['chromium', 'webkit'].includes(draft.browser_config.engine) && (
+                          <option value={draft.browser_config.engine}>{`Unsupported engine (${draft.browser_config.engine})`}</option>
+                        )}
                       </select>
                     </label>
                     ))}

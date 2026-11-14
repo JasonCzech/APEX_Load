@@ -72,8 +72,6 @@ const DSL_ENUMS_FOR_CATALOG_STRINGS: Record<string, string[]> = {
  // Browser identity selects come from the emulation catalog; the import contract lists them as text.
  'config.browser_emulation.browser_type': ['chrome', 'edge', 'firefox', 'safari', 'ie'],
  'config.browser_emulation.platform': ['windows', 'macos', 'linux', 'android', 'ios'],
- // pkg/dsl/catalog_kafka_validation.go accepts only client_credentials for an explicit OAuth block.
- 'config.kafka.oauth.mode': ['client_credentials'],
 }
 
 describe('offline import runtime catalog parity with pkg/dsl/config_catalog.go', () => {
@@ -150,6 +148,16 @@ describe('offline import runtime catalog parity with pkg/dsl/config_catalog.go',
    if (missing.length && !IMPORT_NARROWED_SELECT_PATHS.has(field.path)) problems.push(`${field.path}: missing ${missing.join(', ')}`)
   }
   expect(problems).toEqual([])
+ })
+
+ it('offers browser capture settings with the values the browser runtime implements', () => {
+  const offered = new Map(importRuntimeFields.map(field => [field.path, field]))
+  // har_capture_policy is a legacy alias that overrides har_capture: only har_capture is edited.
+  expect(byPath.get('config.browser.har_capture_policy')?.scopes).toEqual([])
+  expect(offered.has('config.browser.har_capture_policy')).toBe(false)
+  expect(offered.get('config.browser.har_capture')?.options).toEqual(['off', 'on_error', 'on_sla_breach', 'manual', 'always'])
+  expect(offered.get('config.browser.capture_screenshots')?.options).toEqual(['off', 'on_error', 'per_action'])
+  expect(offered.get('config.browser.device_profile')).toMatchObject({ type: 'select', options: byPath.get('config.browser.device_profile')?.options?.filter(option => option !== '') })
  })
 
  it('keeps catalog-string selects in step with DSL validation', () => {

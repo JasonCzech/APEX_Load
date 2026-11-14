@@ -704,15 +704,39 @@ describe('RuntimeSettingsGroupEditor', () => {
       Array.from(s.options).some(o => o.value === 'webkit') && Array.from(s.options).some(o => o.value === 'chromium'),
     ) as HTMLSelectElement
     expect(engineSelect).toBeTruthy()
-    act(() => setSelectValue(engineSelect, 'firefox'))
+    // Script validation accepts chromium and webkit only (config.browser.engine).
+    expect(Array.from(engineSelect.options).map(option => option.value)).toEqual(['', 'chromium', 'webkit'])
+    act(() => setSelectValue(engineSelect, 'webkit'))
     const last = onChange.mock.calls[onChange.mock.calls.length - 1][1]
-    expect(last.browser_config).toEqual({ device_profile: 'pixel_8', engine: 'firefox' })
+    expect(last.browser_config).toEqual({ device_profile: 'pixel_8', engine: 'webkit' })
     expect(last.override_fields).toEqual(['browser.device_profile', 'browser.engine'])
     // The legacy compact block is folded into browser_config on the wire.
     expect(buildRuntimeSettingsPayload(last)).toEqual({
-      browser_config: { device_profile: 'pixel_8', engine: 'firefox' },
+      browser_config: { device_profile: 'pixel_8', engine: 'webkit' },
       override_fields: ['browser.device_profile', 'browser.engine'],
     })
+  })
+
+  it('shows a stored Firefox engine override as unsupported instead of a blank choice', () => {
+    act(() => {
+      root.render(
+        <RuntimeSettingsGroupEditor
+          groups={GROUPS}
+          focusedIndex={1}
+          onFocusChange={() => {}}
+          overrides={[undefined, { browser_config: { engine: 'firefox' }, override_fields: ['browser.engine'], log_level: '', auto_transactions: '' }]}
+          onChange={vi.fn()}
+          onApplyToGroups={() => {}}
+        />,
+      )
+    })
+    clickTab('HTTP Transport')
+    clickTab('Browser (Playwright)')
+    const engineSelect = Array.from(container.querySelectorAll('select')).find(s =>
+      Array.from(s.options).some(o => o.value === 'webkit') && Array.from(s.options).some(o => o.value === 'chromium'),
+    ) as HTMLSelectElement
+    expect(engineSelect.value).toBe('firefox')
+    expect(engineSelect.selectedOptions[0].textContent).toBe('Unsupported engine (firefox)')
   })
 
   it('overrides the browser QUIC mode for a group and can return to inherit', () => {

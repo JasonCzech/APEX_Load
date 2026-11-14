@@ -373,14 +373,15 @@ func ReplayRuntimePrerequisites(script *dsl.Script) []string {
 	}
 	capture := strings.TrimSpace(script.Config.Browser.CaptureScreenshots)
 	if capture == "" {
-		capture = "per_action"
+		// Unset captures only for a failed action, like the browser runtime.
+		capture = "on_error"
 	}
 	prereqs = append(prereqs, "Screenshot capture: "+capture)
 	return prereqs
 }
 
 func ReplayEvidenceCaptureCheck(script *dsl.Script) ReplayPreflightCheck {
-	capture := "per_action"
+	capture := "on_error"
 	if script != nil {
 		if configured := strings.TrimSpace(script.Config.Browser.CaptureScreenshots); configured != "" {
 			capture = configured
@@ -391,7 +392,7 @@ func ReplayEvidenceCaptureCheck(script *dsl.Script) ReplayPreflightCheck {
 			ID:     "evidence_capture",
 			Label:  "Evidence capture",
 			Status: "warn",
-			Detail: "Screenshot capture is disabled; enable per_action or on_failure before using replay as promotion evidence.",
+			Detail: "Screenshot capture is disabled; enable per_action or on_error before using replay as promotion evidence.",
 		}
 	}
 	return ReplayPreflightCheck{
