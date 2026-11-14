@@ -12543,8 +12543,8 @@ describe('ScriptEditor', () => {
     })
 
     expect(container.textContent).toContain('WS-Security UsernameToken')
-    expect(container.textContent).toContain('Fail on SOAP Fault')
-    const soapFaultCheckboxList = findRuntimeCheckboxList(container, 'Fail on SOAP Fault')
+    expect(container.textContent).toContain('Fail action on SOAP fault')
+    const soapFaultCheckboxList = findRuntimeCheckboxList(container, 'Fail action on SOAP fault')
     expect(soapFaultCheckboxList).toBeTruthy()
     expect(soapFaultCheckboxList?.querySelectorAll('label.checkbox-label')).toHaveLength(1)
 
@@ -12837,7 +12837,7 @@ describe('ScriptEditor', () => {
     ) as HTMLSelectElement | undefined
 
     const failOnFaultCheckbox = Array.from(container.querySelectorAll('label.checkbox-label')).find(label =>
-      label.textContent?.includes('Fail on SOAP Fault'),
+      label.textContent?.includes('Fail action on SOAP fault'),
     )?.querySelector('input') as HTMLInputElement | null
     const nonceCheckbox = Array.from(container.querySelectorAll('label.checkbox-label')).find(label =>
       label.textContent?.includes('Include nonce'),

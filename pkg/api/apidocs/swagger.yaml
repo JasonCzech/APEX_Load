@@ -66953,6 +66953,8 @@ paths:
                           type: string
                         secret:
                           type: boolean
+                        short_label:
+                          type: string
                         subgroup:
                           type: string
                         tri_state:

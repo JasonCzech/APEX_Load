@@ -754,10 +754,10 @@ it('navigates all 7 canonical groups and edits SOAP and HTTP/3 runtime settings 
 
   await selectCanonicalGroup('Protocol behavior & session')
   expect(container.querySelector('.import-runtime-content')?.textContent).toContain('SOAP protocol version')
-  expect(container.querySelector('.import-runtime-content')?.textContent).toContain('Fail action on SOAP Fault')
+  expect(container.querySelector('.import-runtime-content')?.textContent).toContain('Fail action on SOAP fault')
   const editSoap = Array.from(container.querySelectorAll<HTMLButtonElement>('button')).find(button => button.textContent === 'Edit SOAP')!
   await act(async () => editSoap.click())
-  const soapFaultSelect = container.querySelector<HTMLSelectElement>('[aria-label="SOAP: Fail action on SOAP Fault"]')!
+  const soapFaultSelect = container.querySelector<HTMLSelectElement>('[aria-label="SOAP: Fail action on SOAP fault"]')!
   expect(soapFaultSelect).not.toBeNull()
   expect(Array.from(soapFaultSelect.options).map(option => option.textContent)).toEqual(['Default', 'Enabled', 'Disabled'])
 

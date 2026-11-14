@@ -1,33 +1,24 @@
 import { describe, expect, it } from 'vitest'
 
+import { RUNTIME_CONFIG_FIELDS } from '../../types/generated/runtimeConfigCatalog'
 import { normalizeRuntimeOverrideFieldPath, RUNTIME_PROTOCOL_OVERRIDE_SECTIONS } from '../runtimeSettingsModel'
 import { KAFKA_EVENTHUBS_PROFILE_DEFAULTS, PROTOCOL_OVERRIDE_NUMBER_BOUNDS, protocolOverrideNumberIssue, protocolOverrideProfileDefault, PROTOCOL_OVERRIDE_ENGINE_DEFAULTS, PROTOCOL_OVERRIDE_VALIDATOR_OPTIONS, PROTOCOL_OVERRIDE_FIELD_SPECS, type ProtocolOverrideSpecSection } from './protocolOverrideFieldSpecs'
 
 interface CatalogEntry {
   path: string
   label: string
-  options?: string[]
+  options?: readonly string[]
 }
 
-// The Go catalog is read at run time, so the dashboard build needs no copy of it.
+// The catalog generated from pkg/dsl/config_catalog.go, keyed by override path
+// (the catalog path without config.). The catalog's "" choice is kept: it is
+// an explicit none, distinct from Inherit.
 async function loadCatalog(): Promise<CatalogEntry[]> {
-  // @ts-expect-error Vitest runs in Node, while the dashboard app intentionally omits Node types.
-  const { readFileSync } = await import('node:fs')
-  const source = readFileSync(new URL('../../../../pkg/dsl/config_catalog.go', import.meta.url), 'utf8') as string
-  const entries: CatalogEntry[] = []
-  for (const match of source.matchAll(/\{\s*\n\s*Path:\s*"config\.([^"]+)",([\s\S]*?)\n\t\},/g)) {
-    const body = match[2]
-    const label = /\bLabel:\s*"([^"]*)"/.exec(body)?.[1] ?? ''
-    const options = /\bOptions:\s*\[\]string\{([^}]*)\}/.exec(body)?.[1]
-    entries.push({
-      path: match[1],
-      label,
-      // The catalog's "" choice is kept: it is an explicit none, distinct from Inherit.
-      options: options === undefined ? undefined : Array.from(options.matchAll(/"([^"]*)"/g), option => option[1]),
-    })
-  }
-  expect(entries.length).toBe((source.match(/\bPath:\s*"config\./g) || []).length)
-  return entries
+  return RUNTIME_CONFIG_FIELDS.map(field => ({
+    path: field.path.replace(/^config\./, ''),
+    label: field.label,
+    options: field.options,
+  }))
 }
 
 // Java Env fields its own editor (JavaEnvSettingsFields) already renders, and
@@ -77,13 +68,8 @@ describe('protocol override field specs parity with pkg/dsl/config_catalog.go', 
     }
   })
 
-  it('marks the catalog Secret leaves as secret controls', async () => {
-    // @ts-expect-error Vitest runs in Node, while the dashboard app intentionally omits Node types.
-    const { readFileSync } = await import('node:fs')
-    const source = readFileSync(new URL('../../../../pkg/dsl/config_catalog.go', import.meta.url), 'utf8') as string
-    const secretPaths = Array.from(source.matchAll(/Path:\s*"config\.([^"]+)",[\s\S]*?\n\t\},/g))
-      .filter(match => /\bSecret:\s*true/.test(match[0]))
-      .map(match => match[1])
+  it('marks the catalog Secret leaves as secret controls', () => {
+    const secretPaths = RUNTIME_CONFIG_FIELDS.filter(field => field.secret).map(field => field.path.replace(/^config\./, ''))
     const specs = Object.values(PROTOCOL_OVERRIDE_FIELD_SPECS).flat()
     for (const spec of specs) {
       if (secretPaths.includes(spec.path)) expect([spec.path, spec.kind]).toEqual([spec.path, 'secret'])
@@ -151,12 +137,11 @@ describe('protocol override field specs parity with pkg/dsl/config_catalog.go', 
   it('shows the engine default where it differs from the catalog default (grpc.use_reflection)', async () => {
     // @ts-expect-error Vitest runs in Node, while the dashboard app intentionally omits Node types.
     const { readFileSync } = await import('node:fs')
-    const catalog = readRepoFile('pkg/dsl/config_catalog.go', readFileSync)
     const engine = readRepoFile('pkg/protocol/grpc/grpc.go', readFileSync)
     const types = readRepoFile('pkg/dsl/types.go', readFileSync)
     // The catalog documents true, but the field is a plain omitempty bool the
     // engine reads as false when unset. If either side changes, revisit the spec.
-    expect(/Path:\s*"config\.grpc\.use_reflection",[\s\S]*?Default:\s*true,/.test(catalog)).toBe(true)
+    expect(RUNTIME_CONFIG_FIELDS.find(field => field.path === 'config.grpc.use_reflection')?.default).toBe(true)
     expect(types).toMatch(/UseReflection\s+bool\s+`json:"use_reflection,omitempty"`/)
     expect(engine).toContain('g.useReflect, _ = boolConfig(config, "grpc_use_reflection")')
     expect(PROTOCOL_OVERRIDE_ENGINE_DEFAULTS['grpc.use_reflection']).toBe(false)

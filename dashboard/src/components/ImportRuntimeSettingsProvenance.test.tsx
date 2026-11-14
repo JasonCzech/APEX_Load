@@ -190,7 +190,7 @@ describe('served field list', () => {
   await act(async () => root.render(<Host initial={{ ...loadRunnerDraft(), protocol: 'soap' }} />))
   expect(mocks.request).toHaveBeenCalledWith(`${FIELDS_ENDPOINT}?protocol=soap`)
   await act(async () => provenance('All settings').click())
-  expect(content()).toContain('Fail action on SOAP Fault')
+  expect(content()).toContain('Fail action on SOAP fault')
   expect(content()).toContain('HTTP version')
  })
 })

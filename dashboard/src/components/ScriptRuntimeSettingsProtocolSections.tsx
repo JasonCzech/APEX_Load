@@ -1,4 +1,5 @@
 import { type RunLogicBlock, type ScriptDefinition } from '../types/scripts'
+import { runtimeConfigFieldDisplayLabel } from '../types/generated/runtimeConfigCatalog'
 import { useState } from 'react'
 import { RuntimeSectionIcon } from './RuntimeSectionIcon'
 import SecondsFromMillisecondsInput from './SecondsFromMillisecondsInput'
@@ -104,7 +105,7 @@ export function SoapRuntimeSection({ script, sectionIsActive, onSelectSection, o
               <div className="runtime-checkbox-list">
                 <label className="checkbox-label">
                   <input type="checkbox" checked={Boolean(script.config.soap?.fault_handling?.fail_on_fault)} onChange={e => updateField('config.soap.fault_handling.fail_on_fault', e.target.checked)} />
-                  <span>Fail on SOAP Fault</span>
+                  <span>{runtimeConfigFieldDisplayLabel('config.soap.fault_handling.fail_on_fault')}</span>
                 </label>
               </div>
             </div>

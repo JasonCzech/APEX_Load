@@ -7,6 +7,7 @@ import type {
 } from '../scriptEditorRuntimeSettingsModel'
 import ScriptRuntimeSettingsView from '../ScriptRuntimeSettingsView'
 import {
+  catalogFieldsForProtocol,
   getCanonicalGroupDestinationForPaths,
   getCanonicalGroupForSection,
   isLocationInCanonicalGroup,
@@ -39,7 +40,10 @@ export interface RuntimeSettingsEditorProps {
   saveDisabled?: boolean
   saveTitle?: string
   saving?: boolean
-  /** Backend catalog fields (GET /api/v1/dsl/config-catalog); refine search and provenance grouping. */
+  /**
+   * Catalog fields that refine search and provenance grouping; defaults to the
+   * generated catalog rows for the protocol and mode.
+   */
   catalogFields?: readonly CanonicalCatalogFieldRef[]
   /** Effective-value provenance by config path, shown as legend and per-group badges in debug and scenario modes. */
   provenance?: Readonly<Record<string, RuntimeValueProvenance>>
@@ -71,6 +75,10 @@ export function RuntimeSettingsEditor({
   children,
 }: RuntimeSettingsEditorProps) {
   const effectiveProtocol = normalizeRuntimeProtocol(protocol || script?.protocol)
+  const railCatalogFields = useMemo(
+    () => catalogFields ?? catalogFieldsForProtocol(effectiveProtocol, mode),
+    [catalogFields, effectiveProtocol, mode],
+  )
   const [internalSection, setInternalSection] = useState<RuntimeSettingsSectionId>('script_config')
   const [internalHttpTab, setInternalHttpTab] = useState<HTTPTransportTabId>('request_defaults')
 
@@ -179,7 +187,7 @@ export function RuntimeSettingsEditor({
         search={search}
         onSearchChange={setSearch}
         onSelectGroup={handleSelectCanonicalGroup}
-        catalogFields={catalogFields}
+        catalogFields={railCatalogFields}
         provenance={provenance}
       />
       {children ? (

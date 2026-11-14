@@ -72,6 +72,12 @@ func TestConfigCatalogReflectionCoverageAndInvariants(t *testing.T) {
 		} else if !isSentenceCaseConfigLabel(entry.Label) {
 			t.Errorf("%s: label %q is not sentence case", entry.Path, entry.Label)
 		}
+		if entry.ShortLabel != "" && !isSentenceCaseConfigLabel(entry.ShortLabel) {
+			t.Errorf("%s: short label %q is not sentence case", entry.Path, entry.ShortLabel)
+		}
+		if entry.ShortLabel == entry.Label && entry.ShortLabel != "" {
+			t.Errorf("%s: short label repeats the label; leave it empty", entry.Path)
+		}
 		if !validTypes[entry.Type] {
 			t.Errorf("%s: invalid type %q", entry.Path, entry.Type)
 		}
@@ -221,6 +227,7 @@ var allowedLabelAcronyms = map[string]bool{
 	"SAS": true, "JMS": true, "JMSReplyTo": true, "Solace": true, "VPN": true,
 	"Kafka": true, "Schema": true, "Registry": true, "Event": true, "Hubs": true,
 	"Hub": true, "Blob": true, "SAP": true, "GUI": true, "JMeter": true, "Bruno": true,
+	"TPS": true, "NO_PROXY": true, "Windows": true,
 	"SHA-256": true, "ID": true, "IDs": true, "PRNG": true, "AIMD": true, "TTL": true,
 	"CA": true, "Alt-Svc": true, "User-Agent": true, "Accept-Encoding": true,
 	"Accept-Language": true, "Content-Type": true, "Accept": true, "Origin": true,

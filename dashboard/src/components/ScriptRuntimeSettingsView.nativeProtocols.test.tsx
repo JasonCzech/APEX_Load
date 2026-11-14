@@ -198,7 +198,7 @@ describe('JMS, Event Hubs, gRPC and network fields', () => {
     const password = field('config.jms.password')
     expect(password.type).toBe('text')
     expect(password.value).toBe('imported-pw')
-    const mock = Array.from(container.querySelectorAll<HTMLInputElement>('input[type="checkbox"]')).find(input => input.closest('label')?.textContent?.includes('local mock broker'))!
+    const mock = Array.from(container.querySelectorAll<HTMLInputElement>('input[type="checkbox"]')).find(input => input.closest('label')?.textContent?.includes('Use in-memory mock JMS broker'))!
     expect(mock.checked).toBe(false)
     const group = container.querySelector('[data-catalog-path="config.jms.properties"]')!
     type(group.querySelector<HTMLInputElement>('[aria-label="New JMS connection properties key"]')!, 'jms_ClientAck')

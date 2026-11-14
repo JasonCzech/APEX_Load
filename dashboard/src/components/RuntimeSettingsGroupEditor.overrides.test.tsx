@@ -221,7 +221,7 @@ describe('RuntimeSettingsGroupEditor override fields', () => {
       override_fields: ['soap.version', 'soap.namespaces'],
     })
 
-    const fault = control<HTMLSelectElement>('Fail on SOAP fault', 'select')
+    const fault = control<HTMLSelectElement>('Fail action on SOAP fault', 'select')
     // An unset fail_on_fault is false.
     expect(fault.options[0].textContent).toBe('Inherit (Disabled)')
     setSelect(fault, 'true')

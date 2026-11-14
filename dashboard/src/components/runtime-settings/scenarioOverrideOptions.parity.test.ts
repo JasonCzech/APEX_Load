@@ -1,6 +1,6 @@
 import { describe, expect, it } from 'vitest'
-import catalogSource from '../../../../pkg/dsl/config_catalog.go?raw'
 import validateSource from '../../../../pkg/dsl/validate.go?raw'
+import { runtimeConfigField } from '../../types/generated/runtimeConfigCatalog'
 import {
   LOG_MAX_RESPONSE_BYTES,
   MAX_ARRIVAL_BURSTINESS,
@@ -13,18 +13,8 @@ import {
 // TestConfigCatalogOptionsMatchValidators) and, for retry_on (a string list
 // the catalog leaves open), the validator message itself.
 
-function escapeRegExp(value: string): string {
-  return value.replace(/[.*+?^${}()|[\]\\]/g, '\\$&')
-}
-
-function catalogOptions(path: string): string[] | undefined {
-  const start = catalogSource.search(new RegExp(`Path:\\s*"${escapeRegExp(path)}"`))
-  if (start < 0) return undefined
-  const end = catalogSource.indexOf('\n\t},', start)
-  const block = catalogSource.slice(start, end)
-  const match = block.match(/Options:\s*\[\]string\{([^}]*)\}/)
-  if (!match) return undefined
-  return match[1].split(',').map(item => item.trim()).filter(Boolean).map(item => JSON.parse(item) as string)
+function catalogOptions(path: string): readonly string[] | undefined {
+  return runtimeConfigField(path)?.options
 }
 
 // Accepted spellings the editor does not offer: the legacy alias for gaussian,

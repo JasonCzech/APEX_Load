@@ -1325,7 +1325,7 @@ describe('ScriptRuntimeSettingsView extracted protocol sections', () => {
     })
   })
 
-  it('renders Fail on SOAP Fault unchecked when fault_handling is omitted or false, and checked when true', () => {
+  it('renders Fail action on SOAP fault unchecked when fault_handling is omitted or false, and checked when true', () => {
     const baseSoap: ScriptDefinition = {
       name: 'SOAP fault test',
       version: '1.0.0',
@@ -1338,7 +1338,7 @@ describe('ScriptRuntimeSettingsView extracted protocol sections', () => {
     }
     renderView(baseSoap, 'soap')
     const checkbox = () => Array.from(container.querySelectorAll<HTMLInputElement>('input[type="checkbox"]'))
-      .find(input => input.closest('label')?.textContent?.includes('Fail on SOAP Fault'))!
+      .find(input => input.closest('label')?.textContent?.includes('Fail action on SOAP fault'))!
     expect(checkbox().checked).toBe(false)
 
     renderView({

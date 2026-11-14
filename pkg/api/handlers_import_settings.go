@@ -1436,6 +1436,12 @@ func importSettingFieldFromCatalogMeta(meta dsl.ConfigFieldMeta, category string
 // applyCatalogValueMetadata copies the catalog's value metadata onto a served
 // import field, so a client builds the same form the POST enforces.
 func applyCatalogValueMetadata(field *importSettingField, meta dsl.ConfigFieldMeta) {
+	// The review rows sit under their subgroup, so they take the catalog's
+	// short label where it declares one.
+	field.Label = meta.Label
+	if meta.ShortLabel != "" {
+		field.Label = meta.ShortLabel
+	}
 	field.Description = meta.Description
 	field.Integer = meta.Type == dsl.ConfigFieldTypeInt
 	field.Min, field.Max = cloneFloatBound(meta.Min), cloneFloatBound(meta.Max)

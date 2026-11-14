@@ -1,4 +1,5 @@
 import type { ScriptConfig } from '../../types/scripts'
+import { RUNTIME_CONFIG_FIELDS, RUNTIME_CONFIG_GROUPS, runtimeConfigGroupLabel, type RuntimeConfigGroupId } from '../../types/generated/runtimeConfigCatalog'
 import { inheritedHTTPActionVersion } from '../httpVersionModel'
 import {
   httpTransportTabIsAvailable,
@@ -9,14 +10,8 @@ import type {
   RuntimeSettingsSectionId,
 } from '../scriptEditorRuntimeSettingsModel'
 
-export type CanonicalRuntimeGroupId =
-  | 'target_identity'
-  | 'run_logic_pacing'
-  | 'think_time'
-  | 'transport_connections'
-  | 'security_proxy_auth'
-  | 'protocol_behavior_session'
-  | 'errors_logging_diagnostics'
+/** The canonical group ids, generated from pkg/dsl/config_catalog.go. */
+export type CanonicalRuntimeGroupId = RuntimeConfigGroupId
 
 export type RuntimeSettingsEditorMode = 'author' | 'import' | 'debug' | 'scenario'
 
@@ -102,20 +97,12 @@ const HTTP_SCRIPT_PROTOCOLS: readonly string[] = [
   'https',
 ]
 
-export const CANONICAL_RUNTIME_GROUP_IDS: readonly CanonicalRuntimeGroupId[] = [
-  'target_identity',
-  'run_logic_pacing',
-  'think_time',
-  'transport_connections',
-  'security_proxy_auth',
-  'protocol_behavior_session',
-  'errors_logging_diagnostics',
-]
+export const CANONICAL_RUNTIME_GROUP_IDS: readonly CanonicalRuntimeGroupId[] = RUNTIME_CONFIG_GROUPS.map(group => group.id)
 
 export const CANONICAL_RUNTIME_GROUPS: readonly CanonicalRuntimeGroupDefinition[] = [
   {
     id: 'target_identity',
-    label: 'Target & identity',
+    label: runtimeConfigGroupLabel('target_identity'),
     description:
       'Base URL, protocol identity, user agent and language, browser emulation identity, and script metadata.',
     defaultSectionId: 'script_config',
@@ -139,7 +126,7 @@ export const CANONICAL_RUNTIME_GROUPS: readonly CanonicalRuntimeGroupDefinition[
   },
   {
     id: 'run_logic_pacing',
-    label: 'Run logic & pacing',
+    label: runtimeConfigGroupLabel('run_logic_pacing'),
     description:
       'VUsers iteration limits, termination mode, block scheduling, action sequences, open or closed iteration pacing, and read-only sampler schedules.',
     defaultSectionId: 'runlogic',
@@ -181,7 +168,7 @@ export const CANONICAL_RUNTIME_GROUPS: readonly CanonicalRuntimeGroupDefinition[
   },
   {
     id: 'think_time',
-    label: 'Think time',
+    label: runtimeConfigGroupLabel('think_time'),
     description:
       'Pause behavior between VUsers actions across fixed, random, Gaussian (normal), uniform, and exponential distributions.',
     defaultSectionId: 'think',
@@ -204,7 +191,7 @@ export const CANONICAL_RUNTIME_GROUPS: readonly CanonicalRuntimeGroupDefinition[
   },
   {
     id: 'transport_connections',
-    label: 'Transport & connections',
+    label: runtimeConfigGroupLabel('transport_connections'),
     description:
       'HTTP version, QUIC transport, IP family, connection pooling, DNS cache, timeouts, network simulation and source IPs, and native protocol transport.',
     defaultSectionId: 'http',
@@ -250,7 +237,7 @@ export const CANONICAL_RUNTIME_GROUPS: readonly CanonicalRuntimeGroupDefinition[
   },
   {
     id: 'security_proxy_auth',
-    label: 'Security, proxy & auth',
+    label: runtimeConfigGroupLabel('security_proxy_auth'),
     description:
       'TLS versions and certificates, single canonical HTTP proxy policy, HTTP authentication (including digest and NTLM) and challenge delay, and SOAP WS-Security.',
     defaultSectionId: 'http',
@@ -294,7 +281,7 @@ export const CANONICAL_RUNTIME_GROUPS: readonly CanonicalRuntimeGroupDefinition[
   },
   {
     id: 'protocol_behavior_session',
-    label: 'Protocol behavior & session',
+    label: runtimeConfigGroupLabel('protocol_behavior_session'),
     description:
       'Request defaults, redirects, cookie and session cache policies, SOAP envelope and faults, browser emulation cache, Web HTTP/HTML compatibility, native service bindings, and JMeter import context.',
     defaultSectionId: 'http',
@@ -332,7 +319,7 @@ export const CANONICAL_RUNTIME_GROUPS: readonly CanonicalRuntimeGroupDefinition[
   },
   {
     id: 'errors_logging_diagnostics',
-    label: 'Errors, logging & diagnostics',
+    label: runtimeConfigGroupLabel('errors_logging_diagnostics'),
     description:
       'Tri-state continue-on-error policy, HTTP retry rules, Retry-After handling, runtime log verbosity, evidence redaction, and result diagnostics.',
     defaultSectionId: 'errors',
@@ -376,6 +363,23 @@ export const CANONICAL_RUNTIME_GROUPS: readonly CanonicalRuntimeGroupDefinition[
 
 export function normalizeRuntimeProtocol(protocol?: string): string {
   return (protocol || 'http').trim().toLowerCase() || 'http'
+}
+
+const HTTP_PROTOCOL_ALIASES: readonly string[] = ['http/1.1', 'http/2', 'http/3', 'https']
+
+/**
+ * The generated catalog rows (pkg/dsl/config_catalog.go) a protocol's editor
+ * offers in a mode: universal rows plus the protocol's own, as
+ * GET /api/v1/dsl/config-catalog serves them.
+ */
+export function catalogFieldsForProtocol(
+  protocol: string | undefined,
+  mode: RuntimeSettingsEditorMode,
+): readonly CanonicalCatalogFieldRef[] {
+  const normalized = normalizeRuntimeProtocol(protocol)
+  const catalogProtocol = HTTP_PROTOCOL_ALIASES.includes(normalized) ? 'http' : normalized
+  return RUNTIME_CONFIG_FIELDS.filter(field =>
+    field.scopes.includes(mode) && (field.protocols.includes('*') || field.protocols.includes(catalogProtocol)))
 }
 
 export function isHttpLikeRuntimeProtocol(protocol?: string): boolean {

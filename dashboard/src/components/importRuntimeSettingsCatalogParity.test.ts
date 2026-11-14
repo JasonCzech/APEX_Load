@@ -1,7 +1,7 @@
 import { describe, expect, it } from 'vitest'
-import catalogSource from '../../../pkg/dsl/config_catalog.go?raw'
 import javaHTTPValidationSource from '../../../pkg/dsl/catalog_java_http_validation.go?raw'
 import contractFields from '../../../pkg/api/import_settings_fields.json'
+import { RUNTIME_CONFIG_FIELDS } from '../types/generated/runtimeConfigCatalog'
 import {
  CANONICAL_RUNTIME_GROUP_IDS,
  IMPORT_CLEAR_ONLY_PATHS,
@@ -14,40 +14,21 @@ import {
 
 // The offline import catalog stands in for GET /scripts/import/settings/fields
 // when the server list has not arrived. These tests read the server's own
-// sources (pkg/dsl/config_catalog.go and pkg/api/import_settings_fields.json)
+// sources (the catalog generated from pkg/dsl/config_catalog.go, and
+// pkg/api/import_settings_fields.json)
 // so the fallback cannot drift from what the import POST accepts.
 
 type CatalogEntry = { path: string; group: string; type: string; options?: string[]; protocols: string[]; scopes: string[]; secret: boolean }
 
-function parseCatalog(source: string): CatalogEntry[] {
- const constants: Record<string, string> = {}
- for (const match of source.matchAll(/^\s*(ConfigGroup\w+|ConfigFieldType\w+|ConfigScope\w+)\s*=\s*"([^"]*)"/gm)) constants[match[1]] = match[2]
- const lists: Record<string, string[]> = {}
- const parseList = (body: string) => body.split(',').map(item => item.trim()).filter(Boolean).map(item => item.startsWith('"') ? JSON.parse(item) as string : constants[item])
- for (const match of source.matchAll(/^\s*(\w+)\s*=\s*\[\]string\{([^}]*)\}/gm)) lists[match[1]] = parseList(match[2])
- const body = source.slice(source.indexOf('var canonicalConfigCatalog'))
- const entries: CatalogEntry[] = []
- for (const block of body.split(/\n\t\{\n/).slice(1)) {
-  const end = block.indexOf('\n\t},')
-  const text = `${end >= 0 ? block.slice(0, end) : block}\n`
-  const get = (key: string) => text.match(new RegExp(`\\t\\t${key}:\\s*(.+?),\\n`))?.[1]
-  const list = (value?: string) => value == null ? undefined : value.startsWith('[]string{') ? parseList(value.slice('[]string{'.length, -1)) : lists[value]
-  const path = get('Path')
-  if (!path) continue // not a field entry: a constant or helper block
-  entries.push({
-   path: JSON.parse(path) as string,
-   group: constants[get('Group') || ''],
-   type: constants[get('Type') || ''],
-   options: list(get('Options')),
-   protocols: list(get('Protocols')) || [],
-   scopes: list(get('Scopes')) ?? ['<unparsed>'],
-   secret: get('Secret') === 'true',
-  })
- }
- return entries
-}
-
-const catalog = parseCatalog(catalogSource)
+const catalog: CatalogEntry[] = RUNTIME_CONFIG_FIELDS.map(field => ({
+ path: field.path,
+ group: field.group,
+ type: field.type,
+ options: field.options ? [...field.options] : undefined,
+ protocols: [...field.protocols],
+ scopes: [...field.scopes],
+ secret: Boolean(field.secret),
+}))
 const byPath = new Map(catalog.map(entry => [entry.path, entry]))
 const httpOrSoapImport = catalog.filter(entry => entry.scopes.includes('import') && entry.protocols.some(protocol => ['*', 'http', 'soap'].includes(protocol)))
 const editableScalar = (entry: CatalogEntry) => !entry.secret && !['key_value_map', 'object_list', 'object'].includes(entry.type)

@@ -69,3 +69,23 @@ func TestImportSettingsFieldsServeTheEnforcedValueMetadata(t *testing.T) {
 		t.Errorf("broken_ttl_ms served bounds %v..%v", ttl.Min, ttl.Max)
 	}
 }
+
+// Every served import field takes its label from the config catalog (the
+// short label where the catalog declares one), so the import list never keeps
+// a label of its own that drifts from the other surfaces.
+func TestImportSettingsFieldsServeTheCatalogLabel(t *testing.T) {
+	for _, field := range widenedImportSettingFields("") {
+		meta, ok := dsl.ConfigFieldForPath(field.Path)
+		if !ok {
+			t.Errorf("%s: served import field is not a catalog path", field.Path)
+			continue
+		}
+		want := meta.Label
+		if meta.ShortLabel != "" {
+			want = meta.ShortLabel
+		}
+		if field.Label != want {
+			t.Errorf("%s: served label %q, want catalog label %q", field.Path, field.Label, want)
+		}
+	}
+}

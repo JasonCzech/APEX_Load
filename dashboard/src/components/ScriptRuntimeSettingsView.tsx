@@ -15,6 +15,7 @@ import { handleTabKey } from './tabKeyboard'
 import { useId, useState, type InputHTMLAttributes, type ReactNode } from 'react'
 
 import type { TransactionSLARule } from '../types/goals'
+import { runtimeConfigFieldDisplayLabel } from '../types/generated/runtimeConfigCatalog'
 import type { ScriptActionDefinition, ScriptDefinition, ScriptConfig } from '../types/scripts'
 import { validateGoalConfig } from './goalConfigValidation'
 import { useBrowserEmulationCatalog } from '../hooks/useBrowserEmulationCatalog'
@@ -1706,7 +1707,7 @@ export function ScriptRuntimeSettingsView({
                 {/* The JMS adapter treats an unset mock as off (real broker). */}
                 <input type="checkbox" checked={script.config.jms?.mock ?? false}
                   onChange={e => updateField('config.jms', { ...script.config.jms, provider: jmsProvider || script.config.jms?.provider, mock: e.target.checked })} />
-                <span>Use local mock broker for replay</span>
+                <span>{runtimeConfigFieldDisplayLabel('config.jms.mock')}</span>
               </label>
               <label><span>TLS CA Certificate Secret</span>
                 <input autoComplete="off" spellCheck={false} value={script.config.jms?.tls?.ca_cert_secret || ''} placeholder="jms-broker-ca"
@@ -1803,7 +1804,7 @@ export function ScriptRuntimeSettingsView({
               <label className="checkbox-label">
                 <input type="checkbox" checked={script.config.eventhubs?.mock ?? false}
                   onChange={e => updateField('config.eventhubs', { ...script.config.eventhubs, mock: e.target.checked })} />
-                <span>Use in-memory mock broker for replay</span>
+                <span>{runtimeConfigFieldDisplayLabel('config.eventhubs.mock')}</span>
               </label>
             </div>
           </div>

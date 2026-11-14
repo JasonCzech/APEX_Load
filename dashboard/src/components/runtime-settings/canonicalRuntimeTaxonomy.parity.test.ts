@@ -1,4 +1,5 @@
 import { describe, expect, it } from 'vitest'
+import { RUNTIME_CONFIG_FIELDS, RUNTIME_CONFIG_GROUPS } from '../../types/generated/runtimeConfigCatalog'
 import {
   HTTP_TRANSPORT_TAB_OPTIONS,
   SCRIPT_PROTOCOL_OPTIONS,
@@ -23,16 +24,6 @@ import {
   type CanonicalCatalogFieldRef,
 } from './canonicalRuntimeTaxonomy'
 
-const GO_GROUP_CONSTANTS: Record<string, string> = {
-  ConfigGroupTargetIdentity: 'target_identity',
-  ConfigGroupRunLogicPacing: 'run_logic_pacing',
-  ConfigGroupThinkTime: 'think_time',
-  ConfigGroupTransportConnections: 'transport_connections',
-  ConfigGroupSecurityProxyAuth: 'security_proxy_auth',
-  ConfigGroupProtocolBehaviorSession: 'protocol_behavior_session',
-  ConfigGroupErrorsLoggingDiagnostics: 'errors_logging_diagnostics',
-}
-
 // Roots the offline taxonomy must resolve without the backend catalog: the
 // HTTP & SOAP surface plus the protocol-neutral blocks. Native protocol blocks,
 // config.browser (kept apart from config.http) and Bruno come from the catalog.
@@ -54,20 +45,9 @@ const OFFLINE_ROOTS = [
   'observability',
 ]
 
-// The Go catalog is read at run time, so the dashboard build needs no copy of it.
+// The catalog generated from pkg/dsl/config_catalog.go.
 async function loadGoCatalog(): Promise<CanonicalCatalogFieldRef[]> {
-  // @ts-expect-error Vitest runs in Node, while the dashboard app intentionally omits Node types.
-  const { readFileSync } = await import('node:fs')
-  const source = readFileSync(new URL('../../../../pkg/dsl/config_catalog.go', import.meta.url), 'utf8') as string
-  const fields: CanonicalCatalogFieldRef[] = []
-  for (const match of source.matchAll(/Path:\s*"([^"]+)",\s*\n\s*Group:\s*(\w+),/g)) {
-    const group = GO_GROUP_CONSTANTS[match[2]]
-    if (!group) throw new Error(`unknown Go config group constant ${match[2]} for ${match[1]}`)
-    fields.push({ path: match[1], group })
-  }
-  // Guard the regex: every Path: entry in the catalog must have been read.
-  expect(fields.length).toBe((source.match(/\bPath:\s*"/g) || []).length)
-  return fields
+  return RUNTIME_CONFIG_FIELDS.map(field => ({ path: field.path, group: field.group }))
 }
 
 function rootOf(path: string): string {
@@ -75,6 +55,11 @@ function rootOf(path: string): string {
 }
 
 describe('canonicalRuntimeTaxonomy parity with pkg/dsl/config_catalog.go', () => {
+  it('lists the catalog groups in catalog order with the catalog labels', () => {
+    expect(CANONICAL_RUNTIME_GROUP_IDS).toEqual(RUNTIME_CONFIG_GROUPS.map(group => group.id))
+    expect(CANONICAL_RUNTIME_GROUPS.map(group => [group.id, group.label])).toEqual(RUNTIME_CONFIG_GROUPS.map(group => [group.id, group.label]))
+  })
+
   it('resolves every HTTP/SOAP and shared catalog path to the backend group offline', async () => {
     const catalog = await loadGoCatalog()
     expect(catalog.length).toBeGreaterThan(300)

@@ -36663,6 +36663,7 @@ export interface operations {
               "scopes": Array<string>;
               "sealed"?: string;
               "secret"?: boolean;
+              "short_label"?: string;
               "subgroup"?: string;
               "tri_state"?: boolean;
               "type": string;

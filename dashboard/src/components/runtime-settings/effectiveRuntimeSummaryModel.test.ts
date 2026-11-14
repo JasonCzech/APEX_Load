@@ -26,7 +26,7 @@ describe('buildEffectiveRuntimeSummary', () => {
     const scenario: PartialRuntimeSettingsOverride = { http: { request_timeout_ms: 45000, tls: { min_version: '1.1' } } }
     const summary = buildEffectiveRuntimeSummary({ name: 'Checkout', protocol: 'http', row: group }, scenario)
 
-    expect(entry(summary, 'http.tls.max_version')).toMatchObject({ provenance: 'group_override', text: '1.2', label: 'TLS max version', category: 'security_proxy_auth', categoryLabel: 'Security, proxy & auth' })
+    expect(entry(summary, 'http.tls.max_version')).toMatchObject({ provenance: 'group_override', text: '1.2', label: 'Maximum TLS version', category: 'security_proxy_auth', categoryLabel: 'Security, proxy & auth' })
     expect(entry(summary, 'http.tls.min_version')).toMatchObject({ provenance: 'scenario_default', text: '1.1' })
     expect(entry(summary, 'http.request_timeout_ms')).toMatchObject({ provenance: 'scenario_default', text: '45000', category: 'transport_connections' })
     // The v1 scenario section replaces the script's http section whole.
@@ -64,8 +64,8 @@ describe('buildEffectiveRuntimeSummary', () => {
     }
     const summary = buildEffectiveRuntimeSummary({ name: 'Orders', protocol: 'soap', row: group })
 
-    expect(entry(summary, 'soap.version')).toMatchObject({ text: '1.2', label: 'SOAP version', category: 'protocol_behavior_session' })
-    expect(entry(summary, 'soap.fault_handling.fail_on_fault')).toMatchObject({ text: 'Disabled', label: 'Fail on SOAP fault' })
+    expect(entry(summary, 'soap.version')).toMatchObject({ text: '1.2', label: 'SOAP protocol version', category: 'protocol_behavior_session' })
+    expect(entry(summary, 'soap.fault_handling.fail_on_fault')).toMatchObject({ text: 'Disabled', label: 'Fail action on SOAP fault' })
     expect(entry(summary, 'soap.ws_security.username_token.username')).toMatchObject({ kind: 'stored_secret', category: 'security_proxy_auth' })
     expect(entry(summary, 'soap.ws_security.username_token.password')).toMatchObject({ kind: 'stored_secret', text: 'Stored secret (hidden)' })
     expect(entry(summary, 'soap.ws_security.username_token.password_type')).toMatchObject({ text: 'PasswordDigest' })
@@ -128,7 +128,7 @@ describe('buildEffectiveRuntimeSummary', () => {
   it('orders categories by the canonical taxonomy and returns none without overrides', () => {
     const summary = buildEffectiveRuntimeSummary({ name: 'Mixed' }, { log_level: 'debug', base_url: 'https://a.example.test', think_time: { type: 'fixed', mean_ms: 100 } })
     expect(summary.categories.map(category => category.id)).toEqual(['target_identity', 'think_time', 'errors_logging_diagnostics'])
-    expect(entry(summary, 'log.level')).toMatchObject({ text: 'debug', label: 'Log level' })
+    expect(entry(summary, 'log.level')).toMatchObject({ text: 'debug', label: 'VUser log level' })
     expect(buildEffectiveRuntimeSummary({ name: 'Plain' }).categories).toEqual([])
   })
 
@@ -249,18 +249,20 @@ describe('effective runtime field labels', () => {
     for (const path of SCRIPT_KEY_PATHS) expect(hasCuratedRuntimeFieldLabel(path), path).toBe(true)
   })
 
-  it('uses the group editor names for the paths every read-only view shows', () => {
-    expect(effectiveRuntimeFieldLabel('error_handling.continue_on_error')).toBe('Continue on error')
-    expect(effectiveRuntimeFieldLabel('pacing.type')).toBe('Pacing')
-    expect(effectiveRuntimeFieldLabel('run_logic.auto_transactions')).toBe('Auto-transactions')
-    expect(effectiveRuntimeFieldLabel('run_logic.workload_model')).toBe('Workload model')
-    expect(effectiveRuntimeFieldLabel('error_handling.honor_retry_after')).toBe('Honor Retry-After')
+  it('uses the config catalog names, with the unit, for the paths every read-only view shows', () => {
+    expect(effectiveRuntimeFieldLabel('error_handling.continue_on_error')).toBe('Continue iteration on action error')
+    expect(effectiveRuntimeFieldLabel('pacing.type')).toBe('Pacing mode')
+    expect(effectiveRuntimeFieldLabel('run_logic.auto_transactions')).toBe('Automatic transaction wrapping')
+    expect(effectiveRuntimeFieldLabel('http.request_timeout_ms')).toBe('Request timeout (ms)')
+    expect(effectiveRuntimeFieldLabel('error_handling.honor_retry_after')).toBe('Honor HTTP Retry-After header')
+    // Whole-section rows the catalog does not list keep their own names.
+    expect(effectiveRuntimeFieldLabel('soap.ws_security')).toBe('WS-Security')
   })
 
-  it('shows continue on error under its editor name in a summary', () => {
+  it('shows continue on error under its catalog name in a summary', () => {
     const resolution = { effective: false, source: 'scenario', scenario_value: false, scenario_explicit: true }
     const [group] = effectiveRuntimeGroupSources([{ name: 'Checkout', script_id: 's', script_name: 'S', protocol: 'http', vusers: 1, continue_on_error: resolution }])
     const summary = buildEffectiveRuntimeSummary(group)
-    expect(entry(summary, 'error_handling.continue_on_error')).toMatchObject({ label: 'Continue on error' })
+    expect(entry(summary, 'error_handling.continue_on_error')).toMatchObject({ label: 'Continue iteration on action error' })
   })
 })
