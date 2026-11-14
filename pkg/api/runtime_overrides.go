@@ -548,7 +548,13 @@ func withoutInapplicableRuntimeProtocolSections(overrides *RuntimeSettingsOverri
 	if len(kept) == 0 {
 		// Every listed path belonged to a dropped section. An empty list
 		// would read as a v1 row and apply any residual section whole, so
-		// keep only what a partial row applies without listing it.
+		// keep only what a partial row applies without listing it: env,
+		// redaction rules and the compact aliases, which stay partial by
+		// listing the paths they imply.
+		if implicit := appendImplicitCompactOverrideFields(nil, pruned); len(implicit) > 0 {
+			pruned.OverrideFields = implicit
+			return pruned
+		}
 		return &RuntimeSettingsOverride{Env: pruned.Env, RedactionRules: pruned.RedactionRules}
 	}
 	pruned.OverrideFields = kept

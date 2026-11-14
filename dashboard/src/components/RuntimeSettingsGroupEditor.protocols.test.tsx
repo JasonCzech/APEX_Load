@@ -833,6 +833,15 @@ describe('RuntimeSettingsGroupEditor settings for another protocol', () => {
     expect(container.querySelector('[data-testid="runtime-stale-sections-notice"]')).toBeNull()
   })
 
+  it('words the notice for sections a run still compiles but the script never reads', () => {
+    const initial = runtimeDraftFromOverride({ http: { page_timeout_ms: 9000 }, override_fields: ['http.page_timeout_ms'] })
+    mount({ group: KAFKA_GROUP, initial })
+    const notice = container.querySelector('[data-testid="runtime-stale-sections-notice"]')
+    expect(notice?.textContent).toContain('HTTP transport')
+    expect(notice?.textContent).toContain('no effect')
+    expect(notice?.textContent).not.toContain('leave them out')
+  })
+
   it('shows no notice when every overridden section applies', () => {
     mount({ group: KAFKA_GROUP, initial: runtimeDraftFromOverride({ kafka: { topic: 'orders' }, override_fields: ['kafka.topic'] }) })
     expect(container.querySelector('[data-testid="runtime-stale-sections-notice"]')).toBeNull()

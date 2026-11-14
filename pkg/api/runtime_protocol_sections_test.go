@@ -250,6 +250,46 @@ func TestRuntimeProtocolFieldApplicability(t *testing.T) {
 	}
 }
 
+// A partial row whose only listed paths belong to another protocol's section
+// still applies the compact aliases (iterations, log_level, auto_transactions,
+// browser) and env it applies without listing them, and still leaves unlisted
+// sections alone.
+func TestStaleProtocolPathsKeepCompactAliasesOnPartialRow(t *testing.T) {
+	headless := false
+	script := httpScript("alias", "Alias")
+	script.Config.Log.Level = "info"
+	script.Config.RunLogic.Iterations = 1
+	script.Config.HTTP.PageTimeoutMs = 1000
+	overrides := &RuntimeSettingsOverride{
+		OverrideFields:   []string{"kafka.topic"},
+		Kafka:            &dsl.KafkaConfig{Topic: "orders"},
+		Iterations:       intPtr(5),
+		LogLevel:         "debug",
+		AutoTransactions: "per_step",
+		Browser:          &RuntimeBrowserOverride{Headless: &headless},
+		HTTP:             &dsl.HTTPConfig{PageTimeoutMs: 9999},
+	}
+	if err := applyRuntimeOverrides(script, overrides); err != nil {
+		t.Fatal(err)
+	}
+	cfg := script.Config
+	if cfg.RunLogic.Iterations != 5 || cfg.Log.Level != "debug" || cfg.RunLogic.AutoTransactions != "per_step" {
+		t.Errorf("compact aliases dropped: iterations=%d log=%q auto_transactions=%q", cfg.RunLogic.Iterations, cfg.Log.Level, cfg.RunLogic.AutoTransactions)
+	}
+	if cfg.Browser.Headless == nil || *cfg.Browser.Headless {
+		t.Errorf("compact browser alias dropped: headless=%v", cfg.Browser.Headless)
+	}
+	if cfg.HTTP.PageTimeoutMs != 1000 {
+		t.Errorf("an unlisted http section applied: timeout=%d", cfg.HTTP.PageTimeoutMs)
+	}
+	if cfg.Kafka.Topic != "" {
+		t.Errorf("a kafka path applied to an http script: %q", cfg.Kafka.Topic)
+	}
+	if len(overrides.OverrideFields) != 1 || overrides.Kafka == nil {
+		t.Error("pruning modified the stored row")
+	}
+}
+
 const protocolSecret = "Hunter2-protocol-secret"
 
 func protocolSecretOverride() *RuntimeSettingsOverride {

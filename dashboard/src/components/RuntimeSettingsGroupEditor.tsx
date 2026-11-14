@@ -1015,8 +1015,9 @@ export default function RuntimeSettingsGroupEditor({
 
   // Sections this row overrides that the group's protocol never reads, such as
   // a SOAP or Kafka section left behind when the group's script changed
-  // protocol. Their tabs are hidden and runs leave them out, so the notice is
-  // the only place the author sees and removes them.
+  // protocol. Their tabs are hidden and the script never reads them (runs
+  // also leave SOAP and native protocol sections out of the compiled config),
+  // so the notice is the only place the author sees and removes them.
   const scopeProtocolKnown = scopeProtocols.some(protocol => (protocol || '').trim() !== '')
   const staleSectionCandidates: Array<{ root: string; label: string; applicable: boolean }> = [
     { root: 'http', label: 'HTTP transport', applicable: httpApplicable || browserApplicable },
@@ -1157,7 +1158,7 @@ export default function RuntimeSettingsGroupEditor({
         <div className="form-hint" role="note" data-testid="runtime-stale-sections-notice">
           <p>
             Settings that no longer apply: {staleSections.map(section => section.label).join(', ')}.
-            {' '}{focusGroup.protocol && !(applicableProtocols && applicableProtocols.length > 0) ? `This group's ${focusGroup.protocol} script` : 'No group in this scope'} does not use them, and runs leave them out.
+            {' '}{focusGroup.protocol && !(applicableProtocols && applicableProtocols.length > 0) ? `This group's ${focusGroup.protocol} script` : 'No group in this scope'} does not use them, so they have no effect on its runs.
           </p>
           <button type="button" className="link-button" onClick={removeStaleSections} data-testid="runtime-stale-sections-remove">
             Remove settings that no longer apply
