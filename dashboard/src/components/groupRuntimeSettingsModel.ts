@@ -1,4 +1,5 @@
-import type { RuntimeSettingsOverride } from '../types/runtimeSettings'
+import type { PartialRuntimeSettingsOverride, RuntimeSettingsOverride } from '../types/runtimeSettings'
+import { RUNTIME_PROTOCOL_OVERRIDE_SECTIONS } from './runtimeSettingsModel'
 
 /** Field keys the Command Center dialog may send, mirroring the backend set. */
 export const EDITABLE_RUNTIME_FIELD_KEYS = [
@@ -32,6 +33,29 @@ type CoverageGap = Exclude<
 >
 const editableFieldCoverageCheck: CoverageGap extends never ? true : CoverageGap = true
 void editableFieldCoverageCheck
+
+/**
+ * Every field key the Command Center PATCH accepts (pkg/api
+ * commandCenterRuntimeFieldKeys): the shared replace-style set plus the SOAP
+ * and native protocol sections. The dialog uses the server's editable_fields
+ * when the view carries them; this list is the fallback and the parity anchor
+ * (groupRuntimeSettingsModel.parity.test.ts reads the Go key set).
+ */
+export const COMMAND_CENTER_PATCH_FIELD_KEYS = [
+  ...EDITABLE_RUNTIME_FIELD_KEYS,
+  'soap',
+  ...RUNTIME_PROTOCOL_OVERRIDE_SECTIONS,
+] as const
+
+// Second guard over the full stored-row type: a section added to
+// PartialRuntimeSettingsOverride (SOAP, a native protocol section) without
+// joining the PATCH key list fails tsc.
+type PatchCoverageGap = Exclude<
+  keyof PartialRuntimeSettingsOverride,
+  NonEditableOverrideKey | 'override_fields' | (typeof COMMAND_CENTER_PATCH_FIELD_KEYS)[number]
+>
+const patchFieldCoverageCheck: PatchCoverageGap extends never ? true : PatchCoverageGap = true
+void patchFieldCoverageCheck
 
 /** Effective value of one override field, resolving legacy aliases the way
  * execution does: when the canonical section is present it wins outright, even

@@ -10,6 +10,8 @@ import {
   effectiveRuntimeFieldValue,
 } from './groupRuntimeSettingsModel'
 import type { RuntimeOverrideFieldsExtension, RuntimeSettingsOverride } from '../types/runtimeSettings'
+import { RUNTIME_PROTOCOL_OVERRIDE_SECTIONS } from './runtimeSettingsModel'
+import { PROTOCOL_OVERRIDE_FIELD_SPECS, PROTOCOL_OVERRIDE_TAB_LABELS } from './runtime-settings/protocolOverrideFieldSpecs'
 
 ;(globalThis as typeof globalThis & { IS_REACT_ACT_ENVIRONMENT?: boolean }).IS_REACT_ACT_ENVIRONMENT = true
 
@@ -171,7 +173,7 @@ describe('GroupRuntimeSettingsDialog', () => {
     vi.spyOn(globalThis, 'fetch').mockImplementation(async (input, init) => {
       const url = requestUrl(input)
       if (url.includes('/runtime-settings') && init?.method === 'PATCH') { patchBody = JSON.parse(String(init.body)); return jsonResponse({}) }
-      if (url.includes('/runtime-settings')) return jsonResponse({ test_id: 'clear-run', group: 'HTTP', group_index: 0, protocol: 'http', status: 'QUEUED', editable: true, revision: 'sha256:clear', editable_fields: ['log_level'], script_settings: { log: { level: 'extended' } }, runtime_settings: { override_fields: ['log.level'] }, effective_settings: {} })
+      if (url.includes('/runtime-settings')) return jsonResponse({ test_id: 'clear-run', group: 'HTTP', group_index: 0, protocol: 'http', status: 'QUEUED', editable: true, revision: 'sha256:clear', editable_fields: ['log', 'log_level'], script_settings: { log: { level: 'extended' } }, runtime_settings: { override_fields: ['log.level'] }, effective_settings: {} })
       if (url.includes('/dsl/config-defaults')) return jsonResponse({ config: {} })
       return jsonResponse({})
     })
@@ -211,6 +213,154 @@ describe('GroupRuntimeSettingsDialog', () => {
     expect(dialog.textContent).not.toContain('No changes to save.')
     expect(patchBody?.fields).toEqual(['kafka'])
     expect(patchBody?.runtime_settings.kafka).toEqual({ client_id: 'changed' })
+  })
+
+  type PatchBody = { runtime_settings: RuntimeSettingsOverride & RuntimeOverrideFieldsExtension; fields: string[] }
+
+  function mockGroupView(view: Record<string, unknown>, onPatch: (body: PatchBody) => void) {
+    vi.spyOn(globalThis, 'fetch').mockImplementation(async (input, init) => {
+      const url = requestUrl(input)
+      if (url.includes('/runtime-settings') && init?.method === 'PATCH') { onPatch(JSON.parse(String(init.body))); return jsonResponse({}) }
+      if (url.includes('/runtime-settings')) return jsonResponse({ group_index: 0, revision: 'sha256:view', effective_settings: {}, ...view })
+      if (url.includes('/dsl/config-defaults')) return jsonResponse({ config: {} })
+      return jsonResponse({})
+    })
+  }
+
+  async function openTab(dialog: HTMLElement, label: string) {
+    const tab = Array.from(dialog.querySelectorAll<HTMLButtonElement>('[role="tab"]')).find(candidate => (candidate.textContent || '').trim() === label)
+    expect(tab, `${label} tab`).toBeTruthy()
+    await act(async () => tab!.click())
+    await flush()
+  }
+
+  function labeledInput(dialog: HTMLElement, label: string): HTMLInputElement | undefined {
+    return Array.from(dialog.querySelectorAll('label')).find(candidate => candidate.querySelector('span')?.textContent === label)?.querySelector('input') ?? undefined
+  }
+
+  async function typeInto(input: HTMLInputElement, value: string) {
+    await act(async () => { Object.getOwnPropertyDescriptor(HTMLInputElement.prototype, 'value')!.set!.call(input, value); input.dispatchEvent(new Event('input', { bubbles: true })) })
+  }
+
+  async function clickSave(dialog: HTMLElement) {
+    await act(async () => Array.from(dialog.querySelectorAll('button')).find(button => button.textContent?.includes('Save to run'))!.click())
+    await flush()
+  }
+
+  // The first plain text field of a section, else its first number field.
+  const firstTypableSpec = (section: (typeof RUNTIME_PROTOCOL_OVERRIDE_SECTIONS)[number]) => {
+    const specs = PROTOCOL_OVERRIDE_FIELD_SPECS[section].filter(spec => !spec.unsupported)
+    return specs.find(spec => spec.kind === 'text') ?? specs.find(spec => spec.kind === 'number')!
+  }
+
+  it.each(RUNTIME_PROTOCOL_OVERRIDE_SECTIONS.map(section => [section]))('saves an edit on the %s tab as that section field', async section => {
+    const spec = firstTypableSpec(section)
+    let patchBody: PatchBody | undefined
+    mockGroupView({ test_id: `${section}-run`, group: 'G', protocol: section, status: 'QUEUED', editable: true, runtime_settings: {} }, body => { patchBody = body })
+    await act(async () => root.render(<GroupRuntimeSettingsDialog testId={`${section}-run`} groupName="G" onClose={() => {}} onSaved={() => {}} />))
+    await flush()
+    const dialog = document.querySelector('.group-run-settings-dialog') as HTMLElement
+    await openTab(dialog, PROTOCOL_OVERRIDE_TAB_LABELS[section])
+    // A number label carries its unit ("… (ms)").
+    const input = labeledInput(dialog, spec.label) ?? Array.from(dialog.querySelectorAll('label')).find(candidate => candidate.querySelector('span')?.textContent?.startsWith(`${spec.label} (`))?.querySelector('input') ?? undefined
+    expect(input, spec.label).toBeTruthy()
+    await typeInto(input!, spec.kind === 'number' ? '7' : 'edited-value')
+    await clickSave(dialog)
+    expect(dialog.textContent).not.toContain('No changes to save.')
+    expect(patchBody?.fields).toEqual([section])
+    expect(patchBody?.runtime_settings.override_fields).toContain(spec.path)
+  })
+
+  it('names both pacing and kafka when a save edits both', async () => {
+    let patchBody: PatchBody | undefined
+    mockGroupView({ test_id: 'mixed-run', group: 'Orders', protocol: 'kafka', status: 'QUEUED', editable: true, runtime_settings: { pacing: { type: 'fixed_delay', delay_ms: 500 } } }, body => { patchBody = body })
+    await act(async () => root.render(<GroupRuntimeSettingsDialog testId="mixed-run" groupName="Orders" onClose={() => {}} onSaved={() => {}} />))
+    await flush()
+    const dialog = document.querySelector('.group-run-settings-dialog') as HTMLElement
+    await act(async () => (dialog.querySelector('button[aria-label="Clear Pacing override"]') as HTMLButtonElement).click())
+    await openTab(dialog, 'Kafka')
+    await typeInto(labeledInput(dialog, 'Kafka client ID')!, 'orders-client')
+    await clickSave(dialog)
+    expect(patchBody?.fields).toEqual(['pacing', 'kafka'])
+    expect(patchBody?.runtime_settings.kafka).toEqual({ client_id: 'orders-client' })
+  })
+
+  it('names kafka when a save only resets a stored kafka override', async () => {
+    let patchBody: PatchBody | undefined
+    mockGroupView({ test_id: 'reset-run', group: 'Orders', protocol: 'kafka', status: 'QUEUED', editable: true, runtime_settings: { kafka: { client_id: 'orders' }, override_fields: ['kafka.client_id'] } }, body => { patchBody = body })
+    await act(async () => root.render(<GroupRuntimeSettingsDialog testId="reset-run" groupName="Orders" onClose={() => {}} onSaved={() => {}} />))
+    await flush()
+    const dialog = document.querySelector('.group-run-settings-dialog') as HTMLElement
+    await openTab(dialog, 'Kafka')
+    const reset = Array.from(dialog.querySelectorAll<HTMLButtonElement>('button')).find(button => /reset|clear/i.test(button.getAttribute('aria-label') || '') && /Kafka client ID/.test(button.getAttribute('aria-label') || ''))
+    expect(reset).toBeTruthy()
+    await act(async () => reset!.click())
+    await clickSave(dialog)
+    expect(patchBody?.fields).toEqual(['kafka'])
+    expect(patchBody?.runtime_settings.override_fields ?? []).not.toContain('kafka.client_id')
+  })
+
+  it('reports a change the server does not accept from the run view instead of dropping it', async () => {
+    let patched = false
+    mockGroupView({ test_id: 'narrow-run', group: 'Orders', protocol: 'kafka', status: 'QUEUED', editable: true, editable_fields: ['pacing'], runtime_settings: {} }, () => { patched = true })
+    await act(async () => root.render(<GroupRuntimeSettingsDialog testId="narrow-run" groupName="Orders" onClose={() => {}} onSaved={() => {}} />))
+    await flush()
+    const dialog = document.querySelector('.group-run-settings-dialog') as HTMLElement
+    await openTab(dialog, 'Kafka')
+    await typeInto(labeledInput(dialog, 'Kafka client ID')!, 'orders-client')
+    await clickSave(dialog)
+    expect(patched).toBe(false)
+    expect(dialog.querySelector('[role="alert"]')?.textContent).toContain('Kafka')
+  })
+
+  it('shows the script SOAP section as inherited and adds a namespace to the inherited map', async () => {
+    let patchBody: PatchBody | undefined
+    const scriptSoap = { version: '1.2', fault_handling: { fail_on_fault: true }, namespaces: { soapenv: 'http://www.w3.org/2003/05/soap-envelope', ord: 'urn:orders' } }
+    mockGroupView({ test_id: 'soap-script-run', group: 'SOAP', protocol: 'soap', status: 'QUEUED', editable: true, script_settings: { soap: scriptSoap }, runtime_settings: {} }, body => { patchBody = body })
+    await act(async () => root.render(<GroupRuntimeSettingsDialog testId="soap-script-run" groupName="SOAP" onClose={() => {}} onSaved={() => {}} />))
+    await flush()
+    const dialog = document.querySelector('.group-run-settings-dialog') as HTMLElement
+    await openTab(dialog, 'SOAP')
+    const version = dialog.querySelector('select[aria-label="SOAP version"]') as HTMLSelectElement
+    expect(version.options[0].textContent).toBe('Inherit (SOAP 1.2)')
+    expect(dialog.textContent).toContain('Inherit (Enabled)')
+    expect(dialog.querySelectorAll('[aria-label^="Namespace "][aria-label$=" prefix"]').length).toBe(2)
+    await typeInto(dialog.querySelector('input[aria-label="New namespace prefix"]') as HTMLInputElement, 'cust')
+    await typeInto(dialog.querySelector('input[aria-label="New namespace URI"]') as HTMLInputElement, 'urn:customers')
+    await act(async () => Array.from(dialog.querySelectorAll('button')).find(button => button.textContent === 'Add namespace')!.click())
+    await clickSave(dialog)
+    expect(patchBody?.fields).toEqual(['soap'])
+    expect(patchBody?.runtime_settings.soap?.namespaces).toEqual({ ...scriptSoap.namespaces, cust: 'urn:customers' })
+    expect(patchBody?.runtime_settings.override_fields).toEqual(['soap.namespaces'])
+  })
+
+  it('shows script native protocol values as inherited and reports no changes on an untouched save', async () => {
+    let patched = false
+    mockGroupView({ test_id: 'kafka-script-run', group: 'Orders', protocol: 'kafka', status: 'QUEUED', editable: true, script_settings: { kafka: { topic: 'orders', client_id: 'script-client' } }, runtime_settings: {} }, () => { patched = true })
+    await act(async () => root.render(<GroupRuntimeSettingsDialog testId="kafka-script-run" groupName="Orders" onClose={() => {}} onSaved={() => {}} />))
+    await flush()
+    const dialog = document.querySelector('.group-run-settings-dialog') as HTMLElement
+    await openTab(dialog, 'Kafka')
+    const topic = labeledInput(dialog, 'Default Kafka topic')!
+    const clientId = labeledInput(dialog, 'Kafka client ID')!
+    expect([topic.value || topic.placeholder, clientId.value || clientId.placeholder]).toEqual(['orders', 'script-client'])
+    await clickSave(dialog)
+    expect(patched).toBe(false)
+    expect(dialog.textContent).toContain('No changes to save.')
+  })
+
+  it('lists the SOAP and native protocol rows in the read-only summary of a started run', async () => {
+    mockGroupView({
+      test_id: 'running-kafka', group: 'Orders', protocol: 'kafka', status: 'RUNNING', editable: false, editable_reason: 'run is RUNNING',
+      runtime_settings: { kafka: { topic: 'group-topic' } },
+      effective_settings: { kafka: { topic: 'group-topic' }, soap: { version: '1.2' } },
+    }, () => {})
+    await act(async () => root.render(<GroupRuntimeSettingsDialog testId="running-kafka" groupName="Orders" onClose={() => {}} onSaved={() => {}} />))
+    await flush()
+    const rows = Array.from(document.querySelectorAll('.group-run-settings-summary tbody tr')).map(row => Array.from(row.querySelectorAll('td')).map(cell => cell.textContent))
+    expect(rows).toContainEqual(['Kafka', 'topic: group-topic', 'Group override'])
+    expect(rows.find(row => row[0] === 'SOAP')?.[1]).toBe('version: 1.2')
+    expect(rows.some(row => row[0] === 'JMS')).toBe(false)
   })
 
   it('keeps an untouched SOAP section and its masked password out of a sibling reset', async () => {

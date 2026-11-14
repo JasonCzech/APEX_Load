@@ -16,6 +16,7 @@ import { buildRuntimeSettingsPayload } from './scenarioPayloadUtils'
 import {
   isFieldOverridden,
   isPartialRuntimeDraft,
+  isRuntimeProtocolSectionApplicable,
   legacyRuntimeOverrideFields,
   RUNTIME_FIELD_SOURCE_LABEL,
   RUNTIME_PROTOCOL_OVERRIDE_SECTIONS,
@@ -26,9 +27,12 @@ import {
 } from './runtimeSettingsModel'
 import {
   changedRuntimeFieldKeys,
+  COMMAND_CENTER_PATCH_FIELD_KEYS,
   EDITABLE_RUNTIME_FIELD_KEYS,
   effectiveRuntimeFieldValue,
 } from './groupRuntimeSettingsModel'
+import { normalizeRuntimeProtocol } from './runtime-settings/canonicalRuntimeTaxonomy'
+import { PROTOCOL_OVERRIDE_TAB_LABELS } from './runtime-settings/protocolOverrideFieldSpecs'
 import {
   formatRuntimeDispositionLabel,
   summarizeImportedRuntimeDispositions,
@@ -48,7 +52,7 @@ interface Props {
   returnFocusSelector?: string
 }
 
-const FIELD_SUMMARY_LABELS: Record<(typeof EDITABLE_RUNTIME_FIELD_KEYS)[number], string> = {
+const FIELD_SUMMARY_LABELS: Record<(typeof COMMAND_CENTER_PATCH_FIELD_KEYS)[number], string> = {
   results: 'Diagnostics',
   iterations: 'Iterations',
   pacing: 'Pacing',
@@ -66,6 +70,29 @@ const FIELD_SUMMARY_LABELS: Record<(typeof EDITABLE_RUNTIME_FIELD_KEYS)[number],
   browser_config: 'Browser config',
   browser_emulation: 'Browser emulation',
   java_vuser: 'Java Env',
+  soap: 'SOAP',
+  kafka: PROTOCOL_OVERRIDE_TAB_LABELS.kafka,
+  jms: PROTOCOL_OVERRIDE_TAB_LABELS.jms,
+  eventhubs: PROTOCOL_OVERRIDE_TAB_LABELS.eventhubs,
+  grpc: PROTOCOL_OVERRIDE_TAB_LABELS.grpc,
+  database: PROTOCOL_OVERRIDE_TAB_LABELS.database,
+  network: PROTOCOL_OVERRIDE_TAB_LABELS.network,
+  appium: PROTOCOL_OVERRIDE_TAB_LABELS.appium,
+  java_http: PROTOCOL_OVERRIDE_TAB_LABELS.java_http,
+}
+
+/** The protocol-scoped summary rows (SOAP and the native sections) a read-only
+ *  view lists: the group's own protocol section, plus any section a layer sets. */
+function summaryRowApplies(view: TestGroupRuntimeSettingsView, key: string): boolean {
+  if (key === 'soap') {
+    if (normalizeRuntimeProtocol(view.protocol) === 'soap') return true
+  } else if ((RUNTIME_PROTOCOL_OVERRIDE_SECTIONS as readonly string[]).includes(key)) {
+    if (isRuntimeProtocolSectionApplicable(key as (typeof RUNTIME_PROTOCOL_OVERRIDE_SECTIONS)[number], view.protocol)) return true
+  } else {
+    return true
+  }
+  return [view.effective_settings, view.runtime_settings, view.test_runtime_settings, view.script_settings]
+    .some(layer => (layer as Record<string, unknown> | undefined)?.[key] !== undefined)
 }
 
 /** Rebuild a partial ScriptConfig from the masked base-script settings projection
@@ -73,6 +100,14 @@ const FIELD_SUMMARY_LABELS: Record<(typeof EDITABLE_RUNTIME_FIELD_KEYS)[number],
 // runtime-settings-projection-begin (script_settings is a settings view, not an override row)
 function scriptConfigFromSettings(settings?: RuntimeSettingsOverride): ScriptConfig | undefined {
   if (!settings) return undefined
+  // SOAP and the native protocol sections share their ScriptConfig key, so they
+  // are carried by name: a section the backend projects is never lost here.
+  const record = settings as PartialRuntimeSettingsOverride
+  const protocolSections: Record<string, unknown> = {}
+  for (const section of ['soap', ...RUNTIME_PROTOCOL_OVERRIDE_SECTIONS] as const) {
+    const value = record[section]
+    if (value !== undefined && value !== null) protocolSections[section] = structuredClone(value)
+  }
   return {
     base_url: settings.base_url || '',
     ...(settings.pacing ? { pacing: settings.pacing } : {}),
@@ -87,6 +122,7 @@ function scriptConfigFromSettings(settings?: RuntimeSettingsOverride): ScriptCon
     ...(settings.browser_config ? { browser: settings.browser_config } : {}),
     ...(settings.browser_emulation ? { browser_emulation: settings.browser_emulation } : {}),
     ...(settings.java_vuser ? { java_vuser: settings.java_vuser } : {}),
+    ...protocolSections,
   } as ScriptConfig
 }
 // runtime-settings-projection-end
@@ -248,10 +284,13 @@ function runtimeValueSource(view: TestGroupRuntimeSettingsView, key: string): { 
     : { source: 'engine', label: RUNTIME_FIELD_SOURCE_LABEL.engine }
 }
 
-/** The field keys the PATCH may name: the shared editable set plus the SOAP and
- * native protocol sections, which the backend accepts (runtimeOverrideFieldKeys)
- * but the shared set omits. */
-const PATCH_FIELD_KEYS: readonly string[] = [...EDITABLE_RUNTIME_FIELD_KEYS, 'soap', ...RUNTIME_PROTOCOL_OVERRIDE_SECTIONS]
+/** The field keys the PATCH may name: the server's editable_fields when the view
+ * carries them, else the dashboard's copy of the backend set. */
+function patchFieldKeys(view: TestGroupRuntimeSettingsView): readonly string[] {
+  return view.editable_fields && view.editable_fields.length > 0 ? view.editable_fields : COMMAND_CENTER_PATCH_FIELD_KEYS
+}
+
+const SHARED_EDITABLE_KEYS = new Set<string>(EDITABLE_RUNTIME_FIELD_KEYS)
 
 const COMPACT_BROWSER_PATHS = new Set(['browser.headless', 'browser.device_profile', 'browser.touch_mode', 'browser.orientation'])
 
@@ -282,21 +321,26 @@ function rowOverridePaths(row?: PartialRuntimeSettingsOverride): string[] {
 function changedGroupRuntimePatchFields(
   baseline: PartialRuntimeSettingsOverride | undefined,
   payload: PartialRuntimeSettingsOverride | undefined,
+  candidateKeys: readonly string[],
 ): string[] {
   const changed = new Set(changedRuntimeFieldKeys(baseline, payload))
-  if (!sameRuntimeValue(baseline?.soap, payload?.soap)) changed.add('soap')
-  for (const section of RUNTIME_PROTOCOL_OVERRIDE_SECTIONS) {
-    if (!sameRuntimeValue(baseline?.[section] ?? undefined, payload?.[section] ?? undefined)) changed.add(section)
+  // Every other key (SOAP, the native protocol sections, a key only the server
+  // lists) is one section compared by value.
+  for (const field of candidateKeys) {
+    if (SHARED_EDITABLE_KEYS.has(field)) continue
+    const before = (baseline as Record<string, unknown> | undefined)?.[field] ?? undefined
+    const after = (payload as Record<string, unknown> | undefined)?.[field] ?? undefined
+    if (!sameRuntimeValue(before, after)) changed.add(field)
   }
   if (isPartialRuntimeDraft(baseline) || isPartialRuntimeDraft(payload)) {
     const before = rowOverridePaths(baseline)
     const after = rowOverridePaths(payload)
-    for (const field of PATCH_FIELD_KEYS) {
+    for (const field of candidateKeys) {
       const owned = (paths: string[]) => paths.filter(path => overridePathBelongsToField(path, field)).sort().join('\u0000')
       if (owned(before) !== owned(after)) changed.add(field)
     }
   }
-  return PATCH_FIELD_KEYS.filter(field => changed.has(field))
+  return candidateKeys.filter(field => changed.has(field))
 }
 
 interface ImportedRuntimeSource {
@@ -428,7 +472,18 @@ export default function GroupRuntimeSettingsDialog({ testId, groupName, onClose,
     // error-handling section splaying absent flags to explicit false) cancel
     // out instead of flagging phantom changes.
     const baseline = buildRuntimeSettingsPayload(buildRuntimeSettingsDraft(view.runtime_settings)) || {}
-    const fields = changedGroupRuntimePatchFields(baseline as PartialRuntimeSettingsOverride, payload as PartialRuntimeSettingsOverride)
+    const allowed = patchFieldKeys(view)
+    const candidates = Array.from(new Set([...allowed, ...COMMAND_CENTER_PATCH_FIELD_KEYS]))
+    const changedFields = changedGroupRuntimePatchFields(baseline as PartialRuntimeSettingsOverride, payload as PartialRuntimeSettingsOverride, candidates)
+    // A change the server does not accept from the run view is reported, never
+    // dropped from the PATCH while the save reports success.
+    const refused = changedFields.filter(field => !allowed.includes(field))
+    if (refused.length > 0) {
+      setStatus('')
+      setError(`These settings cannot be changed from the run view: ${refused.map(field => FIELD_SUMMARY_LABELS[field as keyof typeof FIELD_SUMMARY_LABELS] ?? field).join(', ')}. Undo those edits to save the rest.`)
+      return
+    }
+    const fields = changedFields
     if (fields.length === 0) {
       setStatus('No changes to save.')
       return
@@ -526,7 +581,7 @@ export default function GroupRuntimeSettingsDialog({ testId, groupName, onClose,
                   </tr>
                 </thead>
                 <tbody>
-                  {EDITABLE_RUNTIME_FIELD_KEYS.map(key => {
+                  {COMMAND_CENTER_PATCH_FIELD_KEYS.filter(key => summaryRowApplies(view, key)).map(key => {
                     const effective = effectiveRuntimeFieldValue(view.effective_settings, key)
                     const source = runtimeValueSource(view, key)
                     return (

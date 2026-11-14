@@ -11,7 +11,9 @@ import {
 
 /**
  * Execution plan entries store runtime_overrides as written: plans have no
- * protect/mask/reconcile pass (pkg/api/execution_plan_service.go). So every
+ * protect/reconcile pass (pkg/api/execution_plan_service.go), and a read only
+ * masks typed credentials an older row still holds (maskExecutionPlanForResponse
+ * in pkg/api/execution_plan_runtime_secrets.go). So every
  * secret-bearing field the run-side mask covers (pkg/api/runtime_mask.go) must
  * hold an exact {{secret.NAME}} reference to a project credential, never a
  * typed value and never a controller-reserved APEX_RUNTIME_OVERRIDE_* name.
