@@ -6007,6 +6007,7 @@ export interface operations {
               "resource_samples_file"?: string;
               "resource_samples_parquet_file"?: string;
               "schema_version"?: string;
+              "script_sourced_redaction_dropped_groups"?: Array<string>;
               "sla_breached"?: boolean;
               "sla_details"?: Array<string>;
               "sla_evaluated"?: boolean;
@@ -96390,6 +96391,7 @@ export interface operations {
             "resource_samples_file": string;
             "resource_samples_parquet_file"?: string;
             "schema_version": string;
+            "script_sourced_redaction_dropped_groups"?: Array<string>;
             "sla_breached": boolean;
             "sla_details"?: Array<string>;
             "sla_evaluated"?: boolean;
@@ -103300,6 +103302,7 @@ export interface operations {
               "resource_samples_file": string;
               "resource_samples_parquet_file"?: string;
               "schema_version": string;
+              "script_sourced_redaction_dropped_groups"?: Array<string>;
               "sla_breached": boolean;
               "sla_details"?: Array<string>;
               "sla_evaluated"?: boolean;

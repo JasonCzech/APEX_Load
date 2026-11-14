@@ -544,6 +544,12 @@ samples, reports, and run archives during replay, debugging, and test runs. Turn
 without modifying the script itself. Moving literal credentials into application or
 project secrets (`{{secret.NAME}}`) remains optional when you want centralized rotation
 or separate secret administration.
+A group or scenario log override that does not set `log.redact_run_evidence` keeps the
+script's (or scenario's) choice; only an explicit off turns it off. The setting never fails
+a run: when a script carries more credential values than the redaction matcher holds (about
+100,000 values or 16 MB of them), the run proceeds without redacting those script values,
+secret-store values stay redacted, and the run report lists a redaction warning naming the
+affected groups (local runs).
 
 A credential typed into a group, scenario, run or debug override is stored as a run secret
 and is hidden like a project secret. Because a screenshot or a raw browser HAR cannot be

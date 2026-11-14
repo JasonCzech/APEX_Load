@@ -307,6 +307,7 @@ func (vu *VUser) noteScriptSourcedRedactionDropped() {
 	}
 	vu.scriptSourcedRedactionDropped = true
 	warnScriptSourcedRedactionDropped("vuser", vu.ID, "group", vu.Group)
+	vu.redactionNotices.record(vu.Group)
 }
 
 // runtimeCredentialScopeValues splits the live scopes by origin. Both halves are

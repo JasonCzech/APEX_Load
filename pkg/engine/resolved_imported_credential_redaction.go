@@ -44,17 +44,27 @@ import (
 // Both scopes are replaced wholesale, so nothing a previous action installed can
 // leak into this one.
 //
-// The locator walk runs regardless of the setting because a stale locator still
-// signals that an imported request no longer matches its recorded shape, which is
-// a correctness failure independent of redaction.
+// The value walk (headers, URL, auth and a structured scan of the whole request
+// body) runs only when config.log.redact_run_evidence is on, because with the
+// setting off the funnel discards the script-sourced scope unread. A stale
+// locator (one that no longer matches the executable request) never fails the
+// action. The only locator problem that does is a field this runtime cannot
+// address at all, and that depends on the locator metadata alone, so it is
+// checked in every mode.
 func (vu *VUser) extendRuntimeRedactionForResolvedAction(action *protocol.Action) error {
-	scriptSourced, err := resolvedActionCredentialValues(vu.Script, action)
-	if err != nil {
+	var scriptSourced []string
+	if scriptRedactsRunEvidence(vu.Script) {
+		values, err := resolvedActionCredentialValues(vu.Script, action)
+		if err != nil {
+			return fmt.Errorf("prepare action credential redaction: %s", scrubSensitiveText(err.Error()))
+		}
+		scriptSourced = append(values, vu.scriptSourcedActionBodySpellings(action)...)
+	} else if err := resolvedActionCredentialTargetsSupported(action); err != nil {
 		return fmt.Errorf("prepare action credential redaction: %s", scrubSensitiveText(err.Error()))
 	}
 	if err := vu.replaceRuntimeCredentialScopes(map[string][]string{
 		runtimeCredentialActionScope:       vu.platformDerivedActionComposites(action, vu.platformManagedActionCredentialValues(action)),
-		runtimeCredentialScriptActionScope: append(scriptSourced, vu.scriptSourcedActionBodySpellings(action)...),
+		runtimeCredentialScriptActionScope: scriptSourced,
 	}); err != nil {
 		return fmt.Errorf("prepare action credential redaction: %s", err)
 	}
@@ -407,36 +417,102 @@ func (collector *importedCredentialCollector) collectResolvedActionKnownCredenti
 	}
 }
 
+// resolvedTargetField classifies a retained-credential locator field the way the
+// resolved-action walk addresses it. The classification depends on the field
+// name alone.
+type resolvedTargetField int
+
+const (
+	resolvedTargetUnsupported resolvedTargetField = iota
+	resolvedTargetMultipartPart
+	resolvedTargetHeader
+	resolvedTargetAuthPassword
+	resolvedTargetAuthToken
+	resolvedTargetOAuthURL
+	resolvedTargetURL
+	resolvedTargetBody
+)
+
+func classifyResolvedTargetField(rawField string) resolvedTargetField {
+	field := strings.ToLower(strings.TrimSpace(rawField))
+	switch {
+	case strings.Contains(field, "multipart.parts["):
+		return resolvedTargetMultipartPart
+	case strings.Contains(field, "header"):
+		return resolvedTargetHeader
+	case strings.HasSuffix(field, "auth.password"):
+		return resolvedTargetAuthPassword
+	case strings.HasSuffix(field, "auth.token"):
+		return resolvedTargetAuthToken
+	case strings.Contains(field, "params.token_url"):
+		return resolvedTargetOAuthURL
+	case strings.Contains(field, "target") || strings.Contains(field, ".url") ||
+		strings.HasPrefix(field, "url."):
+		return resolvedTargetURL
+	case strings.Contains(field, "body") || strings.Contains(field, "json") ||
+		strings.Contains(field, "xml") || strings.Contains(field, "multipart") ||
+		strings.Contains(field, "graphql") || strings.Contains(field, "form"):
+		return resolvedTargetBody
+	default:
+		return resolvedTargetUnsupported
+	}
+}
+
+var errUnsupportedResolvedCredentialLocator = errors.New("retained credential locator names an unsupported executable field")
+
+// resolvedActionCredentialTargetsSupported is the metadata-only half of
+// resolvedActionCredentialValues: it fails exactly when that walk would, an
+// action whose retained-credential locator names a field the walk cannot
+// address, without reading any request value.
+func resolvedActionCredentialTargetsSupported(action *protocol.Action) error {
+	if action == nil {
+		return nil
+	}
+	raw := action.Metadata[dsl.ImportPreservedCredentialTargetsMetadataKey]
+	if raw == nil {
+		return nil
+	}
+	targets, err := decodeImportedCredentialTargets(raw)
+	if err != nil {
+		return nil //nolint:nilerr // undecodable locator metadata is ignored, as resolvedActionCredentialValues does
+	}
+	for _, target := range targets {
+		if classifyResolvedTargetField(target.Field) == resolvedTargetUnsupported {
+			return errUnsupportedResolvedCredentialLocator
+		}
+	}
+	return nil
+}
+
 func (collector *importedCredentialCollector) collectResolvedActionTarget(
 	action *protocol.Action,
 	target importedCredentialTarget,
 ) error {
-	field := strings.ToLower(strings.TrimSpace(target.Field))
-	switch {
-	case strings.Contains(field, "multipart.parts["):
+	switch classifyResolvedTargetField(target.Field) {
+	case resolvedTargetMultipartPart:
 		body, mediaType, err := resolvedActionBody(action)
 		if err != nil {
 			return err
 		}
 		return collector.collectBodyTarget(body, mediaType, target)
-	case strings.Contains(field, "header"):
+	case resolvedTargetHeader:
 		name, value, ok := resolvedActionHeader(action, target.Index)
 		if !ok {
 			return errors.New("retained credential header locator no longer matches the executable request")
 		}
 		collector.collectHeaderCredential(name, value)
 		return nil
-	case strings.HasSuffix(field, "auth.password"):
+	case resolvedTargetAuthPassword:
 		if action.Auth == nil {
 			return errors.New("retained credential auth locator no longer matches the executable request")
 		}
 		return nil
-	case strings.HasSuffix(field, "auth.token"):
+	case resolvedTargetAuthToken:
 		if action.Auth == nil {
 			return errors.New("retained credential auth locator no longer matches the executable request")
 		}
 		return nil
-	case strings.Contains(field, "params.token_url"):
+	case resolvedTargetOAuthURL:
 		value, ok := resolvedActionParamString(action, "token_url")
 		if !ok {
 			return errors.New("retained credential OAuth URL locator no longer matches the executable request")
@@ -446,8 +522,7 @@ func (collector *importedCredentialCollector) collectResolvedActionTarget(
 		}
 		collector.collectResolvedURLUserinfo(value)
 		return nil
-	case strings.Contains(field, "target") || strings.Contains(field, ".url") ||
-		strings.HasPrefix(field, "url."):
+	case resolvedTargetURL:
 		if action.Target == "" {
 			return errors.New("retained credential URL locator no longer matches the executable request")
 		}
@@ -456,16 +531,14 @@ func (collector *importedCredentialCollector) collectResolvedActionTarget(
 		}
 		collector.collectResolvedURLUserinfo(action.Target)
 		return nil
-	case strings.Contains(field, "body") || strings.Contains(field, "json") ||
-		strings.Contains(field, "xml") || strings.Contains(field, "multipart") ||
-		strings.Contains(field, "graphql") || strings.Contains(field, "form"):
+	case resolvedTargetBody:
 		body, mediaType, err := resolvedActionBody(action)
 		if err != nil {
 			return err
 		}
 		return collector.collectBodyTarget(body, mediaType, target)
 	default:
-		return errors.New("retained credential locator names an unsupported executable field")
+		return errUnsupportedResolvedCredentialLocator
 	}
 }
 

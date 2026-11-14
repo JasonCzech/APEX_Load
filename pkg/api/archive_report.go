@@ -1240,6 +1240,11 @@ func buildRunArchiveCompletenessScoreFromCounts(manifest *RunArchiveManifest, re
 				addFinding("archive_writer", "critical", 25, "The run ended with an error, so its evidence may stop short: "+manifest.Error)
 			}
 		}
+		// Not missing evidence but evidence the operator asked to hide: the
+		// run kept going (the setting never fails a run), so say so plainly.
+		for _, warning := range engine.ScriptSourcedRedactionDroppedWarnings(manifest.ScriptSourcedRedactionDroppedGroups) {
+			addFinding("redaction", "warning", 0, warning)
+		}
 		if manifest.TransactionCount > transactionCount {
 			addFinding("artifact_truncation", "critical", 20, fmt.Sprintf("Transaction archive contains %d of %d expected events.", transactionCount, manifest.TransactionCount))
 		}

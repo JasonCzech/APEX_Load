@@ -2,7 +2,10 @@ package engine
 
 import (
 	"errors"
+	"fmt"
 	"log/slog"
+	"sort"
+	"sync"
 
 	"github.com/jasonczech/apexload/pkg/dsl"
 )
@@ -26,8 +29,9 @@ import (
 //     them) are ALWAYS registered. The setting never reaches them.
 //   - The setting never fails a run. Script-sourced values are best effort: when
 //     they would exceed a matcher bound, the script-sourced contribution is
-//     dropped and a warning is surfaced, while every platform-managed value keeps
-//     its existing fail-closed behaviour.
+//     dropped and the drop is recorded on the run (RunResult.Warnings,
+//     MultiGroupRunResult.Warnings, and the engines' drop accessors), while every
+//     platform-managed value keeps its existing fail-closed behaviour.
 
 // scriptSourcedRedactionDroppedWarning is the operator-facing explanation used
 // wherever a bound forces the best-effort contribution to be abandoned.
@@ -128,8 +132,9 @@ func buildRuntimeSecretRedaction(
 
 // buildBoundedRuntimeSecretRedaction is the multi-group form. The aggregate
 // matcher budget shared by every group still fails NewMultiGroup closed for
-// platform-managed values; script-sourced values are dropped instead, because a
-// default-on setting must never turn a run that passes today into a failure.
+// platform-managed values; script-sourced values are dropped instead, because
+// turning the opt-in redact_run_evidence setting on must never turn a run that
+// passes today into a failure.
 func buildBoundedRuntimeSecretRedaction(
 	platformManaged []string,
 	scriptSourced []string,
@@ -152,8 +157,82 @@ func buildBoundedRuntimeSecretRedaction(
 	return extended, false, nil
 }
 
-// warnScriptSourcedRedactionDropped surfaces the drop on the run. The values
-// themselves are never logged; only the fact and the scope are.
+// warnScriptSourcedRedactionDropped writes the drop to the process log. The
+// values themselves are never logged; only the fact and the scope are. Run
+// paths also record it in their scriptSourcedRedactionNotices so the run result
+// carries it.
 func warnScriptSourcedRedactionDropped(attrs ...any) {
 	slog.Warn(scriptSourcedRedactionDroppedWarning, attrs...)
+}
+
+// scriptSourcedRedactionNotices is one run's record of the scopes (groups)
+// whose script-sourced run-evidence redaction was dropped on a matcher bound,
+// whether while building the run matcher or later in a VUser. It is shared by
+// the engine and every VUser it builds, deduplicated per scope, and safe for
+// concurrent use. A nil receiver records nothing.
+type scriptSourcedRedactionNotices struct {
+	mu sync.Mutex
+	// singleScope folds every scope into one: a single-script Engine has no
+	// groups to name.
+	singleScope bool
+	seen        map[string]struct{}
+}
+
+func newScriptSourcedRedactionNotices(singleScope bool) *scriptSourcedRedactionNotices {
+	return &scriptSourcedRedactionNotices{singleScope: singleScope, seen: map[string]struct{}{}}
+}
+
+func (n *scriptSourcedRedactionNotices) record(scope string) {
+	if n == nil {
+		return
+	}
+	if n.singleScope {
+		scope = ""
+	}
+	n.mu.Lock()
+	n.seen[scope] = struct{}{}
+	n.mu.Unlock()
+}
+
+// scopes returns the recorded scopes, sorted.
+func (n *scriptSourcedRedactionNotices) scopes() []string {
+	if n == nil {
+		return nil
+	}
+	n.mu.Lock()
+	defer n.mu.Unlock()
+	if len(n.seen) == 0 {
+		return nil
+	}
+	out := make([]string, 0, len(n.seen))
+	for scope := range n.seen {
+		out = append(out, scope)
+	}
+	sort.Strings(out)
+	return out
+}
+
+// warnings renders the recorded drops as run warnings.
+func (n *scriptSourcedRedactionNotices) warnings() []string {
+	return ScriptSourcedRedactionDroppedWarnings(n.scopes())
+}
+
+// ScriptSourcedRedactionDroppedWarnings renders one operator-facing run warning
+// per group whose script-sourced run-evidence redaction was dropped. An empty
+// group name means the run's only script.
+func ScriptSourcedRedactionDroppedWarnings(groups []string) []string {
+	if len(groups) == 0 {
+		return nil
+	}
+	out := make([]string, 0, len(groups))
+	for _, group := range groups {
+		scope := ""
+		if group != "" {
+			scope = fmt.Sprintf(" for group %q", group)
+		}
+		out = append(out, "Run-evidence redaction of script values was not applied"+scope+
+			": the script's credential values exceed the redaction matcher limit, so they may appear in logs, snapshots and reports. "+
+			"Secret-store values remain redacted.")
+	}
+	return out
 }

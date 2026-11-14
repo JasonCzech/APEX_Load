@@ -55,14 +55,13 @@ type RedactionRule struct {
 }
 
 type RedactionConfig struct {
-	Rules                  []RedactionRule
-	compiled               []payloadReplacement
-	secretReplacers        []*strings.Replacer
-	runtimeSecretValues    map[string]struct{}
-	runtimeSecretVariants  map[string]struct{}
-	runtimeSecretRawBytes  int
-	runtimePatternBytes    int
-	runtimeMatcherComplete bool
+	Rules                 []RedactionRule
+	compiled              []payloadReplacement
+	secretReplacers       []*strings.Replacer
+	runtimeSecretValues   map[string]struct{}
+	runtimeSecretVariants map[string]struct{}
+	runtimeSecretRawBytes int
+	runtimePatternBytes   int
 	// runtimePublicationUnavailable is an immutable publication-only sentinel.
 	// It carries no values and cannot replace the exact execution matcher.
 	runtimePublicationUnavailable bool
@@ -504,7 +503,7 @@ func withSecretValueRedactionOrigin(
 	// cross-chunk substring ambiguity, rebuilding ensures optional variants from
 	// an older snapshot can never consume capacity needed by a newly added raw
 	// value.
-	variants, replacer, patternBytes, complete, err := compileRuntimeSecretReplacement(
+	variants, replacer, patternBytes, err := compileRuntimeSecretReplacement(
 		sortedRuntimeSecretValues(unique),
 		nil,
 		0,
@@ -517,7 +516,6 @@ func withSecretValueRedactionOrigin(
 	detached.runtimeSecretVariants = variants
 	detached.runtimeSecretRawBytes = rawBytes
 	detached.runtimePatternBytes = patternBytes
-	detached.runtimeMatcherComplete = complete
 	detached.secretReplacers = []*strings.Replacer{replacer}
 	// This layer now carries the flattened value set, so it must also carry the
 	// flattened origin set. Values added by this call take THIS call's origin;
@@ -572,10 +570,11 @@ func compileRuntimeSecretReplacement(
 	values []string,
 	existing map[string]struct{},
 	patternBytes int,
-) (map[string]struct{}, *strings.Replacer, int, bool, error) {
+) (map[string]struct{}, *strings.Replacer, int, error) {
+	// Raw spellings are mandatory; an optional encoded variant that does not fit
+	// the pattern budget is skipped (the raw value is still matched).
 	variants := make(map[string]struct{}, len(values)*8)
 	ordered := make([]string, 0, len(values)*8)
-	complete := true
 	addVariant := func(variant string, required bool) error {
 		if variant == "" || variant == redactedPayloadValue {
 			return nil
@@ -592,7 +591,6 @@ func compileRuntimeSecretReplacement(
 			if required {
 				return errors.New("resolved secrets exceed the runtime redaction matcher limit")
 			}
-			complete = false
 			return nil
 		}
 		patternBytes += candidateBytes
@@ -604,13 +602,13 @@ func compileRuntimeSecretReplacement(
 	// Raw spellings are mandatory even for the compatibility wrapper.
 	for _, value := range values {
 		if err := addVariant(value, true); err != nil {
-			return nil, nil, patternBytes, false, err
+			return nil, nil, patternBytes, err
 		}
 	}
 	for _, value := range values {
 		for _, variant := range runtimeSecretRedactionVariants(value) {
 			if err := addVariant(variant, false); err != nil {
-				return nil, nil, patternBytes, false, err
+				return nil, nil, patternBytes, err
 			}
 		}
 	}
@@ -624,7 +622,7 @@ func compileRuntimeSecretReplacement(
 	for _, value := range ordered {
 		replacements = append(replacements, value, runtimeSecretPlaceholder(value))
 	}
-	return variants, strings.NewReplacer(replacements...), patternBytes, complete, nil
+	return variants, strings.NewReplacer(replacements...), patternBytes, nil
 }
 
 func cloneRedactionPolicy(config *RedactionConfig) *RedactionConfig {
@@ -704,7 +702,6 @@ func withRuntimeSecretValueOverlay(
 	detached.runtimeSecretVariants = runtime.runtimeSecretVariants
 	detached.runtimeSecretRawBytes = runtime.runtimeSecretRawBytes
 	detached.runtimePatternBytes = runtime.runtimePatternBytes
-	detached.runtimeMatcherComplete = runtime.runtimeMatcherComplete
 	detached.runtimeScriptSourcedValues = runtime.runtimeScriptSourcedValues
 	detached.runtimeParent = base
 	return detached, nil
@@ -926,7 +923,6 @@ func attachRuntimeSecretRedaction(config, runtime *RedactionConfig) *RedactionCo
 		runtimeSecretVariants:      runtime.runtimeSecretVariants,
 		runtimeSecretRawBytes:      runtime.runtimeSecretRawBytes,
 		runtimePatternBytes:        runtime.runtimePatternBytes,
-		runtimeMatcherComplete:     runtime.runtimeMatcherComplete,
 		runtimeScriptSourcedValues: runtime.runtimeScriptSourcedValues,
 		runtimeParent:              runtime.runtimeParent,
 		dynamic:                    config.findDynamicRegistry(),
@@ -1810,10 +1806,16 @@ func scrubAuthoredTextWithConfig(value string, config *RedactionConfig) string {
 		return value
 	}
 	redacted := scrubRuntimeSecretText(value, config)
+	ruled := redacted
 	for _, pattern := range config.compiled {
-		redacted = pattern.re.ReplaceAllString(redacted, pattern.repl)
+		ruled = pattern.re.ReplaceAllString(ruled, pattern.repl)
 	}
-	return scrubRuntimeSecretText(redacted, config)
+	if ruled == redacted {
+		// No project rule changed the text, so the exact-value pass already saw
+		// exactly this input: running it again finds nothing new.
+		return redacted
+	}
+	return scrubRuntimeSecretText(ruled, config)
 }
 
 // scrubAuthoredBodyTextWithConfig is the request-body form of
@@ -1912,24 +1914,36 @@ func scrubStructurallyValidJWTs(value string) string {
 	})
 }
 
-func applyRuntimeSecretLayer(original string, layer *RedactionConfig, matchedOffsets []bool) bool {
+// applyRuntimeSecretLayer marks the offsets of original that layer matches. The
+// offsets slice is allocated on the first match, so evidence that carries no
+// runtime secret costs no per-byte allocation.
+func applyRuntimeSecretLayer(original string, layer *RedactionConfig, offsets *[]bool) bool {
 	if layer == nil {
 		return false
+	}
+	matchedOffsets := *offsets
+	defer func() { *offsets = matchedOffsets }()
+	mark := func(index int) {
+		if matchedOffsets == nil {
+			matchedOffsets = make([]bool, len(original))
+		}
+		matchedOffsets[index] = true
 	}
 	matched := false
 	for _, replacer := range layer.secretReplacers {
 		candidate := replacer.Replace(original)
-		if len(candidate) != len(original) {
+		if len(candidate) != len(original) || candidate == original {
 			// Runtime replacements are constructed same-width. Ignore an
 			// impossible malformed layer rather than indexing mismatched
-			// evidence; the ordinary scrubbers still run afterwards.
+			// evidence; the ordinary scrubbers still run afterwards. An
+			// unchanged candidate matched nothing.
 			continue
 		}
 		for index := range candidate {
 			if candidate[index] != 0 || original[index] == 0 {
 				continue
 			}
-			matchedOffsets[index] = true
+			mark(index)
 			matched = true
 		}
 	}
@@ -1947,7 +1961,7 @@ func applyRuntimeSecretLayer(original string, layer *RedactionConfig, matchedOff
 			}
 			index += offset
 			for matchIndex := index; matchIndex < index+len(variant); matchIndex++ {
-				matchedOffsets[matchIndex] = true
+				mark(matchIndex)
 			}
 			matched = true
 			offset = index + 1
@@ -1966,15 +1980,15 @@ func scrubRuntimeSecretText(value string, config *RedactionConfig) string {
 	// matching (or vice versa), so union their same-width placeholder spans
 	// before exposing the public marker.
 	original := value
-	matchedOffsets := make([]bool, len(value))
+	var matchedOffsets []bool
 	matched := false
 	if dyn := config.dynamicOverlay(); dyn != nil {
-		if applyRuntimeSecretLayer(original, dyn, matchedOffsets) {
+		if applyRuntimeSecretLayer(original, dyn, &matchedOffsets) {
 			matched = true
 		}
 	}
 	for depth := 0; config != nil && depth < maxRuntimeSecretRedactionLayers; depth++ {
-		if applyRuntimeSecretLayer(original, config, matchedOffsets) {
+		if applyRuntimeSecretLayer(original, config, &matchedOffsets) {
 			matched = true
 		}
 		config = config.runtimeParent
@@ -1991,13 +2005,13 @@ func runtimeSecretMatchedRuns(value string, config *RedactionConfig) []string {
 	if value == "" || !hasRuntimeSecretReplacers(config) {
 		return nil
 	}
-	matchedOffsets := make([]bool, len(value))
+	var matchedOffsets []bool
 	matched := false
-	if dyn := config.dynamicOverlay(); dyn != nil && applyRuntimeSecretLayer(value, dyn, matchedOffsets) {
+	if dyn := config.dynamicOverlay(); dyn != nil && applyRuntimeSecretLayer(value, dyn, &matchedOffsets) {
 		matched = true
 	}
 	for layer, depth := config, 0; layer != nil && depth < maxRuntimeSecretRedactionLayers; depth++ {
-		if applyRuntimeSecretLayer(value, layer, matchedOffsets) {
+		if applyRuntimeSecretLayer(value, layer, &matchedOffsets) {
 			matched = true
 		}
 		layer = layer.runtimeParent

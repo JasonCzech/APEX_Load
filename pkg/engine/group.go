@@ -147,6 +147,7 @@ type MultiGroupConfig struct {
 }
 
 type MultiGroupEngine struct {
+	redactionNotices        *scriptSourcedRedactionNotices
 	browserProofPhaseActive bool
 	browserProofDynamic     bool
 	runtimeResources        *engineRuntimeResources
@@ -236,6 +237,18 @@ type MultiGroupRunResult struct {
 	TotalErrors       int64
 	FinalSnapshot     MetricsSnapshot
 	Groups            []GroupResult
+	// Warnings: see RunResult.Warnings.
+	Warnings []string
+}
+
+// ScriptSourcedRedactionDroppedGroups names the groups whose script-sourced
+// run-evidence redaction a matcher bound forced to be dropped (so far), sorted.
+// It is readable whether or not Run returned a result.
+func (mge *MultiGroupEngine) ScriptSourcedRedactionDroppedGroups() []string {
+	if mge == nil {
+		return nil
+	}
+	return mge.redactionNotices.scopes()
 }
 
 type vuserIDHeap []int
@@ -522,6 +535,11 @@ func NewMultiGroup(cfg MultiGroupConfig) (*MultiGroupEngine, error) {
 	}
 	defaultSecretResolvers := make(map[string]SecretResolver)
 	runtimeRedactionSets := make(map[[32]byte]*RedactionConfig)
+	redactionNotices := newScriptSourcedRedactionNotices(false)
+	// droppedRedactionSets remembers which shared matcher sets dropped their
+	// script-sourced half, so every group reusing one is reported, not only the
+	// group that built it.
+	droppedRedactionSets := make(map[[32]byte]bool)
 	runtimeRedactionBytes := 0
 	for i := range cfg.Groups {
 		if cfg.Groups[i].SecretResolver == nil {
@@ -572,13 +590,15 @@ func NewMultiGroup(cfg MultiGroupConfig) (*MultiGroupEngine, error) {
 			if err != nil {
 				return nil, fmt.Errorf("group[%d] %q: prepare runtime secret redaction: %s", i, cfg.Groups[i].Name, scrubSensitiveText(err.Error()))
 			}
-			if scriptSourcedDropped {
-				warnScriptSourcedRedactionDropped("group", cfg.Groups[i].Name)
-			}
+			droppedRedactionSets[key] = scriptSourcedDropped
 			if runtimeConfig != nil {
 				runtimeRedactionBytes += runtimeConfig.runtimePatternBytes
 			}
 			runtimeRedactionSets[key] = runtimeConfig
+		}
+		if droppedRedactionSets[key] {
+			warnScriptSourcedRedactionDropped("group", cfg.Groups[i].Name)
+			redactionNotices.record(cfg.Groups[i].Name)
 		}
 		cfg.Groups[i].RedactionConfig = withAuthoredEvidenceScrubbing(
 			ensureDynamicSecretRegistry(attachRuntimeSecretRedaction(inboundRuntimeRedactionBase(cfg.Groups[i].RedactionConfig, runtimeConfig), runtimeConfig)),
@@ -590,6 +610,7 @@ func NewMultiGroup(cfg MultiGroupConfig) (*MultiGroupEngine, error) {
 		return nil, resourceErr
 	}
 	mge := &MultiGroupEngine{
+		redactionNotices:      redactionNotices,
 		runtimeResources:      runtimeResources,
 		runtimePause:          newEngineRuntimePause(runtimeResources, cfg.StartPaused),
 		groups:                cfg.Groups,
@@ -1536,6 +1557,7 @@ groupLoop:
 		TotalTransactions: mge.metrics.TotalTransactions(),
 		TotalErrors:       mge.metrics.TotalErrors(),
 		Groups:            groupResults,
+		Warnings:          mge.redactionNotices.warnings(),
 	}
 	if snap, ok := mge.metrics.LatestSnapshot(); ok {
 		result.FinalSnapshot = snap
@@ -2074,6 +2096,7 @@ func (mge *MultiGroupEngine) runGroupLifecycleBlock(actionCtx, boundaryCtx conte
 		ResultSink:                   group.ResultSink,
 		RedactionConfig:              group.RedactionConfig,
 		importedCredentialInspection: group.importedCredentials,
+		redactionNotices:             mge.redactionNotices,
 		sourceParameters:             group.sourceParameters,
 		sourceSamplers:               group.sourceSamplers,
 		SecretResolver:               group.SecretResolver,
@@ -2432,6 +2455,7 @@ func (mge *MultiGroupEngine) newPreparedVUser(prepared *preparedVUser) *VUser {
 		ResultSink:                   prepared.group.ResultSink,
 		RedactionConfig:              prepared.group.RedactionConfig,
 		importedCredentialInspection: prepared.group.importedCredentials,
+		redactionNotices:             mge.redactionNotices,
 		sourceParameters:             prepared.group.sourceParameters,
 		sourceSamplers:               prepared.group.sourceSamplers,
 		SecretResolver:               prepared.group.SecretResolver,
@@ -3009,6 +3033,7 @@ func (mge *MultiGroupEngine) spawnOpenWorker(identity vuserIdentity, group Group
 			ResultSink:                   group.ResultSink,
 			RedactionConfig:              group.RedactionConfig,
 			importedCredentialInspection: group.importedCredentials,
+			redactionNotices:             mge.redactionNotices,
 			sourceParameters:             group.sourceParameters,
 			sourceSamplers:               group.sourceSamplers,
 			SecretResolver:               group.SecretResolver,

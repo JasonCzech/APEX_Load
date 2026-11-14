@@ -95,14 +95,16 @@ type VUser struct {
 	// best-effort script-sourced contribution to be abandoned for this VUser, so
 	// the warning is surfaced once instead of on every rebuild.
 	scriptSourcedRedactionDropped bool
-	SnapshotStore                 *SnapshotStore
-	PauseControl                  PauseController
-	IterationRateLimiter          *TokenBucket
-	ThroughputCap                 *GroupThroughputCap // spaces iteration starts to the group's TPS target
-	Rendezvous                    *RendezvousCoordinator
-	DistributedRendezvous         *rendezvous.Aggregator
-	rendezvousRounds              map[string]uint64
-	ExecutionGoals                *ExecutionGoalLimiter
+	// redactionNotices is the run's shared drop record (nil outside a run).
+	redactionNotices      *scriptSourcedRedactionNotices
+	SnapshotStore         *SnapshotStore
+	PauseControl          PauseController
+	IterationRateLimiter  *TokenBucket
+	ThroughputCap         *GroupThroughputCap // spaces iteration starts to the group's TPS target
+	Rendezvous            *RendezvousCoordinator
+	DistributedRendezvous *rendezvous.Aggregator
+	rendezvousRounds      map[string]uint64
+	ExecutionGoals        *ExecutionGoalLimiter
 	// HardStopCtx, when set, is cancelled only on hard stops (duration
 	// timeout, explicit stop/abort) — not when ExecutionGoals exhausts a
 	// shared goal. An iteration that already claimed a goal reservation runs

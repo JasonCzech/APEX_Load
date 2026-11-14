@@ -16668,6 +16668,10 @@ paths:
                           type: string
                         schema_version:
                           type: string
+                        script_sourced_redaction_dropped_groups:
+                          type: array
+                          items:
+                            type: string
                         sla_breached:
                           type: boolean
                         sla_details:
@@ -494311,6 +494315,10 @@ paths:
                     type: string
                   schema_version:
                     type: string
+                  script_sourced_redaction_dropped_groups:
+                    type: array
+                    items:
+                      type: string
                   sla_breached:
                     type: boolean
                   sla_details:
@@ -518119,6 +518127,10 @@ paths:
                         type: string
                       schema_version:
                         type: string
+                      script_sourced_redaction_dropped_groups:
+                        type: array
+                        items:
+                          type: string
                       sla_breached:
                         type: boolean
                       sla_details:

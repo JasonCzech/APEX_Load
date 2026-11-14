@@ -248,6 +248,17 @@ func (w *runArchiveWriter) SetStopTrigger(trigger *RunStopTrigger) {
 	w.manifest.StopTrigger = &copied
 }
 
+// SetScriptSourcedRedactionDropped records the groups whose script-sourced
+// run-evidence redaction the engine dropped on a matcher bound.
+func (w *runArchiveWriter) SetScriptSourcedRedactionDropped(groups []string) {
+	if w == nil || len(groups) == 0 {
+		return
+	}
+	w.mu.Lock()
+	defer w.mu.Unlock()
+	w.manifest.ScriptSourcedRedactionDroppedGroups = sortedUniqueStrings(append(append([]string(nil), w.manifest.ScriptSourcedRedactionDroppedGroups...), groups...))
+}
+
 // SetTerminationReason records the execution driver's explicit completion signal.
 func (w *runArchiveWriter) SetTerminationReason(reason string) {
 	w.mu.Lock()
