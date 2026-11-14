@@ -95,6 +95,19 @@ describe('EffectiveRuntimeSettingsView', () => {
     expect(container.querySelectorAll('[data-runtime-path="base_url"]')).toHaveLength(1)
   })
 
+  it('leaves out the paths the surface shows elsewhere and says when nothing else is set', async () => {
+    await render(
+      <EffectiveRuntimeSettingsView
+        groups={[{ name: 'Api', protocol: 'http', row: { log: { level: 'debug' }, override_fields: ['log.level'] } }]}
+        showGroupNames={false}
+        omitPaths={['log.level']}
+      />,
+    )
+    expect(container.querySelector('[data-runtime-path="log.level"]')).toBeNull()
+    expect(container.textContent).toContain('No runtime settings beyond the ones above.')
+    expect(container.textContent).not.toContain('No group or scenario runtime overrides')
+  })
+
   it('titles finished-run overrides apart from a summary that knows the script', async () => {
     await render(<EffectiveRuntimeSettingsView groups={[{ name: 'Run', row: { base_url: 'https://a.example.test' } }]} />)
     expect(container.querySelector('h4')?.textContent).toBe('Runtime overrides')

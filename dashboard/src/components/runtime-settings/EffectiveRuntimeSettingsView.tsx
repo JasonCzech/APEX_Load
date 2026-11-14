@@ -30,6 +30,11 @@ export interface EffectiveRuntimeSettingsViewProps {
   title?: string
   /** The title's heading level (default 4); group and category headings follow it. */
   headingLevel?: HeadingLevel
+  /**
+   * Paths a surface already shows beside the view (the queued preview's cards); their
+   * entries are left out so each setting reads once.
+   */
+  omitPaths?: readonly string[]
 }
 
 function Heading({ level, id, className, children }: { level: number; id?: string; className?: string; children: ReactNode }) {
@@ -83,6 +88,15 @@ function withoutShared(summary: EffectiveRuntimeSummary, shared: ReadonlySet<str
     .filter(category => category.entries.length > 0)
 }
 
+/** The summary without the entries the surface shows elsewhere. */
+function withoutOmitted(summary: EffectiveRuntimeSummary, omit: ReadonlySet<string>): EffectiveRuntimeSummary {
+  if (omit.size === 0) return summary
+  const categories = summary.categories
+    .map(category => ({ ...category, entries: category.entries.filter(entry => !omit.has(entry.path)) }))
+    .filter(category => category.entries.length > 0)
+  return { ...summary, categories }
+}
+
 function groupOverrideCount(summary: EffectiveRuntimeSummary): number {
   return summary.categories.reduce((count, category) => count + category.entries.filter(entry => entry.provenance === 'group_override').length, 0)
 }
@@ -93,9 +107,11 @@ function GroupHeading({ group }: { group: EffectiveRuntimeGroupSource }) {
 
 const NO_OVERRIDES = "No group or scenario runtime overrides. This group runs with its script's runtime settings."
 
-export function EffectiveRuntimeSettingsView({ groups, scenarioRow, showGroupNames = true, title, headingLevel = 4 }: EffectiveRuntimeSettingsViewProps) {
+export function EffectiveRuntimeSettingsView({ groups, scenarioRow, showGroupNames = true, title, headingLevel = 4, omitPaths }: EffectiveRuntimeSettingsViewProps) {
   // Reused across renders while the stored rows are the same objects (effectiveRuntimeSummaryFor).
-  const summaries = groups.map(group => effectiveRuntimeSummaryFor(group, scenarioRow))
+  const omit = new Set(omitPaths ?? [])
+  const fullSummaries = groups.map(group => effectiveRuntimeSummaryFor(group, scenarioRow))
+  const summaries = fullSummaries.map(summary => withoutOmitted(summary, omit))
   const scriptKnown = groups.length > 0 && groups.every(group => Boolean(group.scriptConfig))
   const heading = title ?? (scriptKnown ? 'Effective runtime settings' : 'Runtime overrides')
   // With several named groups, the scenario defaults every group shares read once above them.
@@ -127,8 +143,10 @@ export function EffectiveRuntimeSettingsView({ groups, scenarioRow, showGroupNam
         const categories = shared ? withoutShared(summary, shared.keys) : summary.categories
         const body = (
           <>
-            {summary.categories.length === 0 ? (
+            {fullSummaries[index].categories.length === 0 ? (
               <p className="empty-hint">{NO_OVERRIDES}</p>
+            ) : summary.categories.length === 0 ? (
+              <p className="empty-hint">No runtime settings beyond the ones above.</p>
             ) : categories.length === 0 ? (
               <p className="empty-hint">Only the scenario defaults above apply to this group.</p>
             ) : (

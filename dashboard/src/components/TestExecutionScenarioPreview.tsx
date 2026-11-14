@@ -281,6 +281,34 @@ function formatEffectiveBaseURL(group: TestSummary['groups'][number], scriptDeta
   return scriptDetail.script?.config?.base_url || 'Not configured'
 }
 
+const PACING_VALUE_KEYS: Readonly<Record<string, readonly string[]>> = {
+  fixed_delay: ['delay_ms'],
+  fixed_interval: ['interval_ms'],
+  random_delay: ['min_delay_ms', 'max_delay_ms'],
+  random_interval: ['min_interval_ms', 'max_interval_ms'],
+  tps: ['tps'],
+}
+
+/**
+ * The runtime paths a group's detail cards already show, so the effective settings list
+ * below them leaves those entries out and each setting reads once. A timing card covers
+ * its section's type and the values it prints; when it can only say "with overridden
+ * fields", the list keeps the leaves that say which.
+ */
+function previewCardPaths(group: TestSummary['groups'][number], detail: ScenarioScriptDetail | undefined, test: TestSummary): string[] {
+  const paths = ['base_url', 'run_logic.iterations', 'run_logic.auto_transactions', 'log.level', 'error_handling.snapshot_on_error', 'http.version', 'http.max_conns_per_host']
+  const thinkTime = previewRuntimeSection('think_time', group, test, detail)
+  if (thinkTime ? formatPreviewThinkTime(thinkTime.value) : detail) {
+    paths.push('think_time.type', 'think_time.mean_ms', 'think_time.ignore')
+  }
+  const pacing = previewRuntimeSection('pacing', group, test, detail)
+  if (pacing ? formatPacingTiming(pacing.value) : detail) {
+    const type = pacing?.value?.type
+    paths.push('pacing.type', ...(type ? PACING_VALUE_KEYS[type] ?? [] : []).map(key => `pacing.${key}`))
+  }
+  return paths
+}
+
 function formatGoalNumber(value: number, suffix = ''): string {
   return `${Number.isInteger(value) ? value.toString() : value.toFixed(1)}${suffix}`
 }
@@ -718,6 +746,7 @@ export default function TestExecutionScenarioPreview({
                           groups={[previewRuntimeGroupSource(group, detail, test)]}
                           scenarioRow={test.runtime_settings}
                           showGroupNames={false}
+                          omitPaths={previewCardPaths(group, detail, test)}
                         />
 
                         <div className="scenario-script-asset-grid">

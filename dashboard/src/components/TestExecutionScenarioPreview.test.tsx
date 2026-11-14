@@ -33,6 +33,18 @@ vi.mock('recharts', () => {
   }
 })
 
+
+const effectiveLabelPaths: Record<string, string[]> = {
+  'Base URL': ['base_url'],
+  'Think time': ['think_time'],
+  Pacing: ['pacing'],
+  Iterations: ['run_logic.iterations'],
+  'Auto transactions': ['run_logic.auto_transactions'],
+  'Log level': ['log.level'],
+  'Snapshot on error': ['error_handling.snapshot_on_error'],
+  'HTTP Runtime': ['http.version', 'http.max_conns_per_host'],
+}
+
 describe('TestExecutionScenarioPreview', () => {
   let container: HTMLDivElement
   let root: Root
@@ -395,6 +407,58 @@ describe('TestExecutionScenarioPreview', () => {
     expect(text).toContain('5 (group override)')
     expect(text).toContain('debug (group override)')
     expect(text).toContain('actions (group override)')
+  })
+
+  it('lists each group runtime setting once: the effective list leaves out what the cards show', async () => {
+    const groupRuntime = {
+      think_time: { type: 'fixed', mean_ms: 800 },
+      log: { level: 'debug' },
+      http: { request_timeout_ms: 45000 },
+      override_fields: ['think_time.type', 'think_time.mean_ms', 'log.level', 'http.request_timeout_ms'],
+    }
+    const group = { name: 'Checkout', script_id: 'script-1', script_name: 'Checkout Script', protocol: 'http', vusers: 10, runtime_settings: groupRuntime }
+    await act(async () => {
+      root.render(
+        <TestExecutionScenarioPreview
+          test={{ id: 'test-dedupe', name: 'Dedupe', status: 'QUEUED', total_vusers: 10, duration: '5m', created_at: '2026-05-12T20:00:00Z', groups: [group] } as never}
+          startCapacityConflict={null}
+          startShakeoutConflict={null}
+          startFeedback=""
+          onDismissStartConflict={vi.fn()}
+          onConfirmStartAnyway={vi.fn()}
+          onContinueAfterShakeoutFailure={vi.fn()}
+          onCancelShakeoutRun={vi.fn()}
+          queuedScenarioPreview={{ points: [{ second: 0, group0: 10, total: 10 }], totalVUsers: 10, showVUsers: true, peakVUsers: 10, totalSeconds: 300, steadySeconds: 300, startDelaySeconds: 0, preBaselineSeconds: 0, postBaselineSeconds: 0 }}
+          queuedScenarioRows={[{
+            group,
+            detail: { id: 'script-1', name: 'Checkout Script', protocol: 'http', script: { config: { base_url: 'https://script.example.test', run_logic: { auto_transactions: 'actions' }, http: { max_conns_per_host: 7 } }, actions: [] } },
+            actionCount: 0, initCount: 0, teardownCount: 0, dataSourceCount: 0,
+          }] as never}
+          snapshotSource="immutable_manifest"
+          snapshotLoading={false}
+          snapshotError=""
+          expandedScenarioScript="Checkout"
+          onExpandedScenarioScriptChange={vi.fn()}
+          onEditScript={vi.fn()}
+          groupColors={['#0a84ff']}
+        />,
+      )
+    })
+    const cardValue = (label: string) => Array.from(container.querySelectorAll('.scenario-script-detail-card'))
+      .find(card => card.querySelector('.scenario-script-detail-label')?.textContent === label)
+      ?.querySelector('.scenario-script-detail-value')?.textContent
+    const view = container.querySelector('[data-testid="effective-runtime-settings"]')
+    const listedPaths = Array.from(view?.querySelectorAll('[data-runtime-path]') ?? []).map(entry => entry.getAttribute('data-runtime-path') ?? '')
+    // The cards carry these settings, with their layer.
+    expect(cardValue('Think time')).toBe('fixed · 800ms (group override)')
+    expect(cardValue('Log level')).toBe('debug (group override)')
+    expect(cardValue('Base URL')).toBe('https://script.example.test')
+    // No list entry repeats a card.
+    for (const paths of Object.values(effectiveLabelPaths)) {
+      for (const prefix of paths) expect(listedPaths.filter(path => path === prefix || path.startsWith(`${prefix}.`))).toEqual([])
+    }
+    // Settings no card shows stay in the list.
+    expect(listedPaths).toContain('http.request_timeout_ms')
   })
 
   it('resolves partial pacing and think_time leaves over the run row and the script section', async () => {
@@ -864,8 +928,9 @@ describe('TestExecutionScenarioPreview', () => {
     expect(view.querySelector('[data-runtime-path="soap.version"]')?.textContent).toContain('1.2')
     expect(provenance('soap.fault_handling.fail_on_fault')).toBe('group_override')
     expect(provenance('http.tls.max_version')).toBe('group_override')
-    expect(provenance('base_url')).toBe('group_override')
-    expect(provenance('log.level')).toBe('scenario_default')
+    // Base URL and log level read once, on their cards; the list leaves them out.
+    expect(provenance('base_url')).toBeUndefined()
+    expect(provenance('log.level')).toBeUndefined()
     expect(view.querySelector('[data-runtime-path="soap.ws_security.username_token.password"]')?.textContent).toContain('Stored secret (hidden)')
     expect(view.textContent).not.toContain('[REDACTED]')
   })
@@ -907,9 +972,8 @@ describe('TestExecutionScenarioPreview', () => {
     const view = container.querySelector('[data-testid="effective-runtime-settings"]')
     expect(view).toBeTruthy()
     if (!view) return
-    const iterations = view.querySelector('[data-runtime-path="run_logic.iterations"]')
-    expect(iterations?.textContent).toContain('Script cap 1 (overridden by the schedule)')
-    // The Iterations card above the view gives the same answer.
+    // The Iterations card gives the shared model's answer; the list does not repeat it.
+    expect(view.querySelector('[data-runtime-path="run_logic.iterations"]')).toBeNull()
     const iterationsCard = Array.from(container.querySelectorAll('.scenario-script-detail-card'))
       .find(card => card.querySelector('.scenario-script-detail-label')?.textContent === 'Iterations')
     expect(iterationsCard?.querySelector('.scenario-script-detail-value')?.textContent).toBe('Script cap 1 (overridden by the schedule)')
@@ -953,10 +1017,8 @@ describe('TestExecutionScenarioPreview', () => {
     const iterationsCard = Array.from(container.querySelectorAll('.scenario-script-detail-card'))
       .find(card => card.querySelector('.scenario-script-detail-label')?.textContent === 'Iterations')
     expect(iterationsCard?.querySelector('.scenario-script-detail-value')?.textContent).toBe('5 (scenario default)')
-    const entry = container.querySelector('[data-testid="effective-runtime-settings"] [data-runtime-path="run_logic.iterations"]')
-    expect(entry?.getAttribute('data-provenance')).toBe('scenario_default')
-    expect(entry?.textContent).toContain('5')
-    expect(entry?.textContent).toContain('Scenario default')
+    // The card carries the count once; the list below does not repeat it.
+    expect(container.querySelector('[data-testid="effective-runtime-settings"] [data-runtime-path="run_logic.iterations"]')).toBeNull()
   })
 
   it('reads a listed group clear the way the shared runtime view and execution do, in one provenance vocabulary', async () => {
@@ -1001,11 +1063,8 @@ describe('TestExecutionScenarioPreview', () => {
     // The scenario row's layer reads as the shared view names it.
     expect(cardValue('Auto transactions')).toBe('actions (scenario default)')
     const view = container.querySelector('[data-testid="effective-runtime-settings"]')
-    for (const path of ['base_url', 'log.level']) {
-      const entry = view?.querySelector(`[data-runtime-path="${path}"]`)
-      expect(entry?.getAttribute('data-provenance')).toBe('group_override')
-      expect(entry?.textContent).toContain('Not set (engine default applies)')
-    }
+    // The cards are the one place these read; the list leaves them out.
+    for (const path of ['base_url', 'log.level']) expect(view?.querySelector(`[data-runtime-path="${path}"]`)).toBeNull()
     expect(container.textContent).not.toContain('scenario override')
   })
 })

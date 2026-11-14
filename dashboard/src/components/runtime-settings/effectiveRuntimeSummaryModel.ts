@@ -488,7 +488,15 @@ function protocolLeafHidden(leaf: ProtocolCredentialLeaf): boolean {
 /** Whether a string at `path` is withheld: a catalogued protocol credential, or a leaf or key named like one. */
 function credentialValueHidden(path: string, value: string): boolean {
   const protocolLeaf = protocolCredentialLeafAt(path, value)
-  if (protocolLeaf) return protocolLeafHidden(protocolLeaf)
+  if (protocolLeaf) {
+    if (protocolLeafHidden(protocolLeaf)) return true
+    // Only secret names and URLs are exempt from the name rule; a header or property
+    // keyed like a credential (x-password, ssl.key.password) is still withheld.
+    if (protocolLeaf.kind === 'secret_name' || protocolLeaf.kind === 'url') return false
+    if (protocolLeaf.kind === 'header' || protocolLeaf.kind === 'free_text') {
+      return credentialLeaf(protocolLeaf.key ?? path.slice(path.lastIndexOf('.') + 1))
+    }
+  }
   const leaf = path.slice(path.lastIndexOf('.') + 1)
   if (credentialLeaf(leaf)) return true
   if (path.startsWith('env.') && credentialLeaf(path.slice('env.'.length))) return true

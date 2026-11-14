@@ -345,6 +345,22 @@ describe('effective runtime credential display', () => {
     for (const secret of ['typed-kafka-password', 'typed-oauth-secret', 'SharedAccessKey', 'db.example.test']) expect(text).not.toContain(secret)
   })
 
+  it('hides gRPC metadata and protocol property values whose key names a credential', () => {
+    const row = {
+      grpc: { metadata: { 'x-password': 'hunter2', 'x-passphrase': 'open sesame', 'x-session-cookie': 'zzz', 'x-trace': 'on' } },
+      kafka: { properties: { 'ssl.key.password': 'kpw' } },
+      override_fields: ['grpc.metadata', 'kafka.properties'],
+    } as unknown as PartialRuntimeSettingsOverride
+    const summary = buildEffectiveRuntimeSummary({ name: 'Rpc', row })
+
+    for (const key of ['x-password', 'x-passphrase', 'x-session-cookie']) {
+      expect(entry(summary, `grpc.metadata.${key}`)).toMatchObject({ kind: 'hidden' })
+    }
+    expect(entry(summary, 'grpc.metadata.x-trace')).toMatchObject({ kind: 'value', text: 'on' })
+    const text = allText(summary)
+    for (const secret of ['hunter2', 'open sesame', 'zzz', 'kpw']) expect(text).not.toContain(secret)
+  })
+
   it('expands list and object values item by item, keeping credentials hidden', () => {
     const row: PartialRuntimeSettingsOverride = {
       pacing: { rate_stages: [{ duration_seconds: 60, target_tps: 5 }, { duration_seconds: 30, target_tps: 10, end_tps: 2 }] },
