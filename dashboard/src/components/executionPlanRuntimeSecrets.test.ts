@@ -200,6 +200,11 @@ describe('plan entry usernames, JVM arguments and the placeholder', () => {
     expect(planEntryTypedCredentialPaths({ http: { auth: { type: 'basic', username: 'alice', password: ref } } })).toEqual([])
     expect(planEntryTypedCredentialPaths({ http: { auth: { type: 'basic', username: ref } } })).toEqual([])
     expect(planEntryTypedCredentialPaths({ http: { auth: { type: 'basic', username: 'sk_live_abc123' } } })).toEqual(['http.auth.username'])
+    // A partial row that leaves the password to the scenario keeps the
+    // username typed; one that sets the whole auth block owns it.
+    expect(planEntryTypedCredentialPaths({ http: { auth: { type: 'basic', username: 'alice' } }, override_fields: ['http.auth.type', 'http.auth.username'] })).toEqual([])
+    expect(planEntryTypedCredentialPaths({ http: { auth: { type: 'basic', username: 'alice' } }, override_fields: ['http.auth'] })).toEqual(['http.auth.username'])
+    expect(planEntryTypedCredentialPaths({ http: { auth: { type: 'basic', username: 'alice' } } })).toEqual(['http.auth.username'])
     expect(planEntryTypedCredentialPaths({ kafka: { sasl_username: 'Bearer abc123def456ghi' } } as PartialRuntimeSettingsOverride)).toEqual(['kafka.sasl_username'])
     expect(planEntryTypedCredentialPaths({ websocket: { subprotocol: 'graphql-ws' } })).toEqual([])
     expect(planEntryTypedCredentialPaths({ websocket: { subprotocol: 'Bearer abc123def456ghi' } })).toEqual(['websocket.subprotocol'])

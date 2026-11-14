@@ -73,6 +73,19 @@ function httpAuthUsernameIsSoleCredential(auth?: { type?: string, username?: str
 }
 
 /**
+ * executionPlanRowInheritsHTTPAuthCredential: a partial row that leaves
+ * http.auth's password or token to the scenario it layers over, so its
+ * username is not known to be the block's only credential (the run judges
+ * the merged block).
+ */
+function rowInheritsHTTPAuthCredential(fields?: string[]): boolean {
+  if (!fields?.length) return false
+  const normalized = fields.map((field) => field.trim().replace(/^config\./i, ''))
+  const covers = (path: string) => normalized.some((field) => field === path || path.startsWith(`${field}.`))
+  return !covers('http.auth.password') || !covers('http.auth.token')
+}
+
+/**
  * The paths of a plan entry row that hold a typed credential instead of a
  * project credential reference. Empty means the row is safe to store.
  */
@@ -97,7 +110,7 @@ export function planEntryTypedCredentialPaths(overrides?: PartialRuntimeSettings
 
   const http = overrides.http
   if (http) {
-    requireIdentityReference('http.auth.username', http.auth?.username, httpAuthUsernameIsSoleCredential(http.auth))
+    requireIdentityReference('http.auth.username', http.auth?.username, httpAuthUsernameIsSoleCredential(http.auth) && !rowInheritsHTTPAuthCredential(overrides.override_fields))
     requireIdentityReference('http.proxy.username', http.proxy?.username)
     requireReference('http.auth.password', http.auth?.password)
     requireReference('http.auth.token', http.auth?.token)

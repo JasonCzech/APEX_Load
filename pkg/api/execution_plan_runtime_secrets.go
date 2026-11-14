@@ -244,6 +244,21 @@ func httpAuthUsernameIsSoleCredential(auth dsl.AuthConfig) bool {
 		strings.TrimSpace(auth.Password) == "" && strings.TrimSpace(auth.Token) == ""
 }
 
+// executionPlanRowInheritsHTTPAuthCredential reports a partial row that
+// leaves http.auth's password or token to the scenario it layers over: the
+// row's username is then not known to be the block's only credential, and the
+// run judges the merged block.
+func executionPlanRowInheritsHTTPAuthCredential(fields []string) bool {
+	if len(fields) == 0 {
+		return false
+	}
+	normalized, err := normalizeRuntimeOverrideFields(fields)
+	if err != nil {
+		return false
+	}
+	return !overrideFieldsCoverPath(normalized, "http.auth.password") || !overrideFieldsCoverPath(normalized, "http.auth.token")
+}
+
 // javaSystemPropertyAssignment returns the value of a -Dname=value parameter.
 func javaSystemPropertyAssignment(parameter string) (string, bool) {
 	trimmed := strings.TrimSpace(parameter)
@@ -312,7 +327,8 @@ func executionPlanTypedCredentials(overrides *RuntimeSettingsOverride) []executi
 		requireReference("soap.ws_security.username_token.password", soap.WSSecurity.UsernameToken.Password, "soap", "ws_security", "username_token", "password")
 	}
 	if http := overrides.HTTP; http != nil {
-		requireIdentityReference("http.auth.username", http.Auth.Username, httpAuthUsernameIsSoleCredential(http.Auth), "http", "auth", "username")
+		soleUsername := httpAuthUsernameIsSoleCredential(http.Auth) && !executionPlanRowInheritsHTTPAuthCredential(overrides.OverrideFields)
+		requireIdentityReference("http.auth.username", http.Auth.Username, soleUsername, "http", "auth", "username")
 		requireIdentityReference("http.proxy.username", http.Proxy.Username, false, "http", "proxy", "username")
 		requireReference("http.auth.password", http.Auth.Password, "http", "auth", "password")
 		requireReference("http.auth.token", http.Auth.Token, "http", "auth", "token")
@@ -410,17 +426,22 @@ func validateExecutionPlanRuntimeOverrideSecrets(overrides *RuntimeSettingsOverr
 // here, and a section that applies to one protocol only is judged by the run.
 // Issues that weigh one setting against another the scenario may supply (an
 // open workload's pacing, an iteration limit's workload) are left to the run
-// too: a partial row layers over those. The stored row is never rewritten,
+// too, and so is any issue of a partial row that names a setting the row
+// does not set (a custom proxy mode's URL, an allow list's hosts): the row
+// layers over the scenario, which may supply it. The stored row is never rewritten,
 // and unknown top-level keys stay ignored as on every runtime settings
 // endpoint.
 func validateExecutionPlanRuntimeOverrideApplies(overrides *RuntimeSettingsOverride) error {
 	if overrides == nil {
 		return nil
 	}
+	var fields []string
 	if len(overrides.OverrideFields) > 0 {
-		if _, err := normalizeRuntimeOverrideFields(overrides.OverrideFields); err != nil {
+		normalized, err := normalizeRuntimeOverrideFields(overrides.OverrideFields)
+		if err != nil {
 			return fmt.Errorf("runtime_overrides %w", err)
 		}
+		fields = appendImplicitCompactOverrideFields(normalized, overrides)
 	}
 	var common []string
 	for index, protocol := range []string{"http", "browser"} {
@@ -434,7 +455,7 @@ func validateExecutionPlanRuntimeOverrideApplies(overrides *RuntimeSettingsOverr
 		}
 		var added []string
 		for _, issue := range dsl.ValidateScriptIssues(script) {
-			if !baseline[issue] && !executionPlanIssueDependsOnScenario(issue) {
+			if !baseline[issue] && !executionPlanIssueDependsOnScenario(issue, fields) {
 				added = append(added, issue)
 			}
 		}
@@ -451,10 +472,37 @@ func validateExecutionPlanRuntimeOverrideApplies(overrides *RuntimeSettingsOverr
 }
 
 // executionPlanIssueDependsOnScenario reports a script issue that weighs one
-// setting against another the scenario may supply.
-func executionPlanIssueDependsOnScenario(issue string) bool {
-	return strings.HasPrefix(issue, "open workloads require") || strings.HasPrefix(issue, "iteration termination requires")
+// setting against another the scenario may supply. fields are a partial
+// row's normalized override fields (empty for a whole-section row): such a
+// row owns only the settings it lists, so an issue naming any other setting,
+// or naming none, may be cleared by the scenario.
+func executionPlanIssueDependsOnScenario(issue string, fields []string) bool {
+	if strings.HasPrefix(issue, "open workloads require") || strings.HasPrefix(issue, "iteration termination requires") {
+		return true
+	}
+	if len(fields) == 0 {
+		return false
+	}
+	named := executionPlanIssueConfigPath.FindAllString(issue, -1)
+	if len(named) == 0 {
+		return true
+	}
+	for _, path := range named {
+		path = executionPlanIssueIndex.ReplaceAllString(strings.TrimPrefix(path, "config."), "")
+		if !overrideFieldsCoverPath(fields, path) {
+			return true
+		}
+	}
+	return false
 }
+
+// executionPlanIssueConfigPath matches a setting a script issue names
+// (config.http.proxy.url, config.web_runtime.content_checks[0].text), and
+// executionPlanIssueIndex an array index inside one.
+var (
+	executionPlanIssueConfigPath = regexp.MustCompile(`config(?:\.[A-Za-z0-9_]+(?:\[\d+\])?)+`)
+	executionPlanIssueIndex      = regexp.MustCompile(`\[\d+\]`)
+)
 
 // executionPlanDryRunScript is a minimal script of protocol a plan entry row
 // is dry-run against.

@@ -30,6 +30,9 @@ func TestValidateExecutionPlanRefusesRowsTheRunCannotApply(t *testing.T) {
 		{`{"http":{"request_timeout_ms":1000},"override_fields":[""]}`, "empty field paths"},
 		{`{"pacing":{"type":"bogus"}}`, "config.pacing.type"},
 		{`{"pacing":{"type":"bogus"},"override_fields":["pacing.type"]}`, "config.pacing.type"},
+		// A partial row that sets every setting an issue names owns it.
+		{`{"http":{"proxy_mode":"custom","proxy":{"url":""}},"override_fields":["http.proxy_mode","http.proxy.url"]}`, "config.http.proxy.url"},
+		{`{"web_runtime":{"network_simulation":{"mode":"preset","preset":"bogus"}},"override_fields":["web_runtime.network_simulation"]}`, "config.web_runtime.network_simulation.preset"},
 	}
 	for _, tc := range refused {
 		status, message := validateExecutionPlanRawRow(t, tc.row)
@@ -44,6 +47,12 @@ func TestValidateExecutionPlanRefusesRowsTheRunCannotApply(t *testing.T) {
 		// An open workload's pacing comes from the scenario a partial row
 		// layers over; the run judges it.
 		`{"run_logic":{"workload_model":"open"},"override_fields":["run_logic.workload_model"]}`,
+		// A partial row layers over the scenario, which may supply the
+		// sibling setting an issue names: a custom proxy's URL, an allow
+		// list's hosts, a preset mode's preset.
+		`{"http":{"proxy_mode":"custom"},"override_fields":["http.proxy_mode"]}`,
+		`{"web_runtime":{"download_filters":{"mode":"allow_list"}},"override_fields":["web_runtime.download_filters.mode"]}`,
+		`{"web_runtime":{"network_simulation":{"mode":"preset"}},"override_fields":["web_runtime.network_simulation.mode"]}`,
 		// Unknown top-level keys stay ignored, so a stored row carrying one
 		// can still be saved.
 		`{"think_time_multiplier":2}`,
@@ -179,6 +188,9 @@ func TestValidateExecutionPlanUsernameRule(t *testing.T) {
 		`{"http":{"auth":{"type":"basic","username":"alice","password":"{{secret.P}}"}}}`,
 		`{"http":{"auth":{"type":"basic","username":"{{secret.API_KEY}}"}}}`,
 		`{"http":{"auth":{"username":"alice"}},"override_fields":["http.auth.username"]}`,
+		// The password a partial row leaves to the scenario may be there:
+		// the run judges the merged block.
+		`{"http":{"auth":{"type":"basic","username":"alice"}},"override_fields":["http.auth.type","http.auth.username"]}`,
 		`{"websocket":{"subprotocol":"graphql-ws"}}`,
 	}
 	for _, row := range accepted {
@@ -188,6 +200,8 @@ func TestValidateExecutionPlanUsernameRule(t *testing.T) {
 	}
 	refused := []struct{ row, path string }{
 		{`{"http":{"auth":{"type":"basic","username":"sk_live_abc123"}}}`, "http.auth.username"},
+		// A partial row that sets the whole auth block owns its credentials.
+		{`{"http":{"auth":{"type":"basic","username":"alice"}},"override_fields":["http.auth"]}`, "http.auth.username"},
 		{`{"kafka":{"sasl_username":"Bearer abc123def456ghi"}}`, "kafka.sasl_username"},
 		{`{"websocket":{"subprotocol":"Bearer abc123def456ghi"}}`, "websocket.subprotocol"},
 	}
