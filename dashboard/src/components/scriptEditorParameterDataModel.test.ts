@@ -11,6 +11,7 @@ import {
   getParameterDataColumnIndexes,
   getSameLineParameterOptions,
   mergeFocusedParameterData,
+  resolveBuiltinParameterRequest,
   stringifyFocusedParameterData,
   summarizeParameterSourceMerge,
 } from './scriptEditorParameterDataModel'
@@ -36,6 +37,7 @@ describe('script editor parameter data model', () => {
     expect(getDataSourceDelimiterValue('tab')).toBe('tab')
     expect(getDataSourceDelimiterValue('comma')).toBe('comma')
     expect(getDataSourceDelimiterValue('auto')).toBe('auto')
+    expect(getDataSourceDelimiterChoice(source({ delimiter: ',', inline_data: 'a\tb' }))).toBe('comma')
   })
 
   it('matches filtered rows and supplies stable labels for unnamed columns', () => {
@@ -173,5 +175,31 @@ describe('script editor parameter data model', () => {
 
     expect(summarizeParameterSourceMerge(script)).toEqual({ canMerge: false, parameterCount: 1, sourceCount: 1 })
     expect(buildMergedParameterSourceScript(script)).toBeNull()
+  })
+})
+
+describe('resolveBuiltinParameterRequest', () => {
+  it('reuses an existing parameter without changing it', () => {
+    const parameters = [{ name: 'user', type: 'list', values: ['a'] }]
+    const result = resolveBuiltinParameterRequest(parameters, 'user', 'uuid', { type: 'uuid' })
+    expect(result).toMatchObject({ reused: true, name: 'user', index: 0, existingType: 'list' })
+    expect(result.parameters).toBe(parameters)
+    expect(parameters[0]).toEqual({ name: 'user', type: 'list', values: ['a'] })
+  })
+
+  it('matches names after sanitizing', () => {
+    const parameters = [{ name: 'user', type: 'list', values: ['a'] }]
+    const result = resolveBuiltinParameterRequest(parameters, 'User', 'uuid', { type: 'uuid' })
+    expect(result.reused).toBe(true)
+  })
+
+  it('creates a new built-in parameter for a new name', () => {
+    const parameters = [{ name: 'user', type: 'list', values: ['a'] }]
+    const result = resolveBuiltinParameterRequest(parameters, 'session', 'counter', { start: 5 })
+    expect(result.reused).toBe(false)
+    expect(result.index).toBe(1)
+    expect(result.parameters[1]).toMatchObject({ name: 'session', type: 'counter', start: 5, step: 1 })
+    expect(result.parameters[0]).toEqual({ name: 'user', type: 'list', values: ['a'] })
+    expect(parameters).toHaveLength(1)
   })
 })

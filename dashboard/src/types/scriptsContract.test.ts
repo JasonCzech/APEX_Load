@@ -16,6 +16,7 @@ import type {
   ScriptAuthConfig,
   ScriptConfig,
   ScriptControlFlow,
+  ScriptDataSource,
   ScriptDefinition,
   ScriptImportMetadata,
   ScriptMetadata,
@@ -51,6 +52,7 @@ type GeneratedMetadata = NonNullable<GeneratedScript['metadata']>
 type GeneratedRuntimePolicy = NonNullable<GeneratedMetadata['runtime_policy']>
 type GeneratedImportMetadata = NonNullable<GeneratedMetadata['import']>
 type GeneratedParameter = NonNullable<GeneratedScript['parameters']>[number]
+type GeneratedDataSource = NonNullable<GeneratedScript['data_sources']>[number]
 
 describe('ScriptDefinition runtime contract', () => {
   it('keeps handwritten editor keys aligned with the generated create-script contract', () => {
@@ -132,6 +134,7 @@ describe('ScriptDefinition runtime contract', () => {
         type: 'csv',
         staged_asset: 'asset/customers.csv',
         strategy: 'sequential',
+        first_row_header: false,
       }],
       parameters: [{
         name: 'source_time',
@@ -174,6 +177,8 @@ describe('ScriptDefinition runtime contract', () => {
   })
 
   it('models the supported parameter time dialects within the generated contract', () => {
+    expectTypeOf<keyof ScriptDataSource>().toEqualTypeOf<keyof GeneratedDataSource>()
+    expectTypeOf<keyof ScriptParameterDefinition>().toEqualTypeOf<keyof GeneratedParameter>()
     expectTypeOf<ScriptParameterDefinition['format_dialect']>().toEqualTypeOf<'java_simple_date_format' | 'loadrunner_strftime' | undefined>()
     expectTypeOf<ScriptParameterDefinition['format_dialect']>().toExtend<GeneratedParameter['format_dialect']>()
   })

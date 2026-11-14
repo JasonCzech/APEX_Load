@@ -1011,8 +1011,10 @@ export interface ScriptDataSource {
   staged_asset?: string
   strategy: string
   delimiter?: string
-  first_row_header?: boolean
+  first_row_header: boolean
   columns?: string[]
+  /** jsonl only: column name -> JSON path or top-level key. */
+  fields?: Record<string, string>
 }
 
 export interface ScriptParameterDefinition {
@@ -1023,6 +1025,7 @@ export interface ScriptParameterDefinition {
   // carries the same scope_id in each.
   scope?: string
   scope_id?: string
+  random_algorithm?: string
   update?: string
   selection?: string
   on_exhaustion?: string

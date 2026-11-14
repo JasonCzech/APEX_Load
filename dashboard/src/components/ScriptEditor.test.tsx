@@ -23,6 +23,8 @@ import { authoringFixture, savedAuthoringFixture } from '../test/scriptAuthoring
 import { RUNTIME_VARIABLE_EVIDENCE_UNAVAILABLE } from './runtimeVariableEvidence'
 import { buildLocalReplayPreflight } from './replayPreflightUtils'
 
+vi.unmock('./ux/confirmAction')
+
 const { downloadTextFileMock } = vi.hoisted(() => ({
   downloadTextFileMock: vi.fn(),
 }))
@@ -3396,6 +3398,8 @@ describe('ScriptEditor', () => {
     expect(sessionId.textContent).toContain('1 ref')
     await act(async () => { sessionId.click() })
     expect(sessionId.getAttribute('aria-pressed')).toBe('true')
+    const edit = Array.from(parameters.querySelectorAll<HTMLButtonElement>('button')).find(button => button.textContent?.trim() === 'Edit in Author')!
+    expect(edit.getAttribute('aria-label')).toBe('Edit parameter session_id in Author')
     expect(container.querySelector('.script-code-title')?.textContent).toContain('Parameter: session_id (2 occurrences)')
 
     // Finding narrows the steps as in Author.
@@ -6463,7 +6467,7 @@ describe('ScriptEditor', () => {
           type: 'csv',
           path: '',
           strategy: 'sequential',
-          delimiter: ',',
+          delimiter: 'auto',
           first_row_header: true,
           inline_data: 'username\tpassword\nalice\tsecret\nbob\thunter2',
         },
@@ -17373,5 +17377,187 @@ describe('ScriptEditor', () => {
     await flushReact()
     expect(container.querySelector('.editor-body')?.classList.contains('workspace-author')).toBe(true)
     expect(container.querySelector('.inspector-selection-path')?.textContent).toContain('actions[0].control.steps[0]')
+  })
+
+  it('undoes a parameter field edit from the Parameters toolbar', async () => {
+    const paramScript: ScriptDefinition = {
+      ...initialScript,
+      parameters: [{ name: 'region', type: 'list', values: ['east'], update: 'each_iteration' }],
+    }
+    await act(async () => {
+      root.render(<ScriptEditor initialScript={paramScript} initialFocusedSection="parameter-data" />)
+    })
+    await flushReact()
+
+    const undoButton = findButtonByText(container, 'Undo structural edit')
+    expect(undoButton?.disabled).toBe(true)
+
+    const cadenceSelect = container.querySelector<HTMLSelectElement>('select[aria-label="Update Cadence for region"]')!
+    const selectValueSetter = Object.getOwnPropertyDescriptor(HTMLSelectElement.prototype, 'value')?.set
+    await act(async () => {
+      selectValueSetter?.call(cadenceSelect, 'once')
+      cadenceSelect.dispatchEvent(new Event('input', { bubbles: true }))
+      cadenceSelect.dispatchEvent(new Event('change', { bubbles: true }))
+    })
+    await flushReact()
+
+    expect(cadenceSelect.value).toBe('once')
+    expect(findButtonByText(container, 'Undo structural edit')?.disabled).toBe(false)
+
+    await act(async () => {
+      findButtonByText(container, 'Undo structural edit')?.click()
+    })
+    await flushReact()
+    expect(container.querySelector<HTMLSelectElement>('select[aria-label="Update Cadence for region"]')?.value).toBe('each_iteration')
+  })
+
+  it('deletes an unreferenced parameter and restores it with undo', async () => {
+    const paramScript: ScriptDefinition = {
+      ...initialScript,
+      parameters: [
+        { name: 'spare', type: 'uuid' },
+        { name: 'keep', type: 'uuid' },
+      ],
+    }
+    await act(async () => {
+      root.render(<ScriptEditor initialScript={paramScript} initialFocusedSection="parameter-data" />)
+    })
+    await flushReact()
+
+    await act(async () => {
+      findButtonByText(container, 'Delete parameter')?.click()
+    })
+    await flushReact()
+
+    expect(document.body.querySelector('[role="alertdialog"]')).toBeNull()
+    expect(container.querySelector('.parameter-workspace-nav')?.textContent).not.toContain('spare')
+    expect(container.querySelector('.editor-toast.success')?.textContent).toContain('Deleted parameter spare.')
+
+    await act(async () => {
+      findButtonByText(container, 'Undo structural edit')?.click()
+    })
+    await flushReact()
+    expect(container.querySelector('.parameter-workspace-nav')?.textContent).toContain('spare')
+  })
+
+  it('asks before deleting a referenced parameter', async () => {
+    const paramScript: ScriptDefinition = {
+      ...initialScript,
+      actions: [{ ...initialScript.actions[0], target: '/x?u={{param.user}}' }],
+      parameters: [{ name: 'user', type: 'list', values: ['a'] }],
+    }
+    await act(async () => {
+      root.render(<ScriptEditor initialScript={paramScript} initialFocusedSection="parameter-data" />)
+    })
+    await flushReact()
+
+    await act(async () => {
+      findButtonByText(container, 'Delete parameter')?.click()
+    })
+    await flushReact()
+
+    const alertDialog = document.body.querySelector('[role="alertdialog"]')!
+    expect(alertDialog.textContent).toContain('Delete parameter?')
+    expect(alertDialog.textContent).toContain('step field')
+    expect(alertDialog.textContent).toContain('actions[0].target')
+
+    await act(async () => {
+      findButtonByText(alertDialog, 'Cancel')?.click()
+    })
+    await flushReact()
+    expect(container.querySelector('.parameter-workspace-nav')?.textContent).toContain('user')
+
+    await act(async () => {
+      findButtonByText(container, 'Delete parameter')?.click()
+    })
+    await flushReact()
+    const confirmDialog = document.body.querySelector('[role="alertdialog"]')!
+    await act(async () => {
+      findButtonByText(confirmDialog, 'Delete parameter')?.click()
+    })
+    await flushReact()
+    expect(container.querySelector('.parameter-workspace-nav')?.textContent).not.toContain('user')
+  })
+
+  it('deletes a dataset from the Datasets view', async () => {
+    const datasetScript: ScriptDefinition = {
+      ...initialScript,
+      data_sources: [
+        { name: 'users', type: 'csv', strategy: 'sequential', delimiter: 'comma', first_row_header: true, inline_data: 'name\na' },
+      ],
+      parameters: [{ name: 'user', type: 'file', data_source: 'users', column: 'name' }],
+    }
+    await act(async () => {
+      root.render(<ScriptEditor initialScript={datasetScript} initialFocusedSection="parameter-data" />)
+    })
+    await flushReact()
+
+    await act(async () => {
+      findButtonByText(container, 'Datasets')?.click()
+    })
+    await flushReact()
+
+    await act(async () => {
+      findButtonByText(container, 'Delete dataset')?.click()
+    })
+    await flushReact()
+
+    const confirmDialog = document.body.querySelector('[role="alertdialog"]')!
+    expect(confirmDialog.textContent).toContain('1 parameter (user)')
+    await act(async () => {
+      findButtonByText(confirmDialog, 'Delete dataset')?.click()
+    })
+    await flushReact()
+
+    const datasetSelect = container.querySelector<HTMLSelectElement>('select[aria-label="Dataset"]')!
+    expect(datasetSelect.options).toHaveLength(0)
+    expect(container.textContent).toContain('No shared datasets.')
+  })
+
+  it('labels Runtime Settings as author settings in Author', async () => {
+    await act(async () => {
+      root.render(<ScriptEditor initialScript={initialScript} initialWorkspace="author" />)
+    })
+    await flushReact()
+    expect(container.querySelector('[data-testid="runtime-settings-editor"]')?.getAttribute('data-runtime-editor-mode')).toBe('author')
+    expect(container.querySelector('select[aria-label="Runtime preview context"]')).toBeNull()
+  })
+
+  it('labels Runtime Settings as debug overrides in Debug', async () => {
+    await act(async () => {
+      root.render(
+        <TopbarContributionProvider>
+          <TopbarContributionHarness />
+          <ScriptEditor initialScript={initialScript} projectId="project-1" initialWorkspace="debug" />
+        </TopbarContributionProvider>,
+      )
+    })
+    await flushReact()
+    expect(container.querySelector('[data-testid="runtime-settings-editor"]')?.getAttribute('data-runtime-editor-mode')).toBe('debug')
+    expect(container.querySelector('select[aria-label="Runtime preview context"]')).not.toBeNull()
+  })
+
+  it('opens a parameter in Author from the Debug outline', async () => {
+    const parameterizedScript: ScriptDefinition = {
+      ...initialScript,
+      actions: [{ ...initialScript.actions[0], body: '{"username":"{{param.session_id}}","session":"{{param.session_id}}"}' }],
+    }
+    await act(async () => { root.render(<ScriptEditor initialScript={parameterizedScript} />) })
+    await act(async () => {
+      findOpenDebuggerButton(container)?.dispatchEvent(new MouseEvent('click', { bubbles: true }))
+      await Promise.resolve()
+    })
+
+    const debugRail = container.querySelector('.debugger-rail')!
+    const parameters = debugRail.querySelector('details.debug-outline-parameters')!
+    const sessionId = Array.from(parameters.querySelectorAll<HTMLButtonElement>('button')).find(button => button.textContent?.startsWith('session_id'))!
+    await act(async () => { sessionId.click() })
+
+    const editButton = Array.from(parameters.querySelectorAll<HTMLButtonElement>('button')).find(button => button.textContent?.trim() === 'Edit in Author')!
+    await act(async () => { editButton.click() })
+    await flushReact()
+
+    expect(findCenterTab(container, 'Parameters')?.getAttribute('aria-selected')).toBe('true')
+    expect(container.querySelector('.parameter-data-dialog')?.textContent).toContain('Parameter: session_id')
   })
 })

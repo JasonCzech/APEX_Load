@@ -228,6 +228,7 @@ describe('buildLocalReplayPreflight', () => {
           path: '',
           inline_data: 'id\n42',
           strategy: 'sequential',
+          first_row_header: true,
         },
       ],
       actions: [
@@ -456,6 +457,7 @@ describe('buildLocalReplayPreflight', () => {
           type: 'csv',
           path: '',
           strategy: 'sequential',
+          first_row_header: true,
         },
       ],
       parameters: [
@@ -696,7 +698,7 @@ describe('buildLocalReplayPreflight', () => {
     const preflight = buildLocalReplayPreflight({
       ...baseScript,
       data_sources: [
-        { name: 'users', type: 'csv', path: '', inline_data: 'email\na@x.com', strategy: 'sequential' },
+        { name: 'users', type: 'csv', path: '', inline_data: 'email\na@x.com', strategy: 'sequential', first_row_header: true },
       ],
       actions: [
         {
@@ -753,7 +755,7 @@ describe('buildLocalReplayPreflight', () => {
     const preflight = buildLocalReplayPreflight({
       ...baseScript,
       data_sources: [
-        { name: 'users', type: 'csv', path: '', inline_data: 'email\na@x.com', strategy: 'sequential' },
+        { name: 'users', type: 'csv', path: '', inline_data: 'email\na@x.com', strategy: 'sequential', first_row_header: true },
       ],
       actions: [
         {

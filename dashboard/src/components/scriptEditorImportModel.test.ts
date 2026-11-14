@@ -211,8 +211,8 @@ describe('script editor import model', () => {
 
   it('finds parameter data sources across import naming conventions', () => {
     const dataSources = [
-      { name: 'users', type: 'csv', strategy: 'sequential' },
-      { name: 'Orders', type: 'csv', strategy: 'sequential' },
+      { name: 'users', type: 'csv', strategy: 'sequential', first_row_header: true },
+      { name: 'Orders', type: 'csv', strategy: 'sequential', first_row_header: true },
     ]
     const parameters = [
       { name: 'user', type: 'file', data_source: 'USERS' },
@@ -293,7 +293,7 @@ describe('script editor import model', () => {
       values: { Table: 'users.csv', ColumnName: 'username' },
     })
 
-    const script = { ...EMPTY_SCRIPT, data_sources: [{ name: 'users', type: 'csv', strategy: 'sequential' }] }
+    const script = { ...EMPTY_SCRIPT, data_sources: [{ name: 'users', type: 'csv', strategy: 'sequential', first_row_header: true }] }
     expect(buildImportedParameterFileMappings(script, summary)).toEqual([{
       section: summary.parameterFileSections[0],
       sourceName: 'users',
@@ -326,13 +326,13 @@ describe('script editor import model', () => {
       ...EMPTY_SCRIPT,
       actions: [action('Login')],
       parameters: [{ name: 'User', type: 'list', values: ['a'] }],
-      data_sources: [{ name: 'Users', type: 'csv', strategy: 'sequential' }],
+      data_sources: [{ name: 'Users', type: 'csv', strategy: 'sequential', first_row_header: true }],
     }
     const current: ScriptDefinition = {
       ...baseline,
       actions: [{ ...baseline.actions[0], target: '/v2/login' }],
       parameters: [{ name: 'user', type: 'list', values: ['b'] }],
-      data_sources: [{ name: 'users', type: 'csv', strategy: 'random' }],
+      data_sources: [{ name: 'users', type: 'csv', strategy: 'random', first_row_header: true }],
     }
 
     expect(buildImportedDraftDiffSummary(baseline, current)).toMatchObject({

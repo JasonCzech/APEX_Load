@@ -13,6 +13,13 @@ export interface ParameterFormatPreset {
 }
 
 export const CUSTOM_PARAMETER_FORMAT_VALUE = '__custom__'
+export const DIALECT_PARAMETER_FORMAT_VALUE = '__dialect__'
+
+export function parameterFormatDialectLabel(dialect?: string): string {
+  if (dialect === 'loadrunner_strftime') return 'LoadRunner strftime'
+  if (dialect === 'java_simple_date_format') return 'Java SimpleDateFormat'
+  return dialect || ''
+}
 
 export const TIMESTAMP_PARAMETER_FORMAT_PRESETS: ParameterFormatPreset[] = [
   { value: 'unix', label: 'Unix seconds', description: 'Epoch timestamp in seconds.' },

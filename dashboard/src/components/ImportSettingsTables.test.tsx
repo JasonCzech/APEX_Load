@@ -249,7 +249,7 @@ it('updates file samples and row counts with pending source and column mappings'
  draft.data_sources = [
   { name: 'old', type: 'csv', strategy: 'sequential', first_row_header: true, inline_data: 'region\nwest' },
   { name: 'new', type: 'csv', strategy: 'sequential', first_row_header: true, inline_data: 'city\nBoston\nAustin' },
-  { name: 'payload', type: 'file', strategy: 'sequential', inline_data: '{"region":"not a table"}' },
+  { name: 'payload', type: 'file', strategy: 'sequential', first_row_header: false, inline_data: '{"region":"not a table"}' },
  ]
  const container = document.createElement('div'); const root = createRoot(container)
  try {
@@ -522,7 +522,7 @@ it('keeps complete parameter lists inspectable including imported credential lis
 
 it.each([
  { header: false, columns: undefined, data: '\nwest,1\neast,2\n', column: 'col_1', sample: 'west, east' },
- { header: undefined, columns: [' market ', 'id'], data: 'west,1\neast,2\n', column: 'market', sample: 'west, east' },
+ { header: false, columns: [' market ', 'id'], data: 'west,1\neast,2\n', column: 'market', sample: 'west, east' },
  { header: true, columns: ['incorrect', 'id'], data: ' market ,id\nwest,1\neast,2\n', column: 'market', sample: 'west, east' },
  { header: false, columns: undefined, data: '""\neast\n', column: 'col_1', sample: '(empty), east' },
 ])('matches replay CSV column and header semantics: $column / $header', async ({ header, columns, data, column, sample }) => {

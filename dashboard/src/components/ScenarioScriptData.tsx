@@ -1,5 +1,6 @@
 import type { ScriptDataSource, ScriptParameterDefinition } from '../types/scripts'
 import type { StoredScript } from '../types'
+import { hasHeaderRow } from './inlineDataCodec'
 import { autoAllocatesUniqueRows } from './uniqueRowAllocation'
 import './ScenarioScriptData.css'
 
@@ -18,7 +19,7 @@ function SourcePreview({ source }: { source: ScriptDataSource }) {
     <summary><strong>{source.name}</strong><span>{source.type.toUpperCase()} · {source.type === 'file' ? 'File asset' : label(source.strategy || 'sequential')} · {isInline ? 'Inline data' : 'External data'}</span></summary>
     <dl className="scenario-script-data-settings">
       <div><dt>Location</dt><dd>{location}</dd></div>
-      {source.type !== 'file' && <><div><dt>Header row</dt><dd>{source.first_row_header ? 'First row contains column names' : 'No header row'}</dd></div>
+      {source.type !== 'file' && <><div><dt>Header row</dt><dd>{hasHeaderRow(source) ? 'First row contains column names' : 'No header row'}</dd></div>
       <div><dt>Delimiter</dt><dd>{source.delimiter === '\t' || source.delimiter === 'tab' ? 'Tab' : source.delimiter === ',' || source.delimiter === 'comma' ? 'Comma' : source.delimiter || 'Auto-detect'}</dd></div></>}
       {source.type === 'file' && <div><dt>Encoding</dt><dd>{source.encoding || 'Text (default)'}</dd></div>}
       {!!source.columns?.length && <div><dt>Columns</dt><dd>{source.columns.join(', ')}</dd></div>}

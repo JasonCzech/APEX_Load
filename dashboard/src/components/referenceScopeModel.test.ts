@@ -76,6 +76,68 @@ describe('buildReferenceScope', () => {
     const unbound = buildReferenceScope(script({ actions: [step('A')] }), { phase: 'action', actionIndex: 0 }, { dataAliases: { work: ['id'] }, unboundAliases: new Set(['work']) })
     expect(unbound.byExpression.get('data.work.id')?.detail).toBe('Column of work, no scenario binds it yet')
   })
+
+  it('lists a headered inline source’s columns from its first row', () => {
+    const subject = script({
+      data_sources: [{ name: 'users', type: 'csv', strategy: 'sequential', delimiter: 'comma', first_row_header: true, columns: [], inline_data: 'username,password\nalice,secret' }],
+      actions: [step('Pay')],
+    })
+    const scope = buildReferenceScope(subject, { phase: 'action', actionIndex: 0 })
+    expect(expressions(scope, 'data')).toEqual(['data.users.username', 'data.users.password'])
+  })
+
+  it('names positional columns for a headerless source without declared columns', () => {
+    const subject = script({
+      data_sources: [{ name: 'users', type: 'csv', strategy: 'sequential', delimiter: 'comma', first_row_header: false, columns: [], inline_data: 'username,password\nalice,secret' }],
+      actions: [step('Pay')],
+    })
+    const scope = buildReferenceScope(subject, { phase: 'action', actionIndex: 0 })
+    expect(expressions(scope, 'data')).toEqual(['data.users.col_1', 'data.users.col_2'])
+  })
+
+  it('reads a missing first_row_header as no header', () => {
+    const subject = script({
+      data_sources: [{ name: 'users', type: 'csv', strategy: 'sequential', delimiter: 'comma', columns: ['a', 'b'], inline_data: 'username,password\nalice,secret' } as never],
+      actions: [step('Pay')],
+    })
+    const scope = buildReferenceScope(subject, { phase: 'action', actionIndex: 0 })
+    expect(expressions(scope, 'data')).toEqual(['data.users.a', 'data.users.b'])
+  })
+})
+
+describe('buildReferenceScope inside a loop', () => {
+  const subject = script({
+    data_sources: [{ name: 'users', type: 'csv', strategy: 'sequential', delimiter: 'comma', first_row_header: true, columns: [], inline_data: 'email,plan\na@b.test,pro' }],
+    actions: [
+      { name: 'Each user', type: 'control_loop', target: '', control: { for_each: { source: 'users', var: 'row' }, steps: [step('Inside')] } },
+      step('After'),
+      { name: 'Three times', type: 'control_loop', target: '', control: { count: 3, steps: [step('Counted')] } },
+    ],
+  })
+
+  it('offers the row’s columns and loop_index inside a for_each loop', () => {
+    const scope = buildReferenceScope(subject, { phase: 'action', actionIndex: 0, stepPath: ['loop[0]'] })
+    expect(expressions(scope, 'steps')).toEqual(['var.loop_index', 'var.row.email', 'var.row.plan'])
+    expect(unresolvedReferences('{{var.row.email}} {{var.loop_index}} {{var.row.nope}}', scope).map(item => item.message)).toEqual([
+      '{{var.row.nope}}: users has no column nope',
+    ])
+  })
+
+  it('does not offer loop values after the loop', () => {
+    const scope = buildReferenceScope(subject, { phase: 'action', actionIndex: 1 })
+    expect(expressions(scope, 'steps')).toEqual([])
+    expect(unresolvedReferences('{{var.row.email}} {{var.loop_index}}', scope)).toHaveLength(2)
+  })
+
+  it('offers only loop_index inside a count loop', () => {
+    const scope = buildReferenceScope(subject, { phase: 'action', actionIndex: 2, stepPath: ['loop[0]'] })
+    expect(expressions(scope, 'steps')).toEqual(['var.loop_index'])
+  })
+
+  it('lets the loop’s own condition read loop_index', () => {
+    const scope = buildReferenceScope(subject, { phase: 'action', actionIndex: 2 })
+    expect(expressions(scope, 'steps')).toContain('var.loop_index')
+  })
 })
 
 describe('buildReferenceScope in a sequence request', () => {
@@ -122,6 +184,17 @@ describe('unresolvedReferences', () => {
     expect(found[0].suggestions).toEqual(['var.order_id'])
     expect(found[0].name).toBe('ordr_id')
     expect(found[2].suggestions).toEqual(['param.user'])
+  })
+
+  it('flags an unknown column of a headered source', () => {
+    const headered = script({
+      data_sources: [{ name: 'users', type: 'csv', strategy: 'sequential', delimiter: 'comma', first_row_header: true, columns: [], inline_data: 'username,password\nalice,secret' }],
+      actions: [step('Pay')],
+    })
+    const headeredScope = buildReferenceScope(headered, { phase: 'action', actionIndex: 0 })
+    expect(unresolvedReferences('{{data.users.email}} {{data.users.password}}', headeredScope).map(item => item.message)).toEqual([
+      '{{data.users.email}}: users has no column email',
+    ])
   })
 })
 

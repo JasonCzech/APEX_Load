@@ -429,6 +429,20 @@ describe('describeTemplateReference', () => {
     expect(describeTemplateReference('data.absent.email', model).status).toBe('unknown')
   })
 
+  it('flags a missing column of a headered data source', () => {
+    const headeredDoc = `{
+      "name": "demo",
+      "protocol": "http",
+      "data_sources": [
+        { "name": "users", "type": "csv", "first_row_header": true, "columns": [], "inline_data": "email,name\\na@b.test,A" }
+      ],
+      "actions": []
+    }`
+    const headeredModel = readScriptReferenceModel(stateFor(headeredDoc))
+    expect(describeTemplateReference('data.users.email', headeredModel).status).toBe('known')
+    expect(describeTemplateReference('data.users.missing', headeredModel).status).toBe('unknown')
+  })
+
   it('treats runtime/env/secret/fn references as informational, not errors', () => {
     expect(describeTemplateReference('var.csrf', model).status).toBe('info')
     expect(describeTemplateReference('secret.token', model).status).toBe('info')

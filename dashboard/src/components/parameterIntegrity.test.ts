@@ -1,6 +1,6 @@
 import { describe, expect, it } from 'vitest'
 import type { ScriptDefinition } from '../types/scripts'
-import { datasetColumnDependencies, parameterUsages, renameDatasetColumn, renameScriptParameter, validateDatasetReplacement } from './parameterIntegrity'
+import { datasetColumnDependencies, datasetRemovalImpact, parameterRemovalImpact, parameterUsages, removeScriptDataSource, removeScriptParameter, renameDatasetColumn, renameScriptParameter, validateDatasetReplacement } from './parameterIntegrity'
 
 function fixture(): ScriptDefinition {
   return { name: 'Data flow', version: '1', protocol: 'http', config: { base_url: '{{param.USER}}' },
@@ -47,5 +47,67 @@ describe('reference-safe parameter edits', () => {
     expect(() => validateDatasetReplacement(script, 0, { ...source, inline_data: 'other\nb\n' })).toThrow('Remap')
     expect(() => validateDatasetReplacement(script, 0, { ...source, inline_data: 'other,id\nb,c\n' })).not.toThrow()
     expect(() => renameDatasetColumn(script, 0, 0, 'OTHER')).toThrow('already exists')
+  })
+
+  it('keeps declared columns when renaming a column of a headerless source', () => {
+    const script: ScriptDefinition = {
+      name: 'Headerless',
+      version: '1',
+      protocol: 'http',
+      config: { base_url: 'https://example.test' },
+      data_sources: [{ name: 'users', type: 'csv', strategy: 'sequential', first_row_header: false, columns: ['a', 'b'], inline_data: '1,2' }],
+      parameters: [{ name: 'a_param', type: 'file', data_source: 'users', column: 'a' }],
+      actions: [{ name: 'Call', type: 'GET', target: '/{{data.users.a}}' }],
+    }
+    const next = renameDatasetColumn(script, 0, 0, 'id')
+    expect(next.data_sources?.[0].columns).toEqual(['id', 'b'])
+    expect(next.data_sources?.[0].inline_data).toBe('1,2')
+  })
+})
+
+describe('removing parameters and datasets', () => {
+  const sample: ScriptDefinition = {
+    name: 'Delete sample',
+    version: '1',
+    protocol: 'http',
+    config: { base_url: 'https://example.test' },
+    parameters: [
+      { name: 'user', type: 'file', data_source: 'users', column: 'name' },
+      { name: 'pass', type: 'file', data_source: 'Users', column: 'pw', same_line_as: 'user' },
+      { name: 'id', type: 'uuid' },
+    ],
+    data_sources: [
+      { name: 'users', type: 'csv', strategy: 'sequential', first_row_header: true, inline_data: 'name,pw\na,b' },
+    ],
+    actions: [
+      { name: 'Login', type: 'POST', target: '/login?u={{param.user}}', body: '{{data.users.pw}}' },
+      { name: 'Each', type: 'control_loop', target: '', control: { for_each: { source: 'users', var: 'row' }, steps: [] } },
+    ],
+  }
+
+  it('lists what a parameter deletion breaks', () => {
+    expect(parameterRemovalImpact(sample, 'user')).toEqual({
+      stepPaths: ['actions[0].target'],
+      sameRowParameters: ['pass'],
+    })
+    expect(parameterRemovalImpact(sample, 'id')).toEqual({
+      stepPaths: [],
+      sameRowParameters: [],
+    })
+  })
+
+  it('lists what a dataset deletion breaks', () => {
+    expect(datasetRemovalImpact(sample, 'users')).toEqual({
+      parameters: ['user', 'pass'],
+      stepPaths: ['actions[0].body', 'actions[1].control.for_each.source'],
+    })
+  })
+
+  it('removes only the named object', () => {
+    const afterParam = removeScriptParameter(sample, 'user')
+    expect(afterParam.parameters?.map(p => p.name)).toEqual(['pass', 'id'])
+    expect(afterParam.actions).toEqual(sample.actions)
+    expect(removeScriptDataSource(sample, 'users').data_sources).toEqual([])
+    expect(() => removeScriptParameter(sample, 'nope')).toThrow('Parameter no longer exists.')
   })
 })

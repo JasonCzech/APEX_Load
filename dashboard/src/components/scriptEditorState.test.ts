@@ -3,6 +3,7 @@ import type { ScriptDefinition } from '../types/scripts'
 import { EMPTY_SCRIPT } from './scriptEditorUtils'
 import {
   cloneScriptForImportBaseline,
+  continuesEditBurst,
   createScriptEditorDispatchers,
   createScriptEditorState,
   scriptEditorReducer,
@@ -166,5 +167,18 @@ describe('complete document edit history', () => {
     for (let i = 0; i < 45; i++) state = scriptEditorReducer(state, { type: 'document/edit', update: current => ({ ...current, name: `Edit ${i}` }), time: i })
     expect(state.documentHistory.editorHistory.past).toHaveLength(30)
     expect(state.documentHistory.editorHistory.future).toEqual([])
+  })
+})
+
+describe('continuesEditBurst', () => {
+  it('groups edits on the same field within the coalesce window or from the same before state', () => {
+    const s1 = makeScript('One')
+    const s2 = makeScript('Two')
+    expect(continuesEditBurst(null, 'a', 0, s1)).toBe(false)
+    const last = { key: 'a', at: 0, before: s1 }
+    expect(continuesEditBurst(last, 'a', 900, s2)).toBe(true)
+    expect(continuesEditBurst(last, 'a', 1001, s2)).toBe(false)
+    expect(continuesEditBurst(last, 'b', 10, s2)).toBe(false)
+    expect(continuesEditBurst(last, 'b', 10, s1)).toBe(true)
   })
 })

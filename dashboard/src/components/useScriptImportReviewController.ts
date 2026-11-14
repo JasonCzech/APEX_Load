@@ -13,6 +13,7 @@ import {
   readTrueClientPromotionReview,
 } from './scriptEditorImportModel'
 import { scriptHasImportMetadata, type EditorHistory } from './scriptEditorState'
+import { hasHeaderRow } from './inlineDataCodec'
 import { summarizeInlineData } from './scriptEditorUtils'
 import type { CenterWorkbenchTabId } from './scriptEditorWorkbench'
 
@@ -54,7 +55,7 @@ export function useScriptImportReviewController({
   )
   const importedDataSourceSummaries = useMemo(() => (script.data_sources || []).map((source, index) => {
     const summary = summarizeInlineData(source)
-    const columnDetails = source.first_row_header === false ? source.columns || [] : []
+    const columnDetails = !hasHeaderRow(source) ? source.columns || [] : []
     return {
       name: source.name || `source_${index + 1}`,
       type: source.type || 'csv',

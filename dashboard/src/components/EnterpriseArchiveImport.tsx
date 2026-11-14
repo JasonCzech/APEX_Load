@@ -1,4 +1,5 @@
 import type { ScriptApprovalQueued } from '../types/storedContent'
+import { hasHeaderRow } from './inlineDataCodec'
 import ImportReviewSectionHeader from './ImportReviewSectionHeader'
 import { useNavigationGuardRunner, useUnsavedWorkGuard } from '../hooks/NavigationGuardProvider'
 import ImportRuntimeSettingsTable from './ImportRuntimeSettingsTable'
@@ -2126,7 +2127,7 @@ export default function EnterpriseArchiveImport({ initialFiles, projectId, folde
   const generatedDataSources = useMemo(() => importedScript
     ? (importedScript.data_sources || []).map((source, index) => {
       const summary = summarizeInlineData(source)
-      const columns = source.first_row_header === false
+      const columns = !hasHeaderRow(source)
         ? source.columns || []
         : []
       return {

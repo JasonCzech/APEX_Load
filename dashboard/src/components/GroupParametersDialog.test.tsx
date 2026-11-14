@@ -278,4 +278,55 @@ describe('GroupParametersDialog', () => {
     expect(getCount).toBe(2)
     expect(dialog.textContent).not.toContain('Parameters changed in another session')
   })
+
+  it('saves a cleared numeric field as absent', async () => {
+    const putBodies: Array<{ parameters?: Array<Record<string, unknown>> }> = []
+    vi.spyOn(globalThis, 'fetch').mockImplementation(async (input, init) => {
+      const url = requestUrl(input)
+      if (url.includes('/parameters') && init?.method === 'PUT') {
+        putBodies.push(JSON.parse(String(init.body)))
+        return jsonResponse({
+          test_id: 'queued-1',
+          group: 'Buyers',
+          changed: ['Qty'],
+          parameters: [],
+          revision: 'sha256:parameters-v2',
+        })
+      }
+      if (url.includes('/parameters')) {
+        return jsonResponse({
+          ...editableView,
+          parameters: [{ name: 'Qty', type: 'random_number', min: 1, max: 9 }],
+        })
+      }
+      return jsonResponse({})
+    })
+    await act(async () => {
+      root.render(
+        <GroupParametersDialog testId="queued-1" groupName="Buyers" onClose={() => {}} onSaved={() => {}} />,
+      )
+    })
+    await flush()
+
+    const dialog = document.querySelector('.group-run-settings-dialog') as HTMLElement
+    const maxInput = Array.from(dialog.querySelectorAll('label'))
+      .find(label => label.textContent?.trim().startsWith('Maximum'))
+      ?.querySelector('input') as HTMLInputElement
+    await act(async () => {
+      const setter = Object.getOwnPropertyDescriptor(HTMLInputElement.prototype, 'value')?.set
+      setter?.call(maxInput, '')
+      maxInput.dispatchEvent(new Event('input', { bubbles: true }))
+      maxInput.dispatchEvent(new Event('change', { bubbles: true }))
+    })
+    const saveButton = Array.from(dialog.querySelectorAll('button'))
+      .find(button => button.textContent?.includes('Save to run')) as HTMLButtonElement
+    await act(async () => {
+      saveButton.click()
+    })
+    await flush()
+
+    expect(putBodies).toHaveLength(1)
+    expect(putBodies[0].parameters?.[0]?.min).toBe(1)
+    expect('max' in (putBodies[0].parameters?.[0] || {})).toBe(false)
+  })
 })

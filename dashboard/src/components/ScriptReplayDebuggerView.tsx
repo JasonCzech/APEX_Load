@@ -332,6 +332,7 @@ export function ScriptReplayDebuggerView({
   scriptId,
   scriptLevelIssues,
   selectedOutlineParameterName,
+  onEditParameterDefinition,
   selectOutlineParameter,
   parameterReferenceCounts,
   onSelectDebugItem,
@@ -860,6 +861,11 @@ export function ScriptReplayDebuggerView({
                           </button>
                         )
                       })}
+                      {selectedOutlineParameterName && script.parameters!.some(parameter => parameter.name === selectedOutlineParameterName) && (
+                        <button type="button" className="btn btn-sm btn-ghost debug-outline-parameter-edit" aria-label={`Edit parameter ${selectedOutlineParameterName} in Author`} onClick={() => onEditParameterDefinition(selectedOutlineParameterName)}>
+                          Edit in Author
+                        </button>
+                      )}
                     </details>
                   )}
                   <div

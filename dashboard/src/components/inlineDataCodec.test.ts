@@ -1,0 +1,321 @@
+import { describe, expect, it } from 'vitest'
+import {
+  dataSourceColumns,
+  detectInlineDataDelimiter,
+  hasHeaderRow,
+  parseInlineData,
+  parseInlineRecords,
+  resolveInlineDataDelimiter,
+  stringifyInlineData,
+  stringifyInlineRecords,
+  summarizeInlineData,
+  trimGoSpace,
+  validateInlineData,
+} from './inlineDataCodec'
+
+describe('inlineDataCodec', () => {
+  const vectors: Array<{
+    name: string
+    delimiter: string
+    stored: string
+    records: string[][]
+    writtenBack: string
+  }> = [
+    {
+      name: '1: simple csv',
+      delimiter: ',',
+      stored: 'a,b\n1,2',
+      records: [['a', 'b'], ['1', '2']],
+      writtenBack: 'a,b\n1,2',
+    },
+    {
+      name: '2: quoted comma and escaped quotes',
+      delimiter: ',',
+      stored: 'name,note\n"Smith, John","said ""hi"""',
+      records: [['name', 'note'], ['Smith, John', 'said "hi"']],
+      writtenBack: 'name,note\n"Smith, John","said ""hi"""',
+    },
+    {
+      name: '3: embedded newline inside quoted cell',
+      delimiter: ',',
+      stored: 'id,text\n1,"line1\nline2"',
+      records: [['id', 'text'], ['1', 'line1\nline2']],
+      writtenBack: 'id,text\n1,"line1\nline2"',
+    },
+    {
+      name: '4: keeps leading and trailing spaces in unquoted cells',
+      delimiter: ',',
+      stored: 'a,b\n x , y ',
+      records: [['a', 'b'], [' x ', ' y ']],
+      writtenBack: 'a,b\n x , y ',
+    },
+    {
+      name: '5: empty middle header cell stays in place',
+      delimiter: ',',
+      stored: 'id,,name\n1,2,3',
+      records: [['id', '', 'name'], ['1', '2', '3']],
+      writtenBack: 'id,,name\n1,2,3',
+    },
+    {
+      name: '6: drops leading space before quoted cell',
+      delimiter: ',',
+      stored: 'a, "b,c"',
+      records: [['a', 'b,c']],
+      writtenBack: 'a,"b,c"',
+    },
+    {
+      name: '7: lazy bare quote in unquoted field',
+      delimiter: ',',
+      stored: '5" pipe,x',
+      records: [['5" pipe', 'x']],
+      writtenBack: '"5"" pipe",x',
+    },
+    {
+      name: '8: lazy bare quotes inside quoted field',
+      delimiter: ',',
+      stored: '"a "b" c",x',
+      records: [['a "b" c', 'x']],
+      writtenBack: '"a ""b"" c",x',
+    },
+    {
+      name: '9: unterminated quote runs to end',
+      delimiter: ',',
+      stored: 'a,"b\nc',
+      records: [['a', 'b\nc']],
+      writtenBack: 'a,"b\nc"',
+    },
+    {
+      name: '10: skips empty lines',
+      delimiter: ',',
+      stored: 'a\n\n\nb',
+      records: [['a'], ['b']],
+      writtenBack: 'a\nb',
+    },
+    {
+      name: '11: single empty cell written as quoted empty string',
+      delimiter: ',',
+      stored: 'a\n""\nb',
+      records: [['a'], [''], ['b']],
+      writtenBack: 'a\n""\nb',
+    },
+    {
+      name: '12: normalizes CRLF and trailing newline',
+      delimiter: ',',
+      stored: 'a,b\r\n1,2\r\n',
+      records: [['a', 'b'], ['1', '2']],
+      writtenBack: 'a,b\n1,2',
+    },
+    {
+      name: '13: tab-delimited keeps empty cell and writes quoted empty string',
+      delimiter: '\t',
+      stored: 'a\t\tc',
+      records: [['a', '', 'c']],
+      writtenBack: 'a\t""\tc',
+    },
+    {
+      name: '14: trailing empty cell',
+      delimiter: ',',
+      stored: 'a,',
+      records: [['a', '']],
+      writtenBack: 'a,',
+    },
+    {
+      name: '15: whitespace-only line stays a single-cell record',
+      delimiter: ',',
+      stored: 'a,b\n  \n1,2',
+      records: [['a', 'b'], ['  '], ['1', '2']],
+      writtenBack: 'a,b\n  \n1,2',
+    },
+    {
+      name: '16: custom semicolon delimiter',
+      delimiter: ';',
+      stored: 'a;b,c',
+      records: [['a', 'b,c']],
+      writtenBack: 'a;b,c',
+    },
+  ]
+
+  it.each(vectors)('round-trips inline data vectors: $name', ({ delimiter, stored, records, writtenBack }) => {
+    expect(parseInlineRecords(stored, delimiter)).toEqual(records)
+    const serialized = stringifyInlineRecords(records, delimiter)
+    expect(serialized).toEqual(writtenBack)
+    expect(parseInlineRecords(serialized, delimiter)).toEqual(records)
+  })
+
+  it('stops after the record limit', () => {
+    expect(parseInlineRecords('a\nb\nc', ',', 1)).toEqual([['a']])
+  })
+
+  it('hasHeaderRow is true only for an explicit true', () => {
+    expect(hasHeaderRow({} as never)).toBe(false)
+    expect(hasHeaderRow({ first_row_header: false })).toBe(false)
+    expect(hasHeaderRow({ first_row_header: true })).toBe(true)
+    expect(hasHeaderRow(null)).toBe(false)
+  })
+
+  it('trimGoSpace keeps a byte-order mark', () => {
+    expect(trimGoSpace(' \uFEFFid\t')).toBe('\uFEFFid')
+  })
+
+  it.each([
+    { delimiter: ',', type: 'csv', first_row_header: true, columns: undefined, inline_data: 'a\tb', want: ',' },
+    { delimiter: '', type: 'csv', first_row_header: false, columns: [], inline_data: 'a\tb', want: ',' },
+    { delimiter: '', type: 'dat', first_row_header: false, columns: [], inline_data: 'a,b', want: '\t' },
+    { delimiter: '', type: 'csv', first_row_header: true, columns: undefined, inline_data: 'a\tb', want: '\t' },
+    { delimiter: '', type: 'dat', first_row_header: false, columns: ['x', 'y'], inline_data: 'a,b', want: ',' },
+    { delimiter: 'auto', type: 'dat', first_row_header: false, columns: undefined, inline_data: 'ab', want: '\t' },
+    { delimiter: 'TAB', type: 'csv', first_row_header: false, columns: undefined, inline_data: 'a,b', want: '\t' },
+    { delimiter: '\\t', type: 'csv', first_row_header: false, columns: undefined, inline_data: 'a,b', want: '\t' },
+    { delimiter: 'Comma', type: 'dat', first_row_header: false, columns: undefined, inline_data: 'a\tb', want: ',' },
+    { delimiter: ';', type: 'csv', first_row_header: false, columns: undefined, inline_data: 'a;b', want: ';' },
+  ])('resolves delimiters like dsl.ResolveDataSourceDelimiter ($delimiter / $type / $first_row_header)', ({ delimiter, type, first_row_header, columns, inline_data, want }) => {
+    expect(resolveInlineDataDelimiter({
+      name: 's',
+      type,
+      strategy: 'sequential',
+      delimiter,
+      first_row_header,
+      columns,
+      inline_data,
+    })).toBe(want)
+  })
+
+  it('scores only the first 20 lines', () => {
+    const raw = `${Array.from({ length: 20 }, () => 'x').join('\n')}\na\tb`
+    expect(detectInlineDataDelimiter(raw)).toBeNull()
+  })
+
+  it('parseInlineData and stringifyInlineData round-trip a headered source', () => {
+    const source = {
+      name: 'u',
+      type: 'csv',
+      strategy: 'sequential',
+      delimiter: 'comma',
+      first_row_header: true,
+      inline_data: 'name,note\n"Smith, John","a ""b"""\n x ,"l1\nl2"',
+    }
+    const parsed = parseInlineData(source)
+    expect(parsed.columns).toEqual(['name', 'note'])
+    expect(parsed.rows).toEqual([['Smith, John', 'a "b"'], [' x ', 'l1\nl2']])
+    expect(stringifyInlineData(source, parsed.columns, parsed.rows)).toBe(source.inline_data)
+  })
+
+  it('keeps an empty header cell in place and warns', () => {
+    const source = {
+      name: 'u',
+      type: 'csv',
+      strategy: 'sequential',
+      delimiter: 'comma',
+      first_row_header: true,
+      inline_data: 'id,,name\n1,2,3',
+    }
+    const parsed = parseInlineData(source)
+    expect(parsed.columns).toEqual(['id', '', 'name'])
+    expect(parsed.rows).toEqual([['1', '2', '3']])
+    expect(validateInlineData(source)).toContain('Header row has 1 empty column name.')
+  })
+
+  it('counts records, not physical lines', () => {
+    const source = {
+      name: 'u',
+      type: 'csv',
+      strategy: 'sequential',
+      delimiter: 'comma',
+      first_row_header: true,
+      inline_data: 'a,b\n1,"x\ny"',
+    }
+    expect(summarizeInlineData(source)).toEqual({ rows: 1, columns: 2 })
+    expect(validateInlineData(source)).toEqual([])
+  })
+
+  it('summarizes a jsonl source by lines', () => {
+    expect(summarizeInlineData({
+      name: 'events',
+      type: 'jsonl',
+      strategy: 'sequential',
+      first_row_header: false,
+      fields: { a: 'a' },
+      inline_data: '{"a":1}\n\n{"a":2}\n',
+    })).toEqual({ rows: 2, columns: 1 })
+  })
+
+  it('warns when an explicit comma hides tab-separated data', () => {
+    const source = {
+      name: 'u',
+      type: 'csv',
+      strategy: 'sequential',
+      delimiter: ',',
+      first_row_header: true,
+      inline_data: 'a\tb\n1\t2',
+    }
+    expect(validateInlineData(source)).toContain(
+      'Delimiter is set to comma but the data looks tab-separated, so the engine reads one column. Set Delimiter to Tab or Auto.',
+    )
+  })
+
+  it('dataSourceColumns follows the engine’s column rule', () => {
+    expect(dataSourceColumns({
+      name: 's',
+      type: 'csv',
+      strategy: 'sequential',
+      delimiter: 'comma',
+      first_row_header: true,
+      columns: [],
+      inline_data: ' id , "a,b"\n1,2',
+    })).toEqual(['id', 'a,b'])
+
+    expect(dataSourceColumns({
+      name: 's',
+      type: 'csv',
+      strategy: 'sequential',
+      delimiter: 'comma',
+      first_row_header: false,
+      columns: [' x ', 'y'],
+      inline_data: '1,2',
+    })).toEqual(['x', 'y'])
+
+    expect(dataSourceColumns({
+      name: 's',
+      type: 'csv',
+      strategy: 'sequential',
+      delimiter: 'comma',
+      first_row_header: false,
+      columns: [],
+      inline_data: '1,2,3',
+    })).toEqual(['col_1', 'col_2', 'col_3'])
+
+    expect(dataSourceColumns({
+      name: 's',
+      type: 'csv',
+      strategy: 'sequential',
+      delimiter: 'comma',
+      first_row_header: true,
+      columns: ['u'],
+      inline_data: '',
+    })).toEqual(['u'])
+
+    expect(dataSourceColumns({
+      name: 's',
+      type: 'jsonl',
+      strategy: 'sequential',
+      first_row_header: false,
+      fields: { b: '$.b', a: 'a' },
+    })).toEqual(['a', 'b'])
+
+    expect(dataSourceColumns({
+      name: 's',
+      type: 'file',
+      strategy: 'sequential',
+      first_row_header: false,
+      columns: ['ignored'],
+    })).toEqual([])
+
+    expect(dataSourceColumns({
+      name: 's',
+      type: 'csv',
+      strategy: 'sequential',
+      columns: [],
+      inline_data: 'a,b\n1,2',
+    } as never)).toEqual(['col_1', 'col_2'])
+  })
+})

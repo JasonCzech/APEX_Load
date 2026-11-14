@@ -8945,6 +8945,7 @@ button.debugger-problem-row:hover {
 .debug-outline-parameter:hover, .debug-outline-parameter.selected { background: var(--bg-hover); }
 .debug-outline-parameter.selected { box-shadow: inset 3px 0 var(--accent); }
 .debug-outline-parameter:focus-visible { outline: 2px solid var(--focus-ring); outline-offset: -2px; }
+.debug-outline-parameter-edit { margin: 4px 6px 0 22px; }
 /* Debug: a breakpoint dot in the gutter of each row that takes one, and each row's run status. */
 .script-outline-gutter { display: inline-flex; flex: 0 0 16px; align-items: center; justify-content: center; width: 16px; height: 100%; padding: 0; border: 0; background: transparent; cursor: pointer; }
 span.script-outline-gutter { cursor: inherit; }

@@ -1,6 +1,8 @@
 import { ParameterValuePreview } from './ParameterValuePreview'
 import ParameterRenameInput from './ParameterRenameInput'
-import { parameterUsages } from './parameterIntegrity'
+import { hasHeaderRow, isDelimitedDataSource } from './inlineDataCodec'
+import { parameterRemovalImpact, parameterUsages } from './parameterIntegrity'
+import { confirmAction } from './ux/confirmAction'
 import { buildDslDocument, lineRangeForTargetPath } from './dslJsonPointers'
 import { parameterUsageActionName } from './scriptSidebarModel'
 import { ParameterDatasetWorkspace } from './ParameterDatasetWorkspace'
@@ -30,6 +32,8 @@ import {
 import {
   applyParameterTypeDefaults,
   CUSTOM_PARAMETER_FORMAT_VALUE,
+  DIALECT_PARAMETER_FORMAT_VALUE,
+  parameterFormatDialectLabel,
   parameterFormatForType,
   parameterFormatPresetsForType,
 } from './scriptParameterFormat'
@@ -132,6 +136,10 @@ export interface CreateParameterRequest {
 
 export interface ParameterDataDialogProps {
   onAddDataset?: () => void
+  /** Deletes the named parameter. The dialog confirms first when it is referenced. */
+  onRemoveParameter?: (name: string) => void
+  /** Deletes the named dataset. The dialog confirms first when it is referenced. */
+  onRemoveDataSource?: (name: string) => void
   onCreateParameter?: (request: CreateParameterRequest) => void
   onScanAutoParameters?: () => void
   onDeepScan?: () => void
@@ -229,6 +237,21 @@ export function ParameterDataDialog(props: ParameterDataDialogProps) {
     enabled: variant !== 'document',
     onClose,
   })
+  const latestProps = useRef(props)
+  latestProps.current = props
+  const plural = (count: number, word: string) => `${count} ${word}${count === 1 ? '' : 's'}`
+  const requestRemoveParameter = async (name: string) => {
+    const impact = parameterRemovalImpact(script, name)
+    if (impact.stepPaths.length > 0 || impact.sameRowParameters.length > 0) {
+      const used = [
+        impact.stepPaths.length ? `${plural(impact.stepPaths.length, 'step field')} (${impact.stepPaths.slice(0, 3).join(', ')}${impact.stepPaths.length > 3 ? ', …' : ''})` : '',
+        impact.sameRowParameters.length ? `the same-row setting of ${impact.sameRowParameters.join(', ')}` : '',
+      ].filter(Boolean).join(' and ')
+      const accepted = await confirmAction(`"${name}" is used by ${used}. Those references will stop resolving until you fix them. Undo structural edit restores the parameter.`, { title: 'Delete parameter?', confirmLabel: 'Delete parameter', destructive: true })
+      if (!accepted) return
+    }
+    latestProps.current.onRemoveParameter?.(name)
+  }
   const selectedParameter = selectedParameterIdx !== null ? script.parameters?.[selectedParameterIdx] || null : null
   const previousSelectedSourceRef = useRef<{ index: number; source: string } | null>(null)
   const headerDetails = useMemo(
@@ -318,6 +341,11 @@ export function ParameterDataDialog(props: ParameterDataDialogProps) {
             </h3>
             <p className="editor-dialog-subtitle">{headerDetails.details.join(' · ')}</p>
           </div>
+          {selectedParameter && props.onRemoveParameter && (
+            <div className="parameter-dialog-actions">
+              <button type="button" className="btn btn-sm btn-danger" onClick={() => void requestRemoveParameter(selectedParameter.name)}>Delete parameter</button>
+            </div>
+          )}
           {onClose && (
             <div className="parameter-dialog-actions">
               <button className="btn btn-sm btn-ghost" onClick={onClose}>Close</button>
@@ -683,7 +711,7 @@ function AddParameterDialog({
                             <label className="checkbox-label compact">
                               <input
                                 type="checkbox"
-                                checked={importedSource.first_row_header !== false}
+                                checked={hasHeaderRow(importedSource)}
                                 onChange={event => handleImportedHeaderToggle(event.target.checked)}
                               />
                               <span>First row is header</span>
@@ -924,6 +952,9 @@ function ParameterDataDetail({
         </div>
       )
     }
+    if (selectedSource && !isDelimitedDataSource(selectedSource)) {
+      return <div className="parameter-empty-state">{selectedSource.type.toUpperCase()} data is read-only here. Edit this data source in the DSL tab.</div>
+    }
     if (!selectedSource || selectedSourceIndex === null || !selectedParsed || !selectedSourceSummary) {
       return (
         <div className="parameter-empty-state">
@@ -1149,8 +1180,9 @@ function ParameterInfoPanel({
   const showsTypeOptions = isGenerated || isTime
   const showsOutput = parameterType === 'counter' || parameterType === 'current_iteration' || parameterType === 'random_number' || parameter.seed !== undefined
   const hasSource = Boolean(selectedSource && selectedSourceIndex !== null)
+  const delimited = isDelimitedDataSource(selectedSource)
   const showsStats = isDataBacked && hasSource && Boolean(parsed && summary)
-  const statsUnavailable = Boolean(getExternalDataSourceReference(selectedSource))
+  const statsUnavailable = Boolean(getExternalDataSourceReference(selectedSource)) || !delimited
   const uniqueCount = parsed ? countUniqueColumnValues(parsed, columnIndexes) : 0
   const mappedColumnLabel = parsed && columnIndexes.length
     ? columnIndexes.map(idx => formatDataSourceColumnLabel(parsed.columns[idx], idx)).join(', ')
@@ -1337,32 +1369,51 @@ function ParameterInfoPanel({
             </tbody>
           </table>
           {isDataBacked && selectedSource && selectedSourceIndex !== null && (
-            <div className="parameter-data-file-controls parameter-info-file-controls">
-              <label>
-                <span>File Type</span>
-                <select aria-label={`File Type for ${parameterName}`} value={selectedSource.type || 'csv'} onChange={event => onUpdateDataSource(selectedSourceIndex, 'type', event.target.value)}>
-                  <option value="csv">csv</option>
-                  <option value="dat">dat</option>
-                </select>
-              </label>
-              <label>
-                <span>Delimiter</span>
-                <select aria-label={`Delimiter for ${parameterName}`} value={getDataSourceDelimiterChoice(selectedSource)} onChange={event => onUpdateDataSource(selectedSourceIndex, 'delimiter', getDataSourceDelimiterValue(event.target.value as DataSourceDelimiterChoice), true)}>
-                  <option value="auto">Auto ({inferDelimiter(selectedSource) === '\t' ? 'Tab' : 'Comma'})</option>
-                  <option value="comma">Comma</option>
-                  <option value="tab">Tab</option>
-                </select>
-              </label>
-              <label className="checkbox-label compact parameter-data-header-toggle">
-                <input
-                  type="checkbox"
-                  aria-label={`First row is header for ${parameterName}`}
-                  checked={selectedSource.first_row_header !== false}
-                  onChange={event => onUpdateDataSource(selectedSourceIndex, 'first_row_header', event.target.checked)}
-                />
-                <span>{selectedSource.first_row_header !== false ? 'First row is header' : 'No header row'}</span>
-              </label>
-            </div>
+            <>
+              <div className="parameter-data-file-controls parameter-info-file-controls">
+                <label>
+                  <span>File Type</span>
+                  {delimited ? (
+                    <select aria-label={`File Type for ${parameterName}`} value={(selectedSource.type || 'csv').trim().toLowerCase() || 'csv'} onChange={event => onUpdateDataSource(selectedSourceIndex, 'type', event.target.value)}>
+                      <option value="csv">csv</option>
+                      <option value="dat">dat</option>
+                    </select>
+                  ) : (
+                    <span className="parameter-info-readonly cell-mono" aria-label={`File type for ${parameterName}`}>{selectedSource.type}</span>
+                  )}
+                </label>
+                {delimited && (
+                  <>
+                    <label>
+                      <span>Delimiter</span>
+                      <select aria-label={`Delimiter for ${parameterName}`} value={getDataSourceDelimiterChoice(selectedSource)} onChange={event => onUpdateDataSource(selectedSourceIndex, 'delimiter', getDataSourceDelimiterValue(event.target.value as DataSourceDelimiterChoice), true)}>
+                        <option value="auto">Auto ({inferDelimiter(selectedSource) === '\t' ? 'Tab' : 'Comma'})</option>
+                        <option value="comma">Comma</option>
+                        <option value="tab">Tab</option>
+                      </select>
+                    </label>
+                    <label className="checkbox-label compact parameter-data-header-toggle">
+                      <input
+                        type="checkbox"
+                        aria-label={`First row is header for ${parameterName}`}
+                        checked={hasHeaderRow(selectedSource)}
+                        onChange={event => onUpdateDataSource(selectedSourceIndex, 'first_row_header', event.target.checked)}
+                      />
+                      <span>{hasHeaderRow(selectedSource) ? 'First row is header' : 'No header row'}</span>
+                    </label>
+                  </>
+                )}
+              </div>
+              {(selectedSource.type || '').trim().toLowerCase() === 'jsonl' && (
+                <div className="parameter-info-fields">
+                  <h6>Fields</h6>
+                  {Object.keys(selectedSource.fields || {}).length > 0
+                    ? <ul>{Object.entries(selectedSource.fields || {}).sort(([a], [b]) => a.localeCompare(b)).map(([column, path]) => <li key={column}><code>{column}</code> ← <code>{path}</code></li>)}</ul>
+                    : <p className="parameter-info-help">No field mapping. Columns are the declared columns, or every top-level key of the JSON lines.</p>}
+                  <p className="parameter-info-help">JSONL type and field mapping are read-only here. Edit them in the DSL tab.</p>
+                </div>
+              )}
+            </>
           )}
         </section>
       )}
@@ -1374,20 +1425,20 @@ function ParameterInfoPanel({
             <tbody>
               {parameterType === 'random_number' && (
                 <>
-                  <tr><th scope="row">Minimum</th><td><input aria-label={`Minimum for ${parameterName}`} type="number" value={numberInputValue(parameter.min, 0)} onChange={event => onUpdateParameter('min', Number(event.target.value))} placeholder="min" /></td></tr>
-                  <tr><th scope="row">Maximum</th><td><input aria-label={`Maximum for ${parameterName}`} type="number" value={numberInputValue(parameter.max, 100)} onChange={event => onUpdateParameter('max', Number(event.target.value))} placeholder="max" /></td></tr>
+                  <tr><th scope="row">Minimum</th><td><input aria-label={`Minimum for ${parameterName}`} type="number" value={numberInputValue(parameter.min, '')} onChange={event => updateOptionalNumber(onUpdateParameter, 'min', event.target.value)} placeholder="min" /></td></tr>
+                  <tr><th scope="row">Maximum</th><td><input aria-label={`Maximum for ${parameterName}`} type="number" value={numberInputValue(parameter.max, '')} onChange={event => updateOptionalNumber(onUpdateParameter, 'max', event.target.value)} placeholder="max" /></td></tr>
                 </>
               )}
               {(parameterType === 'counter' || parameterType === 'current_iteration') && (
                 <>
-                  <tr><th scope="row">Start</th><td><input aria-label={`Start for ${parameterName}`} type="number" value={numberInputValue(parameter.start, parameterType === 'current_iteration' ? 1 : 0)} onChange={event => onUpdateParameter('start', Number(event.target.value))} placeholder="start" /></td></tr>
-                  <tr><th scope="row">End</th><td><input aria-label={`End for ${parameterName}`} type="number" value={numberInputValue(parameter.end, 0)} onChange={event => onUpdateParameter('end', Number(event.target.value))} placeholder="end (optional)" /></td></tr>
-                  <tr><th scope="row">Step</th><td><input aria-label={`Step for ${parameterName}`} type="number" value={numberInputValue(parameter.step, 1)} onChange={event => onUpdateParameter('step', Number(event.target.value))} placeholder="step" /></td></tr>
+                  <tr><th scope="row">Start</th><td><input aria-label={`Start for ${parameterName}`} type="number" value={numberInputValue(parameter.start, '')} onChange={event => updateOptionalNumber(onUpdateParameter, 'start', event.target.value)} placeholder="start" /></td></tr>
+                  <tr><th scope="row">End</th><td><input aria-label={`End for ${parameterName}`} type="number" value={numberInputValue(parameter.end, '')} onChange={event => updateOptionalNumber(onUpdateParameter, 'end', event.target.value)} placeholder="end (optional)" /></td></tr>
+                  <tr><th scope="row">Step</th><td><input aria-label={`Step for ${parameterName}`} type="number" value={numberInputValue(parameter.step, '')} onChange={event => updateOptionalNumber(onUpdateParameter, 'step', event.target.value)} placeholder="step" /></td></tr>
                 </>
               )}
               {parameterType === 'random_string' && (
                 <>
-                  <tr><th scope="row">Length</th><td><input aria-label={`Length for ${parameterName}`} type="number" value={numberInputValue(parameter.length, 12)} onChange={event => onUpdateParameter('length', Number(event.target.value))} placeholder="length" /></td></tr>
+                  <tr><th scope="row">Length</th><td><input aria-label={`Length for ${parameterName}`} type="number" value={numberInputValue(parameter.length, '')} onChange={event => updateOptionalNumber(onUpdateParameter, 'length', event.target.value)} placeholder="length" /></td></tr>
                   <tr><th scope="row">Charset</th><td><input aria-label={`Charset for ${parameterName}`} value={parameter.charset || ''} onChange={event => onUpdateParameter('charset', event.target.value)} placeholder="charset override" /></td></tr>
                 </>
               )}
@@ -1406,7 +1457,7 @@ function ParameterInfoPanel({
                     </td>
                   </tr>
                   <tr><th scope="row">Timezone</th><td><input aria-label={`Timezone for ${parameterName}`} value={parameter.timezone || ''} onChange={event => onUpdateParameter('timezone', event.target.value)} placeholder="UTC, America/New_York" /></td></tr>
-                  <tr><th scope="row">Offset Seconds</th><td><input aria-label={`Offset Seconds for ${parameterName}`} type="number" value={numberInputValue(parameter.offset_seconds, 0)} onChange={event => onUpdateParameter('offset_seconds', Number(event.target.value))} placeholder="offset seconds" /></td></tr>
+                  <tr><th scope="row">Offset Seconds</th><td><input aria-label={`Offset Seconds for ${parameterName}`} type="number" value={numberInputValue(parameter.offset_seconds, '')} onChange={event => updateOptionalNumber(onUpdateParameter, 'offset_seconds', event.target.value)} placeholder="offset seconds" /></td></tr>
                 </>
               )}
             </tbody>
@@ -1421,7 +1472,7 @@ function ParameterInfoPanel({
             <tbody>
               {(parameterType === 'counter' || parameterType === 'current_iteration' || parameterType === 'random_number') && (
                 <>
-                  <tr><th scope="row">Pad Width</th><td><input aria-label={`Pad Width for ${parameterName}`} type="number" value={numberInputValue(parameter.pad_width, 0)} onChange={event => onUpdateParameter('pad_width', Number(event.target.value))} placeholder="pad width" /></td></tr>
+                  <tr><th scope="row">Pad Width</th><td><input aria-label={`Pad Width for ${parameterName}`} type="number" value={numberInputValue(parameter.pad_width, '')} onChange={event => updateOptionalNumber(onUpdateParameter, 'pad_width', event.target.value)} placeholder="pad width" /></td></tr>
                   <tr><th scope="row">Pad Character</th><td><input aria-label={`Pad Character for ${parameterName}`} value={parameter.pad_char || ''} onChange={event => onUpdateParameter('pad_char', event.target.value)} placeholder="pad char" /></td></tr>
                 </>
               )}
@@ -1446,8 +1497,8 @@ function ParameterInfoPanel({
         <h5>Allocation</h5>
         <p>Rows are allocated within the generator's data shard. Row numbers below start at 1.</p>
         <div className="form-grid">
-          <label>Start row<input aria-label="Start row" type="number" min="1" value={parameter.start_row ?? 1} onChange={event => onUpdateParameter('start_row', Math.max(1, Number(event.target.value) || 1))} /></label>
-          <label>Rows per virtual user<input aria-label="Rows per virtual user" type="number" min="0" value={parameter.block_size ?? 0} onChange={event => onUpdateParameter('block_size', Math.max(0, Number(event.target.value) || 0))} /><small>0 uses the available source rows.</small></label>
+          <label>Start row<input aria-label="Start row" type="number" min="1" value={parameter.start_row ?? ''} placeholder="1" onChange={event => updateOptionalNumber(onUpdateParameter, 'start_row', event.target.value, value => Math.max(1, Math.trunc(value)))} /></label>
+          <label>Rows per virtual user<input aria-label="Rows per virtual user" type="number" min="0" value={parameter.block_size ?? ''} placeholder="0" onChange={event => updateOptionalNumber(onUpdateParameter, 'block_size', event.target.value, value => Math.max(0, Math.trunc(value)))} /><small>0 uses the available source rows.</small></label>
           <label className="checkbox-label"><input type="checkbox" disabled={Boolean(parameter.block_size)} checked={parameter.value_for_each_vuser ?? false} onChange={event => onUpdateParameter('value_for_each_vuser', event.target.checked)} />One stable row per virtual user</label>
         </div>
         {Boolean(parameter.block_size) && <p>The row block takes precedence over one stable row per virtual user.</p>}
@@ -2487,45 +2538,55 @@ interface ParameterFormatControlProps {
 function ParameterFormatControl({ parameter, onUpdate }: ParameterFormatControlProps) {
   const type = parameter.type || 'list'
   const presets = parameterFormatPresetsForType(type)
+  const dialect = parameter.format_dialect || ''
+  const dialectLabel = parameterFormatDialectLabel(dialect)
   const currentFormat = parameter.format || parameterFormatForType(type, '')
-  const selectedPreset = presets.find(preset => preset.value === currentFormat)
+  const selectedPreset = dialect ? undefined : presets.find(preset => preset.value === currentFormat)
   const allowsCustom = type === 'date_time' || type === 'time'
   const [customSelected, setCustomSelected] = useState(false)
   useEffect(() => setCustomSelected(false), [parameter.name, type])
-  const selectValue = customSelected || !selectedPreset ? CUSTOM_PARAMETER_FORMAT_VALUE : selectedPreset.value
+  const selectValue = dialect ? DIALECT_PARAMETER_FORMAT_VALUE : customSelected || !selectedPreset ? CUSTOM_PARAMETER_FORMAT_VALUE : selectedPreset.value
 
+  // Every write from this control is a Go layout, so it removes an imported dialect in the same update.
+  const writeGoFormat = (format: string) => {
+    onUpdate('format', format)
+    if (dialect) onUpdate('format_dialect', undefined)
+  }
   const applyPreset = (value: string) => {
+    if (value === DIALECT_PARAMETER_FORMAT_VALUE) return
     if (value === CUSTOM_PARAMETER_FORMAT_VALUE) {
       setCustomSelected(true)
-      onUpdate('format', currentFormat || '')
+      writeGoFormat(dialect ? parameterFormatForType(type, '') || '' : currentFormat || '')
       return
     }
     const preset = presets.find(candidate => candidate.value === value)
     if (!preset) return
     setCustomSelected(false)
-    onUpdate('format', preset.value)
-    if (preset.timezone !== undefined) {
-      onUpdate('timezone', preset.timezone)
-    }
+    writeGoFormat(preset.value)
+    if (preset.timezone !== undefined) onUpdate('timezone', preset.timezone)
   }
 
   return (
     <div className="parameter-format-control">
       <select aria-label="Parameter format preset" value={selectValue} onChange={event => applyPreset(event.target.value)}>
+        {dialect && <option value={DIALECT_PARAMETER_FORMAT_VALUE}>{dialectLabel} format (imported)</option>}
         {presets.map(preset => (
           <option key={preset.value} value={preset.value}>{preset.label}</option>
         ))}
         {allowsCustom && <option value={CUSTOM_PARAMETER_FORMAT_VALUE}>Custom Go layout</option>}
       </select>
-      {allowsCustom && selectValue === CUSTOM_PARAMETER_FORMAT_VALUE && (
+      {dialect && <code className="parameter-info-readonly cell-mono" aria-label="Imported format">{parameter.format || ''}</code>}
+      {!dialect && allowsCustom && selectValue === CUSTOM_PARAMETER_FORMAT_VALUE && (
         <input
           aria-label="Custom parameter format"
           value={parameter.format || ''}
-          onChange={event => onUpdate('format', event.target.value)}
+          onChange={event => writeGoFormat(event.target.value)}
           placeholder="Go time layout"
         />
       )}
-      <small>{selectedPreset?.description || (allowsCustom ? 'Use any Go time layout compatible with the DSL runtime.' : 'Choose a supported timestamp format.')}</small>
+      <small>{dialect
+        ? `Formatted with ${dialectLabel} rules. Choosing a preset or a custom Go layout replaces this format and removes the imported dialect.`
+        : selectedPreset?.description || (allowsCustom ? 'Use any Go time layout compatible with the DSL runtime.' : 'Choose a supported timestamp format.')}</small>
     </div>
   )
 }
@@ -2549,20 +2610,20 @@ function ParameterTypeFields({ parameter, onUpdate }: ParameterTypeFieldsProps) 
     <div className="parameter-settings-grid parameterize-type-fields">
       {type === 'random_number' && (
         <>
-          <label><span>Minimum</span><input type="number" value={numberInputValue(parameter.min, 0)} onChange={event => onUpdate('min', Number(event.target.value))} placeholder="min" /></label>
-          <label><span>Maximum</span><input type="number" value={numberInputValue(parameter.max, 100)} onChange={event => onUpdate('max', Number(event.target.value))} placeholder="max" /></label>
+          <label><span>Minimum</span><input type="number" value={numberInputValue(parameter.min, '')} onChange={event => updateOptionalNumber(onUpdate, 'min', event.target.value)} placeholder="min" /></label>
+          <label><span>Maximum</span><input type="number" value={numberInputValue(parameter.max, '')} onChange={event => updateOptionalNumber(onUpdate, 'max', event.target.value)} placeholder="max" /></label>
         </>
       )}
       {(type === 'counter' || type === 'current_iteration') && (
         <>
-          <label><span>Start</span><input type="number" value={numberInputValue(parameter.start, type === 'current_iteration' ? 1 : 0)} onChange={event => onUpdate('start', Number(event.target.value))} placeholder="start" /></label>
-          <label><span>Step</span><input type="number" value={numberInputValue(parameter.step, 1)} onChange={event => onUpdate('step', Number(event.target.value))} placeholder="step" /></label>
-          <label><span>End</span><input type="number" value={numberInputValue(parameter.end, 0)} onChange={event => onUpdate('end', Number(event.target.value))} placeholder="end (optional)" /></label>
+          <label><span>Start</span><input type="number" value={numberInputValue(parameter.start, '')} onChange={event => updateOptionalNumber(onUpdate, 'start', event.target.value)} placeholder="start" /></label>
+          <label><span>Step</span><input type="number" value={numberInputValue(parameter.step, '')} onChange={event => updateOptionalNumber(onUpdate, 'step', event.target.value)} placeholder="step" /></label>
+          <label><span>End</span><input type="number" value={numberInputValue(parameter.end, '')} onChange={event => updateOptionalNumber(onUpdate, 'end', event.target.value)} placeholder="end (optional)" /></label>
         </>
       )}
       {type === 'random_string' && (
         <>
-          <label><span>Length</span><input type="number" value={numberInputValue(parameter.length, 12)} onChange={event => onUpdate('length', Number(event.target.value))} placeholder="length" /></label>
+          <label><span>Length</span><input type="number" value={numberInputValue(parameter.length, '')} onChange={event => updateOptionalNumber(onUpdate, 'length', event.target.value)} placeholder="length" /></label>
           <label><span>Charset</span><input value={parameter.charset || ''} onChange={event => onUpdate('charset', event.target.value)} placeholder="charset override" /></label>
         </>
       )}
@@ -2573,7 +2634,7 @@ function ParameterTypeFields({ parameter, onUpdate }: ParameterTypeFieldsProps) 
             <ParameterFormatControl parameter={parameter} onUpdate={onUpdate} />
           </div>
           <label><span>Timezone</span><input value={parameter.timezone || ''} onChange={event => onUpdate('timezone', event.target.value)} placeholder="UTC, America/New_York" /></label>
-          <label><span>Offset Seconds</span><input type="number" value={numberInputValue(parameter.offset_seconds, 0)} onChange={event => onUpdate('offset_seconds', Number(event.target.value))} placeholder="offset seconds" /></label>
+          <label><span>Offset Seconds</span><input type="number" value={numberInputValue(parameter.offset_seconds, '')} onChange={event => updateOptionalNumber(onUpdate, 'offset_seconds', event.target.value)} placeholder="offset seconds" /></label>
         </>
       )}
     </div>
@@ -2947,8 +3008,11 @@ function numberInputValue(value: number | undefined, fallback: number | ''): num
   return value ?? fallback
 }
 
-function updateOptionalNumber(onUpdate: (field: keyof ParameterConfig, value: unknown) => void, field: keyof ParameterConfig, value: string) {
-  onUpdate(field, value.trim() === '' ? undefined : Number(value))
+function updateOptionalNumber(onUpdate: (field: keyof ParameterConfig, value: unknown) => void, field: keyof ParameterConfig, value: string, normalize?: (value: number) => number) {
+  if (value.trim() === '') { onUpdate(field, undefined); return }
+  const parsed = Number(value)
+  if (!Number.isFinite(parsed)) return
+  onUpdate(field, normalize ? normalize(parsed) : parsed)
 }
 
 interface ParameterSettingsBodyProps {
@@ -3061,20 +3125,20 @@ export function ParameterSettingsBody({
           <div className="parameter-settings-grid">
             {parameterType === 'random_number' && (
               <>
-                <label><span>Minimum</span><input type="number" value={numberInputValue(parameter.min, 0)} onChange={event => onUpdate('min', Number(event.target.value))} placeholder="min" /></label>
-                <label><span>Maximum</span><input type="number" value={numberInputValue(parameter.max, 100)} onChange={event => onUpdate('max', Number(event.target.value))} placeholder="max" /></label>
+                <label><span>Minimum</span><input type="number" value={numberInputValue(parameter.min, '')} onChange={event => updateOptionalNumber(onUpdate, 'min', event.target.value)} placeholder="min" /></label>
+                <label><span>Maximum</span><input type="number" value={numberInputValue(parameter.max, '')} onChange={event => updateOptionalNumber(onUpdate, 'max', event.target.value)} placeholder="max" /></label>
               </>
             )}
             {(parameterType === 'counter' || parameterType === 'current_iteration') && (
               <>
-                <label><span>Start</span><input type="number" value={numberInputValue(parameter.start, parameterType === 'current_iteration' ? 1 : 0)} onChange={event => onUpdate('start', Number(event.target.value))} placeholder="start" /></label>
-                <label><span>End</span><input type="number" value={numberInputValue(parameter.end, 0)} onChange={event => onUpdate('end', Number(event.target.value))} placeholder="end (optional)" /></label>
-                <label><span>Step</span><input type="number" value={numberInputValue(parameter.step, 1)} onChange={event => onUpdate('step', Number(event.target.value))} placeholder="step" /></label>
+                <label><span>Start</span><input type="number" value={numberInputValue(parameter.start, '')} onChange={event => updateOptionalNumber(onUpdate, 'start', event.target.value)} placeholder="start" /></label>
+                <label><span>End</span><input type="number" value={numberInputValue(parameter.end, '')} onChange={event => updateOptionalNumber(onUpdate, 'end', event.target.value)} placeholder="end (optional)" /></label>
+                <label><span>Step</span><input type="number" value={numberInputValue(parameter.step, '')} onChange={event => updateOptionalNumber(onUpdate, 'step', event.target.value)} placeholder="step" /></label>
               </>
             )}
             {parameterType === 'random_string' && (
               <>
-                <label><span>Length</span><input type="number" value={numberInputValue(parameter.length, 12)} onChange={event => onUpdate('length', Number(event.target.value))} placeholder="length" /></label>
+                <label><span>Length</span><input type="number" value={numberInputValue(parameter.length, '')} onChange={event => updateOptionalNumber(onUpdate, 'length', event.target.value)} placeholder="length" /></label>
                 <label><span>Charset</span><input value={parameter.charset || ''} onChange={event => onUpdate('charset', event.target.value)} placeholder="charset override" /></label>
               </>
             )}
@@ -3087,7 +3151,7 @@ export function ParameterSettingsBody({
                   <ParameterFormatControl parameter={parameter} onUpdate={onUpdate} />
                 </div>
                 <label><span>Timezone</span><input value={parameter.timezone || ''} onChange={event => onUpdate('timezone', event.target.value)} placeholder="UTC, America/New_York" /></label>
-                <label><span>Offset Seconds</span><input type="number" value={numberInputValue(parameter.offset_seconds, 0)} onChange={event => onUpdate('offset_seconds', Number(event.target.value))} placeholder="offset seconds" /></label>
+                <label><span>Offset Seconds</span><input type="number" value={numberInputValue(parameter.offset_seconds, '')} onChange={event => updateOptionalNumber(onUpdate, 'offset_seconds', event.target.value)} placeholder="offset seconds" /></label>
               </>
             )}
           </div>
@@ -3104,7 +3168,7 @@ export function ParameterSettingsBody({
         <div className="parameter-settings-grid">
           {(parameterType === 'counter' || parameterType === 'current_iteration' || parameterType === 'random_number') && (
             <>
-              <label><span>Pad Width</span><input type="number" value={numberInputValue(parameter.pad_width, 0)} onChange={event => onUpdate('pad_width', Number(event.target.value))} placeholder="pad width" /></label>
+              <label><span>Pad Width</span><input type="number" value={numberInputValue(parameter.pad_width, '')} onChange={event => updateOptionalNumber(onUpdate, 'pad_width', event.target.value)} placeholder="pad width" /></label>
               <label><span>Pad Character</span><input value={parameter.pad_char || ''} onChange={event => onUpdate('pad_char', event.target.value)} placeholder="pad char" /></label>
             </>
           )}
@@ -3220,11 +3284,11 @@ function ParameterSettingsDialog({
                   <>
                     <label>
                       <span>Minimum</span>
-                      <input type="number" value={numberInputValue(parameter.min, 0)} onChange={event => onUpdate('min', Number(event.target.value))} placeholder="min" />
+                      <input type="number" value={numberInputValue(parameter.min, '')} onChange={event => updateOptionalNumber(onUpdate, 'min', event.target.value)} placeholder="min" />
                     </label>
                     <label>
                       <span>Maximum</span>
-                      <input type="number" value={numberInputValue(parameter.max, 100)} onChange={event => onUpdate('max', Number(event.target.value))} placeholder="max" />
+                      <input type="number" value={numberInputValue(parameter.max, '')} onChange={event => updateOptionalNumber(onUpdate, 'max', event.target.value)} placeholder="max" />
                     </label>
                   </>
                 )}
@@ -3232,15 +3296,15 @@ function ParameterSettingsDialog({
                   <>
                     <label>
                       <span>Start</span>
-                      <input type="number" value={numberInputValue(parameter.start, parameterType === 'current_iteration' ? 1 : 0)} onChange={event => onUpdate('start', Number(event.target.value))} placeholder="start" />
+                      <input type="number" value={numberInputValue(parameter.start, '')} onChange={event => updateOptionalNumber(onUpdate, 'start', event.target.value)} placeholder="start" />
                     </label>
                     <label>
                       <span>End</span>
-                      <input type="number" value={numberInputValue(parameter.end, 0)} onChange={event => onUpdate('end', Number(event.target.value))} placeholder="end (optional)" />
+                      <input type="number" value={numberInputValue(parameter.end, '')} onChange={event => updateOptionalNumber(onUpdate, 'end', event.target.value)} placeholder="end (optional)" />
                     </label>
                     <label>
                       <span>Step</span>
-                      <input type="number" value={numberInputValue(parameter.step, 1)} onChange={event => onUpdate('step', Number(event.target.value))} placeholder="step" />
+                      <input type="number" value={numberInputValue(parameter.step, '')} onChange={event => updateOptionalNumber(onUpdate, 'step', event.target.value)} placeholder="step" />
                     </label>
                   </>
                 )}
@@ -3248,7 +3312,7 @@ function ParameterSettingsDialog({
                   <>
                     <label>
                       <span>Length</span>
-                      <input type="number" value={numberInputValue(parameter.length, 12)} onChange={event => onUpdate('length', Number(event.target.value))} placeholder="length" />
+                      <input type="number" value={numberInputValue(parameter.length, '')} onChange={event => updateOptionalNumber(onUpdate, 'length', event.target.value)} placeholder="length" />
                     </label>
                     <label>
                       <span>Charset</span>
@@ -3281,7 +3345,7 @@ function ParameterSettingsDialog({
                 </label>
                 <label>
                   <span>Offset Seconds</span>
-                  <input type="number" value={numberInputValue(parameter.offset_seconds, 0)} onChange={event => onUpdate('offset_seconds', Number(event.target.value))} placeholder="offset seconds" />
+                  <input type="number" value={numberInputValue(parameter.offset_seconds, '')} onChange={event => updateOptionalNumber(onUpdate, 'offset_seconds', event.target.value)} placeholder="offset seconds" />
                 </label>
               </div>
             ) : (
@@ -3299,7 +3363,7 @@ function ParameterSettingsDialog({
                 <>
                   <label>
                     <span>Pad Width</span>
-                    <input type="number" value={numberInputValue(parameter.pad_width, 0)} onChange={event => onUpdate('pad_width', Number(event.target.value))} placeholder="pad width" />
+                    <input type="number" value={numberInputValue(parameter.pad_width, '')} onChange={event => updateOptionalNumber(onUpdate, 'pad_width', event.target.value)} placeholder="pad width" />
                   </label>
                   <label>
                     <span>Pad Character</span>

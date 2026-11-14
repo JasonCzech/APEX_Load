@@ -1,7 +1,9 @@
 import { isSensitiveCredentialPreviewName } from './credentialPreviewPolicy'
+import { hasHeaderRow } from './inlineDataCodec'
 import { createContext, useContext, useEffect, useRef, useState, type ReactNode } from 'react'
 import { useVirtualizer } from '@tanstack/react-virtual'
 import { useRoomToPaneBottom } from './useRoomToPaneBottom'
+import EmptyState from './ux/EmptyState'
 import type {
   ScriptDefinition,
   ScriptDataSource,
@@ -472,10 +474,10 @@ function ParameterDataSourceRows({
             <input
               aria-label={`First row is header for ${sourceLabel}`}
               type="checkbox"
-              checked={source.first_row_header !== false}
+              checked={hasHeaderRow(source)}
               onChange={e => onUpdateDataSource(index, 'first_row_header', e.target.checked)}
             />
-            <span>{source.first_row_header !== false ? 'Yes' : 'No'}</span>
+            <span>{hasHeaderRow(source) ? 'Yes' : 'No'}</span>
           </label>
         </td>
         <td className="cell-mono">{summary.rows || '—'}</td>
@@ -876,14 +878,14 @@ export function ParameterDataEditor({
                 {parsed.rows.length === 0 && (
                   <tr>
                     <td colSpan={visibleColumnIndexes.length + 2} className="parameter-grid-empty">
-                      {parsed.rows.length ? 'No matching rows. Clear the search to see all records.' : 'No rows yet. Use + Row to add parameter records.'}
+                      <EmptyState compact title="No rows yet." hint="Use + Row to add the first record." />
                     </td>
                   </tr>
                 )}
                 {parsed.rows.length > 0 && filteredRows.length === 0 && (
                   <tr>
                     <td colSpan={visibleColumnIndexes.length + 2} className="parameter-grid-empty">
-                      No rows match the current filter.
+                      <EmptyState compact title="No rows match the current filter." action={<button type="button" className="btn btn-sm btn-ghost" onClick={() => setFilterText('')}>Clear search</button>} />
                     </td>
                   </tr>
                 )}
@@ -898,7 +900,7 @@ export function ParameterDataEditor({
           aria-label={`Raw data for ${sourceLabel}`}
           value={rawValue}
           onChange={e => setRawDraft({ base: focusedRawData, value: e.target.value })}
-          placeholder={source.first_row_header !== false ? 'username,password\nalice,pass1\nbob,pass2' : 'alice,pass1\nbob,pass2'}
+          placeholder={hasHeaderRow(source) ? 'username,password\nalice,pass1\nbob,pass2' : 'alice,pass1\nbob,pass2'}
           spellCheck={false}
         />
         <button type="button" className="btn btn-secondary" disabled={rawValue === focusedRawData} onClick={() => updateRawData(rawValue)}>Review raw changes</button>

@@ -1,10 +1,14 @@
 import type { ScriptDefinition, ScriptDataSource, ScriptParameterDefinition } from '../types/scripts'
+import { hasHeaderRow } from './inlineDataCodec'
 import {
   EMPTY_DATA_SOURCE,
+  EMPTY_PARAMETER,
   inferDelimiter,
   parseInlineData,
+  sanitizeVarName,
   stringifyInlineData,
 } from './scriptEditorUtils'
+import { applyParameterTypeDefaults } from './scriptParameterFormat'
 import { normalizeParameterDataLookup } from './scriptEditorImportModel'
 
 type ScriptData = ScriptDefinition
@@ -59,7 +63,7 @@ export function getDataSourceDelimiterChoice(source: DataSourceConfig): DataSour
   if (!delimiter || normalized === 'auto') return 'auto'
   if (normalized === 'comma') return 'comma'
   if (delimiter === '\t' || delimiter === '\\t' || normalized === 'tab') return 'tab'
-  return delimiter === ',' && inferDelimiter(source) === '\t' ? 'auto' : 'comma'
+  return 'comma'
 }
 
 export function getDataSourceDelimiterValue(choice: DataSourceDelimiterChoice): string {
@@ -121,12 +125,12 @@ export function mergeFocusedParameterData(
 ): string {
   const viewSource: DataSourceConfig = {
     ...source,
-    columns: source.first_row_header === false ? columnIndexes.map(colIdx => parsed.columns[colIdx] || `col_${colIdx + 1}`) : [],
+    columns: !hasHeaderRow(source) ? columnIndexes.map(colIdx => parsed.columns[colIdx] || `col_${colIdx + 1}`) : [],
     inline_data: rawValue,
   }
   const focused = parseInlineData(viewSource)
   const nextColumns = [...parsed.columns]
-  if (source.first_row_header !== false) {
+  if (hasHeaderRow(source)) {
     columnIndexes.forEach((colIdx, position) => {
       const nextName = focused.columns[position]?.trim()
       if (nextName) nextColumns[colIdx] = nextName
@@ -335,4 +339,27 @@ export function buildMergedParameterSourceScript(script: ScriptData): ParameterS
     },
     sourceCount: sourceIndexes.size,
   }
+}
+
+export interface BuiltinParameterRequestResult {
+  /** The same array when an existing parameter is reused; a new array with the created parameter appended otherwise. */
+  parameters: ParameterConfig[]
+  index: number
+  name: string
+  reused: boolean
+  existingType?: string
+}
+
+/** A built-in (generated) parameter request never changes a parameter that already has the requested name. */
+export function resolveBuiltinParameterRequest(
+  parameters: ParameterConfig[],
+  requestedName: string,
+  parameterType: string,
+  typeConfig?: Partial<ParameterConfig>,
+): BuiltinParameterRequestResult {
+  const requested = sanitizeVarName(requestedName)
+  const index = parameters.findIndex(parameter => sanitizeVarName(parameter.name || '') === requested)
+  if (index >= 0) return { parameters, index, name: parameters[index].name || requested, reused: true, existingType: parameters[index].type || 'list' }
+  const created = applyParameterTypeDefaults({ ...EMPTY_PARAMETER, ...typeConfig, name: requested, type: parameterType }, parameterType)
+  return { parameters: [...parameters, created], index: parameters.length, name: requested, reused: false }
 }

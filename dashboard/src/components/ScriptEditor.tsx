@@ -1,4 +1,5 @@
 import DebugCompletionSummary, { DebugSummaryRecordingDiff, type DebugSummaryTabRequest } from './DebugCompletionSummary'
+import { hasHeaderRow } from './inlineDataCodec'
 import { replayFrameForEvent, type ReplaySourceFrame } from './waterfall/replaySourceFrame'
 import { appliedReplayExtractions } from './replayExtractionValues'
 import { captureDebugTransactionDefinitions } from './debugTransactionModel'
@@ -47,7 +48,7 @@ import { AuthoringCreateNeedsNewIntent, forgetAuthoringCreateIntent, type Author
 import { ActionBodyWorkspace } from './ActionBodyWorkspace'
 import { debugContinuesAfterFailure, debugRunIdError, parameterUsageLabel, sessionVariablesError } from './scriptSidebarModel'
 import { DatasetChangeReview, type DatasetChange } from './DatasetChangeReview'
-import { parameterUsages, renameScriptParameter, renameDatasetColumn, validateDatasetReplacement } from './parameterIntegrity'
+import { parameterUsages, removeScriptDataSource, removeScriptParameter, renameScriptParameter, renameDatasetColumn, validateDatasetReplacement } from './parameterIntegrity'
 import TabList from './ux/TabList'
 import DialogLayer from './ux/DialogLayer'
 import PanelToggle from "./ux/PanelToggle"
@@ -206,6 +207,7 @@ import { setHTTPActionVersion } from './httpActionVersionModel'
 import type { HTTP3UpgradeScope } from './HTTPVersionReplayEvidence'
 import { isBuiltinParameterType, applyParameterTypeDefaults } from './scriptParameterFormat'
 import {
+  continuesEditBurst,
   createScriptEditorDispatchers,
   createScriptEditorState,
   scriptEditorReducer,
@@ -217,6 +219,7 @@ import {
   selectScriptEditorReplayDebug,
   type ActionEditorParameterDraft,
   type CandidateOccurrence,
+  type EditCoalesceEntry,
   type ParameterCandidate,
 } from './scriptEditorState'
 import {
@@ -312,6 +315,7 @@ import {
 } from './ScriptEditorParameterDataSources'
 import {
   buildMergedParameterSourceScript,
+  resolveBuiltinParameterRequest,
   summarizeParameterSourceMerge,
 } from './scriptEditorParameterDataModel'
 import { useEditorDialogRef } from './useEditorDialogRef'
@@ -2029,12 +2033,22 @@ export default function ScriptEditor({ scriptId, initialScript, initialAuthoring
       phaseLabel: row.phaseLabel,
     })),
   ), [scriptPhaseActionRows])
+  const editCoalesceRef = useRef<EditCoalesceEntry<ScriptData> | null>(null)
   const pushEditorHistory = useCallback((before: ScriptData) => {
+    editCoalesceRef.current = null
     setEditorHistory(previous => ({
       past: [...previous.past, JSON.parse(JSON.stringify(before)) as ScriptData].slice(-30),
       future: [],
     }))
   }, [setEditorHistory])
+
+  // One undo entry per burst of edits to one field (typing), not one per keystroke.
+  const pushCoalescedEditorHistory = useCallback((key: string, before: ScriptData) => {
+    const now = Date.now()
+    const continues = continuesEditBurst(editCoalesceRef.current, key, now, before)
+    if (!continues) pushEditorHistory(before)
+    editCoalesceRef.current = { key, at: now, before }
+  }, [pushEditorHistory])
 
   const replaceScriptWithHistory = useCallback((nextScript: ScriptData, beforeScript: ScriptData = script) => {
     pushEditorHistory(beforeScript)
@@ -2086,6 +2100,7 @@ export default function ScriptEditor({ scriptId, initialScript, initialAuthoring
   }, [])
 
   const applyHistoryChange = useCallback((nextScript: ScriptData, successMessage: string) => {
+    editCoalesceRef.current = null
     clearPendingParameterDataCellEdits()
     beforeDocumentEditRef.current()
     const context = historyContext.current.get(formatScriptJson(nextScript))
@@ -2143,6 +2158,7 @@ export default function ScriptEditor({ scriptId, initialScript, initialAuthoring
   }, [closeReplayScreenshot, replayScreenshotSelection])
 
   useEffect(() => {
+    editCoalesceRef.current = null
     setAssistantChangeLog([])
     historyContext.current.clear()
     setEditorHistory({ past: [], future: [] })
@@ -5710,6 +5726,38 @@ export default function ScriptEditor({ scriptId, initialScript, initialAuthoring
     setOpenDataEditor(sources.length)
   }
 
+  const removeParameter = (name: string) => {
+    const parameters = script.parameters || []
+    const index = parameters.findIndex(parameter => parameter.name === name)
+    if (index < 0) return
+    const next = removeScriptParameter(script, name)
+    replaceScriptWithHistory(next)
+    const remaining = next.parameters || []
+    const nextIndex = remaining.length ? Math.min(index, remaining.length - 1) : null
+    setSelectedParameterIdx(nextIndex)
+    setOpenDataEditor(nextIndex === null ? null : findDataSourceIndexByName(next.data_sources, remaining[nextIndex].data_source))
+    if (selectedOutlineParameterName === name) setSelectedOutlineParameterName(null)
+    setError('')
+    setSuccess(`Deleted parameter ${name}. Undo structural edit restores it.`)
+  }
+
+  const removeDataSource = (name: string) => {
+    const sources = script.data_sources || []
+    const index = sources.findIndex(source => source.name === name)
+    if (index < 0) return
+    clearPendingParameterDataCellEdits()
+    const next = removeScriptDataSource(script, name)
+    replaceScriptWithHistory(next)
+    // Per-dataset history, editor mode and pending review are keyed by position.
+    setDataSourceHistory({})
+    setDataEditorMode({})
+    setDatasetChange(null)
+    const remaining = next.data_sources || []
+    setOpenDataEditor(remaining.length ? Math.min(index, remaining.length - 1) : null)
+    setError('')
+    setSuccess(`Deleted dataset ${name}. Undo structural edit restores it.`)
+  }
+
   const updateParameter = (idx: number, field: keyof ParameterConfig, value: unknown) => {
     if (field === 'name') {
       try {
@@ -5722,10 +5770,13 @@ export default function ScriptEditor({ scriptId, initialScript, initialAuthoring
       } catch (error) { setError(error instanceof Error ? error.message : 'Unable to rename parameter.') }
       return
     }
+    pushCoalescedEditorHistory(`parameter:${idx}:${String(field)}`, script)
     setScript(prev => {
       const parameters = [...(prev.parameters || [])]
-      const current = parameters[idx] || { ...EMPTY_PARAMETER }
-      parameters[idx] = { ...current, [field]: value }
+      const next = { ...(parameters[idx] || EMPTY_PARAMETER) } as Record<string, unknown>
+      if (value === undefined) delete next[field]
+      else next[field] = value
+      parameters[idx] = next as unknown as ParameterConfig
       return { ...prev, parameters }
     })
   }
@@ -5754,6 +5805,19 @@ export default function ScriptEditor({ scriptId, initialScript, initialAuthoring
       return currentParameters[selectedIdx].name || resolvedName
     }
 
+    if (builtin) {
+      const request = requestedName || selectedText
+      const resolved = resolveBuiltinParameterRequest(currentParameters, request, parameterType!, typeConfig)
+      if (!resolved.reused) setScript(prev => ({ ...prev, parameters: resolveBuiltinParameterRequest(prev.parameters || [], request, parameterType!, typeConfig).parameters }))
+      openCenterTab('parameter-data')
+      setSelectedParameterIdx(resolved.index)
+      setError('')
+      setSuccess(resolved.reused
+        ? `Parameter ${resolved.name} already exists as a ${resolved.existingType} parameter. Its type was not changed; the existing parameter was inserted.`
+        : `Created parameter ${resolved.name}.`)
+      return resolved.name
+    }
+
     setScript(prev => {
       const parameters = [...(prev.parameters || [])]
       const existingIdx = normalizedExistingName
@@ -5764,24 +5828,18 @@ export default function ScriptEditor({ scriptId, initialScript, initialAuthoring
 
       if (targetIdx >= 0) {
         const current = { ...(parameters[targetIdx] || EMPTY_PARAMETER) }
-        if (builtin) {
-          parameters[targetIdx] = applyParameterTypeDefaults({ ...current, ...typeConfig, name: resolvedName, type: parameterType! }, parameterType!)
-        } else {
-          const nextParameter: ParameterConfig = {
-            ...current,
-            name: resolvedName,
-            type: current.type || 'list',
-            update: current.update || 'each_iteration',
-          }
-          if (nextParameter.type === 'list') {
-            const values = [...(nextParameter.values || [])]
-            if (seedValue && !values.includes(seedValue)) values.unshift(seedValue)
-            nextParameter.values = values
-          }
-          parameters[targetIdx] = nextParameter
+        const nextParameter: ParameterConfig = {
+          ...current,
+          name: resolvedName,
+          type: current.type || 'list',
+          update: current.update || 'each_iteration',
         }
-      } else if (builtin) {
-        parameters.push(applyParameterTypeDefaults({ ...EMPTY_PARAMETER, ...typeConfig, name: resolvedName, type: parameterType! }, parameterType!))
+        if (nextParameter.type === 'list') {
+          const values = [...(nextParameter.values || [])]
+          if (seedValue && !values.includes(seedValue)) values.unshift(seedValue)
+          nextParameter.values = values
+        }
+        parameters[targetIdx] = nextParameter
       } else {
         parameters.push({
           ...EMPTY_PARAMETER,
@@ -5839,6 +5897,7 @@ export default function ScriptEditor({ scriptId, initialScript, initialAuthoring
     const builtin = isBuiltinParameterType(draft.parameterType)
 
     let paramIdx: number
+    let reusedExistingType: string | null = null
     if (draft.reuseExisting) {
       if (targetIdx < 0) {
         setError(`Parameter ${draft.requestedName || draft.existingName || 'selection'} could not be found.`)
@@ -5846,28 +5905,27 @@ export default function ScriptEditor({ scriptId, initialScript, initialAuthoring
       }
       resolvedName = parameters[targetIdx].name || resolvedName
       paramIdx = targetIdx
+    } else if (builtin) {
+      const resolved = resolveBuiltinParameterRequest(parameters, draft.requestedName || draft.seedValue, draft.parameterType!, draft.typeConfig)
+      if (!resolved.reused) parameters.push(resolved.parameters[resolved.parameters.length - 1])
+      resolvedName = resolved.name
+      paramIdx = resolved.index
+      reusedExistingType = resolved.reused ? resolved.existingType || 'list' : null
     } else if (targetIdx >= 0) {
       const current = { ...(parameters[targetIdx] || EMPTY_PARAMETER) }
-      if (builtin) {
-        parameters[targetIdx] = applyParameterTypeDefaults({ ...current, ...draft.typeConfig, name: resolvedName, type: draft.parameterType! }, draft.parameterType!)
-      } else {
-        const nextParameter: ParameterConfig = {
-          ...current,
-          name: resolvedName,
-          type: current.type || 'list',
-          update: current.update || 'each_iteration',
-        }
-        if (nextParameter.type === 'list') {
-          const values = [...(nextParameter.values || [])]
-          if (seedValue && !values.includes(seedValue)) values.unshift(seedValue)
-          nextParameter.values = values
-        }
-        parameters[targetIdx] = nextParameter
+      const nextParameter: ParameterConfig = {
+        ...current,
+        name: resolvedName,
+        type: current.type || 'list',
+        update: current.update || 'each_iteration',
       }
+      if (nextParameter.type === 'list') {
+        const values = [...(nextParameter.values || [])]
+        if (seedValue && !values.includes(seedValue)) values.unshift(seedValue)
+        nextParameter.values = values
+      }
+      parameters[targetIdx] = nextParameter
       paramIdx = targetIdx
-    } else if (builtin) {
-      parameters.push(applyParameterTypeDefaults({ ...EMPTY_PARAMETER, ...draft.typeConfig, name: resolvedName, type: draft.parameterType! }, draft.parameterType!))
-      paramIdx = parameters.length - 1
     } else {
       parameters.push({
         ...EMPTY_PARAMETER,
@@ -5917,7 +5975,11 @@ export default function ScriptEditor({ scriptId, initialScript, initialAuthoring
       nextScript,
       draft.reuseExisting
         ? `Inserted existing parameter ${resolvedName}.${occurrenceMessage}`
-        : `${draft.existingName ? 'Updated' : 'Created'} parameter ${resolvedName}.${occurrenceMessage}`,
+        : reusedExistingType
+          ? `Parameter ${resolvedName} already exists as a ${reusedExistingType} parameter. Its type was not changed; the existing parameter was inserted.${occurrenceMessage}`
+          : builtin
+            ? `Created parameter ${resolvedName}.${occurrenceMessage}`
+            : `${draft.existingName ? 'Updated' : 'Created'} parameter ${resolvedName}.${occurrenceMessage}`,
     )
     setPendingParameterDraft(null)
     setJsonOccurrenceReview(null)
@@ -6222,7 +6284,7 @@ export default function ScriptEditor({ scriptId, initialScript, initialAuthoring
     const nextRows = rows.map(row => [...row, ''])
     mutateDataSource(sourceIdx, current => ({
       ...current,
-      columns: current.first_row_header === false ? nextColumns : [],
+      columns: !hasHeaderRow(current) ? nextColumns : [],
       inline_data: stringifyInlineData(current, nextColumns, nextRows),
     }))
   }
@@ -6236,7 +6298,7 @@ export default function ScriptEditor({ scriptId, initialScript, initialAuthoring
     const nextRows = rows.map(row => row.filter((_, idx) => idx !== colIdx))
     proposeDatasetChange(sourceIdx, current => ({
       ...current,
-      columns: current.first_row_header === false ? nextColumns : [],
+      columns: !hasHeaderRow(current) ? nextColumns : [],
       inline_data: stringifyInlineData(current, nextColumns, nextRows),
     }))
   }
@@ -6253,7 +6315,7 @@ export default function ScriptEditor({ scriptId, initialScript, initialAuthoring
     })
     proposeDatasetChange(sourceIdx, current => ({
       ...current,
-      columns: current.first_row_header === false ? fixedColumns : [],
+      columns: !hasHeaderRow(current) ? fixedColumns : [],
       inline_data: stringifyInlineData(current, fixedColumns, fixedRows),
     }))
   }
@@ -6265,7 +6327,7 @@ export default function ScriptEditor({ scriptId, initialScript, initialAuthoring
     const fixedColumns = fillEmptyHeaders(parsed.columns)
     proposeDatasetChange(sourceIdx, current => ({
       ...current,
-      columns: current.first_row_header === false ? fixedColumns : [],
+      columns: !hasHeaderRow(current) ? fixedColumns : [],
       inline_data: stringifyInlineData(current, fixedColumns, parsed.rows),
     }))
   }
@@ -6277,7 +6339,7 @@ export default function ScriptEditor({ scriptId, initialScript, initialAuthoring
     const fixedColumns = dedupeHeaders(parsed.columns)
     proposeDatasetChange(sourceIdx, current => ({
       ...current,
-      columns: current.first_row_header === false ? fixedColumns : [],
+      columns: !hasHeaderRow(current) ? fixedColumns : [],
       inline_data: stringifyInlineData(current, fixedColumns, parsed.rows),
     }))
   }
@@ -6436,7 +6498,7 @@ export default function ScriptEditor({ scriptId, initialScript, initialAuthoring
         first_row_header: true,
         columns: [],
         inline_data: stringifyInlineData(
-          { ...(existing || EMPTY_DATA_SOURCE), type: existing?.type || 'csv', delimiter: existing?.delimiter || 'auto' },
+          { ...(existing || EMPTY_DATA_SOURCE), type: existing?.type || 'csv', delimiter: existing?.delimiter || 'auto', first_row_header: true },
           mergedColumns,
           mergedRows,
         ),
@@ -7928,7 +7990,7 @@ export default function ScriptEditor({ scriptId, initialScript, initialAuthoring
     scope: referenceScope,
     onMakeParameter: makeFieldParameter,
     onAddExtractor: addExtractorForReference,
-    onCreateParameter: name => upsertParameterFromActionEditor({ selectedText: '', requestedName: name, existingName: null }),
+    onCreateParameter: name => { pushEditorHistory(script); return upsertParameterFromActionEditor({ selectedText: '', requestedName: name, existingName: null }) },
     registerInsertTarget: insert => { referenceInsertTarget.current = insert },
     releaseInsertTarget: insert => { if (referenceInsertTarget.current === insert) referenceInsertTarget.current = null },
   }
@@ -10208,7 +10270,7 @@ export default function ScriptEditor({ scriptId, initialScript, initialAuthoring
               {importMetadata && <ImportedRuntimeParityReview controller={importReviewController} onOpenRuntimeSettings={openImportedRuntimeSettings} />}
               <ScriptRuntimeSettingsView
                 hideSave
-                debugContext={replayOptions}
+                debugContext={workspaceTab === 'debug' ? replayOptions : undefined}
                 baselineConfig={(() => { const parsed = parseScriptJsonDraft(baselineJsonRef.current); return parsed.ok ? parsed.script.config : undefined })()}
                 activeHTTPTransportTab={activeHTTPTransportTab}
                 activeSection={activeRuntimeSettingsSection}
@@ -10420,6 +10482,8 @@ export default function ScriptEditor({ scriptId, initialScript, initialAuthoring
                   onOpenTable={projectId ? (section, resourceId) => setSharedAssetsDialog({ section, resourceId }) : undefined} />}
                 <ParameterDataDialog
               onAddDataset={addParameterDataset}
+              onRemoveParameter={removeParameter}
+              onRemoveDataSource={removeDataSource}
               onCreateParameter={createParameterFromDialog}
               onScanAutoParameters={scanForAutoParameters}
               onDeepScan={() => { void runServerParameterization() }}
