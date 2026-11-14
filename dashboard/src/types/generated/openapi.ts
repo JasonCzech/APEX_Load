@@ -23315,6 +23315,11 @@ export interface operations {
               "group": number;
               "protocol"?: string;
             }>;
+            "withheld_credentials"?: Array<{
+              "fields": Array<string>;
+              "group": number;
+              "protocol"?: string;
+            }>;
           }) | null;
         };
       };

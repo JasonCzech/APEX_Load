@@ -949,6 +949,14 @@ export default function RuntimeSettingsGroupEditor({
       for (const blocked of report?.uncopyableCredentialTargets ?? []) {
         notices.push(`Not applied to ${nameOf(blocked.target)}: ${blocked.paths.join(', ')} carry credentials, which are never copied between groups. Use the section's secret fields in ${groupLabel(focusGroup, index)}, then apply again.`)
       }
+      // A caller that does not report what it wrote (older callers) is
+      // treated as having applied every target it did not report as skipped.
+      const skippedTargets = new Set([...missing, ...(report?.uncopyableCredentialTargets ?? []).map(blocked => blocked.target)])
+      const applied = report?.appliedTargets ?? applyTargets.filter(target => !skippedTargets.has(target))
+      if (applied.length > 0) notices.unshift(`Applied to ${applied.map(nameOf).join(', ')}.`)
+      for (const withheld of report?.withheldCredentialTargets ?? []) {
+        notices.push(`Credentials are not copied between groups: ${nameOf(withheld.target)} keeps its own ${withheld.paths.join(', ')}.`)
+      }
     }
     const notice = notices.length > 0 ? notices.join(' ') : null
     setApplyNotice(notice)
@@ -2541,6 +2549,7 @@ export default function RuntimeSettingsGroupEditor({
         {applyOpen && (
           <div className="runtime-apply-panel">
             <p>Copy {groupLabel(focusGroup, index)}’s effective runtime to:</p>
+            <p className="form-hint" data-testid="runtime-apply-replace-hint">Each selected group’s runtime overrides are replaced, and values it inherited from the source become group overrides. Env, redaction rules and credentials stay with each group.</p>
             {groups.map((group, groupIndex) => {
               if (groupIndex === index) return null
               return (

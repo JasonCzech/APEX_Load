@@ -221225,6 +221225,23 @@ paths:
                       required:
                         - fields
                         - group
+                  withheld_credentials:
+                    type: array
+                    items:
+                      type: object
+                      properties:
+                        fields:
+                          type: array
+                          items:
+                            type: string
+                        group:
+                          type: integer
+                          format: int64
+                        protocol:
+                          type: string
+                      required:
+                        - fields
+                        - group
                 required:
                   - applied
                   - scenario

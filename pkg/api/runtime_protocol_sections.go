@@ -844,8 +844,15 @@ func uniqueCaseInsensitiveHeaderLeaf(prior []runtimeCredentialLeaf, leaf runtime
 // secret-bearing leaves (and secret-name fields) a section of o holds, which
 // apply-to-groups never copies between groups.
 func runtimeProtocolCredentialFieldPaths(o *RuntimeSettingsOverride, section string) []string {
+	return runtimeCredentialFieldPathsOf(runtimeProtocolCredentialLeaves(o, section))
+}
+
+// runtimeCredentialFieldPathsOf classifies leaves as
+// runtimeProtocolCredentialFieldPaths does, then widens the result to whole
+// credential carrier groups (runtimeCredentialCarrierGroups).
+func runtimeCredentialFieldPathsOf(leaves []runtimeCredentialLeaf) []string {
 	var paths []string
-	for _, leaf := range runtimeProtocolCredentialLeaves(o, section) {
+	for _, leaf := range leaves {
 		value := leaf.get()
 		if strings.TrimSpace(value) == "" {
 			continue
@@ -867,7 +874,7 @@ func runtimeProtocolCredentialFieldPaths(o *RuntimeSettingsOverride, section str
 			paths = append(paths, leaf.fieldPath)
 		}
 	}
-	return paths
+	return withRuntimeCredentialCarrierGroups(paths, leaves)
 }
 
 // runtimeConfigPathHasValue reports whether cfg holds a non-zero value at a

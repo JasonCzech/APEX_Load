@@ -412,14 +412,54 @@ export function protocolCredentialLeaves(
  * which Apply to groups never copies between groups.
  */
 export function protocolCredentialFieldPaths(row: RuntimeProtocolOverrideSections | undefined | null, section: RuntimeProtocolSectionKey): string[] {
+  return credentialFieldPathsOf(protocolCredentialLeaves(row, [section]))
+}
+
+/**
+ * runtimeCredentialCarrierGroups: the leaves that together carry one
+ * credential. A copy withholds a group as a unit, so a target whose own
+ * credential sits in a sibling field (a secret name where the source has an
+ * inline password) keeps it, and a target username is never paired with the
+ * source's password.
+ */
+export const CREDENTIAL_CARRIER_GROUPS: readonly (readonly string[])[] = [
+  ['kafka.sasl_username', 'kafka.sasl_password', 'kafka.sasl_password_secret'],
+  ['kafka.oauth.client_secret', 'kafka.oauth.client_secret_ref'],
+  ['database.dsn', 'database.dsn_secret'],
+  ['eventhubs.connection_string', 'eventhubs.connection_string_secret'],
+  ['jms.username', 'jms.password'],
+  ['network.username', 'network.password'],
+  ['http.auth.username', 'http.auth.password', 'http.auth.token'],
+  ['http.proxy.username', 'http.proxy.password'],
+  ['browser.http_credentials.username', 'browser.http_credentials.password'],
+  ['browser.proxy.username', 'browser.proxy.password'],
+]
+
+/**
+ * runtimeCredentialFieldPathsOf: the override_fields paths of the credential
+ * leaves, widened to whole carrier groups (withRuntimeCredentialCarrierGroups).
+ */
+export function credentialFieldPathsOf(leaves: readonly ProtocolCredentialLeaf[]): string[] {
   const paths: string[] = []
-  for (const leaf of protocolCredentialLeaves(row, [section])) {
+  for (const leaf of leaves) {
     if (!leaf.value.trim()) continue
     // A masked echo ([REDACTED], or a URL with masked userinfo) stands for a stored credential.
     let credential = protocolLeafSecretBearing(leaf) || hasReservedSecretReference(leaf.value) || leaf.value.includes(REDACTED)
     if (leaf.kind === 'secret_name' && secretNameFieldIssue(leaf.value)) credential = true
     if (leaf.kind === 'identity' && !leaf.active) credential = isCredentialShapedValue(leaf.value) || hasReservedSecretReference(leaf.value)
     if (credential && !paths.includes(leaf.fieldPath)) paths.push(leaf.fieldPath)
+  }
+  const byPath = new Map(leaves.map(leaf => [leaf.fieldPath, leaf]))
+  for (const group of CREDENTIAL_CARRIER_GROUPS) {
+    const triggered = group.some(member => {
+      if (paths.includes(member)) return true
+      const leaf = byPath.get(member)
+      return Boolean(leaf && leaf.kind !== 'identity' && leaf.value.trim())
+    })
+    if (!triggered) continue
+    for (const member of group) {
+      if (byPath.has(member) && !paths.includes(member)) paths.push(member)
+    }
   }
   return paths
 }
