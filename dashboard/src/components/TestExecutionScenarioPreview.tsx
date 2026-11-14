@@ -114,7 +114,9 @@ type PreviewGroup = TestSummary['groups'][number] | undefined
 // Each displayed path is resolved through the group row and then the run's row the way the
 // backend applies them (resolveRuntimeRowsValue): a partial row (override_fields) supplies only
 // the paths it lists, canonical sections and compact aliases alike, while a v1 row supplies every
-// field of a section it carries — error_handling included, whose omitted half executes false.
+// field of a section it carries, so an omitted field there executes its zero or engine default.
+// error_handling.continue_on_error is the exception: an error_handling section that omits it states
+// nothing (continue_on_error_policy.go), so the policy resolves it (formatContinueOnError).
 // A listed empty value is a clear the backend applies (applyConfigOverrideField), not a fall-through.
 function previewRuntimeValue(path: string, group: PreviewGroup, test: TestSummary | undefined): { value: unknown; origin: string } | null {
   const { index, value } = resolveRuntimeRowsValue(path, [group?.runtime_settings, test?.runtime_settings])
@@ -147,20 +149,31 @@ function previewRuntimeSection<K extends TimingSection>(
   group: PreviewGroup,
   test: TestSummary | undefined,
   scriptDetail?: ScenarioScriptDetail,
-): { value: RuntimeSettingsOverride[K] | undefined; origin: string; whole: boolean } | null {
+): { value: RuntimeSettingsOverride[K] | undefined; origin: string; whole: boolean; scriptKnown: boolean } | null {
   const layers = [group?.runtime_settings, test?.runtime_settings]
   const source = runtimeSectionSource(section, layers)
   if (!source) return null
   const base = scriptDetail?.script?.config?.[section] as RuntimeSettingsOverride[K] | undefined
   const value = effectiveRuntimeSection<RuntimeSettingsOverride[K]>(section, layers, source.whole ? undefined : base) ?? undefined
-  return { value, origin: previewLayerOrigin(source.layer, group), whole: source.whole }
+  return { value, origin: previewLayerOrigin(source.layer, group), whole: source.whole, scriptKnown: Boolean(scriptDetail) }
 }
 
-function formatPreviewThinkTime(thinkTime?: RuntimeSettingsOverride['think_time'] | null): string | null {
+/**
+ * Think time as it executes. A partial row laid over a script the page has not read leaves
+ * the leaves it does not list unknown, so only a value the listed leaves decide is printed:
+ * ignore, recorded, or a type with its mean. Otherwise null (the caller says "with overridden fields").
+ */
+function formatPreviewThinkTime(thinkTime?: RuntimeSettingsOverride['think_time'] | null, complete = true): string | null {
   if (!thinkTime) return null
   if (thinkTime.ignore) return 'Disabled'
   if (thinkTime.type === 'recorded') return 'Replay recorded think time'
+  if (!complete && (!thinkTime.type || thinkTime.mean_ms === undefined || thinkTime.ignore === undefined)) return null
   return `${thinkTime.type || 'fixed'} · ${thinkTime.mean_ms || 0}ms`
+}
+
+/** Whether a resolved timing section is the complete value: a whole section, or leaves laid over the known script. */
+function timingSectionComplete(resolved: { whole: boolean; scriptKnown: boolean }): boolean {
+  return resolved.whole || resolved.scriptKnown
 }
 
 /** A partial row over a script section the snapshot does not expose has no complete value. */
@@ -184,7 +197,7 @@ function formatPreviewTiming(section: TimingSection, group: PreviewGroup, test: 
   if (!resolved) return null
   const text = section === 'pacing'
     ? formatPacingTiming(resolved.value as RuntimeSettingsOverride['pacing'])
-    : formatPreviewThinkTime(resolved.value as RuntimeSettingsOverride['think_time'])
+    : formatPreviewThinkTime(resolved.value as RuntimeSettingsOverride['think_time'], timingSectionComplete(resolved))
   return `${text || timingFallbackLabel(section, resolved.whole)}${resolved.origin}`
 }
 
@@ -197,7 +210,7 @@ function formatOverridePacing(test: TestSummary): string {
 function formatOverrideThinkTime(test: TestSummary): string {
   const resolved = previewRuntimeSection('think_time', undefined, test)
   if (!resolved) return 'Script-level value not exposed'
-  return formatPreviewThinkTime(resolved.value) || timingFallbackLabel('think_time', resolved.whole)
+  return formatPreviewThinkTime(resolved.value, resolved.whole) || timingFallbackLabel('think_time', resolved.whole)
 }
 
 function formatEffectivePacing(group: TestSummary['groups'][number], scriptDetail: ScenarioScriptDetail | undefined, test: TestSummary): string {
@@ -208,10 +221,15 @@ function formatEffectiveThinkTime(group: TestSummary['groups'][number], scriptDe
   return formatPreviewTiming('think_time', group, test, scriptDetail) ?? formatThinkTimeLabel(scriptDetail)
 }
 
+/**
+ * The scenario's continue-on-error policy (scenarioContinueOnErrorPolicy): the run row's value
+ * only when it states a boolean. An omitted flag, even inside a v1 error_handling section, states
+ * nothing, so the policy is enabled by default; a group or the script may still set its own.
+ */
 function formatContinueOnError(test: TestSummary): string {
   const resolved = previewRuntimeValue('error_handling.continue_on_error', undefined, test)
-  if (!resolved) return 'Script-level value not exposed'
-  return resolved.value ? 'Enabled' : 'Disabled'
+  if (resolved && typeof resolved.value === 'boolean') return resolved.value ? 'Enabled' : 'Disabled'
+  return 'Enabled (scenario default)'
 }
 
 function formatRunSnapshotOnError(test: TestSummary): string {
@@ -265,12 +283,17 @@ function formatEffectiveHTTPRuntime(group: TestSummary['groups'][number], script
   const maxConnsLayer = previewRuntimeValue('http.max_conns_per_host', group, test)
   if (!scriptDetail && !versionLayer && !maxConnsLayer) return 'Not exposed by run snapshot'
   const protocol = scriptDetail?.protocol || group.protocol
-  const version = versionLayer
-    ? versionLayer.value as NonNullable<RuntimeSettingsOverride['http']>['version']
-    : scriptDetail?.script?.config?.http?.version
-  const maxConns = (maxConnsLayer?.value as number | undefined)
-    ?? scriptDetail?.script?.config?.http?.max_conns_per_host
-  return `${formatScriptHTTPVersion(protocol, version)} · ${maxConns || 100} conns/host`
+  // A layer that covers a path decides it, even with no value (a v1 http section omitting it, or a
+  // listed clear): the engine default then applies, not the script's. A part no layer covers is the
+  // script's, and without the script it is not printed as a value.
+  const versionText = versionLayer
+    ? formatScriptHTTPVersion(protocol, versionLayer.value as NonNullable<RuntimeSettingsOverride['http']>['version'])
+    : scriptDetail ? formatScriptHTTPVersion(protocol, scriptDetail.script?.config?.http?.version) : 'Script HTTP version'
+  const maxConns = maxConnsLayer
+    ? maxConnsLayer.value as number | undefined
+    : scriptDetail?.script?.config?.http?.max_conns_per_host
+  const connsText = maxConnsLayer || scriptDetail ? `${maxConns || 100} conns/host` : 'script conns/host'
+  return `${versionText} · ${connsText}`
 }
 
 // A group or scenario base_url override wins over the script's own (the API masks any credentials in it).
@@ -298,7 +321,7 @@ const PACING_VALUE_KEYS: Readonly<Record<string, readonly string[]>> = {
 function previewCardPaths(group: TestSummary['groups'][number], detail: ScenarioScriptDetail | undefined, test: TestSummary): string[] {
   const paths = ['base_url', 'run_logic.iterations', 'run_logic.auto_transactions', 'log.level', 'error_handling.snapshot_on_error', 'http.version', 'http.max_conns_per_host']
   const thinkTime = previewRuntimeSection('think_time', group, test, detail)
-  if (thinkTime ? formatPreviewThinkTime(thinkTime.value) : detail) {
+  if (thinkTime ? formatPreviewThinkTime(thinkTime.value, timingSectionComplete(thinkTime)) : detail) {
     paths.push('think_time.type', 'think_time.mean_ms', 'think_time.ignore')
   }
   const pacing = previewRuntimeSection('pacing', group, test, detail)

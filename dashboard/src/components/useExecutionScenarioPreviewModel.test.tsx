@@ -2,14 +2,14 @@
 
 import { act } from 'react'
 import { createRoot, Root } from 'react-dom/client'
-import { afterEach, beforeEach, describe, expect, it } from 'vitest'
+import { afterEach, beforeEach, describe, expect, it, vi } from 'vitest'
 
 import { useExecutionScenarioPreviewModel } from './useExecutionScenarioPreviewModel'
 
 ;(globalThis as typeof globalThis & { IS_REACT_ACT_ENVIRONMENT?: boolean }).IS_REACT_ACT_ENVIRONMENT = true
 
-function PreviewHarness({ test, manifest, loading = false, error = '' }: { test: unknown; manifest: unknown; loading?: boolean; error?: string }) {
-  const model = useExecutionScenarioPreviewModel(test as never, manifest as never, loading, error)
+function PreviewHarness({ test, manifest, loading = false, error = '', getScript }: { test: unknown; manifest: unknown; loading?: boolean; error?: string; getScript?: (id: string) => Promise<unknown> }) {
+  const model = useExecutionScenarioPreviewModel(test as never, manifest as never, loading, error, getScript as never)
 
   return (
     <div>
@@ -22,6 +22,7 @@ function PreviewHarness({ test, manifest, loading = false, error = '' }: { test:
       <span data-testid="rows">{model.queuedScenarioRows.length}</span>
       <span data-testid="row-vusers">{model.queuedScenarioRows[0]?.group.vusers ?? 0}</span>
       <span data-testid="actions">{model.queuedScenarioRows[0]?.actionCount ?? 'unavailable'}</span>
+      <span data-testid="think-type">{model.queuedScenarioRows[0]?.detail?.script?.config?.think_time?.type ?? 'unknown'}</span>
     </div>
   )
 }
@@ -214,6 +215,34 @@ describe('useExecutionScenarioPreviewModel', () => {
     expect(readTestId('preview-vusers')).toBe('20')
     expect(readTestId('row-vusers')).toBe('20')
     expect(readTestId('actions')).toBe('unavailable')
+  })
+
+  it('reads each group script once so partial overrides layer over its settings', async () => {
+    const getScript = vi.fn(async (id: string) => ({
+      id, name: 'Checkout Script', protocol: 'http', version: '3',
+      script: { config: { think_time: { type: 'random', mean_ms: 300 } }, actions: [{}, {}] },
+    }))
+    const test = { ...retainedSummary, groups: [...retainedSummary.groups, { ...retainedSummary.groups[0], name: 'Second' }] }
+    await act(async () => {
+      root.render(<PreviewHarness test={test} manifest={null} getScript={getScript} />)
+    })
+    expect(getScript).toHaveBeenCalledTimes(1)
+    expect(getScript).toHaveBeenCalledWith('script-1')
+    expect(readTestId('actions')).toBe('2')
+    expect(readTestId('think-type')).toBe('random')
+  })
+
+  it('leaves the script detail unknown when the read fails or the run is past the preview', async () => {
+    const failing = vi.fn(async () => { throw new Error('gone') })
+    await act(async () => {
+      root.render(<PreviewHarness test={retainedSummary} manifest={null} getScript={failing} />)
+    })
+    expect(readTestId('actions')).toBe('unavailable')
+    const running = vi.fn(async () => ({ id: 'script-1', name: 'x', protocol: 'http', version: '1', script: { actions: [] } }))
+    await act(async () => {
+      root.render(<PreviewHarness test={{ ...retainedSummary, id: 'test-2', status: 'RUNNING' }} manifest={null} getScript={running} />)
+    })
+    expect(running).not.toHaveBeenCalled()
   })
 
   function readTestId(testId: string) {
