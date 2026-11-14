@@ -1,4 +1,5 @@
 import type { HTTPConfig, HTTPQUICConfig, NetworkSimulationConfig, WebRuntimeConfig } from '../types/scripts'
+import { effectiveNetworkProfileMode } from './runtimeTabs/networkProfileModel'
 
 /** The script settings an HTTP/3 request policy must agree with. */
 export type HTTP3ScriptContext = { base_url?: string; http?: HTTPConfig | null; web_runtime?: WebRuntimeConfig | null }
@@ -102,7 +103,7 @@ function shapingActive(config?: NetworkSimulationConfig | null): boolean {
 }
 
 export function networkShapingActive(web?: WebRuntimeConfig | null): boolean {
-  return shapingActive(web?.network_simulation) || (web?.network_profiles ?? []).some(profile => shapingActive(profile))
+  return shapingActive(web?.network_simulation) || (web?.network_profiles ?? []).some(profile => shapingActive({ ...profile, mode: effectiveNetworkProfileMode(profile) }))
 }
 
 /** Why the QUIC settings cannot apply, or '' when they can. */

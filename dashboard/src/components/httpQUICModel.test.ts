@@ -37,6 +37,10 @@ describe('httpQUICModel', () => {
     expect(networkShapingActive({ network_simulation: { mode: 'custom', latency_ms: 0, packet_loss_pct: 0.5 } })).toBe(true)
     expect(networkShapingActive({ network_simulation: { mode: '', latency_ms: 50 } })).toBe(false)
     expect(networkShapingActive({ network_profiles: [{ name: 'slow', weight: 1, mode: 'custom', jitter_ms: 5 }] })).toBe(true)
+    // A mode-less profile shapes with the mode its values imply, as the engine runs it.
+    expect(networkShapingActive({ network_profiles: [{ name: 'slow', weight: 1, latency_ms: 200 }] })).toBe(true)
+    expect(networkShapingActive({ network_profiles: [{ name: 'dsl', weight: 1, preset: 'dsl' }] })).toBe(true)
+    expect(networkShapingActive({ network_profiles: [{ name: 'plain', weight: 1 }] })).toBe(false)
   })
 
   it('reports HTTP/3 policy conflicts at the field', () => {

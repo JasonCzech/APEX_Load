@@ -132,7 +132,11 @@ func http3ShapingIssues(web WebRuntimeConfig) []string {
 		issues = append(issues, "config.web_runtime.network_simulation cannot be combined with HTTP/3 (auto+h3 or 3): shaping applies to TCP only; use external tc netem for TCP-versus-QUIC comparisons")
 	}
 	for index, profile := range web.NetworkProfiles {
-		if shaped(profile.NetworkSimulationConfig) {
+		// A mode-less profile shapes with the mode its values imply (the engine
+		// infers it the same way), so the guard must see it as shaped too.
+		sim := profile.NetworkSimulationConfig
+		sim.Mode = EffectiveNetworkProfileMode(sim)
+		if shaped(sim) {
 			issues = append(issues, fmt.Sprintf("config.web_runtime.network_profiles[%d] cannot be combined with HTTP/3 (auto+h3 or 3): shaping applies to TCP only", index))
 			break
 		}

@@ -2531,6 +2531,17 @@ func validateWebRuntimeIssues(script *Script) []string {
 	if network.PacketLossPct < 0 || network.PacketLossPct > 100 {
 		issues = append(issues, "config.web_runtime.network_simulation.packet_loss_pct must be between 0 and 100")
 	}
+	for index, profile := range script.Config.WebRuntime.NetworkProfiles {
+		prefix := fmt.Sprintf("config.web_runtime.network_profiles[%d]", index)
+		if profile.Mode != "" && !isAllowedValue(profile.Mode, "max", "preset", "custom") {
+			issues = append(issues, prefix+".mode must be max, preset, or custom")
+		}
+		if profile.Preset != "" && !isAllowedValue(profile.Preset, "56k", "dsl", "t1", "10mbps") {
+			issues = append(issues, prefix+".preset must be 56k, dsl, t1, or 10mbps")
+		} else if EffectiveNetworkProfileMode(profile.NetworkSimulationConfig) == "preset" && profile.Preset == "" {
+			issues = append(issues, prefix+".preset is required when mode is preset")
+		}
+	}
 
 	streaming := script.Config.WebRuntime.Streaming
 	if streaming.Mode != "" && !isAllowedValue(streaming.Mode, "adaptive", "fixed") {

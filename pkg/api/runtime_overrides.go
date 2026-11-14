@@ -1325,7 +1325,44 @@ func applyRuntimeOverridesPartial(script *dsl.Script, overrides *RuntimeSettings
 			return err
 		}
 	}
+	syncHTTPCacheOverrideToSimulateCache(&script.Config, &srcCfg, normalized)
 	return nil
+}
+
+// syncHTTPCacheOverrideToSimulateCache keeps a partial layer's HTTP cache
+// override authoritative over a lower layer's browser_emulation simulate_cache.
+// The engine lets a set simulate_cache replace http.cache_enabled, so a layer
+// that lists http.cache_enabled but not simulate_cache (a scenario default or
+// run-level mount has no script to know simulate_cache is set) would otherwise
+// lose to the script. When the target already carries simulate_cache it takes
+// the layer's cache value; a layer that lists simulate_cache itself keeps it.
+// Only partial rows reach this, so v1 whole-section rows are unchanged.
+func syncHTTPCacheOverrideToSimulateCache(target, src *dsl.ScriptConfig, fields []string) {
+	if src.HTTP.CacheEnabled == nil {
+		return
+	}
+	listsCache, listsSimulate := false, false
+	for _, path := range fields {
+		switch path {
+		case "http", "http.cache_enabled":
+			listsCache = true
+		case "browser_emulation", "browser_emulation.cache", "browser_emulation.cache.simulate_cache":
+			listsSimulate = true
+		}
+	}
+	if !listsCache || listsSimulate {
+		return
+	}
+	emu := target.BrowserEmulation
+	if emu == nil || emu.Cache == nil || emu.Cache.SimulateCache == nil {
+		return
+	}
+	cache := *emu.Cache
+	enabled := *src.HTTP.CacheEnabled
+	cache.SimulateCache = &enabled
+	emuCopy := *emu
+	emuCopy.Cache = &cache
+	target.BrowserEmulation = &emuCopy
 }
 
 // partialOverrideListsField reports whether a partial row (non-empty
@@ -1844,6 +1881,9 @@ func mergeRuntimeSettingsPartial(base, group *RuntimeSettingsOverride) *RuntimeS
 			continue
 		}
 		_ = applyConfigOverrideField(&mergedCfg, &groupSrcCfg, path)
+	}
+	if group != nil && len(group.OverrideFields) > 0 {
+		syncHTTPCacheOverrideToSimulateCache(&mergedCfg, &groupSrcCfg, groupFields)
 	}
 
 	combinedFields := combineOverrideFields(baseFields, groupFields)

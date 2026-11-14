@@ -257,11 +257,14 @@ func assignNetworkProfile(profiles []dsl.NetworkProfileWeight, vuserID int) (dsl
 }
 
 // injectNetworkSimulation writes a profile's shaping values into the proto
-// config using the same keys buildProtoConfig emits for NetworkSimulation.
+// config using the same keys buildProtoConfig emits for NetworkSimulation. A
+// profile saved without a mode runs with the mode its values imply
+// (dsl.EffectiveNetworkProfileMode), which replaces the script-level mode; a
+// profile with no preset, bandwidth or latency keeps the script-level mode.
 func injectNetworkSimulation(cfg map[string]any, profile dsl.NetworkProfileWeight) {
 	sim := profile.NetworkSimulationConfig
-	if sim.Mode != "" {
-		cfg["web_network_simulation_mode"] = sim.Mode
+	if mode := dsl.EffectiveNetworkProfileMode(sim); mode != "" {
+		cfg["web_network_simulation_mode"] = mode
 	}
 	if sim.Preset != "" {
 		cfg["web_network_simulation_preset"] = sim.Preset

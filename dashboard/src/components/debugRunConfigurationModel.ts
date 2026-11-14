@@ -86,6 +86,21 @@ export interface DebugHttpRunConfiguration {
   proxy: string
 }
 
+/**
+ * The HTTP cache state the run applies. A set browser_emulation simulate_cache
+ * replaces http.cache_enabled in the engine, except that a session override of
+ * http.cache_enabled (a partial row that does not list simulate_cache) also
+ * rewrites simulate_cache on the backend.
+ */
+function httpCacheState(layers: DebugRunConfigurationLayers): string {
+  const httpCache = resolveDebugRunValue('http.cache_enabled', layers)
+  const simulate = resolveDebugRunValue('browser_emulation.cache.simulate_cache', layers)
+  const simulateSet = typeof simulate.value === 'boolean'
+  const resolved = simulateSet && (simulate.session || !httpCache.session) ? simulate : httpCache
+  const value = resolved.value === undefined || resolved.value === null ? false : Boolean(resolved.value)
+  return shown(resolved, value ? 'enabled' : 'disabled')
+}
+
 /** The HTTP rows of the Run configuration table. */
 export function debugHttpRunConfiguration(layers: DebugRunConfigurationLayers): DebugHttpRunConfiguration {
   const maxTLS = resolveDebugRunValue('http.tls.max_version', layers)
@@ -95,7 +110,7 @@ export function debugHttpRunConfiguration(layers: DebugRunConfigurationLayers): 
     version: plain('http.version', layers, 'auto (HTTP/1.1 + HTTP/2)'),
     timeouts: `Request ${ms('http.request_timeout_ms', layers)} · Connect ${ms('http.connect_timeout_ms', layers)} · TLS ${ms('http.tls_timeout_ms', layers)}`,
     connections: `Keep-alive ${onOff('http.keep_alive', layers, 'on', 'off', true)} · Max redirects ${plain('http.max_redirects', layers, '10')} · Max conns/host ${plain('http.max_conns_per_host', layers, '100')}`,
-    cookies: `Cookies ${onOff('http.cookies_enabled', layers, 'enabled', 'disabled', true)}${resolveDebugRunValue('http.clear_cookies_per_iteration', layers).value ? ' (clear each iteration)' : ''} · Cache ${onOff('http.cache_enabled', layers, 'enabled', 'disabled', false)}`,
+    cookies: `Cookies ${onOff('http.cookies_enabled', layers, 'enabled', 'disabled', true)}${resolveDebugRunValue('http.clear_cookies_per_iteration', layers).value ? ' (clear each iteration)' : ''} · Cache ${httpCacheState(layers)}`,
     tls: `Min ${plain('http.tls.min_version', layers, '1.2')}${maxTLS.value ? ` · Max ${shown(maxTLS, String(maxTLS.value))}` : ''}${insecure.value ? ` · ${shown(insecure, 'Insecure skip verify')}` : ''}`,
     // formatOverrideValue drops user:password from a proxy URL.
     proxy: `${plain('http.proxy_mode', layers, 'direct')}${proxyURL.value ? ` (${shown(proxyURL, formatOverrideValue(proxyURL.value))})` : ''}`,

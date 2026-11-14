@@ -43,6 +43,19 @@ describe('debug run configuration', () => {
     expect(http.connections).toContain('Keep-alive off (session override)')
   })
 
+  it('reads the script simulate_cache as the effective HTTP cache state', () => {
+    const http = debugHttpRunConfiguration({ script: { base_url: '', browser_emulation: { cache: { simulate_cache: true } } }, engine: ENGINE })
+    expect(http.cookies).toContain('Cache enabled')
+    const off = debugHttpRunConfiguration({ script: { base_url: '', http: { cache_enabled: true }, browser_emulation: { cache: { simulate_cache: false } } }, engine: ENGINE })
+    expect(off.cookies).toContain('Cache disabled')
+  })
+
+  it('lets a session HTTP cache override win over the script simulate_cache', () => {
+    const session = setSessionOverride(undefined, 'http.cache_enabled', false)
+    const http = debugHttpRunConfiguration({ session, script: { base_url: '', browser_emulation: { cache: { simulate_cache: true } } }, engine: ENGINE })
+    expect(http.cookies).toContain('Cache disabled (session override)')
+  })
+
   it('shows the engine default, not 0 ms, for a zero timeout or max conns/host', () => {
     let session = setSessionOverride(undefined, 'http.request_timeout_ms', 0)
     session = setSessionOverride(session, 'http.max_conns_per_host', 0)

@@ -2,6 +2,7 @@ import { type RunLogicBlock, type ScriptDefinition } from '../types/scripts'
 import { useState } from 'react'
 import { RuntimeSectionIcon } from './RuntimeSectionIcon'
 import SecondsFromMillisecondsInput from './SecondsFromMillisecondsInput'
+import NetworkProfileRows from './runtimeTabs/NetworkProfileRows'
 import { KeyValueMapField, SelectField, UnsupportedStoredValue } from './RuntimeConfigFieldControls'
 import {
   formatContentChecks,
@@ -490,66 +491,20 @@ export function WebRuntimeCompatibilitySection({ script, sectionIsActive, onSele
             />
           </div>
           <div className="settings-sub-group" data-testid="web-runtime-network-profiles">
-            <h5>Network Profile Mix</h5>
+            <h5>Network profile mix</h5>
             <div className="cell-muted" style={{ marginBottom: 12 }}>
-              Distribute VUsers across weighted network conditions (e.g. 30% 3G / 70% 4G). Overrides the single profile above. Per-profile response metrics appear in results.
+              Distribute VUsers across weighted network conditions (e.g. 30% 3G / 70% 4G). A profile's mode and values replace the single profile above; a profile left on Inherit keeps it. Per-profile response metrics appear in results.
             </div>
-            {(script.config.web_runtime?.network_profiles || []).map((profile, i) => (
-              <div key={`net-profile-${i}`} className="form-grid" style={{ marginBottom: 8 }}>
-                <label>
-                  <span>Name</span>
-                  <input aria-label="Profile name" value={profile.name || ''}
-                    onChange={e => updateField('config.web_runtime', {
-                      ...script.config.web_runtime,
-                      network_profiles: (script.config.web_runtime?.network_profiles || []).map((p, idx) => idx === i ? { ...p, name: e.target.value } : p),
-                    })} />
-                </label>
-                <label>
-                  <span>Weight</span>
-                  <input type="number" min="1" aria-label="Profile weight" value={profile.weight || 0}
-                    onChange={e => updateField('config.web_runtime', {
-                      ...script.config.web_runtime,
-                      network_profiles: (script.config.web_runtime?.network_profiles || []).map((p, idx) => idx === i ? { ...p, weight: Number(e.target.value) } : p),
-                    })} />
-                </label>
-                <label>
-                  <span>Mode</span>
-                  <select value={profile.mode || 'custom'}
-                    onChange={e => updateField('config.web_runtime', {
-                      ...script.config.web_runtime,
-                      network_profiles: (script.config.web_runtime?.network_profiles || []).map((p, idx) => idx === i ? { ...p, mode: e.target.value } : p),
-                    })}>
-                    <option value="custom">Custom</option>
-                    <option value="preset">Preset</option>
-                    <option value="max">Maximum</option>
-                  </select>
-                </label>
-                <label>
-                  <span>Bandwidth (kbps)</span>
-                  <input type="number" aria-label="Profile bandwidth" value={profile.bandwidth_kbps || 0}
-                    onChange={e => updateField('config.web_runtime', {
-                      ...script.config.web_runtime,
-                      network_profiles: (script.config.web_runtime?.network_profiles || []).map((p, idx) => idx === i ? { ...p, bandwidth_kbps: Number(e.target.value) } : p),
-                    })} />
-                </label>
-                <label>
-                  <span>Latency (s)</span>
-                  <SecondsFromMillisecondsInput aria-label="Profile latency" valueMs={profile.latency_ms}
-                    onChangeMs={value => updateField('config.web_runtime', {
-                      ...script.config.web_runtime,
-                      network_profiles: (script.config.web_runtime?.network_profiles || []).map((p, idx) => idx === i ? { ...p, latency_ms: value ?? 0 } : p),
-                    })} />
-                </label>
-                <button type="button" className="btn btn-ghost" onClick={() => updateField('config.web_runtime', {
-                  ...script.config.web_runtime,
-                  network_profiles: (script.config.web_runtime?.network_profiles || []).filter((_, idx) => idx !== i),
-                })}>Remove</button>
-              </div>
-            ))}
-            <button type="button" className="btn btn-secondary" onClick={() => updateField('config.web_runtime', {
-              ...script.config.web_runtime,
-              network_profiles: [...(script.config.web_runtime?.network_profiles || []), { name: '', weight: 1, mode: 'custom' }],
-            })}>Add Network Profile</button>
+            <NetworkProfileRows
+              profiles={script.config.web_runtime?.network_profiles || []}
+              onChange={next => updateField('config.web_runtime', {
+                ...script.config.web_runtime,
+                network_profiles: next,
+              })}
+              rowClassName="form-grid"
+              addButtonClassName="btn btn-secondary"
+              removeButtonClassName="btn btn-ghost"
+            />
           </div>
           <div className="settings-sub-group">
             <h5>Streaming</h5>

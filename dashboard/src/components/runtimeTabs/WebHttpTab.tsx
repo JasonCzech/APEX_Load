@@ -1,9 +1,9 @@
 import {
   type ContentCheckConfig,
   type DFETransform,
-  type NetworkProfileWeight,
   type WebRuntimeConfig,
 } from '../../types/scripts'
+import NetworkProfileRows from './NetworkProfileRows'
 import { formatKeyValues, formatList, inheritedPlaceholder as inh, parseKeyValues, parseList } from '../runtimeFieldParsers'
 
 export interface WebHttpTabProps {
@@ -60,10 +60,6 @@ export default function WebHttpTab({ web, inheritedWeb, setWeb }: WebHttpTabProp
   const patchContentCheck = (index: number, next: Partial<ContentCheckConfig>) => {
     const updated = contentChecks.map((check, i) => (i === index ? { ...check, ...next } : check))
     patchWeb({ content_checks: updated })
-  }
-  const patchProfile = (index: number, next: Partial<NetworkProfileWeight>) => {
-    const updated = profiles.map((profile, i) => (i === index ? { ...profile, ...next } : profile))
-    patchWeb({ network_profiles: updated })
   }
   const patchTransform = (index: number, next: Partial<DFETransform>) => {
     const updated = chain.map((transform, i) => (i === index ? { ...transform, ...next } : transform))
@@ -220,26 +216,7 @@ export default function WebHttpTab({ web, inheritedWeb, setWeb }: WebHttpTabProp
       <div className="scenario-assignment-header">
         <div><h4>Network profile mix</h4></div>
       </div>
-      {profiles.map((profile, index) => (
-        <div className="scenario-browser-grid" key={`profile-${index}`}>
-          <label><span>Name</span><input className="settings-input" type="text" value={profile.name || ''} onChange={event => patchProfile(index, { name: event.target.value })} placeholder="profile name" /></label>
-          <label><span>Weight</span><input className="settings-input" type="number" min={0} value={profile.weight ?? ''} onChange={event => patchProfile(index, { weight: event.target.value === '' ? 0 : Number(event.target.value) })} placeholder="0" /></label>
-          <label>
-            <span>Preset</span>
-            <select className="settings-input" value={profile.preset || ''} onChange={event => patchProfile(index, { preset: event.target.value || undefined })}>
-              <option value="">Inherit</option>
-              <option value="56k">56k modem</option>
-              <option value="dsl">DSL</option>
-              <option value="t1">T1</option>
-              <option value="10mbps">10 Mbps</option>
-            </select>
-          </label>
-          <label><span>Bandwidth (kbps)</span><input className="settings-input" type="number" min={0} value={profile.bandwidth_kbps ?? ''} onChange={event => patchProfile(index, { bandwidth_kbps: event.target.value === '' ? undefined : Number(event.target.value) })} placeholder="Inherit" /></label>
-          <label><span>Latency (ms)</span><input className="settings-input" type="number" min={0} value={profile.latency_ms ?? ''} onChange={event => patchProfile(index, { latency_ms: event.target.value === '' ? undefined : Number(event.target.value) })} placeholder="Inherit" /></label>
-          <button type="button" className="link-button" onClick={() => patchWeb({ network_profiles: profiles.filter((_, i) => i !== index) })}>Remove</button>
-        </div>
-      ))}
-      <button type="button" className="btn btn-sm btn-secondary" onClick={() => patchWeb({ network_profiles: [...profiles, { name: '', weight: 1 }] })}>Add network profile</button>
+      <NetworkProfileRows profiles={profiles} onChange={next => patchWeb({ network_profiles: next.length ? next : undefined })} />
 
       <div className="scenario-assignment-header">
         <div><h4>Data formatting</h4></div>
