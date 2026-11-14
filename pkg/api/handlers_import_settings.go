@@ -5,6 +5,7 @@ import (
 	"context"
 	_ "embed"
 	"encoding/json"
+	"errors"
 	"fmt"
 	"log/slog"
 	"math"
@@ -119,9 +120,13 @@ type ImportSettingsChange struct {
 	Value     json.RawMessage `json:"value"`
 }
 type ImportSettingsRequest struct {
-	Script   *dsl.Script            `json:"script"`
-	Category string                 `json:"category"`
-	Changes  []ImportSettingsChange `json:"changes"`
+	Script *dsl.Script `json:"script"`
+	// ImportSessionID names the protected import candidate of a draft that
+	// carries no draft capability (a credential-free import). The apply
+	// replaces that candidate with the edited one so the commit still uses it.
+	ImportSessionID string                 `json:"import_session_id,omitempty"`
+	Category        string                 `json:"category"`
+	Changes         []ImportSettingsChange `json:"changes"`
 }
 type ImportSettingsResponse struct {
 	Script                    *dsl.Script                `json:"script"`
@@ -131,6 +136,10 @@ type ImportSettingsResponse struct {
 	Findings                  []importreview.Finding     `json:"findings"`
 	Readiness                 importreview.Readiness     `json:"readiness"`
 	SecretBindingRequirements []SecretBindingRequirement `json:"secret_binding_requirements"`
+	// ImportSessionID and ExpiresAt name the protected candidate that replaced
+	// the request's import_session_id; absent when none was replaced.
+	ImportSessionID string     `json:"import_session_id,omitempty"`
+	ExpiresAt       *time.Time `json:"expires_at,omitempty"`
 }
 
 // handleImportSettings applies one category atomically to the exact import draft.
@@ -184,16 +193,7 @@ func (s *Server) handleImportSettings(w http.ResponseWriter, r *http.Request) {
 		return
 	}
 
-	// Rebuild runtime coverage from the current draft; preserved source files remain untouched.
-	if draft.Metadata != nil && draft.Metadata.Import != nil && draft.Metadata.Import.Preserved["runtime_settings_parity"] != nil {
-		parity := buildValidationRuntimeSettingsParity(draft)
-		if len(parity) > 0 {
-			if draft.Metadata.Import.Preserved == nil {
-				draft.Metadata.Import.Preserved = map[string]any{}
-			}
-			draft.Metadata.Import.Preserved["runtime_settings_parity"] = parity
-		}
-	}
+	refreshImportSettingsParity(draft)
 	findings, err := importreview.RefreshDependencies(draft)
 	if err != nil {
 		writeError(w, 422, "Cannot evaluate draft dependencies")
@@ -231,8 +231,97 @@ func (s *Server) handleImportSettings(w http.ResponseWriter, r *http.Request) {
 			stripImportDraftAttestation(draft)
 		}
 	}
+	var sessionID string
+	var sessionExpiry *time.Time
+	if claim == nil && strings.TrimSpace(req.ImportSessionID) != "" {
+		id, expires, rotateErr := s.replaceImportSettingsCandidateSession(r, req)
+		if rotateErr != nil {
+			// The draft stays saveable through the legacy path; the client
+			// drops the session it sent, and the uploaded source is not kept.
+			slog.Warn("import settings could not replace the protected import candidate", "error", rotateErr)
+		} else {
+			sessionID = id
+			if !expires.IsZero() {
+				sessionExpiry = &expires
+			}
+		}
+	}
 	s.recordAuditEvent(r, "script.import.settings", "success", "script", draft.Name, draft.ProjectID, map[string]any{"category": req.Category, "changes": len(req.Changes)})
-	writeJSON(w, 200, ImportSettingsResponse{FidelityReport: report, Script: repairDisclosure(draft), ImportDraftExpiresAt: expiry, ValidationIssues: issues, Findings: findings, Readiness: readiness, SecretBindingRequirements: requirements})
+	writeJSON(w, 200, ImportSettingsResponse{FidelityReport: report, Script: repairDisclosure(draft), ImportDraftExpiresAt: expiry, ValidationIssues: issues, Findings: findings, Readiness: readiness, SecretBindingRequirements: requirements, ImportSessionID: sessionID, ExpiresAt: sessionExpiry})
+}
+
+// refreshImportSettingsParity rebuilds runtime coverage from the current
+// draft; preserved source files remain untouched.
+func refreshImportSettingsParity(draft *dsl.Script) {
+	if draft.Metadata != nil && draft.Metadata.Import != nil && draft.Metadata.Import.Preserved["runtime_settings_parity"] != nil {
+		parity := buildValidationRuntimeSettingsParity(draft)
+		if len(parity) > 0 {
+			if draft.Metadata.Import.Preserved == nil {
+				draft.Metadata.Import.Preserved = map[string]any{}
+			}
+			draft.Metadata.Import.Preserved["runtime_settings_parity"] = parity
+		}
+	}
+}
+
+// replaceImportSettingsCandidateSession applies the same settings to the
+// protected candidate named by req.ImportSessionID and registers the result
+// as a new candidate carrying the original upload and credential
+// requirements, then retires the old one. A protected commit uses the
+// candidate rather than the submitted draft, so without this the client must
+// drop the session after an apply and the uploaded source is not retained.
+func (s *Server) replaceImportSettingsCandidateSession(r *http.Request, req ImportSettingsRequest) (string, time.Time, error) {
+	script := req.Script
+	if script == nil || script.Metadata == nil || script.Metadata.Import == nil {
+		return "", time.Time{}, errors.New("draft has no import source")
+	}
+	profile := strings.ToLower(strings.TrimSpace(script.Metadata.Import.Source))
+	projectID := script.ProjectID
+	if authorized, scoped := authorizedProjectFromRequest(r); scoped {
+		projectID = authorized
+	}
+	candidate, claim, err := s.claimProtectedImportCandidateSession(r, profile, req.ImportSessionID, projectID)
+	if err != nil {
+		return "", time.Time{}, err
+	}
+	release := true
+	defer func() {
+		clearProtectedImportCandidate(candidate)
+		if release {
+			s.releaseImportCandidateClaim(claim)
+		}
+	}()
+	if _, batched := scriptBatch(candidate.Script); batched {
+		return "", time.Time{}, errors.New("batched import candidates are replaced by their batch")
+	}
+	draft, fieldErrors := applyImportSettingsWithContext(r.Context(), candidate.Script, req.Category, req.Changes)
+	if len(fieldErrors) > 0 {
+		return "", time.Time{}, fmt.Errorf("settings do not apply to the protected candidate: %v", fieldErrors)
+	}
+	refreshImportSettingsParity(draft)
+	if _, err := importreview.RefreshDependencies(draft); err != nil {
+		return "", time.Time{}, err
+	}
+	id, expiresAt, err := s.registerImportCandidateSessionInternal(
+		r,
+		profile,
+		draft,
+		candidate.CredentialRequirements,
+		importCandidateSource{Bytes: candidate.RawSource, Format: candidate.RawSourceFormat},
+		candidate.ExpirationDisabled,
+	)
+	if err != nil {
+		return "", time.Time{}, err
+	}
+	if strings.TrimSpace(id) == "" {
+		return "", time.Time{}, errors.New("protected import candidate was not created")
+	}
+	release = false
+	if err := s.completeImportCandidateClaim(r.Context(), claim); err != nil {
+		// The replacement is durable; the old candidate expires on its own.
+		slog.Warn("replaced protected import candidate was not retired", "error", err)
+	}
+	return id, expiresAt, nil
 }
 
 func applyImportSettings(source *dsl.Script, category string, changes []ImportSettingsChange) (*dsl.Script, map[string]string) {
@@ -623,9 +712,13 @@ type importSettingProjection struct {
 // projects it. These caps bound that work for one request whatever the shape
 // of the submitted values; the editor changes one entry at a time, far below
 // them.
+// The byte cap charges each probe its whole section, so a config section
+// larger than it would refuse even a one-field apply; the first
+// importSettingMinProbes probes therefore count only against the probe cap.
 const (
 	importSettingMaxProbes     = 512
 	importSettingMaxProbeBytes = 2 << 20
+	importSettingMinProbes     = 8
 )
 
 // importSettingProbeBudget counts the probe trees one request builds, stops
@@ -669,7 +762,7 @@ func (b *importSettingProbeBudget) charge(size int) bool {
 	}
 	b.probes++
 	b.bytes += size
-	if b.probes > importSettingMaxProbes || b.bytes > importSettingMaxProbeBytes {
+	if b.probes > importSettingMaxProbes || (b.probes > importSettingMinProbes && b.bytes > importSettingMaxProbeBytes) {
 		b.exhausted = true
 		return false
 	}

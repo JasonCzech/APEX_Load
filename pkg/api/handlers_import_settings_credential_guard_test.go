@@ -868,6 +868,30 @@ func TestImportSettingsCredentialPostCheckWorkIsBounded(t *testing.T) {
 	}
 }
 
+// The probe byte cap charges a probe its whole section, so it must not refuse
+// a one-field apply on a script whose config section alone exceeds the cap.
+func TestImportSettingsOneFieldApplyOnLargeConfigIsChecked(t *testing.T) {
+	pad := strings.Repeat("plain text ", 5800)
+	padded := func() (*dsl.Script, map[string]string) {
+		script, changed := importedCallbackHeaders(t, 1, 0)
+		for i := 0; i < 40; i++ {
+			key := fmt.Sprintf("x-pad-%d", i)
+			script.Config.HTTP.DefaultHeaders[key] = pad
+			changed[key] = pad
+		}
+		return script, changed
+	}
+	script, changed := padded()
+	if draft, errs := applyImportSettings(script, "all", headerChange(t, changed)); draft == nil || len(errs) != 0 {
+		t.Fatalf("one kept imported token on a large config rejected: %v", errs)
+	}
+	typed, changed := padded()
+	changed["x-callback-0"] = "https://g0.test/p?access_token=TypedNew0987654321fedcba"
+	if draft, errs := applyImportSettings(typed, "all", headerChange(t, changed)); draft != nil || errs["config.http.default_headers"] != "Use Credentials for sensitive values" {
+		t.Fatalf("newly typed token on a large config = draft %v errs %v, want the credential refusal", draft != nil, errs)
+	}
+}
+
 // The browser proxy username, like the HTTP one, is hidden by the import's
 // masking projection, so the editor offers it as a Credentials reference: a
 // typed username is refused, a reference is accepted, and the imported

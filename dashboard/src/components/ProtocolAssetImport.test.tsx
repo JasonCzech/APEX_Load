@@ -1644,6 +1644,42 @@ describe('ProtocolAssetImport', () => {
     }))
   })
 
+  it('keeps the protected OpenAPI candidate the server replaced after a runtime edit', async () => {
+    settingsRequest.mockImplementationOnce(async (_url, options) => {
+      const { script } = JSON.parse(options.body)
+      return { script, findings: [], readiness: {}, secret_binding_requirements: [], import_session_id: 'openapi-session-2', expires_at: '2099-07-26T12:30:00Z' }
+    })
+    await act(async () => root.render(<ProtocolAssetImport kind="openapi" projectId="project-1" />))
+    const fileInput = container.querySelector<HTMLInputElement>('input[type="file"]')!
+    await act(async () => {
+      Object.defineProperty(fileInput, 'files', { configurable: true, value: [new File(['{}'], 'orders.yaml', { type: 'application/yaml' })] })
+      fileInput.dispatchEvent(new Event('change', { bubbles: true }))
+    })
+    await act(async () => {
+      Array.from(container.querySelectorAll<HTMLButtonElement>('button')).find(button => button.textContent?.includes('Inspect & review'))?.click()
+    })
+    await flushPromises()
+
+    await act(async () => Array.from(container.querySelectorAll<HTMLLabelElement>('label'))
+      .find(label => label.textContent?.includes('unconfigured APEX settings'))?.querySelector('input')?.click())
+    await act(async () => Array.from(container.querySelectorAll<HTMLButtonElement>('.import-category-nav button')).find(button => button.textContent?.startsWith('Think time'))!.click())
+    await act(async () => Array.from(container.querySelectorAll<HTMLButtonElement>('button')).find(button => button.textContent === 'Edit Think time')!.click())
+    const thinkTimeInput = container.querySelector<HTMLInputElement>('[aria-label="Think time: Mean delay (ms)"]')!
+    await act(async () => setInputValue(thinkTimeInput, '1750'))
+    await act(async () => Array.from(container.querySelectorAll<HTMLButtonElement>('button')).find(button => button.textContent === 'Apply Think time')!.click())
+    await flushPromises()
+    const settingsCall = settingsRequest.mock.calls.find(call => call[0] === '/scripts/import/settings')
+    expect(JSON.parse(settingsCall![1].body).import_session_id).toBe('openapi-session-1')
+    const save = Array.from(container.querySelectorAll<HTMLButtonElement>('button'))
+      .find(button => button.textContent?.includes('Save draft'))
+    await act(async () => save?.click())
+    await flushPromises()
+
+    expect(apiMock.commitOpenAPIImport).toHaveBeenCalledWith(expect.objectContaining({
+      import_session_id: 'openapi-session-2',
+    }))
+  })
+
   it('renders DevWeb supported protocols and limitations from its support matrix', async () => {
     apiMock.getDevWebSupportMatrix.mockResolvedValueOnce({
       support_matrix: [

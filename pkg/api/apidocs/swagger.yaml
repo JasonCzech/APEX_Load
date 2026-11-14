@@ -389536,6 +389536,8 @@ paths:
                       path:
                         type: string
                       value: {}
+                import_session_id:
+                  type: string
                 script:
                   type: object
                   properties:
@@ -391491,6 +391493,10 @@ paths:
               schema:
                 type: object
                 properties:
+                  expires_at:
+                    type: string
+                    format: date-time
+                    nullable: true
                   fidelity_report:
                     type: object
                     additionalProperties: {}
@@ -391504,6 +391510,8 @@ paths:
                     type: string
                     format: date-time
                     nullable: true
+                  import_session_id:
+                    type: string
                   readiness:
                     type: object
                     description: 'Go type: importreview.Readiness'

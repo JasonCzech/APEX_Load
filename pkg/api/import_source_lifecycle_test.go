@@ -1262,3 +1262,104 @@ func TestProtectedImportSettingsApplyKeepsRetainedSourceForCommit(t *testing.T) 
 		t.Fatalf("retained source revisions = %#v, want the uploaded Postman source", revisions)
 	}
 }
+
+// A credential-free import carries no draft capability, so the dashboard keeps
+// the protected session instead. A settings apply must move that session to
+// the edited candidate, or the commit falls back to the legacy path and the
+// uploaded source is silently not retained.
+func TestProtectedImportSettingsApplyRotatesTokenlessSessionAndKeepsSource(t *testing.T) {
+	server, store, _ := newImportSourceLifecycleServer(t)
+	collection, err := json.Marshal(map[string]any{
+		"info": map[string]any{"name": "Credential-free settings rotation"},
+		"item": []any{map[string]any{
+			"name":    "Request",
+			"request": map[string]any{"method": "GET", "url": "https://api.example.test/plain"},
+		}},
+	})
+	if err != nil {
+		t.Fatal(err)
+	}
+	inspectBody, err := json.Marshal(map[string]any{"content": string(collection), "project_id": storage.DefaultProjectID})
+	if err != nil {
+		t.Fatal(err)
+	}
+	inspect := httptest.NewRecorder()
+	inspectRequest := httptest.NewRequest(http.MethodPost, "/api/v1/scripts/import/postman", bytes.NewReader(inspectBody))
+	inspectRequest.Header.Set("Content-Type", "application/json")
+	server.mux.ServeHTTP(inspect, inspectRequest)
+	if inspect.Code != http.StatusOK {
+		t.Fatalf("inspect status = %d body=%s", inspect.Code, inspect.Body.String())
+	}
+	var inspection protectedPostmanInspection
+	if err := json.Unmarshal(inspect.Body.Bytes(), &inspection); err != nil {
+		t.Fatal(err)
+	}
+	if inspection.ImportSessionID == "" || importDraftAttestationToken(&inspection.Script) != "" {
+		t.Fatalf("inspection session=%q token=%q, want a session and no draft capability",
+			inspection.ImportSessionID, importDraftAttestationToken(&inspection.Script))
+	}
+
+	applyBody, err := json.Marshal(ImportSettingsRequest{
+		Script:          &inspection.Script,
+		ImportSessionID: inspection.ImportSessionID,
+		Category:        "HTTP",
+		Changes:         []ImportSettingsChange{settingChange("config.http.request_timeout_ms", "2500")},
+	})
+	if err != nil {
+		t.Fatal(err)
+	}
+	apply := httptest.NewRecorder()
+	applyRequest := httptest.NewRequest(http.MethodPost, "/api/v1/scripts/import/settings", bytes.NewReader(applyBody))
+	applyRequest.Header.Set("Content-Type", "application/json")
+	server.mux.ServeHTTP(apply, applyRequest)
+	if apply.Code != http.StatusOK {
+		t.Fatalf("apply status = %d body=%s", apply.Code, apply.Body.String())
+	}
+	var applied ImportSettingsResponse
+	if err := json.Unmarshal(apply.Body.Bytes(), &applied); err != nil {
+		t.Fatal(err)
+	}
+	if applied.ImportSessionID == "" || applied.ImportSessionID == inspection.ImportSessionID || applied.ExpiresAt == nil {
+		t.Fatalf("apply session = %q expires %v, want a new protected session", applied.ImportSessionID, applied.ExpiresAt)
+	}
+
+	commitWith := func(sessionID string) *httptest.ResponseRecorder {
+		t.Helper()
+		body, err := json.Marshal(map[string]any{
+			"script":            applied.Script,
+			"import_session_id": sessionID,
+			"project_id":        storage.DefaultProjectID,
+		})
+		if err != nil {
+			t.Fatal(err)
+		}
+		recorder := httptest.NewRecorder()
+		request := httptest.NewRequest(http.MethodPost, "/api/v1/scripts/import/postman/save", bytes.NewReader(body))
+		request.Header.Set("Content-Type", "application/json")
+		server.mux.ServeHTTP(recorder, request)
+		return recorder
+	}
+	if stale := commitWith(inspection.ImportSessionID); stale.Code != http.StatusNotFound {
+		t.Fatalf("commit with the replaced session = %d body=%s, want 404", stale.Code, stale.Body.String())
+	}
+	commit := commitWith(applied.ImportSessionID)
+	if commit.Code != http.StatusCreated {
+		t.Fatalf("commit status = %d body=%s", commit.Code, commit.Body.String())
+	}
+	var result struct {
+		StoredScript *StoredScript `json:"stored_script"`
+	}
+	if err := json.Unmarshal(commit.Body.Bytes(), &result); err != nil || result.StoredScript == nil {
+		t.Fatalf("commit response = %s (%v)", commit.Body.String(), err)
+	}
+	if !strings.Contains(commit.Body.String(), `"request_timeout_ms":2500`) {
+		t.Fatalf("committed script lost the applied setting: %s", commit.Body.String())
+	}
+	revisions, err := store.ListImportSourceRevisions(result.StoredScript.ID, storage.DefaultProjectID)
+	if err != nil {
+		t.Fatal(err)
+	}
+	if len(revisions) != 1 || !revisions[0].Active || revisions[0].SourceFormat != "postman" {
+		t.Fatalf("retained source revisions = %#v, want the uploaded Postman source", revisions)
+	}
+}

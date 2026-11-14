@@ -1546,6 +1546,11 @@ export default function ProtocolAssetImport({ kind, initialFile, initialComparis
   const asyncAPIScriptPageStart = Math.floor(safeAsyncAPISelectedScriptIndex / ASYNCAPI_SCRIPT_PAGE_SIZE) * ASYNCAPI_SCRIPT_PAGE_SIZE
   const visibleAsyncAPIScripts = generatedScripts.slice(asyncAPIScriptPageStart, asyncAPIScriptPageStart + ASYNCAPI_SCRIPT_PAGE_SIZE)
   const reviewedScript = generatedScripts[selectedScriptIndex] || generatedScripts[0] || null
+  // A settings apply on a single-script OpenAPI or Postman draft replaces the
+  // protected candidate server side, so the commit keeps the uploaded source.
+  const settingsImportSessionId = (kind === 'openapi' || kind === 'postman') && generatedScripts.length <= 1 && !result?.import_session_ids?.length
+    ? activeProtectedImportSessionId(result)
+    : undefined
   const saveChoices = useImportSaveChoices(result?.existing_scripts)
   const actionCount = typeof stats?.converted_actions === 'number'
     ? stats.converted_actions
@@ -2988,11 +2993,24 @@ export default function ProtocolAssetImport({ kind, initialFile, initialComparis
             onTransportApplied={savedResult || asyncAPISelectedScriptSaved ? undefined : handleTransportApplied}
             onSettingsBusyChange={setSettingsEditing}
             settingsIdentity={String(selectedScriptIndex)}
+            settingsImportSessionId={settingsImportSessionId}
             onSettingsApplied={updated => {
               if (!result) return
               advanceReviewGeneration()
               const scripts = generatedScripts.length ? generatedScripts.map((entry, index) => index === selectedScriptIndex ? updated.script : entry) : [updated.script]
-              commitReviewMutation({ ...result, script: scripts[0], scripts, secret_binding_requirements: replaceSecretBindingRequirementsForScript(result.secret_binding_requirements, selectedScriptIndex, updated.script, (updated.secret_binding_requirements || []).map(requirement => ({ ...requirement, script_index: selectedScriptIndex }))), import_draft_expires_at: updated.import_draft_expires_at } as ProtocolImportResult, 'Settings applied. Run replay validation again before saving normally.')
+              const nextResult = { ...result, script: scripts[0], scripts, secret_binding_requirements: replaceSecretBindingRequirementsForScript(result.secret_binding_requirements, selectedScriptIndex, updated.script, (updated.secret_binding_requirements || []).map(requirement => ({ ...requirement, script_index: selectedScriptIndex }))), import_draft_expires_at: updated.import_draft_expires_at } as ProtocolImportResult
+              const replacedSession = settingsImportSessionId && updated.import_session_id ? updated.import_session_id : ''
+              if (replacedSession) {
+                // The server moved the protected candidate to a new session;
+                // keep the commit overrides recorded against the old one.
+                const current = protectedCommitOverridesRef.current.sessionId === settingsImportSessionId
+                  ? protectedCommitOverridesRef.current
+                  : { sessionId: '', secretBindings: {}, parameterizationSelectedIds: [] }
+                protectedCommitOverridesRef.current = { ...current, sessionId: replacedSession }
+                commitReviewMutation({ ...nextResult, import_session_id: replacedSession, expires_at: updated.expires_at } as ProtocolImportResult, 'Settings applied. Run replay validation again before saving normally.', { preserveProtectedCandidate: true })
+                return
+              }
+              commitReviewMutation(nextResult, 'Settings applied. Run replay validation again before saving normally.')
             }}
             settingsDisabled={asyncAPISelectedScriptSaved || Boolean(savedResult && !asyncAPIMultiScript)}
             sharedValues={asyncAPISelectedScriptSaved ? undefined : result.shared_values}
