@@ -63,6 +63,7 @@ var alwaysSensitiveHeaders = map[string]struct{}{
 	"x-xsrf-token":         {},
 	"x-session-id":         {},
 	"x-amz-security-token": {},
+	"x-jwt-assertion":      {},
 }
 
 var cookieHeaders = map[string]struct{}{
@@ -229,7 +230,9 @@ func SensitiveHeader(name string) bool {
 }
 
 // AlwaysSensitiveHeader reports whether a header is always protected by scrub
-// policy, excluding cookies whose treatment is separately configurable.
+// policy, excluding cookies whose treatment is separately configurable. It is
+// case-insensitive: gRPC metadata keys are lower case and HTTP names arrive in
+// any case, so a name classified in one spelling is classified in all.
 func AlwaysSensitiveHeader(name string) bool {
 	lower := strings.ToLower(strings.TrimSpace(name))
 	if _, ok := alwaysSensitiveHeaders[lower]; ok {
@@ -238,7 +241,33 @@ func AlwaysSensitiveHeader(name string) bool {
 	if CookieHeader(lower) {
 		return false
 	}
-	return SensitiveName(name)
+	return qualifiedKeyHeader(lower) || SensitiveName(name)
+}
+
+// qualifiedKeyHeaderWords qualify a final "key" header part as an API key:
+// Azure APIM's Ocp-Apim-Subscription-Key, Azure Functions' x-functions-key,
+// license, signing, encryption, master, account and shared keys.
+var qualifiedKeyHeaderWords = map[string]struct{}{
+	"subscription": {}, "functions": {}, "function": {}, "license": {}, "signing": {},
+	"encryption": {}, "master": {}, "account": {}, "shared": {},
+}
+
+// qualifiedKeyHeader reports a lower-case header name whose last part is
+// "key" and whose part before it names an API key (qualifiedKeyHeaderWords,
+// or a vendor API such as x-rapidapi-key). A bare *-key name (Idempotency-Key,
+// Sec-WebSocket-Key, x-partition-key) is not a credential.
+func qualifiedKeyHeader(lower string) bool {
+	parts := strings.FieldsFunc(lower, func(r rune) bool {
+		return r == '-' || r == '_' || r == '.' || r == ' '
+	})
+	if len(parts) < 2 || parts[len(parts)-1] != "key" {
+		return false
+	}
+	qualifier := parts[len(parts)-2]
+	if _, ok := qualifiedKeyHeaderWords[qualifier]; ok {
+		return true
+	}
+	return strings.HasSuffix(qualifier, "api")
 }
 
 // CookieHeader reports whether name carries HTTP cookie state.

@@ -454,10 +454,12 @@ func runtimeFreeTextSecretBearing(key, value string, capability bool) bool {
 // credentialCapabilityTails are the final name parts of the Appium
 // capabilities device clouds read credentials from: BrowserStack's legacy
 // browserstack.key, Sauce/LambdaTest accessKey, TestObject's
-// testobject_api_key, and token, secret and password forms.
+// testobject_api_key, token, secret and password forms, and the Appium device
+// unlock secret (appium:unlockKey).
 var credentialCapabilityTails = map[string]bool{
 	"key": true, "accesskey": true, "apikey": true, "token": true, "accesstoken": true,
 	"authtoken": true, "secret": true, "password": true, "passwd": true, "pwd": true,
+	"unlockkey": true,
 }
 
 // credentialCapabilityKey reports a capability name whose final dotted or
@@ -483,13 +485,18 @@ func credentialCapabilityKey(key string) bool {
 // {{secret.NAME}} reference (the documented device-cloud form
 // https://{{secret.USER}}:{{secret.KEY}}@hub/...) holds no secret material,
 // the same rule the execution-plan check applies; literal material beside a
-// reference, or a reserved reference, is still secret-bearing.
+// reference, or a reserved reference, is still secret-bearing. A literal
+// signature stays secret-bearing when another pair is a reference
+// (?sv=..&sig=LITERAL&st={{secret.X}}): reference pairs are set aside before
+// the signature check, not the whole URL.
 func runtimeURLSecretBearing(value string) bool {
 	if maskURLSecrets(value) != value {
 		return executionPlanURLCarriesTypedCredential(value)
 	}
 	if runtimeOverrideAnySecretPattern.MatchString(value) {
-		return false
+		literal := runtimeOverrideSecretReferencePattern.ReplaceAllString(urlWithoutReferenceParams(value), "")
+		literal = runtimeOverrideAnySecretPattern.ReplaceAllString(literal, "")
+		return sensitiveEnvValue(literal)
 	}
 	return sensitiveEnvValue(value)
 }
@@ -571,6 +578,11 @@ func protectRuntimeProtocolSecrets(o *RuntimeSettingsOverride, protect func(path
 			return fmt.Errorf("runtime override %s is a masked credential broker that no longer matches a saved broker because the broker list changed; re-enter the credential brokers", leaf.path)
 		}
 		sensitive := runtimeCredentialLeafSecretBearing(leaf)
+		if leaf.kind == runtimeCredentialHeader {
+			// The plan write rule's header classifier: an Authorization
+			// scheme followed by one project reference is stored verbatim.
+			sensitive = runtimeHeaderCarriesTypedCredential(leaf.key, value)
+		}
 		if sensitive && leaf.inAnyList && !runtimeOverrideExactSecretPattern.MatchString(strings.TrimSpace(value)) {
 			// The engine resolves references in capability maps, not in
 			// capability lists, so a protected value there would never run.
@@ -980,8 +992,9 @@ func executionPlanProtocolCredentials(overrides *RuntimeSettingsOverride, add fu
 				add(leaf.path, value, false, leaf.location...)
 			}
 		case runtimeCredentialURL:
-			typedSignature := sensitiveEnvValue(value) && !runtimeOverrideAnySecretPattern.MatchString(value)
-			if executionPlanURLCarriesTypedCredential(value) || typedSignature || textHasReservedRuntimeSecretReference(value) {
+			// The run-side rule (runtimeURLSecretBearing), so a URL the plan
+			// stores is one test creation accepts.
+			if runtimeURLSecretBearing(value) || textHasReservedRuntimeSecretReference(value) {
 				// Mask component-wise only where the URL masker places the
 				// credential; otherwise redact the whole value.
 				add(leaf.path, value, maskURLSecrets(value) != value, leaf.location...)
@@ -991,7 +1004,7 @@ func executionPlanProtocolCredentials(overrides *RuntimeSettingsOverride, add fu
 				add(leaf.path, value, false, leaf.location...)
 			}
 		case runtimeCredentialHeader:
-			if executionPlanHeaderNeedsReference(leaf.key, value) || textHasReservedRuntimeSecretReference(value) {
+			if runtimeHeaderCarriesTypedCredential(leaf.key, value) || textHasReservedRuntimeSecretReference(value) {
 				add(leaf.path, value, false, leaf.location...)
 			}
 		case runtimeCredentialFreeText:

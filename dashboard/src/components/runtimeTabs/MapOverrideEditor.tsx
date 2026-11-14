@@ -1,7 +1,7 @@
 import { useRef, useState } from 'react'
 
-import { isSensitiveCredentialPreviewHeader } from '../credentialPreviewPolicy'
 import { isCredentialCapabilityKey, isSensitiveSettingName } from '../runtime-settings/protocolCredentialLeaves'
+import { isRuntimeSensitiveHeader } from '../runtime-settings/runtimeCredentialNames'
 import { REDACTED_SECRET } from '../runtime-settings/scenarioOverrideValues'
 import { type ProtocolOverrideFieldSpec } from '../runtime-settings/protocolOverrideFieldSpecs'
 
@@ -42,7 +42,7 @@ function credentialKey(spec: ProtocolOverrideFieldSpec, key: string): boolean {
   if (!name) return false
   switch (spec.credentialKeys) {
     case 'setting': return isSensitiveSettingName(name)
-    case 'header': return isSensitiveCredentialPreviewHeader(name)
+    case 'header': return isRuntimeSensitiveHeader(name)
     case 'capability': return isSensitiveSettingName(name) || isCredentialCapabilityKey(name)
     default: return false
   }

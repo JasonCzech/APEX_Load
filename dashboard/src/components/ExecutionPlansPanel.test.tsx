@@ -1136,11 +1136,12 @@ describe('ExecutionPlansPanel', () => {
       expect(saved.entries[0].runtime_overrides).toBeUndefined()
     })
 
-    it('round-trips a SOAP credential reference and refuses a typed SOAP password', async () => {
+    it('round-trips a SOAP credential reference and refuses a masked SOAP password', async () => {
       const soap = { version: '1.2', ws_security: { username_token: { username: 'svc', password: '{{secret.SOAP_PASSWORD}}' } } }
       await openEditor([
         { order: 0, scenario_id: 's1', enabled: true, runtime_overrides: { soap: structuredClone(soap), pacing: { type: 'fixed_delay', delay_ms: 5 } } },
-        { order: 1, scenario_id: 's2', enabled: true, runtime_overrides: { soap: { ws_security: { username_token: { username: 'svc', password: 'hunter2' } } }, pacing: { type: 'fixed_delay', delay_ms: 5 } } },
+        // A plan read returns a legacy row's typed password as the mask.
+        { order: 1, scenario_id: 's2', enabled: true, runtime_overrides: { soap: { ws_security: { username_token: { username: 'svc', password: '[REDACTED]' } } }, pacing: { type: 'fixed_delay', delay_ms: 5 } } },
       ])
       let dialog = await openEntryRuntime(1)
       await clickIn(dialog, 'Clear Pacing override')
@@ -1153,7 +1154,7 @@ describe('ExecutionPlansPanel', () => {
       const saved = await savePlan()
       expect(saved.entries[0].runtime_overrides).toEqual({ soap, override_fields: ['soap'] })
       // The refused edit was not applied; the stored row is kept as it was.
-      expect(saved.entries[1].runtime_overrides).toEqual({ soap: { ws_security: { username_token: { username: 'svc', password: 'hunter2' } } }, pacing: { type: 'fixed_delay', delay_ms: 5 } })
+      expect(saved.entries[1].runtime_overrides).toEqual({ soap: { ws_security: { username_token: { username: 'svc', password: '[REDACTED]' } } }, pacing: { type: 'fixed_delay', delay_ms: 5 } })
     })
 
     it('shows the SOAP tab so a typed SOAP password can be replaced with a reference', async () => {

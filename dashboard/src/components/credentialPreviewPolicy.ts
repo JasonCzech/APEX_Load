@@ -2,15 +2,15 @@
 // every client preview can share one conservative classifier without importing
 // credential-bearing source data or duplicating regular expressions.
 const sensitiveCredentialNames = new Set([
-  'accesskey', 'accesskeyid', 'accesstoken', 'accountkey', 'acktoken', 'apikey',
+  'accesskey', 'accesskeyid', 'accesstoken', 'accountkey', 'acktoken', 'apikey', 'apitoken',
   'auth', 'authentication', 'authorization', 'basicauth',
   'clientsecret', 'connectionstring', 'cookie', 'credential', 'credentials', 'csrf',
   'csrftoken', 'deliverytag', 'dsn', 'idsecret', 'idtoken',
   'jmssettlementtoken', 'locktoken', 'password', 'pass', 'passcode', 'passphrase', 'passwd',
-  'privatekey', 'proxyauthorization', 'pwd', 'receipthandle',
+  'privatekey', 'proxyauthorization', 'pw', 'pwd', 'receipthandle',
   'refreshtoken', 'sas', 'saskey', 'sassignature', 'secret',
   'secretaccesskey', 'sharedaccesskey', 'sharedaccesssignature',
-  'session', 'sessionid', 'sessiontoken', 'sid',
+  'session', 'sessionid', 'sessiontoken', 'sid', 'storagestate',
   'settlementtoken', 'signature', 'token', 'xsrf', 'xsrftoken',
 ])
 

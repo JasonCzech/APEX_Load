@@ -19,13 +19,23 @@ import (
 	"github.com/jasonczech/apexload/pkg/storage"
 )
 
-// Execution plan entries store runtime_overrides as written: plans have no
-// protect/mask/reconcile pass. So every secret-bearing field the run-side mask
-// covers (runtime_mask.go) must be empty or hold an exact {{secret.NAME}}
-// reference to a project credential, never a typed value and never a
-// controller-reserved APEX_RUNTIME_OVERRIDE_* name. This mirrors the
-// dashboard's planEntryTypedCredentialPaths (executionPlanRuntimeSecrets.ts)
-// so API and MCP callers get the same rule.
+// Execution plan entries store runtime_overrides as written: a plan write has
+// no protect/reconcile pass (a plan read masks only typed credentials of rows
+// stored before this rule; maskExecutionPlanForResponse). So every
+// secret-bearing field the run-side protect pass covers must be empty or hold
+// only references to project credentials, never a typed value and never a
+// controller-reserved APEX_RUNTIME_OVERRIDE_* name.
+//
+// The write rule and the run-side protect pass share one classifier per
+// carrier: runtimeHeaderCarriesTypedCredential, runtimeEnvCarriesTypedCredential,
+// runtimeRootURLCarriesTypedCredential and, for the native protocol sections,
+// runtimeURLSecretBearing. A value they accept (one exact reference, an
+// Authorization scheme followed by one, a Cookie of references, a URL whose
+// every credential part is one) is stored and run verbatim; the engine
+// resolves the embedded references and registers each resolved value for
+// redaction. The dashboard's planEntryTypedCredentialPaths
+// (executionPlanRuntimeSecrets.ts) mirrors this rule, pinned by the shared
+// vectors in testdata/runtime_credential_vectors.json.
 
 var executionPlanSchemedValuePattern = regexp.MustCompile(`(?i)^(bearer|basic|apikey|token|digest|negotiate|ntlm)\s+(.+)$`)
 var executionPlanAuthorityPattern = regexp.MustCompile(`(?i)^(?:[a-z][a-z0-9+.-]*://)?([^/?#\s]*)@[^/?#\s]`)
@@ -83,9 +93,15 @@ func executionPlanURLCarriesTypedCredential(raw string) bool {
 	}
 	// Whatever the run-side mask would still redact, once each query or
 	// fragment value that is a reference is set aside, is a typed credential.
-	// A pair is set aside only when its whole value, up to the next separator
-	// or the end, is the reference: "token={{secret.T}}hunter2" keeps its typed
-	// suffix in the value and stays a credential.
+	neutral := urlWithoutReferenceParams(rest)
+	return maskURLSecrets(neutral) != neutral
+}
+
+// urlWithoutReferenceParams sets aside each query or fragment pair whose
+// value is one exact non-reserved project reference. A pair is set aside only
+// when its whole value, up to the next separator or the end, is the
+// reference: "token={{secret.T}}hunter2" keeps its typed suffix and stays.
+func urlWithoutReferenceParams(rest string) string {
 	var neutral strings.Builder
 	last := 0
 	for _, match := range executionPlanReferenceParamPattern.FindAllStringIndex(rest, -1) {
@@ -103,20 +119,47 @@ func executionPlanURLCarriesTypedCredential(raw string) bool {
 		last = end
 	}
 	neutral.WriteString(rest[last:])
-	return maskURLSecrets(neutral.String()) != neutral.String()
+	return neutral.String()
 }
 
-func executionPlanHeaderNeedsReference(name, value string) bool {
+// runtimeHeaderCarriesTypedCredential reports an HTTP header (or gRPC
+// metadata) value that holds credential material other than project
+// references. It is the one header rule of the plan write check and the
+// run-side protect pass. A Cookie holds none when it is one exact reference
+// or every pair's value is one; any other credential-named or
+// credential-shaped header when it is one exact reference or an
+// Authorization scheme followed by one ("Bearer {{secret.API_TOKEN}}").
+func runtimeHeaderCarriesTypedCredential(name, value string) bool {
 	if strings.TrimSpace(value) == "" {
 		return false
 	}
 	if strings.EqualFold(strings.TrimSpace(name), "Cookie") {
-		return !executionPlanCookieOfReferences(value)
+		return !isExecutionPlanSecretReference(value) && !executionPlanCookieOfReferences(value)
 	}
 	if runtimeHTTPHeaderSecretBearing(name, value) {
 		return !isExecutionPlanSchemedSecretReference(value)
 	}
 	return false
+}
+
+// runtimeEnvCarriesTypedCredential reports an env value that holds credential
+// material other than project references, by its key (under sensitiveKey,
+// the rule the row is classified by) or its shape. One exact reference, or an
+// Authorization scheme followed by one, holds none.
+func runtimeEnvCarriesTypedCredential(key, value string, sensitiveKey func(string) bool) bool {
+	if strings.TrimSpace(value) == "" || isExecutionPlanSchemedSecretReference(value) {
+		return false
+	}
+	return sensitiveKey(key) || sensitiveEnvValue(value)
+}
+
+// runtimeRootURLCarriesTypedCredential reports a base_url, http.proxy.url or
+// browser proxy server whose userinfo or credential query/fragment values
+// (the parts maskURLSecrets redacts) hold material other than project
+// references. A URL whose every such part is one exact non-reserved
+// reference holds none.
+func runtimeRootURLCarriesTypedCredential(value string) bool {
+	return maskURLSecrets(value) != value && executionPlanURLCarriesTypedCredential(value)
 }
 
 func executionPlanVMParameterNeedsReference(parameter string) bool {
@@ -174,7 +217,7 @@ func executionPlanTypedCredentials(overrides *RuntimeSettingsOverride) []executi
 		}
 	}
 	requireCleanURL := func(path, value string, location ...any) {
-		if executionPlanURLCarriesTypedCredential(value) {
+		if runtimeRootURLCarriesTypedCredential(value) {
 			add(path, value, true, location...)
 		}
 	}
@@ -189,12 +232,12 @@ func executionPlanTypedCredentials(overrides *RuntimeSettingsOverride) []executi
 		requireCleanURL("http.proxy.url", http.Proxy.URL, "http", "proxy", "url")
 		requireCleanURL("http.proxy.pac_url", http.Proxy.PACURL, "http", "proxy", "pac_url")
 		for name, value := range http.DefaultHeaders {
-			if executionPlanHeaderNeedsReference(name, value) {
+			if runtimeHeaderCarriesTypedCredential(name, value) {
 				add("http.default_headers."+name, value, false, "http", "default_headers", executionPlanMapKey(name))
 			}
 		}
 		for index, header := range http.DefaultHeaderList {
-			if executionPlanHeaderNeedsReference(header.Name, header.Value) {
+			if runtimeHeaderCarriesTypedCredential(header.Name, header.Value) {
 				add("http.default_header_list."+header.Name, header.Value, false, "http", "default_header_list", index, "value")
 			}
 		}
@@ -228,10 +271,7 @@ func executionPlanTypedCredentials(overrides *RuntimeSettingsOverride) []executi
 	}
 	executionPlanProtocolCredentials(overrides, add)
 	for key, value := range overrides.Env {
-		if strings.TrimSpace(value) == "" || isExecutionPlanSchemedSecretReference(value) {
-			continue
-		}
-		if sensitiveEnvKey(key) || sensitiveEnvValue(value) {
+		if runtimeEnvCarriesTypedCredential(key, value, sensitiveEnvKey) {
 			add("env."+key, value, false, "env", executionPlanMapKey(key))
 		}
 	}

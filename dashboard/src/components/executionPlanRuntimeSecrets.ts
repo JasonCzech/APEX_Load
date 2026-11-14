@@ -1,22 +1,27 @@
 import type { PartialRuntimeSettingsOverride } from '../types/runtimeSettings'
-import { isSensitiveCredentialPreviewName } from './credentialPreviewPolicy'
 import {
   CREDENTIAL_SHAPED_TEXT as CREDENTIAL_SHAPED_VALUE,
   headerNeedsReference,
+  isCredentialShapedValue,
   isProjectSecretReference as isPlanSecretReference,
   isSchemedProjectSecretReference as isSchemedSecretReference,
+  isSensitiveSettingName,
   protocolPlanTypedCredentialPaths,
   urlCarriesTypedCredential,
 } from './runtime-settings/protocolCredentialLeaves'
+import { isRuntimeSensitiveName } from './runtime-settings/runtimeCredentialNames'
 
 /**
- * Execution plan entries store runtime_overrides as written: plans have no
- * protect/mask/reconcile pass (pkg/api/execution_plan_service.go). So every
- * secret-bearing field the run-side mask covers (pkg/api/runtime_mask.go) must
- * hold an exact {{secret.NAME}} reference to a project credential, never a
- * typed value and never a controller-reserved APEX_RUNTIME_OVERRIDE_* name.
- * The reference, header, cookie and URL checks are the shared ones the native
- * protocol sections use (protocolCredentialLeaves), so both agree.
+ * Execution plan entries store runtime_overrides as written: a plan write has
+ * no protect/reconcile pass (pkg/api/execution_plan_runtime_secrets.go). So
+ * every secret-bearing field the run-side protect pass covers must hold only
+ * references to project credentials, never a typed value and never a
+ * controller-reserved APEX_RUNTIME_OVERRIDE_* name. A value of references only
+ * (one exact reference, "Bearer {{secret.T}}", a Cookie of references, a URL
+ * whose credential parts are references) is stored and run as written. The
+ * reference, header, cookie and URL checks are the shared ones the native
+ * protocol sections use (protocolCredentialLeaves), and the server's own
+ * vectors (pkg/api/testdata/runtime_credential_vectors.json) pin both sides.
  */
 
 /** A -Dname=value VM parameter whose name or value carries a credential. */
@@ -25,7 +30,7 @@ function vmParameterNeedsReference(parameter: string): boolean {
   if (property) {
     const [, name, value] = property
     if (!value.trim() || isSchemedSecretReference(value)) return false
-    return isSensitiveCredentialPreviewName(name) || CREDENTIAL_SHAPED_VALUE.test(value.trim()) || urlCarriesTypedCredential(value)
+    return isRuntimeSensitiveName(name) || CREDENTIAL_SHAPED_VALUE.test(value.trim()) || urlCarriesTypedCredential(value)
   }
   return CREDENTIAL_SHAPED_VALUE.test(parameter.trim())
 }
@@ -88,7 +93,7 @@ export function planEntryTypedCredentialPaths(overrides?: PartialRuntimeSettings
 
   for (const [key, value] of Object.entries(overrides.env ?? {})) {
     if (!value || !value.trim() || isSchemedSecretReference(value)) continue
-    if (isSensitiveCredentialPreviewName(key) || CREDENTIAL_SHAPED_VALUE.test(value.trim()) || urlCarriesTypedCredential(value)) paths.push(`env.${key}`)
+    if (isSensitiveSettingName(key) || isCredentialShapedValue(value)) paths.push(`env.${key}`)
   }
   return paths
 }

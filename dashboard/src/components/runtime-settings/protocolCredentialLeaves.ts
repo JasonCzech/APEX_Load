@@ -1,5 +1,6 @@
 import type { RuntimeProtocolOverrideSections, RuntimeProtocolSectionKey } from '../../types/runtimeSettings'
-import { isSensitiveCredentialPreviewHeader, isSensitiveCredentialPreviewName } from '../credentialPreviewPolicy'
+import { REDACTED_SECRET as REDACTED } from './scenarioOverrideValues'
+import { isRuntimeSensitiveEnvKey, isRuntimeSensitiveHeader, isRuntimeSensitiveName } from './runtimeCredentialNames'
 
 // Client mirror of the native protocol credential leaves
 // (pkg/api/runtime_protocol_sections.go runtimeProtocolCredentialLeaves): which
@@ -35,25 +36,27 @@ export interface ProtocolCredentialLeaf {
   capability?: boolean
 }
 
-const REDACTED = '[REDACTED]'
 const EXACT_REFERENCE = /^\{\{\s*secret\.([A-Za-z0-9_.-]{1,249})\s*\}\}$/
 const ANY_REFERENCE = /\{\{\s*secret\.([A-Za-z0-9_.-]{1,249})\s*\}\}/g
 const RESERVED_PREFIX = 'APEX_RUNTIME_OVERRIDE_'
 const LOGICAL_SECRET_NAME = /^[A-Za-z0-9_.-]{1,249}$/
-/** sensitiveEnvValue's credential shapes. */
-export const CREDENTIAL_SHAPED_TEXT = /^(bearer|basic|apikey)\s|sharedaccesskey=|accountkey=|sig=|^(AKIA|ASIA)[A-Z0-9]{12,}/i
+/** sensitiveEnvValue's credential shapes (the AWS key id rule is case-sensitive, as on the server). */
+const CREDENTIAL_SHAPED_TEXT_INSENSITIVE = /^(bearer|basic|apikey)\s|sharedaccesskey=|accountkey=|sig=/i
+const AWS_ACCESS_KEY_ID = /^(AKIA|ASIA).{12,}/
+export const CREDENTIAL_SHAPED_TEXT = {
+  test: (value: string): boolean => CREDENTIAL_SHAPED_TEXT_INSENSITIVE.test(value) || AWS_ACCESS_KEY_ID.test(value),
+}
 /** A credential-named assignment inside free text (JAAS password="x", DSN password=x). */
 const CREDENTIAL_ASSIGNMENT = /([A-Za-z0-9_.-]+)\s*=\s*(?:"([^"]*)"|'([^']*)'|([^\s;&,"']+))/g
-/** Legacy env-key DSN markers (legacySensitiveEnvKey). */
-const DSN_KEY_MARKERS = ['database_url', 'db_url', 'jdbc_url', 'redis_url', 'cache_url', 'broker_url', 'amqp_url', 'dsn', 'connection_string']
-const CAPABILITY_CREDENTIAL_TAILS = new Set(['key', 'accesskey', 'apikey', 'token', 'accesstoken', 'authtoken', 'secret', 'password', 'passwd', 'pwd'])
+const CAPABILITY_CREDENTIAL_TAILS = new Set(['key', 'accesskey', 'apikey', 'token', 'accesstoken', 'authtoken', 'secret', 'password', 'passwd', 'pwd', 'unlockkey'])
 
 function decodeSafely(value: string): string {
   try { return decodeURIComponent(value.replace(/\+/g, '%20')) } catch { return value }
 }
 
+/** engine.NormalizeLogicalSecretName: dots and hyphens are underscore aliases. */
 function normalizedSecretName(name: string): string {
-  return name.trim().toUpperCase()
+  return name.trim().toUpperCase().replace(/[.-]/g, '_')
 }
 
 /** One exact {{secret.NAME}} reference to a project credential (never a controller-reserved one). */
@@ -81,11 +84,9 @@ export function isSchemedProjectSecretReference(value: string): boolean {
   return Boolean(schemed && isProjectSecretReference(schemed[2]))
 }
 
-/** sensitiveEnvKey: a credential name, or a DSN/connection-string style name. */
+/** sensitiveEnvKey: a credential name, a readable one (API_TKN), or a DSN/connection-string style name. */
 export function isSensitiveSettingName(name: string): boolean {
-  if (isSensitiveCredentialPreviewName(name)) return true
-  const normalized = name.trim().toLowerCase().replace(/[-. ]/g, '_')
-  return DSN_KEY_MARKERS.some(marker => normalized === marker || normalized.endsWith(`_${marker}`))
+  return isRuntimeSensitiveEnvKey(name)
 }
 
 /** credentialCapabilityKey: an Appium capability whose final segment names a credential (browserstack.key). */
@@ -119,9 +120,29 @@ export function urlCarriesTypedCredential(raw: string): boolean {
     const name = decodeSafely(pair.slice(0, separator))
     const paramValue = decodeSafely(pair.slice(separator + 1))
     if (!paramValue || isProjectSecretReference(paramValue)) continue
-    if (isSensitiveCredentialPreviewName(name) || /^(sig|key|code|access_token|api_key)$/i.test(name)) return true
+    // The server's query-name rule (sensitiveEnvValue, cliSensitiveQueryKey):
+    // a credential name, sig or a *signature name. A bare key= or code= is
+    // not one by name.
+    if (isRuntimeSensitiveName(name) || /^sig$|signature$/i.test(name.trim())) return true
   }
   return false
+}
+
+/** urlWithoutReferenceParams: the URL with each query/fragment pair whose whole value is a project reference set aside. */
+function withoutReferenceParams(value: string): string {
+  return value.replace(/([?&#;])[^=&#;?]*=(\{\{\s*secret\.[^}]*\}\})(?=$|[&;#])/g, (pair, separator: string, reference: string) =>
+    isProjectSecretReference(reference) ? separator : pair)
+}
+
+/**
+ * runtimeURLSecretBearing: a native protocol URL is credential material when
+ * its userinfo or credential query values are typed, or when a signature
+ * (sig=) or other credential shape sits outside its reference pairs.
+ */
+export function protocolURLSecretBearing(value: string): boolean {
+  if (urlCarriesTypedCredential(value)) return true
+  const literal = withoutReferenceParams(value).replace(new RegExp(ANY_REFERENCE.source, 'g'), '')
+  return isCredentialShapedValue(literal)
 }
 
 /** executionPlanCookieOfReferences: every cookie pair's value is a project reference. */
@@ -134,15 +155,16 @@ export function isCookieOfProjectReferences(value: string): boolean {
 }
 
 /**
- * executionPlanHeaderNeedsReference: a header (or gRPC metadata) value that must
- * be a project reference and is not. A Cookie passes when every pair's value is
- * one; a credential-named or credential-shaped header when it is one (an
- * Authorization scheme followed by one counts).
+ * runtimeHeaderCarriesTypedCredential: a header (or gRPC metadata) value that
+ * holds credential material other than project references. A Cookie passes
+ * when it is one reference or every pair's value is one; a credential-named
+ * (server name rule, any letter case) or credential-shaped header when it is
+ * one (an Authorization scheme followed by one counts).
  */
 export function headerNeedsReference(name: string, value: string): boolean {
   if (!value.trim()) return false
-  if (/^cookie$/i.test(name.trim())) return !isCookieOfProjectReferences(value)
-  if (isSensitiveCredentialPreviewHeader(name) || CREDENTIAL_SHAPED_TEXT.test(value.trim())) return !isSchemedProjectSecretReference(value)
+  if (/^cookie$/i.test(name.trim())) return !isProjectSecretReference(value) && !isCookieOfProjectReferences(value)
+  if (isRuntimeSensitiveHeader(name) || isCredentialShapedValue(value) || hasReservedSecretReference(value)) return !isSchemedProjectSecretReference(value)
   return false
 }
 
@@ -169,7 +191,7 @@ export function textCarriesCredential(text: string): boolean {
   for (const match of text.matchAll(CREDENTIAL_ASSIGNMENT)) {
     const value = match[2] ?? match[3] ?? match[4] ?? ''
     if (!value || isProjectSecretReference(value)) continue
-    if (isSensitiveCredentialPreviewName(match[1])) return true
+    if (isRuntimeSensitiveName(match[1])) return true
   }
   return false
 }
@@ -213,12 +235,11 @@ export function protocolLeafSecretBearing(leaf: ProtocolCredentialLeaf): boolean
     case 'identity':
       return Boolean(leaf.active) || isCredentialShapedValue(value)
     case 'url':
-      if (urlCarriesTypedCredential(value)) return true
-      return !hasAnySecretReference(value) && isCredentialShapedValue(value)
+      return protocolURLSecretBearing(value)
     case 'free_text':
       return freeTextSecretBearing(leaf.key ?? '', value, leaf.capability)
     case 'header':
-      return isSensitiveCredentialPreviewHeader(leaf.key ?? '') || isCredentialShapedValue(value)
+      return isRuntimeSensitiveHeader(leaf.key ?? '') || isCredentialShapedValue(value)
     default:
       return false
   }
@@ -387,9 +408,7 @@ export function protocolPlanTypedCredentialPaths(row: RuntimeProtocolOverrideSec
         typed = !isProjectSecretReference(value)
         break
       case 'url':
-        typed = urlCarriesTypedCredential(value)
-          || (isCredentialShapedValue(value) && !hasAnySecretReference(value))
-          || hasReservedSecretReference(value)
+        typed = protocolURLSecretBearing(value) || hasReservedSecretReference(value)
         break
       case 'secret_name':
         typed = secretNameFieldIssue(value) !== undefined

@@ -174,17 +174,22 @@ func protectRuntimeOverrideSecretsSealing(scope, sealScope string, groupIndex in
 		return "{{secret." + name + "}}", nil
 	}
 	var err error
+	envKeyRule := sensitiveEnvKey
+	if storedKeyRule {
+		envKeyRule = legacySensitiveEnvKey
+	}
+	// Each carrier is classified by the rule the execution-plan write check
+	// uses (execution_plan_runtime_secrets.go), so a value holding only
+	// project references ("Bearer {{secret.T}}", a Cookie of references, a
+	// URL whose credential parts are references) is kept verbatim rather than
+	// refused as mixed: whatever a plan stores, a run accepts.
 	for key, value := range protected.Env {
-		keySensitive := sensitiveEnvKey(key)
-		if storedKeyRule {
-			keySensitive = legacySensitiveEnvKey(key)
-		}
-		protected.Env[key], err = protect("env."+key, value, keySensitive || sensitiveEnvValue(value))
+		protected.Env[key], err = protect("env."+key, value, runtimeEnvCarriesTypedCredential(key, value, envKeyRule))
 		if err != nil {
 			return nil, nil, false, err
 		}
 	}
-	protected.BaseURL, err = protect("base_url", protected.BaseURL, maskURLSecrets(protected.BaseURL) != protected.BaseURL)
+	protected.BaseURL, err = protect("base_url", protected.BaseURL, runtimeRootURLCarriesTypedCredential(protected.BaseURL))
 	if err != nil {
 		return nil, nil, false, err
 	}
@@ -203,7 +208,7 @@ func protectRuntimeOverrideSecretsSealing(scope, sealScope string, groupIndex in
 		if err != nil {
 			return nil, nil, false, err
 		}
-		http.Proxy.URL, err = protect("http.proxy.url", http.Proxy.URL, maskURLSecrets(http.Proxy.URL) != http.Proxy.URL)
+		http.Proxy.URL, err = protect("http.proxy.url", http.Proxy.URL, runtimeRootURLCarriesTypedCredential(http.Proxy.URL))
 		if err != nil {
 			return nil, nil, false, err
 		}
@@ -215,12 +220,11 @@ func protectRuntimeOverrideSecretsSealing(scope, sealScope string, groupIndex in
 		if err != nil {
 			return nil, nil, false, err
 		}
-		policy := scrub.Policy{}
 		for name, value := range http.DefaultHeaders {
 			http.DefaultHeaders[name], err = protect(
 				"http.default_headers."+name,
 				value,
-				policy.SensitiveHeader(name) || sensitiveEnvValue(value),
+				runtimeHeaderCarriesTypedCredential(name, value),
 			)
 			if err != nil {
 				return nil, nil, false, err
@@ -231,7 +235,7 @@ func protectRuntimeOverrideSecretsSealing(scope, sealScope string, groupIndex in
 			header.Value, err = protect(
 				fmt.Sprintf("http.default_header_list.%d.%s", index, header.Name),
 				header.Value,
-				policy.SensitiveHeader(header.Name) || sensitiveEnvValue(header.Value),
+				runtimeHeaderCarriesTypedCredential(header.Name, header.Value),
 			)
 			if err != nil {
 				return nil, nil, false, err
@@ -261,7 +265,7 @@ func protectRuntimeOverrideSecretsSealing(scope, sealScope string, groupIndex in
 		if err != nil {
 			return nil, nil, false, err
 		}
-		browser.Proxy.Server, err = protect("browser.proxy.server", browser.Proxy.Server, maskURLSecrets(browser.Proxy.Server) != browser.Proxy.Server)
+		browser.Proxy.Server, err = protect("browser.proxy.server", browser.Proxy.Server, runtimeRootURLCarriesTypedCredential(browser.Proxy.Server))
 		if err != nil {
 			return nil, nil, false, err
 		}

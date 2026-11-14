@@ -9,6 +9,7 @@ import (
 	"net/http"
 	"net/url"
 	"os"
+	"reflect"
 	"regexp"
 	"slices"
 	"strings"
@@ -358,9 +359,9 @@ func runtimeOverrideCredentials(o *cliRuntimeSettingsOverride) ([]string, error)
 	}
 	var entries []entry
 	for key, value := range o.Env {
-		entries = append(entries, entry{"env." + key, value, cliSensitiveEnvKey(key) || cliSensitiveValue(value)})
+		entries = append(entries, entry{"env." + key, value, cliEnvCarriesTypedCredential(key, value)})
 	}
-	entries = append(entries, entry{"base_url", o.BaseURL, cliSensitiveURL(o.BaseURL)})
+	entries = append(entries, entry{"base_url", o.BaseURL, cliRootURLCarriesTypedCredential(o.BaseURL)})
 	if o.HTTP != nil {
 		h := o.HTTP
 		authActive := h.Auth.Type != "" || h.Auth.Password != "" || h.Auth.Token != ""
@@ -368,16 +369,15 @@ func runtimeOverrideCredentials(o *cliRuntimeSettingsOverride) ([]string, error)
 			entry{"http.auth.username", h.Auth.Username, authActive},
 			entry{"http.auth.password", h.Auth.Password, true},
 			entry{"http.auth.token", h.Auth.Token, true},
-			entry{"http.proxy.url", h.Proxy.URL, cliSensitiveURL(h.Proxy.URL)},
+			entry{"http.proxy.url", h.Proxy.URL, cliRootURLCarriesTypedCredential(h.Proxy.URL)},
 			entry{"http.proxy.username", h.Proxy.Username, true},
 			entry{"http.proxy.password", h.Proxy.Password, true},
 		)
-		policy := scrub.Policy{}
 		for name, value := range h.DefaultHeaders {
-			entries = append(entries, entry{"http.default_headers." + name, value, policy.SensitiveHeader(name) || cliSensitiveValue(value)})
+			entries = append(entries, entry{"http.default_headers." + name, value, cliHeaderCarriesTypedCredential(name, value)})
 		}
 		for index, header := range h.DefaultHeaderList {
-			entries = append(entries, entry{fmt.Sprintf("http.default_header_list.%d.%s", index, header.Name), header.Value, policy.SensitiveHeader(header.Name) || cliSensitiveValue(header.Value)})
+			entries = append(entries, entry{fmt.Sprintf("http.default_header_list.%d.%s", index, header.Name), header.Value, cliHeaderCarriesTypedCredential(header.Name, header.Value)})
 		}
 	}
 	if o.SOAP != nil && o.SOAP.WSSecurity != nil && o.SOAP.WSSecurity.UsernameToken != nil {
@@ -394,7 +394,7 @@ func runtimeOverrideCredentials(o *cliRuntimeSettingsOverride) ([]string, error)
 		entries = append(entries,
 			entry{"browser.http_credentials.username", b.HTTPCredentials.Username, credentialsActive},
 			entry{"browser.http_credentials.password", b.HTTPCredentials.Password, true},
-			entry{"browser.proxy.server", b.Proxy.Server, cliSensitiveURL(b.Proxy.Server)},
+			entry{"browser.proxy.server", b.Proxy.Server, cliRootURLCarriesTypedCredential(b.Proxy.Server)},
 			entry{"browser.proxy.username", b.Proxy.Username, true},
 			entry{"browser.proxy.password", b.Proxy.Password, true},
 		)
@@ -416,7 +416,6 @@ func runtimeOverrideCredentials(o *cliRuntimeSettingsOverride) ([]string, error)
 	}
 	// Native protocol sections, by the controller's classes
 	// (runtimeProtocolCredentialLeaves in pkg/api).
-	policy := scrub.Policy{}
 	freeText := func(prefix string, values map[string]string) {
 		for key, value := range values {
 			entries = append(entries, entry{prefix + "." + key, value, cliFreeTextSecretBearing(key, value)})
@@ -427,16 +426,16 @@ func runtimeOverrideCredentials(o *cliRuntimeSettingsOverride) ([]string, error)
 		entries = append(entries,
 			entry{"kafka.sasl_username", k.SASLUsername, active || cliSensitiveValue(k.SASLUsername)},
 			entry{"kafka.sasl_password", k.SASLPassword, true},
-			entry{"kafka.schema_registry_url", k.SchemaRegistryURL, cliSensitiveURL(k.SchemaRegistryURL)},
+			entry{"kafka.schema_registry_url", k.SchemaRegistryURL, cliRuntimeURLSecretBearing(k.SchemaRegistryURL)},
 		)
 		if k.OAuth != nil {
 			entries = append(entries,
 				entry{"kafka.oauth.client_secret", k.OAuth.ClientSecret, true},
-				entry{"kafka.oauth.token_url", k.OAuth.TokenURL, cliSensitiveURL(k.OAuth.TokenURL)},
+				entry{"kafka.oauth.token_url", k.OAuth.TokenURL, cliRuntimeURLSecretBearing(k.OAuth.TokenURL)},
 			)
 		}
 		for index, broker := range k.Brokers {
-			entries = append(entries, entry{fmt.Sprintf("kafka.brokers.%d", index), broker, cliSensitiveURL(broker)})
+			entries = append(entries, entry{fmt.Sprintf("kafka.brokers.%d", index), broker, cliRuntimeURLSecretBearing(broker)})
 		}
 		freeText("kafka.properties", k.Properties)
 	}
@@ -444,19 +443,19 @@ func runtimeOverrideCredentials(o *cliRuntimeSettingsOverride) ([]string, error)
 		entries = append(entries,
 			entry{"jms.username", j.Username, j.Password != "" || cliSensitiveValue(j.Username)},
 			entry{"jms.password", j.Password, true},
-			entry{"jms.broker_url", j.BrokerURL, cliSensitiveURL(j.BrokerURL)},
+			entry{"jms.broker_url", j.BrokerURL, cliRuntimeURLSecretBearing(j.BrokerURL)},
 		)
 		freeText("jms.properties", j.Properties)
 	}
 	if e := o.EventHubs; e != nil {
 		entries = append(entries,
 			entry{"eventhubs.connection_string", e.ConnectionString, true},
-			entry{"eventhubs.checkpoint_container_url", e.CheckpointContainerURL, cliSensitiveURL(e.CheckpointContainerURL)},
+			entry{"eventhubs.checkpoint_container_url", e.CheckpointContainerURL, cliRuntimeURLSecretBearing(e.CheckpointContainerURL)},
 		)
 	}
 	if g := o.GRPC; g != nil {
 		for name, value := range g.Metadata {
-			entries = append(entries, entry{"grpc.metadata." + name, value, policy.SensitiveHeader(name) || cliSensitiveValue(value)})
+			entries = append(entries, entry{"grpc.metadata." + name, value, cliHeaderCarriesTypedCredential(name, value)})
 		}
 	}
 	if d := o.Database; d != nil {
@@ -466,11 +465,11 @@ func runtimeOverrideCredentials(o *cliRuntimeSettingsOverride) ([]string, error)
 		entries = append(entries,
 			entry{"network.username", n.Username, n.Password != "" || cliSensitiveValue(n.Username)},
 			entry{"network.password", n.Password, true},
-			entry{"network.address", n.Address, cliSensitiveURL(n.Address)},
+			entry{"network.address", n.Address, cliRuntimeURLSecretBearing(n.Address)},
 		)
 	}
 	if a := o.Appium; a != nil {
-		entries = append(entries, entry{"appium.server_url", a.ServerURL, cliSensitiveURL(a.ServerURL)})
+		entries = append(entries, entry{"appium.server_url", a.ServerURL, cliRuntimeURLSecretBearing(a.ServerURL)})
 		var walk func(path, key string, node any)
 		walk = func(path, key string, node any) {
 			switch typed := node.(type) {
@@ -577,14 +576,53 @@ func cliCanonicalOverrideField(raw string) string {
 	if strings.HasPrefix(lower, "env.") {
 		return "env." + strings.TrimSpace(trimmed[len("env."):])
 	}
+	// Struct segments are matched case-insensitively against the script
+	// config's JSON tags; past a map-typed field (http.default_headers,
+	// grpc.metadata, kafka.properties, appium.capabilities, ...) the rest is
+	// the map key and keeps its case, as the controller keeps it.
 	segments := strings.Split(trimmed, ".")
-	for index := range segments {
-		segments[index] = strings.ToLower(strings.TrimSpace(segments[index]))
-		if index == 1 && segments[0] == "http" && segments[1] == "default_headers" && len(segments) > 2 {
-			return "http.default_headers." + strings.TrimSpace(strings.Join(strings.Split(trimmed, ".")[2:], "."))
+	current := reflect.TypeOf(dsl.ScriptConfig{})
+	canonical := make([]string, 0, len(segments))
+	for index, segment := range segments {
+		segment = strings.ToLower(strings.TrimSpace(segment))
+		canonical = append(canonical, segment)
+		if current == nil {
+			continue
+		}
+		for current.Kind() == reflect.Pointer {
+			current = current.Elem()
+		}
+		field, ok := cliStructFieldByJSONTag(current, segment)
+		if !ok {
+			current = nil
+			continue
+		}
+		current = field.Type
+		for current.Kind() == reflect.Pointer {
+			current = current.Elem()
+		}
+		if current.Kind() == reflect.Map && index < len(segments)-1 {
+			return strings.Join(canonical, ".") + "." + strings.TrimSpace(strings.Join(segments[index+1:], "."))
 		}
 	}
-	return strings.Join(segments, ".")
+	return strings.Join(canonical, ".")
+}
+
+// cliStructFieldByJSONTag finds a struct field by its JSON tag name.
+func cliStructFieldByJSONTag(structType reflect.Type, tag string) (reflect.StructField, bool) {
+	if structType.Kind() != reflect.Struct {
+		return reflect.StructField{}, false
+	}
+	for index := 0; index < structType.NumField(); index++ {
+		field := structType.Field(index)
+		if field.PkgPath != "" {
+			continue
+		}
+		if name, _, _ := strings.Cut(field.Tag.Get("json"), ","); name == tag {
+			return field, true
+		}
+	}
+	return reflect.StructField{}, false
 }
 
 // cliLegacyDSNEnvMarkers are the database, cache and broker DSN names the
@@ -675,6 +713,7 @@ func cliFreeTextSecretBearing(key, value string) bool {
 var cliCredentialCapabilityTails = map[string]bool{
 	"key": true, "accesskey": true, "apikey": true, "token": true, "accesstoken": true,
 	"authtoken": true, "secret": true, "password": true, "passwd": true, "pwd": true,
+	"unlockkey": true,
 }
 
 func cliCredentialCapabilityKey(key string) bool {
@@ -761,6 +800,153 @@ func cliAuthorityUserinfo(rest string) (user, password string, hasPassword, ok b
 	}
 	user, password, hasPassword = strings.Cut(authority[:at], ":")
 	return user, password, hasPassword, true
+}
+
+// cliSchemedValuePattern is the controller's executionPlanSchemedValuePattern.
+var cliSchemedValuePattern = regexp.MustCompile(`(?i)^(bearer|basic|apikey|token|digest|negotiate|ntlm)\s+(.+)$`)
+
+// cliAuthorityPattern is the controller's executionPlanAuthorityPattern.
+var cliAuthorityPattern = regexp.MustCompile(`(?i)^(?:[a-z][a-z0-9+.-]*://)?([^/?#\s]*)@[^/?#\s]`)
+
+// cliReferenceParamPattern is the controller's executionPlanReferenceParamPattern.
+var cliReferenceParamPattern = regexp.MustCompile(`[?&#;][^=&#;?]*=\{\{\s*secret\.[^}]*\}\}`)
+
+// cliAnySecretPattern is the controller's runtimeOverrideAnySecretPattern.
+var cliAnySecretPattern = regexp.MustCompile(`\{\{\s*secret\.`)
+
+// cliProjectSecretReference is the controller's
+// isExecutionPlanSecretReference: one exact reference that is not a
+// controller-reserved APEX_RUNTIME_OVERRIDE_* name.
+func cliProjectSecretReference(value string) bool {
+	match := cliRuntimeOverrideExactSecretPattern.FindStringSubmatch(strings.TrimSpace(value))
+	if len(match) != 2 {
+		return false
+	}
+	name, err := engine.NormalizeLogicalSecretName(match[1])
+	return err == nil && !strings.HasPrefix(name, runtimeOverrideReservedSecretPrefix)
+}
+
+// cliSchemedProjectSecretReference is the controller's
+// isExecutionPlanSchemedSecretReference: one exact project reference, or an
+// Authorization scheme followed by one.
+func cliSchemedProjectSecretReference(value string) bool {
+	if cliProjectSecretReference(value) {
+		return true
+	}
+	match := cliSchemedValuePattern.FindStringSubmatch(strings.TrimSpace(value))
+	return len(match) == 3 && cliProjectSecretReference(match[2])
+}
+
+// cliCookieOfReferences is the controller's executionPlanCookieOfReferences.
+func cliCookieOfReferences(value string) bool {
+	parts := strings.Split(value, ";")
+	pairs := 0
+	for _, part := range parts {
+		part = strings.TrimSpace(part)
+		if part == "" {
+			continue
+		}
+		separator := strings.IndexByte(part, '=')
+		if separator <= 0 || strings.TrimSpace(part[:separator]) == "" || !cliProjectSecretReference(part[separator+1:]) {
+			return false
+		}
+		pairs++
+	}
+	return pairs > 0
+}
+
+// cliHeaderCarriesTypedCredential mirrors the controller's
+// runtimeHeaderCarriesTypedCredential: a header or gRPC metadata value holding
+// credential material other than project references.
+func cliHeaderCarriesTypedCredential(name, value string) bool {
+	if strings.TrimSpace(value) == "" {
+		return false
+	}
+	if strings.EqualFold(strings.TrimSpace(name), "Cookie") {
+		return !cliProjectSecretReference(value) && !cliCookieOfReferences(value)
+	}
+	if (scrub.Policy{}).SensitiveHeader(name) || cliSensitiveValue(value) {
+		return !cliSchemedProjectSecretReference(value)
+	}
+	return false
+}
+
+// cliEnvCarriesTypedCredential mirrors the controller's
+// runtimeEnvCarriesTypedCredential under sensitiveEnvKey.
+func cliEnvCarriesTypedCredential(key, value string) bool {
+	if strings.TrimSpace(value) == "" || cliSchemedProjectSecretReference(value) {
+		return false
+	}
+	return cliSensitiveEnvKey(key) || cliSensitiveValue(value)
+}
+
+// cliURLWithoutReferenceParams is the controller's urlWithoutReferenceParams.
+func cliURLWithoutReferenceParams(rest string) string {
+	var neutral strings.Builder
+	last := 0
+	for _, match := range cliReferenceParamPattern.FindAllStringIndex(rest, -1) {
+		start, end := match[0], match[1]
+		if end < len(rest) && !strings.ContainsRune("&;#", rune(rest[end])) {
+			continue
+		}
+		pair := rest[start:end]
+		separator := strings.IndexByte(pair, '=')
+		if separator < 0 || !cliProjectSecretReference(pair[separator+1:]) {
+			continue
+		}
+		neutral.WriteString(rest[last:start])
+		neutral.WriteString(pair[:1])
+		last = end
+	}
+	neutral.WriteString(rest[last:])
+	return neutral.String()
+}
+
+// cliURLCarriesTypedCredential is the controller's
+// executionPlanURLCarriesTypedCredential: userinfo or credential query or
+// fragment values that are not each one exact project reference.
+func cliURLCarriesTypedCredential(raw string) bool {
+	value := strings.TrimSpace(raw)
+	if value == "" {
+		return false
+	}
+	rest := value
+	if match := cliAuthorityPattern.FindStringSubmatchIndex(value); match != nil {
+		for _, part := range strings.Split(value[match[2]:match[3]], ":") {
+			decoded := part
+			if unescaped, err := url.PathUnescape(part); err == nil {
+				decoded = unescaped
+			}
+			if part != "" && !cliProjectSecretReference(decoded) {
+				return true
+			}
+		}
+		rest = value[:match[2]] + value[match[3]+1:]
+	}
+	return cliSensitiveURL(cliURLWithoutReferenceParams(rest))
+}
+
+// cliRootURLCarriesTypedCredential mirrors the controller's
+// runtimeRootURLCarriesTypedCredential for base_url, http.proxy.url and the
+// browser proxy server.
+func cliRootURLCarriesTypedCredential(value string) bool {
+	return cliSensitiveURL(value) && cliURLCarriesTypedCredential(value)
+}
+
+// cliRuntimeURLSecretBearing mirrors the controller's runtimeURLSecretBearing
+// for the native protocol URL leaves: a URL the URL masker changes is secret
+// when its credential parts are not all project references; otherwise a
+// signature (sig=) or other credential shape outside the reference pairs is.
+func cliRuntimeURLSecretBearing(value string) bool {
+	if cliSensitiveURL(value) {
+		return cliURLCarriesTypedCredential(value)
+	}
+	if cliAnySecretPattern.MatchString(value) {
+		literal := cliRuntimeOverrideSecretReferencePattern.ReplaceAllString(cliURLWithoutReferenceParams(value), "")
+		literal = cliAnySecretPattern.ReplaceAllString(literal, "")
+		return cliSensitiveValue(literal)
+	}
+	return cliSensitiveValue(value)
 }
 
 // cliSensitiveURL mirrors the controller's maskURLSecrets(raw) != raw for

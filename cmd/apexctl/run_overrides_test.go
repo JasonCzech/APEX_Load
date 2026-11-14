@@ -645,3 +645,114 @@ func TestRunTestRuntimeOverrideCreateRefusalIsConfigurationError(t *testing.T) {
 		})
 	}
 }
+
+// The CLI lists a credential for exactly the shared vector rows the
+// controller seals or refuses (pkg/api/testdata/runtime_credential_vectors.json):
+// a row of references only carries none, so no false service-account warning.
+func TestRuntimeOverrideCredentialsMatchSharedVectors(t *testing.T) {
+	raw, err := os.ReadFile(filepath.Join("..", "..", "pkg", "api", "testdata", "runtime_credential_vectors.json"))
+	if err != nil {
+		t.Fatal(err)
+	}
+	var vectors struct {
+		PlanRows []struct {
+			Name       string          `json:"name"`
+			TypedPaths []string        `json:"typed_paths"`
+			CLI        *bool           `json:"cli"`
+			Row        json.RawMessage `json:"row"`
+		} `json:"plan_rows"`
+	}
+	if err := json.Unmarshal(raw, &vectors); err != nil || len(vectors.PlanRows) == 0 {
+		t.Fatalf("decode vectors: %v", err)
+	}
+	for _, vector := range vectors.PlanRows {
+		if vector.CLI != nil && !*vector.CLI {
+			continue
+		}
+		t.Run(vector.Name, func(t *testing.T) {
+			overrides, err := parseRuntimeOverridesJSON(vector.Row)
+			if err != nil {
+				t.Fatalf("parse: %v", err)
+			}
+			warning := runtimeOverrideServiceAccountWarning(runArgs{apiKey: "k", runtimeOverrides: overrides})
+			if len(vector.TypedPaths) == 0 && (len(overrides.credentials) != 0 || warning != "") {
+				t.Fatalf("reference-only row listed credentials %q (warning %q)", overrides.credentials, warning)
+			}
+			if len(vector.TypedPaths) > 0 && (len(overrides.credentials) == 0 || warning == "") {
+				t.Fatalf("credential row %v listed no credential", vector.TypedPaths)
+			}
+		})
+	}
+}
+
+// A signed (sig=) URL in any native protocol URL leaf is scrubbed and warned
+// about, as the controller seals it; a URL whose credentials are all
+// references is not.
+func TestRuntimeOverrideProtocolURLLeavesMatchController(t *testing.T) {
+	const signed = "https://acct.blob.example/c?sv=2022-11-02&sig=sigleaf-4401"
+	for name, raw := range map[string]string{
+		"eventhubs checkpoint": `{"eventhubs":{"checkpoint_container_url":"` + signed + `"}}`,
+		"schema registry":      `{"kafka":{"schema_registry_url":"` + signed + `"}}`,
+		"oauth token url":      `{"kafka":{"oauth":{"token_url":"` + signed + `"}}}`,
+		"kafka broker":         `{"kafka":{"brokers":["` + signed + `"]}}`,
+		"jms broker":           `{"jms":{"broker_url":"` + signed + `"}}`,
+		"network address":      `{"network":{"address":"` + signed + `"}}`,
+		"appium hub":           `{"appium":{"server_url":"` + signed + `"}}`,
+	} {
+		overrides, err := parseRuntimeOverridesJSON([]byte(raw))
+		if err != nil {
+			t.Fatalf("%s: parse: %v", name, err)
+		}
+		rc := withRuntimeOverrideCredentialRedaction(nil, overrides)
+		if output := scrubCLIText("err: "+signed+" end", rc); strings.Contains(output, "sigleaf-4401") {
+			t.Errorf("%s: signature printed: %s", name, output)
+		}
+		if runtimeOverrideServiceAccountWarning(runArgs{apiKey: "k", runtimeOverrides: overrides}) == "" {
+			t.Errorf("%s: no service-account warning", name)
+		}
+	}
+	for name, raw := range map[string]string{
+		"appium reference userinfo":   `{"appium":{"server_url":"https://{{secret.HUB_USER}}:{{secret.HUB_KEY}}@hub.example/wd/hub"}}`,
+		"schema registry reference":   `{"kafka":{"schema_registry_url":"https://{{secret.SR_USER}}:{{secret.SR_PASS}}@sr.example"}}`,
+		"jms broker reference":        `{"jms":{"broker_url":"amqps://{{secret.JMS_USER}}:{{secret.JMS_PASS}}@b.example:5671"}}`,
+		"query reference":             `{"appium":{"server_url":"https://hub.example/wd/hub?token={{secret.SAS}}"}}`,
+		"signature reference":         `{"eventhubs":{"checkpoint_container_url":"https://acct.blob.example/c?sv=1&sig={{secret.SAS_SIG}}"}}`,
+		"base url reference userinfo": `{"base_url":"https://{{secret.U}}:{{secret.P}}@api.example"}`,
+	} {
+		overrides, err := parseRuntimeOverridesJSON([]byte(raw))
+		if err != nil {
+			t.Fatalf("%s: parse: %v", name, err)
+		}
+		if len(overrides.credentials) != 0 {
+			t.Errorf("%s: credentials = %q, want none", name, overrides.credentials)
+		}
+		if got := runtimeOverrideServiceAccountWarning(runArgs{apiKey: "k", runtimeOverrides: overrides}); got != "" {
+			t.Errorf("%s: false service-account warning", name)
+		}
+	}
+}
+
+// Past a map-typed field the rest of an override_fields path is the map key
+// and keeps its case, as the controller keeps it.
+func TestCLICanonicalOverrideFieldKeepsMapKeyCase(t *testing.T) {
+	for raw, want := range map[string]string{
+		"grpc.metadata.Authorization":          "grpc.metadata.Authorization",
+		"GRPC.Metadata.Authorization":          "grpc.metadata.Authorization",
+		"kafka.properties.SSL.Key.Password":    "kafka.properties.SSL.Key.Password",
+		"jms.properties.Solace_JMS_Password":   "jms.properties.Solace_JMS_Password",
+		"appium.capabilities.appium:unlockKey": "appium.capabilities.appium:unlockKey",
+		"http.default_headers.X-Api-Key":       "http.default_headers.X-Api-Key",
+		"config.HTTP.Auth.Password":            "http.auth.password",
+		"browser_config.proxy.Password":        "browser.proxy.password",
+		"env.Api_Token":                        "env.Api_Token",
+	} {
+		if got := cliCanonicalOverrideField(raw); got != want {
+			t.Errorf("cliCanonicalOverrideField(%q) = %q, want %q", raw, got, want)
+		}
+	}
+	// So a masked value under a listed metadata key is refused by the CLI.
+	_, err := parseRuntimeOverridesJSON([]byte(`{"grpc":{"metadata":{"Authorization":"[REDACTED]"}},"override_fields":["grpc.metadata.Authorization"]}`))
+	if err == nil || !strings.Contains(err.Error(), "grpc.metadata.Authorization") {
+		t.Fatalf("masked metadata value = %v, want the CLI refusal naming the path", err)
+	}
+}
