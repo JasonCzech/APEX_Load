@@ -1032,9 +1032,17 @@ function overridePathShape(path: string): OverridePathShape | undefined {
   return undefined
 }
 
-/** True when `path` is `field` itself or lies under it. */
+/** True when `field` names a single map or env key. A key is opaque (it may hold
+ * dots), so it covers only itself (backend runtimeOverridePathIsMapKey). */
+function isMapKeyOverridePath(field: string): boolean {
+  const kind = overridePathShape(field)?.kind
+  return kind === 'map_key' || kind === 'env_key'
+}
+
+/** True when `path` is `field` itself or lies under it, by whole segments: a map
+ * key never covers a longer key that starts with it (runtimeOverridePathCovers). */
 function pathCoveredBy(path: string, field: string): boolean {
-  return path === field || path.startsWith(`${field}.`)
+  return path === field || (path.startsWith(`${field}.`) && !isMapKeyOverridePath(field))
 }
 
 function fieldsCoverPath(fields: readonly string[], path: string): boolean {
@@ -1282,7 +1290,7 @@ function overridePathsExcluding(ancestor: string, excluded: string, wire: Partia
   const out: string[] = []
   for (const child of childOverridePaths(ancestor, wire, lowerMapKeys)) {
     if (child === excluded) continue
-    if (excluded.startsWith(`${child}.`)) out.push(...overridePathsExcluding(child, excluded, wire, lowerMapKeys))
+    if (pathCoveredBy(excluded, child)) out.push(...overridePathsExcluding(child, excluded, wire, lowerMapKeys))
     else out.push(child)
   }
   return out
@@ -1382,13 +1390,16 @@ function compactBrowserPaths(browser?: RuntimeBrowserSettings): string[] {
 
 /** The partial branch of resolveEffectiveOverrideFields for `fields`. */
 function resolvePartialOverrideFields(o: PartialRuntimeSettingsOverride, listed?: readonly string[]): string[] {
-  const fields = normalizeRuntimeOverrideFields(listed)
+  // expandWholeRuntimeOverridePaths: `browser` names the full section, so a row
+  // carrying only the compact block lists the leaves that block sets.
+  const fields = normalizeRuntimeOverrideFields(listed).flatMap(field =>
+    field === 'browser' && !o.browser_config && o.browser ? compactBrowserPaths(o.browser) : [field])
+    .filter((field, index, all) => all.indexOf(field) === index)
   if (nonEmptyRecord(o.env) && !fields.some(field => pathCoveredBy(field, 'env'))) fields.push('env')
   if ((o.redaction_rules?.length ?? 0) > 0 && !fields.includes('redaction_rules')) fields.push('redaction_rules')
-  // appendImplicitCompactOverrideFields
-  const hasRunLogicSubfield = fields.some(field => field.startsWith('run_logic.'))
-  const iterationsAlias = o.iterations !== undefined && o.iterations !== null
-  if ((iterationsAlias || ((o.run_logic?.iterations ?? 0) > 0 && hasRunLogicSubfield))
+  // appendImplicitCompactOverrideFields: only the compact iterations alias implies
+  // its path; an unlisted run_logic.iterations is not applied.
+  if (o.iterations !== undefined && o.iterations !== null
     && !fields.includes('run_logic') && !fields.includes('run_logic.iterations')) {
     fields.push('run_logic.iterations')
   }
@@ -1621,7 +1632,7 @@ function setStateField(state: PartialRuntimeState, path: string, value: unknown)
 function resetStateField(state: PartialRuntimeState, path: string, lowerMapKeys?: LowerMapKeys) {
   let fields = state.fields.filter(field => !pathCoveredBy(field, path))
   for (;;) {
-    const ancestor = fields.find(field => path.startsWith(`${field}.`))
+    const ancestor = fields.find(field => field !== path && pathCoveredBy(path, field))
     if (!ancestor) break
     fields = [...fields.filter(field => field !== ancestor), ...overridePathsExcluding(ancestor, path, state.wire, lowerMapKeys)]
   }

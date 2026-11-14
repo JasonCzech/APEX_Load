@@ -18,6 +18,7 @@ import (
 	"log/slog"
 	"math"
 	"reflect"
+	"slices"
 	"sort"
 	"strings"
 	"time"
@@ -2470,6 +2471,13 @@ func setRuntimeSettingsIteration(settings *RuntimeSettingsOverride, iterations i
 	} else {
 		value := iterations
 		result.Iterations = &value
+	}
+	// A partial row applies only listed paths, so the pinned count lists its
+	// own path rather than relying on an implicit expansion.
+	if len(result.OverrideFields) > 0 &&
+		!slices.Contains(result.OverrideFields, "run_logic") &&
+		!slices.Contains(result.OverrideFields, "run_logic.iterations") {
+		result.OverrideFields = append(append([]string(nil), result.OverrideFields...), "run_logic.iterations")
 	}
 	return result
 }

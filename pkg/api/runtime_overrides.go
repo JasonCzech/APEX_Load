@@ -1293,14 +1293,107 @@ func compactBrowserOverridePathsFromOverride(o *RuntimeSettingsOverride) []strin
 	return paths
 }
 
+// expandWholeRuntimeOverridePaths rewrites the two whole-section paths whose
+// row value is not the section itself into the leaves that value carries:
+//   - browser names the full browser section (browser_config). A row that sends
+//     only the compact browser block lists the leaves that block sets, so the
+//     compact fields apply and the rest of the script's browser section stays.
+//   - java_vuser overlays only the leaves its section sets (all leaves when the
+//     section is absent, which clears them), so it lists exactly those leaves.
+//     Leaf paths then merge leaf over leaf with another layer, keeping a leaf
+//     clear that a whole java_vuser path would swallow.
+func expandWholeRuntimeOverridePaths(fields []string, o *RuntimeSettingsOverride) []string {
+	if o == nil {
+		return fields
+	}
+	expandBrowser := slices.Contains(fields, "browser") && o.BrowserConfig == nil && o.Browser != nil
+	expandJava := slices.Contains(fields, "java_vuser")
+	if !expandBrowser && !expandJava {
+		return fields
+	}
+	out := make([]string, 0, len(fields))
+	add := func(path string) {
+		if !slices.Contains(out, path) {
+			out = append(out, path)
+		}
+	}
+	for _, path := range fields {
+		switch {
+		case path == "browser" && expandBrowser:
+			for _, leaf := range compactBrowserOverridePathsFromOverride(o) {
+				add(leaf)
+			}
+		case path == "java_vuser":
+			if o.JavaVuser == nil {
+				for _, name := range javaVuserOverrideFieldNames {
+					add("java_vuser." + name)
+				}
+			} else {
+				for _, leaf := range javaVuserSetLeafPaths(o.JavaVuser) {
+					add(leaf)
+				}
+			}
+		default:
+			add(path)
+		}
+	}
+	return out
+}
+
+// runtimeOverridePathIsMapKey reports whether a canonical override path names
+// one key of a map (env.KEY, kafka.properties.KEY). A map key is opaque: it may
+// contain dots, so a key path covers only itself, never a longer key that
+// happens to start with it.
+func runtimeOverridePathIsMapKey(path string) bool {
+	if strings.HasPrefix(path, "env.") {
+		return true
+	}
+	if path == "env" || path == "redaction_rules" || path == "java_vuser" || strings.HasPrefix(path, "java_vuser.") {
+		return false
+	}
+	segments := strings.Split(path, ".")
+	current := reflect.TypeOf(dsl.ScriptConfig{})
+	for i, seg := range segments {
+		for current.Kind() == reflect.Pointer {
+			current = current.Elem()
+		}
+		if current.Kind() != reflect.Struct {
+			return false
+		}
+		field, ok := findStructFieldByJSONTag(current, seg)
+		if !ok {
+			return false
+		}
+		fieldType := field.Type
+		for fieldType.Kind() == reflect.Pointer {
+			fieldType = fieldType.Elem()
+		}
+		if fieldType.Kind() == reflect.Map {
+			return i < len(segments)-1
+		}
+		current = fieldType
+	}
+	return false
+}
+
+// runtimeOverridePathCovers reports whether listing ancestor overrides path:
+// the same path, or a path under a section, struct or map that ancestor names.
+// Matching is by whole segments, and a map key covers only itself.
+func runtimeOverridePathCovers(ancestor, path string) bool {
+	if ancestor == path {
+		return true
+	}
+	return strings.HasPrefix(path, ancestor+".") && !runtimeOverridePathIsMapKey(ancestor)
+}
+
 func appendImplicitCompactOverrideFields(fields []string, o *RuntimeSettingsOverride) []string {
 	if o == nil {
 		return fields
 	}
-	hasRunLogicSubfield := slices.ContainsFunc(fields, func(p string) bool {
-		return strings.HasPrefix(p, "run_logic.")
-	})
-	if (o.Iterations != nil || (o.RunLogic != nil && o.RunLogic.Iterations > 0 && hasRunLogicSubfield)) &&
+	// Only the compact iterations alias implies its path. An unlisted
+	// run_logic.iterations inside a run_logic section is not applied: with
+	// override_fields only the listed paths replace the script's values.
+	if o.Iterations != nil &&
 		!slices.Contains(fields, "run_logic") && !slices.Contains(fields, "run_logic.iterations") {
 		fields = append(fields, "run_logic.iterations")
 	}
@@ -1344,6 +1437,7 @@ func applyRuntimeOverridesPartial(script *dsl.Script, overrides *RuntimeSettings
 	if err != nil {
 		return err
 	}
+	normalized = expandWholeRuntimeOverridePaths(normalized, overrides)
 	normalized = appendImplicitCompactOverrideFields(normalized, overrides)
 	if clonedCfg := cloneViaJSON(&script.Config); clonedCfg != nil {
 		script.Config = *clonedCfg
@@ -1853,53 +1947,62 @@ func effectiveLegacyOverrideFields(o *RuntimeSettingsOverride) []string {
 			fields = append(fields, "browser.orientation")
 		}
 	}
-	if o.JavaVuser != nil {
-		jv := o.JavaVuser
-		if jv.JDKSelection != "" {
-			fields = append(fields, "java_vuser.jdk_selection")
-		}
-		if jv.JDKHome != "" {
-			fields = append(fields, "java_vuser.jdk_home")
-		}
-		if len(jv.AdditionalVMParameters) > 0 {
-			fields = append(fields, "java_vuser.additional_vm_parameters")
-		}
-		if len(jv.Classpath) > 0 {
-			fields = append(fields, "java_vuser.classpath")
-		}
-		if jv.UseXBootClasspath != nil {
-			fields = append(fields, "java_vuser.use_xbootclasspath")
-		}
-		if jv.DedicatedClassLoader != nil {
-			fields = append(fields, "java_vuser.dedicated_class_loader")
-		}
-		if jv.SkipParameterEvaluation != nil {
-			fields = append(fields, "java_vuser.skip_parameter_evaluation")
-		}
-		if jv.JVMSharing != "" {
-			fields = append(fields, "java_vuser.jvm_sharing")
-		}
-		if jv.VUsersPerJVM != 0 {
-			fields = append(fields, "java_vuser.vusers_per_jvm")
-		}
-		if jv.StartupTimeoutMs != 0 {
-			fields = append(fields, "java_vuser.startup_timeout_ms")
-		}
-		if jv.ActionTimeoutMs != 0 {
-			fields = append(fields, "java_vuser.action_timeout_ms")
-		}
-		if jv.ParamLeftBrace != "" {
-			fields = append(fields, "java_vuser.param_left_brace")
-		}
-		if jv.ParamRightBrace != "" {
-			fields = append(fields, "java_vuser.param_right_brace")
-		}
-	}
+	fields = append(fields, javaVuserSetLeafPaths(o.JavaVuser)...)
 	if len(o.Env) > 0 {
 		fields = append(fields, "env")
 	}
 	if len(o.RedactionRules) > 0 {
 		fields = append(fields, "redaction_rules")
+	}
+	return fields
+}
+
+// javaVuserSetLeafPaths lists the java_vuser.<name> leaves jv sets, the leaves
+// applyJavaVuserRuntimeOverride overlays (non-empty strings and lists, non-nil
+// bools, non-zero counts).
+func javaVuserSetLeafPaths(jv *RuntimeJavaVuserOverride) []string {
+	if jv == nil {
+		return nil
+	}
+	var fields []string
+	if jv.JDKSelection != "" {
+		fields = append(fields, "java_vuser.jdk_selection")
+	}
+	if jv.JDKHome != "" {
+		fields = append(fields, "java_vuser.jdk_home")
+	}
+	if len(jv.AdditionalVMParameters) > 0 {
+		fields = append(fields, "java_vuser.additional_vm_parameters")
+	}
+	if len(jv.Classpath) > 0 {
+		fields = append(fields, "java_vuser.classpath")
+	}
+	if jv.UseXBootClasspath != nil {
+		fields = append(fields, "java_vuser.use_xbootclasspath")
+	}
+	if jv.DedicatedClassLoader != nil {
+		fields = append(fields, "java_vuser.dedicated_class_loader")
+	}
+	if jv.SkipParameterEvaluation != nil {
+		fields = append(fields, "java_vuser.skip_parameter_evaluation")
+	}
+	if jv.JVMSharing != "" {
+		fields = append(fields, "java_vuser.jvm_sharing")
+	}
+	if jv.VUsersPerJVM != 0 {
+		fields = append(fields, "java_vuser.vusers_per_jvm")
+	}
+	if jv.StartupTimeoutMs != 0 {
+		fields = append(fields, "java_vuser.startup_timeout_ms")
+	}
+	if jv.ActionTimeoutMs != 0 {
+		fields = append(fields, "java_vuser.action_timeout_ms")
+	}
+	if jv.ParamLeftBrace != "" {
+		fields = append(fields, "java_vuser.param_left_brace")
+	}
+	if jv.ParamRightBrace != "" {
+		fields = append(fields, "java_vuser.param_right_brace")
 	}
 	return fields
 }
@@ -1928,6 +2031,7 @@ func resolveEffectiveOverrideFields(o *RuntimeSettingsOverride) []string {
 		if len(o.RedactionRules) > 0 && !slices.Contains(fields, "redaction_rules") {
 			fields = append(fields, "redaction_rules")
 		}
+		fields = expandWholeRuntimeOverridePaths(fields, o)
 		fields = appendImplicitCompactOverrideFields(fields, o)
 		return fields
 	}
@@ -1939,7 +2043,7 @@ func combineOverrideFields(baseFields, groupFields []string) []string {
 	for _, bf := range baseFields {
 		replacedByGroup := false
 		for _, gf := range groupFields {
-			if bf == gf || strings.HasPrefix(bf, gf+".") {
+			if runtimeOverridePathCovers(gf, bf) {
 				replacedByGroup = true
 				break
 			}
@@ -1951,7 +2055,7 @@ func combineOverrideFields(baseFields, groupFields []string) []string {
 	for _, gf := range groupFields {
 		coveredByBase := false
 		for _, existing := range out {
-			if gf == existing || strings.HasPrefix(gf, existing+".") {
+			if runtimeOverridePathCovers(existing, gf) {
 				coveredByBase = true
 				break
 			}
@@ -2242,7 +2346,7 @@ func runtimeOverrideAppliesField(overrides *RuntimeSettingsOverride, canonicalPa
 		return true
 	}
 	for _, path := range resolveEffectiveOverrideFields(overrides) {
-		if path == canonicalPath || strings.HasPrefix(canonicalPath, path+".") {
+		if runtimeOverridePathCovers(path, canonicalPath) {
 			return true
 		}
 	}

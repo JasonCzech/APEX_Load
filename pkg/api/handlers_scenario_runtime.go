@@ -445,7 +445,7 @@ func dropV1ShadowedRuntimeAliases(o *RuntimeSettingsOverride) {
 // either exactly or through an ancestor section.
 func overrideFieldsCoverPath(fields []string, path string) bool {
 	for _, field := range fields {
-		if field == path || strings.HasPrefix(path, field+".") {
+		if runtimeOverridePathCovers(field, path) {
 			return true
 		}
 	}
