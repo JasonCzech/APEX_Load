@@ -264,6 +264,13 @@ func TestFieldApplicableForProtocolMatrix(t *testing.T) {
 		{"web_runtime", "http", true},
 		{"web_runtime", "browser", true},
 		{"web_runtime", "grpc", false},
+		{"http", "http/1.1", true},
+		{"http", "http/2", true},
+		{"http", "HTTP/3", true},
+		{"results", "http/2", true},
+		{"web_runtime", "http/3", true},
+		{"browser_emulation", "http/1.1", true},
+		{"browser_config", "http/2", false},
 		{"pacing", "grpc", true},     // universal
 		{"run_logic", "kafka", true}, // universal
 	}

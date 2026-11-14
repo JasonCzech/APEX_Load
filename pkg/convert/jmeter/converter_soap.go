@@ -53,11 +53,6 @@ func applySOAPProtocolHints(script *dsl.Script, warnings *[]string, threadName s
 			FailOnFault: dsl.BoolPtr(true),
 		},
 	}
-	// The runtime clears cookies per iteration only for http scripts, so the
-	// Cookie Manager's clear-each-iteration mapping does nothing here.
-	if clear := script.Config.HTTP.ClearCookiesPerIter; clear != nil && *clear {
-		*warnings = append(*warnings, fmt.Sprintf("%s: the HTTP Cookie Manager clears cookies each iteration, but this group was imported as a SOAP script and SOAP scripts keep their cookies from one iteration to the next, so session cookies carry over between iterations (config.http.clear_cookies_per_iteration is not applied to SOAP scripts)", threadName))
-	}
 }
 
 // jmeterSamplerPlaceholder reports whether a review placeholder stands in for

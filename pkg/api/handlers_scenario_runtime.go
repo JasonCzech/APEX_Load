@@ -1000,10 +1000,15 @@ func protocolFamilyIsBrowser(protocol string) bool {
 }
 
 // isHTTPProtocol reports whether a script protocol uses HTTP transport, so the HTTP
-// and web-runtime override sections are applicable.
+// and web-runtime override sections are applicable. It accepts the engine's
+// HTTP family (http and its versioned aliases http/1.1, http/2, http/3, soap,
+// java_http) plus the legacy https, web_http and web spellings.
 func isHTTPProtocol(protocol string) bool {
+	if dsl.IsHTTPFamilyProtocol(protocol) {
+		return true
+	}
 	switch strings.ToLower(strings.TrimSpace(protocol)) {
-	case "http", "https", "soap", "java_http", "web_http", "web":
+	case "https", "web_http", "web":
 		return true
 	}
 	return false

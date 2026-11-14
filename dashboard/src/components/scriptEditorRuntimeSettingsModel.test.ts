@@ -182,6 +182,16 @@ describe('scriptEditorRuntimeSettingsModel', () => {
     expect(script.actions).toEqual([])
   })
 
+  it('switching to Java over HTTP seeds no extractor type and keeps a stored one for review', () => {
+    const script: ScriptDefinition = { version: '1', name: 'S', protocol: 'http', config: { base_url: 'https://example.test' }, actions: [] }
+    const javaHTTP = transitionScriptProtocol(script, 'java_http').script.config.java_http || {}
+    expect(javaHTTP).not.toHaveProperty('extractor_type')
+    expect(javaHTTP).toMatchObject({ codec: 'java_serialized_object_base64', body_encoding: 'base64' })
+
+    const stored = transitionScriptProtocol({ ...script, config: { ...script.config, java_http: { extractor_type: 'xpath' } } }, 'java_http')
+    expect(stored.script.config.java_http?.extractor_type).toBe('xpath')
+  })
+
   it('seeds a device observer draft for a local Appium and a simulator', () => {
     const script: ScriptDefinition = {
       name: 'Device draft',

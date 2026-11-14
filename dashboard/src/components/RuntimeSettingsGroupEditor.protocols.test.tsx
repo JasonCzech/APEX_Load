@@ -213,6 +213,17 @@ describe('RuntimeSettingsGroupEditor protocol override tabs', () => {
     expect(tabs()).not.toContain('Database')
   })
 
+  it('gives a group on a versioned HTTP alias (http/2) the same tabs as an http group', () => {
+    const tabs = () => Array.from(container.querySelectorAll('[role="tab"]')).map(tab => (tab.textContent || '').trim())
+    mount({ group: { name: 'HTTP', scriptId: 'h1', protocol: 'http' } })
+    const httpTabs = tabs()
+    expect(httpTabs).toEqual(expect.arrayContaining(['HTTP Transport', 'Browser Emulation', 'Web/HTTP']))
+    act(() => root.unmount())
+    root = createRoot(container)
+    mount({ group: { name: 'HTTP/2', scriptId: 'h2', protocol: 'http/2' } })
+    expect(tabs()).toEqual(httpTabs)
+  })
+
   it('writes only the edited leaf, with provenance and Reset to inherited', () => {
     mount({ group: KAFKA_GROUP })
     clickTab('Kafka')

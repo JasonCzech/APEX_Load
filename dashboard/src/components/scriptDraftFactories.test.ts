@@ -140,6 +140,13 @@ describe('scriptDraftFactories', () => {
     }))
   })
 
+  it('never seeds a Java-over-HTTP setting the embedded runner rejects', () => {
+    const javaHTTP = createJavaHttpDraft().config.java_http || {}
+    for (const rejected of ['extractor_type', 'object_schema', 'request_mapping']) {
+      expect(javaHTTP).not.toHaveProperty(rejected)
+    }
+  })
+
   describe('composeComponentDraft', () => {
     it('seeds an HTTP draft from a request-group component and carries name, actions, data sources, and parameters', () => {
       const component: AuthoringComponent = {

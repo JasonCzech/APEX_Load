@@ -181,6 +181,22 @@ func ProtocolFamily(protocol string) string {
 	return trimmed
 }
 
+// IsHTTPFamilyProtocol reports whether a script protocol runs on the HTTP
+// replay adapter family the config catalog's HTTP rows target (protoHTTPFamily:
+// http, soap, java_http), accepting the versioned aliases (http/1.1, http/2,
+// http/3) and any letter case or surrounding space. The engine's per-iteration
+// HTTP state resets and the runtime override applicability predicates share it
+// so a setting the catalog offers is the setting the engine applies.
+func IsHTTPFamilyProtocol(protocol string) bool {
+	family := ProtocolFamily(strings.ToLower(strings.TrimSpace(protocol)))
+	for _, member := range protoHTTPFamily {
+		if family == member {
+			return true
+		}
+	}
+	return false
+}
+
 var (
 	catalogOnce    sync.Once
 	catalogByType  map[string]*ActionSpec

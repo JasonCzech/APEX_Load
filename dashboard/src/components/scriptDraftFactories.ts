@@ -71,7 +71,8 @@ export function createJavaHttpDraft(): ScriptDefinition {
         content_type: 'application/x-java-serialized-object',
         accept: 'application/x-java-serialized-object',
         body_encoding: 'base64',
-        extractor_type: 'opaque',
+        // No extractor_type: embedded java_http rejects any value, so a seeded
+        // one would fail the first save.
         preserve_binary_result: true,
       },
     },

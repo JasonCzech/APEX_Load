@@ -156,11 +156,9 @@ export function formatJavaVuserSummary(java?: RuntimeJavaVuserSettings): string 
  * and to gate apply-to-groups against a destination group's protocol.
  */
 function isHTTPProtocol(protocol?: string): boolean {
+  if (isHTTPFamilyProtocol(protocol)) return true
   switch ((protocol || '').trim().toLowerCase()) {
-    case 'http':
     case 'https':
-    case 'soap':
-    case 'java_http':
     case 'web_http':
     case 'web':
       return true
@@ -892,6 +890,16 @@ export function runtimeProtocolFamily(protocol?: string): string {
   if (trimmed === 'http/1.1' || trimmed === 'http/2' || trimmed === 'http/3') return 'http'
   if (trimmed.startsWith('jms-')) return 'jms'
   return trimmed
+}
+
+const HTTP_FAMILY_PROTOCOLS: ReadonlySet<string> = new Set(['http', 'soap', 'java_http'])
+
+/**
+ * dsl.IsHTTPFamilyProtocol: the script protocols the HTTP replay adapter runs
+ * (http and its versioned aliases, soap, java_http), in any letter case.
+ */
+export function isHTTPFamilyProtocol(protocol?: string): boolean {
+  return HTTP_FAMILY_PROTOCOLS.has(runtimeProtocolFamily(protocol))
 }
 
 /** runtimeProtocolFieldApplies: a native protocol section applies only to its own protocol family. */

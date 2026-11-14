@@ -9,7 +9,7 @@ import {
   type OverrideOption,
 } from './runtime-settings/scenarioOverrideOptions'
 import { HTTP_VERSION_OPTIONS } from './httpVersionModel'
-import { overrideFieldValue } from './runtimeSettingsModel'
+import { isHTTPFamilyProtocol, overrideFieldValue } from './runtimeSettingsModel'
 import { sessionOverridePaths, type DebugSessionOverrideDraft } from './debugSessionOverrides'
 import { effectiveRuntimeFieldLabel } from './runtime-settings/effectiveRuntimeSummaryModel'
 
@@ -108,11 +108,8 @@ export const DEBUG_OVERRIDE_FIELDS: readonly DebugOverrideFieldSpec[] = AUTHORED
 /** The header map whose keys the editor overrides one at a time (http.default_headers.NAME). */
 export const DEBUG_HEADER_MAP_PATH = 'http.default_headers'
 
-const HTTP_LIKE = new Set(['http', 'soap', 'java_http'])
-
 export function isDebugHttpLikeProtocol(protocol?: string): boolean {
-  const normalized = (protocol || 'http').trim().toLowerCase()
-  return HTTP_LIKE.has(normalized) || normalized.startsWith('http/')
+  return isHTTPFamilyProtocol((protocol || '').trim() || 'http')
 }
 
 /** The fields a group offers for a protocol. */

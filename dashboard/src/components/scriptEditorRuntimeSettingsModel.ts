@@ -693,7 +693,9 @@ export function transitionScriptProtocol(script: ScriptDefinition, protocol: str
       object_schema: next.config.java_http?.object_schema,
       request_mapping: next.config.java_http?.request_mapping,
       response_mapping: next.config.java_http?.response_mapping,
-      extractor_type: next.config.java_http?.extractor_type || 'opaque',
+      // Embedded java_http rejects any extractor_type: never seed one; a stored
+      // value is carried so the editor's unsupported-value notice explains it.
+      ...(next.config.java_http?.extractor_type ? { extractor_type: next.config.java_http.extractor_type } : {}),
       preserve_binary_result: next.config.java_http?.preserve_binary_result ?? true,
     }
     if (next.actions.length === 0) {

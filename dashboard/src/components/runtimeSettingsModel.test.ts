@@ -20,6 +20,7 @@ import {
   isFieldOverridden,
   isPartialRuntimeDraft,
   isRuntimeDraftEmpty,
+  isHTTPFamilyProtocol,
   isRuntimeFieldApplicable,
   legacyRuntimeOverrideFields,
   legacyRuntimeOverridePayload,
@@ -74,6 +75,25 @@ describe('runtimeSettingsModel', () => {
     expect(isRuntimeFieldApplicable('browser_emulation', 'browser')).toBe(false)
     expect(isRuntimeFieldApplicable('browser_emulation', 'grpc')).toBe(false)
     expect(isRuntimeFieldApplicable('browser_emulation', undefined)).toBe(false)
+  })
+
+  it('treats the versioned HTTP aliases as HTTP groups', () => {
+    for (const protocol of ['http/1.1', 'http/2', 'HTTP/3']) {
+      for (const field of ['http', 'results', 'web_runtime', 'browser_emulation'] as const) {
+        expect(isRuntimeFieldApplicable(field, protocol)).toBe(true)
+      }
+      expect(isRuntimeFieldApplicable('browser', protocol)).toBe(false)
+      expect(isRuntimeFieldApplicable('browser_config', protocol)).toBe(false)
+    }
+  })
+
+  it('shares one HTTP-family predicate with the engine (http aliases, soap, java_http)', () => {
+    for (const protocol of ['http', 'http/1.1', 'http/2', 'http/3', 'soap', 'java_http', ' HTTP ']) {
+      expect(isHTTPFamilyProtocol(protocol)).toBe(true)
+    }
+    for (const protocol of ['', 'browser', 'websocket', 'grpc', 'java_vuser', 'jms-solace']) {
+      expect(isHTTPFamilyProtocol(protocol)).toBe(false)
+    }
   })
 
   it('formats and round-trips a browser emulation override', () => {
