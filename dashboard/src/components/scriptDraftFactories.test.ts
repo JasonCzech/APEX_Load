@@ -1,7 +1,8 @@
 import { describe, expect, it } from 'vitest'
 
 import { type AuthoringComponent } from '../types'
-import { composeComponentDraft, createApiDraft, createDatabaseDraft, createGrpcDraft, createIbmMqDraft, createJavaHttpDraft, createJmsDraft, createNetworkDraft, createServiceBusJmsDraft, createSoapDraft, createWebDraft, createWebSocketDraft } from './scriptDraftFactories'
+import { composeComponentDraft, createApiDraft, createDatabaseDraft, createGrpcDraft, createIbmMqDraft, createJavaHttpDraft, createJmsDraft, createKafkaDraft, createNetworkDraft, createServiceBusJmsDraft, createSoapDraft, createWebDraft, createWebSocketDraft } from './scriptDraftFactories'
+import { EMPTY_SCRIPT } from './scriptEditorUtils'
 
 describe('scriptDraftFactories', () => {
   it('creates the default API script draft', () => {
@@ -276,5 +277,17 @@ describe('scriptDraftFactories', () => {
       expect(draft.actions).toEqual([])
       expect(draft.data_sources).toEqual(component.data_sources)
     })
+  })
+
+  it('leaves continue_on_error unset in every new draft so the default (on) applies', () => {
+    const drafts = {
+      api: createApiDraft(), soap: createSoapDraft(), javaHttp: createJavaHttpDraft(), web: createWebDraft(),
+      jms: createJmsDraft(), ibmMq: createIbmMqDraft(), serviceBus: createServiceBusJmsDraft(), kafka: createKafkaDraft(),
+      webSocket: createWebSocketDraft(), grpc: createGrpcDraft(), database: createDatabaseDraft(), network: createNetworkDraft(),
+      empty: EMPTY_SCRIPT,
+    }
+    for (const [name, draft] of Object.entries(drafts)) {
+      expect(draft.config.error_handling?.continue_on_error, name).toBeUndefined()
+    }
   })
 })
