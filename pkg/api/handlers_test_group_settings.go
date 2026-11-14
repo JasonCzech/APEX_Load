@@ -448,6 +448,25 @@ func (tr *TestRunner) durableTestGroupSettingsSnapshotForHARead(id string) (*Man
 	return managed, true, nil
 }
 
+// durableTerminalGroupScripts returns the compiled and base scripts the durable
+// row keeps for one group of a finished run, or nils when the row is missing,
+// no longer terminal, or does not hold that group at that index. Read-only: no
+// engine spec, secret or runtime material is restored into the runner.
+func (tr *TestRunner) durableTerminalGroupScripts(testID string, index int, groupName string) (*dsl.Script, *dsl.Script) {
+	if tr == nil || tr.testStore == nil {
+		return nil, nil
+	}
+	record, err := tr.testStore.GetTest(testID)
+	if err != nil || record == nil || record.ID != testID || !isTerminalTestStatus(record.Status) {
+		return nil, nil
+	}
+	groups := decodeStoredGroups(record.Groups)
+	if index < 0 || index >= len(groups) || groups[index].Name != groupName {
+		return nil, nil
+	}
+	return groups[index].script, groups[index].baseScript
+}
+
 func (tr *TestRunner) GetTestGroupRuntimeSettingsView(id string, groupName string) (*TestGroupRuntimeSettingsView, error) {
 	tr.refreshTestsForHARead()
 	test, durable, err := tr.durableTestGroupSettingsSnapshotForHARead(id)
@@ -483,8 +502,16 @@ func (tr *TestRunner) GetTestGroupRuntimeSettingsView(id string, groupName strin
 	testRuntimeSettings := cloneRuntimeSettings(test.RuntimeSettings)
 	baseScript := group.baseScript
 	compiledScript := group.script
+	readDurableScripts := locked && test.terminalGroupRuntimeTrimmed && isTerminalTestStatus(status) &&
+		baseScript == nil && compiledScript == nil
 	if locked {
 		tr.mu.RUnlock()
+	}
+	if readDurableScripts {
+		// Terminal compaction discarded this group's compiled and base scripts from
+		// memory; the durable row keeps both, so the finished run's view reads them
+		// from there (as an HA follower does) without putting them back in memory.
+		compiledScript, baseScript = tr.durableTerminalGroupScripts(testID, index, group.Name)
 	}
 
 	revision, err := testGroupEditableSettingsRevision(groupRuntimeSettings, compiledScript)

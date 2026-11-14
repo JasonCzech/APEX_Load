@@ -11,7 +11,7 @@ import { type PartialRuntimeSettingsOverride, type RuntimeProtocolOverrideSectio
 import { type BrowserConfig, type BrowserEmulationConfig, type ErrorHandlingConfig, type HTTPConfig, type LogConfig, type PacingConfig, type RunLogicConfig, type ScriptConfig, type ScriptResultsConfig, type SOAPConfig, type ThinkTimeConfig, type WebRuntimeConfig, type WebSocketConfig } from '../types/scripts'
 import { formatBrowserRuntimeSummary } from './browserRuntimeSummary'
 import { formatHTTPVersion } from './httpVersionModel'
-import { formatPacingTiming } from './runtimeTiming'
+import { formatMillisecondsAsSecondsValue, formatPacingTiming } from './runtimeTiming'
 import RUNTIME_OVERRIDE_BLOCK_ZERO_LEAVES from './runtimeOverrideBlockZeroLeaves.json'
 import RUNTIME_OVERRIDE_ZERO_LEAVES from './runtimeOverrideZeroLeaves.json'
 
@@ -107,19 +107,77 @@ export function formatIterations(iterations?: number): string | null {
   return iterations === undefined || iterations === null ? null : `${iterations}`
 }
 
+/** Milliseconds with a seconds hint, as the editors show durations: "45000 ms (45 s)". */
+function formatSummaryMilliseconds(value: number): string {
+  return value >= 1000 ? `${value} ms (${formatMillisecondsAsSecondsValue(value)} s)` : `${value} ms`
+}
+
 export function formatErrorHandling(errorHandling?: RuntimeSettingsOverride['error_handling']): string | null {
   if (!errorHandling) return null
   const parts: string[] = []
   if (errorHandling.continue_on_error !== undefined) {
     parts.push(errorHandling.continue_on_error ? 'Continue on error' : 'Stop on error')
   }
+  if (errorHandling.fail_transaction_on_error_message !== undefined) {
+    parts.push(errorHandling.fail_transaction_on_error_message ? 'Fail transaction on error message' : 'Error messages do not fail the transaction')
+  }
   if (errorHandling.snapshot_on_error !== undefined) {
     parts.push(errorHandling.snapshot_on_error ? 'Snapshot on error' : 'No snapshot')
   }
-  if (errorHandling.max_retries) {
-    parts.push(`${errorHandling.max_retries} retries`)
+  // An explicit 0 is a setting (no retries), not an absent one.
+  if (typeof errorHandling.max_retries === 'number') {
+    parts.push(errorHandling.max_retries === 0 ? 'No retries' : `${errorHandling.max_retries} ${errorHandling.max_retries === 1 ? 'retry' : 'retries'}`)
+  }
+  if (typeof errorHandling.retry_delay_ms === 'number') {
+    parts.push(`Retry delay ${formatSummaryMilliseconds(errorHandling.retry_delay_ms)}`)
+  }
+  if (errorHandling.retry_backoff) parts.push(`${errorHandling.retry_backoff.replace(/_/g, ' ')} backoff`)
+  if (errorHandling.retry_on?.length) parts.push(`Retry on ${errorHandling.retry_on.join(', ')}`)
+  if (errorHandling.honor_retry_after !== undefined) {
+    parts.push(errorHandling.honor_retry_after
+      ? `Honor Retry-After${typeof errorHandling.retry_after_max_ms === 'number' ? `, capped at ${formatSummaryMilliseconds(errorHandling.retry_after_max_ms)}` : ''}`
+      : 'Ignore Retry-After')
+  } else if (typeof errorHandling.retry_after_max_ms === 'number') {
+    parts.push(`Retry-After cap ${formatSummaryMilliseconds(errorHandling.retry_after_max_ms)}`)
   }
   return parts.length > 0 ? parts.join(' · ') : null
+}
+
+const WEBSOCKET_SUMMARY_LEAVES: ReadonlyArray<[keyof WebSocketConfig, string, 'ms' | 'bytes' | 'text' | 'bool']> = [
+  ['callback_interval_ms', 'Callbacks', 'ms'],
+  ['read_timeout_ms', 'Read timeout', 'ms'],
+  ['write_timeout_ms', 'Write timeout', 'ms'],
+  ['max_message_size', 'Max message', 'bytes'],
+  ['origin', 'Origin', 'text'],
+  ['subprotocol', 'Subprotocol', 'text'],
+  ['compression', 'Compression', 'bool'],
+  ['reconnect', 'Reconnect', 'bool'],
+]
+
+/** Every WebSocket leaf a section sets; a section with none reads as the default callback interval. */
+export function formatWebSocket(websocket?: WebSocketConfig): string | null {
+  if (!websocket) return null
+  const record = websocket as unknown as Record<string, unknown>
+  const parts: string[] = []
+  for (const [key, label, kind] of WEBSOCKET_SUMMARY_LEAVES) {
+    const value = record[key]
+    if (value === undefined || value === null || value === '') continue
+    if (kind === 'ms' && typeof value === 'number') parts.push(`${label} ${formatSummaryMilliseconds(value)}`)
+    else if (kind === 'bytes' && typeof value === 'number') parts.push(`${label} ${value} bytes`)
+    else if (kind === 'bool') parts.push(`${label} ${value ? 'on' : 'off'}`)
+    else if (typeof value === 'object') parts.push(`${label} ${JSON.stringify(value)}`)
+    else parts.push(`${label} ${String(value)}`)
+  }
+  return parts.length > 0 ? parts.join(' · ') : 'Callbacks 500 ms'
+}
+
+/**
+ * The review sentence's error-handling text for override rows ordered highest
+ * first: what they set, or that the script's section applies when none lists it.
+ */
+export function formatReviewErrorHandling(layers: ReadonlyArray<ScenarioRuntimeSettingsDraft | PartialRuntimeSettingsOverride | undefined>): string {
+  if (!runtimeSectionSource('error_handling', layers)) return 'inherits script'
+  return formatErrorHandling(effectiveRuntimeSection<RuntimeSettingsOverride['error_handling']>('error_handling', layers)) || 'overridden, with the engine defaults'
 }
 
 /** formatBrowserSummary is an alias for the shared browser-runtime formatter. */
@@ -648,7 +706,7 @@ export function formatEffectiveRuntimeField(
     run_logic: (o) => formatRunLogic(o?.run_logic),
     http: (o) => formatHTTP(o?.http),
     results: (o) => o?.results?.message_detail ? `Capture: ${o.results.message_detail.mode || 'default'}` : null,
-    websocket: (o) => o?.websocket ? `Callbacks ${o.websocket.callback_interval_ms || 500} ms` : null,
+    websocket: (o) => formatWebSocket(o?.websocket),
     web_runtime: (o) => formatWebRuntime(o?.web_runtime),
     browser_config: (o) => formatBrowserConfig(o?.browser_config),
     browser_emulation: (o) => formatBrowserEmulation(o?.browser_emulation),

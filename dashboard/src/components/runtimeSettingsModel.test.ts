@@ -12,6 +12,7 @@ import {
   formatBrowserEmulation,
   formatEffectiveRuntimeField,
   formatErrorHandling,
+  formatReviewErrorHandling,
   formatHTTP,
   formatHTTPVersion,
   formatJavaVuserSummary,
@@ -219,6 +220,10 @@ describe('runtimeSettingsModel', () => {
     expect(formatAutoTransactions('per_action')).toBe('per action')
     expect(formatErrorHandling({ continue_on_error: true, snapshot_on_error: false })).toBe('Continue on error · No snapshot')
     expect(formatErrorHandling(undefined)).toBeNull()
+    // Every field reads in the summary, an explicit zero included.
+    expect(formatErrorHandling({ retry_delay_ms: 2000, retry_backoff: 'exponential', retry_on: ['5xx', 'timeout'] })).toBe('Retry delay 2000 ms (2 s) · exponential backoff · Retry on 5xx, timeout')
+    expect(formatErrorHandling({ honor_retry_after: true, retry_after_max_ms: 30000 })).toBe('Honor Retry-After, capped at 30000 ms (30 s)')
+    expect(formatErrorHandling({ fail_transaction_on_error_message: true, max_retries: 0 })).toBe('Fail transaction on error message · No retries')
   })
 
   it('formats HTTP version selection as auto-negotiated or exact', () => {
@@ -1033,5 +1038,13 @@ describe('native protocol sections (Phase 4)', () => {
     const stored = runtimeDraftFromOverride({ java_vuser: { action_timeout_ms: 9000 } })!
     expect(upgradeRuntimeDraftToPartial(stored).override_fields).toEqual(['java_vuser.action_timeout_ms'])
     expect(overrideFromRuntimeDraft(stored)).toEqual({ java_vuser: { action_timeout_ms: 9000 } })
+  })
+})
+
+describe('formatReviewErrorHandling', () => {
+  it('names a retry-only scenario override instead of reading as inherited', () => {
+    expect(formatReviewErrorHandling([{ error_handling: { retry_delay_ms: 500 }, override_fields: ['error_handling.retry_delay_ms'] } as never])).toBe('Retry delay 500 ms')
+    expect(formatReviewErrorHandling([undefined])).toBe('inherits script')
+    expect(formatReviewErrorHandling([{ error_handling: {} } as never])).toBe('overridden, with the engine defaults')
   })
 })

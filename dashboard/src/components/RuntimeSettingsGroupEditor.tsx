@@ -32,8 +32,11 @@ import {
   runtimeOverrideFromScriptConfig,
   runtimeOverrideRowFromDraft,
   RUNTIME_FIELD_SOURCE_LABEL,
+  effectiveRuntimeSection,
+  runtimeSectionSource,
   setOverrideField,
   type RuntimeFieldKey,
+  type RuntimeFieldSource,
 } from './runtimeSettingsModel'
 import { materializeRuntimeSettingsForApply, type RuntimeApplyReport } from './runtimeSettingsApply'
 import { HTTP3ExecutionNote } from './HTTP3ExecutionNote'
@@ -79,9 +82,12 @@ import {
   getTlsMaxVersionHttp3Warning,
   isHttpLikeRuntimeProtocol,
   normalizeRuntimeProtocol,
+  type CanonicalCatalogFieldRef,
   type CanonicalRuntimeGroupId,
   type RuntimeValueProvenance,
 } from './runtime-settings/canonicalRuntimeTaxonomy'
+import { describeEffectiveRuntimeSection } from './runtime-settings/effectiveRuntimeSummaryModel'
+import { RUNTIME_CATALOG_FIELDS } from './runtime-settings/runtimeCatalogFieldMirror'
 import {
   MaskedTextOverrideInput,
   RuntimeOverrideField,
@@ -197,6 +203,31 @@ const SUMMARY_FIELDS: RuntimeFieldKey[] = [
   'browser_emulation',
   'java_vuser',
 ]
+
+/** Override roots a reset-all leaves alone: hosts edit or protect them apart from these tabs. */
+const RESET_ALL_KEPT_ROOTS = ['env', 'redaction_rules'] as const
+
+const railCatalogFieldsByFamily = new Map<boolean, readonly CanonicalCatalogFieldRef[]>()
+
+/**
+ * The catalog fields the scenario rail counts and searches beyond the offline
+ * taxonomy (native protocol, browser and Java fields). A non-HTTP protocol has no
+ * Security or Protocol-behaviour pill, so its credential and behaviour fields count
+ * toward its transport pill, which opens the protocol's own tab.
+ */
+function railCatalogFields(protocol: string): readonly CanonicalCatalogFieldRef[] {
+  const httpLike = isHttpLikeRuntimeProtocol(protocol)
+  const cached = railCatalogFieldsByFamily.get(httpLike)
+  if (cached) return cached
+  const fields: CanonicalCatalogFieldRef[] = []
+  for (const [path, [label, group]] of Object.entries(RUNTIME_CATALOG_FIELDS)) {
+    if (!group) continue
+    const credited = !httpLike && (group === 'security_proxy_auth' || group === 'protocol_behavior_session') ? 'transport_connections' : group
+    fields.push({ path, label, group: credited })
+  }
+  railCatalogFieldsByFamily.set(httpLike, fields)
+  return fields
+}
 
 /**
  * The horizontal tabs shown below the Focus-group dropdown. Tab 1 (Summary) is the
@@ -479,6 +510,7 @@ export default function RuntimeSettingsGroupEditor({
   const [rawActiveTab, setRawActiveTab] = useState<RuntimeTabId>('summary')
   const [rawHttpSubTab, setRawHttpSubTab] = useState<HttpSubTabId>('request_defaults')
   const [railSearch, setRailSearch] = useState('')
+  const [resetAllPending, setResetAllPending] = useState(false)
   // The canonical group pill the user clicked and the tab it opened; it stays
   // active while that tab is shown (a tab shared by two groups keeps the pill).
   const [railPin, setRailPin] = useState<{ groupId: CanonicalRuntimeGroupId; tab: RuntimeTabId; sub: HttpSubTabId } | null>(null)
@@ -974,6 +1006,43 @@ export default function RuntimeSettingsGroupEditor({
   const fieldHasOverride = (field: RuntimeFieldKey): boolean =>
     FIELD_PATHS[field].some(path => isFieldOverridden(overrides[index], path))
 
+  // Summary rows for the base URL and the protocol-scoped sections: the effective
+  // value is the section with each layer's listed paths laid over the script (else
+  // engine) section, in the read-only summary's words, so credentials never show.
+  const sectionSummaryRows: Array<{ root: string; label: string }> = [
+    { root: 'base_url', label: 'Base URL' },
+    ...(soapApplicable ? [{ root: 'soap', label: 'SOAP' }] : []),
+    ...RUNTIME_PROTOCOL_OVERRIDE_SECTIONS
+      .filter(section => protocolSectionApplicable(section))
+      .map(section => ({ root: section as string, label: PROTOCOL_OVERRIDE_TAB_LABELS[section] })),
+  ]
+  const sectionSummary = (root: string): { value: string; source: RuntimeFieldSource } => {
+    const layers = [groupOverride, scenarioDefault]
+    const layered = runtimeSectionSource(root, layers)
+    const lower = effectiveRuntimeValue(root, { script: focusGroup.scriptConfig, engine: engineDefaults })
+    const value = root === 'base_url'
+      ? effectiveAt(root)
+      : effectiveRuntimeSection<unknown>(root, layers, lower.value)
+    const text = describeEffectiveRuntimeSection(root, value)
+    const source: RuntimeFieldSource = layered
+      ? (layered.whole ? (layered.layer === 0 ? 'group' : 'scenario') : 'mixed')
+      : lower.provenance === 'script' && text !== null ? 'script' : 'engine'
+    return { value: text ?? RUNTIME_FIELD_SOURCE_LABEL.engine, source }
+  }
+
+  // Reset all returns every path this layer lists to inherited, except the
+  // environment variables and redaction rules a host edits or protects apart.
+  const resetAllPaths = listedPaths.filter(path => !RESET_ALL_KEPT_ROOTS.some(root => pathUnder(path, root)))
+  const keptRootsListed = RESET_ALL_KEPT_ROOTS.some(root => listedPaths.some(path => pathUnder(path, root)))
+  const resetAll = () => {
+    setResetAllPending(false)
+    if (keptRootsListed) {
+      resetPaths(...resetAllPaths)
+      return
+    }
+    onChange(index, undefined)
+  }
+
   // The Java Env editor hands back the whole effective section; only the fields
   // that changed are overridden (a field set back to empty inherits again).
   const patchJavaVuser = (next: JavaEnvSettingsValue) => {
@@ -1185,7 +1254,27 @@ export default function RuntimeSettingsGroupEditor({
           <h4>{title || 'Per-group runtime overrides'}</h4>
           <p>{description || 'Set runtime for one group; unset fields inherit the script default. Use “Apply to groups” to copy a group’s settings to the others.'}</p>
         </div>
+        {resetAllPaths.length > 0 && !resetAllPending && (
+          <button type="button" className="btn btn-sm" onClick={() => setResetAllPending(true)} data-testid="runtime-reset-all">
+            Reset all to inherited
+          </button>
+        )}
       </div>
+      {resetAllPending && resetAllPaths.length > 0 && (
+        <div className="form-hint" role="group" aria-label="Reset all overrides" data-testid="runtime-reset-all-confirm">
+          <p>
+            Reset {resetAllPaths.length} {resetAllPaths.length === 1 ? 'override' : 'overrides'} in this layer to inherited?
+            {keptRootsListed ? ' Environment variables and redaction rules are kept.' : ''}
+          </p>
+          <button type="button" className="btn btn-sm btn-danger" onClick={resetAll} data-testid="runtime-reset-all-confirm-button">
+            Reset all
+          </button>
+          {' '}
+          <button type="button" className="btn btn-sm" onClick={() => setResetAllPending(false)}>
+            Cancel
+          </button>
+        </div>
+      )}
 
       {!hideGroupSelector && groups.length > 1 && (
         <div className="scenario-browser-grid">
@@ -1227,6 +1316,7 @@ export default function RuntimeSettingsGroupEditor({
         search={railSearch}
         onSearchChange={setRailSearch}
         onSelectGroup={selectCanonicalGroup}
+        catalogFields={railCatalogFields(railProtocol)}
         provenance={railProvenance}
       />
 
@@ -1283,6 +1373,23 @@ export default function RuntimeSettingsGroupEditor({
                     <td>
                       {fieldHasOverride(field) && (
                         <button type="button" className="link-button" onClick={() => clearField(field)} aria-label={`Clear ${FIELD_LABELS[field]} override`}>
+                          Clear
+                        </button>
+                      )}
+                    </td>
+                  </tr>
+                )
+              })}
+              {sectionSummaryRows.map(({ root, label }) => {
+                const effective = sectionSummary(root)
+                return (
+                  <tr key={root} className="runtime-override-row" data-summary-section={root}>
+                    <td>{label}</td>
+                    <td>{effective.value}</td>
+                    <td><span className={`runtime-source-badge source-${effective.source}`}>{summarySourceLabel(effective.source)}</span></td>
+                    <td>
+                      {isFieldOverridden(overrides[index], root) && (
+                        <button type="button" className="link-button" onClick={() => resetPaths(root)} aria-label={`Clear ${label} override`}>
                           Clear
                         </button>
                       )}

@@ -381,22 +381,27 @@ function hasDisplayValue(value: unknown): boolean {
  * section a v1 row applies whole).
  */
 function leafPaths(path: string, value: unknown, top = true): string[] {
+  return leafEntries(path, value, top).map(([leaf]) => leaf)
+}
+
+/** leafPaths with each leaf's value (a map key may hold dots, so values are not re-read by path). */
+function leafEntries(path: string, value: unknown, top = true): Array<[string, unknown]> {
   const shape = pathKind(path)
-  if (shape.kind === 'leaf') return top || hasDisplayValue(value) ? [path] : []
-  const children: string[] = []
+  if (shape.kind === 'leaf') return top || hasDisplayValue(value) ? [[path, value]] : []
+  const children: Array<[string, unknown]> = []
   if (isPlainObject(value)) {
     const keys = shape.kind === 'struct' ? shape.fields.filter(field => Object.prototype.hasOwnProperty.call(value, field)) : Object.keys(value)
     for (const key of keys) {
       const child = `${path}.${key}`
       if (shape.kind === 'map') {
-        children.push(child)
+        children.push([child, value[key]])
         continue
       }
-      children.push(...leafPaths(child, value[key], false))
+      children.push(...leafEntries(child, value[key], false))
     }
   }
   if (children.length > 0) return children
-  return top ? [path] : []
+  return top ? [[path, value]] : []
 }
 
 // ---------------------------------------------------------------------------
@@ -570,6 +575,19 @@ function describeValue(path: string, value: unknown): Pick<EffectiveRuntimeEntry
 export function formatEffectiveRuntimeValue(path: string, value: unknown): string {
   const described = describeValue(path, value)
   return described.kind === 'secret_reference' ? `${described.text} {{secret.${described.secretName}}}` : described.text
+}
+
+/**
+ * A whole section (or one leaf) as one line of a summary row: each set leaf as
+ * "label: value" in the read-only views' words, with masks, references and
+ * credentials never echoed. A leaf path reads as its value alone. Null when the
+ * value sets nothing.
+ */
+export function describeEffectiveRuntimeSection(path: string, value: unknown): string | null {
+  if (pathKind(path).kind === 'leaf') return hasDisplayValue(value) ? formatEffectiveRuntimeValue(path, value) : null
+  const leaves = leafEntries(path, value, false).filter(([, leafValue]) => hasDisplayValue(leafValue))
+  if (leaves.length === 0) return null
+  return leaves.map(([leaf, leafValue]) => `${effectiveRuntimeFieldLabel(leaf)}: ${formatEffectiveRuntimeValue(leaf, leafValue)}`).join(' · ')
 }
 
 // ---------------------------------------------------------------------------
