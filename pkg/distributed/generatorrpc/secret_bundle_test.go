@@ -362,3 +362,48 @@ func mapKeys(values map[string]string) []string {
 	}
 	return keys
 }
+
+func basicAuthOverrideScript(userName, passwordName string) *dsl.Script {
+	return &dsl.Script{
+		Name:     "identity",
+		Protocol: "http",
+		Config: dsl.ScriptConfig{HTTP: dsl.HTTPConfig{Auth: dsl.AuthConfig{
+			Type: "basic", Username: "{{secret." + userName + "}}", Password: "{{secret." + passwordName + "}}",
+		}}},
+		Actions: []dsl.Action{{Name: "Get", Type: "GET", Target: "https://example.test/x"}},
+	}
+}
+
+func TestGeneratorStagingKeepsShortSealedUserNameOutOfTheMatcher(t *testing.T) {
+	const user = "APEX_RUNTIME_OVERRIDE_G1_USERNAME"
+	const pass = "APEX_RUNTIME_OVERRIDE_G1_PASSWORD"
+	script := basicAuthOverrideScript(user, pass)
+	bundle := map[string]string{user: "app", pass: "override-pw-7731"}
+
+	values := secretBundleValues(script, bundle)
+	if len(values) != 1 || values[0] != "override-pw-7731" {
+		t.Fatalf("secretBundleValues = %v, want only the password", values)
+	}
+	if bundle[user] != "app" {
+		t.Fatal("secretBundleValues modified the bundle")
+	}
+
+	rc := stagingValidationRedactionConfig(script, bundle)
+	got := rc.ScrubText("Content-Type: application/json pw=override-pw-7731")
+	if got != "Content-Type: application/json pw=[REDACTED]" {
+		t.Fatalf("short sealed user name over-masks on the generator: %q", got)
+	}
+}
+
+func TestGeneratorStagingStillRedactsLongSealedUserName(t *testing.T) {
+	const user = "APEX_RUNTIME_OVERRIDE_G1_USERNAME"
+	const pass = "APEX_RUNTIME_OVERRIDE_G1_PASSWORD"
+	script := basicAuthOverrideScript(user, pass)
+	bundle := map[string]string{user: "service-account-4410", pass: "override-pw-7731"}
+
+	rc := stagingValidationRedactionConfig(script, bundle)
+	got := rc.ScrubText("user=service-account-4410 pw=override-pw-7731")
+	if got != "user=[REDACTED] pw=[REDACTED]" {
+		t.Fatalf("long sealed user name not redacted on the generator: %q", got)
+	}
+}

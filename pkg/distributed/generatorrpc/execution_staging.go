@@ -1234,7 +1234,7 @@ func (service *Service) prepareAssignmentStage(ctx context.Context, plan *assign
 		return nil, status.Errorf(codes.InvalidArgument, "build redaction config: %v", err)
 	}
 	platformManagedSecrets := append(
-		secretBundleValues(request.GetSecretBundle()),
+		secretBundleValues(&script, request.GetSecretBundle()),
 		engine.RuntimeProtocolAuthCompositeValues(&script, runtimeSecrets)...,
 	)
 	redactionConfig, err = engine.WithSecretValueRedactionChecked(redactionConfig, platformManagedSecrets)
@@ -1687,7 +1687,7 @@ func stagingValidationRedactionConfig(script *dsl.Script, bundle map[string]stri
 	if err != nil {
 		return nil
 	}
-	if values := secretBundleValues(bundle); len(values) > 0 {
+	if values := secretBundleValues(script, bundle); len(values) > 0 {
 		if withBundle, attachErr := engine.WithSecretValueRedactionChecked(rc, values); attachErr == nil {
 			rc = withBundle
 		}

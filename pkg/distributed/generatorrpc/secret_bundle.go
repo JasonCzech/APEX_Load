@@ -4,6 +4,7 @@ import (
 	"fmt"
 	"strings"
 
+	"github.com/jasonczech/apexload/pkg/dsl"
 	"github.com/jasonczech/apexload/pkg/engine"
 )
 
@@ -53,7 +54,14 @@ func cloneSecretBundle(bundle map[string]string) map[string]string {
 	return cloned
 }
 
-func secretBundleValues(bundle map[string]string) []string {
+// secretBundleValues lists the bundle values to register as platform-managed
+// redaction material. A short sealed runtime-override value used only as an
+// identity (a user name such as "app") is left out, exactly as the engine's
+// own matcher leaves it out (engine.WithoutShortIdentityOverrideSecrets): the
+// inbound redaction config is merged back into the engine's platform-managed
+// set, so registering it here would undo that exemption on generators.
+func secretBundleValues(script *dsl.Script, bundle map[string]string) []string {
+	bundle = engine.WithoutShortIdentityOverrideSecrets(script, bundle)
 	if len(bundle) == 0 {
 		return nil
 	}
