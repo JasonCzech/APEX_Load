@@ -1456,7 +1456,8 @@ func existingRootRuntime(existing *StoredScenario) *RuntimeSettingsOverride {
 
 // existingGroupRuntime finds the prior stored per-group runtime override for
 // groups[index], matched by a stable identity (ScriptID+Name, then ScriptID
-// alone when unambiguous on both sides) rather than array index, so
+// alone when unambiguous on both sides and neither group's name is still in
+// use on the other side) rather than array index, so
 // reorder/insert/delete on update never misroutes a preserved secret.
 func existingGroupRuntime(existing *StoredScenario, groups []CreateGroupEntry, index int) *RuntimeSettingsOverride {
 	if existing == nil || index < 0 || index >= len(groups) {
@@ -1476,27 +1477,46 @@ func existingGroupRuntime(existing *StoredScenario, groups []CreateGroupEntry, i
 	// credentials. With no match a masked value finds no prior; a request
 	// write refuses it (runtimeReconcileReport) rather than storing an empty
 	// credential or another group's.
+	// A name still present on the other side is another group's identity:
+	// group A moved onto a deleted group B's script keeps the name A, so it
+	// is not B renamed and never adopts B's credentials.
 	requested := 0
 	for _, candidate := range groups {
 		if candidate.ScriptID == group.ScriptID {
 			requested++
 		}
 	}
-	if requested != 1 {
+	if requested != 1 || storedScenarioHasGroupName(existing, groupName) {
 		return nil
 	}
 	var match *RuntimeSettingsOverride
 	count := 0
+	matchName := ""
 	for _, ref := range existing.Scripts {
 		if ref.ScriptID == group.ScriptID {
 			match = ref.RuntimeSettings
+			matchName = strings.TrimSpace(ref.Name)
 			count++
 		}
 	}
-	if count == 1 {
-		return match
+	if count != 1 {
+		return nil
 	}
-	return nil
+	for _, candidate := range groups {
+		if strings.TrimSpace(candidate.Name) == matchName {
+			return nil
+		}
+	}
+	return match
+}
+
+func storedScenarioHasGroupName(existing *StoredScenario, name string) bool {
+	for _, ref := range existing.Scripts {
+		if strings.TrimSpace(ref.Name) == name {
+			return true
+		}
+	}
+	return false
 }
 
 // reconcileScenarioRequestRuntimeSecrets restores the masked credentials of a
@@ -1549,8 +1569,11 @@ func dropUnresolvedRuntimeSentinels(req *CreateScenarioRequest, existing *Stored
 		} else if normalized, err := normalizeRuntimeOverrideFields(fields); err == nil {
 			fields = normalized
 		}
-		kept := overrideFieldsWithoutPaths(reconciled, fields, report.unresolved)
+		kept, lists := overrideFieldsWithoutPaths(reconciled, fields, report.unresolved)
 		if reconciled.JavaVuser != nil && !slices.Contains(kept, "java_vuser.additional_vm_parameters") && !slices.Contains(kept, "java_vuser") {
+			if len(reconciled.JavaVuser.AdditionalVMParameters) > 1 {
+				lists = append(lists, "java_vuser.additional_vm_parameters")
+			}
 			reconciled.JavaVuser.AdditionalVMParameters = nil
 		}
 		if len(kept) == 0 {
@@ -1560,7 +1583,13 @@ func dropUnresolvedRuntimeSentinels(req *CreateScenarioRequest, existing *Stored
 		} else {
 			reconciled.OverrideFields = kept
 		}
-		notes = append(notes, fmt.Sprintf("%s: masked credential %s was not imported; re-enter it", owner, strings.Join(report.unresolved, ", ")))
+		note := fmt.Sprintf("%s: masked credential %s was not imported; re-enter it", owner, strings.Join(report.unresolved, ", "))
+		if len(lists) > 0 {
+			// A list element cannot be left out on its own, so the list's
+			// other entries were not imported either.
+			note += fmt.Sprintf(". The whole list %s was left out with it; re-enter its other entries too", strings.Join(lists, ", "))
+		}
+		notes = append(notes, note)
 		return reconciled
 	}
 	req.RuntimeSettings = drop(req.RuntimeSettings, existingRootRuntime(existing), "scenario runtime defaults")
@@ -1572,10 +1601,12 @@ func dropUnresolvedRuntimeSentinels(req *CreateScenarioRequest, existing *Stored
 
 // overrideFieldsWithoutPaths returns fields with every reconcile report path
 // in drop removed. A listed field that holds a dropped path deeper down (a
-// whole section, a struct, a map) is replaced by the fields below it that row
-// sets; a list holding one is dropped as a whole, since a list element cannot
-// be listed on its own.
-func overrideFieldsWithoutPaths(row *RuntimeSettingsOverride, fields, drop []string) []string {
+// whole section, a struct) is replaced by every field below it, zero ones
+// included, so the row still resets what the section reset; a map is replaced
+// by the keys the row sets. A list holding a dropped path is dropped as a
+// whole, since a list element cannot be listed on its own; those lists are
+// returned second.
+func overrideFieldsWithoutPaths(row *RuntimeSettingsOverride, fields, drop []string) ([]string, []string) {
 	canonical := make([]string, 0, len(drop))
 	for _, path := range drop {
 		path = strings.TrimSpace(path)
@@ -1585,7 +1616,7 @@ func overrideFieldsWithoutPaths(row *RuntimeSettingsOverride, fields, drop []str
 		canonical = append(canonical, path)
 	}
 	cfg := overrideToScriptConfig(row)
-	var out []string
+	var out, lists []string
 	var walk func(field string, value reflect.Value)
 	walk = func(field string, value reflect.Value) {
 		exact, below := false, false
@@ -1615,10 +1646,16 @@ func overrideFieldsWithoutPaths(row *RuntimeSettingsOverride, fields, drop []str
 			for i := 0; i < value.NumField(); i++ {
 				sf := value.Type().Field(i)
 				tag := jsonTagName(sf)
-				if sf.PkgPath != "" || tag == "" || value.Field(i).IsZero() {
+				if sf.PkgPath != "" || tag == "" {
 					continue
 				}
-				walk(field+"."+tag, value.Field(i))
+				child := field + "." + tag
+				if _, err := normalizeRuntimeOverrideFields([]string{child}); err != nil {
+					// Not an override field on its own (an alias or
+					// a script-only leaf): leave it out.
+					continue
+				}
+				walk(child, value.Field(i))
 			}
 		case reflect.Map:
 			if value.Type().Key().Kind() != reflect.String {
@@ -1638,8 +1675,10 @@ func overrideFieldsWithoutPaths(row *RuntimeSettingsOverride, fields, drop []str
 				}
 				walk(child, value.MapIndex(key))
 			}
+		case reflect.Slice, reflect.Array:
+			// A list holds the dropped path: drop it whole.
+			lists = append(lists, field)
 		}
-		// Any other kind (a list) holds the dropped path: drop it whole.
 	}
 	for _, field := range fields {
 		switch {
@@ -1679,7 +1718,7 @@ func overrideFieldsWithoutPaths(row *RuntimeSettingsOverride, fields, drop []str
 			walk(field, configFieldValue(reflect.ValueOf(cfg), field))
 		}
 	}
-	return out
+	return out, lists
 }
 
 // configFieldValue follows a canonical override path through a ScriptConfig

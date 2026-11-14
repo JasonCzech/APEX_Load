@@ -2589,6 +2589,12 @@ type CreateScenarioRequest struct {
 	TelemetryBudgetPolicyID string                            `json:"telemetry_budget_policy_id,omitempty"`
 	Groups                  []CreateGroupEntry                `json:"groups"`
 	DataPools               []storage.ScenarioDataPoolBinding `json:"data_pools,omitempty"`
+	// SourceScenarioID names the stored scenario a new scenario was copied
+	// from. A masked credential ([REDACTED]) in the copy's rows is restored
+	// from the source's row of the same group (same script and name), so the
+	// copy keeps the source's stored credentials. The source must be in the
+	// copy's project. It is ignored on an update and never stored.
+	SourceScenarioID string `json:"source_scenario_id,omitempty"`
 
 	creationActor testCreationActor
 }

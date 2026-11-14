@@ -8566,6 +8566,7 @@ export interface operations {
             }) | null;
             "scenario_mode"?: string;
             "script_shakeout"?: boolean;
+            "source_scenario_id"?: string;
             "start_delay"?: string;
             "telemetry_acceptance_policy_id"?: string;
             "telemetry_budget_policy_id"?: string;
@@ -50113,6 +50114,7 @@ export interface operations {
           }) | null;
           "scenario_mode"?: string;
           "script_shakeout"?: boolean;
+          "source_scenario_id"?: string;
           "start_delay"?: string;
           "telemetry_acceptance_policy_id"?: string;
           "telemetry_budget_policy_id"?: string;
@@ -65467,6 +65469,7 @@ export interface operations {
             }) | null;
             "scenario_mode"?: string;
             "script_shakeout"?: boolean;
+            "source_scenario_id"?: string;
             "start_delay"?: string;
             "telemetry_acceptance_policy_id"?: string;
             "telemetry_budget_policy_id"?: string;
@@ -66352,6 +66355,7 @@ export interface operations {
               }) | null;
               "scenario_mode"?: string;
               "script_shakeout"?: boolean;
+              "source_scenario_id"?: string;
               "start_delay"?: string;
               "telemetry_acceptance_policy_id"?: string;
               "telemetry_budget_policy_id"?: string;
@@ -67141,6 +67145,7 @@ export interface operations {
             }) | null;
             "scenario_mode"?: string;
             "script_shakeout"?: boolean;
+            "source_scenario_id"?: string;
             "start_delay"?: string;
             "telemetry_acceptance_policy_id"?: string;
             "telemetry_budget_policy_id"?: string;
@@ -68026,6 +68031,7 @@ export interface operations {
               }) | null;
               "scenario_mode"?: string;
               "script_shakeout"?: boolean;
+              "source_scenario_id"?: string;
               "start_delay"?: string;
               "telemetry_acceptance_policy_id"?: string;
               "telemetry_budget_policy_id"?: string;
@@ -127947,6 +127953,7 @@ export interface operations {
                   "runtime_settings"?: (Record<string, unknown>) | null;
                   "scenario_mode"?: string;
                   "script_shakeout"?: boolean;
+                  "source_scenario_id"?: string;
                   "start_delay"?: string;
                   "telemetry_acceptance_policy_id"?: string;
                   "telemetry_budget_policy_id"?: string;
@@ -195382,6 +195389,7 @@ export interface operations {
               }) | null;
               "scenario_mode"?: string;
               "script_shakeout"?: boolean;
+              "source_scenario_id"?: string;
               "start_delay"?: string;
               "telemetry_acceptance_policy_id"?: string;
               "telemetry_budget_policy_id"?: string;
@@ -226313,6 +226321,7 @@ export interface operations {
           }) | null;
           "scenario_mode"?: string;
           "script_shakeout"?: boolean;
+          "source_scenario_id"?: string;
           "start_delay"?: string;
           "telemetry_acceptance_policy_id"?: string;
           "telemetry_budget_policy_id"?: string;
@@ -238070,6 +238079,7 @@ export interface operations {
           }) | null;
           "scenario_mode"?: string;
           "script_shakeout"?: boolean;
+          "source_scenario_id"?: string;
           "start_delay"?: string;
           "telemetry_acceptance_policy_id"?: string;
           "telemetry_budget_policy_id"?: string;

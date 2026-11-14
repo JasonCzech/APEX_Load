@@ -13,6 +13,7 @@ import {
   withScenarioErrorHandlingFlag,
 } from './scenarioFormModel'
 import { setOverrideField } from './runtimeSettingsModel'
+import { scenarioDraftFromForm, scenarioUpsertPayload } from './scenarioAssembly'
 
 describe('reseedScenarioGroups', () => {
   it('preserves groups beyond the selected shape and does not invent script mappings', () => {
@@ -247,40 +248,23 @@ describe('Copy from scenario with masked credentials', () => {
     ],
   } as unknown as Parameters<typeof scenarioFormStateFromStoredScenario>[0]
 
-  it('drops a partial row\'s masked paths so the copy carries no stored-secret mask the server cannot keep', () => {
+  it('keeps the copied masks and names the source so a save keeps its stored credentials', () => {
     const form = scenarioFormStateFromStoredScenario(stored, 's', true)
-    const partial = form.groups[0].runtimeSettings
-    expect(partial?.override_fields).toEqual(['http.version', 'http.auth.type', 'env.REGION'])
-    expect(JSON.stringify(partial)).not.toContain('[REDACTED]')
-    expect(partial?.env).toEqual({ REGION: 'east' })
-    // A whole-section row keeps its mask for the author to re-enter or clear.
-    expect(JSON.stringify(form.groups[1].runtimeSettings)).toContain('[REDACTED]')
-    // Editing the original is unchanged.
+    expect(form.source_scenario_id).toBe('scenario')
+    expect(form.groups[0].runtimeSettings?.override_fields).toContain('http.auth.password')
+    expect(JSON.stringify(form.groups[0].runtimeSettings)).toContain('[REDACTED]')
+    const payload = scenarioUpsertPayload(scenarioDraftFromForm(form))
+    expect(payload.source_scenario_id).toBe('scenario')
+    // Editing the original names no source.
     const editing = scenarioFormStateFromStoredScenario(stored, 's')
-    expect(JSON.stringify(editing.groups[0].runtimeSettings)).toContain('[REDACTED]')
+    expect(editing.source_scenario_id).toBeUndefined()
+    expect(scenarioUpsertPayload(scenarioDraftFromForm(editing)).source_scenario_id).toBeUndefined()
   })
 
-  it('tells the author which credentials were not copied and which to re-enter', () => {
+  it('tells the author which groups keep stored credentials and when to re-enter them', () => {
     const notice = copiedMaskedCredentialNotice(stored)
-    expect(notice).toContain('Partial: http.auth.username, http.auth.password, env.API_TOKEN not copied')
-    expect(notice).toContain('Whole section: re-enter or clear http.auth.password before saving')
+    expect(notice).toContain('Stored credentials of Partial, Whole section are kept from Source')
+    expect(notice).toContain('re-enter its credentials')
     expect(copiedMaskedCredentialNotice({ ...stored, scripts: [] } as typeof stored)).toBe('')
-  })
-
-  it('drops a partial row\'s masked browser credentials listed under the browser path', () => {
-    const browserStored = {
-      ...stored,
-      scripts: [{
-        name: 'Browser', script_id: 's', vusers: 1, order: 0,
-        runtime_settings: {
-          browser_config: { headless: true, http_credentials: { username: '[REDACTED]', password: '[REDACTED]' } },
-          override_fields: ['browser.headless', 'browser.http_credentials.username', 'browser_config.http_credentials.password'],
-        },
-      }],
-    } as unknown as typeof stored
-    const runtime = scenarioFormStateFromStoredScenario(browserStored, 's', true).groups[0].runtimeSettings
-    expect(runtime?.override_fields).toEqual(['browser.headless'])
-    expect(JSON.stringify(runtime)).not.toContain('[REDACTED]')
-    expect(copiedMaskedCredentialNotice(browserStored)).toContain('Browser: browser.http_credentials.username, browser.http_credentials.password not copied')
   })
 })

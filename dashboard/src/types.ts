@@ -2866,6 +2866,8 @@ export interface ScenarioDraft {
   dataPools?: ScenarioDataPoolBinding[]
   /** Immutable source-run context carried only when a queued run is revised. */
   revisionContext?: ScenarioDraftRevisionContext
+  /** The saved scenario a copy was made from, whose stored credentials a save keeps. */
+  sourceScenarioId?: string
 }
 
 export type TestStatus =

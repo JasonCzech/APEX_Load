@@ -108,6 +108,76 @@ func TestScenarioCreateRefusesCopiedMaskedCredentials(t *testing.T) {
 	}
 }
 
+func TestScenarioCopyWithItsSourceKeepsTheSourcesStoredCredentials(t *testing.T) {
+	for _, partial := range []bool{true, false} {
+		server, _ := newRuntimeOverrideTestServer(t)
+		server.runner.StoreScript(httpScript("script-a", "A"))
+		row := basicAuthRuntime("svc", "pw")
+		row.Env = map[string]string{"API_TOKEN": "token-value"}
+		if partial {
+			row.OverrideFields = []string{"http.auth.type", "http.auth.username", "http.auth.password", "env.API_TOKEN"}
+		}
+		source, err := server.runner.StoreScenario(CreateScenarioRequest{
+			Name: "Source", Duration: "1m", ScenarioMode: "vuser_driven",
+			Groups: []CreateGroupEntry{{Name: "A", ScriptID: "script-a", VUsers: 1, RuntimeSettings: row}},
+		})
+		if err != nil {
+			t.Fatalf("partial=%v StoreScenario source: %v", partial, err)
+		}
+		copied, err := server.runner.StoreScenario(CreateScenarioRequest{
+			Name: "Source (copy)", Duration: "1m", ScenarioMode: "vuser_driven",
+			Groups:           editorEchoGroups(t, server, source.ID),
+			SourceScenarioID: source.ID,
+		})
+		if err != nil {
+			t.Fatalf("partial=%v copy with its source: %v", partial, err)
+		}
+		want := server.runner.scenarios[source.ID].Scripts[0].RuntimeSettings
+		got := server.runner.scenarios[copied.ID].Scripts[0].RuntimeSettings
+		if got == nil || got.HTTP == nil || !reflect.DeepEqual(got.HTTP.Auth, want.HTTP.Auth) || got.Env["API_TOKEN"] != want.Env["API_TOKEN"] {
+			t.Fatalf("partial=%v copied row = %#v, want the source's credential references %#v", partial, got, want)
+		}
+		if !isReservedRuntimeOverrideSecretReference(got.HTTP.Auth.Password) || !isReservedRuntimeOverrideSecretReference(got.Env["API_TOKEN"]) {
+			t.Fatalf("partial=%v copied credentials = %q / %q, want stored references", partial, got.HTTP.Auth.Password, got.Env["API_TOKEN"])
+		}
+		if partial && !slices.Contains(got.OverrideFields, "http.auth.password") {
+			t.Fatalf("copied override_fields = %v, want the credential still listed", got.OverrideFields)
+		}
+
+		// Deleting the source keeps the credentials the copy still uses.
+		secrets := server.runner.projectSecretStore.(*runtimeProjectionSecretStore)
+		before := len(secrets.values)
+		if !server.runner.DeleteScenario(source.ID) {
+			t.Fatalf("partial=%v delete source failed", partial)
+		}
+		if after := len(secrets.values); after != before || before == 0 {
+			t.Fatalf("partial=%v stored credentials %d -> %d after deleting the source, want the copy's kept", partial, before, after)
+		}
+	}
+}
+
+func TestScenarioCopyRefusesASourceOutsideTheCopysProject(t *testing.T) {
+	server, _ := newRuntimeOverrideTestServer(t)
+	server.runner.StoreScript(httpScript("script-a", "A"))
+	source, err := server.runner.StoreScenario(CreateScenarioRequest{
+		Name: "Source", Duration: "1m", ScenarioMode: "vuser_driven",
+		Groups: []CreateGroupEntry{{Name: "A", ScriptID: "script-a", VUsers: 1, RuntimeSettings: basicAuthRuntime("svc", "pw")}},
+	})
+	if err != nil {
+		t.Fatalf("StoreScenario source: %v", err)
+	}
+	for name, req := range map[string]CreateScenarioRequest{
+		"unknown source": {SourceScenarioID: "missing"},
+		"other project":  {SourceScenarioID: source.ID, ProjectID: "other-project"},
+	} {
+		req.Name, req.Duration, req.ScenarioMode = "Copy", "1m", "vuser_driven"
+		req.Groups = editorEchoGroups(t, server, source.ID)
+		if _, err := server.runner.StoreScenario(req); err == nil || !strings.Contains(err.Error(), "source_scenario_id") {
+			t.Fatalf("%s: StoreScenario = %v, want a source_scenario_id refusal", name, err)
+		}
+	}
+}
+
 func TestScenarioUpdateScriptSwapNeverAdoptsAnotherGroupsCredentials(t *testing.T) {
 	server, _ := newRuntimeOverrideTestServer(t)
 	server.runner.StoreScript(httpScript("script-a", "A"))
@@ -132,6 +202,42 @@ func TestScenarioUpdateScriptSwapNeverAdoptsAnotherGroupsCredentials(t *testing.
 	_, _, err = server.runner.UpdateScenario(scenario.ID, update)
 	if err == nil || !strings.Contains(err.Error(), `group "A"`) {
 		t.Fatalf("UpdateScenario after a script swap = %v, want a refusal naming group \"A\"", err)
+	}
+}
+
+func TestScenarioUpdateGroupMovedOntoADeletedGroupsScriptNeverAdoptsItsCredentials(t *testing.T) {
+	server, _ := newRuntimeOverrideTestServer(t)
+	server.runner.StoreScript(httpScript("script-a", "A"))
+	server.runner.StoreScript(httpScript("script-b", "B"))
+	base := CreateScenarioRequest{
+		Name: "Move", Duration: "1m", ScenarioMode: "vuser_driven",
+		Groups: []CreateGroupEntry{
+			{Name: "A", ScriptID: "script-a", VUsers: 1, RuntimeSettings: basicAuthRuntime("user-a", "pw-a")},
+			{Name: "B", ScriptID: "script-b", VUsers: 1, RuntimeSettings: basicAuthRuntime("user-b", "pw-b")},
+		},
+	}
+	scenario, err := server.runner.StoreScenario(base)
+	if err != nil {
+		t.Fatalf("StoreScenario: %v", err)
+	}
+	// Delete B and move A onto B's script, echoing A's masked row.
+	update := base
+	update.Groups = editorEchoGroups(t, server, scenario.ID)[:1]
+	update.Groups[0].ScriptID = "script-b"
+	if got := existingGroupRuntime(server.runner.scenarios[scenario.ID], update.Groups, 0); got != nil {
+		t.Fatalf("group A on deleted group B's script matched prior %#v, want no prior", got.HTTP)
+	}
+	_, _, err = server.runner.UpdateScenario(scenario.ID, update)
+	if err == nil || !strings.Contains(err.Error(), `group "A"`) {
+		t.Fatalf("UpdateScenario after moving A onto B's script = %v, want a refusal naming group \"A\"", err)
+	}
+
+	// A renamed group on its own script still keeps its credentials.
+	rename := base
+	rename.Groups = editorEchoGroups(t, server, scenario.ID)
+	rename.Groups[1].Name = "B2"
+	if got := existingGroupRuntime(server.runner.scenarios[scenario.ID], rename.Groups, 1); got == nil {
+		t.Fatalf("renamed group B2 on its own script found no prior")
 	}
 }
 
@@ -458,5 +564,46 @@ func TestReconcileReportsAnUnmatchedMaskedJavaArgument(t *testing.T) {
 	dropUnresolvedRuntimeSentinels(&req, nil)
 	if got := req.Groups[0].RuntimeSettings; got != nil {
 		t.Fatalf("row = %#v, want no override once the masked Java argument is dropped", got)
+	}
+}
+
+func TestLibraryImportKeepsWholeSectionResetsAroundADroppedCredential(t *testing.T) {
+	row := basicAuthRuntime(scrub.Redacted, scrub.Redacted)
+	req := CreateScenarioRequest{Groups: []CreateGroupEntry{{Name: "A", ScriptID: "s", RuntimeSettings: row}}}
+	dropUnresolvedRuntimeSentinels(&req, nil)
+	got := req.Groups[0].RuntimeSettings
+	if _, err := normalizeRuntimeOverrideFields(got.OverrideFields); err != nil {
+		t.Fatalf("override_fields %v: %v", got.OverrideFields, err)
+	}
+	script := &dsl.Script{Protocol: "http", Config: dsl.ScriptConfig{
+		HTTP: dsl.HTTPConfig{Auth: dsl.AuthConfig{Type: "basic", Username: "own-user", Password: "own-pw"}, MaxMetaRefresh: 7},
+	}}
+	if err := applyRuntimeOverrides(script, got); err != nil {
+		t.Fatalf("apply: %v", err)
+	}
+	if script.Config.HTTP.Auth.Username != "own-user" || script.Config.HTTP.Auth.Password != "own-pw" {
+		t.Fatalf("auth = %+v, want the script's own credentials", script.Config.HTTP.Auth)
+	}
+	if script.Config.HTTP.MaxMetaRefresh != 0 {
+		t.Fatalf("max_meta_refresh = %d, want the whole-section row's reset kept", script.Config.HTTP.MaxMetaRefresh)
+	}
+}
+
+func TestLibraryImportNamesTheWholeListDroppedWithAMaskedEntry(t *testing.T) {
+	row := &RuntimeSettingsOverride{
+		BrowserConfig: &dsl.BrowserConfig{ClientCertificates: []dsl.BrowserClientCertificate{
+			{Origin: "https://a.test", PfxPath: "/certs/a.pfx", Passphrase: scrub.Redacted},
+			{Origin: "https://b.test", PfxPath: "/certs/b.pfx"},
+		}},
+		OverrideFields: []string{"browser.client_certificates"},
+	}
+	java := &RuntimeSettingsOverride{JavaVuser: &RuntimeJavaVuserOverride{AdditionalVMParameters: []string{"-Xmx512m", scrub.Redacted}}}
+	req := CreateScenarioRequest{Groups: []CreateGroupEntry{
+		{Name: "A", ScriptID: "s", RuntimeSettings: row},
+		{Name: "B", ScriptID: "s2", RuntimeSettings: java},
+	}}
+	notes := dropUnresolvedRuntimeSentinels(&req, nil)
+	if len(notes) != 2 || !strings.Contains(notes[0], "whole list browser.client_certificates") || !strings.Contains(notes[1], "whole list java_vuser.additional_vm_parameters") {
+		t.Fatalf("notes = %q, want each dropped list named", notes)
 	}
 }

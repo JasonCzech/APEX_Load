@@ -88,6 +88,7 @@ export function scenarioDraftFromForm(form: ScenarioFormState): ScenarioDraft {
     ...(form.telemetry_acceptance_policy_id ? { telemetryAcceptancePolicyId: form.telemetry_acceptance_policy_id } : {}),
     ...(form.telemetry_budget_policy_id ? { telemetryBudgetPolicyId: form.telemetry_budget_policy_id } : {}),
     dataPools: (form.data_pools || []).map(binding => ({ ...binding, access_mode: binding.access_mode === 'live' ? 'live' as const : 'read_only' as const, ...(binding.live_options ? { live_options: structuredClone(binding.live_options) } : {}) })),
+    ...(form.source_scenario_id ? { sourceScenarioId: form.source_scenario_id } : {}),
   }
 }
 
@@ -138,6 +139,7 @@ export function scenarioUpsertPayload(draft: ScenarioDraft, context: ScenarioUps
     telemetryAcceptancePolicyId: draft.telemetryAcceptancePolicyId,
     telemetryBudgetPolicyId: draft.telemetryBudgetPolicyId,
     dataPools: draft.dataPools,
+    sourceScenarioId: draft.sourceScenarioId,
   })
 }
 

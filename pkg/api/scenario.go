@@ -274,6 +274,32 @@ func (tr *TestRunner) retireDeletedScenarioRuntimeSecretsLocked(deleted *StoredS
 	})
 }
 
+// scenarioCopySourceLocked returns the stored scenario a create names in
+// source_scenario_id, whose rows the copy's masked credentials restore from.
+// Every script of the copy must be in the source's project, so a copy never
+// reads another project's credentials. The caller holds tr.mu.
+func (tr *TestRunner) scenarioCopySourceLocked(req CreateScenarioRequest) (*StoredScenario, error) {
+	id := strings.TrimSpace(req.SourceScenarioID)
+	if id == "" {
+		return nil, nil
+	}
+	source := tr.scenarios[id]
+	if source == nil {
+		return nil, fmt.Errorf("source_scenario_id %q: scenario not found", id)
+	}
+	projectID := normalizeProjectID(source.ProjectID)
+	if strings.TrimSpace(req.ProjectID) != "" && normalizeProjectID(req.ProjectID) != projectID {
+		return nil, fmt.Errorf("source_scenario_id %q: scenario not found in this project", id)
+	}
+	for _, group := range req.Groups {
+		stored := tr.scripts[tr.resolveRefKeyLocked(group.ScriptID)]
+		if stored == nil || normalizeProjectID(stored.ProjectID) != projectID {
+			return nil, fmt.Errorf("source_scenario_id %q: scenario not found in this project", id)
+		}
+	}
+	return source, nil
+}
+
 func (tr *TestRunner) storeScenarioLockedWithWriter(id string, req CreateScenarioRequest, writer func(*storage.Scenario, []storage.ScenarioScript, []storage.ScenarioDataPoolBinding) error) (*StoredScenario, error) {
 	return tr.storeScenarioLockedWithSources(id, req, nil, writer)
 }
@@ -304,7 +330,15 @@ func (tr *TestRunner) storeScenarioLockedWithSources(id string, req CreateScenar
 	// A sentinel with no saved value to keep (a copied scenario, a renamed
 	// group or key, a replaced script) is refused rather than stored as an
 	// empty credential.
-	if err := reconcileScenarioRequestRuntimeSecrets(&req, existing); err != nil {
+	prior := existing
+	if prior == nil {
+		source, err := tr.scenarioCopySourceLocked(req)
+		if err != nil {
+			return nil, err
+		}
+		prior = source
+	}
+	if err := reconcileScenarioRequestRuntimeSecrets(&req, prior); err != nil {
 		return nil, err
 	}
 	// The governed store is create-only and a stored credential's name is

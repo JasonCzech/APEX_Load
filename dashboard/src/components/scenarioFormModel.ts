@@ -450,73 +450,10 @@ function carriesRedactionMask(value: string): boolean {
   return upper.includes('[REDACTED]') || upper.includes('%5BREDACTED%5D')
 }
 
-// Canonical override path for comparing a JSON leaf with a listed field: the
-// server lists browser_config.* as browser.* and accepts a config. prefix.
-function canonicalOverridePath(path: string): string {
-  let lower = path.trim().toLowerCase()
-  if (lower.startsWith('config.')) lower = lower.slice('config.'.length)
-  if (lower === 'browser_config') return 'browser'
-  if (lower.startsWith('browser_config.')) return `browser.${lower.slice('browser_config.'.length)}`
-  return lower
-}
-
-export interface CopiedMaskedCredentials {
-  runtime?: RuntimeSettingsOverride
-  /** Partial-row paths no longer overridden: the script's own value applies. */
-  dropped: string[]
-  /** Masked values left in place, which must be re-entered or cleared before saving. */
-  reenter: string[]
-}
-
-// A copy is a new scenario, so the server has no saved value to keep behind a
-// copied mask and refuses it. A partial row stops overriding a masked path it
-// lists by itself; any other mask (a whole-section row, a list element, a path
-// covered by a listed parent) stays for the author to re-enter or clear.
-export function withoutCopiedMaskedCredentials(runtime?: RuntimeSettingsOverride): CopiedMaskedCredentials {
-  if (!runtime) return { runtime, dropped: [], reenter: [] }
-  const clone = structuredClone(runtime) as RuntimeSettingsOverride & Record<string, unknown>
-  const fields = Array.isArray(clone.override_fields) ? [...clone.override_fields] : []
-  const masked: Array<{ path: string, remove?: () => void }> = []
-  const walk = (node: unknown, path: string, remove?: () => void) => {
-    if (typeof node === 'string') {
-      if (carriesRedactionMask(node)) masked.push({ path, remove })
-      return
-    }
-    if (Array.isArray(node)) {
-      node.forEach((item, index) => walk(item, `${path}.${index}`))
-      return
-    }
-    if (node && typeof node === 'object') {
-      const record = node as Record<string, unknown>
-      for (const key of Object.keys(record)) {
-        if (!path && key === 'override_fields') continue
-        walk(record[key], path ? `${path}.${key}` : key, () => { delete record[key] })
-      }
-    }
-  }
-  walk(clone, '')
-  const dropped: string[] = []
-  const reenter: string[] = []
-  for (const leaf of masked) {
-    const path = canonicalOverridePath(leaf.path)
-    const fieldIndex = fields.findIndex(field => canonicalOverridePath(field) === path)
-    const shown = leaf.path.replace(/^browser_config\./, 'browser.')
-    if (fieldIndex >= 0 && leaf.remove) {
-      leaf.remove()
-      fields.splice(fieldIndex, 1)
-      dropped.push(shown)
-    } else {
-      reenter.push(shown)
-    }
-  }
-  if (dropped.length === 0) return { runtime: clone, dropped, reenter }
-  // An empty list would turn the row into a whole-section override.
-  if (fields.length === 0) return { runtime: undefined, dropped, reenter }
-  return { runtime: { ...clone, override_fields: fields } as RuntimeSettingsOverride, dropped, reenter }
-}
-
-// What Copy from scenario did with the source's masked credentials, for the
-// builder's notice; empty when nothing was masked.
+// What Copy from scenario does with the source's masked credentials, for the
+// builder's notice; empty when nothing was masked. Saving the copy sends the
+// source's id, so the server keeps each group's stored credentials when the
+// group keeps its script and name, and refuses the save naming any it cannot.
 export function copiedMaskedCredentialNotice(scenario: StoredScenario): string {
   const rows = [
     { name: 'Scenario defaults', runtime: scenario.runtime_settings },
@@ -524,14 +461,9 @@ export function copiedMaskedCredentialNotice(scenario: StoredScenario): string {
       .sort((left, right) => (left.order ?? 0) - (right.order ?? 0))
       .map((group, index) => ({ name: group.name || `Group ${index + 1}`, runtime: group.runtime_settings })),
   ]
-  const parts: string[] = []
-  for (const row of rows) {
-    const { dropped, reenter } = withoutCopiedMaskedCredentials(row.runtime)
-    if (dropped.length > 0) parts.push(`${row.name}: ${dropped.join(', ')} not copied; the script's own value applies.`)
-    if (reenter.length > 0) parts.push(`${row.name}: re-enter or clear ${reenter.join(', ')} before saving.`)
-  }
-  if (parts.length === 0) return ''
-  return `Stored credentials are not copied to a new scenario. ${parts.join(' ')}`
+  const masked = rows.filter(row => row.runtime && carriesRedactionMask(JSON.stringify(row.runtime))).map(row => row.name)
+  if (masked.length === 0) return ''
+  return `Stored credentials of ${masked.join(', ')} are kept from ${scenario.name}. If you change a group's script or name, re-enter its credentials before saving.`
 }
 
 export function scenarioFormStateFromStoredScenario(
@@ -541,9 +473,8 @@ export function scenarioFormStateFromStoredScenario(
 ): ScenarioFormState {
   const groups = [...(scenario.scripts || [])]
     .sort((left, right) => (left.order ?? 0) - (right.order ?? 0))
-    .map(group => cloneDraft ? { ...group, runtime_settings: withoutCopiedMaskedCredentials(group.runtime_settings).runtime } : group)
     .map(group => scenarioFormGroupFromStored(group, fallbackScriptId))
-  const rootRuntime = cloneDraft ? withoutCopiedMaskedCredentials(scenario.runtime_settings).runtime : scenario.runtime_settings
+  const rootRuntime = scenario.runtime_settings
 
   return {
     name: cloneDraft ? `${scenario.name} (Copy)` : scenario.name,
@@ -578,5 +509,8 @@ export function scenarioFormStateFromStoredScenario(
       selection_strategy: binding.selection_strategy,
       ...(binding.live_options ? { live_options: structuredClone(binding.live_options) } : {}),
     } : { ...binding, access_mode: binding.access_mode === 'live' ? 'live' : 'read_only', ...(binding.live_options ? { live_options: structuredClone(binding.live_options) } : {}) }),
+    // A copy keeps the source's masked credentials; its save names the source
+    // so the server restores them.
+    ...(cloneDraft && scenario.id ? { source_scenario_id: scenario.id } : {}),
   }
 }

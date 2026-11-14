@@ -23478,6 +23478,8 @@ paths:
                       type: string
                     script_shakeout:
                       type: boolean
+                    source_scenario_id:
+                      type: string
                     start_delay:
                       type: string
                     telemetry_acceptance_policy_id:
@@ -75259,6 +75261,8 @@ paths:
                                   type: string
                                 script_shakeout:
                                   type: boolean
+                                source_scenario_id:
+                                  type: string
                                 start_delay:
                                   type: string
                                 telemetry_acceptance_policy_id:
@@ -191740,6 +191744,8 @@ paths:
                   type: string
                 script_shakeout:
                   type: boolean
+                source_scenario_id:
+                  type: string
                 start_delay:
                   type: string
                 telemetry_acceptance_policy_id:
@@ -205013,6 +205019,8 @@ paths:
                   type: string
                 script_shakeout:
                   type: boolean
+                source_scenario_id:
+                  type: string
                 start_delay:
                   type: string
                 telemetry_acceptance_policy_id:
@@ -224908,6 +224916,8 @@ paths:
                       type: string
                     script_shakeout:
                       type: boolean
+                    source_scenario_id:
+                      type: string
                     start_delay:
                       type: string
                     telemetry_acceptance_policy_id:
@@ -227366,6 +227376,8 @@ paths:
                         type: string
                       script_shakeout:
                         type: boolean
+                      source_scenario_id:
+                        type: string
                       start_delay:
                         type: string
                       telemetry_acceptance_policy_id:
@@ -230026,6 +230038,8 @@ paths:
                         type: string
                       script_shakeout:
                         type: boolean
+                      source_scenario_id:
+                        type: string
                       start_delay:
                         type: string
                       telemetry_acceptance_policy_id:
@@ -232234,6 +232248,8 @@ paths:
                       type: string
                     script_shakeout:
                       type: boolean
+                    source_scenario_id:
+                      type: string
                     start_delay:
                       type: string
                     telemetry_acceptance_policy_id:
@@ -234692,6 +234708,8 @@ paths:
                         type: string
                       script_shakeout:
                         type: boolean
+                      source_scenario_id:
+                        type: string
                       start_delay:
                         type: string
                       telemetry_acceptance_policy_id:
@@ -238030,6 +238048,8 @@ paths:
                   type: string
                 script_shakeout:
                   type: boolean
+                source_scenario_id:
+                  type: string
                 start_delay:
                   type: string
                 telemetry_acceptance_policy_id:

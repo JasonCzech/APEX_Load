@@ -36,6 +36,11 @@ export interface ScenarioFormState {
   assignment?: GeneratorAssignmentSettings
   /** Canonical data-pool bindings shared by editing, validation and submission. */
   data_pools?: ScenarioDataPoolBinding[]
+  /**
+   * The saved scenario a copy was made from. Saving the copy sends it, so the
+   * server keeps the source's stored credentials behind the copied masks.
+   */
+  source_scenario_id?: string
 }
 
 export interface ScenarioFormGroup {
