@@ -545,6 +545,9 @@ func (tr *TestRunner) UpdateTestGroupRuntimeSettings(id string, groupName string
 	if len(normalizedFields) == 0 {
 		return nil, fmt.Errorf("at least one runtime settings field is required")
 	}
+	if err := validateRuntimeOverrideFieldCount(incoming); err != nil {
+		return nil, err
+	}
 	if incoming != nil && (len(incoming.Env) > 0 || len(incoming.RedactionRules) > 0) {
 		return nil, fmt.Errorf("env and redaction rules cannot be edited from the command center; use the scenario editor")
 	}

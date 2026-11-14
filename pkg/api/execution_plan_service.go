@@ -122,6 +122,9 @@ func (service *testRunnerExecutionPlanService) Validate(plan *storage.ExecutionP
 			if err := json.Unmarshal(entry.RuntimeOverrides, &runtimeOverrides); err != nil {
 				return http.StatusBadRequest, "entry runtime_overrides must be a valid runtime settings object"
 			}
+			if err := validateRuntimeOverrideFieldCount(runtimeOverrides); err != nil {
+				return http.StatusBadRequest, "entry runtime_overrides: " + err.Error()
+			}
 			if err := validateExecutionPlanRuntimeOverrideKeys(entry.RuntimeOverrides); err != nil {
 				return http.StatusBadRequest, err.Error()
 			}

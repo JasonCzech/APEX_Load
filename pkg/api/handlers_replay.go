@@ -236,6 +236,10 @@ func (s *Server) applyReplayOrDebugRuntimeOverrides(
 		writeError(w, http.StatusBadRequest, err.Error())
 		return nil, nil, nil, false
 	}
+	if err := validateRuntimeOverrideFieldCount(overrides); err != nil {
+		writeError(w, http.StatusBadRequest, err.Error())
+		return nil, nil, nil, false
+	}
 	if len(overrides.OverrideFields) > 0 {
 		normalized, err := normalizeRuntimeOverrideFields(overrides.OverrideFields)
 		if err != nil {

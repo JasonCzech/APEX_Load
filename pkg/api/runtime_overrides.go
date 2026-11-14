@@ -89,6 +89,13 @@ func protectStoredRuntimeOverrideSecrets(scope string, groupIndex int, script *d
 }
 
 func protectRuntimeOverrideSecretsWithOptions(scope string, groupIndex int, script *dsl.Script, overrides *RuntimeSettingsOverride, rejectExistingRefs, deferRedacted, storedKeyRule bool) (*RuntimeSettingsOverride, map[string]string, bool, error) {
+	// Request rows are bounded before any work; a stored row is repaired
+	// whatever its size.
+	if !storedKeyRule {
+		if err := validateRuntimeOverrideFieldCount(overrides); err != nil {
+			return nil, nil, false, err
+		}
+	}
 	protected := cloneRuntimeSettings(overrides)
 	if protected == nil {
 		return nil, nil, false, nil
@@ -537,13 +544,13 @@ func applyRuntimeOverridesLayer(script *dsl.Script, overrides *RuntimeSettingsOv
 		script.Config.RunLogic.Iterations = *overrides.Iterations
 	}
 	if overrides.Pacing != nil {
-		script.Config.Pacing = *overrides.Pacing
+		script.Config.Pacing = *clonePacingConfig(overrides.Pacing)
 	}
 	if overrides.ThinkTime != nil {
 		script.Config.ThinkTime = *overrides.ThinkTime
 	}
 	if overrides.ErrorHandling != nil {
-		script.Config.ErrorHandling = *overrides.ErrorHandling
+		script.Config.ErrorHandling = *cloneErrorHandlingConfig(overrides.ErrorHandling)
 	}
 	if overrides.WebSocket != nil {
 		script.Config.WebSocket = *cloneViaJSON(overrides.WebSocket)
@@ -667,18 +674,12 @@ func cloneRuntimeSettings(overrides *RuntimeSettingsOverride) *RuntimeSettingsOv
 		iterations := *overrides.Iterations
 		clone.Iterations = &iterations
 	}
-	if overrides.Pacing != nil {
-		pacing := *overrides.Pacing
-		clone.Pacing = &pacing
-	}
+	clone.Pacing = clonePacingConfig(overrides.Pacing)
 	if overrides.ThinkTime != nil {
 		thinkTime := *overrides.ThinkTime
 		clone.ThinkTime = &thinkTime
 	}
-	if overrides.ErrorHandling != nil {
-		errorHandling := *overrides.ErrorHandling
-		clone.ErrorHandling = &errorHandling
-	}
+	clone.ErrorHandling = cloneErrorHandlingConfig(overrides.ErrorHandling)
 	clone.Results = cloneViaJSON(overrides.Results)
 	clone.Log = cloneLogConfig(overrides.Log)
 	clone.RunLogic = cloneRunLogicConfig(overrides.RunLogic)
@@ -732,6 +733,11 @@ func mergeWebRuntime(base dsl.WebRuntimeConfig, override dsl.WebRuntimeConfig) d
 	if clone := cloneViaJSON(&base); clone != nil {
 		merged = *clone
 	}
+	// Copy the override side too, so the merged config never shares a map,
+	// slice or pointer with the override row it was built from.
+	if clone := cloneViaJSON(&override); clone != nil {
+		override = *clone
+	}
 	if len(override.AdditionalAttributes) > 0 {
 		merged.AdditionalAttributes = override.AdditionalAttributes
 	}
@@ -751,10 +757,10 @@ func mergeWebRuntime(base dsl.WebRuntimeConfig, override dsl.WebRuntimeConfig) d
 		merged.DataFormatting = override.DataFormatting
 	}
 	if len(override.SourceIPs) > 0 {
-		merged.SourceIPs = append([]string(nil), override.SourceIPs...)
+		merged.SourceIPs = override.SourceIPs
 	}
 	if len(override.NetworkProfiles) > 0 {
-		merged.NetworkProfiles = append([]dsl.NetworkProfileWeight(nil), override.NetworkProfiles...)
+		merged.NetworkProfiles = override.NetworkProfiles
 	}
 	return merged
 }
@@ -804,6 +810,61 @@ func cloneRunLogicConfig(c *dsl.RunLogicConfig) *dsl.RunLogicConfig {
 	clone := *c
 	if len(c.ActionSequence) > 0 {
 		clone.ActionSequence = append([]string(nil), c.ActionSequence...)
+	}
+	// Blocks nest through child pointers, so copy them through JSON.
+	if len(c.Blocks) > 0 {
+		if blocks := cloneViaJSON(&c.Blocks); blocks != nil {
+			clone.Blocks = *blocks
+		}
+	}
+	return &clone
+}
+
+// clonePacingConfig deep-copies a pacing section (seed, rate stages and
+// their end rates, quota).
+func clonePacingConfig(c *dsl.PacingConfig) *dsl.PacingConfig {
+	if c == nil {
+		return nil
+	}
+	clone := *c
+	if c.Seed != nil {
+		seed := *c.Seed
+		clone.Seed = &seed
+	}
+	if c.RateStages != nil {
+		clone.RateStages = make([]dsl.PacingRateStage, len(c.RateStages))
+		copy(clone.RateStages, c.RateStages)
+		for i := range clone.RateStages {
+			if end := c.RateStages[i].EndTPS; end != nil {
+				endTPS := *end
+				clone.RateStages[i].EndTPS = &endTPS
+			}
+		}
+	}
+	if c.Quota != nil {
+		quota := *c.Quota
+		clone.Quota = &quota
+	}
+	return &clone
+}
+
+// cloneErrorHandlingConfig deep-copies an error-handling section (its *bool
+// flags and the retry_on filter).
+func cloneErrorHandlingConfig(c *dsl.ErrorHandlingConfig) *dsl.ErrorHandlingConfig {
+	if c == nil {
+		return nil
+	}
+	clone := *c
+	if c.FailTransactionOnErrorMessage != nil {
+		fail := *c.FailTransactionOnErrorMessage
+		clone.FailTransactionOnErrorMessage = &fail
+	}
+	if c.ContinueOnError != nil {
+		continueOnError := *c.ContinueOnError
+		clone.ContinueOnError = &continueOnError
+	}
+	if c.RetryOn != nil {
+		clone.RetryOn = append(make([]string, 0, len(c.RetryOn)), c.RetryOn...)
 	}
 	return &clone
 }
@@ -952,16 +1013,14 @@ func mergeRuntimeSettings(base *RuntimeSettingsOverride, group *RuntimeSettingsO
 		}
 	}
 	if group.Pacing != nil {
-		pacing := *group.Pacing
-		merged.Pacing = &pacing
+		merged.Pacing = clonePacingConfig(group.Pacing)
 	}
 	if group.ThinkTime != nil {
 		thinkTime := *group.ThinkTime
 		merged.ThinkTime = &thinkTime
 	}
 	if group.ErrorHandling != nil {
-		errorHandling := *group.ErrorHandling
-		merged.ErrorHandling = &errorHandling
+		merged.ErrorHandling = cloneErrorHandlingConfig(group.ErrorHandling)
 	}
 	if group.Log != nil {
 		merged.Log = cloneLogConfig(group.Log)
@@ -1106,6 +1165,22 @@ var allowedScriptConfigOverrideSections = map[string]bool{
 	"network":   true,
 	"appium":    true,
 	"java_http": true,
+}
+
+// maxRuntimeOverrideFields bounds the override_fields list one request may
+// send for one row. The dashboard lists one path per edited leaf (plus one
+// per env key), far below this; the bound keeps a crafted list from turning
+// every later merge and apply of the row into seconds of work.
+const maxRuntimeOverrideFields = 1000
+
+// validateRuntimeOverrideFieldCount refuses a request row whose
+// override_fields exceeds maxRuntimeOverrideFields. It is enforced where a
+// client sends a row, never when a stored row is read back.
+func validateRuntimeOverrideFieldCount(o *RuntimeSettingsOverride) error {
+	if o == nil || len(o.OverrideFields) <= maxRuntimeOverrideFields {
+		return nil
+	}
+	return fmt.Errorf("override_fields lists %d paths; at most %d are allowed per row", len(o.OverrideFields), maxRuntimeOverrideFields)
 }
 
 func normalizeRuntimeOverrideFields(fields []string) ([]string, error) {
@@ -1312,8 +1387,10 @@ func expandWholeRuntimeOverridePaths(fields []string, o *RuntimeSettingsOverride
 		return fields
 	}
 	out := make([]string, 0, len(fields))
+	seen := make(map[string]struct{}, len(fields))
 	add := func(path string) {
-		if !slices.Contains(out, path) {
+		if _, ok := seen[path]; !ok {
+			seen[path] = struct{}{}
 			out = append(out, path)
 		}
 	}
@@ -1828,6 +1905,15 @@ func deepCopyReflectValue(dst, src reflect.Value) {
 		return
 	}
 	switch src.Kind() {
+	case reflect.Bool, reflect.String,
+		reflect.Int, reflect.Int8, reflect.Int16, reflect.Int32, reflect.Int64,
+		reflect.Uint, reflect.Uint8, reflect.Uint16, reflect.Uint32, reflect.Uint64,
+		reflect.Float32, reflect.Float64:
+		// A scalar value holds no shared state; copy it as is.
+		if src.Type() == dst.Type() {
+			dst.Set(src)
+			return
+		}
 	case reflect.Pointer, reflect.Map:
 		if src.IsNil() {
 			dst.Set(reflect.Zero(dst.Type()))
@@ -2038,33 +2124,60 @@ func resolveEffectiveOverrideFields(o *RuntimeSettingsOverride) []string {
 	return effectiveLegacyOverrideFields(o)
 }
 
+// combineOverrideFields keeps each base path no group path covers, then
+// adds each group path no kept path covers, in that order. A path is covered
+// by itself or by a dotted prefix that is not a map key
+// (runtimeOverridePathCovers), so each path is checked against a set of the
+// other side's paths, prefix by prefix, rather than scanned against the list.
 func combineOverrideFields(baseFields, groupFields []string) []string {
 	out := make([]string, 0, len(baseFields)+len(groupFields))
+	groupSet := make(map[string]struct{}, len(groupFields))
+	for _, gf := range groupFields {
+		groupSet[gf] = struct{}{}
+	}
+	mapKey := map[string]bool{}
 	for _, bf := range baseFields {
-		replacedByGroup := false
-		for _, gf := range groupFields {
-			if runtimeOverridePathCovers(gf, bf) {
-				replacedByGroup = true
-				break
-			}
-		}
-		if !replacedByGroup {
+		if !overrideFieldSetCovers(groupSet, mapKey, bf) {
 			out = append(out, bf)
 		}
 	}
+	kept := make(map[string]struct{}, cap(out))
+	for _, path := range out {
+		kept[path] = struct{}{}
+	}
 	for _, gf := range groupFields {
-		coveredByBase := false
-		for _, existing := range out {
-			if runtimeOverridePathCovers(existing, gf) {
-				coveredByBase = true
-				break
-			}
-		}
-		if !coveredByBase {
+		if !overrideFieldSetCovers(kept, mapKey, gf) {
 			out = append(out, gf)
+			kept[gf] = struct{}{}
 		}
 	}
 	return out
+}
+
+// overrideFieldSetCovers reports whether any path in set covers path, by
+// the runtimeOverridePathCovers rule. mapKey memoizes the map-key test.
+func overrideFieldSetCovers(set map[string]struct{}, mapKey map[string]bool, path string) bool {
+	if _, ok := set[path]; ok {
+		return true
+	}
+	for i := 0; i < len(path); i++ {
+		if path[i] != '.' {
+			continue
+		}
+		ancestor := path[:i]
+		if _, ok := set[ancestor]; !ok {
+			continue
+		}
+		isKey, known := mapKey[ancestor]
+		if !known {
+			isKey = runtimeOverridePathIsMapKey(ancestor)
+			mapKey[ancestor] = isKey
+		}
+		if !isKey {
+			return true
+		}
+	}
+	return false
 }
 
 // v1RowForPartialMerge returns o unchanged when it is nil or already partial,
