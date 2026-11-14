@@ -174,10 +174,20 @@ type InheritedTargets = { script?: ScriptConfig; scenario?: ScenarioRuntimeSetti
 /** The override_fields section a copied field's carrier groups live under. */
 const COPY_CREDENTIAL_PREFIX: Partial<Record<CopyCredentialField, string>> = { http: 'http', browser_config: 'browser' }
 
-/** runtimeCredentialCarrierParents: a parent holding nothing but that credential is kept whole. */
-const CREDENTIAL_CARRIER_PARENTS: Record<string, string> = {
-  'http.auth.username': 'http.auth',
-  'browser.http_credentials.username': 'browser.http_credentials',
+/**
+ * runtimeCredentialCarrierParents: a parent holding a credential and the
+ * settings that only describe it (auth type, domain, hosts; the origin it is
+ * sent to) is kept whole, or leaf by leaf when the target's own row lists it so.
+ */
+const CREDENTIAL_CARRIER_PARENTS: Record<string, { path: string; leaves: readonly string[] }> = {
+  'http.auth.username': { path: 'http.auth', leaves: ['type', 'username', 'password', 'token', 'domain', 'hosts'] },
+  'browser.http_credentials.username': { path: 'browser.http_credentials', leaves: ['username', 'password', 'origin', 'send'] },
+}
+
+/** runtimeCredentialCarrierSettings: settings kept with a carrier group (a SASL login keeps its mechanism). */
+const CREDENTIAL_CARRIER_SETTINGS: Record<string, readonly string[]> = {
+  'kafka.sasl_username': ['kafka.sasl_mechanism'],
+  'kafka.oauth.client_secret': ['kafka.sasl_mechanism'],
 }
 
 function holdsRuntimeValue(value: unknown): boolean {
@@ -200,17 +210,24 @@ function emptySourceCredentialKeepPaths(
   paths: readonly string[],
   inheritedTargets: InheritedTargets,
 ): string[] {
+  const targetHolds = (path: string) => holdsRuntimeValue(runtimeRowCoversPath(prior, path)
+    ? overrideFieldValue(prior, path)
+    : effectiveRuntimeValue(path, { script: inheritedTargets.script, scenario: inheritedTargets.scenario }).value)
   const keep: string[] = []
   for (const group of CREDENTIAL_CARRIER_GROUPS) {
     if (group[0].split('.')[0] !== prefix) continue
     if (group.some(member => paths.includes(member) || holdsRuntimeValue(overrideFieldValue(row, member)))) continue
+    if (!group.some(targetHolds)) continue
+    let candidates: readonly string[] = [...group, ...(CREDENTIAL_CARRIER_SETTINGS[group[0]] ?? [])]
     const parent = CREDENTIAL_CARRIER_PARENTS[group[0]]
-    const candidates = parent && !holdsRuntimeValue(overrideFieldValue(row, parent)) ? [parent] : group
+    if (parent) {
+      const leaves = parent.leaves.map(leaf => `${parent.path}.${leaf}`)
+      candidates = !runtimeRowCoversPath(prior, parent.path) && leaves.some(leaf => runtimeRowCoversPath(prior, leaf))
+        ? leaves
+        : [parent.path]
+    }
     for (const path of candidates) {
-      const held = runtimeRowCoversPath(prior, path)
-        ? overrideFieldValue(prior, path)
-        : effectiveRuntimeValue(path, { script: inheritedTargets.script, scenario: inheritedTargets.scenario }).value
-      if (holdsRuntimeValue(held)) keep.push(path)
+      if (targetHolds(path) && !keep.includes(path)) keep.push(path)
     }
   }
   return keep

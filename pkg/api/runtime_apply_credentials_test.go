@@ -433,4 +433,67 @@ func TestApplyScenarioRuntimeToGroupsEmptySourceProtocolCredentialKeepsTargets(t
 	if k.Topic != "copied" || k.SASLUsername != "own-user" || k.SASLPasswordSecret != "OWN_PW" {
 		t.Fatalf("target kafka = user %q secret %q topic %q, want its own credential and the copied topic", k.SASLUsername, k.SASLPasswordSecret, k.Topic)
 	}
+	if k.SASLMechanism != "plain" {
+		t.Fatalf("target SASL mechanism = %q, want its own %q kept with its credentials", k.SASLMechanism, "plain")
+	}
+}
+
+// A target row that lists its own auth leaf by leaf keeps those leaves (and
+// keeps inheriting the others) when the source holds no auth.
+func TestApplyScenarioRuntimeToGroupsEmptySourceKeepsTargetOwnAuthLeaves(t *testing.T) {
+	for _, scriptUser := range []string{"", "script-user"} {
+		server, _ := newRuntimeOverrideTestServer(t)
+		source := httpScript("leaf-src", "Source")
+		target := httpScript("leaf-tgt", "Target")
+		if scriptUser != "" {
+			target.Config.HTTP.Auth = dsl.AuthConfig{Type: "basic", Username: scriptUser}
+		}
+		server.runner.StoreScript(source)
+		server.runner.StoreScript(target)
+		scenario, err := server.runner.StoreScenario(CreateScenarioRequest{Name: "leaf", Duration: "1m", Groups: []CreateGroupEntry{
+			{Name: "Source", ScriptID: source.ID, VUsers: 1, RuntimeSettings: &RuntimeSettingsOverride{HTTP: &dsl.HTTPConfig{RequestTimeoutMs: 5555}}},
+			{Name: "Target", ScriptID: target.ID, VUsers: 1, RuntimeSettings: &RuntimeSettingsOverride{
+				OverrideFields: []string{"http.auth.type", "http.auth.password"},
+				HTTP:           &dsl.HTTPConfig{Auth: dsl.AuthConfig{Type: "basic", Password: "{{secret.OWN_PW}}"}},
+			}},
+		}})
+		if err != nil {
+			t.Fatalf("StoreScenario: %v", err)
+		}
+		resp, _, err := server.runner.ApplyScenarioRuntimeToGroups(scenario.ID, ApplyRuntimeToGroupsRequest{SourceGroup: 0, TargetGroups: []int{1}, Fields: []string{"http"}})
+		if err != nil {
+			t.Fatalf("ApplyScenarioRuntimeToGroups: %v", err)
+		}
+		if withheld := withheldFor(resp, 1); len(withheld) != 0 {
+			t.Fatalf("script user %q: withheld = %v, want none", scriptUser, withheld)
+		}
+		http := effectiveGroupConfigForApply(t, server, scenario.ID, 1).HTTP
+		if http.Auth.Type != "basic" || http.Auth.Password != "{{secret.OWN_PW}}" || http.Auth.Username != scriptUser || http.RequestTimeoutMs != 5555 {
+			t.Fatalf("script user %q: target http = auth %+v timeout %d, want its own auth leaves, its script's username and the copied timeout", scriptUser, http.Auth, http.RequestTimeoutMs)
+		}
+	}
+}
+
+// A source that sets only an auth type does not pair it with the target's
+// credential: the target keeps its own auth whole.
+func TestApplyScenarioRuntimeToGroupsSourceAuthTypeOnlyKeepsTargetAuth(t *testing.T) {
+	server, _ := newRuntimeOverrideTestServer(t)
+	source := httpScript("type-src", "Source")
+	target := httpScript("type-tgt", "Target")
+	target.Config.HTTP.Auth = dsl.AuthConfig{Type: "basic", Username: "script-user", Password: "{{secret.TGT}}"}
+	server.runner.StoreScript(source)
+	server.runner.StoreScript(target)
+	scenario, err := server.runner.StoreScenario(CreateScenarioRequest{Name: "type", Duration: "1m", Groups: []CreateGroupEntry{
+		{Name: "Source", ScriptID: source.ID, VUsers: 1, RuntimeSettings: &RuntimeSettingsOverride{HTTP: &dsl.HTTPConfig{Auth: dsl.AuthConfig{Type: "bearer"}}}},
+		{Name: "Target", ScriptID: target.ID, VUsers: 1},
+	}})
+	if err != nil {
+		t.Fatalf("StoreScenario: %v", err)
+	}
+	if _, _, err := server.runner.ApplyScenarioRuntimeToGroups(scenario.ID, ApplyRuntimeToGroupsRequest{SourceGroup: 0, TargetGroups: []int{1}, Fields: []string{"http"}}); err != nil {
+		t.Fatalf("ApplyScenarioRuntimeToGroups: %v", err)
+	}
+	if auth := effectiveGroupConfigForApply(t, server, scenario.ID, 1).HTTP.Auth; auth.Type != "basic" || auth.Username != "script-user" || auth.Password != "{{secret.TGT}}" {
+		t.Fatalf("target auth = %+v, want its script's basic auth kept", auth)
+	}
 }

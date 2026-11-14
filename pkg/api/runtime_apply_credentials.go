@@ -71,52 +71,77 @@ func withRuntimeCredentialCarrierGroups(paths []string, leaves []runtimeCredenti
 }
 
 // runtimeCredentialCarrierParents are the carrier groups whose parent struct
-// holds nothing but that credential: when the source leaves the whole parent
-// empty, the target keeps the whole parent (its auth type and hosts with it).
-var runtimeCredentialCarrierParents = map[string]string{
-	"http.auth.username":                "http.auth",
-	"browser.http_credentials.username": "browser.http_credentials",
+// holds that credential and the settings that only describe it (the auth type,
+// domain and hosts; the origin it is sent to): when the source holds no
+// credential there, the target keeps the whole parent, so the source's auth
+// type is never paired with the target's credential.
+var runtimeCredentialCarrierParents = map[string]struct {
+	path string
+	typ  reflect.Type
+}{
+	"http.auth.username":                {"http.auth", reflect.TypeOf(dsl.AuthConfig{})},
+	"browser.http_credentials.username": {"browser.http_credentials", reflect.TypeOf(dsl.BrowserHTTPCredentials{})},
+}
+
+// runtimeCredentialCarrierSettings are the settings that travel with a
+// carrier group in an empty-source keep: a target that keeps its SASL
+// credentials keeps the mechanism they log in with.
+var runtimeCredentialCarrierSettings = map[string][]string{
+	"kafka.sasl_username":       {"kafka.sasl_mechanism"},
+	"kafka.oauth.client_secret": {"kafka.sasl_mechanism"},
 }
 
 // runtimeEmptySourceCredentialKeepPaths lists the credentials of a copied
 // section (prefix) that the source leaves empty but the target holds: a
 // carrier group of which the copy (nextCfg) holds no member and paths names
-// none. Copying the empty group would clear the target's credential, so these
-// are kept like a withheld credential: priorCovers reports a path the
-// target's own prior row sets (kept when it holds a value), and a path the
-// prior row does not set is kept when an inherited layer holds a value.
+// none. Copying the empty group would clear the target's credential, so the
+// group and the settings that describe it are kept like a withheld
+// credential: priorCovers reports a path the target's own prior row sets
+// (kept when it holds a value), and a path the prior row does not set is kept
+// when an inherited layer holds a value. A parent the prior row lists leaf by
+// leaf is kept leaf by leaf, so the target keeps its own leaves and keeps
+// inheriting the others.
 func runtimeEmptySourceCredentialKeepPaths(prefix string, paths []string, nextCfg dsl.ScriptConfig, priorCovers func(string) bool, priorCfg dsl.ScriptConfig, inheritedCfgs []dsl.ScriptConfig) []string {
+	targetHolds := func(path string) bool {
+		if priorCovers(path) {
+			return runtimeConfigPathHasValue(priorCfg, path)
+		}
+		for _, cfg := range inheritedCfgs {
+			if runtimeConfigPathHasValue(cfg, path) {
+				return true
+			}
+		}
+		return false
+	}
 	var keep []string
 	for _, group := range runtimeCredentialCarrierGroups {
 		if overrideFieldTopSection(group[0]) != prefix {
 			continue
 		}
-		empty := true
+		sourceHolds, targetHoldsCredential := false, false
 		for _, member := range group {
 			if slices.Contains(paths, member) || runtimeConfigPathHasValue(nextCfg, member) {
-				empty = false
+				sourceHolds = true
 				break
 			}
+			targetHoldsCredential = targetHoldsCredential || targetHolds(member)
 		}
-		if !empty {
+		if sourceHolds || !targetHoldsCredential {
 			continue
 		}
-		candidates := group
-		if parent, ok := runtimeCredentialCarrierParents[group[0]]; ok && !runtimeConfigPathHasValue(nextCfg, parent) {
-			candidates = []string{parent}
+		candidates := append(slices.Clone(group), runtimeCredentialCarrierSettings[group[0]]...)
+		if parent, ok := runtimeCredentialCarrierParents[group[0]]; ok {
+			candidates = []string{parent.path}
+			if !priorCovers(parent.path) {
+				leaves := overrideFieldPathsExcluding(parent.typ, parent.path, nil)
+				if slices.ContainsFunc(leaves, priorCovers) {
+					candidates = leaves
+				}
+			}
 		}
 		for _, path := range candidates {
-			if priorCovers(path) {
-				if runtimeConfigPathHasValue(priorCfg, path) {
-					keep = append(keep, path)
-				}
-				continue
-			}
-			for _, cfg := range inheritedCfgs {
-				if runtimeConfigPathHasValue(cfg, path) {
-					keep = append(keep, path)
-					break
-				}
+			if targetHolds(path) && !slices.Contains(keep, path) {
+				keep = append(keep, path)
 			}
 		}
 	}

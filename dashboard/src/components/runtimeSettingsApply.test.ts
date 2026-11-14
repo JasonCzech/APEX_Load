@@ -547,5 +547,32 @@ describe('Apply to groups never copies http, base URL, browser or JVM credential
     const kafkaApply = apply(kafkaScripts)
     expect(effective(kafkaScripts, kafkaApply.groups[1].runtimeSettings)?.kafka).toMatchObject({ topic: 'copied', sasl_username: 'own-user', sasl_password_secret: 'OWN_PW' })
     expect(kafkaApply.report.withheldCredentialTargets ?? []).toEqual([])
+    expect(effective(kafkaScripts, kafkaApply.groups[1].runtimeSettings)?.kafka?.sasl_mechanism).toBe('plain')
+  })
+
+  it('keeps the auth leaves a partial target row owns when the source has no auth', () => {
+    for (const scriptAuth of [undefined, { type: 'basic', username: 'script-user' }]) {
+      const scripts = [
+        { id: 'src', protocol: 'http', script: { config: { base_url: '', http: { request_timeout_ms: 9000 } } } },
+        { id: 'tgt', protocol: 'http', script: { config: { base_url: '', http: scriptAuth ? { auth: scriptAuth } : undefined } } },
+      ] as unknown as StoredScript[]
+      const own = setOverrideField(setOverrideField(undefined, 'http.auth.type', 'basic'), 'http.auth.password', '{{secret.OWN}}')
+      const { groups, report } = apply(scripts, own)
+      const target = effective(scripts, groups[1].runtimeSettings)
+      expect(target?.http?.auth?.type).toBe('basic')
+      expect(target?.http?.auth?.password).toBe('{{secret.OWN}}')
+      expect(target?.http?.auth?.username).toBe(scriptAuth?.username)
+      expect(target?.http?.request_timeout_ms).toBe(9000)
+      expect(report.withheldCredentialTargets ?? []).toEqual([])
+    }
+  })
+
+  it('keeps the target auth whole when the source sets only an auth type', () => {
+    const targetAuth = { type: 'basic', username: 'script-user', password: '{{secret.TGT}}' }
+    const scripts = [
+      { id: 'src', protocol: 'http', script: { config: { base_url: '', http: { auth: { type: 'bearer' } } } } },
+      { id: 'tgt', protocol: 'http', script: { config: { base_url: '', http: { auth: targetAuth } } } },
+    ] as unknown as StoredScript[]
+    expect(effective(scripts, apply(scripts).groups[1].runtimeSettings)?.http?.auth).toEqual(targetAuth)
   })
 })
