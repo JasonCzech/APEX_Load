@@ -545,6 +545,14 @@ without modifying the script itself. Moving literal credentials into application
 project secrets (`{{secret.NAME}}`) remains optional when you want centralized rotation
 or separate secret administration.
 
+A credential typed into a group, scenario, run or debug override is stored as a run secret
+and is hidden like a project secret. Because a screenshot or a raw browser HAR cannot be
+scrubbed, a browser group whose run holds a project secret or such a run secret keeps no
+screenshots and records no browser HAR; the results carry the warnings
+`browser_screenshot_unavailable_runtime_secrets` and
+`browser_har_unavailable_har_runtime_secrets` once per browser context. The override
+editor notes this under each credential field.
+
 ## Validating And Replaying
 
 Before you run a script at scale, prove it works for a single user.

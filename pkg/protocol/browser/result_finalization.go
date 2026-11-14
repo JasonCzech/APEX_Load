@@ -184,10 +184,9 @@ func (b *Browser) applyCapturedPageStateWithNetwork(result *protocol.Result, pag
 	result.PageTitle = pageState.pageTitle
 	result.DOMSummary = pageState.domSummary
 	result.HTML = pageState.html
-	if !b.debugDisclosureEnabled() && b.hasRuntimeSecretMaterial() {
+	result.ScreenshotBase64 = pageState.screenshot
+	if result.ScreenshotBase64 != "" && b.withholdsScreenshot() {
 		result.ScreenshotBase64 = ""
-	} else {
-		result.ScreenshotBase64 = pageState.screenshot
 	}
 	result.ConsoleEntries = b.consoleEntriesSince(consoleStart)
 	result.NetworkEntries = networkEntries

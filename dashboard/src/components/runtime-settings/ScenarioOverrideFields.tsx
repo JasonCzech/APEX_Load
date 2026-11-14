@@ -1,6 +1,7 @@
 import type { ReactNode } from 'react'
 import './ScenarioOverrideFields.css'
 import { RUNTIME_VALUE_PROVENANCE_LABELS, type RuntimeValueProvenance } from './canonicalRuntimeTaxonomy'
+import { isProjectSecretReference } from './protocolCredentialLeaves'
 import { formatOverrideEntryValue, parseTriStateSelectValue, REDACTED_SECRET, triStateSelectValue } from './scenarioOverrideValues'
 import { useValueBeforeTyping } from './useValueBeforeTyping'
 
@@ -99,6 +100,23 @@ export function TriStateOverrideSelect({
   )
 }
 
+/**
+ * The controller seals a credential typed into an override as a run secret,
+ * and a browser group whose run holds secret material keeps no screenshots
+ * or HAR (pixels and raw HAR cannot be scrubbed). A {{secret.NAME}} reference
+ * is a project secret already; inheriting or clearing seals nothing.
+ */
+export const RUN_SECRET_EVIDENCE_HINT = 'Typed credentials are stored as run secrets; browser groups that use them keep no screenshots or HAR.'
+
+function sealsTypedCredential(value: string | undefined): boolean {
+  return value !== undefined && value !== '' && !isProjectSecretReference(value)
+}
+
+function RunSecretEvidenceHint({ value }: { value: string | undefined }) {
+  if (!sealsTypedCredential(value)) return null
+  return <span className="form-hint runtime-override-run-secret-hint">{RUN_SECRET_EVIDENCE_HINT}</span>
+}
+
 export interface SecretOverrideInputProps {
   label: string
   ariaLabel?: string
@@ -146,6 +164,7 @@ export function SecretOverrideInput({ label, ariaLabel, value, inheritsValue, on
           {stored ? 'Clear stored secret' : 'Override with no value'}
         </button>
       )}
+      <RunSecretEvidenceHint value={value} />
     </label>
   )
 }
@@ -180,6 +199,7 @@ export function MaskedTextOverrideInput({ label, value, inheritPlaceholder, onCh
         placeholder={stored ? 'Stored value (unchanged)' : value === '' ? 'Cleared' : inheritPlaceholder}
         onChange={event => onChange(emitFor(event.target.value))}
       />
+      <RunSecretEvidenceHint value={value} />
     </label>
   )
 }

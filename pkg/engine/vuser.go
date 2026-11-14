@@ -41,6 +41,9 @@ type VUser struct {
 	unredactedDebug   bool
 	// debugSecretMask hides secret-store values from unredacted debug output.
 	debugSecretMask *RedactionConfig
+	// debugSecretMaskProbe publishes debugSecretMask to the protocol's
+	// platform-value probe, which can run off the VUser goroutine.
+	debugSecretMaskProbe atomic.Pointer[RedactionConfig]
 	// debugSecretMaskValues is the cumulative value set behind debugSecretMask.
 	debugSecretMaskValues map[string]struct{}
 	debugRetryEvidence    *ReplayActionEvent

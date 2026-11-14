@@ -76,15 +76,25 @@ func (vu *VUser) executeNativeJavaScript(ctx context.Context, action dsl.Action)
 	if vu.liveTableLeaseError() != nil {
 		return nativeError("continuity_lost")
 	}
-	vu.clearLiveOutput(parsed.ResultPrefix)
+	return vu.applyNativeJavaScriptOutput(parsed.ResultPrefix, encoded, output)
+}
+
+// applyNativeJavaScriptOutput merges a worker's output fields under prefix.
+// When the resolved inputs carried a secret-store value, every output is a
+// candidate derivation of it (the guest can slice or re-encode it), so the
+// string outputs are registered as platform-managed before any evidence can
+// publish them. Outputs from literal inputs stay script values.
+func (vu *VUser) applyNativeJavaScriptOutput(prefix string, inputs []byte, output json.RawMessage) error {
+	vu.clearLiveOutput(prefix)
 	var fields map[string]json.RawMessage
 	if len(output) > dsl.NativeJavaScriptValueBytes || json.Unmarshal(output, &fields) != nil || fields == nil || len(fields) > 128 {
 		return nativeError("output_invalid")
 	}
-	if parsed.ResultPrefix == "" {
+	if prefix == "" {
 		return nil
 	}
 	values := make(map[string]string, len(fields))
+	derived := make([]string, 0, len(fields))
 	for key, value := range fields {
 		if !nativeJSOutputKey.MatchString(key) {
 			return nativeError("output_invalid")
@@ -92,9 +102,12 @@ func (vu *VUser) executeNativeJavaScript(ctx context.Context, action dsl.Action)
 		var text string
 		if json.Unmarshal(value, &text) != nil {
 			text = string(value)
+		} else {
+			derived = append(derived, text)
 		}
-		values[parsed.ResultPrefix+"."+key] = text
+		values[prefix+"."+key] = text
 	}
+	vu.registerSecretDerivedValues("native_javascript:"+prefix, string(inputs), derived)
 	return vu.mergeExtractions(&protocol.Result{Extractions: values})
 }
 
