@@ -15,8 +15,9 @@ import (
 // Nothing an import writes into a stored script is ever rewritten, masked, or
 // replaced by a stub: the durable script stays byte-exact and runnable. This file
 // governs only the OTHER half — whether the values that script carries are also
-// scrubbed out of the run's OUTPUT (logs, snapshots, reports, archives, debugger
-// evidence).
+// scrubbed out of the run's OUTPUT (logs, snapshots, reports, archives). The
+// interactive (unredacted) debugger shows script-sourced values regardless and
+// masks only platform-managed values (see ReplayScript's debugSecretMask).
 //
 // The operator owns that choice through script.Config.Log.RedactRunEvidence,
 // which defaults to leaving script-sourced values visible. A nil pointer means

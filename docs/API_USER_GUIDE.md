@@ -4,7 +4,7 @@ This guide is for engineers and operators who want to automate APEX Load from CI
 
 For the exhaustive, current route inventory, use the dashboard [API Reference](#/swagger). Those views are generated from the controller route catalog; this repository guide is hand-maintained prose for common automation flows and operational context.
 
-Last reviewed against `pkg/api/server.go`, `pkg/api/route_catalog.go`, and the generated endpoint catalog for the September 24, 2026 documentation update. Behavioral corrections also reference the HTTP protocol and execution-plan orchestrator.
+Last reviewed against `pkg/api/server.go`, `pkg/api/route_catalog.go`, and the generated endpoint catalog for the September 24, 2026 documentation update; the execution-plan runtime override rules were reviewed against `pkg/api/execution_plan_runtime_secrets.go` on November 14, 2026. Behavioral corrections also reference the HTTP protocol and execution-plan orchestrator.
 
 ### Reference Coverage
 
@@ -593,7 +593,7 @@ Secret writes are intentionally unavailable to service accounts even when the ac
 
 ### 12. Orchestrate Execution Plans, Reservations, And CI Runs
 
-Execution plans group ordered scenario entries with per-entry runtime/data-pool overrides. `run_mode` accepts `parallel` or `sequential`. Sequential execution is dependency-gated: each enabled entry starts only after the previous run reaches a terminal state. The entry failure policy determines whether a failure halts the sequence or skips onward. Parallel plans create their enabled entries eagerly. Persisted plan-run state supports recovery after controller restart or HA takeover.
+Execution plans group ordered scenario entries with per-entry runtime/data-pool overrides. In an entry's `runtime_overrides`, a non-empty `override_fields` list means only the listed fields are overridden; without it, each section the override gives replaces that whole section (stored rows from before `override_fields` keep this behavior). Credentials in `runtime_overrides` must be exact `{{secret.NAME}}` references to project secrets: a create or update carrying a typed password, token, or URL credential is refused with 400, and a masked `[REDACTED]` value read back from the plan must be replaced with a reference or cleared before saving. `run_mode` accepts `parallel` or `sequential`. Sequential execution is dependency-gated: each enabled entry starts only after the previous run reaches a terminal state. The entry failure policy determines whether a failure halts the sequence or skips onward. Parallel plans create their enabled entries eagerly. Persisted plan-run state supports recovery after controller restart or HA takeover.
 
 - `POST /api/v1/execution-plans` — Create a plan
 - `PUT /api/v1/execution-plans/{id}` — Update a plan

@@ -667,7 +667,7 @@ describe('ScriptRuntimeSettingsView run-evidence redaction', () => {
 
   function redactionCheckbox(): HTMLInputElement {
     const checkbox = Array.from(container.querySelectorAll<HTMLInputElement>('input[type="checkbox"]'))
-      .find(input => input.closest('label')?.textContent?.includes('Redact credentials in run evidence'))
+      .find(input => input.closest('label')?.textContent?.includes('Redact script credentials in run evidence'))
     if (!checkbox) throw new Error('run-evidence redaction checkbox not rendered')
     return checkbox
   }
@@ -675,9 +675,12 @@ describe('ScriptRuntimeSettingsView run-evidence redaction', () => {
   it('renders unchecked by default when the script carries no explicit value', () => {
     renderLogSection({ level: 'standard' })
     expect(redactionCheckbox().checked).toBe(false)
-    expect(container.textContent).toContain('run logs, snapshots, reports, archives and debugger evidence')
-    expect(container.textContent).toContain('project secrets and DSL credentials are always redacted')
+    expect(container.textContent).toContain('Off by default. When on, credentials written in the script')
+    expect(container.textContent).toContain('run logs, snapshots, reports and archives')
+    expect(container.textContent).toContain('Project secret-store values are always hidden.')
+    expect(container.textContent).toContain('The interactive debugger shows script values either way.')
     expect(container.textContent).toContain('Does not change the script itself')
+    expect(container.textContent).not.toMatch(/credentials (are )?always redacted/i)
   })
 
   it('emits an explicit true when enabled, keeping the rest of the log block', () => {
