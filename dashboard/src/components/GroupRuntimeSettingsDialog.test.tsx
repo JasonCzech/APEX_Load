@@ -271,6 +271,15 @@ describe('GroupRuntimeSettingsDialog', () => {
     expect(patchBody?.runtime_settings.override_fields).toContain(spec.path)
   })
 
+  it('offers the LLM quota override for a queued run whose script actions are not in the view', async () => {
+    mockGroupView({ test_id: 'llm-run', group: 'G', protocol: 'http', status: 'QUEUED', editable: true, runtime_settings: {} }, () => {})
+    await act(async () => root.render(<GroupRuntimeSettingsDialog testId="llm-run" groupName="G" onClose={() => {}} onSaved={() => {}} />))
+    await flush()
+    const dialog = document.querySelector('.group-run-settings-dialog') as HTMLElement
+    await openTab(dialog, 'Iteration Pacing')
+    expect(dialog.querySelector('[data-testid="pacing-quota-editor"]')).not.toBeNull()
+  })
+
   it('names both pacing and kafka when a save edits both', async () => {
     let patchBody: PatchBody | undefined
     mockGroupView({ test_id: 'mixed-run', group: 'Orders', protocol: 'kafka', status: 'QUEUED', editable: true, runtime_settings: { pacing: { type: 'fixed_delay', delay_ms: 500 } } }, body => { patchBody = body })

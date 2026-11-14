@@ -727,13 +727,14 @@ describe('TestHub', () => {
         additional_attributes: { scenario: 'yes' },
         network_simulation: { jitter_ms: 2 },
       },
-      base_url: 'https://source.test',
       env: { API_SECRET: 'target-secret' },
       redaction_rules: [{ name: 'target-token', pattern: 'target-secret', replacement: '***' }],
     })
     expect(result[1].runtimeSettings?.http?.request_timeout_ms).not.toBe(9999)
     expect(result[1].runtimeSettings?.pacing?.delay_ms).not.toBe(999)
     expect(result[1].runtimeSettings?.env).not.toHaveProperty('SOURCE_SECRET')
+    // The base URL names the source script's host: the target keeps its own script's.
+    expect(result[1].runtimeSettings?.base_url).toBeUndefined()
     expect(result[1].iterations).toBeUndefined()
 
     const emptyProtected = applyEffectiveRuntimeSettingsToGroups(

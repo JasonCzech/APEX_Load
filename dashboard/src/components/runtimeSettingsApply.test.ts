@@ -417,3 +417,46 @@ describe('native protocol sections (Phase 4)', () => {
     })
   })
 })
+
+describe('Apply to groups base URL and source handling', () => {
+  const scripts = [
+    { id: 'a', protocol: 'http', script: { config: { base_url: 'https://a.example.test', http: { request_timeout_ms: 9000 } } } },
+    { id: 'b', protocol: 'http', script: { config: { base_url: 'https://b.example.test' } } },
+    { id: 'c', protocol: 'http', script: { config: { base_url: 'https://c.example.test' } } },
+  ] as unknown as StoredScript[]
+
+  it('does not write the source script base URL into a target group', () => {
+    const groups = applyEffectiveRuntimeSettingsToGroups([{ script_id: 'a' }, { script_id: 'b' }], scripts, undefined, undefined, 0, [1])
+    expect(groups[1].runtimeSettings?.http?.request_timeout_ms).toBe(9000)
+    expect(groups[1].runtimeSettings?.base_url).toBeUndefined()
+  })
+
+  it('keeps a target group\'s own base URL override', () => {
+    const groups = applyEffectiveRuntimeSettingsToGroups(
+      [{ script_id: 'a' }, { script_id: 'b', runtimeSettings: { log_level: '', auto_transactions: '', base_url: 'https://b-override.example.test' } }],
+      scripts, undefined, undefined, 0, [1],
+    )
+    expect(groups[1].runtimeSettings?.base_url).toBe('https://b-override.example.test')
+  })
+
+  it('keeps a partial target\'s own base URL override', () => {
+    const target = setOverrideField(undefined, 'base_url', 'https://b-partial.example.test')
+    const groups = applyEffectiveRuntimeSettingsToGroups([{ script_id: 'a' }, { script_id: 'b', runtimeSettings: target }], scripts, undefined, undefined, 0, [1])
+    expect(groups[1].runtimeSettings?.base_url).toBe('https://b-partial.example.test')
+  })
+
+  it('copies a base URL the source group row overrides', () => {
+    const groups = applyEffectiveRuntimeSettingsToGroups(
+      [{ script_id: 'a', runtimeSettings: { log_level: '', auto_transactions: '', base_url: 'https://shared.example.test' } }, { script_id: 'b' }],
+      scripts, undefined, undefined, 0, [1],
+    )
+    expect(groups[1].runtimeSettings?.base_url).toBe('https://shared.example.test')
+  })
+
+  it('never applies a group onto itself', () => {
+    const input = [{ script_id: 'a' }, { script_id: 'b', iterations: 3 }, { script_id: 'c' }]
+    const groups = applyEffectiveRuntimeSettingsToGroups(input, scripts, undefined, undefined, 1, [1, 2])
+    expect(groups[1]).toBe(input[1])
+    expect(groups[2].runtimeSettings?.iterations ?? groups[2].runtimeSettings?.run_logic?.iterations).toBe(3)
+  })
+})

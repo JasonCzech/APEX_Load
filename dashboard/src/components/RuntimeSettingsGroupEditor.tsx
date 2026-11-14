@@ -109,7 +109,8 @@ export interface RuntimeEditorGroup {
   protocol?: string
   /** The group's script DSL config, used to resolve actual script-default values. */
   scriptConfig?: ScriptConfig
-  /** Script requests used by the effective-header precedence inspector. */
+  /** Script requests (init, actions and teardown) used by the effective-header precedence
+   *  inspector and to gate the LLM quota editor. Unset means unknown: the quota editor is offered. */
   scriptActions?: ScriptActionDefinition[]
   /** VM-parameter tokens captured from an imported LoadRunner Java script, offered as a picker. */
   importedJavaVMParameters?: string[]
@@ -479,6 +480,15 @@ export default function RuntimeSettingsGroupEditor({
   const [applyOpen, setApplyOpen] = useState(false)
   const [applyTargets, setApplyTargets] = useState<number[]>([])
   const [applyNotice, setApplyNotice] = useState<string | null>(null)
+  // The apply panel belongs to one source group: a focus change closes it and drops its
+  // ticked targets, so Apply never copies onto the newly focused group or a stale pick.
+  const [applySource, setApplySource] = useState(focusedIndex)
+  if (applySource !== focusedIndex) {
+    setApplySource(focusedIndex)
+    setApplyOpen(false)
+    setApplyTargets([])
+    setApplyNotice(null)
+  }
   const [rawActiveTab, setRawActiveTab] = useState<RuntimeTabId>('summary')
   const [rawHttpSubTab, setRawHttpSubTab] = useState<HttpSubTabId>('request_defaults')
   const [railSearch, setRailSearch] = useState('')
@@ -995,8 +1005,9 @@ export default function RuntimeSettingsGroupEditor({
   const applyNow = () => {
     const notices: string[] = []
     const nameOf = (target: number) => (groups[target] ? groupLabel(groups[target], target) : `Group ${target + 1}`)
-    if (applyTargets.length > 0) {
-      const report = onApplyToGroups(index, applyTargets)
+    const targets = applyTargets.filter(target => target !== index && target >= 0 && target < groups.length)
+    if (targets.length > 0) {
+      const report = onApplyToGroups(index, targets)
       const missing = report?.missingSOAPCredentialTargets ?? []
       if (missing.length > 0) {
         notices.push(`Not applied to ${missing.map(nameOf).join(', ')}: no SOAP WS-Security credentials of its own. Credentials are not copied between groups, so enter them for that group first.`)
@@ -1025,7 +1036,8 @@ export default function RuntimeSettingsGroupEditor({
   // quota editor unless the host says no member group runs LLM actions.
   const groupUsesLLMActions = multiGroupWithoutScript
     ? scopeUsesLLMActions ?? true
-    : scriptHasLLMActions({ actions: focusGroup.scriptActions ?? [] })
+    // A host that does not know the script's actions (unset) offers the editor too.
+    : focusGroup.scriptActions === undefined || scriptHasLLMActions({ actions: focusGroup.scriptActions })
   const showQuotaEditor = groupUsesLLMActions || effectivePacing.quota !== undefined || effectivePacingType === 'quota'
   // Clearing is an explicit empty where a lower layer supplies the value, so
   // the script's leftover arrival settings stop applying; otherwise a reset.
@@ -2636,7 +2648,7 @@ export default function RuntimeSettingsGroupEditor({
                 </label>
               )
             })}
-            <button type="button" className="primary-button" onClick={applyNow} disabled={applyTargets.length === 0}>
+            <button type="button" className="primary-button" onClick={applyNow} disabled={!applyTargets.some(target => target !== index && target < groups.length)}>
               Apply
             </button>
           </div>

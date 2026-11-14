@@ -2708,6 +2708,31 @@ describe('NewTestPage', () => {
       expect(groupRow?.http).toBeUndefined()
     })
 
+    async function openFullEditorPacing() {
+      const modal = await openGroupDialog()
+      await act(async () => { (modal.querySelector('[data-testid="run-group-open-full-runtime"]') as HTMLButtonElement).click() })
+      await flushPromises()
+      const editor = document.querySelector('[data-testid="run-group-runtime-editor"]') as HTMLElement
+      const tab = Array.from(editor.querySelectorAll<HTMLButtonElement>('[role="tab"]')).find(candidate => (candidate.textContent || '').trim() === 'Iteration Pacing')
+      expect(tab).toBeDefined()
+      await act(async () => { tab!.click() })
+      return editor
+    }
+
+    it('hides the LLM quota override in the full editor when the group script runs no LLM actions', async () => {
+      scenarioWith(undefined)
+      apiMock.getScript.mockResolvedValue({ id: 'script-1', script: { config: {}, actions: [{ name: 'get', type: 'http' }] } })
+      const editor = await openFullEditorPacing()
+      expect(editor.querySelector('[data-testid="pacing-quota-editor"]')).toBeNull()
+    })
+
+    it('offers the LLM quota override in the full editor when the group script runs LLM actions', async () => {
+      scenarioWith(undefined)
+      apiMock.getScript.mockResolvedValue({ id: 'script-1', script: { config: {}, teardown: [{ name: 'chat', type: 'llm_request' }] } })
+      const editor = await openFullEditorPacing()
+      expect(editor.querySelector('[data-testid="pacing-quota-editor"]')).not.toBeNull()
+    })
+
     it('keeps a stored v1 Kafka override when the full editor clears a sibling override', async () => {
       scenarioWith({ kafka: { client_id: 'orders' }, http: { request_timeout_ms: 5000 } })
       const modal = await openGroupDialog()

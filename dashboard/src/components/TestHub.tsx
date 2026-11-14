@@ -5058,7 +5058,9 @@ function TestHub({ onScriptWorkflowChange, applicationRepository, onSelectTest, 
             {runSettingsTab === 'runtime' && (
               <>
               <label className="scenario-field"><span>Runtime scope</span><select aria-label="Runtime scope" className="settings-input" value={runtimeScope === 'defaults' ? 'defaults' : String(runtimeGroupIndex)} onChange={event => { setRuntimeScope(event.target.value); if (event.target.value !== 'defaults') setRuntimeGroupIndex(Number(event.target.value)) }}><option value="defaults">Scenario defaults</option>{formGroups.map((group, index) => <option key={index} value={index}>{group.name || `Group ${index + 1}`} — group overrides</option>)}</select></label>
+              {/* Distinct keys: the group and defaults editors never share state (an open apply panel, a tab). */}
               {runtimeScope !== 'defaults' ? <RuntimeSettingsGroupEditor
+                key="group-overrides"
                 hideGroupSelector
                 title={`Runtime overrides · ${formGroups[runtimeGroupIndex]?.name || `Group ${runtimeGroupIndex + 1}`}`}
                 draftScope={`${activeProjectId}:${editingId || 'new-scenario'}`}
@@ -5087,6 +5089,7 @@ function TestHub({ onScriptWorkflowChange, applicationRepository, onSelectTest, 
                 onChange={updateGroupRuntime}
                 onApplyToGroups={applyRuntimeToGroups}
               /> : <RuntimeSettingsGroupEditor
+                key="scenario-defaults"
                 draftScope={`${activeProjectId}:${editingId || 'new-scenario'}:defaults`}
                 title="Scenario runtime defaults"
                 overrideLabel="Scenario default"

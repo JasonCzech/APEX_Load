@@ -612,9 +612,15 @@ describe('RuntimeSettingsGroupEditor pacing and run logic', () => {
     expect(payload()).toEqual({ pacing: { quota: { tpm: 60000 } }, override_fields: ['pacing.quota.tpm'] })
     act(() => root.unmount())
     root = createRoot(container)
-    mount({ group: HTTP_GROUP })
+    mount({ group: { ...HTTP_GROUP, scriptActions: [] } })
     clickTab('Iteration Pacing')
     expect(container.querySelector('[data-testid="pacing-quota-editor"]')).toBeNull()
+  })
+
+  it('offers the LLM quota editor when the host does not know the script actions', () => {
+    mount({ group: HTTP_GROUP })
+    clickTab('Iteration Pacing')
+    expect(container.querySelector('[data-testid="pacing-quota-editor"]')).toBeTruthy()
   })
 
   it('Pacing Inherit keeps a quota TPM override, which applies in every pacing mode', () => {
