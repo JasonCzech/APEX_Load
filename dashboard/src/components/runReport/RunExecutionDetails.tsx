@@ -4,12 +4,12 @@ import { TelemetryPolicySegmentList } from '../TelemetryPolicySegments'
 import SeriesChartExport from "../SeriesChartExport"
 import LoadPlanChart from '../LoadPlanChart'
 import { LOAD_PLAN_COLORS } from '../loadPlanSteps'
-import type { MetricsHistoryPoint, RunArchiveReport, TestRunManifest, TestSummary } from '../../types'
+import type { MetricsHistoryPoint, RunArchiveReport, TestRunManifest, TestRunManifestScript, TestSummary } from '../../types'
 import type { useExecutionTestManifest } from '../useExecutionTestManifest'
 import { executionDate, executionFacts, executionLoadPlan, executionLoadPoints, executionObservedLoad, executionPauses, recordedNumber } from './executionPresentation'
 import { formatTimeLong } from '../../utils/timeUtils'
 import { EffectiveRuntimeSettingsView } from '../runtime-settings/EffectiveRuntimeSettingsView'
-import { effectiveRuntimeGroupSources } from '../runtime-settings/effectiveRuntimeSources'
+import { effectiveRuntimeGroupSources, withManifestScriptConfigs } from '../runtime-settings/effectiveRuntimeSources'
 
 export function RunExecutionFacts({ test, report, manifest }: { test: TestSummary; report: RunArchiveReport | null; manifest?: TestRunManifest | null }) {
   const facts = executionFacts(test, report, manifest)
@@ -54,6 +54,13 @@ export function RetainedRunDiagnostics({ test }: { test: TestSummary }) {
   </section>
 }
 
+/** The saved script content a group ran: its authored version and when it was saved. */
+function scriptRevisionText(script: TestRunManifestScript | undefined): string {
+  if (!script?.script_version && !script?.script_saved_at) return 'Not recorded'
+  const version = script.script_version ? `Version ${script.script_version}` : 'Unversioned'
+  return script.script_saved_at ? `${version}, saved ${executionDate(script.script_saved_at)}` : version
+}
+
 interface Props {
   test: TestSummary
   report: RunArchiveReport | null
@@ -77,7 +84,10 @@ export default function RunExecutionDetails({ test, report, history = [], histor
   ].sort((left, right) => left.second - right.second)
   const events = manifest?.runtime_changes || []
   // Group rows and the run-level row from the same record the group table reads.
-  const runtimeGroups = effectiveRuntimeGroupSources(facts.groups)
+  // With the script layer the manifest recorded, each group's view lists every setting with its source.
+  const runtimeGroups = withManifestScriptConfigs(effectiveRuntimeGroupSources(facts.groups), manifest)
+    .map(group => ({ ...group, scheduleTerminationMode: test.termination_mode }))
+  const scriptValuesRecorded = runtimeGroups.length > 0 && runtimeGroups.every(group => Boolean(group.scriptConfig))
   const runtimeScenarioRow = facts.immutable ? manifest?.initial_configuration?.runtime_settings : test.runtime_settings
   // The run made each pause up; the plan moves on by the pauses its events place.
   const pausedSeconds = Math.max(0, Number(test.cumulative_pause_ns) || 0) / 1e9
@@ -126,9 +136,12 @@ export default function RunExecutionDetails({ test, report, history = [], histor
           labelled section, by canonical group, rather than a disclosure in a table cell. */}
       {facts.groups.length > 0 && <section className="run-report-panel" aria-label="Group runtime settings" data-testid="run-execution-runtime-settings">
         <h2>Group runtime settings</h2>
-        <p>What each group ran with beyond its script: the run, scenario and group overrides, by settings section. Settings not listed run with the script&apos;s own values, or the engine default where the script sets none; choose Show every setting to list the rest.</p>
+        {scriptValuesRecorded
+          ? <p>What each group ran with, by settings group: the run and group overrides, and the script&apos;s own key values. Choose Show all effective settings to list every setting with its value and source.</p>
+          : <p>What each group ran with beyond its script: the run, scenario and group overrides, by settings group. Settings not listed run with the script&apos;s own values, or the engine default where the script sets none; choose Show every setting to list the rest.</p>}
         {facts.groups.map((group, index) => {
-          const protocol = manifest?.scripts?.find(script => script.group_name === group.name)?.protocol || group.protocol
+          const manifestScript = manifest?.scripts?.find(script => script.group_name === group.name)
+          const protocol = manifestScript?.protocol || group.protocol
           const groupName = group.name || `Group ${index + 1}`
           return <section key={`${group.name}-${index}`} id={`run-execution-runtime-${index}`} className="run-execution-group-runtime" aria-label={`${groupName} runtime settings`}>
             <h3>{groupName}</h3>
@@ -136,6 +149,7 @@ export default function RunExecutionDetails({ test, report, history = [], histor
               <div className="manifest-definition"><dt>Protocol</dt><dd>{protocol || 'Not recorded'}</dd></div>
               <div className="manifest-definition"><dt>Ramp up</dt><dd>{group.ramp_up || 'Not recorded'}</dd></div>
               <div className="manifest-definition"><dt>Initialization</dt><dd>{group.initialization || 'Not recorded'}</dd></div>
+              <div className="manifest-definition"><dt>Script revision</dt><dd>{scriptRevisionText(manifestScript)}</dd></div>
             </dl>
             <EffectiveRuntimeSettingsView groups={[{ ...runtimeGroups[index], protocol }]} scenarioRow={runtimeScenarioRow} showGroupNames={false} headingLevel={4} rowLabel="Run default" showAllToggle />
           </section>

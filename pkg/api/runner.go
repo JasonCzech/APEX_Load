@@ -1062,6 +1062,13 @@ type TestGroup struct {
 	// without recompiling mutable script or data-pool resources. Older rows may
 	// lack it; their exact compiled script remains sufficient for a no-op copy.
 	baseScript *dsl.Script
+	// scriptRuntime is the script's own runtime configuration as this group
+	// compiled it, before run, scenario and group overrides, masked as script
+	// reads mask it, with the saved revision it came from. The run manifest
+	// lists it so a run report can name each setting's effective value and
+	// source. It survives terminal compaction (it holds no executable graph and
+	// no credential) and is persisted beside the stored group snapshot.
+	scriptRuntime *groupScriptRuntime
 	// sharedDataSources is the exact shared-pool projection appended at creation.
 	// It is stored separately from baseScript so a revision can change only pool
 	// bindings without reloading mutable script code.

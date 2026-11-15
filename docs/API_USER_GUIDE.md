@@ -449,7 +449,7 @@ or as a test-level runtime override:
 }
 ```
 
-In the dashboard this is the **Source IPs (IP spoofing)** field (one IP per line) in the Script Editor's runtime settings, and the **Source IPs** field on the **Web/HTTP** tab of the scenario runtime-settings group editor.
+In the dashboard this is the **Source IPs (IP spoofing)** field (one IP per line) in the Script Editor's Runtime settings › Protocol behavior & session, and the **Source IPs** field in the same group of the scenario runtime-settings group editor.
 
 - **HTTP-family protocols (`http`, `soap`, and `java_http`).** Binding applies across HTTP/1.1, HTTP/2, HTTP/3 (per-VUser QUIC UDP sockets bind the assigned source IP), `soap`, and `java_http`; non-HTTP protocols ignore the pool.
 - **Generators must own the addresses.** Each generator host must already have these IPs configured on its network interfaces, or the connection fails at dial time (`bind: cannot assign requested address`). In distributed runs every generator uses the full pool — IPs are not partitioned per host.

@@ -1077,8 +1077,9 @@ protocol, run as its own group of one virtual user, usually with a **Start offse
 so it begins once the load has ramped up. Its transactions appear in the run's
 report next to the load's, by group.
 
-In the script's **Appium device** runtime settings, set the Appium server and the
-capabilities that name the device and the app:
+In the script's Runtime settings, set the Appium server (Runtime settings › Target &
+identity) and the capabilities that name the device and the app (Runtime settings ›
+Protocol behavior & session):
 
 - a device cloud's WebDriver hub, with its credentials as project-secret
   references, such as `https://{{secret.CLOUD_USER}}:{{secret.CLOUD_KEY}}@hub.example.com/wd/hub`;
@@ -1299,9 +1300,10 @@ don't share sessions or record locks with the load. For a Salesforce qualificati
 `config.browser.ept_calibration` reads Salesforce's Experienced Page Time counter after
 each step, and the **Browser Metrics** section sets it beside the step's own time. Page timings and Web
 Vitals, like the interaction evidence on
-the run report's **Browser** tab, are recorded only when **Capture page timings and
-Web Vitals** (and **Capture interaction evidence**) is on in the browser script's
-Runtime Settings › Browser; a scenario's or group's own browser runtime settings
+the run report's **Browser** tab, are recorded only when **Capture document navigation
+metrics** (and **Capture interaction evidence**) is on in the browser script's Runtime
+settings › Errors, logging & diagnostics (**Page timings and Web Vitals** on a scenario
+group); a scenario's or group's own browser runtime settings
 replace the script's, these two included. Both are off by default and need
 generators that support browser evidence. The run readiness review names the browser
 groups that will capture none and where to turn them on, and empty panels name the

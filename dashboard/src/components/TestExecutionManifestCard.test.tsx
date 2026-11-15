@@ -213,6 +213,27 @@ describe('TestExecutionManifestCard', () => {
     expect(container.textContent).toContain('Resolved from the configuration the run started with, which cannot change.')
   })
 
+  it("lists every setting with its source from the script config the run recorded", async () => {
+    const manifest = makeManifest()
+    manifest.initial_configuration_provenance = { source: 'archive_provenance', immutable: true }
+    manifest.initial_configuration.runtime_settings = { http: { connect_timeout_ms: 5000 }, override_fields: ['http.connect_timeout_ms'] } as never
+    manifest.scripts = [{ ...manifest.scripts![0], group_name: 'buyers', script_version: '3.2.0', script_config: { base_url: 'https://shop.example.test', http: { request_timeout_ms: 45000 } } as never }]
+    await renderCard(manifest)
+
+    const view = container.querySelector('[data-testid="effective-runtime-settings"]')!
+    expect(view.querySelector('h4')?.textContent).toBe('Effective runtime settings')
+    expect(container.querySelector('[aria-label="Effective runtime settings"]')).toBeTruthy()
+    const toggle = view.querySelector<HTMLInputElement>('[data-testid="effective-runtime-show-all"]')!
+    expect(toggle.closest('label')?.textContent).toBe('Show all effective settings')
+    await act(async () => toggle.click())
+    const row = (path: string) => view.querySelector(`[data-runtime-path="${path}"]`)
+    expect(row('http.connect_timeout_ms')?.getAttribute('data-provenance')).toBe('scenario_default')
+    expect(row('http.request_timeout_ms')?.getAttribute('data-provenance')).toBe('script')
+    expect(row('http.idle_timeout_ms')?.getAttribute('data-provenance')).toBe('engine_default')
+    expect(view.textContent).not.toContain('Not recorded for this run')
+    expect(container.textContent).toContain('Version 3.2.0')
+  })
+
   it('resolves a mutable manifest from its current configuration', async () => {
     const manifest = makeManifest()
     manifest.current_configuration.runtime_settings = { log_level: 'debug' }

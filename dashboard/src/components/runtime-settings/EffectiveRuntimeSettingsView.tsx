@@ -30,8 +30,8 @@ export interface EffectiveRuntimeSettingsViewProps {
   showGroupNames?: boolean
   /**
    * The block heading. Defaults to "Effective runtime settings" when every group's script is
-   * known (the queued preview), and to "Runtime overrides" otherwise: a finished run records
-   * its overrides, not the script values it ran with.
+   * known (the queued preview, or a run whose manifest recorded the script config), and to
+   * "Runtime overrides" otherwise: an older run recorded its overrides, not its script values.
    */
   title?: string
   /** The title's heading level (default 4); group and category headings follow it. */
@@ -48,10 +48,11 @@ export interface EffectiveRuntimeSettingsViewProps {
   rowLabel?: string
   /**
    * Offers a toggle listing every setting the group's protocol has, not only the overridden
-   * ones. With the script's values each row names its source ("Show all effective settings");
-   * without them (the run report, whose rows record only overrides) a setting no override
-   * covers reads "Not recorded for this run" with its engine default and no source badge
-   * ("Show every setting").
+   * ones. With the script's values (the queued preview's library script, or the script config
+   * a run manifest recorded) each row names its source ("Show all effective settings");
+   * without them (a run recorded before manifests carried the script config) a setting no
+   * override covers reads "Not recorded for this run" with its engine default and no source
+   * badge ("Show every setting").
    */
   showAllToggle?: boolean
 }

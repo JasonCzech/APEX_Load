@@ -22,6 +22,7 @@ type storedTestGroup struct {
 	TestGroup
 	RuntimeScript     *dsl.Script            `json:"runtime_script,omitempty"`
 	BaseScript        *dsl.Script            `json:"base_script,omitempty"`
+	ScriptRuntime     *groupScriptRuntime    `json:"script_runtime,omitempty"`
 	SharedDataSources []dsl.DataSource       `json:"shared_data_sources,omitempty"`
 	RedactionRules    []engine.RedactionRule `json:"redaction_rules,omitempty"`
 }
@@ -37,6 +38,7 @@ func encodeStoredGroups(groups []TestGroup) any {
 			BrowserAuthoredDefinition: group.browserAuthoredDefinition,
 			RuntimeScript:             cloneScriptForStoredGroup(group.script),
 			BaseScript:                cloneScriptForStoredGroup(group.baseScript),
+			ScriptRuntime:             cloneGroupScriptRuntime(group.scriptRuntime),
 			SharedDataSources:         cloneDataSources(group.sharedDataSources),
 			RedactionRules:            cloneRedactionRules(group.redactionRules),
 		}
@@ -78,6 +80,7 @@ func decodeStoredGroups(value any) []TestGroup {
 		group.browserAuthoredDefinition = entry.BrowserAuthoredDefinition
 		group.script = cloneScriptForStoredGroup(entry.RuntimeScript)
 		group.baseScript = cloneScriptForStoredGroup(entry.BaseScript)
+		group.scriptRuntime = cloneGroupScriptRuntime(entry.ScriptRuntime)
 		group.sharedDataSources = cloneDataSources(entry.SharedDataSources)
 		group.redactionRules = cloneRedactionRules(entry.RedactionRules)
 		groups = append(groups, group)

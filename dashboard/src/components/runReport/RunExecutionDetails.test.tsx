@@ -155,4 +155,59 @@ describe('RunExecutionDetails load timeline', () => {
     expect(view.textContent).not.toContain('later.example.test')
     expect(view.textContent).not.toContain('[REDACTED]')
   })
+
+  it("lists every setting with its effective value and source when the manifest recorded the script's own config", async () => {
+    const recorded = { ...(manifestModel as object), manifest: {
+      runtime_changes: [],
+      initial_configuration_provenance: { source: 'archive_provenance', immutable: true },
+      initial_configuration: {
+        duration: '2m', total_vusers: 4,
+        runtime_settings: { http: { connect_timeout_ms: 5000 }, override_fields: ['http.connect_timeout_ms'] },
+        groups: [{ name: 'Browse', script_id: 's', script_name: 'Browse', protocol: 'http', vusers: 4, iteration_override_known: true,
+          runtime_settings: { http: { tls_timeout_ms: 7000 }, override_fields: ['http.tls_timeout_ms'] } }],
+      },
+      scripts: [{
+        group_name: 'Browse', protocol: 'http', script_version: '3.2.0', script_saved_at: '2026-11-10T14:03:00Z',
+        script_config: { base_url: 'https://shop.example.test', http: { request_timeout_ms: 45000, proxy: { password: '********' }, auth: { password: '********' } } },
+      }],
+    } } as never
+    await act(async () => root.render(<RunExecutionDetails test={run} report={null} history={[]} manifestModel={recorded} />))
+
+    const section = container.querySelector('[aria-label="Browse runtime settings"]')!
+    expect(section.textContent).toContain('Version 3.2.0, saved')
+    const view = section.querySelector('[data-testid="effective-runtime-settings"]')!
+    expect(view.querySelector('h4')?.textContent).toBe('Effective runtime settings')
+    const toggle = view.querySelector<HTMLInputElement>('[data-testid="effective-runtime-show-all"]')!
+    expect(toggle.closest('label')?.textContent).toBe('Show all effective settings')
+    await act(async () => toggle.click())
+
+    const row = (path: string) => view.querySelector(`[data-runtime-path="${path}"]`)
+    expect(row('http.connect_timeout_ms')?.getAttribute('data-provenance')).toBe('scenario_default')
+    expect(row('http.connect_timeout_ms')?.textContent).toContain('Run default')
+    expect(row('http.tls_timeout_ms')?.getAttribute('data-provenance')).toBe('group_override')
+    expect(row('http.request_timeout_ms')?.getAttribute('data-provenance')).toBe('script')
+    expect(row('http.request_timeout_ms')?.textContent).toContain('45000')
+    expect(row('base_url')?.getAttribute('data-provenance')).toBe('script')
+    expect(row('http.idle_timeout_ms')?.getAttribute('data-provenance')).toBe('engine_default')
+    expect(view.textContent).not.toContain('Not recorded for this run')
+    expect(view.querySelector('[data-testid="effective-runtime-unrecorded-note"]')).toBeNull()
+    // Masked credentials never become a listed setting value.
+    expect(view.textContent).not.toContain('********')
+  })
+
+  it('keeps an older manifest without script values readable, saying they were not recorded', async () => {
+    const older = { ...(manifestModel as object), manifest: {
+      runtime_changes: [],
+      initial_configuration_provenance: { source: 'archive_provenance', immutable: true },
+      initial_configuration: { duration: '2m', total_vusers: 4, groups: [{ name: 'Browse', script_id: 's', protocol: 'http', vusers: 4 }] },
+      scripts: [{ group_name: 'Browse', protocol: 'http' }],
+    } } as never
+    await act(async () => root.render(<RunExecutionDetails test={run} report={null} history={[]} manifestModel={older} />))
+    const section = container.querySelector('[aria-label="Browse runtime settings"]')!
+    expect(section.textContent).toContain('Script revisionNot recorded')
+    const toggle = section.querySelector<HTMLInputElement>('[data-testid="effective-runtime-show-all"]')!
+    expect(toggle.closest('label')?.textContent).toBe('Show every setting')
+    await act(async () => toggle.click())
+    expect(section.querySelector('[data-runtime-path="http.request_timeout_ms"]')?.textContent).toContain('Not recorded for this run')
+  })
 })
