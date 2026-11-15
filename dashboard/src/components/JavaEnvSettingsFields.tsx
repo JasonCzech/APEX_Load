@@ -79,7 +79,7 @@ export function JavaEnvSettingsFields({
   const toggle = (key: 'use_xbootclasspath' | 'dedicated_class_loader' | 'skip_parameter_evaluation', label: string) => (renderBoolean
     ? renderBoolean(`java_vuser.${key}`, label)
     : (
-      <label className="checkbox-label">
+      <label className="checkbox-label" data-catalog-path={`config.java_vuser.${key}`}>
         <input
           type="checkbox"
           checked={value[key] ?? false}
@@ -115,7 +115,7 @@ export function JavaEnvSettingsFields({
         <h5>Virtual machine</h5>
         {wrap('jdk_selection', 'Java VM selection', (
           <div>
-        <div className="runtime-checkbox-list" role="radiogroup" aria-label="Java VM selection">
+        <div className="runtime-checkbox-list" role="radiogroup" aria-label="Java VM selection" data-catalog-path="config.java_vuser.jdk_selection">
           <label className="checkbox-label">
             <input
               type="radio"
@@ -136,7 +136,7 @@ export function JavaEnvSettingsFields({
           </label>
         </div>
         <div className="form-grid">
-          <label className="full-width">
+          <label className="full-width" data-catalog-path="config.java_vuser.jdk_home">
             <span>JDK home</span>
             <input
               aria-label="JDK home"
@@ -154,7 +154,7 @@ export function JavaEnvSettingsFields({
         </div>
 
         {wrap('additional_vm_parameters', 'Additional VM parameters', (
-        <div className="settings-field-block">
+        <div className="settings-field-block" data-catalog-path="config.java_vuser.additional_vm_parameters">
           <span className="settings-field-label">Additional VM parameters</span>
           {/* Listing every candidate beats a single-select picker here: a
               LoadRunner script routinely imports a dozen tokens, and the user
@@ -298,7 +298,7 @@ export function JavaEnvSettingsFields({
         </div>
       </div>}
 
-      {showBehavior && <div className="settings-sub-group">
+      {showBehavior && <div className="settings-sub-group" data-catalog-path="config.java_vuser.classpath">
         <h5>Classpath</h5>
         {wrap('classpath', 'Classpath', (
           <div>
@@ -310,7 +310,7 @@ export function JavaEnvSettingsFields({
           reorderable
           onChange={values => patch({ classpath: values })}
         />
-        <div className="cell-muted">
+        <div className="cell-muted" data-catalog-path="config.java_vuser.classpath_assets">
           Paths must already exist on every assigned runner and load in listed order, unless a JAR is attached below. Imported LoadRunner classpath entries are prepopulated here; the script's own classes go in apexload-script-classes.jar, compiled from its source in the import review.
         </div>
         {classpathAssets.length > 0 && (

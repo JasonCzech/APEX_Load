@@ -179,3 +179,62 @@ func TestUpdateTestGroupRuntimeSettingsClearsStaleSectionForAnotherProtocol(t *t
 		t.Fatalf("row after clear = %#v, want kafka gone and pacing kept", group.RuntimeSettings)
 	}
 }
+
+// A browser group reads only HTTP errors as warnings from the HTTP section:
+// a new HTTP proxy or timeout is refused there, a stored one still loads and
+// can be cleared, and HTTP errors as warnings is accepted.
+func TestUpdateTestGroupRuntimeSettingsRefusesHTTPRowsABrowserGroupIgnores(t *testing.T) {
+	server, _ := newRuntimeOverrideTestServer(t)
+	server.runner.StoreScript(&dsl.Script{
+		ID: "browser-http-rows", Name: "Storefront", Protocol: "browser", Version: "1.0",
+		Config:  dsl.ScriptConfig{BaseURL: "https://shop.example.test"},
+		Actions: []dsl.Action{{Name: "home", Type: "browser_navigate", Target: "/"}},
+	})
+	test, err := server.runner.CreateTest(CreateTestRequest{
+		Name:     "Browser HTTP rows",
+		Duration: "5m",
+		Groups:   []CreateGroupEntry{{Name: "Buyers", ScriptID: "browser-http-rows", VUsers: 1}},
+	})
+	if err != nil {
+		t.Fatalf("CreateTest: %v", err)
+	}
+	revision := mustGroupSettingsRevision(t, server.runner, test.ID, "Buyers")
+	for _, settings := range []*RuntimeSettingsOverride{
+		{HTTP: &dsl.HTTPConfig{ProxyMode: "custom", Proxy: dsl.ProxyConfig{URL: "http://proxy.example.test:8080"}}, OverrideFields: []string{"http.proxy_mode", "http.proxy.url"}},
+		{HTTP: &dsl.HTTPConfig{RequestTimeoutMs: 45000}, OverrideFields: []string{"http.request_timeout_ms"}},
+		{HTTP: &dsl.HTTPConfig{RequestTimeoutMs: 45000}},
+	} {
+		_, err := server.runner.UpdateTestGroupRuntimeSettings(test.ID, "Buyers", revision, settings, []string{"http"})
+		if err == nil || !strings.Contains(err.Error(), "browser") {
+			t.Fatalf("http write %#v on a browser group: err = %v, want a refusal", settings.HTTP, err)
+		}
+	}
+	yes := true
+	result, err := server.runner.UpdateTestGroupRuntimeSettings(test.ID, "Buyers", revision, &RuntimeSettingsOverride{
+		HTTP: &dsl.HTTPConfig{HTTPErrorsAsWarnings: &yes}, OverrideFields: []string{"http.http_errors_as_warnings"},
+	}, []string{"http"})
+	if err != nil || result.NoChanges {
+		t.Fatalf("HTTP errors as warnings on a browser group: result=%#v err=%v, want it saved", result, err)
+	}
+
+	// A row stored before the check (or carried from an HTTP group) keeps
+	// loading and can be cleared.
+	server.runner.mu.Lock()
+	stored := server.runner.tests[test.ID].Groups[0].RuntimeSettings
+	stored.HTTP.RequestTimeoutMs = 45000
+	stored.OverrideFields = append(stored.OverrideFields, "http.request_timeout_ms")
+	server.runner.mu.Unlock()
+	if _, err := server.runner.GetTestGroupRuntimeSettingsView(test.ID, "Buyers"); err != nil {
+		t.Fatalf("view of a browser group with a stored HTTP timeout: %v", err)
+	}
+	revision = mustGroupSettingsRevision(t, server.runner, test.ID, "Buyers")
+	if _, err := server.runner.UpdateTestGroupRuntimeSettings(test.ID, "Buyers", revision, &RuntimeSettingsOverride{
+		HTTP: &dsl.HTTPConfig{HTTPErrorsAsWarnings: &yes}, OverrideFields: []string{"http.http_errors_as_warnings"},
+	}, []string{"http"}); err != nil {
+		t.Fatalf("clearing the stored HTTP timeout: %v", err)
+	}
+	group, _ := groupSettingsSnapshot(t, server, test.ID)
+	if group.RuntimeSettings == nil || group.RuntimeSettings.HTTP == nil || group.RuntimeSettings.HTTP.RequestTimeoutMs != 0 || group.RuntimeSettings.HTTP.HTTPErrorsAsWarnings == nil {
+		t.Fatalf("row after clear = %#v, want the timeout gone and HTTP errors as warnings kept", group.RuntimeSettings)
+	}
+}

@@ -1,3 +1,4 @@
+import { runtimeConfigField } from '../types/generated/runtimeConfigCatalog'
 import type { KafkaConfig } from '../types/scripts'
 import { isKafkaEventHubsProfile, KAFKA_EVENTHUBS_PROFILE_DEFAULTS } from './runtime-settings/protocolOverrideFieldSpecs'
 
@@ -368,4 +369,15 @@ export function kafkaRuntimeSummary(kafka: AuthorKafkaConfig | undefined): strin
   // eventhubs profile), the value the field below shows.
   const defaultSecurity = isKafkaEventHubsProfile(kafka?.profile) ? KAFKA_EVENTHUBS_PROFILE_DEFAULTS.security_protocol : 'plaintext'
   return `${brokers} ${brokers === 1 ? 'broker' : 'brokers'} · ${kafka?.security_protocol || defaultSecurity}`
+}
+
+/**
+ * The placeholder an unset numeric field shows: the catalog's engine default
+ * with its unit, so an empty field reads as the value the run uses.
+ */
+export function catalogDefaultPlaceholder(path: string, fallback = 'Engine default'): string {
+  const field = runtimeConfigField(path)
+  const engineDefault = field?.default
+  if (typeof engineDefault !== 'number') return fallback
+  return field?.unit ? `Default: ${engineDefault} ${field.unit}` : `Default: ${engineDefault}`
 }

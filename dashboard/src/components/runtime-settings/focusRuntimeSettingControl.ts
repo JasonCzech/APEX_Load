@@ -15,10 +15,49 @@ function isUnder(path: string, root: string): boolean {
   return path === root || path.startsWith(`${root}.`)
 }
 
+// A setting the current mode hides (a Gaussian think time's deviation while
+// the mode is Fixed, a proxy URL while the proxy is off) is governed by a mode
+// control of one of its ancestors: think_time.type, http.proxy_mode,
+// http.auth.type, results.message_detail.mode.
+const GOVERNING_CONTROL_SUFFIXES = ['.type', '.mode', '_mode'] as const
+// Governing controls the naming rule above does not find. Only these: an
+// unrelated *_mode control in the same section (run_logic.termination_mode,
+// http.html_parse_mode) never stands in for a setting it does not reveal.
+const EXTRA_GOVERNING_CONTROLS: Readonly<Record<string, string>> = {
+  // Retry delay and backoff show once a retry count is set.
+  'error_handling.retry_delay_ms': 'error_handling.max_retries',
+  'error_handling.retry_backoff': 'error_handling.max_retries',
+  // VUsers per JVM shows once JVM sharing is shared or threads.
+  'java_vuser.vusers_per_jvm': 'java_vuser.jvm_sharing',
+  // The in-flight arrival limit shows for the open workload model.
+  'run_logic.max_in_flight': 'run_logic.workload_model',
+  // The checkpoint container shows for processor consumers, the owner level
+  // for exclusive ones.
+  'eventhubs.checkpoint_container_url': 'eventhubs.consumer_mode',
+  'eventhubs.owner_level': 'eventhubs.consumer_mode',
+}
+
+/**
+ * Whether a rendered control (bare path) is the mode control that reveals a
+ * setting (bare path) the current mode hides: a .type, .mode or _mode control
+ * of one of the setting's ancestors, or one EXTRA_GOVERNING_CONTROLS names.
+ */
+export function isGoverningRuntimeControl(candidate: string, target: string): boolean {
+  if (candidate === target) return false
+  if (EXTRA_GOVERNING_CONTROLS[target] === candidate) return true
+  const segments = target.split('.')
+  for (let length = segments.length - 1; length >= 1; length--) {
+    const ancestor = segments.slice(0, length).join('.')
+    if (GOVERNING_CONTROL_SUFFIXES.some(suffix => candidate === `${ancestor}${suffix}`)) return true
+  }
+  return false
+}
+
 /**
  * Scrolls to and focuses the first control for the given config paths (with
  * or without the config. prefix): an exact path first, then a control inside
- * a matched subtree, then a sub-editor that holds the path. Returns whether a
+ * a matched subtree, then a sub-editor that holds the path, then the mode
+ * control that reveals a setting the current mode hides. Returns whether a
  * control was found.
  */
 export function focusRuntimeSettingControl(root: ParentNode | null | undefined, paths: readonly string[]): boolean {
@@ -40,6 +79,7 @@ export function focusRuntimeSettingControl(root: ParentNode | null | undefined, 
   const element = match((candidate, target) => candidate === target)
     ?? match((candidate, target) => isUnder(candidate, target))
     ?? match((candidate, target) => isUnder(target, candidate))
+    ?? match((candidate, target) => isGoverningRuntimeControl(candidate, target))
   if (!element) return false
   const control = element.matches(ANY_CONTROL)
     ? element

@@ -13,7 +13,7 @@ export default function AuthHostsField({ hosts, onChange, inheritPlaceholder }: 
     setDraft(current => (parseAuthHosts(current).join(', ') === joined ? current : joined))
   }, [joined])
   return (
-    <label className="full-width"><span>{runtimeConfigFieldLabel('http.auth.hosts')}</span>
+    <label className="full-width" data-catalog-path="config.http.auth.hosts"><span>{runtimeConfigFieldLabel('http.auth.hosts')}</span>
       <input
         aria-label="Auth hosts"
         value={draft}

@@ -69,7 +69,9 @@ const RUNTIME_WORKSPACE_SECTIONS: {
   { id: 'runlogic', label: 'Run logic', fields: ['run_logic', 'pacing'] },
   { id: 'pacing', label: 'Iteration pacing', fields: ['pacing'] },
   { id: 'think', label: 'Think time', fields: ['think_time'] },
-  { id: 'http', label: 'HTTP transport', fields: ['http'] },
+  // A browser script edits config.browser on the HTTP transport section's
+  // Playwright tab, so its edits mark this section modified.
+  { id: 'http', label: 'HTTP transport', fields: ['http', 'browser'] },
   { id: 'browser_emulation', label: 'Browser emulation', fields: ['browser_emulation'] },
   { id: 'errors', label: 'Error handling', fields: ['error_handling', 'results'] },
   { id: 'log', label: 'Logging', fields: ['log'] },
@@ -114,9 +116,17 @@ export function runtimeStopConditions(config: ScriptConfig): string[] {
   ].filter(Boolean)
 }
 
-export function runtimeTimingIssues(config: ScriptConfig): string[] {
-  const issues: string[] = []
-  if (isOpenWorkloadModel(config) && !openWorkloadPacingIsValid(config.pacing)) issues.push('Open arrival-rate requires TPS pacing and a target greater than zero.')
+/** A timing issue with the Author section whose fields it is about. */
+export interface RuntimeTimingIssue {
+  section: Extract<RuntimeSettingsSectionId, 'runlogic' | 'pacing' | 'think'>
+  message: string
+}
+
+/** The timing issues of a script config, each with the section it belongs to. */
+export function runtimeTimingIssueEntries(config: ScriptConfig): RuntimeTimingIssue[] {
+  const issues: RuntimeTimingIssue[] = []
+  const push = (section: RuntimeTimingIssue['section'], message: string) => issues.push({ section, message })
+  if (isOpenWorkloadModel(config) && !openWorkloadPacingIsValid(config.pacing)) push('pacing', 'Open arrival-rate requires TPS pacing and a target greater than zero.')
   if (
     config.run_logic?.termination_mode === 'iterations' &&
     ((config.run_logic?.iterations ?? 0) <= 0 ||
@@ -124,23 +134,23 @@ export function runtimeTimingIssues(config: ScriptConfig): string[] {
       (config.run_logic?.global_iterations ?? 0) > 0 ||
       (config.run_logic?.max_transactions ?? 0) > 0)
   ) {
-    issues.push('Iteration termination requires positive per-user iterations, closed workload, and no shared execution limits.')
+    push('runlogic', 'Iteration termination requires positive per-user iterations, closed workload, and no shared execution limits.')
   }
   const pacing = config.pacing
   const pacingType = canonicalPacingType(pacing?.type)
-  if (pacingType === 'random_delay' && (pacing?.max_delay_ms ?? 0) < (pacing?.min_delay_ms ?? 0)) issues.push('Maximum pacing delay must be at least the minimum delay.')
-  if (pacingType === 'random_interval' && (pacing?.max_interval_ms ?? 0) < (pacing?.min_interval_ms ?? 0)) issues.push('Maximum pacing interval must be at least the minimum interval.')
+  if (pacingType === 'random_delay' && (pacing?.max_delay_ms ?? 0) < (pacing?.min_delay_ms ?? 0)) push('pacing', 'Maximum pacing delay must be at least the minimum delay.')
+  if (pacingType === 'random_interval' && (pacing?.max_interval_ms ?? 0) < (pacing?.min_interval_ms ?? 0)) push('pacing', 'Maximum pacing interval must be at least the minimum interval.')
   const arrivalProcess = pacing?.arrival_process?.trim().toLowerCase()
   const burstiness = pacing?.burstiness
-  if (arrivalProcess === 'gamma' && !(typeof burstiness === 'number' && Number.isFinite(burstiness) && burstiness > 0 && burstiness <= 1000)) issues.push('Gamma arrivals need a burstiness above 0 and at most 1000.')
+  if (arrivalProcess === 'gamma' && !(typeof burstiness === 'number' && Number.isFinite(burstiness) && burstiness > 0 && burstiness <= 1000)) push('pacing', 'Gamma arrivals need a burstiness above 0 and at most 1000.')
   const think = config.think_time
   const thinkMode = effectiveThinkTimeMode(think)
   const thinkIsExponential = thinkMode === 'exponential'
   // DSL validation (validate.go validateThinkTime) rejects min_ms > max_ms for
   // every type whenever max_ms > 0, exponential included. The engine's 4 ×
   // max_ms exponential cap is explained as help text only.
-  if (!think?.ignore && (think?.max_ms ?? 0) > 0 && (think?.max_ms ?? 0) < (think?.min_ms ?? 0)) issues.push(thinkIsExponential ? 'Cap base must be at least the minimum think time.' : 'Maximum think time must be at least the minimum think time.')
-  if (thinkMode === 'random_percentage' && think && ((think.min_percent ?? 0) < 0 || (think.max_percent ?? 0) > 10000 || (think.max_percent ?? 0) < (think.min_percent ?? 0))) issues.push('Think-time percentages must satisfy 0 ≤ minimum ≤ maximum ≤ 10000.')
+  if (!think?.ignore && (think?.max_ms ?? 0) > 0 && (think?.max_ms ?? 0) < (think?.min_ms ?? 0)) push('think', thinkIsExponential ? 'Cap base must be at least the minimum think time.' : 'Maximum think time must be at least the minimum think time.')
+  if (thinkMode === 'random_percentage' && think && ((think.min_percent ?? 0) < 0 || (think.max_percent ?? 0) > 10000 || (think.max_percent ?? 0) < (think.min_percent ?? 0))) push('think', 'Think-time percentages must satisfy 0 ≤ minimum ≤ maximum ≤ 10000.')
   return issues
 }
 
@@ -169,4 +179,8 @@ export const RUNTIME_SEARCH_TERMS: Partial<Record<RuntimeSettingsSectionId, stri
   database: 'driver sqlite postgres dsn rows connections read only rollback',
   network: 'smtp from to recipients ldap base dn ftp tcp udp dns',
   java_vuser: 'jvm classpath startup action timeout parameter braces delimiters',
+}
+
+export function runtimeTimingIssues(config: ScriptConfig): string[] {
+  return runtimeTimingIssueEntries(config).map(issue => issue.message)
 }

@@ -1,6 +1,7 @@
 import type { ScriptConfig } from '../../types/scripts'
 import { RUNTIME_CONFIG_FIELDS, RUNTIME_CONFIG_GROUPS, runtimeConfigGroupLabel, type RuntimeConfigGroupId } from '../../types/generated/runtimeConfigCatalog'
 import { inheritedHTTPActionVersion } from '../httpVersionModel'
+import { isBrowserSharedRuntimePath } from './browserSharedRuntimePaths'
 import {
   httpTransportTabIsAvailable,
   runtimeSettingsSectionIsAvailable,
@@ -110,7 +111,7 @@ export const CANONICAL_RUNTIME_GROUPS: readonly CanonicalRuntimeGroupDefinition[
     id: 'run_logic_pacing',
     label: runtimeConfigGroupLabel('run_logic_pacing'),
     description:
-      'VUser iteration limits, termination mode, block scheduling, action sequences, and open or closed iteration pacing.',
+      'VUser iteration limits, termination mode, run blocks and their order, and open or closed iteration pacing.',
     defaultSectionId: 'runlogic',
     sectionIds: ['runlogic', 'pacing'],
     configPaths: [
@@ -353,23 +354,47 @@ const HTTP_PROTOCOL_ALIASES: readonly string[] = ['http/1.1', 'http/2', 'http/3'
 /**
  * Config subtrees a mode's editor has no control for. Search never offers
  * them there, so a pill never points at a panel without the setting (the
- * Author view has no protocol-mix or CSV export editor, nor one for the
- * browser session, geolocation, traceparent, experience canary, EPT
- * calibration or HAR SLA settings; those are set in the script source or a
+ * Author view shows the browser observer session only as a read-only summary
+ * and has no HAR directory control; those are set in the script source or a
  * scenario override).
  */
 const PATHS_WITHOUT_PANEL: Partial<Record<RuntimeSettingsEditorMode, readonly string[]>> = {
   author: [
-    'results.protocol_mix',
-    'results.csv_exports',
     'browser.session',
-    'browser.geolocation',
-    'browser.traceparent',
-    'browser.experience_canary',
-    'browser.ept_calibration',
-    'browser.har_sla_threshold_ms',
     'browser.har_artifact_dir',
+    // Imported JMeter and sampler schedule metadata is preserved for scenario
+    // conversion and shown only as a read-only notice when present.
+    'jmeter',
+    'sampler_schedules',
+    // Imported run order (block scheduling, lifecycle section sequence) is
+    // preserved metadata the Author view shows only as a notice when the
+    // script carries it; the run blocks' own modes set execution order.
+    'run_logic.block_scheduling',
+    'run_logic.action_sequence',
+    // The script-level value has no effect (only an action's think time reads
+    // it); a stored one shows a notice with a clear action.
+    'think_time.force',
+    // The script protocol (jms-solace, jms-ibmmq, ...) names the JMS provider.
+    'jms.provider',
   ],
+}
+
+/** Normalizes a script protocol to the protocol names the catalog rows list (HTTP aliases are http). */
+function catalogProtocolName(protocol?: string): string {
+  const normalized = normalizeRuntimeProtocol(protocol)
+  return HTTP_PROTOCOL_ALIASES.includes(normalized) ? 'http' : normalized
+}
+
+/**
+ * Whether the catalog row for a config path (with or without the config.
+ * prefix) applies to a script protocol. A path the catalog does not list
+ * applies everywhere.
+ */
+export function runtimeCatalogPathAppliesToProtocol(path: string, protocol?: string): boolean {
+  const bare = path.trim().replace(/^config\./, '')
+  const field = RUNTIME_CONFIG_FIELDS.find(candidate => candidate.path === `config.${bare}`)
+  if (!field) return true
+  return field.protocols.includes('*') || field.protocols.includes(catalogProtocolName(protocol))
 }
 
 // Catalog scopes by bare path (no config. prefix): the modes each field is offered in.
@@ -423,11 +448,29 @@ export function catalogFieldsForProtocol(
   protocol: string | undefined,
   mode: RuntimeSettingsEditorMode,
 ): readonly CanonicalCatalogFieldRef[] {
-  const normalized = normalizeRuntimeProtocol(protocol)
-  const catalogProtocol = HTTP_PROTOCOL_ALIASES.includes(normalized) ? 'http' : normalized
+  const catalogProtocol = catalogProtocolName(protocol)
+  // A clear-only setting (validation rejects any value) has no entry control
+  // in Author: a stored value shows with a remove action, so search does not
+  // offer it as a setting to edit.
   return RUNTIME_CONFIG_FIELDS.filter(field =>
     field.scopes.includes(mode) && (field.protocols.includes('*') || field.protocols.includes(catalogProtocol))
+    && !(mode === 'author' && field.clear_only)
     && runtimePathHasPanel(field.path, mode))
+}
+
+/**
+ * The catalog rows a script's settings view offers in search: those of
+ * catalogFieldsForProtocol, less the WebSocket settings of a script that
+ * shows no WebSocket section (an HTTP script without WebSocket steps).
+ */
+export function catalogFieldsForScript(
+  protocol: string | undefined,
+  mode: RuntimeSettingsEditorMode,
+  context: { webSocketSteps?: boolean } = {},
+): readonly CanonicalCatalogFieldRef[] {
+  const fields = catalogFieldsForProtocol(protocol, mode)
+  if (normalizeRuntimeProtocol(protocol) === 'websocket' || context.webSocketSteps) return fields
+  return fields.filter(field => !field.path.startsWith('config.websocket.'))
 }
 
 export function isHttpLikeRuntimeProtocol(protocol?: string): boolean {
@@ -579,6 +622,11 @@ export function getCanonicalGroupDestination(
   protocol?: string,
 ): { section: RuntimeSettingsSectionId; httpTransportTab?: HTTPTransportTabId } {
   const normalized = normalizeRuntimeProtocol(protocol)
+  // A browser script's transport, security and session settings are its
+  // Playwright tab's (the HTTP transport panels are not offered to it).
+  if (normalized === 'browser' && (groupId === 'transport_connections' || groupId === 'security_proxy_auth' || groupId === 'protocol_behavior_session')) {
+    return { section: 'http', httpTransportTab: 'browser' }
+  }
   switch (groupId) {
     case 'target_identity':
       // JMS scripts edit their broker target in the JMS section.
@@ -627,6 +675,10 @@ export function isLocationInCanonicalGroup(
   }
   if (section !== 'http') {
     return true
+  }
+  // The Playwright tab lays its fields out in the groups it holds.
+  if (httpTransportTab === 'browser') {
+    return BROWSER_TAB_SUB_GROUPS.includes(groupId)
   }
   return getCanonicalGroupForSection('http', httpTransportTab) === groupId
 }
@@ -698,8 +750,9 @@ export interface RuntimeFieldLocation {
  * SHARED_RUNTIME_PANELS, which lay their fields out by group (the parity
  * tests check both). Search hits and override badges
  * route through this map so a pill opens the panel that holds the matched
- * field. Paths with no panel (results.csv_exports, observability) fall back to
- * the group default.
+ * field. A path with no panel falls back to the group default. The paths in
+ * PROTOCOL_GATED_LOCATION_ROOTS have a panel only for the protocols their
+ * catalog rows list (the messaging trace carrier, HTTP/3 protocol mix).
  */
 const RUNTIME_FIELD_LOCATIONS: ReadonlyArray<[string, RuntimeFieldLocation]> = [
   ['base_url', { section: 'script_config' }],
@@ -713,6 +766,9 @@ const RUNTIME_FIELD_LOCATIONS: ReadonlyArray<[string, RuntimeFieldLocation]> = [
   ['error_handling', { section: 'errors' }],
   ['results.message_detail', { section: 'errors' }],
   ['results.property_analytics', { section: 'errors' }],
+  ['results.protocol_mix', { section: 'errors' }],
+  ['results.csv_exports', { section: 'errors' }],
+  ['observability', { section: 'errors' }],
   ['log', { section: 'log' }],
   ['soap', { section: 'soap' }],
   ['browser_emulation', { section: 'browser_emulation' }],
@@ -777,6 +833,9 @@ const RUNTIME_FIELD_LOCATIONS: ReadonlyArray<[string, RuntimeFieldLocation]> = [
   ['http.auth', { section: 'http', httpTransportTab: 'authentication' }],
 ]
 
+/** Located paths whose panel shows them only for the protocols their catalog rows list. */
+const PROTOCOL_GATED_LOCATION_ROOTS: readonly string[] = ['results.protocol_mix', 'observability.trace_carrier']
+
 /**
  * Panels shared by several canonical groups: a protocol's own section holds
  * its target, transport, security and session settings, and lays them out in
@@ -824,11 +883,28 @@ export function getRuntimeFieldLocation(
   protocol?: string,
   context: RuntimeProtocolContext = {},
 ): RuntimeFieldLocation | null {
-  const location = longestSegmentPrefix(normalizeConfigPath(path), RUNTIME_FIELD_LOCATIONS)
-  if (!location || !isRuntimeFieldLocationAvailable(location, normalizeRuntimeProtocol(protocol), context)) {
+  const normalized = normalizeRuntimeProtocol(protocol)
+  // The shared HTTP rows a browser script honors (HTTP errors as warnings, the
+  // new-user cache pair) render on its Playwright tab.
+  if (normalized === 'browser' && isBrowserSharedRuntimePath(path)) {
+    return { section: 'http', httpTransportTab: 'browser' }
+  }
+  const bare = normalizeConfigPath(path)
+  const location = longestSegmentPrefix(bare, RUNTIME_FIELD_LOCATIONS)
+  if (!location || !isRuntimeFieldLocationAvailable(location, normalized, context)) {
+    return null
+  }
+  const gatedRoot = PROTOCOL_GATED_LOCATION_ROOTS.find(root => bare === root || bare.startsWith(`${root}.`))
+  if (gatedRoot && !runtimeCatalogPathAppliesToProtocol(bare === gatedRoot ? firstCatalogPathUnder(gatedRoot) : bare, normalized)) {
     return null
   }
   return location
+}
+
+/** The first catalog row at or under a config path, for a struct path with no row of its own. */
+function firstCatalogPathUnder(root: string): string {
+  const own = RUNTIME_CONFIG_FIELDS.find(field => field.path === `config.${root}` || field.path.startsWith(`config.${root}.`))
+  return own ? own.path : root
 }
 
 function sameRuntimeFieldLocation(a: RuntimeFieldLocation, b: RuntimeFieldLocation): boolean {

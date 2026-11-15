@@ -1376,11 +1376,16 @@ describe('ScriptRuntimeSettingsView extracted protocol sections', () => {
     }
     const onUpdateField = renderView(script, 'web_runtime')
 
-    const contentCheckTextarea = Array.from(container.querySelectorAll<HTMLTextAreaElement>('textarea'))
-      .find(textarea => textarea.placeholder === 'Access Denied|any_response|true')
-    expect(contentCheckTextarea?.value).toBe('FatalError|body_only|true|<msg>|</msg>|true')
+    const row = container.querySelector('[role="group"][aria-label="Content check 1"]')!
+    expect(row.querySelector<HTMLInputElement>('input[aria-label="Content check 1 text"]')?.value).toBe('FatalError')
+    expect(row.querySelector<HTMLInputElement>('input[aria-label="Content check 1 left boundary"]')?.value).toBe('<msg>')
+    expect(row.querySelector<HTMLInputElement>('input[aria-label="Content check 1 right boundary"]')?.value).toBe('</msg>')
+    expect(row.querySelector<HTMLSelectElement>('select[aria-label="Content check 1 scope"]')?.value).toBe('body_only')
 
-    typeInto(contentCheckTextarea!, 'FatalError|body_only|false|<msg>|</msg>|true')
+    const failIfFound = Array.from(row.querySelectorAll<HTMLInputElement>('input[type="checkbox"]'))
+      .find(input => input.closest('label')?.textContent?.includes('Fail if found'))!
+    expect(failIfFound.checked).toBe(true)
+    act(() => failIfFound.click())
     expect(onUpdateField).toHaveBeenLastCalledWith('config.web_runtime', {
       content_checks: [
         {
@@ -1424,7 +1429,7 @@ describe('ScriptRuntimeSettingsView extracted protocol sections', () => {
     expect(checkbox().checked).toBe(true)
   })
 
-  it('shows engine default 4 for Max Idle Connections and valid SQLite / logical secret placeholders', () => {
+  it('shows the engine default 4 as the Max Idle Connections placeholder and valid SQLite / logical secret placeholders', () => {
     const httpScript: ScriptDefinition = {
       name: 'HTTP connection defaults',
       version: '1.0.0',
@@ -1451,7 +1456,9 @@ describe('ScriptRuntimeSettingsView extracted protocol sections', () => {
     })
     const maxIdleInput = Array.from(container.querySelectorAll<HTMLInputElement>('input[type="number"]'))
       .find(input => input.closest('label')?.textContent?.includes('Maximum idle connections'))
-    expect(maxIdleInput?.value).toBe('4')
+    // Unset stays empty; the placeholder names the engine default.
+    expect(maxIdleInput?.value).toBe('')
+    expect(maxIdleInput?.placeholder).toBe('Default: 4')
 
     const dbScript: ScriptDefinition = {
       name: 'Database placeholders',
@@ -1653,14 +1660,22 @@ describe('ScriptRuntimeSettingsView proxy credential note', () => {
       name: 'Browser', version: '1', protocol: 'browser', actions: [],
       config: { base_url: '', browser: { proxy: { server, password: '{{secret.BP}}' } } } as ScriptDefinition['config'],
     })
-    // Security, proxy & auth holds the browser proxy fields, and the note with them.
-    expect(renderScript(browserScript(''), 'proxy')).toEqual([browserNote])
+    // A browser script has no HTTP proxy tab: Security, proxy & auth opens
+    // its Playwright tab, which holds the browser proxy fields and the note.
+    const inSecurityGroup = (script: ScriptDefinition) => {
+      renderScript(script, 'browser')
+      act(() => container.querySelector<HTMLButtonElement>('[data-testid="runtime-settings-canonical-group-security_proxy_auth"]')?.click())
+      return Array.from(container.querySelectorAll('[data-inactive-proxy-credential-note]')).map(note => note.textContent)
+    }
+    expect(inSecurityGroup(browserScript(''))).toEqual([browserNote])
     expect(container.querySelector('#http-transport-panel-browser [data-inactive-proxy-credential-note]')).not.toBeNull()
     expect(container.querySelector('[data-catalog-path="config.browser.proxy.server"]')).not.toBeNull()
+    expect(container.querySelector('#http-transport-panel-proxy')).toBeNull()
     // Protocol behavior & session shows the browser runtime, not its access settings.
+    act(() => root.render(<></>))
     expect(renderScript(browserScript(''), 'browser')).toEqual([])
     // With a server the credential is in use: required, so no note.
-    expect(renderScript(browserScript('http://proxy.example.test:3128'), 'proxy')).toEqual([])
+    expect(inSecurityGroup(browserScript('http://proxy.example.test:3128'))).toEqual([])
   })
 
   it('notes a browser proxy secret in the Proxy sub-tab for a script without a Browser sub-tab', () => {

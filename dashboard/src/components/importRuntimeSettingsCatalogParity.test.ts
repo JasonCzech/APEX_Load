@@ -19,7 +19,7 @@ import {
 // import narrowing table in pkg/api/handlers_import_settings.go) so the
 // fallback cannot drift from what the import POST accepts.
 
-type CatalogEntry = { path: string; group: string; type: string; options?: string[]; protocols: string[]; scopes: string[]; secret: boolean; clearOnly: boolean; triState: boolean; defaultTrue: boolean }
+type CatalogEntry = { path: string; group: string; type: string; options?: string[]; protocols: string[]; scopes: string[]; secret: boolean; sealed?: string; clearOnly: boolean; triState: boolean; defaultTrue: boolean }
 
 const catalog: CatalogEntry[] = RUNTIME_CONFIG_FIELDS.map(field => ({
  path: field.path,
@@ -29,6 +29,7 @@ const catalog: CatalogEntry[] = RUNTIME_CONFIG_FIELDS.map(field => ({
  protocols: [...field.protocols],
  scopes: [...field.scopes],
  secret: Boolean(field.secret),
+ sealed: field.sealed,
  clearOnly: Boolean(field.clear_only),
  triState: Boolean(field.tri_state),
  defaultTrue: field.default === true,
@@ -98,10 +99,14 @@ describe('offline import runtime catalog parity with pkg/dsl/config_catalog.go',
   const secretFields = [...httpOrSoapImport, ...protocolImport].filter(entry => entry.secret && scalarField(entry))
   expect(secretFields.length).toBeGreaterThan(10)
   expect(secretFields.filter(entry => !offered.get(entry.path)?.credentialReference).map(entry => entry.path)).toEqual([])
-  // Only a catalog secret (or a proxy username, which the import's masking
-  // refuses as a typed literal) takes a reference; every other field accepts
-  // typed values.
-  expect(importRuntimeFields.filter(field => field.credentialReference && !byPath.get(field.path)?.secret).map(field => field.path).sort()).toEqual(['config.browser.proxy.username', 'config.http.proxy.username'])
+  // Only a catalog secret, or a proxy username (the import's masking refuses
+  // a changed one as a typed literal), takes a reference; every other field
+  // accepts typed values, the browser HTTP credentials username included
+  // although the override lifecycle always seals it.
+  const referenceIdentities = importRuntimeFields.filter(field => field.credentialReference && !byPath.get(field.path)?.secret).map(field => field.path).sort()
+  expect(referenceIdentities).toEqual(['config.browser.proxy.username', 'config.http.proxy.username'])
+  expect(byPath.get('config.browser.http_credentials.username')?.sealed).toBe('always')
+  expect(importRuntimeFields.find(field => field.path === 'config.browser.http_credentials.username')?.credentialReference).toBeFalsy()
  })
 
  it('offers settings that validation always rejects only as clear-only, offline and after the served list merges', () => {
@@ -240,6 +245,28 @@ describe('offline import runtime catalog parity with pkg/dsl/config_catalog.go',
   expect(merged.find(field => field.path === 'config.kafka.oauth.mode')).toMatchObject({ type: 'select', options: ['client_credentials'] })
   // A served map keeps its key/value editor whatever type spelling arrives.
   expect(merged.find(field => field.path === 'config.soap.namespaces')).toMatchObject({ type: 'key_value_map', category: 'SOAP' })
+ })
+
+ it('takes the served category and type of a known setting over the offline ones', () => {
+  const offline = new Map(importRuntimeFields.map(field => [field.path, field]))
+  expect(offline.get('config.http.max_redirects')).toMatchObject({ type: 'signed' })
+  const served: RemoteImportRuntimeField[] = [
+   { path: 'config.http.max_redirects', category: 'Transport', group: 'transport_connections', type: 'int', label: 'Redirect limit' },
+   { path: 'config.http.request_timeout_ms', category: 'HTTP', group: 'transport_connections', type: 'int', label: 'Whole request timeout', unit: 'ms' },
+   { path: 'config.http.proxy.url', category: 'Proxy', group: 'security_proxy_auth', type: 'text', label: 'Proxy address' },
+   { path: 'config.http.user_agent', category: 'HTTP', group: 'target_identity', type: 'text' },
+  ]
+  const merged = new Map(mergeImportRuntimeFields(served).map(field => [field.path, field]))
+  // A server that refuses a negative value serves number, and the editor follows.
+  expect(merged.get('config.http.max_redirects')).toMatchObject({ type: 'number', category: 'Transport' })
+  // The legacy Proxy category still folds into HTTP.
+  expect(merged.get('config.http.proxy.url')).toMatchObject({ category: 'HTTP' })
+  // Labels come from the generated catalog, the same Go source the server
+  // reads, so every surface names a setting alike.
+  for (const path of ['config.http.max_redirects', 'config.http.request_timeout_ms', 'config.http.proxy.url', 'config.http.user_agent']) {
+   expect(merged.get(path)?.label).toBe(offline.get(path)!.label)
+  }
+  expect(merged.get('config.http.user_agent')?.type).toBe('text')
  })
 })
 

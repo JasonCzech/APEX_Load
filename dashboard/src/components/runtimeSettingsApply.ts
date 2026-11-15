@@ -29,6 +29,7 @@ import {
   protocolCredentialFieldPaths,
   protocolUncopyableCredentialPaths,
 } from './runtime-settings/protocolCredentialLeaves'
+import { browserReadHTTP, isBrowserSharedRuntimePath } from './runtime-settings/browserSharedRuntimePaths'
 import { COPY_CREDENTIAL_FIELDS, copyCredentialFieldPaths, type CopyCredentialField } from './runtime-settings/copyCredentialLeaves'
 
 /**
@@ -75,7 +76,16 @@ export function copyRuntimeSettingsForProtocol(
         || path === 'browser_emulation.cache.clear_cache_for_new_user')
     }
   }
-  if (!isRuntimeFieldApplicable('http', protocol)) copy.http = undefined
+  if (!isRuntimeFieldApplicable('http', protocol)) {
+    copy.http = undefined
+  } else if ((protocol || '').trim().toLowerCase() === 'browser') {
+    // The browser reads only HTTP errors as warnings from the HTTP section;
+    // its proxy, credentials, certificates and timeouts are config.browser's.
+    copy.http = browserReadHTTP(copy.http)
+    if (copy.override_fields) {
+      copy.override_fields = copy.override_fields.filter(path => !path.startsWith('http.') || isBrowserSharedRuntimePath(path))
+    }
+  }
   if (!isRuntimeFieldApplicable('websocket', protocol)) copy.websocket = undefined
   if (!isRuntimeFieldApplicable('web_runtime', protocol)) copy.web_runtime = undefined
   if (!isRuntimeFieldApplicable('java_vuser', protocol)) copy.java_vuser = undefined

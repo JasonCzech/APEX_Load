@@ -1,6 +1,6 @@
 import { describe, expect, it } from 'vitest'
 
-import { RUNTIME_CONFIG_FIELDS } from '../../types/generated/runtimeConfigCatalog'
+import { RUNTIME_CONFIG_FIELDS, runtimeConfigField } from '../../types/generated/runtimeConfigCatalog'
 import { normalizeRuntimeOverrideFieldPath, RUNTIME_PROTOCOL_OVERRIDE_SECTIONS } from '../runtimeSettingsModel'
 import { SCENARIO_BROWSER_CONTROL_PATHS } from '../runtimeTabs/scenarioBrowserControls'
 import { JMS_MESSAGE_VPN_HELP, KAFKA_EVENTHUBS_PROFILE_DEFAULTS, SCENARIO_BROWSER_SCRIPT_ONLY, PROTOCOL_OVERRIDE_NUMBER_BOUNDS, protocolOverrideNumberIssue, protocolOverrideProfileDefault, PROTOCOL_OVERRIDE_FIELD_SPECS, PROTOCOL_OVERRIDE_CREDENTIAL_SOURCE_PAIRS, type ProtocolOverrideSpecSection } from './protocolOverrideFieldSpecs'
@@ -139,6 +139,8 @@ describe('protocol override field specs parity with pkg/dsl/config_catalog.go', 
       expect([path, PROTOCOL_OVERRIDE_NUMBER_BOUNDS[path]?.max]).toEqual([path, property(path)?.maximum])
     }
     for (const path of Object.keys(PROTOCOL_OVERRIDE_NUMBER_BOUNDS)) expect(numberPaths).toContain(path)
+    // The bounds are the generated catalog's, not a hand-kept table.
+    for (const path of numberPaths) expect([path, PROTOCOL_OVERRIDE_NUMBER_BOUNDS[path]?.max]).toEqual([path, runtimeConfigField(path)?.max])
     // The validator-only range of a set tail poll interval (catalog_eventhubs_validation.go).
     const validation = readRepoFile('pkg/dsl/catalog_eventhubs_validation.go', readFileSync)
     expect(validation).toContain('eh.TailPollIntervalMs < 10000 || eh.TailPollIntervalMs > 300000')

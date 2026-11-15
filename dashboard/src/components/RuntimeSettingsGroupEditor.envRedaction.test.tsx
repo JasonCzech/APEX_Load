@@ -91,6 +91,19 @@ describe('scenario environment variables', () => {
     expect(payload()).toEqual({ env: { REGION: 'east' }, override_fields: ['env.REGION'] })
   })
 
+  it('adds an environment variable as its own override path and keeps case-variant names apart', () => {
+    mount({ scenarioDefault: { env: { region: 'us' }, override_fields: ['env.region'] } as RuntimeSettingsOverride })
+    openRuntimeView(container, 'target_identity')
+    const editor = container.querySelector('[data-testid="scenario-env-overrides"]')!
+    type(editor.querySelector<HTMLInputElement>('input[aria-label="New Environment variables key"]')!, 'REGION')
+    type(editor.querySelector<HTMLInputElement>('input[aria-label="New Environment variables value"]')!, 'eu')
+    const add = Array.from(editor.querySelectorAll<HTMLButtonElement>('button')).find(candidate => candidate.textContent === 'Add entry')!
+    expect(add.disabled).toBe(false)
+    act(() => add.click())
+    expect(payload()?.override_fields).toEqual(['env.REGION'])
+    expect(payload()?.env).toEqual({ REGION: 'eu' })
+  })
+
   it('takes a credential-named variable as a visible {{secret.NAME}} reference on a plan entry', () => {
     mount({ credentialReferencesOnly: true })
     openRuntimeView(container, 'target_identity')
@@ -136,6 +149,22 @@ describe('scenario redaction rules', () => {
   })
 })
 
+describe('scenario redaction rules typed on a layer', () => {
+  it('adds a rule as the layer list, and removing the last rule of the layer list returns to inherited', () => {
+    mount()
+    openRuntimeView(container, 'errors_logging_diagnostics')
+    expect(button('Add rule').disabled).toBe(true)
+    // RE2 syntax is checked by the server (a browser expression accepts and
+    // refuses different patterns), so an incomplete pattern is not refused here.
+    type(input('New redaction rule pattern'), 'token=[^&]+')
+    type(input('New redaction rule replacement'), 'token=***')
+    act(() => button('Add rule').click())
+    expect(payload()?.redaction_rules).toEqual([{ pattern: 'token=[^&]+', replacement: 'token=***' }])
+    act(() => button('Remove redaction rule 1').click())
+    expect(payload()).toBeUndefined()
+  })
+})
+
 describe('mounts whose save cannot carry env or redaction rules', () => {
   it('offers neither editor', () => {
     mount({ editsEnvAndRedaction: false })
@@ -143,5 +172,13 @@ describe('mounts whose save cannot carry env or redaction rules', () => {
     expect(container.querySelector('[data-override-path="env"]')).toBeNull()
     openRuntimeView(container, 'errors_logging_diagnostics')
     expect(container.querySelector('[data-testid="redaction-rules-editor"]')).toBeNull()
+  })
+
+  it('shows no environment variable or redaction rule editor for a host that cannot save them', () => {
+    mount({ editsEnvAndRedaction: false })
+    openRuntimeView(container, 'target_identity')
+    expect(container.querySelector('[data-testid="scenario-env-overrides"]')).toBeNull()
+    openRuntimeView(container, 'errors_logging_diagnostics')
+    expect(container.querySelector('[aria-label="Redaction rules"]')).toBeNull()
   })
 })

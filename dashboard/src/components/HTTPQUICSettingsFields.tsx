@@ -55,7 +55,7 @@ export function HTTPQUICSettingsFields({ value, inherited, overrideLayer = inher
       {NUMBER_FIELDS.map(({ field, label, hint, fallback, max }) => {
         const issue = issues[field]
         const current = value?.[field]
-        return wrap(field, label, <label key={field} className="http-quic-field" data-inherit-path={`http.quic.${field}`}>
+        return wrap(field, label, <label key={field} className="http-quic-field" data-inherit-path={`http.quic.${field}`} data-catalog-path={`config.http.quic.${field}`}>
           <span>{label}</span>
           <input className="settings-input" type="number" inputMode="numeric" min={0} max={max} step={1}
             value={current ?? ''} placeholder={placeholder(field, fallback)}
@@ -68,7 +68,7 @@ export function HTTPQUICSettingsFields({ value, inherited, overrideLayer = inher
           {issue && <small id={`${id}-${field}-error`} className="http-quic-error" role="alert">{issue}</small>}
         </label>)
       })}
-      {wrap('alt_svc_cache', 'Alt-Svc cache', <label key="alt_svc_cache" className="http-quic-field" data-inherit-path="http.quic.alt_svc_cache">
+      {wrap('alt_svc_cache', 'Alt-Svc cache', <label key="alt_svc_cache" className="http-quic-field" data-inherit-path="http.quic.alt_svc_cache" data-catalog-path="config.http.quic.alt_svc_cache">
         <span>Alt-Svc cache</span>
         <select className="settings-input" value={value?.alt_svc_cache ?? ''} aria-invalid={issues.alt_svc_cache ? true : undefined}
           aria-describedby={`${id}-alt-svc-hint${issues.alt_svc_cache ? ` ${id}-alt-svc-error` : ''}`}

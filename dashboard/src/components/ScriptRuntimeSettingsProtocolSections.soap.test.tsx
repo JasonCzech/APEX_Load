@@ -124,3 +124,71 @@ describe('SoapRuntimeSection WS-Security', () => {
     expect(latest.config.soap?.ws_security).toEqual({ username_token: { username: 'svc', password: '{{secret.P}}' } })
   })
 })
+
+describe('SoapRuntimeSection namespaces', () => {
+  function prefix(index: number): HTMLInputElement {
+    const node = container.querySelector<HTMLInputElement>(`input[aria-label="Namespace ${index} prefix"]`)
+    expect(node, `prefix ${index}`).not.toBeNull()
+    return node!
+  }
+
+  function typeKeys(input: HTMLInputElement, text: string) {
+    for (const character of text) type(input, input.value + character)
+  }
+
+  function backspace(input: HTMLInputElement) {
+    type(input, input.value.slice(0, -1))
+  }
+
+  it('keeps the same focused prefix input and the row order while a prefix is typed', () => {
+    render(soapScript({ namespaces: { inv: 'urn:inv', ord: 'urn:ord' } }))
+    const input = prefix(1)
+    act(() => input.focus())
+    typeKeys(input, 'x2')
+    expect(input.isConnected).toBe(true)
+    expect(document.activeElement).toBe(input)
+    expect(Object.entries(latest.config.soap?.namespaces || {})).toEqual([['invx2', 'urn:inv'], ['ord', 'urn:ord']])
+  })
+
+  it('refuses a prefix another namespace uses and keeps both namespaces', () => {
+    render(soapScript({ namespaces: { ns1: 'urn:a', ns: 'urn:keep' } }))
+    const input = prefix(1)
+    backspace(input)
+    expect(input.value).toBe('ns')
+    expect(input.getAttribute('aria-invalid')).toBe('true')
+    const error = document.getElementById(input.getAttribute('aria-describedby') || '')
+    expect(error?.textContent).toBe('Prefix "ns" is already used.')
+    expect(latest.config.soap?.namespaces).toEqual({ ns1: 'urn:a', ns: 'urn:keep' })
+    typeKeys(input, '2')
+    expect(latest.config.soap?.namespaces).toEqual({ ns2: 'urn:a', ns: 'urn:keep' })
+    expect(input.getAttribute('aria-invalid')).toBeNull()
+  })
+
+  it('refuses an empty prefix instead of storing an empty key', () => {
+    render(soapScript({ namespaces: { ord: 'urn:ord' } }))
+    const input = prefix(1)
+    type(input, '')
+    expect(container.textContent).toContain('A namespace prefix is required.')
+    expect(latest.config.soap?.namespaces).toEqual({ ord: 'urn:ord' })
+    act(() => input.dispatchEvent(new FocusEvent('focusout', { bubbles: true })))
+    expect(input.value).toBe('')
+    expect(container.textContent).toContain('A namespace prefix is required.')
+  })
+
+  it('names the row inputs and the remove button', () => {
+    render(soapScript({ namespaces: { ord: 'urn:ord' } }))
+    expect(container.querySelector('input[aria-label="Namespace 1 URI"]')).not.toBeNull()
+    const remove = container.querySelector<HTMLButtonElement>('button[aria-label="Remove namespace ord"]')
+    expect(remove).not.toBeNull()
+    act(() => remove!.click())
+    expect(latest.config.soap?.namespaces).toEqual({})
+  })
+
+  it('does not add a namespace whose prefix is already used', () => {
+    render(soapScript({ namespaces: { ord: 'urn:ord' } }))
+    type(container.querySelector<HTMLInputElement>('input[aria-label="Namespace prefix"]')!, 'ord')
+    const add = Array.from(container.querySelectorAll<HTMLButtonElement>('button')).find(button => button.textContent === 'Add namespace')!
+    expect(add.disabled).toBe(true)
+    expect(container.textContent).toContain('Prefix "ord" is already used.')
+  })
+})

@@ -204,6 +204,10 @@ export interface components {
       "name_overrides"?: Record<string, string>;
       "parameterization_selections"?: Record<string, Array<string>>;
       "project_id": string;
+      "runtime_settings"?: Record<string, Array<{
+        "path": string;
+        "value": unknown;
+      }>>;
       "secret_bindings"?: Record<string, string>;
       "shared_values"?: Record<string, string>;
       "update_targets"?: Record<string, components["schemas"]["BrunoNativeUpdateTarget"]>;

@@ -371,6 +371,19 @@ func (tr *TestRunner) storeScenarioLockedWithSources(id string, req CreateScenar
 	if err := reconcileScenarioRequestRuntimeSecrets(&req, prior); err != nil {
 		return nil, err
 	}
+	if req.clientAuthoredRuntime {
+		// A browser group ignores the HTTP replay's proxy, TLS, credentials
+		// and timeouts: a client may not write a new one there. Values the
+		// saved scenario (or the copied one) already holds keep loading,
+		// whichever of its rows holds them: a group keeps its row when its
+		// script is swapped or it is renamed, so no group identity is needed.
+		held := storedScenarioRuntimeRows(prior)
+		if err := tr.rejectBrowserInertGroupHTTPWritesLocked(req.Groups, func(int) []*RuntimeSettingsOverride {
+			return held
+		}); err != nil {
+			return nil, err
+		}
+	}
 	keptRootRuntime, keptGroupRuntime := unreadableRuntimeRowsToKeep(req, prior)
 	strippedRoot, err := stripManagedHARArtifactDirOverride(req.RuntimeSettings)
 	if err != nil {

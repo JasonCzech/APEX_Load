@@ -11,12 +11,14 @@ package api
 // copied across groups.
 
 import (
+	"encoding/json"
 	"errors"
 	"fmt"
 	"net/http"
 	"reflect"
 	"slices"
 	"strings"
+	"sync"
 	"time"
 
 	"github.com/jasonczech/apexload/pkg/contentmutation"
@@ -348,6 +350,9 @@ func (tr *TestRunner) ApplyScenarioRuntimeToGroups(id string, req ApplyRuntimeTo
 		}
 		if slices.Contains(applicable, "browser_emulation") && protocolFamilyIsBrowser(proto) {
 			refs[target].RuntimeSettings = browserReadBrowserEmulation(refs[target].RuntimeSettings)
+		}
+		if slices.Contains(applicable, "http") && protocolFamilyIsBrowser(proto) {
+			refs[target].RuntimeSettings = browserReadHTTP(refs[target].RuntimeSettings)
 		}
 		// The target's inherited layers name the map keys the copy must
 		// clear when it lists a map key by key.
@@ -1061,8 +1066,10 @@ func fieldApplicableForProtocol(field, protocol string) bool {
 	case "browser", "browser_config":
 		return protocolFamilyIsBrowser(protocol)
 	case "http":
-		// HTTP transport applies to HTTP-family protocols AND the browser
-		// protocol (which shares transport-adjacent fields in the editor).
+		// HTTP transport applies to HTTP-family protocols. The browser adapter
+		// reads only the section's browser-catalogued rows (HTTP errors as
+		// warnings, browserReadHTTP); its proxy, credentials, certificates and
+		// timeouts come from browser_config.
 		return isHTTPProtocol(protocol) || protocolFamilyIsBrowser(protocol)
 	case "soap":
 		return strings.EqualFold(strings.TrimSpace(protocol), "soap")
@@ -1081,8 +1088,10 @@ func fieldApplicableForProtocol(field, protocol string) bool {
 		return true
 	case "results.message_detail":
 		// Exchange capture records HTTP-family exchanges; the engine refuses
-		// sampled and adaptive capture for any other protocol.
-		return isHTTPProtocol(protocol)
+		// sampled and adaptive capture for any other protocol, the legacy
+		// https, web and web_http spellings included (no engine protocol is
+		// registered under them).
+		return dsl.MessageDetailCaptureSupported(protocol)
 	case "websocket":
 		// WebSocket scripts, and HTTP scripts whose ws_* steps run on the
 		// same settings (the ws_* actions accept both protocols).
@@ -1137,6 +1146,73 @@ func browserReadBrowserEmulation(next *RuntimeSettingsOverride) *RuntimeSettings
 				return false
 			}
 			return true
+		})
+	}
+	if runtimeSettingsOverrideEmpty(next) {
+		return nil
+	}
+	return next
+}
+
+// browserHonoredHTTPLeaves are the config.http leaves the browser adapter
+// reads: the rows the config catalog lists for the browser protocol (HTTP
+// errors as warnings). Every other HTTP row is inert on a browser script.
+var browserHonoredHTTPLeaves = sync.OnceValue(func() map[string]bool {
+	leaves := map[string]bool{}
+	for _, entry := range dsl.ConfigCatalogForFilter("browser", "") {
+		if leaf, ok := strings.CutPrefix(entry.Path, "config.http."); ok && slices.Contains(entry.Protocols, "browser") {
+			leaves[leaf] = true
+		}
+	}
+	return leaves
+})
+
+// browserHTTPPathHonored reports whether an http override path (http.LEAF)
+// is one the browser adapter reads, or the whole section that holds it.
+func browserHTTPPathHonored(path string) bool {
+	if path == "http" {
+		return true
+	}
+	leaf, ok := strings.CutPrefix(path, "http.")
+	if !ok {
+		return true
+	}
+	for honored := range browserHonoredHTTPLeaves() {
+		if leaf == honored || strings.HasPrefix(leaf, honored+".") {
+			return true
+		}
+	}
+	return false
+}
+
+// browserReadHTTP trims a copied HTTP section to the leaves the browser
+// adapter reads, for a copy onto a browser group (mirrors the dashboard
+// browserReadHTTP); the HTTP replay's proxy, TLS, auth and timeouts stay off it.
+func browserReadHTTP(next *RuntimeSettingsOverride) *RuntimeSettingsOverride {
+	if next == nil {
+		return nil
+	}
+	if next.HTTP != nil {
+		var full map[string]any
+		trimmed := map[string]any{}
+		if raw, err := json.Marshal(next.HTTP); err == nil && json.Unmarshal(raw, &full) == nil {
+			for key, value := range full {
+				if browserHonoredHTTPLeaves()[key] {
+					trimmed[key] = value
+				}
+			}
+		}
+		next.HTTP = nil
+		if len(trimmed) > 0 {
+			var kept dsl.HTTPConfig
+			if raw, err := json.Marshal(trimmed); err == nil && json.Unmarshal(raw, &kept) == nil {
+				next.HTTP = &kept
+			}
+		}
+	}
+	if len(next.OverrideFields) > 0 {
+		next.OverrideFields = slices.DeleteFunc(slices.Clone(next.OverrideFields), func(path string) bool {
+			return !browserHTTPPathHonored(path)
 		})
 	}
 	if runtimeSettingsOverrideEmpty(next) {

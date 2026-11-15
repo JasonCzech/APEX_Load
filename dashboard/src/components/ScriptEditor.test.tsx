@@ -5084,11 +5084,10 @@ describe('ScriptEditor', () => {
   expect(container.textContent).toContain('Simulated jitter (ms)')
   expect(container.textContent).toContain('Simulated packet loss (%)')
 
-  const contentCheckArea = Array.from(container.querySelectorAll('textarea')).find(area =>
-    area.getAttribute('placeholder') === 'Access Denied|any_response|true',
-  ) as HTMLTextAreaElement | undefined
-  expect(contentCheckArea).toBeDefined()
-  expect(contentCheckArea?.readOnly).toBe(false)
+  // Content checks are edited as rows; Add content check starts an editable one.
+  const contentChecks = container.querySelector('[data-testid="web-runtime-content-checks"]')
+  expect(contentChecks).toBeTruthy()
+  expect(Array.from(contentChecks!.querySelectorAll('button')).some(button => button.textContent === 'Add content check')).toBe(true)
 
   // Source IP pool and network-profile mix editors are present.
   const sourceIpArea = container.querySelector('textarea[aria-label="Source IP pool"]') as HTMLTextAreaElement | null
@@ -8814,6 +8813,22 @@ describe('ScriptEditor', () => {
     expect(Array.from(protocolSelect?.options || []).some(option => option.value === 'jms-servicebus')).toBe(true)
   })
 
+  it('keeps protocol selection open after the first pick while the seeded step is untouched', async () => {
+    await act(async () => {
+      root.render(<ScriptEditor />)
+    })
+    const protocolSelect = () => container.querySelector('[aria-label="Runtime Settings"]')?.querySelector('select[aria-label="Protocol"]') as HTMLSelectElement | null
+    for (const protocol of ['websocket', 'grpc']) {
+      expect(protocolSelect(), protocol).not.toBeNull()
+      await act(async () => {
+        Object.getOwnPropertyDescriptor(HTMLSelectElement.prototype, 'value')?.set?.call(protocolSelect()!, protocol)
+        protocolSelect()!.dispatchEvent(new Event('change', { bubbles: true }))
+      })
+    }
+    expect(protocolSelect()?.value).toBe('grpc')
+    expect(Array.from(protocolSelect()?.options || []).map(option => option.value)).not.toContain('https')
+  })
+
   it('keeps the protocol selector aligned with newer blank script protocols', async () => {
     await act(async () => {
       root.render(<ScriptEditor initialScript={{ ...initialScript, actions: [], protocol: 'kafka' }} />)
@@ -10603,15 +10618,14 @@ describe('ScriptEditor', () => {
     const attributesArea = Array.from(container.querySelectorAll('textarea')).find(area =>
       area.getAttribute('placeholder') === 'env=perf\nregion=east',
     ) as HTMLTextAreaElement | undefined
-    const checksArea = Array.from(container.querySelectorAll('textarea')).find(area =>
-      area.getAttribute('placeholder') === 'Access Denied|any_response|true',
-    ) as HTMLTextAreaElement | undefined
+    const checkText = container.querySelector<HTMLInputElement>('input[aria-label="Content check 1 text"]')
     const dfeArea = Array.from(container.querySelectorAll('textarea')).find(area =>
       area.getAttribute('placeholder') === 'base64\ngzip mode=decode\njson_to_xml',
     ) as HTMLTextAreaElement | undefined
 
     expect(attributesArea?.value).toContain('env=perf')
-    expect(checksArea?.value).toContain('Access Denied|any_response|true')
+    expect(checkText?.value).toBe('Access Denied')
+    expect(container.querySelector<HTMLSelectElement>('select[aria-label="Content check 1 scope"]')?.value).toBe('any_response')
     expect(dfeArea?.value).toContain('base64')
     expect(container.textContent).toContain('Network emulation')
     expect(container.textContent).toContain('Simulated jitter (ms)')
@@ -10696,11 +10710,15 @@ describe('ScriptEditor', () => {
     }
     expect(browserToggleRows().map(row => row.textContent)).toEqual([
       'Run browser headless',
-      'Enable browser cache',
-      'Cache HTML content URLs',
       'Revalidate cached pages every visit',
       'New browser context each iteration',
+      'Simulate a new user on each iteration',
+      'Clear cache when simulating a new user',
     ])
+    // The two cache switches default to on, so they are Default / Enabled / Disabled selects.
+    for (const path of ['config.browser.cache_enabled', 'config.browser.cache_content_urls']) {
+      expect(container.querySelector<HTMLSelectElement>(`[data-catalog-path="${path}"] select`)?.selectedOptions[0].textContent, path).toBe('Default (enabled)')
+    }
     await openGroup('errors_logging_diagnostics')
     expect(browserToggleRows().map(row => row.textContent)).toEqual([
       'Collect web vitals client metrics',

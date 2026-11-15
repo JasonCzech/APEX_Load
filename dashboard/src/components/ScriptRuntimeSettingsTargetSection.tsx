@@ -1,6 +1,7 @@
 import { runtimeConfigFieldDisplayLabel } from '../types/generated/runtimeConfigCatalog'
 import NativeServicesEditor from './NativeServicesEditor'
 import { RuntimeSectionIcon } from './RuntimeSectionIcon'
+import { ImportedScheduleMetadata } from './ImportedScheduleMetadata'
 import { SelectField } from './RuntimeConfigFieldControls'
 import { selectOptionsWithStored } from './protocolRuntimeOptions'
 import { hasReadOnlyScheduleCompatibility } from './runtime-settings'
@@ -11,6 +12,7 @@ import {
   baseUrlFieldLabel,
   formatScriptProtocolLabel,
   getRuntimeProtocolCapabilities,
+  isUnrunnableLegacyHTTPProtocol,
 } from './scriptEditorRuntimeSettingsModel'
 import { type RuntimeSettingsSectionProps } from './ScriptRuntimeSettingsProtocolSections'
 
@@ -55,6 +57,7 @@ export function ScriptConfigRuntimeSection({ script, sectionIsActive, onSelectSe
           {readOnlyScheduleNotice && (
             <div className="parameter-empty-state" role="status" data-testid="readonly-schedule-compatibility-notice" style={{ marginBottom: 12 }}>
               Read-only compatibility notice: imported JMeter or sampler schedule metadata (config.jmeter / config.sampler_schedules) is preserved on this script for scenario conversion.
+              <ImportedScheduleMetadata config={script.config} />
             </div>
           )}
           <div className="form-grid">
@@ -73,12 +76,18 @@ export function ScriptConfigRuntimeSection({ script, sectionIsActive, onSelectSe
                 </div>
               )}
             </label>
+            {isUnrunnableLegacyHTTPProtocol(script.protocol) && (
+              <div className="parameter-empty-state full-width" role="alert" data-testid="legacy-protocol-notice">
+                Protocol {script.protocol} is not a runnable protocol, so a run fails at start. Change it to HTTP: TLS follows the base URL&apos;s https scheme.{' '}
+                <button type="button" className="btn btn-secondary btn-sm" onClick={() => updateProtocol('http')}>Change protocol to HTTP</button>
+              </div>
+            )}
             <label>
               <span>Version</span>
               <input value={script.version} onChange={e => updateField('version', e.target.value)} placeholder="1.0.0" />
             </label>
             {capabilities.requiresBaseURL && (
-              <label>
+              <label data-catalog-path="config.base_url">
                 <span>{baseUrlFieldLabel(script.protocol)}</span>
                 <input data-author-field="base_url" required={requiresScriptBaseURL(script.protocol)} value={script.config.base_url} onChange={e => updateField('config.base_url', e.target.value)} placeholder={isGrpcScript ? 'dns:///api.example.com:443' : isWebSocketScript ? 'wss://api.example.com' : 'https://api.example.com'} />
               </label>
@@ -114,7 +123,9 @@ export function ScriptConfigRuntimeSection({ script, sectionIsActive, onSelectSe
             )}
           </div>
           {/* Base URL, protocol and version come first; native services follow, folded while the script declares none. */}
+          <div data-catalog-path="config.native_services.live_tables">
           <NativeServicesEditor declarations={script.config.native_services?.live_tables} onChange={live_tables => updateField('config.native_services', { ...script.config.native_services, live_tables })} />
+          </div>
           {isJmsScript && (
             <div className="parameter-empty-state" style={{ marginTop: 12 }}>
               {formatScriptProtocolLabel(script.protocol)} scripts use publish, consume, and request/reply actions with message body, headers, properties, correlation IDs, and reply destinations in the action editor below.

@@ -2,6 +2,7 @@ import { describe, expect, it } from 'vitest'
 import {
   CANONICAL_RUNTIME_GROUPS,
   CANONICAL_RUNTIME_GROUP_IDS,
+  catalogFieldsForProtocol,
   getCanonicalGroupDestination,
   getCanonicalGroupDestinationForPaths,
   getCanonicalGroupForPath,
@@ -18,6 +19,7 @@ import {
   runtimePathInMode,
 } from './canonicalRuntimeTaxonomy'
 import { canonicalGroupMatchesSearch, canonicalGroupSearchFieldMatches } from './canonicalRuntimeGroupSearch'
+import { RUNTIME_CONFIG_FIELDS } from '../../types/generated/runtimeConfigCatalog'
 
 describe('canonicalRuntimeTaxonomy', () => {
   it('defines the canonical 7-group taxonomy in exact order with sentence-case labels', () => {
@@ -201,6 +203,11 @@ describe('canonicalRuntimeTaxonomy', () => {
     expect(getCanonicalGroupDestination('security_proxy_auth', 'soap')).toEqual({
       section: 'soap',
     })
+    // A browser script's proxy, transport and session settings are its
+    // Playwright tab's, never the HTTP transport panels.
+    for (const group of ['transport_connections', 'security_proxy_auth', 'protocol_behavior_session'] as const) {
+      expect(getCanonicalGroupDestination(group, 'browser')).toEqual({ section: 'http', httpTransportTab: 'browser' })
+    }
 
     expect(getCanonicalGroupForPath('config.base_url')).toBe('target_identity')
     expect(getCanonicalGroupForPath('config.run_logic.termination_mode')).toBe('run_logic_pacing')
@@ -294,25 +301,45 @@ describe('canonicalRuntimeTaxonomy', () => {
     // config.browser stays on the browser tab, apart from config.http.
     expect(getRuntimeFieldLocation('config.browser.headless', 'browser')).toEqual({ section: 'http', httpTransportTab: 'browser' })
     expect(getRuntimeFieldLocation('config.browser.headless', 'http')).toBeNull()
+    // A browser script has no HTTP transport panels; the shared rows it
+    // honors render on its Playwright tab.
+    expect(getRuntimeFieldLocation('config.http.proxy.url', 'browser')).toBeNull()
+    expect(getRuntimeFieldLocation('config.http.tls.insecure_skip_verify', 'browser')).toBeNull()
+    expect(getRuntimeFieldLocation('config.http.request_timeout_ms', 'browser')).toBeNull()
+    expect(getRuntimeFieldLocation('config.http.http_errors_as_warnings', 'browser')).toEqual({ section: 'http', httpTransportTab: 'browser' })
+    expect(getRuntimeFieldLocation('config.browser_emulation.cache.new_user_each_iteration', 'browser')).toEqual({ section: 'http', httpTransportTab: 'browser' })
     // Hidden sections and panel-less paths have no location.
     expect(getRuntimeFieldLocation('config.browser_emulation.mode', 'browser')).toBeNull()
     expect(getRuntimeFieldLocation('config.soap.version', 'http')).toBeNull()
     expect(getRuntimeFieldLocation('config.observability.trace_carrier', 'http')).toBeNull()
   })
 
-  it('gives every offline HTTP/SOAP config path a panel except the panel-less result and observability settings', () => {
-    const panelLess = new Set([
-      'results.csv_exports',
-      'results.protocol_mix',
-      'results.protocol_mix.max_fallback_ratio',
-      'results.protocol_mix.max_quic_failure_ratio',
-      'results.protocol_mix.min_samples',
-      'observability.external_metrics',
-      'observability.trace_carrier',
-    ])
+  it('gives every offline HTTP/SOAP config path a panel except the messaging trace carrier', () => {
+    // The trace carrier is a messaging setting: HTTP and SOAP scripts never read it.
+    const notForSoap = new Set(['observability.trace_carrier'])
     const missing = CANONICAL_RUNTIME_GROUPS.flatMap(group => group.configPaths)
-      .filter(path => !panelLess.has(path) && getRuntimeFieldLocation(path, 'soap') === null)
+      .filter(path => !notForSoap.has(path) && getRuntimeFieldLocation(path, 'soap') === null)
     expect(missing).toEqual([])
+  })
+
+  it('locates result diagnostics and observability on Error handling for the protocols the catalog lists', () => {
+    for (const path of ['config.results.protocol_mix.max_fallback_ratio', 'config.results.protocol_mix.min_samples', 'config.results.protocol_mix']) {
+      expect(getRuntimeFieldLocation(path, 'http/3'), path).toEqual({ section: 'errors' })
+      expect(getRuntimeFieldLocation(path, 'java_http'), path).toEqual({ section: 'errors' })
+      expect(getRuntimeFieldLocation(path, 'kafka'), path).toBeNull()
+    }
+    for (const protocol of ['kafka', 'jms-solace', 'jms-ibmmq', 'jms-servicebus', 'eventhubs']) {
+      expect(getRuntimeFieldLocation('config.observability.trace_carrier', protocol), protocol).toEqual({ section: 'errors' })
+    }
+    expect(getRuntimeFieldLocation('config.observability.trace_carrier', 'soap')).toBeNull()
+    expect(getRuntimeFieldLocation('config.observability.external_metrics', 'kafka')).toEqual({ section: 'errors' })
+    expect(getRuntimeFieldLocation('config.results.csv_exports', 'http')).toEqual({ section: 'errors' })
+    expect(runtimePathHasPanel('config.results.protocol_mix.min_samples', 'author')).toBe(true)
+    expect(runtimePathHasPanel('config.observability.external_metrics', 'author')).toBe(true)
+    for (const path of ['config.browser.geolocation.latitude', 'config.browser.traceparent', 'config.browser.experience_canary', 'config.browser.ept_calibration']) {
+      expect(runtimePathHasPanel(path, 'author'), path).toBe(true)
+    }
+    expect(runtimePathHasPanel('config.browser.session.strategy', 'author')).toBe(false)
   })
 
   it('routes a pill to the panel of its focused fields only when the default panel holds none of them', () => {
@@ -342,9 +369,20 @@ describe('canonicalRuntimeTaxonomy', () => {
     expect(runtimePathInMode('script.name', 'scenario')).toBe(true)
   })
 
+  it('does not offer clear-only settings to edit in Author search, while import still lists them', () => {
+    const clearOnly = RUNTIME_CONFIG_FIELDS.filter(field => field.clear_only).map(field => field.path)
+    expect(clearOnly).toEqual(expect.arrayContaining(['config.java_http.object_schema', 'config.kafka.properties']))
+    for (const protocol of ['java_http', 'kafka']) {
+      expect(catalogFieldsForProtocol(protocol, 'author').filter(field => clearOnly.includes(field.path)).map(field => field.path)).toEqual([])
+      expect(catalogFieldsForProtocol(protocol, 'import').some(field => clearOnly.includes(field.path))).toBe(true)
+    }
+  })
+
   it('never offers a search hit on a field the mode does not edit', () => {
     const think = getCanonicalRuntimeGroup('think_time')
-    expect(canonicalGroupSearchFieldMatches(think, 'force', undefined, 'author')).toEqual(['think_time.force'])
+    // Author has no control for the script-level force (runs ignore it; a stored
+    // one shows a notice), so its search does not offer it either.
+    expect(canonicalGroupSearchFieldMatches(think, 'force', undefined, 'author')).toEqual([])
     expect(canonicalGroupSearchFieldMatches(think, 'force', undefined, 'scenario')).toEqual([])
     expect(canonicalGroupSearchFieldMatches(think, 'force', undefined, 'debug')).toEqual([])
     expect(canonicalGroupMatchesSearch(think, 'think_time.force', undefined, 'scenario')).toBe(false)

@@ -13,6 +13,7 @@ import {
   isRuntimeDraftEmpty,
   isBrowserEmulationTabApplicable,
   isExchangeCaptureApplicable,
+  isHttpTransportTabApplicable,
   isRuntimeFieldApplicable,
   overlayRuntimeOverrideSection,
   overrideFromRuntimeDraft,
@@ -53,7 +54,7 @@ import TargetIdentityOverrideTab from './runtimeTabs/TargetIdentityOverrideTab'
 import ThinkTimeOverrideTab from './runtimeTabs/ThinkTimeOverrideTab'
 import { HTTP_CACHE_PATHS, type RuntimeOverrideTabContext } from './runtimeTabs/runtimeOverrideTabContext'
 import { protocolOverrideSectionGroups, renderProtocolOverrideFields } from './runtimeTabs/ProtocolOverrideTab'
-import { PROTOCOL_OVERRIDE_TAB_LABELS, SCENARIO_BROWSER_SCRIPT_ONLY, type ProtocolOverrideFieldSpec } from './runtime-settings/protocolOverrideFieldSpecs'
+import { PROTOCOL_OVERRIDE_FIELD_SPECS, PROTOCOL_OVERRIDE_TAB_LABELS, SCENARIO_BROWSER_SCRIPT_ONLY, protocolOverrideSpecShown, type ProtocolOverrideFieldSpec } from './runtime-settings/protocolOverrideFieldSpecs'
 import MapOverrideEditor from './runtimeTabs/MapOverrideEditor'
 import RedactionRulesOverrideEditor from './runtimeTabs/RedactionRulesOverrideEditor'
 import { RUNTIME_CONFIG_FIELDS, runtimeConfigField } from '../types/generated/runtimeConfigCatalog'
@@ -69,6 +70,7 @@ import {
   getRuntimeFieldLocation,
   isHttpLikeRuntimeProtocol,
   normalizeRuntimeProtocol,
+  runtimeCatalogPathAppliesToProtocol,
   type CanonicalCatalogFieldRef,
   type CanonicalRuntimeGroupId,
   type RuntimeValueProvenance,
@@ -96,6 +98,7 @@ import { editorRuntimeFieldLabel as catalogLabel } from './runtime-settings/effe
 // center, Test Hub) renders it styled, whichever page loaded first.
 import './TestHub.css'
 import './ScriptEditor.css'
+import { browserReadsRuntimePath, browserSharedSectionLeaves, runtimeOverrideValueIsEmpty } from './runtime-settings/browserSharedRuntimePaths'
 
 export interface RuntimeEditorGroup {
   name: string
@@ -235,7 +238,7 @@ const SUMMARY_FIELDS: RuntimeFieldKey[] = [
   'java_vuser',
 ]
 
-/** Override roots a reset-all leaves alone: hosts edit or protect them apart from these tabs. */
+/** Override roots a reset-all leaves alone: environment variables and redaction rules are reset one by one. */
 const RESET_ALL_KEPT_ROOTS = ['env', 'redaction_rules'] as const
 
 /**
@@ -740,6 +743,20 @@ export default function RuntimeSettingsGroupEditor({
   const overridden = (path: string) => focusReader.isOverridden(path)
   const overrideValue = (path: string) => focusReader.value(path)
   const listedPaths = focusReader.fields
+  // Provider- and mode-specific protocol fields (Solace message VPN, Event
+  // Hubs processor fields, SMTP recipients) show where they apply. The mode
+  // is read from the group's script; a mount without one (scenario, plan or
+  // test wide) shows them all, since each member group's script decides.
+  const knownScopeProtocols = scopeProtocols.filter((protocol): protocol is string => Boolean(protocol))
+  const protocolValuesKnown = Boolean(focusGroup.scriptConfig)
+  const protocolSpecShownContext = { effectiveAt, protocols: knownScopeProtocols, valuesKnown: protocolValuesKnown, overridden }
+  // The rail search offers only fields a panel renders here.
+  const hiddenProtocolSpecPaths = new Set(Object.values(PROTOCOL_OVERRIDE_FIELD_SPECS).flat()
+    .filter(spec => !protocolOverrideSpecShown(spec, protocolSpecShownContext))
+    .map(spec => `config.${spec.path}`))
+  const shownSearchFields = hiddenProtocolSpecPaths.size === 0
+    ? railSearchFields
+    : railSearchFields.filter(field => !hiddenProtocolSpecPaths.has(field.path))
   /** This layer's boolean override, or undefined when it sets no value. A
    *  covered path with no value (a v1 section that omits it, or a listed path
    *  left empty) on a *bool field is applied as nil, which is the field's
@@ -1020,7 +1037,9 @@ export default function RuntimeSettingsGroupEditor({
   const staleSectionCandidates: Array<{ root: string; label: string; applicable: boolean }> = [
     { root: 'http', label: 'HTTP transport', applicable: httpApplicable || browserApplicable },
     { root: 'browser', label: 'Browser', applicable: browserApplicable },
-    { root: 'browser_emulation', label: 'Browser emulation', applicable: browserEmulationApplicable },
+    // A browser group reads the new-user cache rows of browser emulation; the
+    // rows it does not read are listed one by one below.
+    { root: 'browser_emulation', label: 'Browser emulation', applicable: fieldApplicable('browser_emulation') },
     { root: 'web_runtime', label: 'Web/HTTP', applicable: webRuntimeApplicable },
     { root: 'results', label: 'Results', applicable: fieldApplicable('results') },
     { root: 'soap', label: 'SOAP', applicable: soapApplicable },
@@ -1031,7 +1050,40 @@ export default function RuntimeSettingsGroupEditor({
   const staleSections = scopeProtocolKnown
     ? staleSectionCandidates.filter(candidate => !candidate.applicable && listedPaths.some(path => pathUnder(path, candidate.root)))
     : []
-  const removeStaleSections = () => resetPaths(...staleSections.map(section => section.root))
+  // Inside a section that applies, the settings no group protocol in scope
+  // reads: a browser group's HTTP proxy, TLS or timeouts (it reads only HTTP
+  // errors as warnings and the new-user cache rows of these sections).
+  const pathReadBy = (path: string, protocol?: string) => runtimeProtocolFamily(protocol) === 'browser'
+    ? browserReadsRuntimePath(path)
+    : isRuntimeFieldApplicable(path.split('.')[0] as RuntimeFieldKey, protocol)
+  const inSharedHttpSection = (path: string) => pathUnder(path, 'http') || pathUnder(path, 'browser_emulation')
+  const unreadInScope = (path: string) => !scopeProtocols.some(protocol => pathReadBy(path, protocol))
+  // A whole v1 section a browser group reads in part (its http section holds
+  // HTTP errors as warnings) stands for each key it sets, so its proxy or
+  // timeout is listed and reset on its own.
+  const staleLeafPaths = scopeProtocolKnown
+    ? [...new Set(listedPaths
+      .filter(path => inSharedHttpSection(path) && !staleSections.some(section => pathUnder(path, section.root)))
+      .flatMap(path => browserSharedSectionLeaves(path, overrideValue(path))))]
+      .filter(unreadInScope)
+    : []
+  const staleEntries: Array<{ key: string; label: string; paths: string[] }> = [
+    ...staleSections.map(section => ({ key: section.root, label: section.label, paths: [section.root] })),
+    ...staleLeafPaths.map(path => ({ key: path, label: catalogLabel(path), paths: [path] })),
+  ]
+  // Resetting one key of a whole v1 section lists the section's other keys
+  // (so they keep their meaning). The ones that set nothing (unset or the
+  // zero value) and that no group in scope reads change nothing, so they go
+  // with it rather than turning up here as settings to reset.
+  const resetStalePaths = (...paths: string[]) => {
+    let next = paths.reduce<ScenarioRuntimeSettingsDraft | undefined>((current, path) => resetOverrideField(current, path), overrides[index])
+    const reader = prepareRuntimeOverrideReader(next)
+    const inert = reader.fields.filter(path => inSharedHttpSection(path) && unreadInScope(path)
+      && runtimeOverrideValueIsEmpty(reader.value(path)))
+    next = inert.reduce<ScenarioRuntimeSettingsDraft | undefined>((current, path) => resetOverrideField(current, path), next)
+    commit(next ?? { ...EMPTY_RUNTIME_DRAFT })
+  }
+  const removeStaleSections = () => resetStalePaths(...staleEntries.flatMap(entry => entry.paths))
   // Entries a newer build (or a since-renamed field) left in this layer's
   // override_fields: the API refuses to save or run the layer until they go.
   const unrecognizedPaths = unrecognizedRuntimeOverrideFields(overrides[index])
@@ -1104,6 +1156,8 @@ export default function RuntimeSettingsGroupEditor({
         edit: update => commit(update(overrides[index])),
         renderField: protocolField,
         groupId,
+        protocols: knownScopeProtocols,
+        valuesKnown: protocolValuesKnown,
       })}
       {panelOverrides(section, groupId)}
     </>
@@ -1112,7 +1166,10 @@ export default function RuntimeSettingsGroupEditor({
   // The panels each canonical group shows, in order. A protocol's own settings
   // are one sub-section per group they belong to (Kafka TLS and SASL under
   // Security, its timeouts under Transport).
-  const httpShown = httpApplicable || browserApplicable
+  // The HTTP transport panels are for HTTP-family groups: a browser group
+  // takes its proxy, TLS, credentials and timeouts from its browser settings,
+  // and edits the shared rows it honors in its Browser (Playwright) sub-section.
+  const httpTransportApplicable = httpApplicable && scopeProtocols.some(protocol => isHttpTransportTabApplicable(protocol))
   const protocolSections: Array<RuntimeProtocolSectionKey | 'websocket'> = [
     ...(fieldApplicable('websocket') ? ['websocket' as const] : []),
     ...RUNTIME_PROTOCOL_OVERRIDE_SECTIONS.filter(section => protocolSectionApplicable(section)),
@@ -1122,7 +1179,7 @@ export default function RuntimeSettingsGroupEditor({
     .map(section => ({ key: section, heading: PROTOCOL_OVERRIDE_TAB_LABELS[section], render: () => protocolTab(section, groupId) }))
   const httpPanel = (subTabs: HttpSubTabId[]): OverridePanel[] => {
     const shown = subTabs.filter(id => id !== 'browser_emulation' || browserApplicable)
-    if (!httpShown || shown.length === 0) return []
+    if (!httpTransportApplicable || shown.length === 0) return []
     return [{
       key: 'http',
       render: () => (
@@ -1177,6 +1234,7 @@ export default function RuntimeSettingsGroupEditor({
           ctx={tabContext}
           subTabs={['browser_emulation']}
           browserGroup={groupId}
+          browserSharedControls={!httpTransportApplicable}
           protocol={focusGroup.protocol}
           scriptActions={focusGroup.scriptActions}
           scriptBaseURL={focusGroup.scriptConfig?.base_url}
@@ -1290,6 +1348,7 @@ export default function RuntimeSettingsGroupEditor({
             baseUrlLabel={baseUrlLabel}
             inheritedBaseURL={inheritedBaseURL}
             browserEmulationApplicable={browserEmulationApplicable}
+            httpTransportApplicable={httpTransportApplicable}
           >
             {panelOverrides('target')}
           </TargetIdentityOverrideTab>
@@ -1300,7 +1359,7 @@ export default function RuntimeSettingsGroupEditor({
         heading: 'Environment variables',
         // One field for the whole map: it reads as overridden while this layer lists any name, and its reset returns every name.
         render: () => protocolField('env', ENV_OVERRIDE_SPEC.label, (
-          <>
+          <div data-testid="scenario-env-overrides">
             <MapOverrideEditor
               spec={ENV_OVERRIDE_SPEC}
               effective={plainRecord(effectiveAt('env'))}
@@ -1309,8 +1368,8 @@ export default function RuntimeSettingsGroupEditor({
               setPath={(path, value) => commit(setOverrideField(overrides[index], path, value))}
               resetPath={path => commit(resetOverrideField(overrides[index], path, { lowerMapKeys: mapPath => Object.keys(plainRecord(inheritedAt(mapPath))) }))}
             />
-            <small className="form-hint">Names are case-sensitive. A credential value is stored as a project secret; removing an inherited variable runs it empty for this layer.</small>
-          </>
+            <small className="form-hint">Scripts read these as {'{{env.NAME}}'}. Names are case-sensitive. A credential value is stored as a project secret; removing an inherited variable runs it empty for this layer.</small>
+          </div>
         ), true, () => resetPaths(...envPaths), true, envPaths),
       }] : []),
       ...browserPanel('target_identity'),
@@ -1460,6 +1519,7 @@ export default function RuntimeSettingsGroupEditor({
             inheritedResults={inheritedOverride?.results}
             showMessageDetail={fieldApplicable('results') && Boolean(exchangeCaptureApplicable)}
             showPropertyAnalytics={fieldApplicable('results')}
+            showProtocolMix={fieldApplicable('results') && scopeProtocols.some(protocol => runtimeCatalogPathAppliesToProtocol('results.protocol_mix.min_samples', protocol))}
             inheritedError={inheritedError}
             effectiveError={effectiveError}
             inheritedLog={inheritedLog}
@@ -1567,15 +1627,27 @@ export default function RuntimeSettingsGroupEditor({
         </div>
       )}
 
-      {staleSections.length > 0 && (
+      {staleEntries.length > 0 && (
         <div className="form-hint" role="note" data-testid="runtime-stale-sections-notice">
           <p>
-            Settings that no longer apply: {staleSections.map(section => section.label).join(', ')}.
+            Settings that no longer apply: {staleEntries.map(entry => entry.label).join(', ')}.
             {' '}{focusGroup.protocol && !(applicableProtocols && applicableProtocols.length > 0) ? `This group's ${formatScriptProtocolLabel(focusGroup.protocol)} script` : 'No group in this scope'} does not use them, so they have no effect on its runs.
           </p>
-          <button type="button" className="link-button" onClick={removeStaleSections} data-testid="runtime-stale-sections-remove">
-            Remove settings that no longer apply
-          </button>
+          <ul className="runtime-stale-settings-list">
+            {staleEntries.map(entry => (
+              <li key={entry.key} data-stale-path={entry.key}>
+                <span>{entry.label}</span>{' '}
+                <button type="button" className="link-button" onClick={() => resetStalePaths(...entry.paths)} aria-label={`Reset ${entry.label} to inherited`} data-testid={`runtime-stale-reset-${entry.key}`}>
+                  Reset
+                </button>
+              </li>
+            ))}
+          </ul>
+          {staleEntries.length > 1 && (
+            <button type="button" className="link-button" onClick={removeStaleSections} data-testid="runtime-stale-sections-remove">
+              Remove settings that no longer apply
+            </button>
+          )}
         </div>
       )}
 
@@ -1587,7 +1659,7 @@ export default function RuntimeSettingsGroupEditor({
         currentGroupId={view === 'summary' ? lastGroup : view}
         onSelectGroup={selectCanonicalGroup}
         catalogFields={railCatalogFields}
-        searchFields={railSearchFields}
+        searchFields={shownSearchFields}
         provenance={railProvenance}
         overrideGroupForPath={railOverrideGroup}
         provenanceKinds={railProvenanceKinds}
@@ -1674,7 +1746,7 @@ export default function RuntimeSettingsGroupEditor({
       </div>
 
       {/* The callback interval keeps its compact row beside the groups (the run settings dialog edits it there); a group showing the WebSocket settings holds it. */}
-      {fieldApplicable('websocket') && !(view === WEBSOCKET_CALLBACK_GROUP && viewPanels.some(panel => panel.key === 'websocket')) && field('websocket.callback_interval_ms', catalogLabel('websocket.callback_interval_ms'), <label className="runtime-apply-row"><span>{catalogLabel('websocket.callback_interval_ms')}</span><input className="settings-input" type="number" min={0} max={60000} step={1} value={draft.websocket?.callback_interval_ms ?? ''} placeholder={inheritsUnknownScriptValue(['websocket.callback_interval_ms']) ? INHERIT_SCRIPT_VALUE : inheritLabel(inheritedOverride?.websocket?.callback_interval_ms ?? runtimeConfigField('config.websocket.callback_interval_ms')?.default)} onChange={event => editSection('websocket', { callback_interval_ms: parseIntegerInput(event.target.value, 0, 60000) })} /></label>)}
+      {fieldApplicable('websocket') && !(view === WEBSOCKET_CALLBACK_GROUP && viewPanels.some(panel => panel.key === 'websocket')) && <div className="runtime-apply-row">{field('websocket.callback_interval_ms', catalogLabel('websocket.callback_interval_ms'), <label><span>{catalogLabel('websocket.callback_interval_ms')}</span><input className="settings-input" type="number" min={0} max={60000} step={1} value={draft.websocket?.callback_interval_ms ?? ''} placeholder={inheritsUnknownScriptValue(['websocket.callback_interval_ms']) ? INHERIT_SCRIPT_VALUE : inheritLabel(inheritedOverride?.websocket?.callback_interval_ms ?? runtimeConfigField('config.websocket.callback_interval_ms')?.default)} onChange={event => editSection('websocket', { callback_interval_ms: parseIntegerInput(event.target.value, 0, 60000) })} /></label>)}</div>}
       {applyPanelAvailable && (
       <div className="runtime-apply-row">
         <button type="button" className="btn btn-sm btn-secondary" onClick={() => setApplyOpen(open => !open)} disabled={groups.length < 2}>

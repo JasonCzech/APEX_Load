@@ -10,6 +10,8 @@ import SoapInactiveBadge from '../runtime-settings/SoapInactiveBadge'
 import { TriStateOverrideSelect } from '../runtime-settings/ScenarioOverrideFields'
 import { ScriptValueInheritText } from '../runtime-settings/inheritedScriptValue'
 import { useInheritedScriptValueAt, useInheritsUnknownScriptValue } from '../runtime-settings/inheritedScriptValueState'
+import ContentCheckRows from './ContentCheckRows'
+import { ParsedDraftInput, ParsedDraftTextarea } from '../ParsedDraftText'
 import { networkSimulationModeChosen, withImpliedNetworkSimulationMode } from './networkProfileModel'
 import { formatKeyValues, formatList, inheritLabel, inheritedPlaceholder as inh, parseKeyValues, parseList } from '../runtimeFieldParsers'
 import { storedValueNotSupportedLabel } from '../protocolRuntimeOptions'
@@ -153,7 +155,11 @@ function hasWebRuntimeValue(value: unknown): boolean {
 }
 
 function isWebEmpty(web: WebRuntimeConfig): boolean {
-  return !Object.values(web).some(hasWebRuntimeValue)
+  // An attribute is a name, so "name=" (an empty value) is still an entry
+  // this layer sets, typed or stored.
+  return !Object.entries(web).some(([key, value]) => key === 'additional_attributes'
+    ? Object.keys(value ?? {}).length > 0
+    : hasWebRuntimeValue(value))
 }
 
 function looksLikeIp(value: string): boolean {
@@ -225,10 +231,6 @@ export default function WebHttpTab({ web, inheritedWeb, setWeb, overridden, rese
   const patchChain = (next: DFETransform[] | undefined) => patchWeb({ data_formatting: { ...web?.data_formatting, chain: next } })
   const hasInvalidSourceIp = (web?.source_ips ?? []).some(sourceIp => !looksLikeIp(sourceIp))
 
-  const patchContentCheck = (index: number, next: Partial<ContentCheckConfig>) => {
-    const updated = contentChecks.map((check, i) => (i === index ? { ...check, ...next } : check))
-    patchWeb({ content_checks: updated })
-  }
   const supportedTransformType = (type: string | undefined) => (DATA_FORMATTING_TRANSFORM_TYPES as readonly string[]).includes((type ?? '').trim())
   const transformTypeValue = (type: string | undefined) => (supportedTransformType(type) ? (type ?? '').trim() : type ?? '')
   const transformTypeOutside = (type: string | undefined) => (type ?? '').trim() !== '' && !supportedTransformType(type)
@@ -244,15 +246,14 @@ export default function WebHttpTab({ web, inheritedWeb, setWeb, overridden, rese
         {wrap('source_ips', 'Source IPs', <div key="source_ips" className="runtime-inherited-unit-field" data-inherit-path="web_runtime.source_ips">
           <label>
             <span>Source IPs</span>
-            <input
+            <ParsedDraftInput
               className="settings-input"
               type="text"
-              value={formatList(web?.source_ips)}
+              value={web?.source_ips}
+              parse={parseList}
+              format={formatList}
               aria-invalid={hasInvalidSourceIp}
-              onChange={event => {
-                const ips = parseList(event.target.value)
-                patchWeb({ source_ips: ips.length ? ips : undefined })
-              }}
+              onValue={ips => patchWeb({ source_ips: ips?.length ? ips : undefined })}
               placeholder={sourceIpsListed ? undefined : inh(formatList(inheritedSourceIps))}
             />
             <small className="form-hint">Comma-separated IPv4 or IPv6 addresses, for example 10.0.0.1, 10.0.0.2.</small>
@@ -271,14 +272,13 @@ export default function WebHttpTab({ web, inheritedWeb, setWeb, overridden, rese
         {wrap('additional_attributes', 'Additional attributes', <div key="additional_attributes" className="runtime-inherited-unit-field" data-inherit-path="web_runtime.additional_attributes">
           <label>
             <span>Additional attributes</span>
-            <textarea
+            <ParsedDraftTextarea
               className="settings-input"
               rows={3}
-              value={formatKeyValues(web?.additional_attributes)}
-              onChange={event => {
-                const map = parseKeyValues(event.target.value)
-                patchWeb({ additional_attributes: Object.keys(map).length ? map : undefined })
-              }}
+              value={web?.additional_attributes}
+              parse={parseKeyValues}
+              format={formatKeyValues}
+              onValue={map => patchWeb({ additional_attributes: map && Object.keys(map).length ? map : undefined })}
               placeholder={attributesListed ? undefined : inh(formatKeyValues(inheritedAttributes))}
             />
             <small className="form-hint">One key=value per line.</small>
@@ -313,14 +313,13 @@ export default function WebHttpTab({ web, inheritedWeb, setWeb, overridden, rese
         {wrap('download_filters.hosts', 'Filter hosts', <div key="download_filters.hosts" className="runtime-inherited-unit-field" data-inherit-path="web_runtime.download_filters.hosts">
           <label>
             <span>Filter hosts</span>
-            <input
+            <ParsedDraftInput
               className="settings-input"
               type="text"
-              value={formatList(web?.download_filters?.hosts)}
-              onChange={event => {
-                const hosts = parseList(event.target.value)
-                patchWeb({ download_filters: { ...web?.download_filters, hosts: hosts.length ? hosts : undefined } })
-              }}
+              value={web?.download_filters?.hosts}
+              parse={parseList}
+              format={formatList}
+              onValue={hosts => patchWeb({ download_filters: { ...web?.download_filters, hosts: hosts?.length ? hosts : undefined } })}
               placeholder={hostsListed ? undefined : inh(formatList(inheritedHosts))}
             />
             <small className="form-hint">Comma-separated, for example cdn.example.com, static.example.com.</small>
@@ -402,31 +401,11 @@ export default function WebHttpTab({ web, inheritedWeb, setWeb, overridden, rese
         onCopy={() => patchWeb({ content_checks: structuredClone(inheritedChecks) })}
         onReset={reset('content_checks', () => patchWeb({ content_checks: undefined }))}
       />
-      {contentChecks.map((check, index) => (
-        <div className="scenario-browser-grid" key={`content-check-${index}`}>
-          {(['left_boundary', 'right_boundary'] as const).map(field => <label key={field}><span>{field === 'left_boundary' ? 'Left boundary' : 'Right boundary'}</span><input className="settings-input" value={check[field] || ''} onChange={event => patchContentCheck(index, {[field]: event.target.value || undefined})} /></label>)}
-          <label><span>Text</span><input className="settings-input" type="text" value={check.text || ''} onChange={event => patchContentCheck(index, { text: event.target.value || undefined })} placeholder="expected text" /></label>
-          <label>
-            <span>Scope</span>
-            <select className="settings-input" value={check.scope || ''} onChange={event => patchContentCheck(index, { scope: event.target.value || undefined })}>
-              <option value="">Default (any response)</option>
-              <option value="any_response">Any response</option>
-              <option value="main_document">Main document</option>
-              <option value="resource">Resource</option>
-            </select>
-          </label>
-          <label className={`scenario-option-card ${check.fail_if_found !== false ? 'selected' : ''}`}>
-            <input type="checkbox" checked={check.fail_if_found !== false} onChange={event => patchContentCheck(index, { fail_if_found: event.target.checked })} />
-            <div><strong>Fail if found</strong></div>
-          </label>
-          <label className={`scenario-option-card ${check.case_insensitive ? 'selected' : ''}`}>
-            <input type="checkbox" checked={Boolean(check.case_insensitive)} onChange={event => patchContentCheck(index, { case_insensitive: event.target.checked })} />
-            <div><strong>Case insensitive</strong></div>
-          </label>
-          <button type="button" className="link-button" onClick={() => patchWeb({ content_checks: contentChecks.filter((_, i) => i !== index) })}>Remove</button>
-        </div>
-      ))}
-      <button type="button" className="btn btn-sm btn-secondary" onClick={() => patchWeb({ content_checks: [...structuredClone(baseChecks), {}] })}>Add content check</button>
+      <ContentCheckRows
+        checks={contentChecks}
+        onChange={next => patchWeb({ content_checks: next })}
+        onAdd={() => patchWeb({ content_checks: [...structuredClone(baseChecks), {}] })}
+      />
         </div>
       ), true)}
 
@@ -493,14 +472,13 @@ export default function WebHttpTab({ web, inheritedWeb, setWeb, overridden, rese
           </label>
           <label>
             <span>Options</span>
-            <textarea
+            <ParsedDraftTextarea
               className="settings-input"
               rows={2}
-              value={formatKeyValues(transform.options)}
-              onChange={event => {
-                const map = parseKeyValues(event.target.value)
-                patchTransform(index, { options: Object.keys(map).length ? map : undefined })
-              }}
+              value={transform.options}
+              parse={parseKeyValues}
+              format={formatKeyValues}
+              onValue={map => patchTransform(index, { options: map && Object.keys(map).length ? map : undefined })}
               placeholder={'key=value\nper line'}
             />
           </label>

@@ -49,6 +49,7 @@ import {
   runtimeSectionSource,
   upgradeRuntimeDraftToPartial,
 } from './runtimeSettingsModel'
+import { runtimeConfigField } from '../types/generated/runtimeConfigCatalog'
 import { type PartialRuntimeSettingsOverride } from '../types/runtimeSettings'
 import { materializeRuntimeSettingsForApply } from './runtimeSettingsApply'
 
@@ -103,6 +104,16 @@ describe('runtimeSettingsModel', () => {
     for (const protocol of ['grpc', 'kafka', 'websocket', 'browser', undefined]) {
       expect(isExchangeCaptureApplicable(protocol)).toBe(false)
     }
+  })
+
+  // The engine (dsl.MessageDetailCaptureSupported) runs sampled capture for
+  // the catalog row's protocols only: no engine protocol is registered under
+  // the legacy https, web and web_http spellings, so they are not offered it.
+  it('offers exchange capture for exactly the protocols the catalog row and the engine accept', () => {
+    expect(runtimeConfigField('config.results.message_detail.mode')?.protocols).toEqual(['http', 'soap', 'java_http'])
+    const accepted = ['http', 'http/1.1', 'http/2', 'http/3', 'HTTP', 'soap', 'java_http', 'https', 'web', 'web_http', 'websocket', 'grpc', 'browser', 'kafka', 'jms-solace', 'eventhubs', 'database', 'network', 'appium', 'java_vuser']
+      .filter(protocol => isExchangeCaptureApplicable(protocol))
+    expect(accepted).toEqual(['http', 'http/1.1', 'http/2', 'http/3', 'HTTP', 'soap', 'java_http'])
   })
 
   it('applies WebSocket settings to WebSocket scripts and HTTP scripts with ws_* steps', () => {

@@ -1,3 +1,4 @@
+import { useMemo } from 'react'
 import { runtimeConfigFieldDisplayLabel } from '../types/generated/runtimeConfigCatalog'
 import './runtimeRateStages.css'
 import type { QuotaPacingConfig, ScriptConfig } from '../types/scripts'
@@ -7,6 +8,7 @@ import { RuntimeSectionIcon } from './RuntimeSectionIcon'
 import MillisecondsInput from './MillisecondsInput'
 import { formatPacingTiming } from './runtimeTiming'
 import { scriptUsesWebSocketSteps } from './runtimeSettingsModel'
+import { ARRIVAL_BURSTINESS_HELP } from './runtime-settings/scenarioOverrideOptions'
 import { RATE_STAGE_COLUMNS, canonicalPacingType, canonicalWorkloadModel, isOpenWorkloadModel } from './runtimeWorkspaceModel'
 import {
   formatRunBlockActions,
@@ -39,7 +41,9 @@ export function PacingRuntimeSection({ script, sectionIsActive, onSelectSection,
   }
   // The engine builds the quota pacer whenever config.pacing.quota is set,
   // independent of pacing.type, and it throttles only LLM actions.
-  const scriptUsesLLMActions = scriptHasLLMActions(script)
+  // Settings edits keep the step lists, so the walk reruns only when the steps change.
+  const { init: initSteps, actions: actionSteps, teardown: teardownSteps } = script
+  const scriptUsesLLMActions = useMemo(() => scriptHasLLMActions({ init: initSteps, actions: actionSteps, teardown: teardownSteps }), [initSteps, actionSteps, teardownSteps])
   // dsl.CanonicalPacingType: a stored "TPS" or " tps " is TPS pacing at runtime.
   const pacingType = canonicalPacingType(pacingConfig?.type)
   const showQuotaEditor = scriptUsesLLMActions || pacingConfig?.quota !== undefined || pacingType === 'quota'
@@ -73,7 +77,7 @@ export function PacingRuntimeSection({ script, sectionIsActive, onSelectSection,
           <p>TPS controls the group iteration rate: open mode schedules arrivals, and closed mode shares a limiter across VUsers. It is not the number of HTTP requests per second. Scenario distribution determines each generator&apos;s share.</p>
           {pacingIsOpenWorkload && <p>Open workloads require TPS pacing. Change the workload model in Run logic to choose a delay or interval mode.</p>}
           <div className="form-grid">
-            <label className="full-width">
+            <label className="full-width" data-catalog-path="config.pacing.type">
               <span>{runtimeConfigFieldDisplayLabel('config.pacing.type')}</span>
               <select disabled={pacingIsOpenWorkload} value={pacingType}
                 onChange={e => updateField('config.pacing', { ...script.config.pacing, type: e.target.value })}>
@@ -93,36 +97,36 @@ export function PacingRuntimeSection({ script, sectionIsActive, onSelectSection,
               </p>
             )}
             {pacingType === 'fixed_delay' && (
-              <label><span>{runtimeConfigFieldDisplayLabel('config.pacing.delay_ms')}</span>
+              <label data-catalog-path="config.pacing.delay_ms"><span>{runtimeConfigFieldDisplayLabel('config.pacing.delay_ms')}</span>
                 <MillisecondsInput valueMs={script.config.pacing?.delay_ms}
                   onChangeMs={value => updateField('config.pacing', { ...script.config.pacing, delay_ms: value ?? 0 })} />
               </label>
             )}
             {pacingType === 'random_delay' && (
               <>
-                <label><span>{runtimeConfigFieldDisplayLabel('config.pacing.min_delay_ms')}</span>
+                <label data-catalog-path="config.pacing.min_delay_ms"><span>{runtimeConfigFieldDisplayLabel('config.pacing.min_delay_ms')}</span>
                   <MillisecondsInput valueMs={script.config.pacing?.min_delay_ms}
                     onChangeMs={value => updateField('config.pacing', { ...script.config.pacing, min_delay_ms: value ?? 0 })} />
                 </label>
-                <label><span>{runtimeConfigFieldDisplayLabel('config.pacing.max_delay_ms')}</span>
+                <label data-catalog-path="config.pacing.max_delay_ms"><span>{runtimeConfigFieldDisplayLabel('config.pacing.max_delay_ms')}</span>
                   <MillisecondsInput valueMs={script.config.pacing?.max_delay_ms}
                     onChangeMs={value => updateField('config.pacing', { ...script.config.pacing, max_delay_ms: value ?? 0 })} />
                 </label>
               </>
             )}
             {pacingType === 'fixed_interval' && (
-              <label><span>{runtimeConfigFieldDisplayLabel('config.pacing.interval_ms')}</span>
+              <label data-catalog-path="config.pacing.interval_ms"><span>{runtimeConfigFieldDisplayLabel('config.pacing.interval_ms')}</span>
                 <MillisecondsInput valueMs={script.config.pacing?.interval_ms}
                   onChangeMs={value => updateField('config.pacing', { ...script.config.pacing, interval_ms: value ?? 0 })} />
               </label>
             )}
             {pacingType === 'random_interval' && (
               <>
-                <label><span>{runtimeConfigFieldDisplayLabel('config.pacing.min_interval_ms')}</span>
+                <label data-catalog-path="config.pacing.min_interval_ms"><span>{runtimeConfigFieldDisplayLabel('config.pacing.min_interval_ms')}</span>
                   <MillisecondsInput valueMs={script.config.pacing?.min_interval_ms}
                     onChangeMs={value => updateField('config.pacing', { ...script.config.pacing, min_interval_ms: value ?? 0 })} />
                 </label>
-                <label><span>{runtimeConfigFieldDisplayLabel('config.pacing.max_interval_ms')}</span>
+                <label data-catalog-path="config.pacing.max_interval_ms"><span>{runtimeConfigFieldDisplayLabel('config.pacing.max_interval_ms')}</span>
                   <MillisecondsInput valueMs={script.config.pacing?.max_interval_ms}
                     onChangeMs={value => updateField('config.pacing', { ...script.config.pacing, max_interval_ms: value ?? 0 })} />
                 </label>
@@ -152,7 +156,7 @@ export function PacingRuntimeSection({ script, sectionIsActive, onSelectSection,
             )}
             {pacingType === 'tps' && (
               <>
-                <label><span>{runtimeConfigFieldDisplayLabel('config.pacing.tps')}</span>
+                <label data-catalog-path="config.pacing.tps"><span>{runtimeConfigFieldDisplayLabel('config.pacing.tps')}</span>
                   <input type="number" min="0" step="0.1" value={script.config.pacing?.tps ?? ''}
                     onChange={e => updateField('config.pacing', { ...script.config.pacing, tps: Number(e.target.value) })} />
                 </label>
@@ -162,7 +166,7 @@ export function PacingRuntimeSection({ script, sectionIsActive, onSelectSection,
                   </p>
                 )}
                 {pacingIsOpenWorkload && <>
-                <label>
+                <label data-catalog-path="config.pacing.arrival_process">
                   <span>Arrival process</span>
                   <select
                     aria-label="Arrival process"
@@ -184,7 +188,7 @@ export function PacingRuntimeSection({ script, sectionIsActive, onSelectSection,
                   </select>
                 </label>
                 {arrivalProcess === 'gamma' && (
-                  <label>
+                  <label data-catalog-path="config.pacing.burstiness">
                     <span>Burstiness</span>
                     <input
                       type="number"
@@ -201,10 +205,10 @@ export function PacingRuntimeSection({ script, sectionIsActive, onSelectSection,
                         })
                       }}
                     />
-                    <small>1.0 matches Poisson; higher values make arrivals burstier.</small>
+                    <small>{ARRIVAL_BURSTINESS_HELP}</small>
                   </label>
                 )}
-                <label>
+                <label data-catalog-path="config.pacing.seed">
                   <span>Arrival seed</span>
                   <input
                     type="number"
@@ -220,7 +224,7 @@ export function PacingRuntimeSection({ script, sectionIsActive, onSelectSection,
                   />
                   <small>Any value, including 0, repeats the same arrival sequence. Leave empty for random arrivals.</small>
                 </label>
-                <div className="settings-sub-group full-width" data-testid="pacing-rate-stages-editor">
+                <div className="settings-sub-group full-width" data-testid="pacing-rate-stages-editor" data-catalog-path="config.pacing.rate_stages">
                   <div className="sub-header">
                     <h5>Rate stages</h5>
                     <button
@@ -339,7 +343,7 @@ export function PacingRuntimeSection({ script, sectionIsActive, onSelectSection,
                   <p role="note" data-testid="pacing-quota-no-llm-notice">This script has no LLM actions, so the quota throttles nothing.</p>
                 )}
                 <div className="form-grid">
-                <label>
+                <label data-catalog-path="config.pacing.quota.tpm">
                   <span>Tokens per minute (TPM)</span>
                   <input
                     type="number"
@@ -352,7 +356,7 @@ export function PacingRuntimeSection({ script, sectionIsActive, onSelectSection,
                     })}
                   />
                 </label>
-                <label>
+                <label data-catalog-path="config.pacing.quota.rpm">
                   <span>Requests per minute (RPM)</span>
                   <input
                     type="number"
@@ -365,7 +369,7 @@ export function PacingRuntimeSection({ script, sectionIsActive, onSelectSection,
                     })}
                   />
                 </label>
-                <label>
+                <label data-catalog-path="config.pacing.quota.estimated_tokens_per_request">
                   <span>Estimated tokens per request</span>
                   <input
                     type="number"
@@ -378,7 +382,7 @@ export function PacingRuntimeSection({ script, sectionIsActive, onSelectSection,
                     })}
                   />
                 </label>
-                <label>
+                <label data-catalog-path="config.pacing.quota.burst_tokens">
                   <span>Burst tokens</span>
                   <input
                     type="number"
@@ -391,7 +395,7 @@ export function PacingRuntimeSection({ script, sectionIsActive, onSelectSection,
                     })}
                   />
                 </label>
-                <label>
+                <label data-catalog-path="config.pacing.quota.default_tokens">
                   <span>Default tokens</span>
                   <input
                     type="number"
@@ -404,7 +408,7 @@ export function PacingRuntimeSection({ script, sectionIsActive, onSelectSection,
                     })}
                   />
                 </label>
-                <label>
+                <label data-catalog-path="config.pacing.quota.headroom_ratio">
                   <span>Headroom ratio</span>
                   <input
                     type="number"
@@ -419,7 +423,7 @@ export function PacingRuntimeSection({ script, sectionIsActive, onSelectSection,
                     })}
                   />
                 </label>
-                <label className="checkbox-label full-width">
+                <label data-catalog-path="config.pacing.quota.adaptive_aimd" className="checkbox-label full-width">
                   <input
                     type="checkbox"
                     aria-label="Adaptive AIMD throttling"
@@ -442,7 +446,9 @@ export function RunLogicRuntimeSection({ script, sectionIsActive, onSelectSectio
   const runtimeSectionIsActive = sectionIsActive
   const selectRuntimeSettingsSection = onSelectSection
   const updateField = onUpdateField
-  const isJavaVuserScript = getRuntimeProtocolCapabilities(script.protocol, { webSocketSteps: scriptUsesWebSocketSteps(script) }).javaVuser
+  const { init: initSteps, actions: actionSteps, teardown: teardownSteps } = script
+  const webSocketSteps = useMemo(() => scriptUsesWebSocketSteps({ init: initSteps, actions: actionSteps, teardown: teardownSteps }), [initSteps, actionSteps, teardownSteps])
+  const isJavaVuserScript = getRuntimeProtocolCapabilities(script.protocol, { webSocketSteps }).javaVuser
   const pacingIsOpenWorkload = isOpenWorkloadModel(script.config)
   return (
     <div className={`settings-section ${runtimeSectionIsActive('runlogic') ? 'open' : ''}`}>
@@ -457,10 +463,10 @@ export function RunLogicRuntimeSection({ script, sectionIsActive, onSelectSectio
       {runtimeSectionIsActive('runlogic') && (
         <div className="section-body">
           <div className="form-grid">
-            <RuntimeCountLimit label={runtimeConfigFieldDisplayLabel('config.run_logic.iterations')!} value={script.config.run_logic?.iterations} onChange={value => updateField('config.run_logic', { ...script.config.run_logic, iterations: value })} help={pacingIsOpenWorkload ? 'Open workloads convert this to an arrival budget multiplied by the assigned worker count.' : 'Per VUser. Zero means no per-VUser iteration cap.'} />
-            <RuntimeCountLimit label={runtimeConfigFieldDisplayLabel('config.run_logic.global_iterations')!} value={script.config.run_logic?.global_iterations} onChange={value => updateField('config.run_logic', { ...script.config.run_logic, global_iterations: value })} help="Shared execution budget. Already admitted work can finish when the budget is reached." />
-            <RuntimeCountLimit label={runtimeConfigFieldDisplayLabel('config.run_logic.max_transactions')!} value={script.config.run_logic?.max_transactions} onChange={value => updateField('config.run_logic', { ...script.config.run_logic, max_transactions: value })} help="Counts explicit business transactions and enabled auto-transactions; this is not an HTTP request count." />
-            <label>
+            <RuntimeCountLimit label={runtimeConfigFieldDisplayLabel('config.run_logic.iterations')!} catalogPath="config.run_logic.iterations" value={script.config.run_logic?.iterations} onChange={value => updateField('config.run_logic', { ...script.config.run_logic, iterations: value })} help={pacingIsOpenWorkload ? 'Open workloads convert this to an arrival budget multiplied by the assigned worker count.' : 'Per VUser. Zero means no per-VUser iteration cap.'} />
+            <RuntimeCountLimit label={runtimeConfigFieldDisplayLabel('config.run_logic.global_iterations')!} catalogPath="config.run_logic.global_iterations" value={script.config.run_logic?.global_iterations} onChange={value => updateField('config.run_logic', { ...script.config.run_logic, global_iterations: value })} help="Shared execution budget. Already admitted work can finish when the budget is reached." />
+            <RuntimeCountLimit label={runtimeConfigFieldDisplayLabel('config.run_logic.max_transactions')!} catalogPath="config.run_logic.max_transactions" value={script.config.run_logic?.max_transactions} onChange={value => updateField('config.run_logic', { ...script.config.run_logic, max_transactions: value })} help="Counts explicit business transactions and enabled auto-transactions; this is not an HTTP request count." />
+            <label data-catalog-path="config.run_logic.workload_model">
               <span>{runtimeConfigFieldDisplayLabel('config.run_logic.workload_model')}</span>
               <select value={canonicalWorkloadModel(script.config.run_logic?.workload_model)}
                 onChange={e => updateField('config', { ...script.config, run_logic: { ...script.config.run_logic, workload_model: e.target.value }, ...(e.target.value === 'open' ? { pacing: { ...script.config.pacing, type: 'tps', tps: Number.isFinite(script.config.pacing?.tps) && (script.config.pacing?.tps ?? 0) > 0 ? script.config.pacing!.tps : 1 } } : {}) })}>
@@ -470,9 +476,9 @@ export function RunLogicRuntimeSection({ script, sectionIsActive, onSelectSectio
             </label>
             {pacingIsOpenWorkload && <>
               <label>Arrival target (iterations / second)<input aria-label="Arrival target" type="number" min="0" step="any" value={script.config.pacing?.tps ?? ''} onChange={event => updateField('config.pacing', { ...script.config.pacing, type: 'tps', tps: Number(event.target.value) })} /></label>
-              <label>{runtimeConfigFieldDisplayLabel('config.run_logic.max_in_flight')}<input aria-label={runtimeConfigFieldDisplayLabel('config.run_logic.max_in_flight')} type="number" min="0" value={script.config.run_logic?.max_in_flight ?? 0} onChange={event => updateField('config.run_logic', { ...script.config.run_logic, max_in_flight: Number(event.target.value) })} /><small>0 uses the engine-derived limit. Excess arrivals are shed when the limit is reached.</small></label>
+              <label data-catalog-path="config.run_logic.max_in_flight">{runtimeConfigFieldDisplayLabel('config.run_logic.max_in_flight')}<input aria-label={runtimeConfigFieldDisplayLabel('config.run_logic.max_in_flight')} type="number" min="0" value={script.config.run_logic?.max_in_flight ?? 0} onChange={event => updateField('config.run_logic', { ...script.config.run_logic, max_in_flight: Number(event.target.value) })} /><small>0 uses the engine-derived limit. Excess arrivals are shed when the limit is reached.</small></label>
             </>}
-            <label>
+            <label data-catalog-path="config.run_logic.auto_transactions">
               <span>{runtimeConfigFieldDisplayLabel('config.run_logic.auto_transactions')}</span>
               <select value={script.config.run_logic?.auto_transactions || 'none'}
                 onChange={e => updateField('config.run_logic', { ...script.config.run_logic, auto_transactions: e.target.value })}>
@@ -481,7 +487,7 @@ export function RunLogicRuntimeSection({ script, sectionIsActive, onSelectSectio
                 <option value="per_iteration">Per iteration</option>
               </select>
             </label>
-            <label>
+            <label data-catalog-path="config.run_logic.termination_mode">
               <span>Termination mode</span>
               <select aria-label="Termination mode" value={script.config.run_logic?.termination_mode || ''}
                 onChange={e => updateField('config.run_logic', {
@@ -496,7 +502,7 @@ export function RunLogicRuntimeSection({ script, sectionIsActive, onSelectSectio
             {script.config.run_logic?.block_scheduling && (
               // HTTP/SOAP execution order comes from run blocks and each block's
               // mode; the imported top-level value is preserved, not executed.
-              <p className="full-width" role="note" data-testid="run-logic-block-scheduling-notice">
+              <p className="full-width" role="note" data-testid="run-logic-block-scheduling-notice" data-catalog-path="config.run_logic.block_scheduling">
                 Imported block scheduling: {script.config.run_logic.block_scheduling}. This value is preserved from the import and does not change execution order; each run block&apos;s mode below does.
                 {/* The engine's pooling gate (java_shared.go) compares the raw value exactly. */}
                 {isJavaVuserScript && script.config.run_logic.block_scheduling !== 'sequential' && (
@@ -514,7 +520,7 @@ export function RunLogicRuntimeSection({ script, sectionIsActive, onSelectSectio
                 )}
               </p>
             )}
-            <div className="settings-sub-group full-width" data-testid="run-logic-blocks-editor">
+            <div className="settings-sub-group full-width" data-testid="run-logic-blocks-editor" data-catalog-path="config.run_logic.blocks">
               <div className="sub-header">
                 <h5>Run blocks</h5>
                 <button

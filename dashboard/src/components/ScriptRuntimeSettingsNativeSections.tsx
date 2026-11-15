@@ -7,9 +7,12 @@ import { CanonicalSubGroup } from './runtime-settings/CanonicalSubGroup'
 import AppiumRuntimeFields from './AppiumRuntimeFields'
 import { appiumDeviceSummary } from './appiumRuntimeModel'
 import { CheckboxField, CredentialField, IntegerField, KeyValueMapField, LineListField, SelectField, TextField } from './RuntimeConfigFieldControls'
-import { databaseDSNPlaceholder, javaVuserParamBraceIssue } from './protocolRuntimeOptions'
+import { catalogDefaultPlaceholder, databaseDSNPlaceholder, javaVuserParamBraceIssue } from './protocolRuntimeOptions'
 import MillisecondsInput from './MillisecondsInput'
 import { type RuntimeSettingsSectionProps } from './ScriptRuntimeSettingsProtocolSections'
+
+/** The gRPC adapter's receive limit when none is set, and the largest value it accepts (dsl.MaxGRPCStreamBytes). */
+const GRPC_MAX_RECV_MSG_SIZE_BYTES = 8388608
 
 /**
  * The Author view's sections for the native protocols that carry their own
@@ -61,12 +64,17 @@ export function EventHubsRuntimeSection({ script, sectionIsActive, onSelectSecti
                 <IntegerField label="Max processor partitions" path="config.eventhubs.processor_max_partitions" value={script.config.eventhubs?.processor_max_partitions} min={0} max={32} placeholder="32"
                   onChange={value => updateField('config.eventhubs', { ...script.config.eventhubs, processor_max_partitions: value })} />
               )}
+              {!(script.config.eventhubs?.consumer_mode === 'processor' || script.config.eventhubs?.processor_max_partitions !== undefined) && (
+                <p className="form-hint full-width" data-catalog-path="config.eventhubs.processor_max_partitions">Max processor partitions applies to the processor consumer mode (Protocol behavior &amp; session).</p>
+              )}
             </div>
           </CanonicalSubGroup>
           <CanonicalSubGroup group="security_proxy_auth" heading="Security, proxy & auth">
             <div className="form-grid">
-              <SelectField label="Authentication" path="config.eventhubs.auth_type" value={script.config.eventhubs?.auth_type} defaultValue="connection_string"
-                onChange={value => updateField('config.eventhubs', { ...script.config.eventhubs, auth_type: value })} />
+              {/* Unset auth is auto-detected at run time (APEXLOAD_EVENTHUBS_AUTH, else
+                  SAS when a connection string is set, else Microsoft Entra ID). */}
+              <SelectField label="Authentication" path="config.eventhubs.auth_type" value={script.config.eventhubs?.auth_type} unsetLabel="Auto-detect" keepUnsetChoice
+                onChange={value => updateField('config.eventhubs', { ...script.config.eventhubs, auth_type: value || undefined })} />
               <label data-catalog-path="config.eventhubs.connection_string_secret"><span>{runtimeConfigFieldDisplayLabel('config.eventhubs.connection_string_secret')}</span>
                 <input value={script.config.eventhubs?.connection_string_secret || ''} placeholder="eventhubs-primary"
                   onChange={e => updateField('config.eventhubs', { ...script.config.eventhubs, connection_string_secret: e.target.value })} /></label>
@@ -124,7 +132,9 @@ export function EventHubsRuntimeSection({ script, sectionIsActive, onSelectSecti
                 </div>
               </>
             ) : (
-              <p className="form-hint">Partition tail lag diagnostics apply to the processor consumer mode (Protocol behavior &amp; session).</p>
+              <div data-catalog-path="config.eventhubs.tail_poll_interval_ms">
+                <p className="form-hint" data-catalog-path="config.eventhubs.observe_partition_tail">Partition tail lag diagnostics apply to the processor consumer mode (Protocol behavior &amp; session).</p>
+              </div>
             )}
           </CanonicalSubGroup>
           <CanonicalSubGroup group="target_identity" className="parameter-empty-state runtime-protocol-build-note">
@@ -166,9 +176,9 @@ export function WebSocketRuntimeSection({ script, sectionIsActive, onSelectSecti
               <label data-catalog-path="config.websocket.write_timeout_ms"><span>Write timeout (ms)</span>
                 <MillisecondsInput valueMs={script.config.websocket?.write_timeout_ms} fallbackMs={10000}
                   onChangeMs={value => updateField('config.websocket', { ...script.config.websocket, write_timeout_ms: value ?? 0 })} /></label>
-              <label data-catalog-path="config.websocket.max_message_size"><span>{runtimeConfigFieldDisplayLabel('config.websocket.max_message_size')}</span>
-                <input type="number" value={script.config.websocket?.max_message_size || 1048576}
-                  onChange={e => updateField('config.websocket', { ...script.config.websocket, max_message_size: Number(e.target.value) })} /></label>
+              <IntegerField label="Maximum WebSocket message size" path="config.websocket.max_message_size" value={script.config.websocket?.max_message_size} min={0} max={16777216}
+                placeholder={catalogDefaultPlaceholder('config.websocket.max_message_size')}
+                onChange={value => updateField('config.websocket', { ...script.config.websocket, max_message_size: value || undefined })} />
               <label className="checkbox-label" data-catalog-path="config.websocket.compression">
                 <input type="checkbox" checked={script.config.websocket?.compression ?? false}
                   onChange={e => updateField('config.websocket', { ...script.config.websocket, compression: e.target.checked })} />
@@ -183,7 +193,9 @@ export function WebSocketRuntimeSection({ script, sectionIsActive, onSelectSecti
           </CanonicalSubGroup>
           <CanonicalSubGroup group="protocol_behavior_session" heading="Protocol behavior & session">
             <div className="form-grid">
-              <label data-catalog-path="config.websocket.callback_interval_ms"><span>{runtimeConfigFieldDisplayLabel('config.websocket.callback_interval_ms')}</span><input type="number" min={1} max={60000} value={script.config.websocket?.callback_interval_ms || 500} onChange={e => updateField('config.websocket', {...script.config.websocket,callback_interval_ms:Number(e.target.value)})} /></label>
+              <IntegerField label="Callback dispatch interval" path="config.websocket.callback_interval_ms" value={script.config.websocket?.callback_interval_ms} min={1} max={60000}
+                placeholder={catalogDefaultPlaceholder('config.websocket.callback_interval_ms')}
+                onChange={value => updateField('config.websocket', { ...script.config.websocket, callback_interval_ms: value || undefined })} />
               <label data-catalog-path="config.websocket.subprotocol"><span>{runtimeConfigFieldDisplayLabel('config.websocket.subprotocol')}</span>
                 <input value={script.config.websocket?.subprotocol || ''}
                   onChange={e => updateField('config.websocket', { ...script.config.websocket, subprotocol: e.target.value })} placeholder="graphql-transport-ws" /></label>
@@ -222,9 +234,16 @@ export function GrpcRuntimeSection({ script, sectionIsActive, onSelectSection, o
               <label data-catalog-path="config.grpc.timeout_ms"><span>Timeout (ms)</span>
                 <MillisecondsInput valueMs={script.config.grpc?.timeout_ms} fallbackMs={30000}
                   onChangeMs={value => updateField('config.grpc', { ...script.config.grpc, timeout_ms: value ?? 0 })} /></label>
-              <label data-catalog-path="config.grpc.max_recv_msg_size"><span>{runtimeConfigFieldDisplayLabel('config.grpc.max_recv_msg_size')}</span>
-                <input type="number" value={script.config.grpc?.max_recv_msg_size || 4194304}
-                  onChange={e => updateField('config.grpc', { ...script.config.grpc, max_recv_msg_size: Number(e.target.value) })} /></label>
+              {/* Empty (or 0) is unset: the adapter then allows 8388608 bytes, also the upper limit. */}
+              <IntegerField
+                label="Maximum receive message size (bytes)"
+                path="config.grpc.max_recv_msg_size"
+                value={script.config.grpc?.max_recv_msg_size || undefined}
+                min={0}
+                max={GRPC_MAX_RECV_MSG_SIZE_BYTES}
+                placeholder={`${GRPC_MAX_RECV_MSG_SIZE_BYTES} bytes (8 MiB, default)`}
+                onChange={value => updateField('config.grpc', { ...script.config.grpc, max_recv_msg_size: value })}
+              />
             </div>
           </CanonicalSubGroup>
           <CanonicalSubGroup group="security_proxy_auth" heading="Security, proxy & auth">
@@ -244,11 +263,14 @@ export function GrpcRuntimeSection({ script, sectionIsActive, onSelectSection, o
                   onChange={e => updateField('config.grpc', { ...script.config.grpc, use_reflection: e.target.checked })} />
                 <span>{runtimeConfigFieldDisplayLabel('config.grpc.use_reflection')}</span>
               </label>
-              <label className="full-width" data-catalog-path="config.grpc.proto_files"><span>Proto files</span>
-                <input value={(script.config.grpc?.proto_files || []).join(', ')}
-                  onChange={e => updateField('config.grpc', { ...script.config.grpc, proto_files: e.target.value.split(',').map(value => value.trim()).filter(Boolean) })}
-                  placeholder="contracts/orders.proto, contracts/common.proto" /></label>
             </div>
+            <LineListField
+              label="Proto files"
+              path="config.grpc.proto_files"
+              value={script.config.grpc?.proto_files}
+              placeholder={'contracts/orders.proto\ncontracts/common.proto'}
+              onChange={protoFiles => updateField('config.grpc', { ...script.config.grpc, proto_files: protoFiles.length ? protoFiles : undefined })}
+            />
             <KeyValueMapField
               label="Default call metadata"
               path="config.grpc.metadata"
@@ -305,16 +327,16 @@ export function DatabaseRuntimeSection({ script, sectionIsActive, onSelectSectio
               <label data-catalog-path="config.database.conn_max_lifetime_ms"><span>Connection max lifetime (ms)</span>
                 <MillisecondsInput aria-label="Connection max lifetime" valueMs={script.config.database?.conn_max_lifetime_ms} emptyWhenUndefined placeholder="No limit"
                   onChangeMs={value => updateField('config.database', { ...script.config.database, conn_max_lifetime_ms: value || undefined })} /></label>
-              <label data-catalog-path="config.database.max_idle_conns"><span>{runtimeConfigFieldDisplayLabel('config.database.max_idle_conns')}</span>
-                <input type="number" value={script.config.database?.max_idle_conns || 0}
-                  onChange={e => updateField('config.database', { ...script.config.database, max_idle_conns: Number(e.target.value) || undefined })} /></label>
+              {/* The adapter applies max idle only above 0; unset keeps the database/sql pool default. */}
+              <IntegerField label="Max idle connections" path="config.database.max_idle_conns" value={script.config.database?.max_idle_conns} min={0} placeholder="Driver default"
+                onChange={value => updateField('config.database', { ...script.config.database, max_idle_conns: value || undefined })} />
             </div>
           </CanonicalSubGroup>
           <CanonicalSubGroup group="protocol_behavior_session" heading="Protocol behavior & session">
             <div className="form-grid">
-              <label data-catalog-path="config.database.max_rows"><span>{runtimeConfigFieldDisplayLabel('config.database.max_rows')}</span>
-                <input type="number" value={script.config.database?.max_rows || 100}
-                  onChange={e => updateField('config.database', { ...script.config.database, max_rows: Number(e.target.value) })} /></label>
+              <IntegerField label="Maximum rows fetched per query" path="config.database.max_rows" value={script.config.database?.max_rows} min={0} max={1000}
+                placeholder={catalogDefaultPlaceholder('config.database.max_rows')}
+                onChange={value => updateField('config.database', { ...script.config.database, max_rows: value || undefined })} />
               <label className="checkbox-label" data-catalog-path="config.database.read_only">
                 {/* Unset is off at run time (database_read_only is sent only when true). */}
                 <input type="checkbox" checked={script.config.database?.read_only ?? false}
@@ -385,8 +407,10 @@ export function NetworkRuntimeSection({ script, sectionIsActive, onSelectSection
                 <input value={script.config.network?.base_dn || ''}
                   onChange={e => updateField('config.network', { ...script.config.network, base_dn: e.target.value })} placeholder="dc=example,dc=com" /></label>
             </div>
-            {((script.config.network?.subprotocol || '').trim().toLowerCase() === 'smtp' || Boolean(script.config.network?.from) || Boolean(script.config.network?.to?.length)) && <div className="settings-sub-group" data-testid="network-smtp-defaults">
+            {/* Always shown, so a search for the sender or recipients lands on them; only SMTP uses them. */}
+            {<div className="settings-sub-group" data-testid="network-smtp-defaults">
               <h5>SMTP defaults</h5>
+              {(script.config.network?.subprotocol || '').trim().toLowerCase() !== 'smtp' && <p className="form-hint">Used only when the subprotocol is SMTP.</p>}
               <div className="form-grid">
                 <TextField label="Sender address (MAIL FROM)" path="config.network.from" value={script.config.network?.from} placeholder="loadtest@example.test"
                   onChange={value => updateField('config.network', { ...script.config.network, from: value || undefined })} />
@@ -443,6 +467,37 @@ function usesPersistentJavaVuserLifecycle(script: ScriptDefinition): boolean {
   })
 }
 
+// Runner settings the operator owns (APEXLOAD_JAVA_VUSER_*): replay never
+// reads the script's values, so Author shows a stored value read-only.
+const JAVA_VUSER_OPERATOR_BEHAVIOR_PATHS = ['enabled', 'runner_command', 'harness_jar', 'work_dir'] as const
+const JAVA_VUSER_OPERATOR_TRANSPORT_PATHS = ['max_processes'] as const
+type JavaVuserOperatorPath = typeof JAVA_VUSER_OPERATOR_BEHAVIOR_PATHS[number] | typeof JAVA_VUSER_OPERATOR_TRANSPORT_PATHS[number]
+
+function formatOperatorOwnedValue(value: unknown): string {
+  if (value === undefined || value === null || value === '') return 'Not set'
+  if (typeof value === 'boolean') return value ? 'Enabled' : 'Disabled'
+  return String(value)
+}
+
+/** The operator-owned Java VUser runner settings, read-only with why. */
+function OperatorOwnedJavaVuserFields({ script, paths }: { script: ScriptDefinition; paths: readonly JavaVuserOperatorPath[] }) {
+  const javaVuser = (script.config.java_vuser ?? {}) as Partial<Record<JavaVuserOperatorPath, unknown>>
+  return (
+    <div className="settings-sub-group" data-testid={`java-vuser-operator-fields-${paths[0]}`}>
+      <h5>Runner (set by the operator)</h5>
+      <dl className="runtime-readonly-list">
+        {paths.map(path => (
+          <div key={path} data-catalog-path={`config.java_vuser.${path}`} data-readonly-setting>
+            <dt>{runtimeConfigFieldDisplayLabel(`config.java_vuser.${path}`)}</dt>
+            <dd>{formatOperatorOwnedValue(javaVuser[path])}</dd>
+          </div>
+        ))}
+      </dl>
+      <p className="form-hint">The operator sets these on the Java VUser runner (APEXLOAD_JAVA_VUSER_* settings). Replay does not read the script&apos;s values, so they are read-only here.</p>
+    </div>
+  )
+}
+
 export function JavaVuserRuntimeSection({ script, sectionIsActive, onSelectSection, onUpdateField }: RuntimeSettingsSectionProps) {
   const runtimeSectionIsActive = sectionIsActive
   const selectRuntimeSettingsSection = onSelectSection
@@ -460,6 +515,7 @@ export function JavaVuserRuntimeSection({ script, sectionIsActive, onSelectSecti
       {runtimeSectionIsActive('java_vuser') && (
         <div className="section-body">
           <CanonicalSubGroup group="protocol_behavior_session" heading="Protocol behavior & session">
+          <OperatorOwnedJavaVuserFields script={script} paths={JAVA_VUSER_OPERATOR_BEHAVIOR_PATHS} />
           <JavaEnvSettingsFields
             idPrefix="script-java-vuser"
             part="behavior"
@@ -480,9 +536,10 @@ export function JavaVuserRuntimeSection({ script, sectionIsActive, onSelectSecti
               value={script.config.java_vuser ?? {}}
               onChange={next => updateField('config.java_vuser', { ...(script.config.java_vuser || {}), ...next })}
             />
+            <OperatorOwnedJavaVuserFields script={script} paths={JAVA_VUSER_OPERATOR_TRANSPORT_PATHS} />
             <h5>Runner timeouts</h5>
             <div className="form-grid">
-              <label>
+              <label data-catalog-path="config.java_vuser.startup_timeout_ms">
                 <span>Startup timeout (ms)</span>
                 <MillisecondsInput
                   valueMs={script.config.java_vuser?.startup_timeout_ms}
@@ -492,7 +549,7 @@ export function JavaVuserRuntimeSection({ script, sectionIsActive, onSelectSecti
                   onChangeMs={value => updateField('config.java_vuser.startup_timeout_ms', value)}
                 />
               </label>
-              <label>
+              <label data-catalog-path="config.java_vuser.action_timeout_ms">
                 <span>Action timeout (ms)</span>
                 <MillisecondsInput
                   valueMs={script.config.java_vuser?.action_timeout_ms}

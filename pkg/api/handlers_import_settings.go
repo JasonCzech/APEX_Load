@@ -1777,13 +1777,17 @@ func isSignedConfigCatalogField(path string) bool {
 
 func defaultImportCategoryForCatalogMeta(meta dsl.ConfigFieldMeta) string {
 	switch {
+	case meta.Path == "config.base_url":
+		// The review files the script's target under Target & identity, the
+		// category the dashboard's offline field list gives it.
+		return "Target & identity"
 	case strings.HasPrefix(meta.Path, "config.soap."):
 		return "SOAP"
 	case strings.HasPrefix(meta.Path, "config.web_runtime."):
 		return "HTTP"
 	case strings.HasPrefix(meta.Path, "config.http.proxy."):
 		return "Proxy"
-	case strings.HasPrefix(meta.Path, "config.http.") || meta.Path == "config.base_url":
+	case strings.HasPrefix(meta.Path, "config.http."):
 		return "HTTP"
 	case strings.HasPrefix(meta.Path, "config.run_logic."):
 		return "Run logic"

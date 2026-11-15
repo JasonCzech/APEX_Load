@@ -1,6 +1,7 @@
 import { useId, type ReactNode } from 'react'
 
 import { type RuntimeSettingsOverride, type ScenarioRuntimeSettingsDraft } from '../../types'
+import { runtimeConfigField } from '../../types/generated/runtimeConfigCatalog'
 import { inheritLabel, inheritedPlaceholder as inh, parseIntegerInput } from '../runtimeFieldParsers'
 import { MessageDetailFields } from '../MessageDetailFields'
 import PropertyAnalyticsFields from '../PropertyAnalyticsFields'
@@ -30,6 +31,13 @@ const EXTENDED_LOG_TOGGLES: ReadonlyArray<{ value: string; label: string; hint: 
 /** Continue on error is on unless a layer disables it; on a mount with no single script, a script may. */
 const CONTINUE_ON_ERROR_SCRIPT_INHERIT_LABEL = 'Inherit (on unless a script disables it)'
 
+/** The HTTP/3 protocol-mix thresholds; Inherit names the catalog default. */
+const PROTOCOL_MIX_FIELDS = [
+  { key: 'max_fallback_ratio', step: '0.01', max: 1, integer: false },
+  { key: 'max_quic_failure_ratio', step: '0.01', max: 1, integer: false },
+  { key: 'min_samples', step: '1', max: 1000000, integer: true },
+] as const
+
 type ErrorHandlingSettings = NonNullable<RuntimeSettingsOverride['error_handling']>
 type LogSettings = NonNullable<RuntimeSettingsOverride['log']>
 type ResultsSettings = NonNullable<ScenarioRuntimeSettingsDraft['results']>
@@ -42,6 +50,8 @@ export interface ErrorsLoggingOverrideTabProps {
   /** Message detail capture applies to the group's protocols. */
   showMessageDetail: boolean
   showPropertyAnalytics: boolean
+  /** The HTTP/3 protocol-mix thresholds apply to the group's protocols (HTTP family, SOAP, Java HTTP). */
+  showProtocolMix?: boolean
   /** The error_handling and log sections the layers below supply, and the ones this layer runs with. */
   inheritedError: ErrorHandlingSettings
   effectiveError: ErrorHandlingSettings
@@ -74,6 +84,7 @@ export default function ErrorsLoggingOverrideTab({
   inheritedResults,
   showMessageDetail,
   showPropertyAnalytics,
+  showProtocolMix = false,
   inheritedError,
   effectiveError,
   inheritedLog,
@@ -128,6 +139,40 @@ export default function ErrorsLoggingOverrideTab({
     <>
       {showMessageDetail && renderField('results.message_detail', catalogLabel('results.message_detail'), <MessageDetailFields value={draft.results?.message_detail ?? inheritedResults?.message_detail} onChange={value => (value === undefined ? resetPaths('results.message_detail') : setPath('results.message_detail', value))} />, true)}
       {showPropertyAnalytics && renderField('results.property_analytics', catalogLabel('results.property_analytics'), <PropertyAnalyticsFields value={draft.results?.property_analytics ?? inheritedResults?.property_analytics} onChange={value => (value === undefined ? resetPaths('results.property_analytics') : setPath('results.property_analytics', value))} />, true)}
+      {showProtocolMix && (
+        <div className="scenario-browser-grid" data-testid="scenario-protocol-mix-overrides">
+          {PROTOCOL_MIX_FIELDS.map(spec => {
+            const path = `results.protocol_mix.${spec.key}`
+            const label = catalogLabel(path)
+            const inherited = inheritedResults?.protocol_mix?.[spec.key]
+            return renderField(path, label, (
+              <label>
+                <span>{label}</span>
+                <input
+                  className="settings-input"
+                  type="number"
+                  min={0}
+                  max={spec.max}
+                  step={spec.step}
+                  aria-label={label}
+                  value={overridden(path) ? String(overrideValue(path) ?? '') : ''}
+                  placeholder={inh(inherited, `Inherit (${String(runtimeConfigField(`config.${path}`)?.default ?? 'not set')})`)}
+                  onChange={event => {
+                    const raw = event.target.value.trim()
+                    if (raw === '') {
+                      resetPaths(path)
+                      return
+                    }
+                    const parsed = Number(raw)
+                    if (!Number.isFinite(parsed)) return
+                    setPath(path, Math.min(spec.max, Math.max(0, spec.integer ? Math.trunc(parsed) : parsed)))
+                  }}
+                />
+              </label>
+            ))
+          })}
+        </div>
+      )}
       <div className="scenario-browser-grid">
         {renderField('error_handling.continue_on_error', catalogLabel('error_handling.continue_on_error'), (
           <TriStateOverrideSelect

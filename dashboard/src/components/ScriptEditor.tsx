@@ -321,6 +321,7 @@ import LazyLoadBoundary from './LazyLoadBoundary'
 import LoadingState from './ux/LoadingState'
 import type { HTTPRuntimeActionType } from './HttpRequestDefaultsEditor'
 import {
+  isUntouchedProtocolSeed,
   transitionScriptProtocol,
 } from './scriptEditorRuntimeSettingsModel'
 import { scriptUsesWebSocketSteps } from './runtimeSettingsModel'
@@ -1191,7 +1192,9 @@ export default function ScriptEditor({ scriptId, initialScript, initialAuthoring
   const isDatabaseScript = script.protocol === 'database'
   const isNetworkScript = script.protocol === 'network'
   const isAppiumScript = script.protocol === 'appium'
-  const canEditProtocol = !scriptId && !script.metadata?.import && !scriptHasAuthoredActions(script)
+  // A new draft's only step can be the one the protocol choice seeded; the
+  // choice stays open until the author edits or adds a step.
+  const canEditProtocol = !scriptId && !script.metadata?.import && (!scriptHasAuthoredActions(script) || isUntouchedProtocolSeed(script))
   // True when editing a saved script (has an id) vs. authoring a brand-new draft. Drives
   // context-aware sidebar emphasis: scaffolding aids lead for new scripts, review/parameter
   // aids lead when editing.

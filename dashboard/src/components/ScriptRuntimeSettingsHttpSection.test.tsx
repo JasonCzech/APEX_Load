@@ -66,4 +66,43 @@ describe('HttpTransportRuntimeSection', () => {
     expect(container.querySelector('#http-transport-panel-session-cache')).toBeTruthy()
     expect(container.querySelector('#http-transport-panel-request-defaults')).toBeNull()
   })
+
+  describe('Playwright browser tab', () => {
+    const control = <T extends Element>(path: string, selector: string) => container.querySelector<T>(`[data-catalog-path="${path}"] ${selector}`)
+    const setValue = (element: HTMLInputElement | HTMLSelectElement, value: string) => act(() => {
+      const prototype = element instanceof HTMLSelectElement ? HTMLSelectElement.prototype : HTMLInputElement.prototype
+      Object.getOwnPropertyDescriptor(prototype, 'value')!.set!.call(element, value)
+      element.dispatchEvent(new Event(element instanceof HTMLSelectElement ? 'change' : 'input', { bubbles: true }))
+    })
+
+    it('edits the emulated geolocation, dropping it when every field is emptied', () => {
+      const handlers = mount(script('browser', { browser: { engine: 'chromium', geolocation: { latitude: 52.52 } } }), ['browser'])
+      expect(control<HTMLInputElement>('config.browser.geolocation.latitude', 'input')?.value).toBe('52.52')
+      setValue(control<HTMLInputElement>('config.browser.geolocation.longitude', 'input')!, '13.405')
+      expect(handlers.onUpdateField).toHaveBeenLastCalledWith('config.browser', { engine: 'chromium', geolocation: { latitude: 52.52, longitude: 13.405 } })
+      setValue(control<HTMLInputElement>('config.browser.geolocation.latitude', 'input')!, '')
+      expect(handlers.onUpdateField).toHaveBeenLastCalledWith('config.browser', { engine: 'chromium' })
+    })
+
+    it('edits the browser traceparent, EPT calibration and experience canary', () => {
+      const handlers = mount(script('browser', { browser: { engine: 'chromium', traceparent: false } }), ['browser'])
+      const traceparent = control<HTMLSelectElement>('config.browser.traceparent', 'select')!
+      expect(traceparent.value).toBe('false')
+      setValue(traceparent, '')
+      expect(handlers.onUpdateField).toHaveBeenLastCalledWith('config.browser', { engine: 'chromium' })
+      setValue(control<HTMLSelectElement>('config.browser.ept_calibration', 'select')!, 'true')
+      expect(handlers.onUpdateField).toHaveBeenLastCalledWith('config.browser', { engine: 'chromium', traceparent: false, ept_calibration: true })
+      act(() => control<HTMLInputElement>('config.browser.experience_canary', 'input')!.click())
+      expect(handlers.onUpdateField).toHaveBeenLastCalledWith('config.browser', { engine: 'chromium', traceparent: false, experience_canary: true })
+    })
+
+    it('summarizes a stored observer session read-only', () => {
+      mount(script('browser', { browser: { engine: 'chromium', session: { strategy: 'storage_state_pool', identities: [{ username: 'a', storage_state: '{{secret.A}}' }, { username: 'b', storage_state: '{{secret.B}}' }], start_gap_ms: 2000 } } }), ['browser'])
+      const summary = container.querySelector('[data-testid="browser-session-summary"]')!
+      expect(summary.textContent).toContain('Storage state pool')
+      expect(summary.textContent).toContain('2 identities')
+      expect(summary.textContent).toContain('2000 ms (2 s)')
+      expect(summary.querySelector('input, select, textarea')).toBeNull()
+    })
+  })
 })

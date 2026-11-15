@@ -1,5 +1,5 @@
 import type { RuntimeProtocolSectionKey } from '../../types/runtimeSettings'
-import { runtimeConfigFieldDisplayLabel } from '../../types/generated/runtimeConfigCatalog'
+import { runtimeConfigField, runtimeConfigFieldDisplayLabel } from '../../types/generated/runtimeConfigCatalog'
 
 // The override fields the scenario and group runtime editor offers for the
 // native protocol sections, the complete websocket section and the Java Env
@@ -78,6 +78,58 @@ export interface ProtocolOverrideFieldSpec {
   credentialKeys?: 'setting' | 'header' | 'capability'
   /** The longest text the validator accepts (the Java parameter delimiters: 8 characters). */
   maxLength?: number
+  /**
+   * When the field applies, as the Author view shows it: a provider-specific
+   * field (the Solace message VPN) or one used only in one mode (Event Hubs
+   * processor checkpoints, SMTP recipients). The editor always shows a field
+   * this layer overrides, so it can be reset.
+   */
+  shownWhen?: (context: ProtocolOverrideShownContext) => boolean
+}
+
+/** What a spec's shownWhen reads: the effective values and the group protocols in scope. */
+export interface ProtocolOverrideShownContext {
+  effectiveAt: (path: string) => unknown
+  /** The script protocols of the groups in scope; empty when none is known. */
+  protocols: readonly string[]
+  /**
+   * Whether effectiveAt reads one group's script config. A scenario-, plan- or
+   * test-wide mount reads none (each member group's script decides its mode
+   * or provider), so a mode- or provider-specific field shows there.
+   */
+  valuesKnown: boolean
+}
+
+/** Whether the editor shows a spec field: it applies here, or this layer overrides it (so it can be reset). */
+export function protocolOverrideSpecShown(
+  spec: Pick<ProtocolOverrideFieldSpec, 'path' | 'shownWhen'>,
+  context: ProtocolOverrideShownContext & { overridden: (path: string) => boolean },
+): boolean {
+  return !spec.shownWhen || context.overridden(spec.path) || spec.shownWhen(context)
+}
+
+function normalizedText(value: unknown): string {
+  return typeof value === 'string' ? value.trim().toLowerCase() : ''
+}
+
+/** A JMS group of this provider (jms-solace), or a generic jms group whose config names it; any group while none is known. */
+function jmsProviderIs(provider: string): (context: ProtocolOverrideShownContext) => boolean {
+  return ({ effectiveAt, protocols, valuesKnown }) => {
+    const known = protocols.map(normalizedText).filter(Boolean)
+    if (known.length === 0) return true
+    return known.some(protocol => protocol === `jms-${provider}`
+      || (protocol === 'jms' && (!valuesKnown || normalizedText(effectiveAt('jms.provider')) === provider)))
+  }
+}
+
+/** The effective Event Hubs consumer mode is this one (observer when unset); any mode while no group's script is read. */
+function eventHubsModeIs(mode: string): (context: ProtocolOverrideShownContext) => boolean {
+  return ({ effectiveAt, valuesKnown }) => !valuesKnown || (normalizedText(effectiveAt('eventhubs.consumer_mode')) || 'observer') === mode
+}
+
+/** The effective network subprotocol is this one; any subprotocol while no group's script is read. */
+function networkSubprotocolIs(subprotocol: string): (context: ProtocolOverrideShownContext) => boolean {
+  return ({ effectiveAt, valuesKnown }) => !valuesKnown || normalizedText(effectiveAt('network.subprotocol')) === subprotocol
 }
 
 /** The unit a catalog label leaves out, by path suffix: milliseconds and bytes on every surface. */
@@ -113,35 +165,6 @@ export type ProtocolOverrideSpecSection = RuntimeProtocolSectionKey | 'websocket
 
 /** Help shown under jms.message_vpn: only the sidecar adapter receives it (pkg/protocol/jms). */
 export const JMS_MESSAGE_VPN_HELP = 'Used only with the sidecar adapter (properties.adapter=sidecar). The built-in AMQP adapter selects the VPN from the broker URL port or TLS SNI.'
-
-/**
- * The accepted range of each number field: the `maximum` of its DSL jsonschema tag
- * (docs/dsl.schema.json; protocolOverrideFieldSpecs.parity.test.ts keeps them in
- * step) and the validator-only minimums (pkg/dsl/catalog_eventhubs_validation.go:
- * a set tail poll interval is 10000-300000). Every number field is a whole number
- * no lower than 0; 0 is the explicit "engine default" for the fields that have one.
- */
-export const PROTOCOL_OVERRIDE_NUMBER_BOUNDS: Readonly<Record<string, { min?: number; max?: number }>> = {
-  'kafka.partitions': { max: 1000000 },
-  'kafka.timeout_ms': { max: 3600000 },
-  'kafka.max_message_bytes': { max: 67108864 },
-  'kafka.schema_id': { max: 2147483647 },
-  'jms.timeout_ms': { max: 3600000 },
-  'eventhubs.processor_max_partitions': { max: 32 },
-  'eventhubs.owner_level': { max: 9007199254740991 },
-  'eventhubs.tail_poll_interval_ms': { min: 10000, max: 300000 },
-  'eventhubs.timeout_ms': { max: 3600000 },
-  'grpc.max_recv_msg_size': { max: 8388608 },
-  'grpc.timeout_ms': { max: 3600000 },
-  'database.query_timeout_ms': { max: 3600000 },
-  'websocket.callback_interval_ms': { max: 60000 },
-  'websocket.read_timeout_ms': { max: 3600000 },
-  'websocket.write_timeout_ms': { max: 3600000 },
-  'websocket.max_message_size': { max: 16777216 },
-  'java_vuser.startup_timeout_ms': { max: 3600000 },
-  'java_vuser.action_timeout_ms': { max: 3600000 },
-  'browser.har_sla_threshold_ms': { max: 3600000 },
-}
 
 /** The out-of-range message for a typed number, or undefined when it is accepted (0 always is). */
 export function protocolOverrideNumberIssue(path: string, value: unknown): string | undefined {
@@ -209,13 +232,13 @@ export const PROTOCOL_OVERRIDE_FIELD_SPECS: Readonly<Record<ProtocolOverrideSpec
   ],
   jms: [
     { path: 'jms.broker_url', label: 'JMS broker URL', kind: 'url', group: 'JMS' },
-    { path: 'jms.message_vpn', label: 'Solace message VPN', kind: 'text', group: 'JMS', help: JMS_MESSAGE_VPN_HELP },
+    { path: 'jms.message_vpn', label: 'Solace message VPN', kind: 'text', group: 'JMS', help: JMS_MESSAGE_VPN_HELP, shownWhen: jmsProviderIs('solace') },
     { path: 'jms.username', label: 'JMS broker username', kind: 'identity', group: 'JMS' },
     { path: 'jms.password', label: 'JMS broker password', kind: 'secret', group: 'JMS' },
     { path: 'jms.client_id', label: 'JMS durable client ID', kind: 'text', group: 'JMS' },
     { path: 'jms.destination', label: 'Default JMS destination', kind: 'text', group: 'JMS' },
     { path: 'jms.destination_type', label: 'JMS destination type', kind: 'select', group: 'JMS', options: ['queue', 'topic'], defaultValue: 'queue' },
-    { path: 'jms.subscription', label: 'Topic subscription name', kind: 'text', group: 'JMS' },
+    { path: 'jms.subscription', label: 'Topic subscription name', kind: 'text', group: 'JMS', shownWhen: jmsProviderIs('servicebus') },
     { path: 'jms.reply_to', label: 'Default JMSReplyTo destination', kind: 'text', group: 'JMS' },
     { path: 'jms.acknowledgement', label: 'Session acknowledgement mode', kind: 'select', group: 'JMS', options: ['auto', 'dups_ok', 'client', 'transacted'], defaultValue: 'auto' },
     { path: 'jms.delivery_mode', label: 'Message delivery mode', kind: 'select', group: 'JMS', options: ['persistent', 'non_persistent'], defaultValue: 'persistent' },
@@ -234,11 +257,12 @@ export const PROTOCOL_OVERRIDE_FIELD_SPECS: Readonly<Record<ProtocolOverrideSpec
     { path: 'eventhubs.connection_string_secret', label: 'Connection string secret name', kind: 'secret_name', group: 'Event Hubs' },
     { path: 'eventhubs.consumer_group', label: 'Event Hubs consumer group', kind: 'text', group: 'Event Hubs', defaultValue: '$Default' },
     { path: 'eventhubs.consumer_mode', label: 'Consumer execution mode', kind: 'select', group: 'Event Hubs', options: ['observer', 'processor', 'exclusive'], defaultValue: 'observer' },
-    { path: 'eventhubs.checkpoint_container_url', label: 'Checkpoint Blob container URL', kind: 'url', group: 'Event Hubs' },
-    { path: 'eventhubs.processor_max_partitions', label: 'Maximum processor partitions', kind: 'number', group: 'Event Hubs', defaultValue: 32 },
-    { path: 'eventhubs.owner_level', label: 'Exclusive consumer owner level', kind: 'number', group: 'Event Hubs' },
-    { path: 'eventhubs.observe_partition_tail', label: 'Observe partition tail lag', kind: 'bool', group: 'Event Hubs' },
-    { path: 'eventhubs.tail_poll_interval_ms', label: 'Partition tail poll interval', kind: 'number', group: 'Event Hubs', defaultValue: 10000 },
+    { path: 'eventhubs.checkpoint_container_url', label: 'Checkpoint Blob container URL', kind: 'url', group: 'Event Hubs', shownWhen: eventHubsModeIs('processor') },
+    { path: 'eventhubs.processor_max_partitions', label: 'Maximum processor partitions', kind: 'number', group: 'Event Hubs', defaultValue: 32, shownWhen: eventHubsModeIs('processor') },
+    { path: 'eventhubs.owner_level', label: 'Exclusive consumer owner level', kind: 'number', group: 'Event Hubs', shownWhen: eventHubsModeIs('exclusive') },
+    // Partition-tail settings are processor-only (catalog_eventhubs_validation.go).
+    { path: 'eventhubs.observe_partition_tail', label: 'Observe partition tail lag', kind: 'bool', group: 'Event Hubs', shownWhen: eventHubsModeIs('processor') },
+    { path: 'eventhubs.tail_poll_interval_ms', label: 'Partition tail poll interval', kind: 'number', group: 'Event Hubs', defaultValue: 10000, shownWhen: eventHubsModeIs('processor') },
     { path: 'eventhubs.partition_key', label: 'Default partition routing key', kind: 'text', group: 'Event Hubs' },
     { path: 'eventhubs.partition_id', label: 'Default explicit partition ID', kind: 'text', group: 'Event Hubs' },
     { path: 'eventhubs.start_position', label: 'Observer start position', kind: 'select', group: 'Event Hubs', options: ['latest', 'earliest'], defaultValue: 'latest' },
@@ -275,8 +299,8 @@ export const PROTOCOL_OVERRIDE_FIELD_SPECS: Readonly<Record<ProtocolOverrideSpec
     { path: 'network.tls', label: 'Enable TLS encryption', kind: 'bool', group: 'Network' },
     { path: 'network.username', label: 'Network username or bind DN', kind: 'identity', group: 'Network' },
     { path: 'network.password', label: 'Network password', kind: 'secret', group: 'Network' },
-    { path: 'network.from', label: 'SMTP sender address', kind: 'text', group: 'Network' },
-    { path: 'network.to', label: 'SMTP recipient addresses', kind: 'list', group: 'Network' },
+    { path: 'network.from', label: 'SMTP sender address', kind: 'text', group: 'Network', shownWhen: networkSubprotocolIs('smtp') },
+    { path: 'network.to', label: 'SMTP recipient addresses', kind: 'list', group: 'Network', shownWhen: networkSubprotocolIs('smtp') },
     { path: 'network.base_dn', label: 'LDAP base DN', kind: 'text', group: 'Network' },
   ],
   appium: [
@@ -471,3 +495,30 @@ export const PROTOCOL_OVERRIDE_CREDENTIAL_SOURCE_PAIRS: Readonly<Record<string, 
   'eventhubs.connection_string': 'eventhubs.connection_string_secret',
   'eventhubs.connection_string_secret': 'eventhubs.connection_string',
 }
+
+/**
+ * Minimums only the validator states (pkg/dsl/catalog_eventhubs_validation.go:
+ * a set tail poll interval is 10000-300000); 0 stays the explicit engine default.
+ */
+const VALIDATOR_ONLY_NUMBER_MINIMUMS: Readonly<Record<string, number>> = {
+  'eventhubs.tail_poll_interval_ms': 10000,
+}
+
+/**
+ * The accepted range of each number field, read from the generated catalog
+ * (its max is the DSL jsonschema `maximum`; protocolOverrideFieldSpecs.parity.test.ts
+ * keeps them in step) plus the validator-only minimums. Every number field is
+ * a whole number no lower than 0; 0 is the explicit "engine default" for the
+ * fields that have one.
+ */
+export const PROTOCOL_OVERRIDE_NUMBER_BOUNDS: Readonly<Record<string, { min?: number; max?: number }>> = Object.fromEntries(
+  Object.values(PROTOCOL_OVERRIDE_FIELD_SPECS).flat()
+    .filter(spec => spec.kind === 'number')
+    .flatMap(spec => {
+      const field = runtimeConfigField(spec.path)
+      const min = VALIDATOR_ONLY_NUMBER_MINIMUMS[spec.path]
+      const max = field?.max
+      if (min === undefined && max === undefined) return []
+      return [[spec.path, { ...(min !== undefined ? { min } : {}), ...(max !== undefined ? { max: field?.exclusive_max ? max - 1 : max } : {}) }]]
+    }),
+)

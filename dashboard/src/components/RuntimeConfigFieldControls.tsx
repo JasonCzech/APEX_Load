@@ -1,6 +1,6 @@
 import { useState, type ReactNode } from 'react'
 
-import { runtimeConfigFieldDisplayLabel } from '../types/generated/runtimeConfigCatalog'
+import { runtimeConfigField, runtimeConfigFieldDisplayLabel } from '../types/generated/runtimeConfigCatalog'
 
 import {
   parseLines,
@@ -123,7 +123,7 @@ export function SecretNameField({ label: callerLabel, path, value, onChange, pla
   )
 }
 
-export function SelectField({ label: callerLabel, path, value, defaultValue, unsetLabel, onChange }: {
+export function SelectField({ label: callerLabel, path, value, defaultValue, unsetLabel, keepUnsetChoice = false, onChange }: {
   label: string
   path: ProtocolRuntimeSelectPath
   value: string | undefined
@@ -134,6 +134,12 @@ export function SelectField({ label: callerLabel, path, value, defaultValue, uns
    * shows this blank choice instead of a value the script does not store.
    */
   unsetLabel?: string
+  /**
+   * Keeps the unsetLabel choice listed after a value is chosen, so a field
+   * whose unset state means something (auto-detect) can return to it; it then
+   * writes "".
+   */
+  keepUnsetChoice?: boolean
   onChange: (value: string) => void
 }) {
   const label = fieldLabel(path, callerLabel)
@@ -142,7 +148,7 @@ export function SelectField({ label: callerLabel, path, value, defaultValue, uns
   return (
     <FieldShell label={label} path={path}>
       <select aria-label={label} value={unset && unsetLabel ? '' : value ?? defaultValue ?? ''} onChange={event => onChange(event.target.value)}>
-        {unset && unsetLabel && <option value="">{unsetLabel}</option>}
+        {(unset || keepUnsetChoice) && unsetLabel && <option value="">{unsetLabel}</option>}
         {options.map(option => <option key={option.value} value={option.value}>{option.label}</option>)}
       </select>
     </FieldShell>
@@ -164,6 +170,42 @@ export function CheckboxField({ label: callerLabel, path, checked, onChange, cau
       <span>{label}</span>
       {caution && <small className="form-hint" data-testid="runtime-field-caution">{caution}</small>}
     </label>
+  )
+}
+
+/**
+ * A catalog tri-state boolean: Default (the catalog's engine default, which
+ * leaves the key unset), Enabled or Disabled. Choosing Default writes
+ * undefined, so an explicit value can always be cleared.
+ */
+export function TriStateField({ label: callerLabel, path, value, onChange, enabledLabel = 'Enabled', disabledLabel = 'Disabled', hint, disabled }: {
+  label?: string
+  path: string
+  value: boolean | null | undefined
+  onChange: (value: boolean | undefined) => void
+  enabledLabel?: string
+  disabledLabel?: string
+  hint?: ReactNode
+  disabled?: boolean
+}) {
+  const label = fieldLabel(path, callerLabel ?? path)
+  const engineDefault = runtimeConfigField(path)?.default
+  const defaultLabel = typeof engineDefault === 'boolean'
+    ? `Default (${(engineDefault ? enabledLabel : disabledLabel).toLowerCase()})`
+    : 'Default'
+  return (
+    <FieldShell label={label} path={path} hint={hint}>
+      <select
+        aria-label={label}
+        disabled={disabled}
+        value={value === undefined || value === null ? '' : String(value)}
+        onChange={event => onChange(event.target.value === '' ? undefined : event.target.value === 'true')}
+      >
+        <option value="">{defaultLabel}</option>
+        <option value="true">{enabledLabel}</option>
+        <option value="false">{disabledLabel}</option>
+      </select>
+    </FieldShell>
   )
 }
 

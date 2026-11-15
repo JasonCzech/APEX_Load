@@ -133,6 +133,24 @@ describe('GroupRuntimeSettingsDialog', () => {
     expect(inherited.message_detail).toEqual({ mode: 'errors', include_resources: true, max_items: 128 })
   })
 
+  it('offers no environment variable or redaction rule editor, since the run PATCH keeps them as stored', async () => {
+    vi.spyOn(globalThis, 'fetch').mockImplementation(async input => {
+      const url = requestUrl(input)
+      if (url.includes('/runtime-settings')) return jsonResponse({ test_id: 'env-run', group: 'HTTP', group_index: 0, protocol: 'http', status: 'QUEUED', editable: true, revision: 'sha256:env', editable_fields: ['results', 'base_url'], script_settings: {}, runtime_settings: {}, effective_settings: {} })
+      if (url.includes('/dsl/config-defaults')) return jsonResponse({ config: {} })
+      return jsonResponse({})
+    })
+    await act(async () => root.render(<GroupRuntimeSettingsDialog testId="env-run" groupName="HTTP" onClose={() => {}} onSaved={() => {}} />))
+    await flush()
+    const dialog = document.querySelector('.group-run-settings-dialog') as HTMLElement
+    await act(async () => runtimePanelButton(dialog, 'Target & identity').click())
+    expect(dialog.querySelector('[data-override-path="base_url"]')).not.toBeNull()
+    expect(dialog.querySelector('[data-testid="scenario-env-overrides"]')).toBeNull()
+    await act(async () => runtimePanelButton(dialog, 'Error Handling').click())
+    expect(dialog.querySelector('[data-testid="scenario-protocol-mix-overrides"]')).not.toBeNull()
+    expect(dialog.querySelector('[aria-label="Redaction rules"]')).toBeNull()
+  })
+
   it.each(['zero replacement', 'explicit clear'])('submits WebSocket %s from the real group dialog without losing false or sibling settings', async operation => {
     const original = { callback_interval_ms: 500, read_timeout_ms: 100, compression: false, reconnect: false }
     let patchBody: { runtime_settings: RuntimeSettingsOverride; fields: string[] } | undefined
@@ -251,9 +269,10 @@ describe('GroupRuntimeSettingsDialog', () => {
     await flush()
   }
 
-  // The first plain text field of a section, else its first number field.
+  // The first plain text field of a section, else its first number field
+  // (one every group of the protocol shows: not provider- or mode-specific).
   const firstTypableSpec = (section: (typeof RUNTIME_PROTOCOL_OVERRIDE_SECTIONS)[number]) => {
-    const specs = PROTOCOL_OVERRIDE_FIELD_SPECS[section].filter(spec => !spec.unsupported)
+    const specs = PROTOCOL_OVERRIDE_FIELD_SPECS[section].filter(spec => !spec.unsupported && !spec.shownWhen)
     return specs.find(spec => spec.kind === 'text') ?? specs.find(spec => spec.kind === 'number')!
   }
 
@@ -575,9 +594,10 @@ describe('GroupRuntimeSettingsDialog', () => {
     expect(summarySource('Think time')).toBe('Run default')
     expect(summarySource('Pacing')).toBe('Group override')
     expect(dialog.textContent).not.toContain('Scenario default')
-    // The apply row is a div; the WebSocket callback-interval label reuses its
-    // class, and the run has no script steps here, so that row is offered.
-    expect(dialog.querySelector('div.runtime-apply-row')).toBeNull()
+    // No Apply to groups affordance (the WebSocket callback-interval row
+    // reuses the apply row's layout class, so look for the action itself).
+    expect(Array.from(dialog.querySelectorAll('button')).some(button => button.textContent?.includes('Apply to groups'))).toBe(false)
+    expect(dialog.querySelector('.runtime-apply-panel')).toBeNull()
     expect(dialog.querySelector('select[aria-label="Script group"]')).toBeNull()
 
     const saveButton = Array.from(dialog.querySelectorAll('button')).find(button => button.textContent?.includes('Save to run')) as HTMLButtonElement

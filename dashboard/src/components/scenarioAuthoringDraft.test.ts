@@ -127,6 +127,20 @@ describe('explicit scenario authoring checkpoints', () => {
       expect(read!.editingId).toBe('scenario-1')
     }
   })
+  it('drops the recorded baseline when it alone pushes the checkpoint over the browser limit', () => {
+    const big = { ...draft().form, name: 'x'.repeat(1_200_000) }
+    const recorded = { ...draft(), editingId: 'scenario-1', form: big, baselineTag: '"tag-a"', baselineForm: big, baselineShapeId: 'constant' }
+    saveScenarioAuthoringDraft(recorded)
+    const read = readScenarioDraftCheckpoint('project-a')
+    expect(read?.form.name).toBe(big.name)
+    expect(read?.editingId).toBe('scenario-1')
+    expect(read).not.toHaveProperty('baselineTag')
+    expect(read).not.toHaveProperty('baselineForm')
+    expect(read).not.toHaveProperty('baselineShapeId')
+    // A form over the limit on its own is still refused.
+    const huge = { ...draft(), form: { ...draft().form, name: 'x'.repeat(2_100_000) } }
+    expect(() => saveScenarioAuthoringDraft(huge)).toThrow('exceeds the browser draft limit')
+  })
 })
 
 it('upgrades legacy first-binding overlays and preserves canonical-only arrays', () => {

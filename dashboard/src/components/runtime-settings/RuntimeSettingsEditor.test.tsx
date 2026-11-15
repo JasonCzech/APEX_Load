@@ -141,9 +141,9 @@ describe('RuntimeSettingsEditor', () => {
   })
 
   it.each([
-    ['author', []],
+    ['author', ['errors_logging_diagnostics']],
     ['scenario', ['errors_logging_diagnostics']],
-  ] as const)('offers a protocol mix search hit only where the %s editor has a control for it', (mode, expected) => {
+  ] as const)('offers a protocol mix search hit where the %s editor has a control for it', (mode, expected) => {
     act(() => {
       root.render(<RuntimeSettingsEditor mode={mode} script={baseScript}><div /></RuntimeSettingsEditor>)
     })

@@ -898,7 +898,7 @@ func validateMessageDetailProtocolIssues(protocolName string, config *MessageDet
 		return nil
 	}
 	mode := strings.ToLower(strings.TrimSpace(config.Mode))
-	if (mode == "sampled" || mode == "adaptive") && !IsHTTPFamilyProtocol(protocolName) {
+	if (mode == "sampled" || mode == "adaptive") && !MessageDetailCaptureSupported(protocolName) {
 		return []string{fmt.Sprintf("config.results.message_detail.mode %q requires an HTTP, SOAP or Java-over-HTTP script; use off or errors for protocol %s", mode, strings.TrimSpace(protocolName))}
 	}
 	return nil

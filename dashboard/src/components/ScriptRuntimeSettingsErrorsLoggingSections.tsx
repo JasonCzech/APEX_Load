@@ -1,7 +1,7 @@
-import { useId } from 'react'
+import { useId, useMemo } from 'react'
 
 import type { TransactionSLARule } from '../types/goals'
-import { runtimeConfigFieldDisplayLabel } from '../types/generated/runtimeConfigCatalog'
+import { runtimeConfigField, runtimeConfigFieldDisplayLabel } from '../types/generated/runtimeConfigCatalog'
 import { validateGoalConfig } from './goalConfigValidation'
 import { MessageDetailFields } from './MessageDetailFields'
 import PropertyAnalyticsFields from './PropertyAnalyticsFields'
@@ -10,6 +10,7 @@ import { DraftTextInput } from './RuntimeDraftTextInput'
 import { RuntimeSectionIcon } from './RuntimeSectionIcon'
 import { defaultValueLabel } from './runtime-settings/runtimeEffectiveDefaults'
 import { DurationHint } from './MillisecondsInput'
+import { isExchangeCaptureApplicable } from './runtimeSettingsModel'
 import { ENGINE_RETRY_DELAY_MS, formatMillisecondsAsSecondsValue } from './runtimeTiming'
 import {
   MAX_SCRIPT_TRANSACTION_SLA_RULES,
@@ -23,6 +24,150 @@ import {
   parseCommaList,
 } from './scriptEditorRuntimeSettingsModel'
 import { type RuntimeSettingsSectionProps } from './ScriptRuntimeSettingsProtocolSections'
+import { runtimeCatalogPathAppliesToProtocol } from './runtime-settings/canonicalRuntimeTaxonomy'
+import type { ScriptDefinition } from '../types/scripts'
+
+type ScriptResults = NonNullable<ScriptDefinition['config']['results']>
+type ProtocolMix = NonNullable<ScriptResults['protocol_mix']>
+
+const PROTOCOL_MIX_FIELDS = [
+  { key: 'max_fallback_ratio', step: '0.01', max: 1, integer: false },
+  { key: 'max_quic_failure_ratio', step: '0.01', max: 1, integer: false },
+  { key: 'min_samples', step: '1', max: 1000000, integer: true },
+] as const satisfies ReadonlyArray<{ key: keyof ProtocolMix; step: string; max: number; integer: boolean }>
+
+const TRACE_CARRIER_OPTIONS = [
+  { value: '', label: 'Default (none)' },
+  { value: 'none', label: 'None' },
+  { value: 'w3c', label: 'W3C trace context' },
+] as const
+
+/** The catalog default of a numeric field, as a placeholder. */
+function catalogDefaultPlaceholder(path: string): string {
+  const fallback = runtimeConfigField(path)?.default
+  return fallback === undefined ? 'Default' : `${String(fallback)} by default`
+}
+
+/**
+ * Result diagnostics and observability the Error handling section holds
+ * beside message detail and property analytics: the HTTP/3 protocol-mix
+ * thresholds (HTTP family), the messaging trace carrier (Kafka, JMS, Event
+ * Hubs), and read-only lists of the external metric targets and CSV exports,
+ * which are edited in the script source.
+ */
+function ResultDiagnosticsFields({ script, updateField }: { script: ScriptDefinition; updateField: RuntimeSettingsSectionProps['onUpdateField'] }) {
+  const protocolMix = script.config.results?.protocol_mix
+  const showProtocolMix = runtimeCatalogPathAppliesToProtocol('results.protocol_mix.min_samples', script.protocol)
+  const showTraceCarrier = runtimeCatalogPathAppliesToProtocol('observability.trace_carrier', script.protocol)
+  const externalMetrics = script.config.observability?.external_metrics ?? []
+  const csvExports = script.config.results?.csv_exports ?? []
+  const patchProtocolMix = (key: keyof ProtocolMix, value: number | undefined) => {
+    const next: ProtocolMix = { ...protocolMix }
+    if (value === undefined) delete next[key]
+    else next[key] = value
+    const results: ScriptResults = { ...script.config.results }
+    if (Object.keys(next).length > 0) results.protocol_mix = next
+    else delete results.protocol_mix
+    updateField('config.results', results)
+  }
+  const setTraceCarrier = (raw: string) => {
+    const observability = { ...script.config.observability }
+    if (raw === 'none' || raw === 'w3c') observability.trace_carrier = raw
+    else delete observability.trace_carrier
+    updateField('config.observability', Object.keys(observability).length > 0 ? observability : undefined)
+  }
+  return (
+    <>
+      {showProtocolMix && (
+        <div className="settings-sub-group" data-testid="script-protocol-mix-fields">
+          <h5>HTTP/3 protocol mix</h5>
+          <div className="form-grid">
+            {PROTOCOL_MIX_FIELDS.map(spec => {
+              const path = `config.results.protocol_mix.${spec.key}`
+              const label = runtimeConfigFieldDisplayLabel(path)
+              return (
+                <label key={spec.key} data-catalog-path={path}>
+                  <span>{label}</span>
+                  <input
+                    type="number"
+                    min={0}
+                    max={spec.max}
+                    step={spec.step}
+                    aria-label={label}
+                    placeholder={catalogDefaultPlaceholder(path)}
+                    value={protocolMix?.[spec.key] ?? ''}
+                    onChange={e => {
+                      const raw = e.target.value.trim()
+                      if (raw === '') {
+                        patchProtocolMix(spec.key, undefined)
+                        return
+                      }
+                      const parsed = Number(raw)
+                      if (!Number.isFinite(parsed)) return
+                      const bounded = Math.min(spec.max, Math.max(0, spec.integer ? Math.trunc(parsed) : parsed))
+                      patchProtocolMix(spec.key, bounded)
+                    }}
+                  />
+                </label>
+              )
+            })}
+          </div>
+          <p className="form-hint">Ratios run from 0 to 1. The run report flags the protocol mix when a run with at least the minimum sample count exceeds a ratio.</p>
+        </div>
+      )}
+      <div className="settings-sub-group" data-testid="script-observability-fields">
+        <h5>Observability</h5>
+        <div className="form-grid">
+          {showTraceCarrier && (
+            <label data-catalog-path="config.observability.trace_carrier">
+              <span>{runtimeConfigFieldDisplayLabel('config.observability.trace_carrier')}</span>
+              <select
+                aria-label={runtimeConfigFieldDisplayLabel('config.observability.trace_carrier')}
+                value={script.config.observability?.trace_carrier ?? ''}
+                onChange={e => setTraceCarrier(e.target.value)}
+              >
+                {TRACE_CARRIER_OPTIONS.map(option => <option key={option.value} value={option.value}>{option.label}</option>)}
+              </select>
+            </label>
+          )}
+          <div className="full-width" data-catalog-path="config.observability.external_metrics" data-testid="script-external-metrics-readonly">
+            <span>{runtimeConfigFieldDisplayLabel('config.observability.external_metrics')}</span>
+            {externalMetrics.length === 0
+              ? <p className="form-hint">None. Add scrape targets in the script source.</p>
+              : (
+                <ul className="runtime-readonly-list">
+                  {externalMetrics.map((metric, metricIndex) => (
+                    <li key={`${metric.name ?? ''}:${metricIndex}`}>
+                      <strong>{metric.name || `Target ${metricIndex + 1}`}</strong>
+                      {metric.url ? ` · ${metric.url}` : ''}
+                      {metric.metric_name ? ` · ${metric.metric_name}` : ''}
+                    </li>
+                  ))}
+                </ul>
+              )}
+            {externalMetrics.length > 0 && <p className="form-hint">Read-only here; edit the scrape targets in the script source.</p>}
+          </div>
+          <div className="full-width" data-catalog-path="config.results.csv_exports" data-testid="script-csv-exports-readonly">
+            <span>{runtimeConfigFieldDisplayLabel('config.results.csv_exports')}</span>
+            {csvExports.length === 0
+              ? <p className="form-hint">None. Add CSV exports in the script source.</p>
+              : (
+                <ul className="runtime-readonly-list">
+                  {csvExports.map((exported, exportIndex) => (
+                    <li key={`${exported.id}:${exportIndex}`}>
+                      <strong>{exported.file_name || exported.id}</strong>
+                      {` · ${exported.action_name} · ${exported.columns.length} ${exported.columns.length === 1 ? 'column' : 'columns'}`}
+                    </li>
+                  ))}
+                </ul>
+              )}
+            {csvExports.length > 0 && <p className="form-hint">Read-only here; edit the CSV exports in the script source.</p>}
+          </div>
+        </div>
+      </div>
+    </>
+  )
+}
 
 /**
  * The Author view's Errors, logging & diagnostics sections: error handling
@@ -35,7 +180,9 @@ export function ErrorHandlingRuntimeSection({ script, sectionIsActive, onSelectS
   const updateField = onUpdateField
   const transactionDatalistId = useId()
   const transactionRules = script.goal_config?.transaction_rules || []
-  const knownTransactionNames = collectScriptTransactionNames(script)
+  // Settings edits keep the step lists, so the walk reruns only when the steps change.
+  const { init: initSteps, actions: actionSteps, teardown: teardownSteps } = script
+  const knownTransactionNames = useMemo(() => collectScriptTransactionNames({ init: initSteps, actions: actionSteps, teardown: teardownSteps }), [initSteps, actionSteps, teardownSteps])
   const commitTransactionRules = (nextRules: TransactionSLARule[]) => {
     updateField('goal_config', {
       ...(script.goal_config || {}),
@@ -86,11 +233,12 @@ export function ErrorHandlingRuntimeSection({ script, sectionIsActive, onSelectS
       </button>
       {runtimeSectionIsActive('errors') && (
         <div className="section-body">
-          {['http', 'http/1.1', 'http/2', 'http/3', 'soap', 'java_http'].includes(script.protocol) && <MessageDetailFields value={script.config.results?.message_detail} onChange={value => updateField('config.results', { ...script.config.results, message_detail: value })} />}
+          {isExchangeCaptureApplicable(script.protocol) && <MessageDetailFields value={script.config.results?.message_detail} onChange={value => updateField('config.results', { ...script.config.results, message_detail: value })} />}
           <PropertyAnalyticsFields value={script.config.results?.property_analytics} onChange={value => updateField('config.results', { ...script.config.results, property_analytics: value })} />
+          <ResultDiagnosticsFields script={script} updateField={updateField} />
           <div className="form-grid">
             <div className="runtime-checkbox-list">
-              <label className="form-field">
+              <label data-catalog-path="config.error_handling.continue_on_error" className="form-field">
                 <span>Continue on error</span>
                 <select
                   aria-label="Continue on error"
@@ -115,23 +263,23 @@ export function ErrorHandlingRuntimeSection({ script, sectionIsActive, onSelectS
                   <option value="false">Stop</option>
                 </select>
               </label>
-              <label className="checkbox-label">
+              <label data-catalog-path="config.error_handling.snapshot_on_error" className="checkbox-label">
                 <input type="checkbox" checked={script.config.error_handling?.snapshot_on_error || false}
                   onChange={e => updateField('config.error_handling', { ...script.config.error_handling, snapshot_on_error: e.target.checked })} />
                 <span>{runtimeConfigFieldDisplayLabel('config.error_handling.snapshot_on_error')}</span>
               </label>
-              <label className="checkbox-label">
+              <label data-catalog-path="config.error_handling.fail_transaction_on_error_message" className="checkbox-label">
                 <input type="checkbox" checked={script.config.error_handling?.fail_transaction_on_error_message || false}
                   onChange={e => updateField('config.error_handling', { ...script.config.error_handling, fail_transaction_on_error_message: e.target.checked })} />
                 <span>{runtimeConfigFieldDisplayLabel('config.error_handling.fail_transaction_on_error_message')}</span>
               </label>
             </div>
-            <label>
+            <label data-catalog-path="config.error_handling.max_retries">
               <span>{runtimeConfigFieldDisplayLabel('config.error_handling.max_retries')}</span>
               <input type="number" value={script.config.error_handling?.max_retries || 0}
                 onChange={e => updateField('config.error_handling', { ...script.config.error_handling, max_retries: Number(e.target.value) })} />
             </label>
-            <label htmlFor="runtime-retry-on-conditions">
+            <label data-catalog-path="config.error_handling.retry_on" htmlFor="runtime-retry-on-conditions">
               <span>Retry on conditions</span>
               <DraftTextInput
                 id="runtime-retry-on-conditions"
@@ -149,7 +297,7 @@ export function ErrorHandlingRuntimeSection({ script, sectionIsActive, onSelectS
                 }}
               />
             </label>
-            <label>
+            <label data-catalog-path="config.error_handling.honor_retry_after">
               <span>{runtimeConfigFieldDisplayLabel('config.error_handling.honor_retry_after')}</span>
               <input
                 type="checkbox"
@@ -158,7 +306,7 @@ export function ErrorHandlingRuntimeSection({ script, sectionIsActive, onSelectS
                 onChange={e => updateField('config.error_handling', { ...script.config.error_handling, honor_retry_after: e.target.checked })}
               />
             </label>
-            <label>
+            <label data-catalog-path="config.error_handling.retry_after_max_ms">
               <span>{runtimeConfigFieldDisplayLabel('config.error_handling.retry_after_max_ms')}</span>
               <input
                 type="number"
@@ -175,7 +323,7 @@ export function ErrorHandlingRuntimeSection({ script, sectionIsActive, onSelectS
             </label>
             {(script.config.error_handling?.max_retries || 0) > 0 && (
               <>
-                <label>
+                <label data-catalog-path="config.error_handling.retry_delay_ms">
                   <span>{runtimeConfigFieldDisplayLabel('config.error_handling.retry_delay_ms', { short: true })}</span>
                   {/* The engine runs an unset or 0 delay as 1000 ms, so an emptied field (or 0) clears the value. */}
                   <input
@@ -198,7 +346,7 @@ export function ErrorHandlingRuntimeSection({ script, sectionIsActive, onSelectS
                       : `Engine default: ${ENGINE_RETRY_DELAY_MS} ms (${formatMillisecondsAsSecondsValue(ENGINE_RETRY_DELAY_MS)} s)`}
                   </small>
                 </label>
-                <label>
+                <label data-catalog-path="config.error_handling.retry_backoff">
                   <span>{runtimeConfigFieldDisplayLabel('config.error_handling.retry_backoff')}</span>
                   <select value={script.config.error_handling?.retry_backoff || 'fixed'}
                     onChange={e => updateField('config.error_handling', { ...script.config.error_handling, retry_backoff: e.target.value })}>
@@ -352,7 +500,7 @@ export function LoggingRuntimeSection({ script, sectionIsActive, onSelectSection
       {runtimeSectionIsActive('log') && (
         <div className="section-body">
           <div className="logging-settings-layout">
-            <label>
+            <label data-catalog-path="config.log.level">
               <span>{runtimeConfigFieldDisplayLabel('config.log.level')}</span>
               <select value={script.config.log?.level || 'standard'}
                 onChange={e => updateField('config.log', { ...script.config.log, level: e.target.value })}>
@@ -361,23 +509,23 @@ export function LoggingRuntimeSection({ script, sectionIsActive, onSelectSection
                 <option value="extended">Extended (verbose)</option>
               </select>
             </label>
-            <label><span>{runtimeConfigFieldDisplayLabel('config.log.error_buffer_bytes')}</span><input type="number" min={0} max={1048576} value={script.config.log?.error_buffer_bytes ?? ''} placeholder="102400 by default" onChange={e => updateField('config.log', { ...script.config.log, error_buffer_bytes: e.target.value === '' ? undefined : Number(e.target.value) })} /></label>
-            <label><span>{runtimeConfigFieldDisplayLabel('config.log.max_response_bytes')}</span><input type="number" min={0} max={1048576} aria-label={runtimeConfigFieldDisplayLabel('config.log.max_response_bytes')} value={script.config.log?.max_response_bytes ?? ''} placeholder="Engine bound (4 MiB)" onChange={e => updateField('config.log', { ...script.config.log, max_response_bytes: e.target.value === '' ? undefined : Math.min(1048576, Math.max(0, Number(e.target.value) || 0)) })} /><small>Empty or 0 keeps the engine&apos;s 4 MiB response-evidence bound; a value up to 1 MiB lowers it.</small></label>
+            <label data-catalog-path="config.log.error_buffer_bytes"><span>{runtimeConfigFieldDisplayLabel('config.log.error_buffer_bytes')}</span><input type="number" min={0} max={1048576} value={script.config.log?.error_buffer_bytes ?? ''} placeholder="102400 by default" onChange={e => updateField('config.log', { ...script.config.log, error_buffer_bytes: e.target.value === '' ? undefined : Number(e.target.value) })} /></label>
+            <label data-catalog-path="config.log.max_response_bytes"><span>{runtimeConfigFieldDisplayLabel('config.log.max_response_bytes')}</span><input type="number" min={0} max={1048576} aria-label={runtimeConfigFieldDisplayLabel('config.log.max_response_bytes')} value={script.config.log?.max_response_bytes ?? ''} placeholder="Engine bound (4 MiB)" onChange={e => updateField('config.log', { ...script.config.log, max_response_bytes: e.target.value === '' ? undefined : Math.min(1048576, Math.max(0, Number(e.target.value) || 0)) })} /><small>Empty or 0 keeps the engine&apos;s 4 MiB response-evidence bound; a value up to 1 MiB lowers it.</small></label>
             <div className="logging-checkbox-group runtime-checkbox-list">
-              <label className="checkbox-label">
+              <label data-catalog-path="config.log.on_error_only" className="checkbox-label">
                 <input type="checkbox" checked={script.config.log?.on_error_only || false}
                   onChange={e => updateField('config.log', { ...script.config.log, on_error_only: e.target.checked })} />
                 <span>{runtimeConfigFieldDisplayLabel('config.log.on_error_only')}</span>
               </label>
               {/* Governs RUN OUTPUT only and defaults OFF. Turning it on never edits the
                   script; the stored script always keeps its literal credential values. */}
-              <label className="checkbox-label">
+              <label data-catalog-path="config.log.redact_run_evidence" className="checkbox-label">
                 <input type="checkbox" checked={Boolean(script.config.log?.redact_run_evidence)}
                   onChange={e => updateField('config.log', { ...script.config.log, redact_run_evidence: e.target.checked })} />
                 <span>{RUN_EVIDENCE_REDACTION_LABEL}</span>
               </label>
               <p className="new-test-inline-note">{RUN_EVIDENCE_REDACTION_NOTE}</p>
-              <label className="checkbox-label">
+              <label data-catalog-path="config.log.extended_options" className="checkbox-label">
                 <input type="checkbox" checked={script.config.log?.extended_options?.includes('parameter_substitution') || false}
                   onChange={e => updateField('config.log', {
                     ...script.config.log,

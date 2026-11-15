@@ -1,3 +1,4 @@
+import { runtimeConfigField } from '../../types/generated/runtimeConfigCatalog'
 import { HTTP_VERSION_OPTIONS, formatHTTPVersion } from '../httpVersionModel'
 import {
   AUTH_TYPE_OPTIONS,
@@ -70,8 +71,6 @@ export interface HttpSoapOverrideFieldSpec {
   explicitEmptyLabel?: string
   /** How an inherited select value reads in the Inherit choice (default: its option label). */
   formatInherited?: (value: string) => string
-  /** A tri-state's value when no layer sets it (the engine default). */
-  defaultOn?: boolean
   enabledLabel?: string
   disabledLabel?: string
   /**
@@ -101,17 +100,17 @@ export const HTTP_SOAP_OVERRIDE_FIELD_SPECS: readonly HttpSoapOverrideFieldSpec[
   { path: 'http.accept_language', kind: 'text', tab: 'request_defaults', editor: 'HttpRequestDefaultsEditor' },
   { path: 'http.default_headers', kind: 'map', tab: 'request_defaults', editor: 'HttpRequestDefaultsEditor' },
   { path: 'http.default_header_list', kind: 'object_list', tab: 'request_defaults', editor: 'HttpRequestDefaultsEditor' },
-  { path: 'http.traceparent', kind: 'tri', tab: 'request_defaults', defaultOn: true, enabledLabel: 'Generate / propagate', disabledLabel: 'Disabled' },
-  { path: 'http.traceparent_sampled', kind: 'tri', tab: 'request_defaults', defaultOn: true, enabledLabel: 'Sampled', disabledLabel: 'Not sampled' },
+  { path: 'http.traceparent', kind: 'tri', tab: 'request_defaults', enabledLabel: 'Generate / propagate', disabledLabel: 'Disabled' },
+  { path: 'http.traceparent_sampled', kind: 'tri', tab: 'request_defaults', enabledLabel: 'Sampled', disabledLabel: 'Not sampled' },
   // Session and cache
-  { path: 'http.cookies_enabled', kind: 'tri', tab: 'session_cache', defaultOn: true, debug: true },
+  { path: 'http.cookies_enabled', kind: 'tri', tab: 'session_cache', debug: true },
   { path: 'http.clear_cookies_per_iteration', kind: 'tri', tab: 'session_cache' },
   { path: 'http.cache_enabled', kind: 'tri', tab: 'session_cache', editor: 'HttpCacheToggle' },
   { path: 'http.cache_max_unused_iterations', kind: 'number', tab: 'session_cache', editor: 'HTTPReplayPolicyFields' },
   { path: 'http.cache_excluded_mime_types', kind: 'list', tab: 'session_cache', editor: 'HTTPReplayPolicyFields' },
   { path: 'http.html_parse_mode', kind: 'select', tab: 'session_cache', editor: 'HTTPReplayPolicyFields' },
   { path: 'http.html_excluded_mime_types', kind: 'list', tab: 'session_cache', editor: 'HTTPReplayPolicyFields' },
-  { path: 'http.legacy_html_checks', kind: 'tri', tab: 'session_cache', editor: 'HTTPReplayPolicyFields', defaultOn: true },
+  { path: 'http.legacy_html_checks', kind: 'tri', tab: 'session_cache', editor: 'HTTPReplayPolicyFields' },
   { path: 'http.aura_recorded_failures', kind: 'select', tab: 'session_cache', editor: 'HTTPReplayPolicyFields' },
   { path: 'http.max_meta_refresh', kind: 'number', tab: 'session_cache', editor: 'HTTPReplayPolicyFields' },
   { path: 'http.http_errors_as_warnings', kind: 'tri', tab: 'session_cache', editor: 'HTTPReplayPolicyFields' },
@@ -146,7 +145,7 @@ export const HTTP_SOAP_OVERRIDE_FIELD_SPECS: readonly HttpSoapOverrideFieldSpec[
   { path: 'http.max_conns_per_host', kind: 'number', tab: 'connection', min: 1, max: MAX_HTTP_CONNS_PER_HOST, debug: true },
   { path: 'http.max_idle_conns', kind: 'number', tab: 'connection', min: 0 },
   { path: 'http.max_redirects', kind: 'number', tab: 'connection', min: 0, max: MAX_HTTP_REDIRECTS, debug: true },
-  { path: 'http.keep_alive', kind: 'tri', tab: 'connection', defaultOn: true, debug: true },
+  { path: 'http.keep_alive', kind: 'tri', tab: 'connection', debug: true },
   // TLS
   { path: 'http.tls.min_version', kind: 'select', tab: 'tls', options: TLS_VERSION_OPTIONS, debug: true },
   { path: 'http.tls.max_version', kind: 'select', tab: 'tls', options: TLS_VERSION_OPTIONS, debug: true },
@@ -208,4 +207,9 @@ export function requireHttpSoapOverrideFieldSpec(path: string): HttpSoapOverride
 /** The specs the scenario editor renders with the shared control on one tab, in list order. */
 export function httpSoapSharedControlPaths(tab: HttpSoapOverrideTab): string[] {
   return HTTP_SOAP_OVERRIDE_FIELD_SPECS.filter(spec => spec.tab === tab && !spec.editor).map(spec => spec.path)
+}
+
+/** A tri-state's value when no layer sets it: the catalog's engine default. */
+export function httpSoapSpecDefaultOn(path: string): boolean {
+  return runtimeConfigField(`config.${path}`)?.default === true
 }

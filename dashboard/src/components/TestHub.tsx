@@ -52,7 +52,7 @@ import { buildRuntimeSettingsPayload } from './scenarioPayloadUtils'
 import RuntimeSettingsGroupEditor from './RuntimeSettingsGroupEditor'
 import { readImportedJavaVMParameters } from './scriptEditorImportModel'
 import GroupPlacementEditor from './GroupPlacementEditor'
-import { ALL_RUNTIME_SECTION_PROTOCOLS, effectiveRuntimeSection, formatPacing, formatThinkTime, formatReviewErrorHandling, isPartialRuntimeDraft, resolveRuntimeOverrideFields, resolveRuntimeRowsValue, runtimeBrowserSettings, runtimeOverrideRowFromDraft, runtimeSectionSource, scriptUsesWebSocketSteps } from './runtimeSettingsModel'
+import { ALL_RUNTIME_SECTION_PROTOCOLS, effectiveRuntimeSection, formatPacing, formatThinkTime, formatReviewErrorHandling, resolveRuntimeOverrideFields, runtimeBrowserSettings, runtimeOverrideRowFromDraft, runtimeSectionSource, scriptUsesWebSocketSteps } from './runtimeSettingsModel'
 import { applyEffectiveRuntimeSettingsToGroupsWithReport, type RuntimeApplyReport } from './runtimeSettingsApply'
 import { INHERIT_SCRIPT_VALUE } from './runtime-settings/inheritedScriptValueState'
 import { adaptScenarioShapeDefaults, availableScenarioModelFamilies, BROWSER_DEFAULT_GROUP_VUSERS, DEFAULT_GROUP_VUSERS, shapeFamilyFor, type ScenarioModelFamilyId,buildClosedVUserPlan, buildScenarioModelPreview, buildScenarioShapeCatalog, buildShapeStages, buildSteppedRampPlan, formatModelTimeLabel, getScenarioShapePreset, isGuidedClosedVUserOwned, MAX_STEPPED_RAMP_STEPS, remapClosedRampDownHistory, remapGoalDrivenIndexedState, ScenarioModelPreview, ScenarioSeed, ScenarioShapePreset, ScenarioSourceMode, ScenarioWizardStep, shapeStageStrategyFor, validateStageTimeline } from './scenarioWizardUtils'
@@ -101,6 +101,10 @@ import {
   seededScenarioRuntime,
   withAdaptedGoalBounds,
   withScenarioErrorHandlingFlag,
+  scenarioErrorHandlingSelectValue,
+  scenarioRuntimeSectionsReplacedBySeed,
+  scenarioConstituentScriptsFingerprint,
+  jsonArrayAfter,
   emptyScenarioForm,
   emptyScenarioGroup,
 } from './scenarioFormModel'
@@ -422,19 +426,6 @@ const ERROR_HANDLING_ASSURANCE_CARDS = [
   { flag: 'continue_on_error', title: runtimeConfigFieldLabel('error_handling.continue_on_error') ?? 'Continue iteration on action error', description: 'Keep collecting resilience evidence after request-level failures.', inheritLabel: 'Inherit (on unless a script disables it)' },
   { flag: 'snapshot_on_error', title: runtimeConfigFieldLabel('error_handling.snapshot_on_error') ?? 'Capture exchange snapshot on error', description: 'Preserve request/response context for failed actions.', inheritLabel: INHERIT_SCRIPT_VALUE },
 ] as const
-
-/**
- * The scenario default an error-handling select shows, read through the shared row resolver: ''
- * when the scenario row does not set it (each script's own setting applies), else 'true' or
- * 'false'. A v1 error_handling section applies whole, so a snapshot flag it omits runs as false;
- * an omitted continue-on-error stays on, as the scenario policy says.
- */
-function scenarioErrorHandlingSelectValue(row: RuntimeSettingsOverride | undefined, flag: 'continue_on_error' | 'snapshot_on_error'): '' | 'true' | 'false' {
-  const { index, value } = resolveRuntimeRowsValue(`error_handling.${flag}`, [row])
-  if (index < 0) return ''
-  if (typeof value === 'boolean') return value ? 'true' : 'false'
-  return flag === 'snapshot_on_error' && !isPartialRuntimeDraft(row) ? 'false' : ''
-}
 
 function findScriptById(scripts: StoredScript[], scriptId?: string) {
   if (!scriptId) return undefined
@@ -935,6 +926,8 @@ function TestHub({ onScriptWorkflowChange, applicationRepository, onSelectTest, 
   // offered with that error only.
   const [createNeedsNewIntent, setCreateNeedsNewIntent] = useState('')
   const [form, setForm] = useState<ScenarioFormState>(() => emptyScenarioForm())
+  // The form serialized once per change, shared by the fingerprints and the dirty check.
+  const formJson = useMemo(() => JSON.stringify(form), [form])
   // Reloads a telemetry policy select after a save check found its list stale.
   const [telemetryPolicyRefresh, setTelemetryPolicyRefresh] = useState(0)
   const [telemetryBudgetPolicyRefresh, setTelemetryBudgetPolicyRefresh] = useState(0)
@@ -960,6 +953,9 @@ function TestHub({ onScriptWorkflowChange, applicationRepository, onSelectTest, 
   const [savedNotice, setSavedNotice] = useState('')
   // Why the last browser checkpoint was not written (typed credentials, storage).
   const [autosaveSkipped, setAutosaveSkipped] = useState('')
+  // A starter template whose runtime settings would replace authored scenario defaults, held until
+  // the author confirms (Keep current defaults leaves the form as it is).
+  const [pendingTemplateReplace, setPendingTemplateReplace] = useState<{ templateId: string; name: string; sections: string[] } | null>(null)
   const [runtimeScope, setRuntimeScope] = useState('defaults')
   const [reviewScriptId, setReviewScriptId] = useState<string | null>(null)
   useEffect(() => {
@@ -1749,6 +1745,7 @@ function TestHub({ onScriptWorkflowChange, applicationRepository, onSelectTest, 
     activeCheckpointSavedAtRef.current = ''
     autosaveSavedAtRef.current = ''
     autosaveReplacedRef.current = null
+    setPendingTemplateReplace(null)
     scenarioDraftGenerationRef.current += 1
     setGoalSizingError('')
     setGoalBaselineLoadingId('')
@@ -2172,6 +2169,7 @@ function TestHub({ onScriptWorkflowChange, applicationRepository, onSelectTest, 
   // one the author picked.
   const selectShapeOption = (shapeId: string, auto = false) => {
     autoPickedShapeRef.current = auto ? shapeId : ''
+    setPendingTemplateReplace(null)
     setModelFamilyChoice('')
     if (shapeId === PRODUCTION_REPLAY_SHAPE_ID) {
       setSelectedShapeId('')
@@ -2231,13 +2229,25 @@ function TestHub({ onScriptWorkflowChange, applicationRepository, onSelectTest, 
     markWizardStepVisited('source')
   }
 
-  const applyLoadModelTemplate = (templateId: string) => {
+  // confirmed skips the notice for a template whose runtime settings replace authored defaults.
+  const applyLoadModelTemplate = (templateId: string, confirmed = false) => {
+    const template = loadModelTemplates.find(item => item.id === templateId)
+    const seed = template ? adaptScenarioShapeDefaults(template.shape_id, scenarioSeedFromTemplate(template), {
+      duration: form.duration,
+      groups: form.groups,
+      goalTps: form.goal_config?.target_average_tps,
+    }) : undefined
+    const replaced = seed && !confirmed ? scenarioRuntimeSectionsReplacedBySeed(form.runtime_settings, seed) : []
+    if (template && replaced.length > 0) {
+      setPendingTemplateReplace({ templateId, name: template.name, sections: replaced })
+      return
+    }
+    setPendingTemplateReplace(null)
     autoPickedShapeRef.current = ''
     setSelectedLoadModelTemplateId(templateId)
     setLoadModelValidation(null)
     setLoadModelValidationError('')
-    const template = loadModelTemplates.find(item => item.id === templateId)
-    if (!template) return
+    if (!template || !seed) return
     setSelectedShapeId(template.shape_id)
     setSelectedCloneScenarioId('')
     setScenarioSourceMode('shape')
@@ -2245,11 +2255,6 @@ function TestHub({ onScriptWorkflowChange, applicationRepository, onSelectTest, 
     setScriptSelectionTargetIndex(null)
     setStageGroupIndex(0)
     markWizardStepVisited('source')
-    const seed = adaptScenarioShapeDefaults(template.shape_id, scenarioSeedFromTemplate(template), {
-      duration: form.duration,
-      groups: form.groups,
-      goalTps: form.goal_config?.target_average_tps,
-    })
     if (template.shape_id === 'closed-vuser') closedRampDownEnabledOnceRef.current.clear()
 	if (template.shape_id === 'open-arrival-rate' || template.shape_id === 'goal-based') goalGuardrailsEditedRef.current = false
     seedFormFromScenario(seed)
@@ -2882,13 +2887,14 @@ function TestHub({ onScriptWorkflowChange, applicationRepository, onSelectTest, 
     setLoadModelValidation(null)
   }
 
-  // Semantic revisions survive a library refresh but invalidate changed inputs or scripts.
-  const formValidationFingerprint = JSON.stringify([form, selectedShapeId, scenarioSourceMode])
-  const constituentScriptsFingerprint = JSON.stringify(
-    form.groups.map(group => {
-      const script = scripts.find(script => script.id === group.script_id)
-      return script ? [script.id, script.version, script.protocol, script.authoring_health, script.script] : null
-    }),
+  // Semantic revisions survive a library refresh but invalidate changed inputs or scripts. The
+  // form is serialized once per change and the script bodies only when the groups' scripts or
+  // the script list change, not on every keystroke.
+  const formValidationFingerprint = useMemo(() => jsonArrayAfter(formJson, [selectedShapeId, scenarioSourceMode]), [formJson, scenarioSourceMode, selectedShapeId])
+  const groupScriptIdsKey = useMemo(() => JSON.stringify(form.groups.map(group => group.script_id ?? null)), [form.groups])
+  const constituentScriptsFingerprint = useMemo(
+    () => scenarioConstituentScriptsFingerprint(JSON.parse(groupScriptIdsKey) as Array<string | null>, scripts),
+    [groupScriptIdsKey, scripts],
   )
   const validationRevision = useRef(0)
   useEffect(() => {
@@ -3220,7 +3226,10 @@ function TestHub({ onScriptWorkflowChange, applicationRepository, onSelectTest, 
     onScenarioViewChange?.('library')
   }
 
-  const checkpointFingerprint = JSON.stringify([form, scenarioSourceMode, scenarioStartChoice, selectedShapeId, selectedLoadModelTemplateId, selectedCloneScenarioId])
+  const checkpointFingerprint = useMemo(
+    () => jsonArrayAfter(formJson, [scenarioSourceMode, scenarioStartChoice, selectedShapeId, selectedLoadModelTemplateId, selectedCloneScenarioId]),
+    [formJson, scenarioSourceMode, scenarioStartChoice, selectedCloneScenarioId, selectedLoadModelTemplateId, selectedShapeId],
+  )
   // The baseline an edit checkpoint records, unless its original holds values
   // a browser checkpoint must not keep (the checkpoint then falls back to the
   // listed update time).
@@ -3681,7 +3690,7 @@ function TestHub({ onScriptWorkflowChange, applicationRepository, onSelectTest, 
   const currentWizardIndex = scenarioWizardSteps.findIndex(step => step.id === wizardStep)
   const scenarioBuilderDirty = showForm && (Boolean(monitorEditorError) || checkpointBaselineRef.current !== checkpointFingerprint && (
     editingId
-      ? Boolean(editingBaselineFormRef.current) && (JSON.stringify(form) !== editingBaselineFormRef.current || sourcePending)
+      ? Boolean(editingBaselineFormRef.current) && (formJson !== editingBaselineFormRef.current || sourcePending)
       : hasScenarioBuilderProgress({ form, scenarioStartChoice, maxVisitedWizardIndex })
   ))
   resetScenarioBuilderRef.current = resetScenarioBuilder
@@ -4216,6 +4225,13 @@ function TestHub({ onScriptWorkflowChange, applicationRepository, onSelectTest, 
                         {template.name}
                       </button>
                     ))}</details>}
+                    {pendingTemplateReplace && option.templates.some(template => template.id === pendingTemplateReplace.templateId) && (
+                      <div className="scenario-save-notice" role="alert" data-testid="scenario-template-replace-confirm">
+                        <p>{`${pendingTemplateReplace.name} brings its own runtime settings and replaces these scenario defaults: ${pendingTemplateReplace.sections.join(', ')}.`}</p>
+                        <button type="button" className="btn btn-sm btn-primary" onClick={() => applyLoadModelTemplate(pendingTemplateReplace.templateId, true)}>Apply template</button>
+                        <button type="button" className="btn btn-sm btn-ghost" onClick={() => setPendingTemplateReplace(null)}>Keep current defaults</button>
+                      </div>
+                    )}
                   </div>
                 </div>
   )

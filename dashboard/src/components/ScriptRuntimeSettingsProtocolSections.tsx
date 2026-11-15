@@ -6,18 +6,18 @@ import { CanonicalSubGroup } from './runtime-settings/CanonicalSubGroup'
 import MillisecondsInput from './MillisecondsInput'
 import SecondsFromMillisecondsInput from './SecondsFromMillisecondsInput'
 import NetworkProfileRows from './runtimeTabs/NetworkProfileRows'
+import ContentCheckRows from './runtimeTabs/ContentCheckRows'
+import { ParsedDraftTextarea } from './ParsedDraftText'
 import { effectiveNetworkSimulationMode } from './runtimeTabs/networkProfileModel'
 import { CredentialField, KeyValueMapField, SelectField, UnsupportedStoredValue } from './RuntimeConfigFieldControls'
 import { jmsProviderForProtocol } from './scriptEditorHelpers'
 import { JMS_MESSAGE_VPN_HELP } from './runtime-settings/protocolOverrideFieldSpecs'
 import {
-  formatContentChecks,
   formatDFEChain,
   formatKeyValueLines,
   formatLineList,
   formatRuntimeDispositionLabel,
   formatScriptProtocolLabel,
-  parseContentChecks,
   parseDFEChain,
   parseKeyValueLines,
   parseLineList,
@@ -54,9 +54,23 @@ export function SoapRuntimeSection({ script, sectionIsActive, onSelectSection, o
   const [newNamespacePrefix, setNewNamespacePrefix] = useState('')
   const [newNamespaceUri, setNewNamespaceUri] = useState('')
 
+  const namespaceEntries = Object.entries(script.config.soap?.namespaces || {})
+  // A prefix edit that would be empty or collide with another row stays local
+  // (shown with an inline error) instead of rewriting the map, so no namespace
+  // is overwritten and no empty prefix is stored. Rows are keyed by position,
+  // so renaming a prefix keeps the row (and its focus) in place.
+  const [prefixDrafts, setPrefixDrafts] = useState<Record<number, string>>({})
+  const prefixError = (index: number, prefix: string): string | undefined => {
+    const trimmed = prefix.trim()
+    if (!trimmed) return 'A namespace prefix is required.'
+    if (namespaceEntries.some(([key], position) => position !== index && key === trimmed)) return `Prefix "${trimmed}" is already used.`
+    return undefined
+  }
+  const newPrefixTaken = namespaceEntries.some(([key]) => key === newNamespacePrefix.trim())
+
   const addSoapNamespace = () => {
     const key = newNamespacePrefix.trim()
-    if (!key) return
+    if (!key || newPrefixTaken) return
     updateField('config.soap', {
       ...(script.config.soap || {}),
       namespaces: {
@@ -68,12 +82,29 @@ export function SoapRuntimeSection({ script, sectionIsActive, onSelectSection, o
     setNewNamespaceUri('')
   }
 
-  const updateSoapNamespace = (oldKey: string, newKey: string, value: string) => {
-    const namespaces = { ...(script.config.soap?.namespaces || {}) }
-    if (oldKey !== newKey) delete namespaces[oldKey]
-    namespaces[newKey] = value
+  /** Rewrites the map in its order, with row `index` set to prefix/uri. */
+  const replaceSoapNamespace = (index: number, prefix: string, uri: string) => {
+    const namespaces: Record<string, string> = {}
+    namespaceEntries.forEach(([key, value], position) => {
+      if (position === index) namespaces[prefix] = uri
+      else namespaces[key] = value
+    })
     updateField('config.soap', { ...(script.config.soap || {}), namespaces })
   }
+  const editSoapNamespacePrefix = (index: number, prefix: string, uri: string) => {
+    if (prefixError(index, prefix)) {
+      setPrefixDrafts(current => ({ ...current, [index]: prefix }))
+      return
+    }
+    setPrefixDrafts(current => ({ ...current, [index]: prefix }))
+    replaceSoapNamespace(index, prefix.trim(), uri)
+  }
+  const leaveSoapNamespacePrefix = (index: number) => setPrefixDrafts(current => {
+    if (!(index in current) || prefixError(index, current[index])) return current
+    const rest = { ...current }
+    delete rest[index]
+    return rest
+  })
 
   const wsSecurity = script.config.soap?.ws_security
   const token = wsSecurity?.username_token
@@ -81,10 +112,9 @@ export function SoapRuntimeSection({ script, sectionIsActive, onSelectSection, o
   const updateTokenField = (field: 'username' | 'password' | 'password_type' | 'nonce' | 'created', value: string | boolean) =>
     updateField('config.soap.ws_security', patchSOAPWSSecurity(wsSecurity, `username_token.${field}`, value))
 
-  const removeSoapNamespace = (key: string) => {
-    const namespaces = { ...(script.config.soap?.namespaces || {}) }
-    delete namespaces[key]
-    updateField('config.soap', { ...(script.config.soap || {}), namespaces })
+  const removeSoapNamespace = (index: number) => {
+    setPrefixDrafts({})
+    updateField('config.soap', { ...(script.config.soap || {}), namespaces: Object.fromEntries(namespaceEntries.filter((_, position) => position !== index)) })
   }
 
   return (
@@ -105,7 +135,7 @@ export function SoapRuntimeSection({ script, sectionIsActive, onSelectSection, o
           <div className="settings-sub-group">
             <h5>Envelope</h5>
             <div className="form-grid">
-              <label>
+              <label data-catalog-path="config.soap.version">
                 <span>{runtimeConfigFieldDisplayLabel('config.soap.version')}</span>
                 <select value={script.config.soap?.version || '1.1'} onChange={e => updateField('config.soap', {
                   ...(script.config.soap || {}),
@@ -121,7 +151,7 @@ export function SoapRuntimeSection({ script, sectionIsActive, onSelectSection, o
                 </select>
               </label>
               <div className="runtime-checkbox-list">
-                <label className="checkbox-label">
+                <label data-catalog-path="config.soap.fault_handling.fail_on_fault" className="checkbox-label">
                   <input type="checkbox" checked={Boolean(script.config.soap?.fault_handling?.fail_on_fault)} onChange={e => updateField('config.soap.fault_handling.fail_on_fault', e.target.checked)} />
                   <span>{runtimeConfigFieldDisplayLabel('config.soap.fault_handling.fail_on_fault')}</span>
                 </label>
@@ -129,18 +159,33 @@ export function SoapRuntimeSection({ script, sectionIsActive, onSelectSection, o
             </div>
           </div>
 
-          <div className="settings-sub-group">
+          <div className="settings-sub-group" data-catalog-path="config.soap.namespaces">
             <div className="sub-header">
               <h4>Namespaces</h4>
               <SoapNamespacesBodyModeBadge />
             </div>
-            {Object.entries(script.config.soap?.namespaces || {}).map(([key, value]) => (
-              <div key={key} className="kv-row">
-                <input className="kv-key" value={key} onChange={e => updateSoapNamespace(key, e.target.value, value)} placeholder="Prefix" />
-                <input className="kv-val" value={value} onChange={e => updateSoapNamespace(key, key, e.target.value)} placeholder="Namespace URI" />
-                <button type="button" className="btn-icon danger" onClick={() => removeSoapNamespace(key)}>✕</button>
-              </div>
-            ))}
+            {namespaceEntries.map(([key, value], index) => {
+              const draft = prefixDrafts[index]
+              const error = draft === undefined ? undefined : prefixError(index, draft)
+              const errorId = `soap-namespace-prefix-error-${index}`
+              return (
+                <div key={`soap-namespace-${index}`} className="kv-row" data-testid="soap-namespace-row">
+                  <input
+                    className="kv-key"
+                    aria-label={`Namespace ${index + 1} prefix`}
+                    aria-invalid={error ? true : undefined}
+                    aria-describedby={error ? errorId : undefined}
+                    value={draft !== undefined && (error || draft.trim() === key) ? draft : key}
+                    onChange={e => editSoapNamespacePrefix(index, e.target.value, value)}
+                    onBlur={() => leaveSoapNamespacePrefix(index)}
+                    placeholder="Prefix"
+                  />
+                  <input className="kv-val" aria-label={`Namespace ${index + 1} URI`} value={value} onChange={e => replaceSoapNamespace(index, key, e.target.value)} placeholder="Namespace URI" />
+                  <button type="button" className="btn-icon danger" aria-label={`Remove namespace ${key || index + 1}`} onClick={() => removeSoapNamespace(index)}>✕</button>
+                  {error && <small id={errorId} className="form-error" role="alert">{error}</small>}
+                </div>
+              )
+            })}
             <div className="kv-row" data-testid="soap-namespace-add-row">
               <input
                 className="kv-key"
@@ -159,11 +204,13 @@ export function SoapRuntimeSection({ script, sectionIsActive, onSelectSection, o
               <button
                 type="button"
                 className="btn btn-sm btn-ghost"
-                disabled={!newNamespacePrefix.trim()}
+                disabled={!newNamespacePrefix.trim() || newPrefixTaken}
+                aria-describedby={newPrefixTaken ? 'soap-namespace-new-prefix-error' : undefined}
                 onClick={addSoapNamespace}
               >
                 Add namespace
               </button>
+              {newPrefixTaken && <small id="soap-namespace-new-prefix-error" className="form-error" role="alert">{`Prefix "${newNamespacePrefix.trim()}" is already used.`}</small>}
             </div>
           </div>
           </CanonicalSubGroup>
@@ -172,15 +219,15 @@ export function SoapRuntimeSection({ script, sectionIsActive, onSelectSection, o
           <div className="settings-sub-group">
             <h5>WS-Security UsernameToken</h5>
             <div className="form-grid">
-              <label>
+              <label data-catalog-path="config.soap.ws_security.username_token.username">
                 <span>{runtimeConfigFieldDisplayLabel('config.soap.ws_security.username_token.username')}</span>
                 <input value={token?.username || ''} onChange={e => updateTokenField('username', e.target.value)} placeholder="service-user" />
               </label>
-              <label>
+              <label data-catalog-path="config.soap.ws_security.username_token.password">
                 <span>{runtimeConfigFieldDisplayLabel('config.soap.ws_security.username_token.password')}</span>
                 <input aria-label={runtimeConfigFieldDisplayLabel('config.soap.ws_security.username_token.password')} type="text" autoComplete="off" spellCheck={false} value={token?.password || ''} onChange={e => updateTokenField('password', e.target.value)} placeholder="{{secret.SOAP_WSSE_PASSWORD}}" />
               </label>
-              <label>
+              <label data-catalog-path="config.soap.ws_security.username_token.password_type">
                 <span>{runtimeConfigFieldDisplayLabel('config.soap.ws_security.username_token.password_type')}</span>
                 <select value={token?.password_type || 'text'} onChange={e => updateTokenField('password_type', e.target.value)}>
                   <option value="text">text</option>
@@ -188,11 +235,11 @@ export function SoapRuntimeSection({ script, sectionIsActive, onSelectSection, o
                 </select>
               </label>
               <div className="runtime-checkbox-list">
-                <label className="checkbox-label">
+                <label data-catalog-path="config.soap.ws_security.username_token.nonce" className="checkbox-label">
                   <input type="checkbox" checked={token?.nonce || false} onChange={e => updateTokenField('nonce', e.target.checked)} />
                   <span>{runtimeConfigFieldDisplayLabel('config.soap.ws_security.username_token.nonce')}</span>
                 </label>
-                <label className="checkbox-label">
+                <label data-catalog-path="config.soap.ws_security.username_token.created" className="checkbox-label">
                   <input type="checkbox" checked={token?.created || false} onChange={e => updateTokenField('created', e.target.checked)} />
                   <span>{runtimeConfigFieldDisplayLabel('config.soap.ws_security.username_token.created')}</span>
                 </label>
@@ -204,7 +251,7 @@ export function SoapRuntimeSection({ script, sectionIsActive, onSelectSection, o
             <h5>WS-Security timestamp</h5>
             <div className="form-grid">
               <div className="runtime-checkbox-list">
-                <label className="checkbox-label">
+                <label className="checkbox-label" data-catalog-path="config.soap.ws_security.timestamp">
                   <input
                     type="checkbox"
                     checked={timestamp !== undefined}
@@ -214,7 +261,7 @@ export function SoapRuntimeSection({ script, sectionIsActive, onSelectSection, o
                 </label>
               </div>
               {timestamp !== undefined && (
-                <label>
+                <label data-catalog-path="config.soap.ws_security.timestamp.ttl_seconds">
                   <span>{runtimeConfigFieldDisplayLabel('config.soap.ws_security.timestamp.ttl_seconds')}</span>
                   <input
                     type="number"
@@ -422,11 +469,11 @@ export function JmsRuntimeSection({ script, sectionIsActive, onSelectSection, on
               <label data-catalog-path="config.jms.reply_to"><span>{runtimeConfigFieldDisplayLabel('config.jms.reply_to')}</span>
                 <input value={script.config.jms?.reply_to || ''} placeholder="orders.reply"
                   onChange={e => patchJms({ reply_to: e.target.value })} /></label>
-              {jmsProvider === 'servicebus' && (
-                <label data-catalog-path="config.jms.subscription"><span>{runtimeConfigFieldDisplayLabel('config.jms.subscription')}</span>
-                  <input value={script.config.jms?.subscription || ''} placeholder="orders-workers"
-                    onChange={e => patchJms({ subscription: e.target.value })} /></label>
-              )}
+              {/* Every JMS provider consumes from a topic through a subscription
+                  (Solace and IBM MQ topic consumers require one). */}
+              <label data-catalog-path="config.jms.subscription"><span>{runtimeConfigFieldDisplayLabel('config.jms.subscription')}</span>
+                <input value={script.config.jms?.subscription || ''} placeholder="orders-workers"
+                  onChange={e => patchJms({ subscription: e.target.value })} /></label>
               <SelectField label="Acknowledgement" path="config.jms.acknowledgement" value={script.config.jms?.acknowledgement} defaultValue="auto"
                 onChange={value => patchJms({ acknowledgement: value })} />
               <SelectField label="Delivery mode" path="config.jms.delivery_mode" value={script.config.jms?.delivery_mode} defaultValue="persistent"
@@ -464,6 +511,10 @@ export function WebRuntimeCompatibilitySection({ script, sectionIsActive, onSele
   const selectRuntimeSettingsSection = onSelectSection
   const updateField = onUpdateField
   const isSoapScript = script.protocol.trim().toLowerCase() === 'soap'
+  // A browser script applies the download filters and network emulation; the
+  // HTTP replay's proxy, socket attributes, content checks, source IPs,
+  // streaming and data formatting do not reach the Playwright runtime.
+  const browserScript = script.protocol.trim().toLowerCase() === 'browser'
 
   return (
     <div className={`settings-section ${runtimeSectionIsActive('web_runtime') ? 'open' : ''}`}>
@@ -471,7 +522,7 @@ export function WebRuntimeCompatibilitySection({ script, sectionIsActive, onSele
         <RuntimeSectionIcon section="web_runtime" />
         <span className="section-label">Web HTTP/HTML compatibility</span>
         <span className="section-summary">
-          {httpProxySummary !== 'Default'
+          {!browserScript && httpProxySummary !== 'Default'
             ? httpProxySummary
             : script.config.web_runtime?.content_checks?.length
             ? `${script.config.web_runtime.content_checks.length} content checks`
@@ -484,6 +535,7 @@ export function WebRuntimeCompatibilitySection({ script, sectionIsActive, onSele
           <div className="cell-muted" style={{ marginBottom: 12 }}>
             These settings are captured in the draft now so Web HTTP/HTML scripts can mirror source runtime coverage even where full APEX Load execution support is still rolling out.
           </div>
+          {!browserScript && <>
           <div className="http-cache-canonical-note" role="note" data-testid="web-runtime-canonical-proxy-note" style={{ marginBottom: 12 }}>
             <span>
               Proxy routing (proxy mode, PAC URL, proxy URL and bypass hosts) is managed in Security, proxy &amp; auth → HTTP transport → Proxy ({httpProxySummary}).
@@ -494,17 +546,21 @@ export function WebRuntimeCompatibilitySection({ script, sectionIsActive, onSele
               </button>
             )}
           </div>
+          </>}
+          {!browserScript && <>
           <div className="settings-sub-group">
             <h5>Additional attributes</h5>
-            <label className="full-width">
-              <span>Name=Value pairs</span>
-              <textarea rows={4} placeholder={'env=perf\nregion=east'} value={formatKeyValueLines(script.config.web_runtime?.additional_attributes)}
-                onChange={e => updateField('config.web_runtime', {
+            <label data-catalog-path="config.web_runtime.additional_attributes" className="full-width">
+              <span>{runtimeConfigFieldDisplayLabel('config.web_runtime.additional_attributes')}</span>
+              <ParsedDraftTextarea rows={4} placeholder={'env=perf\nregion=east'} value={script.config.web_runtime?.additional_attributes}
+                parse={parseKeyValueLines} format={formatKeyValueLines}
+                onValue={attributes => updateField('config.web_runtime', {
                   ...script.config.web_runtime,
-                  additional_attributes: parseKeyValueLines(e.target.value),
+                  additional_attributes: attributes,
                 })} />
             </label>
           </div>
+          </>}
           <div className="settings-sub-group">
             <div className="sub-header">
               <h5>Download filters</h5>
@@ -513,7 +569,7 @@ export function WebRuntimeCompatibilitySection({ script, sectionIsActive, onSele
               )}
             </div>
             <div className="form-grid">
-              <label>
+              <label data-catalog-path="config.web_runtime.download_filters.mode">
                 <span>{runtimeConfigFieldDisplayLabel('config.web_runtime.download_filters.mode')}</span>
                 <select value={script.config.web_runtime?.download_filters?.mode || 'none'}
                   onChange={e => updateField('config.web_runtime', {
@@ -528,34 +584,42 @@ export function WebRuntimeCompatibilitySection({ script, sectionIsActive, onSele
                   <option value="block_list">Block list</option>
                 </select>
               </label>
-              <label className="full-width">
-                <span>Hosts</span>
-                <textarea rows={4} placeholder={'cdn.example.test\nmetrics.example.test'} value={formatLineList(script.config.web_runtime?.download_filters?.hosts)}
-                  onChange={e => updateField('config.web_runtime', {
+              <label data-catalog-path="config.web_runtime.download_filters.hosts" className="full-width">
+                <span>{runtimeConfigFieldDisplayLabel('config.web_runtime.download_filters.hosts')}</span>
+                <ParsedDraftTextarea rows={4} placeholder={'cdn.example.test\nmetrics.example.test'} value={script.config.web_runtime?.download_filters?.hosts}
+                  parse={parseLineList} format={formatLineList}
+                  onValue={hosts => updateField('config.web_runtime', {
                     ...script.config.web_runtime,
                     download_filters: {
                       ...script.config.web_runtime?.download_filters,
-                      hosts: parseLineList(e.target.value),
+                      hosts,
                     },
                   })} />
               </label>
             </div>
           </div>
-          <div className="settings-sub-group">
+          {!browserScript && <>
+          <div className="settings-sub-group" data-testid="web-runtime-content-checks" data-catalog-path="config.web_runtime.content_checks">
             <h5>Content check</h5>
-            <label className="full-width">
-              <span>One per line: text|scope|fail_if_found</span>
-              <textarea rows={4} placeholder={'Access Denied|any_response|true'} value={formatContentChecks(script.config.web_runtime?.content_checks)}
-                onChange={e => updateField('config.web_runtime', {
-                  ...script.config.web_runtime,
-                  content_checks: parseContentChecks(e.target.value, script.config.web_runtime?.content_checks),
-                })} />
-            </label>
+            <ContentCheckRows
+              checks={script.config.web_runtime?.content_checks || []}
+              onChange={contentChecks => updateField('config.web_runtime', {
+                ...script.config.web_runtime,
+                content_checks: contentChecks,
+              })}
+              onAdd={() => updateField('config.web_runtime', {
+                ...script.config.web_runtime,
+                content_checks: [...(script.config.web_runtime?.content_checks || []), { text: '', scope: 'any_response', fail_if_found: true }],
+              })}
+              rowClassName="form-grid"
+              addButtonClassName="btn btn-secondary"
+            />
           </div>
+          </>}
           <div className="settings-sub-group">
             <h5>Network emulation</h5>
             <div className="form-grid">
-              <label>
+              <label data-catalog-path="config.web_runtime.network_simulation.mode">
                 <span>{runtimeConfigFieldDisplayLabel('config.web_runtime.network_simulation.mode')}</span>
                 <select value={effectiveNetworkSimulationMode(script.config.web_runtime?.network_simulation) || 'max'}
                   onChange={e => updateField('config.web_runtime', {
@@ -570,7 +634,7 @@ export function WebRuntimeCompatibilitySection({ script, sectionIsActive, onSele
                   <option value="custom">Custom profile</option>
                 </select>
               </label>
-              <label>
+              <label data-catalog-path="config.web_runtime.network_simulation.preset">
                 <span>{runtimeConfigFieldDisplayLabel('config.web_runtime.network_simulation.preset')}</span>
                 <select value={script.config.web_runtime?.network_simulation?.preset || 'dsl'}
                   onChange={e => updateField('config.web_runtime', {
@@ -586,7 +650,7 @@ export function WebRuntimeCompatibilitySection({ script, sectionIsActive, onSele
                   <option value="10mbps">10 Mbps</option>
                 </select>
               </label>
-              <label>
+              <label data-catalog-path="config.web_runtime.network_simulation.bandwidth_kbps">
                 <span>{runtimeConfigFieldDisplayLabel('config.web_runtime.network_simulation.bandwidth_kbps')}</span>
                 <input type="number" value={script.config.web_runtime?.network_simulation?.bandwidth_kbps || 0}
                   onChange={e => updateField('config.web_runtime', {
@@ -597,7 +661,7 @@ export function WebRuntimeCompatibilitySection({ script, sectionIsActive, onSele
                     },
                   })} />
               </label>
-              <label>
+              <label data-catalog-path="config.web_runtime.network_simulation.latency_ms">
                 <span>{runtimeConfigFieldDisplayLabel('config.web_runtime.network_simulation.latency_ms')}</span>
                 <MillisecondsInput valueMs={script.config.web_runtime?.network_simulation?.latency_ms}
                   onChangeMs={value => updateField('config.web_runtime', {
@@ -608,7 +672,7 @@ export function WebRuntimeCompatibilitySection({ script, sectionIsActive, onSele
                     },
                   })} />
               </label>
-              <label>
+              <label data-catalog-path="config.web_runtime.network_simulation.jitter_ms">
                 <span>{runtimeConfigFieldDisplayLabel('config.web_runtime.network_simulation.jitter_ms')}</span>
                 <MillisecondsInput valueMs={script.config.web_runtime?.network_simulation?.jitter_ms}
                   onChangeMs={value => updateField('config.web_runtime', {
@@ -619,7 +683,7 @@ export function WebRuntimeCompatibilitySection({ script, sectionIsActive, onSele
                     },
                   })} />
               </label>
-              <label>
+              <label data-catalog-path="config.web_runtime.network_simulation.packet_loss_pct">
                 <span>{runtimeConfigFieldDisplayLabel('config.web_runtime.network_simulation.packet_loss_pct')}</span>
                 <input type="number" min="0" max="100" step="0.1" value={script.config.web_runtime?.network_simulation?.packet_loss_pct || 0}
                   onChange={e => updateField('config.web_runtime', {
@@ -632,26 +696,27 @@ export function WebRuntimeCompatibilitySection({ script, sectionIsActive, onSele
               </label>
             </div>
           </div>
-          <div className="settings-sub-group" data-testid="web-runtime-source-ips">
+          {!browserScript && <>
+          <div className="settings-sub-group" data-testid="web-runtime-source-ips" data-catalog-path="config.web_runtime.source_ips">
             <h5>Source IPs (IP spoofing)</h5>
             <div className="cell-muted" style={{ marginBottom: 12 }}>
               One IP per line. VUsers bind outgoing connections round-robin across this pool so the test presents many client addresses. The generator host must own these addresses.
             </div>
-            <textarea
+            <ParsedDraftTextarea
               aria-label="Source IP pool"
               rows={3}
-              value={(script.config.web_runtime?.source_ips || []).join('\n')}
-              onChange={e => updateField('config.web_runtime', {
+              value={script.config.web_runtime?.source_ips}
+              parse={parseLineList}
+              format={formatLineList}
+              onValue={sourceIps => updateField('config.web_runtime', {
                 ...script.config.web_runtime,
-                source_ips: e.target.value
-                  .split(/\r?\n/)
-                  .map(value => value.trim())
-                  .filter(Boolean),
+                source_ips: sourceIps,
               })}
               placeholder={'10.0.0.5\n10.0.0.6'}
             />
           </div>
-          <div className="settings-sub-group" data-testid="web-runtime-network-profiles">
+          </>}
+          <div className="settings-sub-group" data-testid="web-runtime-network-profiles" data-catalog-path="config.web_runtime.network_profiles">
             <h5>Network profile mix</h5>
             <div className="cell-muted" style={{ marginBottom: 12 }}>
               Distribute VUsers across weighted network conditions (e.g. 30% 3G / 70% 4G). A profile's mode and values replace the single profile above; a profile left on Inherit keeps it. Per-profile response metrics appear in results.
@@ -668,13 +733,14 @@ export function WebRuntimeCompatibilitySection({ script, sectionIsActive, onSele
               removeButtonClassName="btn btn-ghost"
             />
           </div>
+          {!browserScript && <>
           <div className="settings-sub-group">
             <h5>Streaming</h5>
             <div className="cell-muted" style={{ marginBottom: 12 }}>
               Streaming settings apply runtime pacing to media-like HTTP responses.
             </div>
             <div className="form-grid">
-              <label>
+              <label data-catalog-path="config.web_runtime.streaming.mode">
                 <span>{runtimeConfigFieldDisplayLabel('config.web_runtime.streaming.mode')}</span>
                 <select value={script.config.web_runtime?.streaming?.mode || 'adaptive'}
                   onChange={e => updateField('config.web_runtime', {
@@ -688,7 +754,7 @@ export function WebRuntimeCompatibilitySection({ script, sectionIsActive, onSele
                   <option value="fixed">Fixed bitrate</option>
                 </select>
               </label>
-              <label>
+              <label data-catalog-path="config.web_runtime.streaming.buffer_size_seconds">
                 <span>{runtimeConfigFieldDisplayLabel('config.web_runtime.streaming.buffer_size_seconds')}</span>
                 <SecondsFromMillisecondsInput valueMs={(script.config.web_runtime?.streaming?.buffer_size_seconds || 0) * 1000}
                   onChangeMs={value => updateField('config.web_runtime', {
@@ -699,7 +765,7 @@ export function WebRuntimeCompatibilitySection({ script, sectionIsActive, onSele
                     },
                   })} />
               </label>
-              <label>
+              <label data-catalog-path="config.web_runtime.streaming.fixed_bitrate_kbps">
                 <span>{runtimeConfigFieldDisplayLabel('config.web_runtime.streaming.fixed_bitrate_kbps')}</span>
                 <input type="number" value={script.config.web_runtime?.streaming?.fixed_bitrate_kbps || 0}
                   onChange={e => updateField('config.web_runtime', {
@@ -710,7 +776,7 @@ export function WebRuntimeCompatibilitySection({ script, sectionIsActive, onSele
                     },
                   })} />
               </label>
-              <label>
+              <label data-catalog-path="config.web_runtime.streaming.bandwidth_estimation">
                 <span>{runtimeConfigFieldDisplayLabel('config.web_runtime.streaming.bandwidth_estimation')}</span>
                 <select value={script.config.web_runtime?.streaming?.bandwidth_estimation || 'rolling'}
                   onChange={e => updateField('config.web_runtime', {
@@ -726,10 +792,12 @@ export function WebRuntimeCompatibilitySection({ script, sectionIsActive, onSele
               </label>
             </div>
           </div>
+          </>}
+          {!browserScript && <>
           <div className="settings-sub-group">
             <h5>Data formatting</h5>
             <div className="form-grid">
-              <label className="checkbox-label">
+              <label data-catalog-path="config.web_runtime.data_formatting.auto_detect" className="checkbox-label">
                 <input type="checkbox" checked={script.config.web_runtime?.data_formatting?.auto_detect || false}
                   onChange={e => updateField('config.web_runtime', {
                     ...script.config.web_runtime,
@@ -740,19 +808,21 @@ export function WebRuntimeCompatibilitySection({ script, sectionIsActive, onSele
                   })} />
                 <span>{runtimeConfigFieldDisplayLabel('config.web_runtime.data_formatting.auto_detect')}</span>
               </label>
-              <label className="full-width">
-                <span>DFE chain</span>
-                <textarea rows={4} placeholder={'base64\ngzip mode=decode\njson_to_xml'} value={formatDFEChain(script.config.web_runtime?.data_formatting?.chain)}
-                  onChange={e => updateField('config.web_runtime', {
+              <label data-catalog-path="config.web_runtime.data_formatting.chain" className="full-width">
+                <span>{runtimeConfigFieldDisplayLabel('config.web_runtime.data_formatting.chain')}</span>
+                <ParsedDraftTextarea rows={4} placeholder={'base64\ngzip mode=decode\njson_to_xml'} value={script.config.web_runtime?.data_formatting?.chain}
+                  parse={parseDFEChain} format={formatDFEChain}
+                  onValue={chain => updateField('config.web_runtime', {
                     ...script.config.web_runtime,
                     data_formatting: {
                       ...script.config.web_runtime?.data_formatting,
-                      chain: parseDFEChain(e.target.value),
+                      chain,
                     },
                   })} />
               </label>
             </div>
           </div>
+          </>}
         </div>
       )}
     </div>

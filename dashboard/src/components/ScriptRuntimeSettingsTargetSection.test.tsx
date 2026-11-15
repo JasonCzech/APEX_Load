@@ -54,6 +54,19 @@ describe('ScriptConfigRuntimeSection', () => {
     expect(editable.onUpdateProtocol).toHaveBeenCalledWith('soap')
   })
 
+  it('offers a stored script with the unrunnable https protocol a change to HTTP', () => {
+    const handlers = mount(script('https', { base_url: 'https://api.example.test' }, { actions: [{ type: 'http_get', name: 'Home', target: '/' }] }))
+    const notice = container.querySelector('[data-testid="legacy-protocol-notice"]')!
+    expect(notice.textContent).toContain('not a runnable protocol')
+    act(() => {
+      notice.querySelector('button')!.click()
+    })
+    expect(handlers.onUpdateProtocol).toHaveBeenCalledWith('http')
+
+    mount(script('http', { base_url: 'https://api.example.test' }))
+    expect(container.querySelector('[data-testid="legacy-protocol-notice"]')).toBeNull()
+  })
+
   it('shows no base URL for a protocol that addresses its own target', () => {
     mount(script('kafka'))
     expect(container.querySelector('[data-author-field="base_url"]')).toBeNull()
@@ -76,6 +89,25 @@ describe('ScriptConfigRuntimeSection', () => {
     const declared = container.querySelector<HTMLDetailsElement>('[data-testid="native-services-disclosure"]')!
     expect(declared.open).toBe(true)
     expect(declared.querySelector('summary')?.textContent).toBe('Native script services 1 live-table declaration')
+  })
+
+  it('shows imported JMeter metadata and sampler schedules as read-only values', () => {
+    mount(script('kafka', {
+      jmeter: { profile: 'jmeter-5', source_plan_id: 'plan-1', source_group_id: 'tg-orders', timezone: 'Europe/Berlin' },
+      sampler_schedules: [{ id: 'orders-rate', segments: [{ start_rps: 5, end_rps: 20, duration_seconds: 60 }, { start_rps: 20, end_rps: 20, duration_seconds: 30 }] }],
+    }))
+    const metadata = container.querySelector('[data-testid="readonly-schedule-metadata"]')!
+    expect(metadata.textContent).toContain('Source timezone')
+    expect(metadata.textContent).toContain('Europe/Berlin')
+    expect(metadata.textContent).toContain('tg-orders')
+    expect(metadata.textContent).toContain('orders-rate')
+    expect(metadata.textContent).toContain('2 segments, 1 min 30 s, 5–20 requests/s')
+    expect(metadata.querySelector('input, select, textarea, button')).toBeNull()
+  })
+
+  it('shows no metadata list for a script without imported JMeter settings', () => {
+    mount(script('http'))
+    expect(container.querySelector('[data-testid="readonly-schedule-metadata"]')).toBeNull()
   })
 })
 

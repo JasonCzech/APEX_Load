@@ -231,10 +231,14 @@ describe('canonicalRuntimeTaxonomy navigation parity with section availability',
         .map(field => getRuntimeFieldLocation(field.path, protocol))
         .filter((location): location is NonNullable<typeof location> => location !== null)
       if (rendered.length === 0) continue
+      // The group is the page: it shows every panel holding its settings (a
+      // Kafka script's Target & identity shows Script configuration and Kafka).
       const destination = getCanonicalGroupDestination(group.id, protocol)
-      const opensOne = rendered.some(location => location.section === destination.section
-        && (location.section !== 'http' || location.httpTransportTab === destination.httpTransportTab))
-      expect(opensOne, `${group.id} -> ${destination.section}${destination.httpTransportTab ? `/${destination.httpTransportTab}` : ''}`).toBe(true)
+      const panels = getCanonicalGroupPanels(group.id, protocol)
+      expect(panels.some(panel => panel.section === destination.section), `${group.id}: destination ${destination.section} is one of its panels`).toBe(true)
+      const opensOne = rendered.some(location => panels.some(panel => panel.section === location.section
+        && (location.section !== 'http' || panel.httpTransportTab === location.httpTransportTab)))
+      expect(opensOne, `${group.id} -> ${panels.map(panel => panel.section).join(', ')}`).toBe(true)
     }
   })
 
@@ -270,9 +274,14 @@ describe('canonicalRuntimeTaxonomy navigation parity with section availability',
   })
 
   it('places every HTTP transport tab in exactly one group', () => {
-    for (const tab of HTTP_TRANSPORT_TAB_OPTIONS) {
+    for (const tab of HTTP_TRANSPORT_TAB_OPTIONS.filter(option => option.id !== 'browser')) {
       const owners = CANONICAL_RUNTIME_GROUP_IDS.filter(groupId => isLocationInCanonicalGroup(groupId, 'http', tab.id))
       expect(owners, tab.id).toHaveLength(1)
+    }
+    // The Playwright tab is shared: a browser script's transport, security and
+    // session pills all land on it.
+    for (const groupId of ['transport_connections', 'security_proxy_auth', 'protocol_behavior_session'] as const) {
+      expect(isLocationInCanonicalGroup(groupId, 'http', 'browser'), groupId).toBe(true)
     }
     // The SOAP section is shared by Security (WS-Security) and Protocol behavior (envelope).
     expect(isLocationInCanonicalGroup('security_proxy_auth', 'soap')).toBe(true)

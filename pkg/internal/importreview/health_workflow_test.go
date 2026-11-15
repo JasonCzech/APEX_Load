@@ -3,6 +3,8 @@ package importreview
 import (
 	"encoding/json"
 	"reflect"
+	"slices"
+	"strings"
 	"testing"
 
 	"github.com/jasonczech/apexload/pkg/dsl"
@@ -96,5 +98,25 @@ func TestSharedAuthoringHealthPreservesWarningsAndWireShape(t *testing.T) {
 	}
 	if len(wire) != 3 || wire["score"] == nil || wire["status"] == nil || wire["inputs"] == nil {
 		t.Fatalf("health wire changed: %s", body)
+	}
+}
+
+// A script set through the API or the source view gets the same advisories
+// Author shows: HAR capture on SLA breach with no threshold keeps no HAR, and
+// a legacy https protocol cannot run.
+func TestValidationWarningsFlagHARSLABreachWithoutThresholdAndLegacyProtocol(t *testing.T) {
+	script := &dsl.Script{Protocol: "browser", Config: dsl.ScriptConfig{Browser: dsl.BrowserConfig{HARCapture: "on_sla_breach"}}}
+	if !slices.Contains(ValidationWarnings(script), dsl.BrowserHARSLAThresholdWarning(script)) {
+		t.Fatalf("HAR threshold advisory missing: %#v", ValidationWarnings(script))
+	}
+	script.Config.Browser.HARSLAThresholdMs = 1500
+	for _, warning := range ValidationWarnings(script) {
+		if strings.Contains(warning, "har_sla_threshold_ms") {
+			t.Fatalf("threshold set, still warned: %q", warning)
+		}
+	}
+	legacy := &dsl.Script{Protocol: "https"}
+	if !slices.Contains(ValidationWarnings(legacy), dsl.LegacyProtocolSpellingWarning(legacy)) {
+		t.Fatalf("legacy protocol advisory missing: %#v", ValidationWarnings(legacy))
 	}
 }

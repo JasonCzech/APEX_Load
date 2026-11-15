@@ -1633,6 +1633,7 @@ describe('NewTestPage', () => {
     expect(scriptGroupsTableText).toContain('Duration driven')
     expect(scriptGroupsTableText).toContain('Script timing')
     expect(scriptGroupsTableText).toContain('Script think time')
+    // The scenario row sets log level standard.
     expect(scriptGroupsTableText).toContain('Standard')
     expect(scriptGroupsTableText).toContain('Per iteration')
     // The group section pins snapshot; continue-on-error is resolved by the enabled policy.
@@ -2395,7 +2396,7 @@ describe('NewTestPage', () => {
     const scriptGroupRow = Array.from(container.querySelectorAll('.new-test-script-row')).find(row => row.textContent?.includes('Checkout')) as HTMLTableRowElement | undefined
     // `{}` states no continue-on-error, so the enabled-by-default policy applies.
     expect(scriptGroupRow?.textContent).toContain('Continue / No snapshot')
-    expect(scriptGroupRow?.textContent).not.toContain('Script value')
+    expect(scriptGroupRow?.textContent).not.toContain('Script value snapshot')
 
     await act(async () => {
       scriptGroupRow?.dispatchEvent(new MouseEvent('click', { bubbles: true }))
@@ -2661,6 +2662,11 @@ describe('NewTestPage', () => {
       expect(selectedText(logLevel)).toBe('Inherit (Extended)')
       expect(autoTransactions?.value).toBe('')
       expect(selectedText(autoTransactions)).toBe('Inherit (Per action)')
+      // The group table agrees with the dialog once the script is read, never 'Standard' / 'None'.
+      const tableText = container.querySelector('.new-test-script-table')?.textContent || ''
+      expect(tableText).toContain('Script value (Extended)')
+      expect(tableText).toContain('Script value (Per action)')
+      expect(tableText).not.toContain('Standard')
     })
 
     it('resets a v1 group log level to inherited without pinning the rest of its log section', async () => {

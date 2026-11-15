@@ -158,9 +158,12 @@ describe('ScriptRuntimeSettingsView Browser Emulation', () => {
       }),
       { activeSection: 'http', activeHTTPTransportTab: 'session_cache' },
     )
-    const checkboxes = Array.from(container.querySelectorAll<HTMLInputElement>('input[type="checkbox"]'))
-    const simulate = checkboxes.find(cb => cb.closest('label')?.textContent?.includes('Enable HTTP response cache'))
-    act(() => { simulate?.click() })
+    const simulate = container.querySelector<HTMLSelectElement>('[data-catalog-path="config.http.cache_enabled"] select')!
+    expect(simulate.value).toBe('true')
+    act(() => {
+      simulate.value = 'false'
+      simulate.dispatchEvent(new Event('change', { bubbles: true }))
+    })
     // The children must be cleared alongside the parent, not stranded true+disabled.
     const lastCall = onUpdateField.mock.calls[onUpdateField.mock.calls.length - 1]
     const cache = (lastCall?.[1] as { cache?: Record<string, unknown> }).cache ?? {}
@@ -177,9 +180,8 @@ describe('ScriptRuntimeSettingsView Browser Emulation', () => {
       }),
       { activeSection: 'http', activeHTTPTransportTab: 'session_cache' },
     )
-    const simulateCheckbox = () => Array.from(container.querySelectorAll<HTMLInputElement>('input[type="checkbox"]'))
-      .find(cb => cb.closest('label')?.textContent?.includes('Enable HTTP response cache'))!
-    expect(simulateCheckbox().checked).toBe(false)
+    const simulateSelect = () => container.querySelector<HTMLSelectElement>('[data-catalog-path="config.http.cache_enabled"] select')!
+    expect(simulateSelect().value).toBe('false')
 
     render(
       httpScript({
@@ -188,7 +190,7 @@ describe('ScriptRuntimeSettingsView Browser Emulation', () => {
       }),
       { activeSection: 'http', activeHTTPTransportTab: 'session_cache' },
     )
-    expect(simulateCheckbox().checked).toBe(true)
+    expect(simulateSelect().value).toBe('true')
   })
 
   it('unsets specific mode when the browser is reverted to Engine default', () => {

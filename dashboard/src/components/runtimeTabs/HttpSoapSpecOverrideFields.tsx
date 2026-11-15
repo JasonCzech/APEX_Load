@@ -1,17 +1,23 @@
 import { Fragment, type ReactNode } from 'react'
 
 import { INHERIT_NOT_SET, inheritedPlaceholder as inh } from '../runtimeFieldParsers'
+import { ParsedDraftInput } from '../ParsedDraftText'
 import { MaskedTextOverrideInput, SecretOverrideInput, TriStateOverrideSelect } from '../runtime-settings/ScenarioOverrideFields'
 import { ScriptValueInheritText } from '../runtime-settings/inheritedScriptValue'
 import { useInheritsUnknownScriptValue } from '../runtime-settings/inheritedScriptValueState'
 import { editorRuntimeFieldLabel } from '../runtime-settings/effectiveRuntimeSummaryModel'
 import {
   httpSoapSharedControlPaths,
+  httpSoapSpecDefaultOn,
   requireHttpSoapOverrideFieldSpec,
   type HttpSoapOverrideFieldSpec,
   type HttpSoapOverrideTab,
 } from '../runtime-settings/httpSoapOverrideFieldSpecs'
 import { DurationHint } from '../MillisecondsInput'
+
+/** A comma-separated list: trimmed, non-empty entries. */
+const parseCommaEntries = (text: string): string[] => text.split(',').map(entry => entry.trim()).filter(Boolean)
+const formatCommaEntries = (entries: string[]): string => entries.join(', ')
 
 /** The select value for a spec's explicitEmptyLabel choice; the select's own "" is Inherit. */
 const EXPLICIT_EMPTY_OPTION = '__explicit_empty__'
@@ -108,9 +114,10 @@ function specControl({ spec, label, ctx }: SpecControlProps): ReactNode {
       )
     }
     case 'tri': {
-      const inheritedOn = spec.defaultOn ? inherited !== false : Boolean(inherited)
+      const defaultOn = httpSoapSpecDefaultOn(path)
+      const inheritedOn = defaultOn ? inherited !== false : Boolean(inherited)
       const effective = ctx.effectiveAt(path)
-      const effectiveOn = spec.defaultOn ? effective !== false : Boolean(effective)
+      const effectiveOn = defaultOn ? effective !== false : Boolean(effective)
       return (
         <div data-http-soap-spec={path}>
           <TriStateOverrideSelect label={label} value={ctx.boolOverride(path)}
@@ -139,11 +146,8 @@ function specControl({ spec, label, ctx }: SpecControlProps): ReactNode {
       const inheritedList = Array.isArray(inherited) ? inherited.map(String).join(', ') : undefined
       return (
         <label data-http-soap-spec={path}><span>{label}</span>
-          <input className="settings-input" type="text" value={list.join(', ')}
-            onChange={event => {
-              const entries = event.target.value.split(',').map(entry => entry.trim()).filter(Boolean)
-              ctx.setPath(path, entries.length ? entries : undefined)
-            }}
+          <ParsedDraftInput className="settings-input" type="text" value={list} parse={parseCommaEntries} format={formatCommaEntries}
+            onValue={entries => ctx.setPath(path, entries.length ? entries : undefined)}
             placeholder={inh(inheritedList)} />
           {spec.example && <small className="form-hint" data-field-example={path}>For example {spec.example}</small>}
         </label>

@@ -1376,6 +1376,18 @@ func (tr *TestRunner) buildManagedTestLocked(req CreateTestRequest, id string, s
 			}
 		}
 	}
+	if req.clientAuthoredRuntime && req.runtimeSecretReconcileErr == nil {
+		// A browser group ignores the HTTP replay's proxy, TLS, credentials
+		// and timeouts: a run may not set a new one there. Values the source
+		// scenario or revised run already holds keep loading, whichever of
+		// its rows holds them (a run may swap a group's script or rename it).
+		held := append(storedScenarioRuntimeRows(tr.scenarios[req.ScenarioID]), managedTestRuntimeRows(revisionSource)...)
+		if err := tr.rejectBrowserInertGroupHTTPWritesLocked(req.Groups, func(int) []*RuntimeSettingsOverride {
+			return held
+		}); err != nil {
+			return nil, err
+		}
+	}
 	archiveScripts := []string{tr.resolveRefKeyLocked(req.ScriptID)}
 	for _, group := range req.Groups {
 		archiveScripts = append(archiveScripts, tr.resolveRefKeyLocked(group.ScriptID))

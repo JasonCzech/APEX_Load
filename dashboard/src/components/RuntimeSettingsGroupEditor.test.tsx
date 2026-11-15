@@ -204,7 +204,7 @@ describe('RuntimeSettingsGroupEditor', () => {
     expect(container.textContent || '').not.toContain('Fixed delay · 500 ms')
   })
 
-  it('shows HTTP Transport + Web/HTTP tabs for http and browser groups, hidden for other protocols', () => {
+  it('shows HTTP Transport for http groups, the Playwright browser for browser groups, and Web/HTTP for both', () => {
     const groups: RuntimeEditorGroup[] = [
       // Known steps without ws_* steps: no WebSocket tab for the HTTP group.
       { name: 'Api', scriptId: 's1', protocol: 'http', scriptActions: [] },
@@ -227,11 +227,12 @@ describe('RuntimeSettingsGroupEditor', () => {
     expect(panelsIn('transport_connections')).toEqual(['http'])
     expect(panelsIn('errors_logging_diagnostics')).toEqual(['error_handling', 'redaction_rules'])
 
-    render(1) // browser — HTTP transport (with the Playwright browser) + Web/HTTP still show
+    render(1) // browser — the Playwright browser and Web/HTTP; no HTTP transport panel
     // The Playwright browser's settings sit in the groups the catalog files them under.
-    expect(panelsIn('protocol_behavior_session')).toEqual(['http', 'browser', 'web_http'])
+    expect(panelsIn('protocol_behavior_session')).toEqual(['browser', 'web_http'])
     expect(panelsIn('target_identity')).toEqual(['target', 'env', 'browser'])
-    expect(panelsIn('transport_connections')).toEqual(['http', 'browser'])
+    expect(panelsIn('transport_connections')).toEqual(['browser'])
+    expect(panelsIn('security_proxy_auth')).not.toContain('http')
     expect(panelsIn('errors_logging_diagnostics')).toEqual(['error_handling', 'redaction_rules', 'browser'])
 
     render(2) // grpc — HTTP panels hidden, its own gRPC settings shown in each of their groups
@@ -2413,6 +2414,11 @@ describe('RuntimeSettingsGroupEditor', () => {
 
     render(last)
     clickTab('Error handling')
+    // The compact callback row beside the groups shows its provenance and a reset, like the tab control.
+    const compact = container.querySelector('.runtime-apply-row [data-override-path="websocket.callback_interval_ms"]')
+    expect(compact).toBeTruthy()
+    expect(compact?.querySelector('.repository-status-pill')?.textContent).toBe('Scenario default')
+    expect(compact?.querySelector('button[aria-label="Reset Callback dispatch interval (ms) to inherited"]')).toBeTruthy()
     act(() => setSelectValue(findLabeledControl<HTMLSelectElement>('Continue iteration on action error', 'select'), 'false'))
     last = onChange.mock.calls[onChange.mock.calls.length - 1]?.[1] as ScenarioRuntimeSettingsDraft
     // The scripts' retries, delays and the rest of each section keep applying.

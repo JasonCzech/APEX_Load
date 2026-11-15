@@ -9,6 +9,7 @@
 import { type RuntimeBrowserSettings, type RuntimeJavaVuserSettings, type RuntimeSettingsOverride, type ScenarioRuntimeSettingsDraft } from '../types'
 import { type PartialRuntimeSettingsOverride, type RuntimeProtocolOverrideSections, type RuntimeProtocolSectionKey } from '../types/runtimeSettings'
 import { type BrowserConfig, type BrowserEmulationConfig, type ErrorHandlingConfig, type HTTPConfig, type LogConfig, type PacingConfig, type RunLogicConfig, type ScriptConfig, type ScriptResultsConfig, type SOAPConfig, type ThinkTimeConfig, type WebRuntimeConfig, type WebSocketConfig } from '../types/scripts'
+import { runtimeConfigField } from '../types/generated/runtimeConfigCatalog'
 import { formatBrowserRuntimeSummary } from './browserRuntimeSummary'
 import { formatHTTPVersion } from './httpVersionModel'
 import { formatMillisecondsRangeWithHint, formatMillisecondsWithHint, formatPacingTiming, formatThinkTimeMean } from './runtimeTiming'
@@ -254,11 +255,14 @@ function isHTTPProtocol(protocol?: string): boolean {
 
 /**
  * Exchange capture (results.message_detail) records HTTP-family exchanges; the
- * engine refuses sampled and adaptive capture for any other protocol. Mirrors
- * the backend fieldApplicableForProtocol("results.message_detail").
+ * engine refuses sampled and adaptive capture for any other protocol, the
+ * legacy https, web and web_http spellings included. Read from the catalog
+ * row's protocols, as dsl.MessageDetailCaptureSupported (which the backend
+ * fieldApplicableForProtocol("results.message_detail") and the engine call) is.
  */
 export function isExchangeCaptureApplicable(protocol?: string): boolean {
-  return isHTTPProtocol(protocol)
+  const protocols = runtimeConfigField('config.results.message_detail.mode')?.protocols ?? []
+  return protocols.includes(runtimeProtocolFamily(protocol))
 }
 
 // config.base_url's catalog protocols (pkg/dsl protoBaseURL): the adapters
@@ -285,6 +289,18 @@ export function isBaseURLApplicable(protocol?: string): boolean {
  * under HTTP Transport.
  */
 export function isBrowserEmulationTabApplicable(protocol?: string): boolean {
+  return isHTTPProtocol(protocol)
+}
+
+/**
+ * The HTTP transport panels (request defaults, session and cache, connection,
+ * timeouts, TLS, proxy, authentication) are for HTTP-family groups. A browser
+ * group takes its proxy, credentials, certificates and timeouts from
+ * config.browser; the http override section still applies to it for the one
+ * row it honors (HTTP errors as warnings), which its Browser (Playwright)
+ * sub-section edits.
+ */
+export function isHttpTransportTabApplicable(protocol?: string): boolean {
   return isHTTPProtocol(protocol)
 }
 
@@ -341,8 +357,9 @@ export function isRuntimeFieldApplicable(field: RuntimeFieldKey, protocol?: stri
     case 'browser_config':
       return isBrowser
     case 'http':
-      // HTTP transport (which now also hosts the browser-emulation settings in the
-      // editor) applies to HTTP-family protocols AND the browser protocol.
+      // HTTP transport applies to HTTP-family protocols; the browser protocol
+      // reads only HTTP errors as warnings from it (browserReadHTTP), so the
+      // section stays applicable there for that row.
       return isHTTPProtocol(protocol) || isBrowser
     case 'results':
       // Property analytics and CSV exports run for every protocol; exchange

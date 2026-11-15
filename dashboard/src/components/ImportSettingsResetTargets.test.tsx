@@ -200,15 +200,23 @@ describe('import setting reset targets for credential-bearing URLs', () => {
 })
 
 describe('guided TLS repair resets', () => {
- it('shows no reset before an edit when the draft leaves the TLS range unset', async () => {
+ it('queues the shown TLS range when editing begins on a draft that leaves it unset, and resets it to default', async () => {
   const draft = draftWith({})
   await act(async () => root.render(<ImportSettingsProvider script={draft} disabled={false} onApplied={vi.fn()} onBusyChange={vi.fn()}>
    <ImportIssueRuntimeEditor script={draft} migrationPending={false} tlsOnly />
   </ImportSettingsProvider>))
+  // Outside editing the recommended range is shown, not applied.
+  expect(container.textContent).toContain('1.2')
+  expect(container.querySelectorAll('.import-setting-reset-actions button')).toHaveLength(0)
   const edit = Array.from(container.querySelectorAll<HTMLButtonElement>('button')).find(item => item.textContent?.startsWith('Edit ') && item.textContent.endsWith(' here'))!
   await act(async () => edit.click())
-  const selects = Array.from(container.querySelectorAll<HTMLSelectElement>('select'))
-  expect(selects.map(select => select.value)).toEqual(['1.2', '1.3'])
-  expect(container.querySelectorAll('.import-setting-reset-actions button')).toHaveLength(0)
+  const selects = () => Array.from(container.querySelectorAll<HTMLSelectElement>('select'))
+  expect(selects().map(select => select.value)).toEqual(['1.2', '1.3'])
+  // The queued range is a pending change, so each bound can go back to the default.
+  const resets = Array.from(container.querySelectorAll<HTMLButtonElement>('.import-setting-reset-actions button'))
+  expect(resets.map(button => button.textContent)).toEqual(['Reset to default', 'Reset to default'])
+  await act(async () => resets[0].click())
+  // Back to the default is what the control shows; only the other bound stays queued.
+  expect(selects().map(select => select.value)).toEqual(['', '1.3'])
  })
 })

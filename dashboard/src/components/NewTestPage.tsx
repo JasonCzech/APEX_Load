@@ -3755,7 +3755,7 @@ export default function NewTestPage({ activeApplication: workspaceApplication, a
                         const sourceGroup = scenario.scripts[index] || group
                         const key = groupOverrideKey(sourceGroup)
                         const override = groupRunOverrides[key]
-                        const runtimeValues = buildGroupRuntimeTableValues(sourceGroup, scenario, runDefaultOverrides, override, groupScriptConfigs[sourceGroup.script_id] ?? undefined)
+                        const runtimeValues = buildGroupRuntimeTableValues(sourceGroup, scenario, runDefaultOverrides, override, groupScriptConfigs[sourceGroup.script_id] ?? undefined, runtimeEngineDefaults)
                         const rowOverridden = hasGroupOverrideValues(override)
                         return (
                           <tr

@@ -78,3 +78,56 @@ describe('renderProtocolOverrideFields run secret hint', () => {
   })
 })
 
+describe('renderProtocolOverrideFields provider and mode fields', () => {
+  let container: HTMLDivElement
+  let root: Root
+
+  beforeEach(() => {
+    container = document.createElement('div')
+    document.body.appendChild(container)
+    root = createRoot(container)
+  })
+
+  afterEach(() => {
+    act(() => root.unmount())
+    container.remove()
+  })
+
+  const shownPaths = (section: 'jms' | 'eventhubs' | 'network', protocols: string[], effective: Record<string, unknown> = {}, overriddenPaths: string[] = []) => {
+    act(() => root.render(<>{renderProtocolOverrideFields({
+      section,
+      protocols,
+      effectiveAt: path => effective[path],
+      inheritedAt: path => effective[path],
+      overridden: path => overriddenPaths.includes(path),
+      overrideValue: () => undefined,
+      edit: () => {},
+      renderField: (path, _label, control) => <div key={path} data-path={path}>{control}</div>,
+    })}</>))
+    return Array.from(container.querySelectorAll('[data-path]')).map(node => node.getAttribute('data-path'))
+  }
+
+  it('offers the Solace message VPN to Solace groups only, unless this layer overrides it', () => {
+    expect(shownPaths('jms', ['jms-solace'])).toContain('jms.message_vpn')
+    expect(shownPaths('jms', ['jms-servicebus'])).not.toContain('jms.message_vpn')
+    expect(shownPaths('jms', ['jms-servicebus'], {}, ['jms.message_vpn'])).toContain('jms.message_vpn')
+    expect(shownPaths('jms', ['jms-servicebus'])).toContain('jms.subscription')
+    expect(shownPaths('jms', ['jms-solace'])).not.toContain('jms.subscription')
+  })
+
+  it('offers Event Hubs processor and exclusive fields only in their consumer mode', () => {
+    const observer = shownPaths('eventhubs', ['eventhubs'])
+    expect(observer).not.toContain('eventhubs.checkpoint_container_url')
+    expect(observer).not.toContain('eventhubs.processor_max_partitions')
+    expect(observer).not.toContain('eventhubs.owner_level')
+    const processor = shownPaths('eventhubs', ['eventhubs'], { 'eventhubs.consumer_mode': 'processor' })
+    expect(processor).toEqual(expect.arrayContaining(['eventhubs.checkpoint_container_url', 'eventhubs.processor_max_partitions', 'eventhubs.tail_poll_interval_ms']))
+    expect(processor).not.toContain('eventhubs.owner_level')
+    expect(shownPaths('eventhubs', ['eventhubs'], { 'eventhubs.consumer_mode': 'exclusive' })).toContain('eventhubs.owner_level')
+  })
+
+  it('offers the SMTP sender and recipients only to an SMTP network target', () => {
+    expect(shownPaths('network', ['network'], { 'network.subprotocol': 'tcp' })).not.toContain('network.from')
+    expect(shownPaths('network', ['network'], { 'network.subprotocol': 'smtp' })).toEqual(expect.arrayContaining(['network.from', 'network.to']))
+  })
+})

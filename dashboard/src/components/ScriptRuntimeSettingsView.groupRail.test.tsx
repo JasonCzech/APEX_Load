@@ -5,7 +5,8 @@ import { afterEach, beforeEach, describe, expect, it } from 'vitest'
 import type { ScriptConfig, ScriptDefinition } from '../types/scripts'
 import type { HTTPTransportTabId, RuntimeSettingsSectionId } from './scriptEditorRuntimeSettingsModel'
 import { ScriptRuntimeSettingsView } from './ScriptRuntimeSettingsView'
-import { CANONICAL_RUNTIME_GROUP_IDS, catalogFieldsForProtocol, getCanonicalRuntimeGroup } from './runtime-settings/canonicalRuntimeTaxonomy'
+import { CANONICAL_RUNTIME_GROUP_IDS, catalogFieldsForProtocol, catalogFieldsForScript, getCanonicalRuntimeGroup } from './runtime-settings/canonicalRuntimeTaxonomy'
+import { isGoverningRuntimeControl } from './runtime-settings/focusRuntimeSettingControl'
 import { runtimeConfigField } from '../types/generated/runtimeConfigCatalog'
 
 ;(globalThis as typeof globalThis & { IS_REACT_ACT_ENVIRONMENT?: boolean }).IS_REACT_ACT_ENVIRONMENT = true
@@ -414,6 +415,59 @@ describe('ScriptRuntimeSettingsView canonical group rail', () => {
     expect(rendered).not.toContain('config.browser.engine')
   })
 
+  it('offers a browser script no HTTP transport panel and keeps the shared settings it honors on the Playwright tab', () => {
+    act(() => {
+      root.render(<AuthorView script={{ ...baseScript, protocol: 'browser', config: { base_url: 'https://shop.example.test', browser: { engine: 'chromium' } } }} />)
+    })
+    const httpPanels = ['request-defaults', 'session-cache', 'connection', 'timeouts', 'tls', 'proxy', 'authentication']
+    const rendered = new Set<string>()
+    for (const groupId of CANONICAL_RUNTIME_GROUP_IDS) {
+      act(() => {
+        pill(groupId)?.click()
+      })
+      for (const panel of httpPanels) {
+        expect(container.querySelector(`#http-transport-panel-${panel}`), `${groupId}: ${panel}`).toBeNull()
+      }
+      // Nothing points to an HTTP panel the browser script does not have.
+      expect(container.querySelector('[data-testid^="runtime-group-pointer-http-"]'), groupId).toBeNull()
+      container.querySelectorAll('[data-active-canonical-group] [data-catalog-path]').forEach(element => {
+        rendered.add(element.getAttribute('data-catalog-path')!)
+      })
+    }
+    expect([...rendered].filter(path => path.startsWith('config.http.'))).toEqual(['config.http.http_errors_as_warnings'])
+    expect(rendered).toContain('config.browser_emulation.cache.new_user_each_iteration')
+    expect(rendered).toContain('config.browser_emulation.cache.clear_cache_for_new_user')
+    // The shared settings sit on the Playwright tab under Protocol behavior & session.
+    act(() => {
+      pill('protocol_behavior_session')?.click()
+    })
+    const browserPanel = container.querySelector('#http-transport-panel-browser')
+    expect(browserPanel?.querySelector('[data-catalog-path="config.http.http_errors_as_warnings"]')).toBeTruthy()
+    expect(browserPanel?.querySelector('[data-catalog-path="config.browser_emulation.cache.new_user_each_iteration"]')).toBeTruthy()
+    // The Web HTTP/HTML section keeps the download filters and network
+    // emulation the browser applies, and drops the HTTP proxy pointer.
+    expect(container.querySelector('[data-testid="web-runtime-canonical-proxy-note"]')).toBeNull()
+    expect(container.querySelector('[data-testid="web-runtime-source-ips"]')).toBeNull()
+    expect(container.querySelector('[data-catalog-path="config.web_runtime.network_simulation.mode"], [data-runtime-section="web_runtime"]')).toBeTruthy()
+  })
+
+  it('writes a browser script\'s HTTP errors as warnings to config.http from the Playwright tab', () => {
+    act(() => {
+      root.render(<AuthorView script={{ ...baseScript, protocol: 'browser', config: { base_url: 'https://shop.example.test', browser: { engine: 'chromium' } } }} />)
+    })
+    act(() => {
+      pill('protocol_behavior_session')?.click()
+    })
+    const select = container.querySelector<HTMLSelectElement>('#http-transport-panel-browser [data-catalog-path="config.http.http_errors_as_warnings"] select')
+    expect(select).toBeTruthy()
+    act(() => {
+      const setter = Object.getOwnPropertyDescriptor(window.HTMLSelectElement.prototype, 'value')?.set
+      setter?.call(select!, 'true')
+      select!.dispatchEvent(new Event('change', { bubbles: true }))
+    })
+    expect(container.querySelector<HTMLSelectElement>('#http-transport-panel-browser [data-catalog-path="config.http.http_errors_as_warnings"] select')?.value).toBe('true')
+  })
+
   // Every control an Author panel renders sits in the group the catalog files
   // its setting under, sub-groups of a shared panel included (the Playwright
   // tab spans five groups, the Java VUser section two).
@@ -456,9 +510,104 @@ describe('ScriptRuntimeSettingsView canonical group rail', () => {
     expect(misplaced).toEqual([])
   })
 
-  // A browser setting the Author view has no control for (session strategy,
-  // geolocation, the HAR SLA) is edited in the script source: search never
-  // offers it, so a hit always lands on a rendered control.
+  // Every setting Author search offers opens a group that renders its control
+  // (data-catalog-path, so the hit can take focus) or, while the current mode
+  // hides it, the mode control that reveals it. A setting with no Author
+  // control is not offered (PATHS_WITHOUT_PANEL, clear-only rows).
+  const sweepConfigs: Record<string, Partial<ScriptConfig>> = {
+    ...placementConfigs,
+    'jms-ibmmq': { jms: {} } as Partial<ScriptConfig>,
+    'jms-servicebus': { jms: {} } as Partial<ScriptConfig>,
+  }
+  it.each(Object.keys(sweepConfigs))('lands every %s Author search hit on a control in the group search opens', protocol => {
+    act(() => {
+      root.render(<AuthorView script={{ ...baseScript, protocol, config: { base_url: 'https://x.test', ...sweepConfigs[protocol] } as ScriptConfig }} />)
+    })
+    const renderedIn = new Map<string, string[]>()
+    for (const groupId of CANONICAL_RUNTIME_GROUP_IDS) {
+      act(() => {
+        pill(groupId)?.click()
+      })
+      renderedIn.set(groupId, Array.from(container.querySelectorAll('[data-active-canonical-group] [data-catalog-path]')).map(element => element.getAttribute('data-catalog-path')!.replace(/^config\./, '')))
+    }
+    const deadEnds = catalogFieldsForScript(protocol, 'author').filter(field => {
+      const target = field.path.replace(/^config\./, '')
+      return !(renderedIn.get(field.group) ?? []).some(path => path === target || path.startsWith(`${target}.`) || target.startsWith(`${path}.`) || isGoverningRuntimeControl(path, target))
+    }).map(field => `${field.path}@${field.group}`)
+    expect(deadEnds).toEqual([])
+  })
+
+  it('focuses the mode control when a search hit is a setting the current mode hides', () => {
+    act(() => {
+      root.render(<AuthorView script={{ ...baseScript, config: { base_url: 'https://x.test', think_time: { type: 'fixed', mean_ms: 1000 } } }} />)
+    })
+    typeRailSearch(runtimeConfigField('config.think_time.std_ms')!.label!)
+    expect(visibleGroupIds()).toEqual(['think_time'])
+    act(() => {
+      pill('think_time')?.click()
+    })
+    expect(container.querySelector('[data-catalog-path="config.think_time.std_ms"]')).toBeNull()
+    expect((document.activeElement as HTMLElement | null)?.closest('[data-catalog-path]')?.getAttribute('data-catalog-path')).toBe('config.think_time.type')
+  })
+
+  it('focuses the workload model, not another mode control, for the in-flight limit of a closed workload', () => {
+    act(() => {
+      root.render(<AuthorView script={baseScript} />)
+    })
+    typeRailSearch(runtimeConfigField('config.run_logic.max_in_flight')!.label!)
+    expect(visibleGroupIds()).toEqual(['run_logic_pacing'])
+    act(() => {
+      pill('run_logic_pacing')?.click()
+    })
+    expect(container.querySelector('[data-catalog-path="config.run_logic.max_in_flight"]')).toBeNull()
+    expect((document.activeElement as HTMLElement | null)?.closest('[data-catalog-path]')?.getAttribute('data-catalog-path')).toBe('config.run_logic.workload_model')
+  })
+
+  it('does not treat an unrelated mode control in the same section as the one that reveals a setting', () => {
+    expect(isGoverningRuntimeControl('run_logic.termination_mode', 'run_logic.max_in_flight')).toBe(false)
+    expect(isGoverningRuntimeControl('run_logic.termination_mode', 'run_logic.block_scheduling')).toBe(false)
+    expect(isGoverningRuntimeControl('http.html_parse_mode', 'http.proxy.url')).toBe(false)
+    expect(isGoverningRuntimeControl('http.proxy_mode', 'http.proxy.url')).toBe(true)
+    expect(isGoverningRuntimeControl('think_time.type', 'think_time.std_ms')).toBe(true)
+  })
+
+  it('does not offer the imported run order Author only shows as a notice', () => {
+    const offered = new Set(catalogFieldsForScript('http', 'author').map(field => field.path))
+    expect(offered.has('config.run_logic.block_scheduling')).toBe(false)
+    expect(offered.has('config.run_logic.action_sequence')).toBe(false)
+    // The run blocks editor, which does set execution order, is still offered.
+    expect(offered.has('config.run_logic.blocks')).toBe(true)
+    act(() => {
+      root.render(<AuthorView script={baseScript} />)
+    })
+    for (const path of ['config.run_logic.block_scheduling', 'config.run_logic.action_sequence']) {
+      typeRailSearch(runtimeConfigField(path)!.label!)
+      expect(visibleGroupIds(), path).toEqual([])
+    }
+  })
+
+  it('offers an HTTP script WebSocket settings in search only once it has WebSocket steps', () => {
+    act(() => {
+      root.render(<AuthorView script={baseScript} />)
+    })
+    typeRailSearch(runtimeConfigField('config.websocket.callback_interval_ms')!.label!)
+    expect(visibleGroupIds()).toEqual([])
+  })
+
+  it('does not offer the imported JMeter metadata Author only shows as a notice', () => {
+    act(() => {
+      root.render(<AuthorView script={{ ...baseScript, protocol: 'kafka', config: { base_url: '', kafka: { brokers: ['b:9092'] } } as ScriptConfig }} />)
+    })
+    for (const path of ['config.jmeter.profile', 'config.jmeter.timezone', 'config.sampler_schedules']) {
+      typeRailSearch(runtimeConfigField(path)!.label!)
+      expect(visibleGroupIds(), path).toEqual([])
+    }
+  })
+
+  // A browser setting the Author view has no control for (the observer
+  // session, shown only as a read-only summary, and the HAR directory) is edited in
+  // the script source: search never offers it, so a hit always lands on a
+  // rendered control.
   it('offers in search only the browser settings the Author view renders, each in its catalog group', () => {
     act(() => {
       root.render(<AuthorView script={{ ...baseScript, protocol: 'browser', config: { base_url: 'https://x.test', browser: { engine: 'chromium' } } }} />)
@@ -477,12 +626,30 @@ describe('ScriptRuntimeSettingsView canonical group rail', () => {
       .filter(field => !rendered.has(`${field.path}@${field.group}`))
       .map(field => field.path)
     expect(deadEnds).toEqual([])
-    for (const path of ['config.browser.session.strategy', 'config.browser.geolocation.latitude', 'config.browser.har_sla_threshold_ms']) {
+    for (const path of ['config.browser.session.strategy', 'config.browser.har_artifact_dir']) {
       typeRailSearch(runtimeConfigField(path)!.label!)
       expect(visibleGroupIds(), path).toEqual([])
     }
+    typeRailSearch(runtimeConfigField('config.browser.geolocation.latitude')!.label!)
+    expect(visibleGroupIds()).toEqual(['target_identity'])
     typeRailSearch(runtimeConfigField('config.browser.proxy.server')!.label!)
     expect(visibleGroupIds()).toEqual(['security_proxy_auth'])
+  })
+
+  // Result diagnostics and observability the catalog offers in Author render
+  // where search sends them, so no hit lands on a panel without the setting.
+  it.each(['http', 'soap', 'java_http', 'kafka', 'jms-ibmmq', 'eventhubs'])('renders every %s result diagnostics and observability setting search offers', protocol => {
+    act(() => {
+      root.render(<AuthorView script={{ ...baseScript, protocol, config: { base_url: 'https://x.test' } as ScriptConfig }} />)
+    })
+    act(() => {
+      pill('errors_logging_diagnostics')?.click()
+    })
+    const rendered = new Set(Array.from(container.querySelectorAll('[data-active-canonical-group] [data-catalog-path]')).map(element => element.getAttribute('data-catalog-path')))
+    const offered = catalogFieldsForProtocol(protocol, 'author')
+      .filter(field => /^config\.(results\.(protocol_mix|csv_exports)|observability)\b/.test(field.path))
+    expect(offered.length).toBeGreaterThan(0)
+    expect(offered.filter(field => !rendered.has(field.path)).map(field => field.path)).toEqual([])
   })
 
   it('opens the JVM sharing search hit in Transport & connections with the choice on screen', () => {

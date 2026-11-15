@@ -1500,14 +1500,44 @@ export function selectedGeneratorCapacity(generators: SystemInventoryGenerator[]
   return generators.reduce((total, generator) => selected.has(generator.target) ? total + (generator.available_capacity || 0) : total, 0)
 }
 
-export function buildGroupRuntimeTableValues(group: ScenarioScriptGroup, scenario: StoredScenario, runDefaultOverrides: RunDefaultOverrides, override?: GroupRunOverride, scriptConfig?: ScriptConfig) {
+// The engine's own value (pkg/dsl defaults.go) when a row lists the path without one and the
+// engine defaults have not been read.
+const GROUP_TEXT_ENGINE_FALLBACK: Record<GroupInheritableTextField, string> = { log_level: 'Standard', auto_transactions: 'None' }
+
+/**
+ * The table's log level / auto transactions text: the value a row sets; else, when a row lists
+ * the path without a value (a v1 section that omits the leaf), the engine default it runs with;
+ * else the script's own setting, named once the script has been read.
+ */
+function groupRuntimeTextTableValue(
+  field: GroupInheritableTextField,
+  value: string | undefined | null,
+  group: ScenarioScriptGroup,
+  scenario: StoredScenario,
+  runDefaultOverrides: RunDefaultOverrides,
+  override?: GroupRunOverride,
+  scriptConfig?: ScriptConfig,
+  engineDefaults?: ScriptConfig,
+) {
+  if (value) return formatRuntimeText(value, '')
+  const path = GROUP_INHERITABLE_TEXT_PATHS[field]
+  const groupRow = mergeRuntimeSettingsForRun(group.runtime_settings, override?.runtime_settings)
+  const listed = runtimeLayerValue(path, groupRow).listed || runtimeLayerValue(path, runLevelRuntimeSettings(scenario, runDefaultOverrides)).listed
+  const inherited = groupInheritedRuntimeText(field, group, scenario, runDefaultOverrides, override, scriptConfig, engineDefaults)
+  if (listed) return formatRuntimeText(inherited, GROUP_TEXT_ENGINE_FALLBACK[field])
+  return scriptConfig && inherited ? `Script value (${formatRuntimeText(inherited, '')})` : 'Script value'
+}
+
+export function buildGroupRuntimeTableValues(group: ScenarioScriptGroup, scenario: StoredScenario, runDefaultOverrides: RunDefaultOverrides, override?: GroupRunOverride, scriptConfig?: ScriptConfig, engineDefaults?: ScriptConfig) {
   const runtime = effectiveGroupRuntimeSettings(group, scenario, runDefaultOverrides, override)
+  const textValue = (field: GroupInheritableTextField, value: string | undefined | null) =>
+    groupRuntimeTextTableValue(field, value, group, scenario, runDefaultOverrides, override, scriptConfig, engineDefaults)
   return {
     iterations: runtime.iterations === undefined ? 'Duration driven' : String(runtime.iterations),
     pacing: formatRuntimePacingTableValue(runtime.pacing, runtime.pacing_partial),
     thinkTime: formatRuntimeThinkTimeTableValue(runtime.think_time, runtime.think_time_partial),
-    logLevel: formatRuntimeText(runtime.log_level, 'Standard'),
-    autoTransactions: formatRuntimeText(runtime.auto_transactions, 'None'),
+    logLevel: textValue('log_level', runtime.log_level),
+    autoTransactions: textValue('auto_transactions', runtime.auto_transactions),
     errorHandling: formatRuntimeErrorHandlingTableValue(runtime.continue_on_error, runtime.snapshot_on_error, runtime.error_handling_pinned, scriptConfig?.error_handling?.continue_on_error),
     browser: formatRuntimeBrowserTableValue(runtime.browser),
   }

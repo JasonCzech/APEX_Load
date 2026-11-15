@@ -24,7 +24,7 @@ export default function ThinkTimePercentageInputs({ value, onChange, disabled = 
 }) {
   return <>{PERCENT_KEYS.map(key => {
     const label = PERCENT_LABELS[key]
-    const control = <label key={key}>
+    const control = <label key={key} data-catalog-path={`config.think_time.${key}`}>
       <span>{label}</span>
       <input className="settings-input" type="number" min={0} max={10000} step="any" disabled={disabled}
         value={value?.[key] ?? ''}

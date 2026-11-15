@@ -8,7 +8,6 @@ import type {
 import type {
   BrowserEmulationCatalog,
   BrowserEmulationConfig,
-  ContentCheckConfig,
   DFETransform,
   RunLogicBlock,
   RunLogicChild,
@@ -24,6 +23,7 @@ import {
   containerChildSteps,
   debugContainerKind,
 } from './scriptEditorWorkbench'
+import { createKafkaDraft } from './scriptDraftFactories'
 import { formatMillisecondsAsSecondsLabel } from './runtimeTiming'
 import { effectiveHttpProxyMode } from './proxyCredentialSecrets'
 import {
@@ -39,8 +39,9 @@ import {
 } from './scriptActionTemplates'
 
 export const SCRIPT_PROTOCOL_OPTIONS = [
+  // No 'https' choice: the engine registers no https protocol (TLS comes from
+  // the base URL's scheme), so an https script could not run.
   { value: 'http', label: 'HTTP API' },
-  { value: 'https', label: 'HTTPS API' },
   { value: 'java_http', label: 'Java over HTTP' },
   { value: 'soap', label: 'Web services (SOAP)' },
   { value: 'websocket', label: 'WebSocket' },
@@ -252,9 +253,13 @@ export const FALLBACK_BROWSER_EMULATION_CATALOG: BrowserEmulationCatalog = {
 // The 'browser' sub-tab edits config.browser.* (Playwright runtime) and is
 // shown only for browser-protocol scripts; HTTP-transport scripts use the
 // top-level Browser Emulation section instead so no field has two editors.
+// A browser script gets only the Playwright tab: the browser takes its proxy,
+// credentials, certificates and timeouts from config.browser and never reads
+// the HTTP transport panels. The shared settings it does honor (HTTP errors as
+// warnings, the new-user cache rows) render inside the Playwright tab.
 export function httpTransportTabIsAvailable(tab: HTTPTransportTabId, protocol: string): boolean {
-  if (tab === 'browser') return getRuntimeProtocolCapabilities(protocol).browser
-  return true
+  const browser = getRuntimeProtocolCapabilities(protocol).browser
+  return tab === 'browser' ? browser : !browser
 }
 
 export function formatBrowserEmulationSummary(emulation?: BrowserEmulationConfig | null): string {
@@ -264,6 +269,16 @@ export function formatBrowserEmulationSummary(emulation?: BrowserEmulationConfig
   if (emulation.browser_version) parts.push(emulation.browser_version)
   const label = parts.join(' ')
   return emulation.platform ? `${label} · ${emulation.platform}` : label
+}
+
+/**
+ * Whether a stored script protocol is a legacy HTTP spelling (https, web,
+ * web_http) no engine protocol is registered under: the run fails at start,
+ * and the script runs once its protocol is http (TLS follows the base URL).
+ */
+export function isUnrunnableLegacyHTTPProtocol(protocol?: string): boolean {
+  const normalized = (protocol || '').trim().toLowerCase()
+  return normalized === 'https' || normalized === 'web' || normalized === 'web_http'
 }
 
 export function formatScriptProtocolLabel(protocol: string): string {
@@ -359,71 +374,6 @@ export function parseLineList(value: string): string[] {
 // a non-empty line; trimming here would silently change a property value.
 export function parseExactLineList(value: string): string[] {
   return value.split(/\r?\n/).filter(line => line.length > 0)
-}
-
-export function formatContentChecks(value?: ContentCheckConfig[]): string {
-  return (value || [])
-    .map(check => {
-      const base = `${check.text || ''}|${check.scope || 'any_response'}|${check.fail_if_found === false ? 'false' : 'true'}`
-      const leftBoundary = check.left_boundary || ''
-      const rightBoundary = check.right_boundary || ''
-      if (check.case_insensitive !== undefined) {
-        return `${base}|${leftBoundary}|${rightBoundary}|${check.case_insensitive ? 'true' : 'false'}`
-      }
-      if (leftBoundary || rightBoundary) {
-        return `${base}|${leftBoundary}|${rightBoundary}`
-      }
-      return base
-    })
-    .join('\n')
-}
-
-export function parseContentChecks(value: string, existing?: ContentCheckConfig[]): ContentCheckConfig[] {
-  const lines = value
-    .split(/\r?\n/)
-    .map(line => line.trim())
-    .filter(Boolean)
-  const consumed = new Set<number>()
-
-  return lines.map((line, index) => {
-    const parts = line.split('|').map(part => part.trim())
-    const [text = '', scope = '', failIfFound = ''] = parts
-    const parsed: ContentCheckConfig = {
-      text,
-      scope: scope || 'any_response',
-      fail_if_found: failIfFound ? failIfFound !== 'false' : true,
-    }
-    if (parts.length >= 5) {
-      if (parts[3]) parsed.left_boundary = parts[3]
-      if (parts[4]) parsed.right_boundary = parts[4]
-      if (parts.length >= 6 && parts[5] !== '') {
-        parsed.case_insensitive = parts[5] !== 'false'
-      }
-      return parsed
-    }
-    if (parts.length === 4) {
-      if (parts[3] === 'true' || parts[3] === 'false') {
-        parsed.case_insensitive = parts[3] === 'true'
-      } else if (parts[3]) {
-        parsed.left_boundary = parts[3]
-      }
-      return parsed
-    }
-    if (existing && existing.length > 0) {
-      let matchedIndex = existing.findIndex((item, idx) => !consumed.has(idx) && (item.text || '') === text)
-      if (matchedIndex === -1 && existing.length === lines.length && !consumed.has(index)) {
-        matchedIndex = index
-      }
-      if (matchedIndex !== -1) {
-        consumed.add(matchedIndex)
-        const prior = existing[matchedIndex]
-        if (prior.left_boundary) parsed.left_boundary = prior.left_boundary
-        if (prior.right_boundary) parsed.right_boundary = prior.right_boundary
-        if (prior.case_insensitive !== undefined) parsed.case_insensitive = prior.case_insensitive
-      }
-    }
-    return parsed
-  })
 }
 
 export function formatDFEChain(value?: DFETransform[]): string {
@@ -742,6 +692,52 @@ export interface ScriptProtocolTransition {
  * and false values survive a round trip.
  */
 export function transitionScriptProtocol(script: ScriptDefinition, protocol: string): ScriptProtocolTransition {
+  let base = script
+  if (script.protocol !== protocol) {
+    // Switching again on a new draft replaces what the previous switch
+    // seeded: its untouched first action and its untouched protocol block.
+    const seeded = seededProtocolState(script.protocol)
+    base = structuredClone(script)
+    if (isUntouchedProtocolSeed(script)) base.actions = []
+    const previousBlock = protocolConfigBlock(script.protocol)
+    if (previousBlock && previousBlock !== protocolConfigBlock(protocol)
+      && JSON.stringify(base.config?.[previousBlock]) === JSON.stringify(seeded.config[previousBlock])) {
+      delete base.config[previousBlock]
+    }
+  }
+  return applyProtocolDefaults(base, protocol)
+}
+
+/** The config block a protocol's runtime defaults live in. */
+function protocolConfigBlock(protocol: string | undefined): keyof ScriptDefinition['config'] | undefined {
+  const normalized = (protocol || '').trim().toLowerCase()
+  if (jmsProviderForProtocol(normalized)) return 'jms'
+  switch (normalized) {
+    case 'soap': case 'java_http': case 'eventhubs': case 'websocket': case 'grpc':
+    case 'database': case 'network': case 'appium': case 'kafka':
+      return normalized
+    default:
+      return undefined
+  }
+}
+
+/** What a switch to a protocol seeds into a script with no actions and no block of its own. */
+function seededProtocolState(protocol: string | undefined): ScriptDefinition {
+  return applyProtocolDefaults({ name: '', version: '1.0.0', protocol: 'http', config: { base_url: '' }, actions: [] }, protocol || 'http').script
+}
+
+/**
+ * Whether a script's only step is the one a protocol switch seeded, still as
+ * seeded: a new draft keeps its protocol choice open until the author edits
+ * or adds a step.
+ */
+export function isUntouchedProtocolSeed(script: Pick<ScriptDefinition, 'protocol' | 'actions' | 'init' | 'teardown'>): boolean {
+  if ((script.init?.length || 0) > 0 || (script.teardown?.length || 0) > 0 || script.actions.length !== 1) return false
+  const seed = seededProtocolState(script.protocol).actions
+  return seed.length === 1 && JSON.stringify(seed[0]) === JSON.stringify(script.actions[0])
+}
+
+function applyProtocolDefaults(script: ScriptDefinition, protocol: string): ScriptProtocolTransition {
   const next = structuredClone(script)
   let selectedFirstAction = false
   next.protocol = protocol
@@ -825,7 +821,9 @@ export function transitionScriptProtocol(script: ScriptDefinition, protocol: str
   }
 
   if (protocol === 'websocket') {
+    // The block the script already carries (callback interval included) is kept.
     next.config.websocket = {
+      ...next.config.websocket,
       read_timeout_ms: next.config.websocket?.read_timeout_ms ?? 30000,
       write_timeout_ms: next.config.websocket?.write_timeout_ms ?? 10000,
       max_message_size: next.config.websocket?.max_message_size ?? 1048576,
@@ -840,12 +838,25 @@ export function transitionScriptProtocol(script: ScriptDefinition, protocol: str
     }
   }
 
+  if (protocol === 'kafka') {
+    // The same defaults and first step as a new Kafka draft, over the block the
+    // script already carries.
+    const draft = createKafkaDraft()
+    next.config.kafka = { ...draft.config.kafka, ...next.config.kafka }
+    if (next.actions.length === 0) {
+      next.actions = [structuredClone(draft.actions[0])]
+      selectedFirstAction = true
+    }
+  }
+
   if (protocol === 'grpc') {
+    // The block the script already carries (proto files included) is kept; an
+    // unset receive limit stays unset so the adapter's 8 MiB default applies.
     next.config.grpc = {
+      ...next.config.grpc,
       use_reflection: next.config.grpc?.use_reflection ?? true,
       plain_text: next.config.grpc?.plain_text ?? false,
       timeout_ms: next.config.grpc?.timeout_ms ?? 30000,
-      max_recv_msg_size: next.config.grpc?.max_recv_msg_size ?? 4194304,
       metadata: next.config.grpc?.metadata || {},
       authority: next.config.grpc?.authority || '',
     }

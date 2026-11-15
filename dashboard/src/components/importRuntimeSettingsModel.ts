@@ -118,6 +118,8 @@ export type RemoteImportRuntimeField = {
  options?: string[]
  protocols?: string[]
  secret?: boolean
+ /** How the override lifecycle seals a typed value; "always" means a new value must be a Credentials reference. */
+ sealed?: 'always' | 'conditional'
  tri_state?: boolean
  clear_only?: boolean
 }
@@ -372,6 +374,18 @@ function catalogFieldAppliesTo(path: string, protocol: string): boolean | undefi
  return !protocols || protocols.includes(protocol) || (protocol.startsWith('jms') && protocols.some(candidate => candidate.startsWith('jms')))
 }
 
+/**
+ * The import POST refuses a typed literal for a catalog secret and for a
+ * proxy username (pkg/scriptdisclosure masks every <...>.proxy.username, so a
+ * changed one reads as a new typed credential). Other always-sealed identities
+ * (the browser HTTP credentials username) take a typed value at import: the
+ * catalog's sealed marker is the override lifecycle's rule, not the import's.
+ */
+function importNeedsCredentialReference(field: { path?: string; secret?: boolean; type?: string }): boolean {
+ if (field.type === 'object_list' || field.type === 'key_value_map' || field.type === 'object') return false
+ return Boolean(field.secret) || /\.proxy\.username$/.test(field.path ?? '')
+}
+
 function withCanonicalMetadata(raw: {
  category: string
  path: string
@@ -402,6 +416,9 @@ function withCanonicalMetadata(raw: {
   protocols: raw.protocols ?? (catalog ? catalogImportProtocols(catalog.protocols) : undefined),
   triState: raw.triState ?? (catalog?.tri_state || undefined),
   secret: raw.secret ?? (catalog?.secret || undefined),
+  // A catalog secret, or a proxy username the import masks, takes a new
+  // value only as a Credentials reference.
+  credentialReference: raw.credentialReference ?? (catalog && importNeedsCredentialReference(catalog) ? true : undefined),
   label: importFieldLabel(raw.path, raw.label),
   category,
   group,
@@ -491,17 +508,17 @@ const EXPANDED_HTTP_AND_SOAP_FIELDS: Array<Omit<OfflineImportRuntimeField, 'grou
  { category: 'HTTP', path: 'config.http.proxy_mode' },
  { category: 'HTTP', path: 'config.http.proxy.url' },
  { category: 'HTTP', path: 'config.http.proxy.pac_url' },
- { category: 'HTTP', path: 'config.http.proxy.username', credentialReference: true },
- { category: 'HTTP', path: 'config.http.proxy.password', credentialReference: true },
+ { category: 'HTTP', path: 'config.http.proxy.username' },
+ { category: 'HTTP', path: 'config.http.proxy.password' },
  { category: 'HTTP', path: 'config.http.proxy.no_proxy' },
  { category: 'HTTP', path: 'config.http.auth.type' },
  { category: 'HTTP', path: 'config.http.auth.username' },
- { category: 'HTTP', path: 'config.http.auth.password', credentialReference: true },
- { category: 'HTTP', path: 'config.http.auth.token', credentialReference: true },
+ { category: 'HTTP', path: 'config.http.auth.password' },
+ { category: 'HTTP', path: 'config.http.auth.token' },
  { category: 'HTTP', path: 'config.http.auth.domain' },
  { category: 'HTTP', path: 'config.http.auth.hosts' },
  { category: 'SOAP', path: 'config.soap.ws_security.username_token.username' },
- { category: 'SOAP', path: 'config.soap.ws_security.username_token.password', credentialReference: true },
+ { category: 'SOAP', path: 'config.soap.ws_security.username_token.password' },
  { category: 'SOAP', path: 'config.soap.ws_security.username_token.password_type' },
  { category: 'SOAP', path: 'config.soap.ws_security.username_token.nonce' },
  { category: 'SOAP', path: 'config.soap.ws_security.username_token.created' },
@@ -623,13 +640,13 @@ const PROTOCOL_FIELDS: OfflineImportRuntimeField[] = [
  { category: 'Kafka', group: 'Security, proxy & auth', path: 'config.kafka.security_protocol' },
  { category: 'Kafka', group: 'Security, proxy & auth', path: 'config.kafka.sasl_mechanism' },
  { category: 'Kafka', group: 'Security, proxy & auth', path: 'config.kafka.sasl_username' },
- { category: 'Kafka', group: 'Security, proxy & auth', path: 'config.kafka.sasl_password', credentialReference: true },
+ { category: 'Kafka', group: 'Security, proxy & auth', path: 'config.kafka.sasl_password' },
  { category: 'Kafka', group: 'Security, proxy & auth', path: 'config.kafka.sasl_password_secret' },
  { category: 'Kafka', group: 'Security, proxy & auth', path: 'config.kafka.oauth_scope' },
  { category: 'Kafka', group: 'Security, proxy & auth', path: 'config.kafka.oauth.mode', type: 'select', options: ['client_credentials'] },
  { category: 'Kafka', group: 'Security, proxy & auth', path: 'config.kafka.oauth.token_url' },
  { category: 'Kafka', group: 'Security, proxy & auth', path: 'config.kafka.oauth.client_id' },
- { category: 'Kafka', group: 'Security, proxy & auth', path: 'config.kafka.oauth.client_secret', credentialReference: true },
+ { category: 'Kafka', group: 'Security, proxy & auth', path: 'config.kafka.oauth.client_secret' },
  { category: 'Kafka', group: 'Security, proxy & auth', path: 'config.kafka.oauth.client_secret_ref' },
  { category: 'Kafka', group: 'Security, proxy & auth', path: 'config.kafka.oauth.scope' },
  { category: 'Kafka', group: 'Security, proxy & auth', path: 'config.kafka.oauth.authentication_method' },
@@ -651,7 +668,7 @@ const PROTOCOL_FIELDS: OfflineImportRuntimeField[] = [
  { category: 'JMS', group: 'Target & identity', path: 'config.jms.provider' },
  { category: 'JMS', group: 'Target & identity', path: 'config.jms.message_vpn' },
  { category: 'JMS', group: 'Security, proxy & auth', path: 'config.jms.username' },
- { category: 'JMS', group: 'Security, proxy & auth', path: 'config.jms.password', credentialReference: true },
+ { category: 'JMS', group: 'Security, proxy & auth', path: 'config.jms.password' },
  { category: 'JMS', group: 'Target & identity', path: 'config.jms.client_id' },
  { category: 'JMS', group: 'Target & identity', path: 'config.jms.destination' },
  { category: 'JMS', group: 'Protocol behavior & session', path: 'config.jms.reply_to' },
@@ -664,7 +681,7 @@ const PROTOCOL_FIELDS: OfflineImportRuntimeField[] = [
  { category: 'Event Hubs', group: 'Target & identity', path: 'config.eventhubs.namespace' },
  { category: 'Event Hubs', group: 'Target & identity', path: 'config.eventhubs.event_hub' },
  { category: 'Event Hubs', group: 'Security, proxy & auth', path: 'config.eventhubs.auth_type' },
- { category: 'Event Hubs', group: 'Security, proxy & auth', path: 'config.eventhubs.connection_string', credentialReference: true },
+ { category: 'Event Hubs', group: 'Security, proxy & auth', path: 'config.eventhubs.connection_string' },
  { category: 'Event Hubs', group: 'Security, proxy & auth', path: 'config.eventhubs.connection_string_secret' },
  { category: 'Event Hubs', group: 'Protocol behavior & session', path: 'config.eventhubs.consumer_group' },
  { category: 'Event Hubs', group: 'Protocol behavior & session', path: 'config.eventhubs.consumer_mode' },
@@ -696,7 +713,7 @@ const PROTOCOL_FIELDS: OfflineImportRuntimeField[] = [
  { category: 'WebSocket', group: 'Transport & connections', path: 'config.websocket.reconnect' },
  // Database
  { category: 'Database', group: 'Target & identity', path: 'config.database.driver', options: ['sqlite', 'postgres'] },
- { category: 'Database', group: 'Security, proxy & auth', path: 'config.database.dsn', credentialReference: true },
+ { category: 'Database', group: 'Security, proxy & auth', path: 'config.database.dsn' },
  { category: 'Database', group: 'Security, proxy & auth', path: 'config.database.dsn_secret' },
  { category: 'Database', group: 'Transport & connections', path: 'config.database.max_open_conns' },
  { category: 'Database', group: 'Transport & connections', path: 'config.database.max_idle_conns' },
@@ -713,7 +730,7 @@ const PROTOCOL_FIELDS: OfflineImportRuntimeField[] = [
  { category: 'Network', group: 'Transport & connections', path: 'config.network.timeout_ms' },
  { category: 'Network', group: 'Security, proxy & auth', path: 'config.network.tls' },
  { category: 'Network', group: 'Security, proxy & auth', path: 'config.network.username' },
- { category: 'Network', group: 'Security, proxy & auth', path: 'config.network.password', credentialReference: true },
+ { category: 'Network', group: 'Security, proxy & auth', path: 'config.network.password' },
  { category: 'Network', group: 'Protocol behavior & session', path: 'config.network.from' },
  { category: 'Network', group: 'Protocol behavior & session', path: 'config.network.to' },
  { category: 'Network', group: 'Protocol behavior & session', path: 'config.network.base_dn' },
@@ -746,11 +763,11 @@ const PROTOCOL_FIELDS: OfflineImportRuntimeField[] = [
  { category: 'Java VUser', group: 'Transport & connections', path: 'config.java_vuser.jvm_sharing' },
  { category: 'Java VUser', group: 'Transport & connections', path: 'config.java_vuser.vusers_per_jvm' },
  // SAP GUI
- { category: 'SAP GUI', group: 'Target & identity', path: 'config.sapgui.connection_string', credentialReference: true },
+ { category: 'SAP GUI', group: 'Target & identity', path: 'config.sapgui.connection_string' },
  { category: 'SAP GUI', group: 'Target & identity', path: 'config.sapgui.client' },
  { category: 'SAP GUI', group: 'Target & identity', path: 'config.sapgui.language' },
  { category: 'SAP GUI', group: 'Security, proxy & auth', path: 'config.sapgui.username' },
- { category: 'SAP GUI', group: 'Security, proxy & auth', path: 'config.sapgui.password', credentialReference: true },
+ { category: 'SAP GUI', group: 'Security, proxy & auth', path: 'config.sapgui.password' },
  { category: 'SAP GUI', group: 'Protocol behavior & session', path: 'config.sapgui.auto_logon' },
  { category: 'SAP GUI', group: 'Protocol behavior & session', path: 'config.sapgui.session_behavior' },
  { category: 'SAP GUI', group: 'Transport & connections', path: 'config.sapgui.sync_timeout_ms' },
@@ -787,15 +804,15 @@ const PROTOCOL_FIELDS: OfflineImportRuntimeField[] = [
  { category: 'Browser', group: 'Protocol behavior & session', path: 'config.browser.check_newer_versions' },
  { category: 'Browser', group: 'Protocol behavior & session', path: 'config.browser.new_user_per_iteration' },
  { category: 'Browser', group: 'Protocol behavior & session', path: 'config.browser.download_resources' },
- { category: 'Browser', group: 'Security, proxy & auth', path: 'config.browser.storage_state', credentialReference: true },
+ { category: 'Browser', group: 'Security, proxy & auth', path: 'config.browser.storage_state' },
  { category: 'Browser', group: 'Security, proxy & auth', path: 'config.browser.http_credentials.username' },
- { category: 'Browser', group: 'Security, proxy & auth', path: 'config.browser.http_credentials.password', credentialReference: true },
+ { category: 'Browser', group: 'Security, proxy & auth', path: 'config.browser.http_credentials.password' },
  { category: 'Browser', group: 'Security, proxy & auth', path: 'config.browser.http_credentials.origin' },
  { category: 'Browser', group: 'Security, proxy & auth', path: 'config.browser.http_credentials.send' },
  { category: 'Browser', group: 'Security, proxy & auth', path: 'config.browser.proxy.server' },
  { category: 'Browser', group: 'Security, proxy & auth', path: 'config.browser.proxy.bypass' },
- { category: 'Browser', group: 'Security, proxy & auth', path: 'config.browser.proxy.username', credentialReference: true },
- { category: 'Browser', group: 'Security, proxy & auth', path: 'config.browser.proxy.password', credentialReference: true },
+ { category: 'Browser', group: 'Security, proxy & auth', path: 'config.browser.proxy.username' },
+ { category: 'Browser', group: 'Security, proxy & auth', path: 'config.browser.proxy.password' },
  { category: 'Browser', group: 'Security, proxy & auth', path: 'config.browser.review_policy.allow_reviewed_javascript' },
  { category: 'Browser', group: 'Security, proxy & auth', path: 'config.browser.review_policy.allow_review_required' },
  { category: 'Browser', group: 'Security, proxy & auth', path: 'config.browser.session.strategy' },
@@ -803,7 +820,7 @@ const PROTOCOL_FIELDS: OfflineImportRuntimeField[] = [
  { category: 'Browser', group: 'Run logic & pacing', path: 'config.browser.session.start_gap_ms' },
  { category: 'Browser', group: 'Security, proxy & auth', path: 'config.browser.session.jwt.login_url' },
  { category: 'Browser', group: 'Security, proxy & auth', path: 'config.browser.session.jwt.client_id' },
- { category: 'Browser', group: 'Security, proxy & auth', path: 'config.browser.session.jwt.private_key', credentialReference: true },
+ { category: 'Browser', group: 'Security, proxy & auth', path: 'config.browser.session.jwt.private_key' },
  { category: 'Browser', group: 'Security, proxy & auth', path: 'config.browser.session.jwt.audience' },
  { category: 'Browser', group: 'Security, proxy & auth', path: 'config.browser.session.jwt.start_url' },
 ]
@@ -937,17 +954,33 @@ export function mergeImportRuntimeFields(
    // to the versions the guided migration supports, and the database driver to
    // the drivers the runtime registers (pkg/protocol/database: pgx and sqlite).
    const keepRestrictedOptions = IMPORT_NARROWED_SELECT_PATHS.has(remote.path)
-   const mergedOptions = keepRestrictedOptions || !remoteOptions?.length ? existing.options : remoteOptions
    const remoteGroup = remote.group || remote.group_id
    const resolvedGroup = remoteGroup ? resolveCanonicalRuntimeGroup(remoteGroup, remote.path) : existing.group
+   // The served category and type are the ones the POST validates against,
+   // so they replace the offline ones. A setting the generated catalog names
+   // keeps that catalog's label (the server's own source), so every surface
+   // names it alike; otherwise the served label wins. Two offline narrowings stay:
+   // a select of the values DSL validation accepts for a setting served as
+   // free text, and the offline editor of a setting served as another
+   // structured type (a map is also an object).
+   const servedType = remote.type ? normalizeRemoteFieldType(remote.type) : existing.type
+   const keepsOfflineType = (servedType === 'text' && existing.type === 'select' && !!existing.options?.length)
+    || (STRUCTURED_IMPORT_TYPES.has(servedType) && STRUCTURED_IMPORT_TYPES.has(existing.type))
+   const type = keepsOfflineType ? existing.type : servedType
+   const mergedOptions = type !== existing.type
+    ? remoteOptions
+    : keepRestrictedOptions || !remoteOptions?.length ? existing.options : remoteOptions
    byPath.set(remote.path, {
     ...existing,
+    category: remote.category ? (remote.category === 'Proxy' ? 'HTTP' : remote.category) : existing.category,
+    label: importFieldLabel(remote.path, remote.label ? runtimeConfigLabelWithUnit(remote.label, remote.unit) : existing.label),
+    type,
     group: resolvedGroup,
     groupId: IMPORT_RUNTIME_GROUP_ID_BY_LABEL[resolvedGroup],
     options: mergedOptions,
     protocols: existing.protocols || remote.protocols,
     triState: existing.triState ?? remote.tri_state,
-    credentialReference: existing.credentialReference || remote.secret || undefined,
+    credentialReference: existing.credentialReference || importNeedsCredentialReference(remote) || undefined,
     clearOnly: existing.clearOnly || remote.clear_only || IMPORT_CLEAR_ONLY_PATHS.has(remote.path) || undefined,
    })
    continue
@@ -970,7 +1003,7 @@ export function mergeImportRuntimeFields(
    options: remoteOptions,
    protocols: remote.protocols,
    triState: remote.tri_state,
-   credentialReference: remote.secret || undefined,
+   credentialReference: importNeedsCredentialReference(remote) || undefined,
    clearOnly: remote.clear_only || IMPORT_CLEAR_ONLY_PATHS.has(remote.path) || undefined,
    readOnly: IMPORT_REVIEW_ONLY_PATHS.has(remote.path) || undefined,
   })
@@ -1247,7 +1280,9 @@ export function runtimeSettingRows(
   'Error handling',
   'Logging',
   'Diagnostics',
-  ...(isHttpFamily ? ['HTTP', 'Browser emulation'] : []),
+  // A browser script lists the shared HTTP rows it honors (settingIsRelevant
+  // keeps only the catalog's browser rows of these categories).
+  ...(isHttpFamily || script.protocol === 'browser' ? ['HTTP', 'Browser emulation'] : []),
   ...(script.protocol === 'soap' ? ['SOAP'] : []),
   ...(script.protocol === 'browser' ? ['Browser'] : []),
   ...(webSocketSettingsApply(script) ? ['WebSocket'] : []),
@@ -1389,7 +1424,11 @@ export function settingIsRelevant(script: ScriptDefinition, path: string, isConf
  const nativeReplayPolicies = ['http_errors_as_warnings', 'fail_noncritical_resources', 'resource_timeout_as_warning', 'legacy_html_checks', 'dns_cache', 'challenge_delay_ms']
  if (nativeReplayPolicies.some(key => path === `config.http.${key}`) && !['http', 'http/1.1', 'http/2', 'http/3', 'soap', 'java_http'].includes(script.protocol)) return false
  if (!isConfigured) {
-  if ((path.startsWith('config.http.') || path.startsWith('config.browser_emulation.') || path.startsWith('config.web_runtime.')) && !HTTP_FAMILY_PROTOCOLS.includes(script.protocol)) return false
+  // A browser script reads only the shared rows the catalog lists for it (HTTP
+  // errors as warnings, the new-user cache pair, download filters and network
+  // simulation); its proxy, TLS, credentials and timeouts are config.browser's.
+  const browserSharedRow = script.protocol === 'browser' && catalogFieldAppliesTo(path, 'browser') === true
+  if ((path.startsWith('config.http.') || path.startsWith('config.browser_emulation.') || path.startsWith('config.web_runtime.')) && !HTTP_FAMILY_PROTOCOLS.includes(script.protocol) && !browserSharedRow) return false
   const section = PROTOCOL_SECTION_PREFIXES.find(([prefix]) => path.startsWith(prefix))
   if (section && !section[1](script.protocol || '', script)) return false
   // The catalog names the protocols a setting applies to.

@@ -647,6 +647,22 @@ components:
               type: string
         project_id:
           type: string
+        runtime_settings:
+          type: object
+          description: Native candidate ID to the runtime setting changes reviewed for that request (config paths and values, as POST /api/v1/scripts/import/settings takes them). Each path appears once; the commit applies them to the saved script and refuses any the settings endpoint would refuse.
+          additionalProperties:
+            type: array
+            items:
+              type: object
+              properties:
+                path:
+                  type: string
+                value:
+                  description: The new value; null clears the setting.
+              additionalProperties: false
+              required:
+                - path
+                - value
         secret_bindings:
           type: object
           description: Secret requirement ID to governed logical secret name.

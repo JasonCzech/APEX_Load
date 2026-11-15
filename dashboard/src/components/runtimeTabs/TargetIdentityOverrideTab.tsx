@@ -12,12 +12,14 @@ export interface TargetIdentityOverrideTabProps {
   baseUrlLabel: string
   inheritedBaseURL: string
   browserEmulationApplicable: boolean
+  /** Whether the HTTP transport panels show (an HTTP-family group is in scope). */
+  httpTransportApplicable?: boolean
   /** The panel list of this tab's other overrides. */
   children?: ReactNode
 }
 
-/** The scenario editor's Target & identity tab: the base URL override. */
-export default function TargetIdentityOverrideTab({ ctx, baseURLApplicable, baseUrlLabel, inheritedBaseURL, browserEmulationApplicable, children }: TargetIdentityOverrideTabProps) {
+/** The scenario editor's Target & identity tab: the base URL override (environment variables are their own panel). */
+export default function TargetIdentityOverrideTab({ ctx, baseURLApplicable, baseUrlLabel, inheritedBaseURL, browserEmulationApplicable, httpTransportApplicable = true, children }: TargetIdentityOverrideTabProps) {
   const { row, commit, resetPaths, overridden, overrideValue, field } = ctx
   const baseURLOverridden = overridden('base_url')
   return (
@@ -45,7 +47,9 @@ export default function TargetIdentityOverrideTab({ ctx, baseURLApplicable, base
           </label>
         ), true)}
       </div>}
-      {baseURLApplicable && <p className="form-hint">Requests with relative URLs resolve against this base URL. User agent and language are under HTTP transport → Request defaults{browserEmulationApplicable ? '; the emulated browser identity is under Browser emulation' : ''}.</p>}
+      {baseURLApplicable && <p className="form-hint">{httpTransportApplicable
+        ? `Requests with relative URLs resolve against this base URL. User agent and language are under HTTP transport → Request defaults${browserEmulationApplicable ? '; the emulated browser identity is under Browser emulation' : ''}.`
+        : 'Relative URLs resolve against this base URL.'}</p>}
       {children}
     </>
   )

@@ -209,6 +209,49 @@ describe('ImportSettingsContext out-of-catalog (imported) select handling', () =
   })
 })
 
+describe('ImportRuntimeSettingsTable pending edits', () => {
+  it('copies only the draft settings, not its steps, to show a pending edit', async () => {
+    const draft: ScriptDefinition = {
+      name: 'Large draft',
+      version: '1.0',
+      protocol: 'http',
+      config: { base_url: 'https://old.example.test' },
+      actions: Array.from({ length: 50 }, (_, index) => ({ name: `Step ${index}`, type: 'GET', target: `/item/${index}` })),
+    }
+    const clone = vi.spyOn(globalThis, 'structuredClone')
+    const container = document.createElement('div')
+    document.body.appendChild(container)
+    const root = createRoot(container)
+    try {
+      await act(async () => {
+        root.render(
+          <ImportSettingsProvider script={draft} disabled={false} onApplied={vi.fn()} onBusyChange={vi.fn()}>
+            <ImportRuntimeSettingsTable script={draft} />
+          </ImportSettingsProvider>,
+        )
+      })
+      const targetGroupButton = Array.from(container.querySelectorAll<HTMLButtonElement>('.import-canonical-group-nav button'))
+        .find(button => button.textContent?.startsWith('Target & identity'))!
+      await act(async () => targetGroupButton.click())
+      await act(async () => Array.from(container.querySelectorAll<HTMLButtonElement>('button')).find(button => button.textContent === 'Edit Target & identity')!.click())
+      const baseUrlInput = container.querySelector<HTMLInputElement>('input[aria-label="Target & identity: Base URL"]')!
+      await act(async () => {
+        Object.getOwnPropertyDescriptor(HTMLInputElement.prototype, 'value')!.set!.call(baseUrlInput, 'https://new.example.test')
+        baseUrlInput.dispatchEvent(new Event('input', { bubbles: true }))
+      })
+      expect(container.querySelector<HTMLInputElement>('input[aria-label="Target & identity: Base URL"]')!.value).toBe('https://new.example.test')
+      expect(clone).toHaveBeenCalled()
+      expect(clone.mock.calls.filter(([value]) => value === draft || (value as { actions?: unknown })?.actions === draft.actions)).toEqual([])
+      expect(draft.config.base_url).toBe('https://old.example.test')
+    } finally {
+      clone.mockRestore()
+      await act(async () => root.unmount())
+      container.remove()
+      mocks.request.mockReset()
+    }
+  })
+})
+
 describe('ImportSettingsContext list (lines) settings', () => {
   it('trims lines, drops blank ones and sends a cleared list as unset', async () => {
     const draft: ScriptDefinition = {

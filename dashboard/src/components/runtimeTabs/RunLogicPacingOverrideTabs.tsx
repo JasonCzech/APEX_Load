@@ -5,6 +5,7 @@ import '../runtimeRateStages.css'
 import type { RuntimeSettingsOverride, ScenarioRuntimeSettingsDraft } from '../../types'
 import type { PacingRateStage, QuotaPacingConfig } from '../../types/scripts'
 import {
+  ARRIVAL_BURSTINESS_HELP,
   ARRIVAL_PROCESS_OPTIONS,
   AUTO_TRANSACTIONS_OPTIONS,
   MAX_ARRIVAL_BURSTINESS,
@@ -248,6 +249,7 @@ export function PacingOverrideTab({ ctx, effective, inherited, openWorkload, use
                     patchPacing({ burstiness: event.target.value === '' || !Number.isFinite(parsed) ? undefined : parsed } as Partial<PacingSettings>)
                   }}
                 />
+                <small className="form-hint">{ARRIVAL_BURSTINESS_HELP}</small>
               </label>
             ))}
             {field('pacing.seed', catalogLabel('pacing.seed'), (

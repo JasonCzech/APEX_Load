@@ -171,3 +171,77 @@ func TestApplyScenarioRuntimeToGroupsCopiesNewUserCacheRowsToBrowserGroups(t *te
 		t.Fatalf("target cache = %#v, want new_user_each_iteration on and clear_cache_for_new_user off", got.Cache)
 	}
 }
+
+// Apply to groups gives a browser group only HTTP errors as warnings of the
+// HTTP section: the browser takes its proxy, credentials and timeouts from
+// config.browser, so the rest of the section would be inert there.
+func TestApplyScenarioRuntimeToGroupsCopiesOnlyHTTPErrorsAsWarningsToBrowserGroups(t *testing.T) {
+	server, _ := newRuntimeOverrideTestServer(t)
+	server.runner.StoreScript(httpScript("http-source", "http-source"))
+	server.runner.StoreScript(&dsl.Script{
+		ID: "http-browser-target", Name: "http-browser-target", Protocol: "browser", Version: "1.0",
+		Config:  dsl.ScriptConfig{BaseURL: "https://shop.example.test"},
+		Actions: []dsl.Action{{Name: "home", Type: "browser_navigate", Target: "/"}},
+	})
+	yes := true
+	scenario, err := server.runner.StoreScenario(CreateScenarioRequest{
+		Name:     "HTTP apply",
+		Duration: "1m",
+		Groups: []CreateGroupEntry{
+			{Name: "Source", ScriptID: "http-source", VUsers: 1, RuntimeSettings: &RuntimeSettingsOverride{HTTP: &dsl.HTTPConfig{
+				HTTPErrorsAsWarnings: &yes, RequestTimeoutMs: 45000, ProxyMode: "custom", Proxy: dsl.ProxyConfig{URL: "http://proxy.example.test:8080"},
+			}}},
+			{Name: "Target", ScriptID: "http-browser-target", VUsers: 1},
+		},
+	})
+	if err != nil {
+		t.Fatalf("StoreScenario: %v", err)
+	}
+	if _, ok, err := server.runner.ApplyScenarioRuntimeToGroups(scenario.ID, ApplyRuntimeToGroupsRequest{
+		SourceGroup:  0,
+		TargetGroups: []int{1},
+		Fields:       []string{"http"},
+	}); err != nil || !ok {
+		t.Fatalf("ApplyScenarioRuntimeToGroups: ok=%v err=%v", ok, err)
+	}
+	runtime := server.runner.scenarios[scenario.ID].Scripts[1].RuntimeSettings
+	if runtime == nil || runtime.HTTP == nil || runtime.HTTP.HTTPErrorsAsWarnings == nil || !*runtime.HTTP.HTTPErrorsAsWarnings {
+		t.Fatalf("target runtime = %#v, want HTTP errors as warnings copied", runtime)
+	}
+	if runtime.HTTP.RequestTimeoutMs != 0 || runtime.HTTP.ProxyMode != "" || runtime.HTTP.Proxy.URL != "" {
+		t.Fatalf("target http = %#v, want only the row the browser reads", runtime.HTTP)
+	}
+	for _, path := range runtime.OverrideFields {
+		if strings.HasPrefix(path, "http.") && path != "http.http_errors_as_warnings" {
+			t.Fatalf("target override_fields = %v, want no HTTP row the browser ignores", runtime.OverrideFields)
+		}
+	}
+}
+
+// The scenario override editor offers exchange capture exactly where script
+// validation (and the engine, which shares dsl.MessageDetailCaptureSupported)
+// accepts sampled capture: the legacy https, web and web_http spellings, which
+// no engine protocol is registered under, are not offered it.
+func TestMessageDetailOverrideApplicabilityMatchesScriptValidation(t *testing.T) {
+	for _, protocol := range []string{"http", "http/1.1", "http/2", "http/3", "HTTP", "soap", "java_http", "https", "web", "web_http", "websocket", "grpc", "browser", "kafka", "jms-solace", "eventhubs", "database", "network", "appium", "java_vuser"} {
+		script := &dsl.Script{Protocol: protocol}
+		script.Config.Results.MessageDetail = &dsl.MessageDetailConfig{Mode: "sampled"}
+		validationAccepts := true
+		for _, issue := range dsl.ValidateScriptIssues(script) {
+			if strings.HasPrefix(issue, "config.results.message_detail.mode") && strings.Contains(issue, "requires an HTTP") {
+				validationAccepts = false
+			}
+		}
+		if got := fieldApplicableForProtocol("results.message_detail", protocol); got != validationAccepts {
+			t.Errorf("%s: override applicability %v, script validation accepts sampled capture %v", protocol, got, validationAccepts)
+		}
+		if got := fieldApplicableForProtocol("results.message_detail", protocol); got != dsl.MessageDetailCaptureSupported(protocol) {
+			t.Errorf("%s: override applicability %v differs from dsl.MessageDetailCaptureSupported", protocol, got)
+		}
+	}
+	for _, legacy := range []string{"https", "web", "web_http"} {
+		if fieldApplicableForProtocol("results.message_detail", legacy) {
+			t.Errorf("%s: offered exchange capture the engine rejects", legacy)
+		}
+	}
+}

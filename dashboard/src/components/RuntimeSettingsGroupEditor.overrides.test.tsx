@@ -12,6 +12,7 @@ import { runtimeDraftFromOverride } from './runtimeSettingsModel'
 import { buildRuntimeSettingsPayload } from './scenarioPayloadUtils'
 import { buildEffectiveRuntimeSummary, effectiveRuntimeFieldLabel } from './runtime-settings/effectiveRuntimeSummaryModel'
 import { INHERIT_SCRIPT_VALUE } from './runtime-settings/inheritedScriptValueState'
+import { ARRIVAL_BURSTINESS_HELP } from './runtime-settings/scenarioOverrideOptions'
 
 // The scenario/group override surface: canonical 7-group rail, the override
 // fields Phase 3 adds (base URL, SOAP, TLS max version, auth domain/hosts,
@@ -797,6 +798,8 @@ describe('RuntimeSettingsGroupEditor pacing and run logic', () => {
     setSelect(control<HTMLSelectElement>('Arrival process', 'select'), 'gamma')
     // Gamma arrivals fail validation without a burstiness above 0.
     expect(payload()).toEqual({ pacing: { arrival_process: 'gamma', burstiness: 1 }, override_fields: ['pacing.arrival_process', 'pacing.burstiness'] })
+    // The same help as Author: the engine reads burstiness as the gamma shape, so below 1 is burstier.
+    expect(container.querySelector('input[aria-label="Arrival burstiness"]')?.closest('label')?.querySelector('small')?.textContent).toBe(ARRIVAL_BURSTINESS_HELP)
     setInput(control<HTMLInputElement>('Arrival PRNG seed', 'input'), '0')
     click(button('Add rate stage'))
     expect(payload()?.pacing).toEqual({ arrival_process: 'gamma', burstiness: 1, seed: 0, rate_stages: [{ duration_seconds: 30, target_tps: 5 }] })
@@ -1640,3 +1643,31 @@ describe('RuntimeSettingsGroupEditor inherited values with no single script', ()
     expect(reset.getAttribute('aria-label')).toBe('Reset Pacing to inherited')
   })
 })
+
+describe('RuntimeSettingsGroupEditor environment variables, redaction rules and protocol mix', () => {
+  it('lists each environment variable, redaction rule list and protocol-mix threshold as its own override path', () => {
+    mount({ group: { name: 'Checkout', scriptId: 's1', protocol: 'http', scriptConfig: { base_url: 'https://api.test' } } })
+    clickTab('Target & identity')
+    setInput(container.querySelector('input[aria-label="New Environment variables key"]') as HTMLInputElement, 'REGION')
+    setInput(container.querySelector('input[aria-label="New Environment variables value"]') as HTMLInputElement, 'eu')
+    click(button('Add entry'))
+    expect(payload()).toEqual({ env: { REGION: 'eu' }, override_fields: ['env.REGION'] })
+
+    clickTab('Error handling')
+    setInput(container.querySelector('[data-override-path="results.protocol_mix.max_fallback_ratio"] input') as HTMLInputElement, '0.1')
+    expect(payload()?.override_fields).toEqual(['env.REGION', 'results.protocol_mix.max_fallback_ratio'])
+    expect(payload()?.results).toEqual({ protocol_mix: { max_fallback_ratio: 0.1 } })
+
+    setInput(container.querySelector('input[aria-label="New redaction rule pattern"]') as HTMLInputElement, 'token=[^&]+')
+    click(button('Add rule'))
+    expect(payload()?.redaction_rules).toEqual([{ pattern: 'token=[^&]+' }])
+    expect(payload()?.override_fields).toEqual(['env.REGION', 'results.protocol_mix.max_fallback_ratio', 'redaction_rules'])
+  })
+
+  it('offers no protocol mix to a messaging group', () => {
+    mount({ group: { name: 'Orders', scriptId: 's2', protocol: 'kafka', scriptConfig: { base_url: '' } } })
+    clickTab('Error handling')
+    expect(container.querySelector('[data-testid="scenario-protocol-mix-overrides"]')).toBeNull()
+  })
+})
+
