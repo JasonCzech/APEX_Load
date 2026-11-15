@@ -299,6 +299,23 @@ describe('importRuntimeSettingsModel', () => {
   ])
  })
 
+ it('files each offline HTTP and SOAP subgroup under one canonical group, so a moved field leaves no stray heading', () => {
+  // Protocol family subgroups (Kafka, Database, ...) span groups by design;
+  // the HTTP and SOAP buckets each name one group's sub-section.
+  const bucketed = ['config.http.', 'config.soap.', 'config.web_runtime.', 'config.browser_emulation.']
+  const groupsBySubgroup = new Map<string, Set<string>>()
+  for (const field of importRuntimeFields) {
+   if (!field.subgroup || !field.group || !bucketed.some(prefix => field.path.startsWith(prefix))) continue
+   const groups = groupsBySubgroup.get(field.subgroup) ?? new Set<string>()
+   groups.add(field.group)
+   groupsBySubgroup.set(field.subgroup, groups)
+  }
+  const shared = [...groupsBySubgroup].filter(([, groups]) => groups.size > 1).map(([subgroup, groups]) => `${subgroup}: ${[...groups].join(', ')}`)
+  expect(shared).toEqual([])
+  expect(resolveRuntimeSubgroup('config.http.challenge_delay_ms', 'HTTP')).toBe('Timeouts')
+  expect(resolveRuntimeSubgroup('config.http.max_redirects', 'HTTP')).toBe('Protocol & connection pool')
+ })
+
  it('shows all 7 canonical groups for non-LoadRunner HTTP and SOAP imports and scopes SOAP fields to protocol === soap', () => {
   const httpRows = runtimeSettingRows(makeScript('http'))['Additional APEX settings']
   const httpGroups = new Set(httpRows.map(row => row.group))

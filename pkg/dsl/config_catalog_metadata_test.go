@@ -240,3 +240,33 @@ func TestConfigCatalogSealedMarkerValues(t *testing.T) {
 		}
 	}
 }
+
+// A group's description names the topics it holds; a topic named in one
+// group's description must not live in another group.
+func TestConfigGroupDescriptionsNameOnlyTheirOwnFields(t *testing.T) {
+	topics := map[string]string{
+		"browser identity":   "config.http.user_agent",
+		"redirects":          "config.http.max_redirects",
+		"cookies":            "config.http.cookies_enabled",
+		"dns caching":        "config.http.dns_cache",
+		"connection pooling": "config.http.max_conns_per_host",
+		"timeouts":           "config.http.request_timeout_ms",
+		"tls version":        "config.http.tls.min_version",
+		"base target url":    "config.base_url",
+	}
+	for _, group := range ConfigGroups() {
+		description := strings.ToLower(group.Description)
+		for topic, path := range topics {
+			if !strings.Contains(description, topic) {
+				continue
+			}
+			field, ok := ConfigFieldForPath(path)
+			if !ok {
+				t.Fatalf("topic %q: no catalog field %s", topic, path)
+			}
+			if field.Group != group.ID {
+				t.Errorf("group %s describes %q, but %s is in group %s", group.ID, topic, path, field.Group)
+			}
+		}
+	}
+}

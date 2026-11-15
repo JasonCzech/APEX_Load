@@ -275,6 +275,7 @@ const TRANSPORT_HTTP_PATHS = new Set([
  'config.http.ip_version',
  'config.http.dns_cache',
  'config.http.receive_buffer_bytes',
+ 'config.http.max_redirects',
 ])
 const DIAGNOSTIC_HTTP_PATHS = new Set([
  'config.http.http_errors_as_warnings',
@@ -319,6 +320,7 @@ export function resolveRuntimeSubgroup(path?: string, fallbackCategory?: string)
    'config.http.tls_timeout_ms',
    'config.http.idle_timeout_ms',
    'config.http.page_timeout_ms',
+   'config.http.challenge_delay_ms',
   ].includes(path)
  ) {
   return 'Timeouts'
@@ -327,7 +329,7 @@ export function resolveRuntimeSubgroup(path?: string, fallbackCategory?: string)
  if (path.startsWith('config.web_runtime.network_simulation.') || path === 'config.web_runtime.source_ips') return 'Network simulation & source IPs'
  if (path.startsWith('config.http.tls.')) return 'TLS'
  if (path === 'config.http.proxy_mode' || path.startsWith('config.http.proxy.')) return 'Proxy'
- if (path.startsWith('config.http.auth.') || path === 'config.http.challenge_delay_ms') return 'HTTP authentication'
+ if (path.startsWith('config.http.auth.')) return 'HTTP authentication'
  if (path.startsWith('config.soap.ws_security.')) return 'SOAP WS-Security'
  if (path.startsWith('config.soap.')) return 'SOAP envelope & faults'
  if (DIAGNOSTIC_HTTP_PATHS.has(path)) return 'HTTP error policies & tracing'

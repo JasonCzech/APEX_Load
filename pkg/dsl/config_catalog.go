@@ -172,7 +172,7 @@ var canonicalConfigGroups = []ConfigGroupMeta{
 	{
 		ID:          ConfigGroupTargetIdentity,
 		Label:       "Target & identity",
-		Description: "Base target URL, browser identity, and protocol endpoint coordinates.",
+		Description: "Base target URL, protocol endpoint coordinates, native service requirements, and JMeter source context.",
 	},
 	{
 		ID:          ConfigGroupRunLogicPacing,
@@ -187,7 +187,7 @@ var canonicalConfigGroups = []ConfigGroupMeta{
 	{
 		ID:          ConfigGroupTransportConnections,
 		Label:       "Transport & connections",
-		Description: "Protocol version, connection pooling, timeouts, DNS caching, and QUIC/HTTP/3 transport controls.",
+		Description: "Protocol version, connection pooling, timeouts, redirects, DNS caching, and QUIC/HTTP/3 transport controls.",
 	},
 	{
 		ID:          ConfigGroupSecurityProxyAuth,
@@ -197,7 +197,7 @@ var canonicalConfigGroups = []ConfigGroupMeta{
 	{
 		ID:          ConfigGroupProtocolBehaviorSession,
 		Label:       "Protocol behavior & session",
-		Description: "Cookies, redirects, caching, Web HTTP/HTML runtime policies, SOAP fault handling, and protocol-specific runtime settings.",
+		Description: "Browser identity and emulation, cookies, caching, Web HTTP/HTML runtime policies, SOAP fault handling, and protocol-specific runtime settings.",
 	},
 	{
 		ID:          ConfigGroupErrorsLoggingDiagnostics,

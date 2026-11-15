@@ -1295,9 +1295,14 @@ export default function RuntimeSettingsGroupEditor({
   const baseUrlLabels = new Set(scopeProtocols.map(protocol => baseUrlFieldLabel(protocol)))
   const baseUrlLabel = baseUrlLabels.size === 1 ? [...baseUrlLabels][0] : catalogLabel('base_url')
   // The legend lists the kinds this mount's fields can carry, in its own words.
-  const railProvenanceKinds: RuntimeValueProvenance[] = groupProvenance === 'scenario_default'
-    ? ['scenario_default', 'script', 'engine_default']
-    : ['group_override', 'scenario_default', 'script', 'engine_default']
+  // A field reads as Script default only when the mount has a script to read
+  // (fieldSource); scope-wide mounts fold it into their inherited label.
+  const railProvenanceKinds: RuntimeValueProvenance[] = [
+    ...(groupProvenance === 'scenario_default' ? [] : ['group_override' as const]),
+    'scenario_default',
+    ...(focusGroup.scriptConfig ? ['script' as const] : []),
+    'engine_default',
+  ]
   const railProvenanceLabels: Partial<Record<RuntimeValueProvenance, string>> = {
     [groupProvenance]: groupBadgeLabel,
     ...(groupProvenance === 'scenario_default' ? {} : { scenario_default: scenarioBadgeLabel }),

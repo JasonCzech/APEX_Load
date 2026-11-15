@@ -34,12 +34,12 @@ export interface RuntimeConfigFieldMeta {
 }
 
 export const RUNTIME_CONFIG_GROUPS = [
-  {"id":"target_identity","label":"Target & identity","description":"Base target URL, browser identity, and protocol endpoint coordinates."},
+  {"id":"target_identity","label":"Target & identity","description":"Base target URL, protocol endpoint coordinates, native service requirements, and JMeter source context."},
   {"id":"run_logic_pacing","label":"Run logic & pacing","description":"Iteration limits, termination mode, block scheduling, and inter-iteration pacing."},
   {"id":"think_time","label":"Think time","description":"Simulated user delay mode, distribution, bounds, and scaling between actions."},
-  {"id":"transport_connections","label":"Transport & connections","description":"Protocol version, connection pooling, timeouts, DNS caching, and QUIC/HTTP/3 transport controls."},
+  {"id":"transport_connections","label":"Transport & connections","description":"Protocol version, connection pooling, timeouts, redirects, DNS caching, and QUIC/HTTP/3 transport controls."},
   {"id":"security_proxy_auth","label":"Security, proxy & auth","description":"TLS version bounds, client certificates, outbound proxy routing, HTTP/browser credentials, and WS-Security."},
-  {"id":"protocol_behavior_session","label":"Protocol behavior & session","description":"Cookies, redirects, caching, Web HTTP/HTML runtime policies, SOAP fault handling, and protocol-specific runtime settings."},
+  {"id":"protocol_behavior_session","label":"Protocol behavior & session","description":"Browser identity and emulation, cookies, caching, Web HTTP/HTML runtime policies, SOAP fault handling, and protocol-specific runtime settings."},
   {"id":"errors_logging_diagnostics","label":"Errors, logging & diagnostics","description":"Error continuation and retry policies, VUser log level, response capture limits, and observability settings."},
 ] as const
 
