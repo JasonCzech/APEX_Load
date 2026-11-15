@@ -9,7 +9,6 @@ import {
   ParameterDataDialog,
   type ParameterDataDialogProps,
   ParameterDefinitionsSection,
-  ParameterSettingsBody,
 } from './ScriptEditorParameterFeatures'
 
 ;(globalThis as typeof globalThis & { IS_REACT_ACT_ENVIRONMENT?: boolean }).IS_REACT_ACT_ENVIRONMENT = true
@@ -27,22 +26,6 @@ afterEach(() => {
   act(() => root.unmount())
   container.remove()
 })
-
-function setTextareaValue(textarea: HTMLTextAreaElement, value: string) {
-  const valueSetter = Object.getOwnPropertyDescriptor(HTMLTextAreaElement.prototype, 'value')!.set!
-  act(() => {
-    valueSetter.call(textarea, value)
-    textarea.dispatchEvent(new Event('input', { bubbles: true }))
-  })
-}
-
-function setInputValue(input: HTMLInputElement, value: string) {
-  const valueSetter = Object.getOwnPropertyDescriptor(HTMLInputElement.prototype, 'value')!.set!
-  act(() => {
-    valueSetter.call(input, value)
-    input.dispatchEvent(new Event('input', { bubbles: true }))
-  })
-}
 
 function dialogProps(
   script: ScriptDefinition,
@@ -83,34 +66,6 @@ function dialogProps(
     ...overrides,
   }
 }
-
-describe('ParameterSettingsBody inline values', () => {
-  it('preserves blank entries, surrounding whitespace, and a trailing newline', () => {
-    const onUpdate = vi.fn()
-    act(() => root.render(
-      <ParameterSettingsBody
-        parameter={{ name: 'customer_name', type: 'list', values: ['Smith, John', '', ' padded '] }}
-        onUpdate={onUpdate}
-      />,
-    ))
-    const textarea = container.querySelector('textarea') as HTMLTextAreaElement
-    expect(textarea.value).toBe('Smith, John\n\n padded ')
-
-    // Operator presses Enter at the end of the box to start a new value.
-    setTextareaValue(textarea, 'Smith, John\n\n padded \n')
-    expect(onUpdate).toHaveBeenCalledWith('values', ['Smith, John', '', ' padded ', ''])
-  })
-
-  it('clears the values list when the box is emptied', () => {
-    const onUpdate = vi.fn()
-    act(() => root.render(
-      <ParameterSettingsBody parameter={{ name: 'customer_name', type: 'list', values: ['alpha'] }} onUpdate={onUpdate} />,
-    ))
-    const textarea = container.querySelector('textarea') as HTMLTextAreaElement
-    setTextareaValue(textarea, '')
-    expect(onUpdate).toHaveBeenCalledWith('values', undefined)
-  })
-})
 
 function scriptWithPathOnlySource(): ScriptDefinition {
   return {
@@ -219,87 +174,8 @@ describe('ParameterDataDialog non-delimited sources', () => {
   })
 })
 
-describe('ParameterSettingsBody numeric fields and format dialects', () => {
-  it('removes a numeric field when its box is cleared', () => {
-    const onUpdate = vi.fn()
-    act(() => root.render(
-      <ParameterSettingsBody parameter={{ name: 'n', type: 'random_number', min: 5, max: 50 }} onUpdate={onUpdate} />,
-    ))
-
-    const findInput = (prefix: string) =>
-      Array.from(container.querySelectorAll('label'))
-        .find(label => label.textContent?.trim().startsWith(prefix))
-        ?.querySelector('input') as HTMLInputElement
-
-    const maxInput = findInput('Maximum')
-    const minInput = findInput('Minimum')
-
-    setInputValue(maxInput, '')
-    expect(onUpdate).toHaveBeenCalledWith('max', undefined)
-
-    setInputValue(maxInput, '7')
-    expect(onUpdate).toHaveBeenCalledWith('max', 7)
-
-    setInputValue(minInput, '0')
-    expect(onUpdate).toHaveBeenCalledWith('min', 0)
-  })
-
-  it('shows an unset numeric field as empty', () => {
-    act(() => root.render(
-      <ParameterSettingsBody parameter={{ name: 'n', type: 'random_number' }} onUpdate={vi.fn()} />,
-    ))
-
-    const maxInput = Array.from(container.querySelectorAll('label'))
-      .find(label => label.textContent?.trim().startsWith('Maximum'))
-      ?.querySelector('input') as HTMLInputElement
-    expect(maxInput.value).toBe('')
-  })
-
-  it('clears counter and time numerics', () => {
-    const onUpdateCounter = vi.fn()
-    act(() => root.render(
-      <ParameterSettingsBody
-        parameter={{ name: 'c', type: 'counter', start: 1, end: 9, step: 2, pad_width: 4 }}
-        onUpdate={onUpdateCounter}
-      />,
-    ))
-
-    const findInput = (prefix: string) =>
-      Array.from(container.querySelectorAll('label'))
-        .find(label => label.textContent?.trim().startsWith(prefix))
-        ?.querySelector('input') as HTMLInputElement
-
-    setInputValue(findInput('Start'), '')
-    setInputValue(findInput('End'), '')
-    setInputValue(findInput('Step'), '')
-    setInputValue(findInput('Pad width'), '')
-
-    expect(onUpdateCounter).toHaveBeenCalledWith('start', undefined)
-    expect(onUpdateCounter).toHaveBeenCalledWith('end', undefined)
-    expect(onUpdateCounter).toHaveBeenCalledWith('step', undefined)
-    expect(onUpdateCounter).toHaveBeenCalledWith('pad_width', undefined)
-
-    const onUpdateTime = vi.fn()
-    act(() => root.render(
-      <ParameterSettingsBody parameter={{ name: 't', type: 'date_time', offset_seconds: 60 }} onUpdate={onUpdateTime} />,
-    ))
-    setInputValue(findInput('Offset seconds'), '')
-    expect(onUpdateTime).toHaveBeenCalledWith('offset_seconds', undefined)
-  })
-
-  it('renders an imported dialect format as a raw input in override mode and exposes Format syntax in authoring Settings', () => {
-    const onUpdate = vi.fn()
-    act(() => root.render(
-      <ParameterSettingsBody
-        parameter={{ name: 'ts', type: 'date_time', format: '%Y-%m-%d', format_dialect: 'loadrunner_strftime' }}
-        onUpdate={onUpdate}
-      />,
-    ))
-
-    expect((container.querySelector('input[aria-label="Format for ts"]') as HTMLInputElement).value).toBe('%Y-%m-%d')
-    expect(container.querySelector('input[aria-label="Custom format for ts"]')).toBeNull()
-    expect(onUpdate).not.toHaveBeenCalled()
-
+describe('ParameterDefinitionsSection format dialects', () => {
+  it('exposes Format syntax in authoring Settings for an imported dialect format', () => {
     const script: ScriptDefinition = {
       name: 'fmt',
       version: '1',
@@ -382,63 +258,5 @@ describe('ParameterSettingsBody numeric fields and format dialects', () => {
     })
 
     expect(onUpdate).toHaveBeenCalledWith(0, 'format_dialect', undefined)
-  })
-
-  it('offers Custom Go layout when no dialect is set', () => {
-    const onUpdate = vi.fn()
-    act(() => root.render(
-      <ParameterSettingsBody
-        parameter={{ name: 't', type: 'time', format: '15:04:05' }}
-        onUpdate={onUpdate}
-      />,
-    ))
-
-    const select = container.querySelector('select[aria-label="Format for t"]') as HTMLSelectElement
-    act(() => {
-      select.value = '__custom__'
-      select.dispatchEvent(new Event('change', { bubbles: true }))
-    })
-
-    expect(onUpdate).toHaveBeenCalledWith('format', '15:04:05')
-    expect(container.querySelector('input[aria-label="Custom format for t"]')).not.toBeNull()
-    expect(onUpdate.mock.calls.some(call => call[0] === 'format_dialect')).toBe(false)
-  })
-
-  it('leaves format_dialect alone when none is set', () => {
-    const onUpdate = vi.fn()
-    act(() => root.render(
-      <ParameterSettingsBody
-        parameter={{ name: 'ts', type: 'date_time', format: '2006-01-02' }}
-        onUpdate={onUpdate}
-      />,
-    ))
-
-    const select = container.querySelector('select[aria-label="Format for ts"]') as HTMLSelectElement
-    act(() => {
-      select.value = '20060102'
-      select.dispatchEvent(new Event('change', { bubbles: true }))
-    })
-
-    expect(onUpdate).toHaveBeenCalledWith('format', '20060102')
-    expect(onUpdate.mock.calls.some(call => call[0] === 'format_dialect')).toBe(false)
-  })
-
-  it('offers reset to script value when the inherited definition is supplied', () => {
-    const onUpdate = vi.fn()
-    act(() => root.render(
-      <ParameterSettingsBody
-        parameter={{ name: 'n', type: 'random_number', min: 1, max: 50 }}
-        inherited={{ name: 'n', type: 'random_number', min: 1, max: 9 }}
-        onUpdate={onUpdate}
-      />,
-    ))
-
-    expect(container.querySelector('button[aria-label="Reset Minimum to script value"]')).toBeNull()
-    expect(container.textContent).toContain('Script value: 9')
-    const resetMax = container.querySelector('button[aria-label="Reset Maximum to script value"]') as HTMLButtonElement
-    act(() => {
-      resetMax.click()
-    })
-    expect(onUpdate).toHaveBeenCalledWith('max', undefined)
   })
 })

@@ -2485,48 +2485,6 @@ interface ParameterSettingsDialogProps {
   parameter: ParameterConfig
 }
 
-interface ParameterSettingsBodyProps {
-  className?: string
-  onUpdate: (field: keyof ParameterConfig, value: unknown) => void
-  parameter: ParameterConfig
-  inherited?: ParameterConfig
-  dataSources?: DataSourceConfig[]
-  parameterNames?: string[]
-}
-
-export function ParameterSettingsBody({
-  className = '',
-  onUpdate,
-  parameter,
-  inherited,
-  dataSources = [],
-  parameterNames = [],
-}: ParameterSettingsBodyProps) {
-  const { catalog } = useDslParameterCatalog()
-  const applyPatch = (patch: ParameterPatch) => {
-    for (const [field, value] of Object.entries(patch)) {
-      onUpdate(field as keyof ParameterConfig, value)
-    }
-  }
-
-  return (
-    <div className={`parameter-settings-dialog-body ${className}`}>
-      <p className="parameter-info-help">
-        <strong>{parameter.name}</strong> · {parameterTypeMeta(parameter.type, catalog)?.label ?? parameter.type}
-      </p>
-      <ParameterForm
-        mode="override"
-        parameter={parameter}
-        inherited={inherited}
-        catalog={catalog}
-        dataSources={dataSources}
-        parameterNames={parameterNames}
-        onChange={applyPatch}
-      />
-    </div>
-  )
-}
-
 function ParameterSettingsDialog({
   onClose,
   onUpdate,
