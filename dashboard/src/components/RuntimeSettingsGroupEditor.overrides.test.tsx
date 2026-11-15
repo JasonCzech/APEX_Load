@@ -1372,3 +1372,31 @@ describe('RuntimeSettingsGroupEditor SOAP namespaces without a script', () => {
     expect(payload()).toEqual({ soap: { namespaces: { xsi: 'urn:xsi', ord: 'urn:orders' } }, override_fields: ['soap.namespaces'] })
   })
 })
+
+describe('RuntimeSettingsGroupEditor environment variables, redaction rules and protocol mix', () => {
+  it('lists each environment variable, redaction rule list and protocol-mix threshold as its own override path', () => {
+    mount({ group: { name: 'Checkout', scriptId: 's1', protocol: 'http', scriptConfig: { base_url: 'https://api.test' } } })
+    clickTab('Target & identity')
+    setInput(container.querySelector('input[aria-label="New Environment variables key"]') as HTMLInputElement, 'REGION')
+    setInput(container.querySelector('input[aria-label="New Environment variables value"]') as HTMLInputElement, 'eu')
+    click(button('Add entry'))
+    expect(payload()).toEqual({ env: { REGION: 'eu' }, override_fields: ['env.REGION'] })
+
+    clickTab('Error Handling')
+    setInput(container.querySelector('[data-override-path="results.protocol_mix.max_fallback_ratio"] input') as HTMLInputElement, '0.1')
+    expect(payload()?.override_fields).toEqual(['env.REGION', 'results.protocol_mix.max_fallback_ratio'])
+    expect(payload()?.results).toEqual({ protocol_mix: { max_fallback_ratio: 0.1 } })
+
+    setInput(container.querySelector('input[aria-label="New redaction rule pattern"]') as HTMLInputElement, 'token=[^&]+')
+    click(button('Add rule'))
+    expect(payload()?.redaction_rules).toEqual([{ pattern: 'token=[^&]+' }])
+    expect(payload()?.override_fields).toEqual(['env.REGION', 'results.protocol_mix.max_fallback_ratio', 'redaction_rules'])
+  })
+
+  it('offers no protocol mix to a messaging group', () => {
+    mount({ group: { name: 'Orders', scriptId: 's2', protocol: 'kafka', scriptConfig: { base_url: '' } } })
+    clickTab('Error Handling')
+    expect(container.querySelector('[data-testid="scenario-protocol-mix-overrides"]')).toBeNull()
+  })
+})
+

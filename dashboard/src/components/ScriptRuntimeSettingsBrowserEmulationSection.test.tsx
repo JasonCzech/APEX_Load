@@ -46,4 +46,29 @@ describe('BrowserEmulationRuntimeSection', () => {
     act(() => custom.click())
     expect(onUpdateField).toHaveBeenCalledWith('config.browser_emulation', expect.objectContaining({ mode: 'custom', browser_type: undefined, language: 'de-DE' }))
   })
+
+  it('reads and writes clear cache for a new user as Default, Enabled or Disabled', () => {
+    const onUpdateField = vi.fn()
+    act(() => root.render(
+      <BrowserEmulationRuntimeSection
+        script={script('http', { browser_emulation: { cache: { clear_cache_for_new_user: false, simulate_prefetch: true } } })}
+        sectionIsActive={section => section === 'browser_emulation'}
+        onSelectSection={() => {}}
+        onUpdateField={onUpdateField}
+        onSelectHTTPTransportTab={() => {}}
+      />,
+    ))
+    const select = container.querySelector<HTMLSelectElement>('[data-catalog-path="config.browser_emulation.cache.clear_cache_for_new_user"] select')!
+    expect(select.value).toBe('false')
+    expect(select.selectedOptions[0].textContent).toBe('Disabled')
+    const choose = (value: string) => act(() => {
+      Object.getOwnPropertyDescriptor(HTMLSelectElement.prototype, 'value')!.set!.call(select, value)
+      select.dispatchEvent(new Event('change', { bubbles: true }))
+    })
+    choose('')
+    expect(onUpdateField).toHaveBeenLastCalledWith('config.browser_emulation', { cache: { simulate_prefetch: true } })
+    expect(Object.keys(onUpdateField.mock.lastCall![1].cache)).not.toContain('clear_cache_for_new_user')
+    choose('true')
+    expect(onUpdateField).toHaveBeenLastCalledWith('config.browser_emulation', { cache: { simulate_prefetch: true, clear_cache_for_new_user: true } })
+  })
 })

@@ -20,6 +20,7 @@ import {
 } from './httpRequestDefaultsModel'
 import { HTTP_VERSION_OPTIONS, inheritedHTTPActionVersion, scriptHTTPVersionSettings } from './httpVersionModel'
 import { RuntimeSectionIcon } from './RuntimeSectionIcon'
+import { BrowserDiagnosticsFields, BrowserGeolocationFields, BrowserSessionSummary } from './ScriptBrowserRuntimeExtras'
 import { getTlsMaxVersionHttp3Warning } from './runtime-settings'
 import { AUTH_TYPE_OPTIONS, PROXY_MODE_OPTIONS } from './runtime-settings/scenarioOverrideOptions'
 import SecondsFromMillisecondsInput from './SecondsFromMillisecondsInput'
@@ -446,6 +447,7 @@ export function HttpTransportRuntimeSection({ script, sectionIsActive, onSelectS
                   <span>{runtimeConfigFieldDisplayLabel('config.browser.touch_mode')}</span>
                 </label>
               </div>
+              <BrowserGeolocationFields browser={script.config.browser} onChange={browser => updateField('config.browser', browser)} />
             </div>
             </CanonicalSubGroup>
             <CanonicalSubGroup group="transport_connections" heading="Transport & connections">
@@ -489,6 +491,7 @@ export function HttpTransportRuntimeSection({ script, sectionIsActive, onSelectS
                   <span>{runtimeConfigFieldDisplayLabel('config.browser.review_policy.allow_review_required')}</span>
                 </label>
               </div>
+              <BrowserSessionSummary browser={script.config.browser} />
             </div>
             </CanonicalSubGroup>
             <CanonicalSubGroup group="protocol_behavior_session" heading="Protocol behavior & session">
@@ -586,6 +589,7 @@ export function HttpTransportRuntimeSection({ script, sectionIsActive, onSelectS
                   <span>Capture interaction evidence</span>
                 </label>
               </div>
+              <BrowserDiagnosticsFields browser={script.config.browser} onChange={browser => updateField('config.browser', browser)} />
               <p id="browser-capture-hint" className="form-hint full-width">
                 Page timings and Web Vitals (TTFB, FCP, LCP, INP, CLS) fill Command Center&apos;s Browser groups panel and the run report&apos;s Browser tab. Interaction evidence records where each gesture landed, never typed values. Both are off by default and need generators that support browser evidence. A scenario or group that sets its own browser runtime settings replaces this script&apos;s, these two included; the run readiness review names any browser group left without page timings.
               </p>

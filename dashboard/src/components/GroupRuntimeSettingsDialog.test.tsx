@@ -133,6 +133,24 @@ describe('GroupRuntimeSettingsDialog', () => {
     expect(inherited.message_detail).toEqual({ mode: 'errors', include_resources: true, max_items: 128 })
   })
 
+  it('offers no environment variable or redaction rule editor, since the run PATCH keeps them as stored', async () => {
+    vi.spyOn(globalThis, 'fetch').mockImplementation(async input => {
+      const url = requestUrl(input)
+      if (url.includes('/runtime-settings')) return jsonResponse({ test_id: 'env-run', group: 'HTTP', group_index: 0, protocol: 'http', status: 'QUEUED', editable: true, revision: 'sha256:env', editable_fields: ['results', 'base_url'], script_settings: {}, runtime_settings: {}, effective_settings: {} })
+      if (url.includes('/dsl/config-defaults')) return jsonResponse({ config: {} })
+      return jsonResponse({})
+    })
+    await act(async () => root.render(<GroupRuntimeSettingsDialog testId="env-run" groupName="HTTP" onClose={() => {}} onSaved={() => {}} />))
+    await flush()
+    const dialog = document.querySelector('.group-run-settings-dialog') as HTMLElement
+    await act(async () => runtimePanelButton(dialog, 'Target & identity').click())
+    expect(dialog.querySelector('[data-override-path="base_url"]')).not.toBeNull()
+    expect(dialog.querySelector('[data-testid="scenario-env-overrides"]')).toBeNull()
+    await act(async () => runtimePanelButton(dialog, 'Error Handling').click())
+    expect(dialog.querySelector('[data-testid="scenario-protocol-mix-overrides"]')).not.toBeNull()
+    expect(dialog.querySelector('[aria-label="Redaction rules"]')).toBeNull()
+  })
+
   it.each(['zero replacement', 'explicit clear'])('submits WebSocket %s from the real group dialog without losing false or sibling settings', async operation => {
     const original = { callback_interval_ms: 500, read_timeout_ms: 100, compression: false, reconnect: false }
     let patchBody: { runtime_settings: RuntimeSettingsOverride; fields: string[] } | undefined

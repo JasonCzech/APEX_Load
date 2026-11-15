@@ -1,4 +1,5 @@
 import { useBrowserEmulationCatalog } from '../hooks/useBrowserEmulationCatalog'
+import { runtimeConfigFieldDisplayLabel } from '../types/generated/runtimeConfigCatalog'
 import { RuntimeSectionIcon } from './RuntimeSectionIcon'
 import { formatBrowserEmulationSummary, getRuntimeProtocolCapabilities, type HTTPTransportTabId } from './scriptEditorRuntimeSettingsModel'
 import { scriptHTTPSettingsWriters } from './scriptHttpSettingsWriters'
@@ -193,6 +194,25 @@ export function BrowserEmulationRuntimeSection({ script, sectionIsActive, onSele
                 <span>Simulate prefetch and prerender</span>
               </label>
             </div>
+            {/* Unset keeps the engine default (clear the cache for each new user). */}
+            <label data-catalog-path="config.browser_emulation.cache.clear_cache_for_new_user">
+              <span>{runtimeConfigFieldDisplayLabel('config.browser_emulation.cache.clear_cache_for_new_user')}</span>
+              <select
+                aria-label={runtimeConfigFieldDisplayLabel('config.browser_emulation.cache.clear_cache_for_new_user')}
+                value={browserEmulationCache?.clear_cache_for_new_user === undefined ? '' : String(browserEmulationCache.clear_cache_for_new_user)}
+                onChange={e => {
+                  const cache = { ...(script.config.browser_emulation?.cache || {}) }
+                  if (e.target.value === '') delete cache.clear_cache_for_new_user
+                  else cache.clear_cache_for_new_user = e.target.value === 'true'
+                  updateField('config.browser_emulation', { ...(script.config.browser_emulation || {}), cache })
+                }}
+              >
+                <option value="">Default (clear)</option>
+                <option value="true">Enabled</option>
+                <option value="false">Disabled</option>
+              </select>
+              <small className="form-hint">Applies when each iteration simulates a new user (HTTP Transport → Session &amp; Cache).</small>
+            </label>
           </div>
         </div>
       )}

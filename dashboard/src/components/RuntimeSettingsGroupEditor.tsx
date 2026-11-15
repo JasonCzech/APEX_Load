@@ -54,7 +54,7 @@ import { HTTP_CACHE_PATHS, type RuntimeOverrideTabContext } from './runtimeTabs/
 import { protocolOverrideSectionGroups, renderProtocolOverrideFields } from './runtimeTabs/ProtocolOverrideTab'
 import { PROTOCOL_OVERRIDE_FIELD_SPECS, PROTOCOL_OVERRIDE_TAB_LABELS, protocolOverrideSpecShown } from './runtime-settings/protocolOverrideFieldSpecs'
 import { RUNTIME_CONFIG_FIELDS, runtimeConfigField } from '../types/generated/runtimeConfigCatalog'
-import { type RuntimeProtocolSectionKey } from '../types/runtimeSettings'
+import { type RedactionRule, type RuntimeProtocolSectionKey } from '../types/runtimeSettings'
 import { canonicalWorkloadModel } from './runtimeWorkspaceModel'
 import { baseUrlFieldLabel, formatScriptProtocolLabel, scriptHasLLMActions, type HTTPTransportTabId } from './scriptEditorRuntimeSettingsModel'
 import { CanonicalRuntimeGroupRail } from './runtime-settings/CanonicalRuntimeGroupRail'
@@ -66,6 +66,7 @@ import {
   getRuntimeFieldLocation,
   isHttpLikeRuntimeProtocol,
   normalizeRuntimeProtocol,
+  runtimeCatalogPathAppliesToProtocol,
   type CanonicalCatalogFieldRef,
   type CanonicalRuntimeGroupId,
   type RuntimeValueProvenance,
@@ -139,6 +140,12 @@ export interface RuntimeSettingsGroupEditorProps {
   fieldErrors?: Readonly<Record<string, string>>
   /** The canonical group the editor opens on; Summary when unset. */
   initialView?: RuntimeEditorView
+  /**
+   * Whether this mount edits the layer's environment variables and redaction
+   * rules (default true). A host whose save drops them (the Command Center
+   * run dialog) turns the editors off.
+   */
+  editsEnvAndRedactionRules?: boolean
 }
 
 /** What the editor shows: the Summary of effective values, or one canonical group's settings. */
@@ -197,7 +204,7 @@ const SUMMARY_FIELDS: RuntimeFieldKey[] = [
   'java_vuser',
 ]
 
-/** Override roots a reset-all leaves alone: hosts edit or protect them apart from these tabs. */
+/** Override roots a reset-all leaves alone: environment variables and redaction rules are reset one by one. */
 const RESET_ALL_KEPT_ROOTS = ['env', 'redaction_rules'] as const
 
 /**
@@ -327,6 +334,14 @@ function pathUnder(path: string, root: string): boolean {
   return path === root || path.startsWith(`${root}.`)
 }
 
+function recordAt(value: unknown): Record<string, unknown> {
+  return value !== null && typeof value === 'object' && !Array.isArray(value) ? value as Record<string, unknown> : {}
+}
+
+function rulesAt(value: unknown): RedactionRule[] {
+  return Array.isArray(value) ? value as RedactionRule[] : []
+}
+
 const MULTI_GROUP_INHERITED_LABEL = 'Script or engine default'
 /** The rail's protocol badge on a mount whose groups run more than one protocol. */
 const MULTI_PROTOCOL_BADGE_LABEL = 'Multiple protocols'
@@ -357,6 +372,7 @@ export default function RuntimeSettingsGroupEditor({
   scopeUsesWebSocketSteps,
   fieldErrors,
   initialView,
+  editsEnvAndRedactionRules = true,
 }: RuntimeSettingsGroupEditorProps) {
   const [applyOpen, setApplyOpen] = useState(false)
   const [applyTargets, setApplyTargets] = useState<number[]>([])
@@ -1171,6 +1187,7 @@ export default function RuntimeSettingsGroupEditor({
             inheritedBaseURL={inheritedBaseURL}
             browserEmulationApplicable={browserEmulationApplicable}
             httpTransportApplicable={httpTransportApplicable}
+            env={editsEnvAndRedactionRules ? { effective: recordAt(effectiveAt('env')), inherited: recordAt(inheritedAt('env')) } : undefined}
           >
             {panelOverrides('target')}
           </TargetIdentityOverrideTab>
@@ -1317,6 +1334,11 @@ export default function RuntimeSettingsGroupEditor({
             inheritedResults={inheritedOverride?.results}
             showMessageDetail={fieldApplicable('results') && Boolean(exchangeCaptureApplicable)}
             showPropertyAnalytics={fieldApplicable('results')}
+            showProtocolMix={fieldApplicable('results') && scopeProtocols.some(protocol => runtimeCatalogPathAppliesToProtocol('results.protocol_mix.min_samples', protocol))}
+            redactionRules={editsEnvAndRedactionRules ? {
+              own: overridden('redaction_rules') ? (overrideValue('redaction_rules') as RedactionRule[] | undefined) ?? [] : undefined,
+              inheritedCount: rulesAt(inheritedAt('redaction_rules')).length,
+            } : undefined}
             inheritedError={inheritedError}
             effectiveError={effectiveError}
             inheritedLog={inheritedLog}

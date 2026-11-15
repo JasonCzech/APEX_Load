@@ -2118,6 +2118,25 @@
   font-size: 12px;
   text-transform: var(--label-case, uppercase);
 }
+/* Read-only rows for settings edited in the script source (JMeter metadata,
+   sampler schedules, external metrics, CSV exports, the observer session). */
+.runtime-readonly-list {
+  display: grid;
+  gap: 4px;
+  margin: 4px 0 0;
+  padding: 0;
+  list-style: none;
+  font-size: 13px;
+  color: var(--text-primary);
+  overflow-wrap: break-word;
+}
+.runtime-readonly-list > div {
+  display: grid;
+  grid-template-columns: minmax(0, 14em) minmax(0, 1fr);
+  gap: 8px;
+}
+.runtime-readonly-list dt { color: var(--text-muted); }
+.runtime-readonly-list dd { margin: 0; }
 .auto-parameter-section {
   display: grid;
   gap: 12px;

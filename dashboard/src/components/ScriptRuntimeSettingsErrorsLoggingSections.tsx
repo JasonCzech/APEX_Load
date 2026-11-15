@@ -1,7 +1,7 @@
 import { useId } from 'react'
 
 import type { TransactionSLARule } from '../types/goals'
-import { runtimeConfigFieldDisplayLabel } from '../types/generated/runtimeConfigCatalog'
+import { runtimeConfigField, runtimeConfigFieldDisplayLabel } from '../types/generated/runtimeConfigCatalog'
 import { validateGoalConfig } from './goalConfigValidation'
 import { MessageDetailFields } from './MessageDetailFields'
 import PropertyAnalyticsFields from './PropertyAnalyticsFields'
@@ -21,6 +21,150 @@ import {
   parseCommaList,
 } from './scriptEditorRuntimeSettingsModel'
 import { type RuntimeSettingsSectionProps } from './ScriptRuntimeSettingsProtocolSections'
+import { runtimeCatalogPathAppliesToProtocol } from './runtime-settings/canonicalRuntimeTaxonomy'
+import type { ScriptDefinition } from '../types/scripts'
+
+type ScriptResults = NonNullable<ScriptDefinition['config']['results']>
+type ProtocolMix = NonNullable<ScriptResults['protocol_mix']>
+
+const PROTOCOL_MIX_FIELDS = [
+  { key: 'max_fallback_ratio', step: '0.01', max: 1, integer: false },
+  { key: 'max_quic_failure_ratio', step: '0.01', max: 1, integer: false },
+  { key: 'min_samples', step: '1', max: 1000000, integer: true },
+] as const satisfies ReadonlyArray<{ key: keyof ProtocolMix; step: string; max: number; integer: boolean }>
+
+const TRACE_CARRIER_OPTIONS = [
+  { value: '', label: 'Default (none)' },
+  { value: 'none', label: 'None' },
+  { value: 'w3c', label: 'W3C trace context' },
+] as const
+
+/** The catalog default of a numeric field, as a placeholder. */
+function catalogDefaultPlaceholder(path: string): string {
+  const fallback = runtimeConfigField(path)?.default
+  return fallback === undefined ? 'Default' : `${String(fallback)} by default`
+}
+
+/**
+ * Result diagnostics and observability the Error handling section holds
+ * beside message detail and property analytics: the HTTP/3 protocol-mix
+ * thresholds (HTTP family), the messaging trace carrier (Kafka, JMS, Event
+ * Hubs), and read-only lists of the external metric targets and CSV exports,
+ * which are edited in the script source.
+ */
+function ResultDiagnosticsFields({ script, updateField }: { script: ScriptDefinition; updateField: RuntimeSettingsSectionProps['onUpdateField'] }) {
+  const protocolMix = script.config.results?.protocol_mix
+  const showProtocolMix = runtimeCatalogPathAppliesToProtocol('results.protocol_mix.min_samples', script.protocol)
+  const showTraceCarrier = runtimeCatalogPathAppliesToProtocol('observability.trace_carrier', script.protocol)
+  const externalMetrics = script.config.observability?.external_metrics ?? []
+  const csvExports = script.config.results?.csv_exports ?? []
+  const patchProtocolMix = (key: keyof ProtocolMix, value: number | undefined) => {
+    const next: ProtocolMix = { ...protocolMix }
+    if (value === undefined) delete next[key]
+    else next[key] = value
+    const results: ScriptResults = { ...script.config.results }
+    if (Object.keys(next).length > 0) results.protocol_mix = next
+    else delete results.protocol_mix
+    updateField('config.results', results)
+  }
+  const setTraceCarrier = (raw: string) => {
+    const observability = { ...script.config.observability }
+    if (raw === 'none' || raw === 'w3c') observability.trace_carrier = raw
+    else delete observability.trace_carrier
+    updateField('config.observability', Object.keys(observability).length > 0 ? observability : undefined)
+  }
+  return (
+    <>
+      {showProtocolMix && (
+        <div className="settings-sub-group" data-testid="script-protocol-mix-fields">
+          <h5>HTTP/3 protocol mix</h5>
+          <div className="form-grid">
+            {PROTOCOL_MIX_FIELDS.map(spec => {
+              const path = `config.results.protocol_mix.${spec.key}`
+              const label = runtimeConfigFieldDisplayLabel(path)
+              return (
+                <label key={spec.key} data-catalog-path={path}>
+                  <span>{label}</span>
+                  <input
+                    type="number"
+                    min={0}
+                    max={spec.max}
+                    step={spec.step}
+                    aria-label={label}
+                    placeholder={catalogDefaultPlaceholder(path)}
+                    value={protocolMix?.[spec.key] ?? ''}
+                    onChange={e => {
+                      const raw = e.target.value.trim()
+                      if (raw === '') {
+                        patchProtocolMix(spec.key, undefined)
+                        return
+                      }
+                      const parsed = Number(raw)
+                      if (!Number.isFinite(parsed)) return
+                      const bounded = Math.min(spec.max, Math.max(0, spec.integer ? Math.trunc(parsed) : parsed))
+                      patchProtocolMix(spec.key, bounded)
+                    }}
+                  />
+                </label>
+              )
+            })}
+          </div>
+          <p className="form-hint">Ratios run from 0 to 1. The run report flags the protocol mix when a run with at least the minimum sample count exceeds a ratio.</p>
+        </div>
+      )}
+      <div className="settings-sub-group" data-testid="script-observability-fields">
+        <h5>Observability</h5>
+        <div className="form-grid">
+          {showTraceCarrier && (
+            <label data-catalog-path="config.observability.trace_carrier">
+              <span>{runtimeConfigFieldDisplayLabel('config.observability.trace_carrier')}</span>
+              <select
+                aria-label={runtimeConfigFieldDisplayLabel('config.observability.trace_carrier')}
+                value={script.config.observability?.trace_carrier ?? ''}
+                onChange={e => setTraceCarrier(e.target.value)}
+              >
+                {TRACE_CARRIER_OPTIONS.map(option => <option key={option.value} value={option.value}>{option.label}</option>)}
+              </select>
+            </label>
+          )}
+          <div className="full-width" data-catalog-path="config.observability.external_metrics" data-testid="script-external-metrics-readonly">
+            <span>{runtimeConfigFieldDisplayLabel('config.observability.external_metrics')}</span>
+            {externalMetrics.length === 0
+              ? <p className="form-hint">None. Add scrape targets in the script source.</p>
+              : (
+                <ul className="runtime-readonly-list">
+                  {externalMetrics.map((metric, metricIndex) => (
+                    <li key={`${metric.name ?? ''}:${metricIndex}`}>
+                      <strong>{metric.name || `Target ${metricIndex + 1}`}</strong>
+                      {metric.url ? ` · ${metric.url}` : ''}
+                      {metric.metric_name ? ` · ${metric.metric_name}` : ''}
+                    </li>
+                  ))}
+                </ul>
+              )}
+            {externalMetrics.length > 0 && <p className="form-hint">Read-only here; edit the scrape targets in the script source.</p>}
+          </div>
+          <div className="full-width" data-catalog-path="config.results.csv_exports" data-testid="script-csv-exports-readonly">
+            <span>{runtimeConfigFieldDisplayLabel('config.results.csv_exports')}</span>
+            {csvExports.length === 0
+              ? <p className="form-hint">None. Add CSV exports in the script source.</p>
+              : (
+                <ul className="runtime-readonly-list">
+                  {csvExports.map((exported, exportIndex) => (
+                    <li key={`${exported.id}:${exportIndex}`}>
+                      <strong>{exported.file_name || exported.id}</strong>
+                      {` · ${exported.action_name} · ${exported.columns.length} ${exported.columns.length === 1 ? 'column' : 'columns'}`}
+                    </li>
+                  ))}
+                </ul>
+              )}
+            {csvExports.length > 0 && <p className="form-hint">Read-only here; edit the CSV exports in the script source.</p>}
+          </div>
+        </div>
+      </div>
+    </>
+  )
+}
 
 /**
  * The Author view's Errors, logging & diagnostics sections: error handling
@@ -86,6 +230,7 @@ export function ErrorHandlingRuntimeSection({ script, sectionIsActive, onSelectS
         <div className="section-body">
           {['http', 'http/1.1', 'http/2', 'http/3', 'soap', 'java_http'].includes(script.protocol) && <MessageDetailFields value={script.config.results?.message_detail} onChange={value => updateField('config.results', { ...script.config.results, message_detail: value })} />}
           <PropertyAnalyticsFields value={script.config.results?.property_analytics} onChange={value => updateField('config.results', { ...script.config.results, property_analytics: value })} />
+          <ResultDiagnosticsFields script={script} updateField={updateField} />
           <div className="form-grid">
             <div className="runtime-checkbox-list">
               <label className="form-field">

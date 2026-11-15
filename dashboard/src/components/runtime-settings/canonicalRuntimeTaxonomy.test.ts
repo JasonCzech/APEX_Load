@@ -312,19 +312,32 @@ describe('canonicalRuntimeTaxonomy', () => {
     expect(getRuntimeFieldLocation('config.observability.trace_carrier', 'http')).toBeNull()
   })
 
-  it('gives every offline HTTP/SOAP config path a panel except the panel-less result and observability settings', () => {
-    const panelLess = new Set([
-      'results.csv_exports',
-      'results.protocol_mix',
-      'results.protocol_mix.max_fallback_ratio',
-      'results.protocol_mix.max_quic_failure_ratio',
-      'results.protocol_mix.min_samples',
-      'observability.external_metrics',
-      'observability.trace_carrier',
-    ])
+  it('gives every offline HTTP/SOAP config path a panel except the messaging trace carrier', () => {
+    // The trace carrier is a messaging setting: HTTP and SOAP scripts never read it.
+    const notForSoap = new Set(['observability.trace_carrier'])
     const missing = CANONICAL_RUNTIME_GROUPS.flatMap(group => group.configPaths)
-      .filter(path => !panelLess.has(path) && getRuntimeFieldLocation(path, 'soap') === null)
+      .filter(path => !notForSoap.has(path) && getRuntimeFieldLocation(path, 'soap') === null)
     expect(missing).toEqual([])
+  })
+
+  it('locates result diagnostics and observability on Error handling for the protocols the catalog lists', () => {
+    for (const path of ['config.results.protocol_mix.max_fallback_ratio', 'config.results.protocol_mix.min_samples', 'config.results.protocol_mix']) {
+      expect(getRuntimeFieldLocation(path, 'http/3'), path).toEqual({ section: 'errors' })
+      expect(getRuntimeFieldLocation(path, 'java_http'), path).toEqual({ section: 'errors' })
+      expect(getRuntimeFieldLocation(path, 'kafka'), path).toBeNull()
+    }
+    for (const protocol of ['kafka', 'jms-solace', 'jms-ibmmq', 'jms-servicebus', 'eventhubs']) {
+      expect(getRuntimeFieldLocation('config.observability.trace_carrier', protocol), protocol).toEqual({ section: 'errors' })
+    }
+    expect(getRuntimeFieldLocation('config.observability.trace_carrier', 'soap')).toBeNull()
+    expect(getRuntimeFieldLocation('config.observability.external_metrics', 'kafka')).toEqual({ section: 'errors' })
+    expect(getRuntimeFieldLocation('config.results.csv_exports', 'http')).toEqual({ section: 'errors' })
+    expect(runtimePathHasPanel('config.results.protocol_mix.min_samples', 'author')).toBe(true)
+    expect(runtimePathHasPanel('config.observability.external_metrics', 'author')).toBe(true)
+    for (const path of ['config.browser.geolocation.latitude', 'config.browser.traceparent', 'config.browser.experience_canary', 'config.browser.ept_calibration']) {
+      expect(runtimePathHasPanel(path, 'author'), path).toBe(true)
+    }
+    expect(runtimePathHasPanel('config.browser.session.strategy', 'author')).toBe(false)
   })
 
   it('routes a pill to the panel of its focused fields only when the default panel holds none of them', () => {

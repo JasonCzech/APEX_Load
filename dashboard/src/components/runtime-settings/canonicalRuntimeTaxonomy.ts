@@ -378,23 +378,34 @@ const HTTP_PROTOCOL_ALIASES: readonly string[] = ['http/1.1', 'http/2', 'http/3'
 /**
  * Config subtrees a mode's editor has no control for. Search never offers
  * them there, so a pill never points at a panel without the setting (the
- * Author view has no protocol-mix or CSV export editor, nor one for the
- * browser session, geolocation, traceparent, experience canary, EPT
- * calibration or HAR SLA settings; those are set in the script source or a
- * scenario override).
+ * Author view shows the browser observer session only as a read-only summary
+ * and has no HAR SLA or HAR directory control; those are set in the script
+ * source or a scenario override).
  */
 const PATHS_WITHOUT_PANEL: Partial<Record<RuntimeSettingsEditorMode, readonly string[]>> = {
   author: [
-    'results.protocol_mix',
-    'results.csv_exports',
     'browser.session',
-    'browser.geolocation',
-    'browser.traceparent',
-    'browser.experience_canary',
-    'browser.ept_calibration',
     'browser.har_sla_threshold_ms',
     'browser.har_artifact_dir',
   ],
+}
+
+/** Normalizes a script protocol to the protocol names the catalog rows list (HTTP aliases are http). */
+function catalogProtocolName(protocol?: string): string {
+  const normalized = normalizeRuntimeProtocol(protocol)
+  return HTTP_PROTOCOL_ALIASES.includes(normalized) ? 'http' : normalized
+}
+
+/**
+ * Whether the catalog row for a config path (with or without the config.
+ * prefix) applies to a script protocol. A path the catalog does not list
+ * applies everywhere.
+ */
+export function runtimeCatalogPathAppliesToProtocol(path: string, protocol?: string): boolean {
+  const bare = path.trim().replace(/^config\./, '')
+  const field = RUNTIME_CONFIG_FIELDS.find(candidate => candidate.path === `config.${bare}`)
+  if (!field) return true
+  return field.protocols.includes('*') || field.protocols.includes(catalogProtocolName(protocol))
 }
 
 // Catalog scopes by bare path (no config. prefix): the modes each field is offered in.
@@ -448,8 +459,7 @@ export function catalogFieldsForProtocol(
   protocol: string | undefined,
   mode: RuntimeSettingsEditorMode,
 ): readonly CanonicalCatalogFieldRef[] {
-  const normalized = normalizeRuntimeProtocol(protocol)
-  const catalogProtocol = HTTP_PROTOCOL_ALIASES.includes(normalized) ? 'http' : normalized
+  const catalogProtocol = catalogProtocolName(protocol)
   return RUNTIME_CONFIG_FIELDS.filter(field =>
     field.scopes.includes(mode) && (field.protocols.includes('*') || field.protocols.includes(catalogProtocol))
     && runtimePathHasPanel(field.path, mode))
@@ -732,8 +742,9 @@ export interface RuntimeFieldLocation {
  * SHARED_RUNTIME_PANELS, which lay their fields out by group (the parity
  * tests check both). Search hits and override badges
  * route through this map so a pill opens the panel that holds the matched
- * field. Paths with no panel (results.csv_exports, observability) fall back to
- * the group default.
+ * field. A path with no panel falls back to the group default. The paths in
+ * PROTOCOL_GATED_LOCATION_ROOTS have a panel only for the protocols their
+ * catalog rows list (the messaging trace carrier, HTTP/3 protocol mix).
  */
 const RUNTIME_FIELD_LOCATIONS: ReadonlyArray<[string, RuntimeFieldLocation]> = [
   ['base_url', { section: 'script_config' }],
@@ -747,6 +758,9 @@ const RUNTIME_FIELD_LOCATIONS: ReadonlyArray<[string, RuntimeFieldLocation]> = [
   ['error_handling', { section: 'errors' }],
   ['results.message_detail', { section: 'errors' }],
   ['results.property_analytics', { section: 'errors' }],
+  ['results.protocol_mix', { section: 'errors' }],
+  ['results.csv_exports', { section: 'errors' }],
+  ['observability', { section: 'errors' }],
   ['log', { section: 'log' }],
   ['soap', { section: 'soap' }],
   ['browser_emulation', { section: 'browser_emulation' }],
@@ -811,6 +825,9 @@ const RUNTIME_FIELD_LOCATIONS: ReadonlyArray<[string, RuntimeFieldLocation]> = [
   ['http.auth', { section: 'http', httpTransportTab: 'authentication' }],
 ]
 
+/** Located paths whose panel shows them only for the protocols their catalog rows list. */
+const PROTOCOL_GATED_LOCATION_ROOTS: readonly string[] = ['results.protocol_mix', 'observability.trace_carrier']
+
 /**
  * Panels shared by several canonical groups: a protocol's own section holds
  * its target, transport, security and session settings, and lays them out in
@@ -864,11 +881,22 @@ export function getRuntimeFieldLocation(
   if (normalized === 'browser' && isBrowserSharedRuntimePath(path)) {
     return { section: 'http', httpTransportTab: 'browser' }
   }
-  const location = longestSegmentPrefix(normalizeConfigPath(path), RUNTIME_FIELD_LOCATIONS)
+  const bare = normalizeConfigPath(path)
+  const location = longestSegmentPrefix(bare, RUNTIME_FIELD_LOCATIONS)
   if (!location || !isRuntimeFieldLocationAvailable(location, normalized, context)) {
     return null
   }
+  const gatedRoot = PROTOCOL_GATED_LOCATION_ROOTS.find(root => bare === root || bare.startsWith(`${root}.`))
+  if (gatedRoot && !runtimeCatalogPathAppliesToProtocol(bare === gatedRoot ? firstCatalogPathUnder(gatedRoot) : bare, normalized)) {
+    return null
+  }
   return location
+}
+
+/** The first catalog row at or under a config path, for a struct path with no row of its own. */
+function firstCatalogPathUnder(root: string): string {
+  const own = RUNTIME_CONFIG_FIELDS.find(field => field.path === `config.${root}` || field.path.startsWith(`config.${root}.`))
+  return own ? own.path : root
 }
 
 function sameRuntimeFieldLocation(a: RuntimeFieldLocation, b: RuntimeFieldLocation): boolean {

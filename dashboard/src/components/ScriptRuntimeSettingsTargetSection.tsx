@@ -1,6 +1,7 @@
 import { runtimeConfigFieldDisplayLabel } from '../types/generated/runtimeConfigCatalog'
 import NativeServicesEditor from './NativeServicesEditor'
 import { RuntimeSectionIcon } from './RuntimeSectionIcon'
+import { ImportedScheduleMetadata } from './ImportedScheduleMetadata'
 import { SelectField } from './RuntimeConfigFieldControls'
 import { selectOptionsWithStored } from './protocolRuntimeOptions'
 import { hasReadOnlyScheduleCompatibility } from './runtime-settings'
@@ -55,6 +56,7 @@ export function ScriptConfigRuntimeSection({ script, sectionIsActive, onSelectSe
           {readOnlyScheduleNotice && (
             <div className="parameter-empty-state" role="status" data-testid="readonly-schedule-compatibility-notice" style={{ marginBottom: 12 }}>
               Read-only compatibility notice: imported JMeter or sampler schedule metadata (config.jmeter / config.sampler_schedules) is preserved on this script for scenario conversion.
+              <ImportedScheduleMetadata config={script.config} />
             </div>
           )}
           <NativeServicesEditor declarations={script.config.native_services?.live_tables} onChange={live_tables => updateField('config.native_services', { ...script.config.native_services, live_tables })} />

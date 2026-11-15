@@ -58,4 +58,23 @@ describe('ScriptConfigRuntimeSection', () => {
     mount(script('kafka'))
     expect(container.querySelector('[data-author-field="base_url"]')).toBeNull()
   })
+
+  it('shows imported JMeter metadata and sampler schedules as read-only values', () => {
+    mount(script('kafka', {
+      jmeter: { profile: 'jmeter-5', source_plan_id: 'plan-1', source_group_id: 'tg-orders', timezone: 'Europe/Berlin' },
+      sampler_schedules: [{ id: 'orders-rate', segments: [{ start_rps: 5, end_rps: 20, duration_seconds: 60 }, { start_rps: 20, end_rps: 20, duration_seconds: 30 }] }],
+    }))
+    const metadata = container.querySelector('[data-testid="readonly-schedule-metadata"]')!
+    expect(metadata.textContent).toContain('Source timezone')
+    expect(metadata.textContent).toContain('Europe/Berlin')
+    expect(metadata.textContent).toContain('tg-orders')
+    expect(metadata.textContent).toContain('orders-rate')
+    expect(metadata.textContent).toContain('2 segments, 1 min 30 s, 5–20 requests/s')
+    expect(metadata.querySelector('input, select, textarea, button')).toBeNull()
+  })
+
+  it('shows no metadata list for a script without imported JMeter settings', () => {
+    mount(script('http'))
+    expect(container.querySelector('[data-testid="readonly-schedule-metadata"]')).toBeNull()
+  })
 })

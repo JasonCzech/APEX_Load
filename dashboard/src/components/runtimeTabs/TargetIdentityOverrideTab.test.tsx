@@ -1,4 +1,5 @@
 // @vitest-environment jsdom
+import { act } from 'react'
 import { afterEach, beforeEach, describe, expect, it } from 'vitest'
 
 import { changeValue, createTabHarness, overrideTabContext } from './overrideTabTestHarness'
@@ -29,5 +30,24 @@ describe('TargetIdentityOverrideTab', () => {
     expect(harness.container.querySelector('[data-override-path="base_url"]')).toBeNull()
     harness.render(<TargetIdentityOverrideTab ctx={overrideTabContext({ ...overrideTabContext().ctx.draft, base_url: 'https://stale.example.test' }).ctx} baseURLApplicable={false} baseUrlLabel="Base URL" inheritedBaseURL="" browserEmulationApplicable={false} />)
     expect(harness.container.textContent).toContain('the run ignores this override')
+  })
+
+  it('adds an environment variable as its own override path and keeps case-variant names apart', () => {
+    const layer = overrideTabContext()
+    harness.render(<TargetIdentityOverrideTab ctx={layer.ctx} baseURLApplicable baseUrlLabel="Base URL" inheritedBaseURL="" browserEmulationApplicable={false} env={{ effective: { region: 'us' }, inherited: { region: 'us' } }} />)
+    const editor = harness.container.querySelector('[data-testid="scenario-env-overrides"]')!
+    changeValue(editor.querySelector<HTMLInputElement>('input[aria-label="New Environment variables key"]')!, 'REGION')
+    changeValue(editor.querySelector<HTMLInputElement>('input[aria-label="New Environment variables value"]')!, 'eu')
+    const add = Array.from(editor.querySelectorAll<HTMLButtonElement>('button')).find(button => button.textContent === 'Add entry')!
+    expect(add.disabled).toBe(false)
+    act(() => add.click())
+    const row = layer.lastCommit()!
+    expect(row.override_fields).toEqual(['env.REGION'])
+    expect(row.env).toEqual({ REGION: 'eu' })
+  })
+
+  it('shows no environment variable editor for a host that cannot save them', () => {
+    harness.render(<TargetIdentityOverrideTab ctx={overrideTabContext().ctx} baseURLApplicable baseUrlLabel="Base URL" inheritedBaseURL="" browserEmulationApplicable={false} />)
+    expect(harness.container.querySelector('[data-testid="scenario-env-overrides"]')).toBeNull()
   })
 })

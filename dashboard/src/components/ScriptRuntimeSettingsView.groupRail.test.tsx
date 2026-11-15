@@ -509,9 +509,10 @@ describe('ScriptRuntimeSettingsView canonical group rail', () => {
     expect(misplaced).toEqual([])
   })
 
-  // A browser setting the Author view has no control for (session strategy,
-  // geolocation, the HAR SLA) is edited in the script source: search never
-  // offers it, so a hit always lands on a rendered control.
+  // A browser setting the Author view has no control for (the observer
+  // session, shown only as a read-only summary, and the HAR SLA) is edited in
+  // the script source: search never offers it, so a hit always lands on a
+  // rendered control.
   it('offers in search only the browser settings the Author view renders, each in its catalog group', () => {
     act(() => {
       root.render(<AuthorView script={{ ...baseScript, protocol: 'browser', config: { base_url: 'https://x.test', browser: { engine: 'chromium' } } }} />)
@@ -530,12 +531,30 @@ describe('ScriptRuntimeSettingsView canonical group rail', () => {
       .filter(field => !rendered.has(`${field.path}@${field.group}`))
       .map(field => field.path)
     expect(deadEnds).toEqual([])
-    for (const path of ['config.browser.session.strategy', 'config.browser.geolocation.latitude', 'config.browser.har_sla_threshold_ms']) {
+    for (const path of ['config.browser.session.strategy', 'config.browser.har_sla_threshold_ms']) {
       typeRailSearch(runtimeConfigField(path)!.label!)
       expect(visibleGroupIds(), path).toEqual([])
     }
+    typeRailSearch(runtimeConfigField('config.browser.geolocation.latitude')!.label!)
+    expect(visibleGroupIds()).toEqual(['target_identity'])
     typeRailSearch(runtimeConfigField('config.browser.proxy.server')!.label!)
     expect(visibleGroupIds()).toEqual(['security_proxy_auth'])
+  })
+
+  // Result diagnostics and observability the catalog offers in Author render
+  // where search sends them, so no hit lands on a panel without the setting.
+  it.each(['http', 'soap', 'java_http', 'kafka', 'jms-ibmmq', 'eventhubs'])('renders every %s result diagnostics and observability setting search offers', protocol => {
+    act(() => {
+      root.render(<AuthorView script={{ ...baseScript, protocol, config: { base_url: 'https://x.test' } as ScriptConfig }} />)
+    })
+    act(() => {
+      pill('errors_logging_diagnostics')?.click()
+    })
+    const rendered = new Set(Array.from(container.querySelectorAll('[data-active-canonical-group] [data-catalog-path]')).map(element => element.getAttribute('data-catalog-path')))
+    const offered = catalogFieldsForProtocol(protocol, 'author')
+      .filter(field => /^config\.(results\.(protocol_mix|csv_exports)|observability)\b/.test(field.path))
+    expect(offered.length).toBeGreaterThan(0)
+    expect(offered.filter(field => !rendered.has(field.path)).map(field => field.path)).toEqual([])
   })
 
   it('opens the JVM sharing search hit in Transport & connections with the choice on screen', () => {

@@ -1,6 +1,9 @@
 import { type ReactNode } from 'react'
 
 import { type RuntimeSettingsOverride, type ScenarioRuntimeSettingsDraft } from '../../types'
+import { runtimeConfigField } from '../../types/generated/runtimeConfigCatalog'
+import type { RedactionRule } from '../../types/runtimeSettings'
+import RedactionRulesOverrideEditor from './RedactionRulesOverrideEditor'
 import { inheritLabel, inheritedPlaceholder as inh } from '../runtimeFieldParsers'
 import { MessageDetailFields } from '../MessageDetailFields'
 import PropertyAnalyticsFields from '../PropertyAnalyticsFields'
@@ -14,6 +17,13 @@ import {
   RETRY_ON_OPTIONS,
 } from '../runtime-settings/scenarioOverrideOptions'
 
+/** The HTTP/3 protocol-mix thresholds; Inherit names the catalog default. */
+const PROTOCOL_MIX_FIELDS = [
+  { key: 'max_fallback_ratio', step: '0.01', max: 1, integer: false },
+  { key: 'max_quic_failure_ratio', step: '0.01', max: 1, integer: false },
+  { key: 'min_samples', step: '1', max: 1000000, integer: true },
+] as const
+
 type ErrorHandlingSettings = NonNullable<RuntimeSettingsOverride['error_handling']>
 type LogSettings = NonNullable<RuntimeSettingsOverride['log']>
 type ResultsSettings = NonNullable<ScenarioRuntimeSettingsDraft['results']>
@@ -26,6 +36,13 @@ export interface ErrorsLoggingOverrideTabProps {
   /** Message detail capture applies to the group's protocols. */
   showMessageDetail: boolean
   showPropertyAnalytics: boolean
+  /** The HTTP/3 protocol-mix thresholds apply to the group's protocols (HTTP family, SOAP, Java HTTP). */
+  showProtocolMix?: boolean
+  /**
+   * This layer's redaction rules and how many the layers below supply; unset
+   * hides the editor (a host that cannot save them).
+   */
+  redactionRules?: { own: readonly RedactionRule[] | undefined; inheritedCount: number }
   /** The error_handling and log sections the layers below supply, and the ones this layer runs with. */
   inheritedError: ErrorHandlingSettings
   effectiveError: ErrorHandlingSettings
@@ -58,6 +75,8 @@ export default function ErrorsLoggingOverrideTab({
   inheritedResults,
   showMessageDetail,
   showPropertyAnalytics,
+  showProtocolMix = false,
+  redactionRules,
   inheritedError,
   effectiveError,
   inheritedLog,
@@ -100,6 +119,40 @@ export default function ErrorsLoggingOverrideTab({
     <>
       {showMessageDetail && <MessageDetailFields value={draft.results?.message_detail ?? inheritedResults?.message_detail} onChange={value => (value === undefined ? resetPaths('results.message_detail') : setPath('results.message_detail', value))} />}
       {showPropertyAnalytics && <PropertyAnalyticsFields value={draft.results?.property_analytics ?? inheritedResults?.property_analytics} onChange={value => (value === undefined ? resetPaths('results.property_analytics') : setPath('results.property_analytics', value))} />}
+      {showProtocolMix && (
+        <div className="scenario-browser-grid" data-testid="scenario-protocol-mix-overrides">
+          {PROTOCOL_MIX_FIELDS.map(spec => {
+            const path = `results.protocol_mix.${spec.key}`
+            const label = catalogLabel(path)
+            const inherited = inheritedResults?.protocol_mix?.[spec.key]
+            return renderField(path, label, (
+              <label>
+                <span>{label}</span>
+                <input
+                  className="settings-input"
+                  type="number"
+                  min={0}
+                  max={spec.max}
+                  step={spec.step}
+                  aria-label={label}
+                  value={overridden(path) ? String(overrideValue(path) ?? '') : ''}
+                  placeholder={inh(inherited, `Inherit (${String(runtimeConfigField(`config.${path}`)?.default ?? 'not set')})`)}
+                  onChange={event => {
+                    const raw = event.target.value.trim()
+                    if (raw === '') {
+                      resetPaths(path)
+                      return
+                    }
+                    const parsed = Number(raw)
+                    if (!Number.isFinite(parsed)) return
+                    setPath(path, Math.min(spec.max, Math.max(0, spec.integer ? Math.trunc(parsed) : parsed)))
+                  }}
+                />
+              </label>
+            ))
+          })}
+        </div>
+      )}
       <div className="scenario-browser-grid">
         {renderField('error_handling.continue_on_error', catalogLabel('error_handling.continue_on_error'), (
           <TriStateOverrideSelect
@@ -270,6 +323,13 @@ export default function ErrorsLoggingOverrideTab({
           <div><strong>Advanced trace</strong><span>Capture DNS/connect/TLS/TTFB timings, socket reuse, TLS cipher/ALPN, compression ratios, and cookie counts.</span></div>
         </label>
       </div>
+      {redactionRules && renderField('redaction_rules', catalogLabel('redaction_rules'), (
+        <RedactionRulesOverrideEditor
+          rules={redactionRules.own}
+          inheritedCount={redactionRules.inheritedCount}
+          onChange={next => (next === undefined ? resetPaths('redaction_rules') : setPath('redaction_rules', next))}
+        />
+      ), true)}
       {children}
     </>
   )

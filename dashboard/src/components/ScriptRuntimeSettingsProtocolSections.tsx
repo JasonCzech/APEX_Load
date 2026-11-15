@@ -468,11 +468,11 @@ export function JmsRuntimeSection({ script, sectionIsActive, onSelectSection, on
               <label><span>{runtimeConfigFieldDisplayLabel('config.jms.reply_to')}</span>
                 <input value={script.config.jms?.reply_to || ''} placeholder="orders.reply"
                   onChange={e => patchJms({ reply_to: e.target.value })} /></label>
-              {jmsProvider === 'servicebus' && (
-                <label><span>{runtimeConfigFieldDisplayLabel('config.jms.subscription')}</span>
-                  <input value={script.config.jms?.subscription || ''} placeholder="orders-workers"
-                    onChange={e => patchJms({ subscription: e.target.value })} /></label>
-              )}
+              {/* Every JMS provider consumes from a topic through a subscription
+                  (Solace and IBM MQ topic consumers require one). */}
+              <label data-catalog-path="config.jms.subscription"><span>{runtimeConfigFieldDisplayLabel('config.jms.subscription')}</span>
+                <input value={script.config.jms?.subscription || ''} placeholder="orders-workers"
+                  onChange={e => patchJms({ subscription: e.target.value })} /></label>
               <SelectField label="Acknowledgement" path="config.jms.acknowledgement" value={script.config.jms?.acknowledgement} defaultValue="auto"
                 onChange={value => patchJms({ acknowledgement: value })} />
               <SelectField label="Delivery mode" path="config.jms.delivery_mode" value={script.config.jms?.delivery_mode} defaultValue="persistent"

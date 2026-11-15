@@ -591,6 +591,8 @@ export default function GroupRuntimeSettingsDialog({ testId, groupName, onClose,
               title="Run overrides"
               description="Overrides for this run's group; unset fields inherit the script default. Saved changes apply to this run only."
               hideApplyPanel
+              // The run PATCH keeps environment variables and redaction rules as stored.
+              editsEnvAndRedactionRules={false}
             />
           )}
           {!loading && view && !editable && !compiledSettingsKnown && (
