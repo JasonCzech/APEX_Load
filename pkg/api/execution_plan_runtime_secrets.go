@@ -12,6 +12,7 @@ import (
 	"sort"
 	"strconv"
 	"strings"
+	"sync"
 	"unicode"
 
 	"github.com/jasonczech/apexload/pkg/dsl"
@@ -474,8 +475,11 @@ func validateExecutionPlanRuntimeOverrideApplies(overrides *RuntimeSettingsOverr
 // executionPlanIssueDependsOnScenario reports a script issue that weighs one
 // setting against another the scenario may supply. fields are a partial
 // row's normalized override fields (empty for a whole-section row): such a
-// row owns only the settings it lists, so an issue naming any other setting,
-// or naming none, may be cleared by the scenario.
+// row owns only the settings it lists, so an issue naming any other setting
+// may be cleared by the scenario. An issue that names no config.* path is
+// left to the run only when the settings it names by their own name
+// (termination_mode) are all ones the row does not set; one naming a setting
+// the row sets, or naming none, is the row's own and refused at save.
 func executionPlanIssueDependsOnScenario(issue string, fields []string) bool {
 	if strings.HasPrefix(issue, "open workloads require") || strings.HasPrefix(issue, "iteration termination requires") {
 		return true
@@ -485,6 +489,15 @@ func executionPlanIssueDependsOnScenario(issue string, fields []string) bool {
 	}
 	named := executionPlanIssueConfigPath.FindAllString(issue, -1)
 	if len(named) == 0 {
+		settings := executionPlanIssueBareSettingPaths(issue)
+		if len(settings) == 0 {
+			return false
+		}
+		for _, path := range settings {
+			if overrideFieldsCoverPath(fields, path) {
+				return false
+			}
+		}
 		return true
 	}
 	for _, path := range named {
@@ -502,7 +515,37 @@ func executionPlanIssueDependsOnScenario(issue string, fields []string) bool {
 var (
 	executionPlanIssueConfigPath = regexp.MustCompile(`config(?:\.[A-Za-z0-9_]+(?:\[\d+\])?)+`)
 	executionPlanIssueIndex      = regexp.MustCompile(`\[\d+\]`)
+	// executionPlanIssueSettingName matches a setting named without its
+	// config path: termination_mode, or run_logic.termination_mode.
+	executionPlanIssueSettingName = regexp.MustCompile(`[a-z][a-z0-9]*(?:[._][a-z0-9]+)+`)
 )
+
+// executionPlanConfigLeafPaths maps a catalog setting's own name (and every
+// dotted suffix of its path) to the catalog paths, without "config.", that
+// end in it.
+var executionPlanConfigLeafPaths = sync.OnceValue(func() map[string][]string {
+	index := map[string][]string{}
+	for _, entry := range dsl.ConfigCatalog() {
+		path := strings.TrimPrefix(entry.Path, "config.")
+		segments := strings.Split(path, ".")
+		for start := range segments {
+			suffix := strings.Join(segments[start:], ".")
+			index[suffix] = append(index[suffix], path)
+		}
+	}
+	return index
+})
+
+// executionPlanIssueBareSettingPaths lists the catalog settings an issue
+// names by their own name or a path suffix, without config.
+func executionPlanIssueBareSettingPaths(issue string) []string {
+	index := executionPlanConfigLeafPaths()
+	var paths []string
+	for _, token := range executionPlanIssueSettingName.FindAllString(issue, -1) {
+		paths = append(paths, index[token]...)
+	}
+	return paths
+}
 
 // executionPlanDryRunScript is a minimal script of protocol a plan entry row
 // is dry-run against.

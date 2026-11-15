@@ -13,6 +13,7 @@ import { getErrorMessage } from '../utils/errorUtils'
 import { brunoInputBindingComplete, suggestedInputSecretName, unusedSecretName, type BrunoInputBinding } from './brunoReviewState'
 import ImportInputSupply, { type SupplyMode } from './ImportInputSupply'
 import { reachLabel, sharedValueNameError } from './sharedImportValueUtils'
+import { type ReplacedImportSessions } from './protectedImportSession'
 import './SharedImportValues.css'
 
 interface Props {
@@ -54,12 +55,18 @@ interface Props {
    * through onApplied; without a replacement the caller must drop it.
    */
   importSessionId?: string
+  /**
+   * The protected import sessions of a multi-script draft, by script position
+   * ('' for a script without one). The apply replaces each with a session
+   * holding the same values and reports them through onApplied.
+   */
+  importSessionIds?: readonly string[]
   onApplied?: (
     scripts: ScriptDefinition[],
     diffs: SharedValueDiff[],
     refreshed?: SharedValues,
     importDraftExpiresAt?: (string | null)[],
-    replacedSession?: { import_session_id: string; expires_at?: string },
+    replacedSession?: ReplacedImportSessions,
   ) => void
 }
 
@@ -170,6 +177,7 @@ export default function SharedImportValues({
   projectId: projectIdProp,
   secretReloadGeneration = 0,
   importSessionId,
+  importSessionIds,
   onApplied,
 }: Props) {
   const headingId = useId()
@@ -419,6 +427,9 @@ export default function SharedImportValues({
         values: payload,
         ...(boundIds.length > 0 ? { bindings: boundPayload } : {}),
         ...(importSessionId && scripts.length === 1 ? { import_session_id: importSessionId } : {}),
+        ...(scripts.length > 1 && importSessionIds?.length === scripts.length && importSessionIds.some(id => id)
+          ? { import_session_ids: [...importSessionIds] }
+          : {}),
       })
       if (!mountedRef.current) return
       setAppliedCount(response.applied_count ?? selectedIds.length + boundIds.length)
@@ -428,7 +439,8 @@ export default function SharedImportValues({
         response.shared_values,
         response.import_draft_expires_at,
       ]
-      if (response.import_session_id) applied.push({ import_session_id: response.import_session_id, expires_at: response.expires_at })
+      if (response.import_session_ids?.some(id => id)) applied.push({ import_session_ids: response.import_session_ids, expires_at: response.expires_at })
+      else if (response.import_session_id) applied.push({ import_session_id: response.import_session_id, expires_at: response.expires_at })
       onApplied?.(...applied)
     } catch (caught) {
       if (!mountedRef.current) return

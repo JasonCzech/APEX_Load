@@ -43,6 +43,9 @@ import {
   importDraftExpiryStatus,
   invalidateProtectedImportCandidate,
   mergeProtectedParameterizationSelectionIds,
+  protectedImportSessionForScript,
+  type ReplacedImportSessions,
+  withReplacedProtectedImportSessions,
 } from './protectedImportSession'
 import { type DraftEditorFocus, type ImportedSaveResult } from './useScriptsAuthoringState'
 import { HTTPVersionModeField } from './HTTPVersionModeField'
@@ -1546,10 +1549,16 @@ export default function ProtocolAssetImport({ kind, initialFile, initialComparis
   const asyncAPIScriptPageStart = Math.floor(safeAsyncAPISelectedScriptIndex / ASYNCAPI_SCRIPT_PAGE_SIZE) * ASYNCAPI_SCRIPT_PAGE_SIZE
   const visibleAsyncAPIScripts = generatedScripts.slice(asyncAPIScriptPageStart, asyncAPIScriptPageStart + ASYNCAPI_SCRIPT_PAGE_SIZE)
   const reviewedScript = generatedScripts[selectedScriptIndex] || generatedScripts[0] || null
-  // A settings apply on a single-script OpenAPI or Postman draft replaces the
-  // protected candidate server side, so the commit keeps the uploaded source.
-  const settingsImportSessionId = (kind === 'openapi' || kind === 'postman') && generatedScripts.length <= 1 && !result?.import_session_ids?.length
-    ? activeProtectedImportSessionId(result)
+  // A settings, transport or collection-values apply on a script with a
+  // protected candidate (a single-script OpenAPI or Postman draft, or a
+  // CloudTest script named in import_session_ids) replaces that candidate
+  // server side, so the commit keeps the edit and the uploaded source.
+  const protectedSessionKind = kind === 'openapi' || kind === 'postman' || kind === 'cloudtest'
+  const settingsImportSessionId = protectedSessionKind && (generatedScripts.length <= 1 || !!result?.import_session_ids?.length)
+    ? protectedImportSessionForScript(result, selectedScriptIndex)
+    : undefined
+  const sharedValuesImportSessionIds = protectedSessionKind && generatedScripts.length > 1 && result?.import_session_ids?.length === generatedScripts.length
+    ? generatedScripts.map((_, index) => protectedImportSessionForScript(result, index) ?? '')
     : undefined
   const saveChoices = useImportSaveChoices(result?.existing_scripts)
   const actionCount = typeof stats?.converted_actions === 'number'
@@ -1773,15 +1782,25 @@ export default function ProtocolAssetImport({ kind, initialFile, initialComparis
   const commitReviewMutation = (
     nextResult: ProtocolImportResult,
     recorderDraftNotice?: string,
-    options?: { preserveProtectedCandidate?: boolean; preserveDraftExpiry?: boolean },
+    options?: { preserveProtectedCandidate?: boolean; preserveDraftExpiry?: boolean; mutatedScriptIndexes?: readonly number[] },
   ) => {
     const sessionId = activeProtectedImportSessionId(nextResult)
+    const protectedKind = kind === 'openapi' || kind === 'postman' || kind === 'cloudtest'
+    const hasSessions = !!sessionId || !!nextResult.import_session_ids?.some(id => id?.trim())
     const preserveProtectedCandidate = options?.preserveProtectedCandidate === true
-      && (kind === 'openapi' || kind === 'postman')
-      && !!sessionId
+      && protectedKind
+      && hasSessions
+    // A multi-script import keeps the protected candidates of the scripts the
+    // mutation did not touch; only the edited scripts lose theirs.
+    const keepUntouchedSessions = !preserveProtectedCandidate
+      && protectedKind
+      && !!nextResult.import_session_ids?.length
+      && !!options?.mutatedScriptIndexes?.length
     let compatibilityResult = preserveProtectedCandidate
       ? nextResult
-      : invalidateProtectedImportCandidate(nextResult)
+      : keepUntouchedSessions
+        ? withReplacedProtectedImportSessions(nextResult, new Map(options!.mutatedScriptIndexes!.map(index => [index, ''])))
+        : invalidateProtectedImportCandidate(nextResult)
     if (!preserveProtectedCandidate && options?.preserveDraftExpiry && nextResult.import_draft_expires_at) {
       compatibilityResult = {
         ...compatibilityResult,
@@ -2360,16 +2379,20 @@ export default function ProtocolAssetImport({ kind, initialFile, initialComparis
     // The server moved a credential-free draft's protected candidate to a new
     // session holding the edits; keep it and the commit overrides recorded
     // against the old one. Without a replacement the session is dropped.
-    const sessionId = activeProtectedImportSessionId(result)
-    if (sessionId && replacedSession?.import_session_id && (kind === 'openapi' || kind === 'postman')) {
+    const sessionId = protectedImportSessionForScript(result, selectedScriptIndex)
+    if (sessionId && replacedSession?.import_session_id && protectedSessionKind) {
       const current = protectedCommitOverridesRef.current.sessionId === sessionId
         ? protectedCommitOverridesRef.current
         : { sessionId: '', secretBindings: {}, parameterizationSelectedIds: [] }
       protectedCommitOverridesRef.current = { ...current, sessionId: replacedSession.import_session_id }
-      commitReviewMutation({ ...nextResult, import_session_id: replacedSession.import_session_id, expires_at: replacedSession.expires_at } as ProtocolImportResult, notice, { preserveProtectedCandidate: true })
+      commitReviewMutation(
+        withReplacedProtectedImportSessions(nextResult, new Map([[selectedScriptIndex, replacedSession.import_session_id]]), replacedSession.expires_at),
+        notice,
+        { preserveProtectedCandidate: true },
+      )
       return
     }
-    commitReviewMutation(nextResult, notice)
+    commitReviewMutation(nextResult, notice, { mutatedScriptIndexes: [selectedScriptIndex] })
   }
 
   const handleParameterizationApplied = (
@@ -2411,7 +2434,7 @@ export default function ProtocolAssetImport({ kind, initialFile, initialComparis
     commitReviewMutation(
       nextResult,
       'Parameterization updated the draft. Run replay validation again before saving normally.',
-      { preserveProtectedCandidate },
+      { preserveProtectedCandidate, mutatedScriptIndexes: [selectedScriptIndex] },
     )
   }
 
@@ -2423,7 +2446,7 @@ export default function ProtocolAssetImport({ kind, initialFile, initialComparis
     _diffs: unknown[],
     refreshed?: SharedValues,
     importDraftExpiresAt?: (string | null)[],
-    replacedSession?: { import_session_id: string; expires_at?: string },
+    replacedSession?: ReplacedImportSessions,
   ) => {
     if (!result || updatedScripts.length === 0) return
     if (importDraftHasExpired(result)) {
@@ -2448,14 +2471,24 @@ export default function ProtocolAssetImport({ kind, initialFile, initialComparis
     // capability's rotation already retired that session (a save naming it
     // fails), and a credential-free draft's session lacks the values. The
     // rotated capability, or the plain draft, then carries the save.
-    const sessionId = activeProtectedImportSessionId(result)
-    if (sessionId && replacedSession?.import_session_id && (kind === 'openapi' || kind === 'postman')) {
-      const current = protectedCommitOverridesRef.current.sessionId === sessionId
+    const replaced = new Map<number, string>()
+    if (protectedSessionKind && replacedSession) {
+      if (replacedSession.import_session_ids) {
+        replacedSession.import_session_ids.forEach((id, index) => {
+          if (protectedImportSessionForScript(result, index)) replaced.set(index, id ?? '')
+        })
+      } else if (replacedSession.import_session_id && protectedImportSessionForScript(result, 0)) {
+        replaced.set(0, replacedSession.import_session_id)
+      }
+    }
+    if ([...replaced.values()].some(Boolean)) {
+      const sessionId = protectedImportSessionForScript(result, 0)
+      const current = sessionId && protectedCommitOverridesRef.current.sessionId === sessionId
         ? protectedCommitOverridesRef.current
         : { sessionId: '', secretBindings: {}, parameterizationSelectedIds: [] }
-      protectedCommitOverridesRef.current = { ...current, sessionId: replacedSession.import_session_id }
+      protectedCommitOverridesRef.current = { ...current, sessionId: replaced.get(0) || '' }
       commitReviewMutation(
-        { ...nextResult, import_session_id: replacedSession.import_session_id, expires_at: replacedSession.expires_at } as ProtocolImportResult,
+        withReplacedProtectedImportSessions(nextResult, replaced, replacedSession?.expires_at),
         'Collection values updated every generated script. Run replay validation again before saving normally.',
         { preserveProtectedCandidate: true },
       )
@@ -2586,7 +2619,7 @@ export default function ProtocolAssetImport({ kind, initialFile, initialComparis
       commitReviewMutation(
         nextResult,
         'Credential bindings updated the draft. Run replay validation again before saving normally.',
-        { preserveProtectedCandidate },
+        { preserveProtectedCandidate, mutatedScriptIndexes: [sourceScriptIndex] },
       )
     } catch (error: unknown) {
       if (!requestIsCurrent()) throw error
@@ -3021,6 +3054,7 @@ export default function ProtocolAssetImport({ kind, initialFile, initialComparis
             onSettingsBusyChange={setSettingsEditing}
             settingsIdentity={String(selectedScriptIndex)}
             settingsImportSessionId={settingsImportSessionId}
+            sharedValuesImportSessionIds={sharedValuesImportSessionIds}
             onSettingsApplied={updated => {
               if (!result) return
               advanceReviewGeneration()
@@ -3034,10 +3068,10 @@ export default function ProtocolAssetImport({ kind, initialFile, initialComparis
                   ? protectedCommitOverridesRef.current
                   : { sessionId: '', secretBindings: {}, parameterizationSelectedIds: [] }
                 protectedCommitOverridesRef.current = { ...current, sessionId: replacedSession }
-                commitReviewMutation({ ...nextResult, import_session_id: replacedSession, expires_at: updated.expires_at } as ProtocolImportResult, 'Settings applied. Run replay validation again before saving normally.', { preserveProtectedCandidate: true })
+                commitReviewMutation(withReplacedProtectedImportSessions(nextResult, new Map([[selectedScriptIndex, replacedSession]]), updated.expires_at), 'Settings applied. Run replay validation again before saving normally.', { preserveProtectedCandidate: true })
                 return
               }
-              commitReviewMutation(nextResult, 'Settings applied. Run replay validation again before saving normally.')
+              commitReviewMutation(nextResult, 'Settings applied. Run replay validation again before saving normally.', { mutatedScriptIndexes: [selectedScriptIndex] })
             }}
             settingsDisabled={asyncAPISelectedScriptSaved || Boolean(savedResult && !asyncAPIMultiScript)}
             sharedValues={asyncAPISelectedScriptSaved ? undefined : result.shared_values}

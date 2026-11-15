@@ -211,3 +211,34 @@ export function planEntryRedactedPaths(row: unknown): string[] {
   walk([], row)
   return paths.sort()
 }
+
+/** java_vuser fields plan entry rows gained with runtime overrides schema 1. */
+const SCHEMA1_JAVA_VUSER_FIELDS = ['startup_timeout_ms', 'action_timeout_ms', 'param_left_brace', 'param_right_brace']
+
+/**
+ * planEntryLegacyIgnoredPaths: the settings a stored plan entry row saved
+ * before runtime overrides schema 1 (schema 0 or omitted) holds that its runs
+ * ignore: the native protocol sections and the java_vuser fields schema 1
+ * added (prepareExecutionPlanEntryRuntimeOverrides in
+ * pkg/api/execution_plan_runtime_secrets.go). Saving the plan again stamps
+ * the current schema, and the run then applies them.
+ */
+export function planEntryLegacyIgnoredPaths(row: unknown, schema: number | undefined): string[] {
+  if ((schema ?? 0) > 0 || !row || typeof row !== 'object' || Array.isArray(row)) return []
+  const paths: string[] = []
+  for (const [key, value] of Object.entries(row as Record<string, unknown>)) {
+    if (PROTOCOL_SECTIONS.has(key) && value !== null && value !== undefined) paths.push(key)
+  }
+  const java = (row as Record<string, unknown>).java_vuser
+  if (java && typeof java === 'object' && !Array.isArray(java)) {
+    for (const field of SCHEMA1_JAVA_VUSER_FIELDS) {
+      const value = (java as Record<string, unknown>)[field]
+      if (value !== null && value !== undefined && value !== '' && value !== 0) paths.push(`java_vuser.${field}`)
+    }
+  }
+  return paths.sort()
+}
+
+export function planEntryLegacyIgnoredMessage(paths: readonly string[]): string {
+  return `This entry was saved before plan runs applied ${paths.join(', ')}, so its runs ignore ${paths.length === 1 ? 'that setting' : 'those settings'}. Save the plan to apply ${paths.length === 1 ? 'it' : 'them'}.`
+}

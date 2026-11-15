@@ -25,7 +25,7 @@ import { ImportTransportPanel } from './ImportTransportPanel'
 import ImportExistingScripts from './ImportExistingScripts'
 import type { ImportSaveChoices } from './importReimport'
 import SharedImportValues from './SharedImportValues'
-import { importDraftExpiryStatus, protectedImportExpiryLabel } from './protectedImportSession'
+import { importDraftExpiryStatus, protectedImportExpiryLabel, type ReplacedImportSessions } from './protectedImportSession'
 import SecretBindingReview, {
   type PreparedSecretBindings,
   type SecretBindingReviewHandle,
@@ -198,8 +198,10 @@ interface Props {
     diffs: SharedValueDiff[],
     refreshed?: SharedValues,
     importDraftExpiresAt?: (string | null)[],
-    replacedSession?: { import_session_id: string; expires_at?: string },
+    replacedSession?: ReplacedImportSessions,
   ) => void
+  /** Per-script protected sessions of a multi-script draft that a collection-values apply replaces. */
+  sharedValuesImportSessionIds?: string[]
   parameterization?: Parameterization
   /**
    * Applies Transport panel choices (HTTP version per origin). The panel shows
@@ -276,6 +278,7 @@ export default function ScriptImportReview({
   onSettingsApplied,
   settingsIdentity,
   settingsImportSessionId,
+  sharedValuesImportSessionIds,
   settingsDisabled = false,
   onSettingsBusyChange,
   dataContent,
@@ -936,6 +939,7 @@ export default function ScriptImportReview({
           onApplyingChange={handleSharedValuesApplyingChange}
           previousInputs={existingScripts?.choices.previousInputs}
           importSessionId={settingsImportSessionId}
+          importSessionIds={sharedValuesImportSessionIds}
           onApplied={onSharedValuesApplied}
         />
       )}

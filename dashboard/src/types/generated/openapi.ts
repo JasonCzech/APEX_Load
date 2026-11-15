@@ -20275,6 +20275,7 @@ export interface operations {
         "application/json": {
           "bindings"?: Record<string, Record<string, unknown>>;
           "import_session_id"?: string;
+          "import_session_ids"?: Array<string>;
           "script"?: ({
             "actions"?: Array<{
               "assertions"?: Array<Record<string, unknown>>;

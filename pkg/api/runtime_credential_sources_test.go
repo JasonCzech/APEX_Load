@@ -28,16 +28,20 @@ func TestPartialOverrideOfOneCredentialHalfReplacesTheScriptsOtherHalf(t *testin
 		sibling   string
 	}{
 		{
-			name:      "database secret name over a script dsn",
-			script:    func(cfg *dsl.ScriptConfig) { cfg.Database = dsl.DatabaseConfig{Driver: "postgres", DSN: "postgres://u:p@script-db/app"} },
+			name: "database secret name over a script dsn",
+			script: func(cfg *dsl.ScriptConfig) {
+				cfg.Database = dsl.DatabaseConfig{Driver: "postgres", DSN: "postgres://u:p@script-db/app"}
+			},
 			override:  &RuntimeSettingsOverride{OverrideFields: []string{"database.dsn_secret"}, Database: &dsl.DatabaseConfig{DSNSecret: "PROD_ORDERS_DSN"}},
 			owned:     "database.dsn_secret",
 			wantOwned: "{{secret.PROD_ORDERS_DSN}}",
 			sibling:   "database.dsn",
 		},
 		{
-			name:      "database dsn over a script secret name",
-			script:    func(cfg *dsl.ScriptConfig) { cfg.Database = dsl.DatabaseConfig{Driver: "postgres", DSNSecret: "PROD_ORDERS_DSN"} },
+			name: "database dsn over a script secret name",
+			script: func(cfg *dsl.ScriptConfig) {
+				cfg.Database = dsl.DatabaseConfig{Driver: "postgres", DSNSecret: "PROD_ORDERS_DSN"}
+			},
 			override:  &RuntimeSettingsOverride{OverrideFields: []string{"database.dsn"}, Database: &dsl.DatabaseConfig{DSN: "{{secret.OTHER_DSN}}"}},
 			owned:     "database.dsn",
 			wantOwned: "{{secret.OTHER_DSN}}",
@@ -60,24 +64,30 @@ func TestPartialOverrideOfOneCredentialHalfReplacesTheScriptsOtherHalf(t *testin
 			sibling:   "kafka.sasl_password_secret",
 		},
 		{
-			name:      "kafka oauth client secret over a script secret name",
-			script:    func(cfg *dsl.ScriptConfig) { cfg.Kafka = dsl.KafkaConfig{Topic: "t", OAuth: &dsl.KafkaOAuthConfig{ClientSecretRef: "SCRIPT_REF"}} },
+			name: "kafka oauth client secret over a script secret name",
+			script: func(cfg *dsl.ScriptConfig) {
+				cfg.Kafka = dsl.KafkaConfig{Topic: "t", OAuth: &dsl.KafkaOAuthConfig{ClientSecretRef: "SCRIPT_REF"}}
+			},
 			override:  &RuntimeSettingsOverride{OverrideFields: []string{"kafka.oauth.client_secret"}, Kafka: &dsl.KafkaConfig{OAuth: &dsl.KafkaOAuthConfig{ClientSecret: "{{secret.TYPED}}"}}},
 			owned:     "kafka.oauth.client_secret",
 			wantOwned: "{{secret.TYPED}}",
 			sibling:   "kafka.oauth.client_secret_ref",
 		},
 		{
-			name:      "kafka oauth secret name over a script client secret",
-			script:    func(cfg *dsl.ScriptConfig) { cfg.Kafka = dsl.KafkaConfig{Topic: "t", OAuth: &dsl.KafkaOAuthConfig{ClientSecret: "script-secret"}} },
+			name: "kafka oauth secret name over a script client secret",
+			script: func(cfg *dsl.ScriptConfig) {
+				cfg.Kafka = dsl.KafkaConfig{Topic: "t", OAuth: &dsl.KafkaOAuthConfig{ClientSecret: "script-secret"}}
+			},
 			override:  &RuntimeSettingsOverride{OverrideFields: []string{"kafka.oauth.client_secret_ref"}, Kafka: &dsl.KafkaConfig{OAuth: &dsl.KafkaOAuthConfig{ClientSecretRef: "PROD_REF"}}},
 			owned:     "kafka.oauth.client_secret_ref",
 			wantOwned: "{{secret.PROD_REF}}",
 			sibling:   "kafka.oauth.client_secret",
 		},
 		{
-			name:      "event hubs secret name over a script connection string",
-			script:    func(cfg *dsl.ScriptConfig) { cfg.EventHubs = dsl.EventHubsConfig{ConnectionString: "Endpoint=sb://script/"} },
+			name: "event hubs secret name over a script connection string",
+			script: func(cfg *dsl.ScriptConfig) {
+				cfg.EventHubs = dsl.EventHubsConfig{ConnectionString: "Endpoint=sb://script/"}
+			},
 			override:  &RuntimeSettingsOverride{OverrideFields: []string{"eventhubs.connection_string_secret"}, EventHubs: &dsl.EventHubsConfig{ConnectionStringSecret: "PROD_EH"}},
 			owned:     "eventhubs.connection_string_secret",
 			wantOwned: "{{secret.PROD_EH}}",
@@ -148,7 +158,9 @@ func TestMergedPartialLayersLetTheGroupsCredentialHalfWin(t *testing.T) {
 	root := &RuntimeSettingsOverride{OverrideFields: []string{"database.dsn"}, Database: &dsl.DatabaseConfig{DSN: "{{secret.ROOT_DSN}}"}}
 	group := &RuntimeSettingsOverride{OverrideFields: []string{"database.dsn_secret"}, Database: &dsl.DatabaseConfig{DSNSecret: "GROUP_DSN"}}
 	merged := mergeRuntimeSettingsPartial(root, group)
-	script := credentialSourceScript(func(cfg *dsl.ScriptConfig) { cfg.Database = dsl.DatabaseConfig{Driver: "postgres", DSN: "postgres://u:p@script-db/app"} })
+	script := credentialSourceScript(func(cfg *dsl.ScriptConfig) {
+		cfg.Database = dsl.DatabaseConfig{Driver: "postgres", DSN: "postgres://u:p@script-db/app"}
+	})
 	if err := applyRuntimeOverrides(script, merged); err != nil {
 		t.Fatal(err)
 	}
@@ -158,7 +170,9 @@ func TestMergedPartialLayersLetTheGroupsCredentialHalfWin(t *testing.T) {
 
 	untouched := &RuntimeSettingsOverride{OverrideFields: []string{"database.max_open_conns"}, Database: &dsl.DatabaseConfig{MaxOpenConns: 4}}
 	merged = mergeRuntimeSettingsPartial(root, untouched)
-	script = credentialSourceScript(func(cfg *dsl.ScriptConfig) { cfg.Database = dsl.DatabaseConfig{Driver: "postgres", DSNSecret: "SCRIPT_DSN"} })
+	script = credentialSourceScript(func(cfg *dsl.ScriptConfig) {
+		cfg.Database = dsl.DatabaseConfig{Driver: "postgres", DSNSecret: "SCRIPT_DSN"}
+	})
 	if err := applyRuntimeOverrides(script, merged); err != nil {
 		t.Fatal(err)
 	}

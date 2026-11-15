@@ -306,6 +306,8 @@ export interface ApplySharedValuesRequest {
   bindings?: Record<string, { mode: 'data' | 'generated' | 'secret'; alias?: string; column?: string; generator?: 'uuid' | 'timestamp' | 'digits'; digits?: number; secret?: string }>
   /** The protected import session of a single credential-free draft; the apply replaces it with one holding the same values. */
   import_session_id?: string
+  /** The multi-script form: one protected session per script by position ('' for none); each named one is replaced. */
+  import_session_ids?: string[]
 }
 
 export interface ApplySharedValuesResponse {
@@ -324,6 +326,9 @@ export interface ApplySharedValuesResponse {
   // The protected session that replaced the request's import_session_id;
   // absent when none was replaced.
   import_session_id?: string
+  // The multi-script form: the replacing session of each script by position,
+  // '' where none was replaced.
+  import_session_ids?: string[]
   expires_at?: string
 }
 

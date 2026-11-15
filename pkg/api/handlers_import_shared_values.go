@@ -31,6 +31,11 @@ type importSharedValuesApplyRequest struct {
 	// candidate with one holding the same values, so the protected commit,
 	// which uses the candidate rather than the submitted draft, keeps them.
 	ImportSessionID string `json:"import_session_id,omitempty"`
+	// ImportSessionIDs is the multi-script form of ImportSessionID: one entry
+	// per script, by position, "" for a script without a protected candidate.
+	// Each named candidate is replaced with one holding the same values; the
+	// response's import_session_ids reports the replacements by position.
+	ImportSessionIDs []string `json:"import_session_ids,omitempty"`
 }
 
 // handleApplyImportSharedValues handles
@@ -63,6 +68,10 @@ func (s *Server) handleApplyImportSharedValues(w http.ResponseWriter, r *http.Re
 			writeError(w, http.StatusBadRequest, "scripts must not contain a null entry")
 			return
 		}
+	}
+	if len(req.ImportSessionIDs) > 0 && (len(req.ImportSessionIDs) != len(scripts) || strings.TrimSpace(req.ImportSessionID) != "") {
+		writeError(w, http.StatusBadRequest, "import_session_ids must contain one entry per script and cannot be combined with import_session_id")
+		return
 	}
 	if len(req.Values) == 0 && len(req.Bindings) == 0 {
 		writeError(w, http.StatusBadRequest, "values or bindings is required")
@@ -215,9 +224,16 @@ func (s *Server) handleApplyImportSharedValues(w http.ResponseWriter, r *http.Re
 		warnings = append(warnings, validateScript(projected)...)
 	}
 
-	// Decide before rotation clears the claims: only a single draft that
-	// arrived without a capability names a separate protected candidate.
-	replaceSession := len(scripts) == 1 && claims[0] == nil && strings.TrimSpace(req.ImportSessionID) != ""
+	// Decide before rotation clears the claims: only a draft that arrived
+	// without a capability names a separate protected candidate.
+	sessionIDs := req.ImportSessionIDs
+	if len(sessionIDs) == 0 && len(scripts) == 1 && strings.TrimSpace(req.ImportSessionID) != "" {
+		sessionIDs = []string{req.ImportSessionID}
+	}
+	replaceSessions := make([]bool, len(sessionIDs))
+	for index, id := range sessionIDs {
+		replaceSessions[index] = claims[index] == nil && strings.TrimSpace(id) != ""
+	}
 
 	expiresAt, replacementsReady, rotateErr := s.completeImportDraftMutations(r, claims, applyTargets)
 	if rotateErr != nil && replacementsReady {
@@ -265,19 +281,34 @@ func (s *Server) handleApplyImportSharedValues(w http.ResponseWriter, r *http.Re
 	if haveExpiry {
 		response["import_draft_expires_at"] = expiries
 	}
-	if replaceSession {
-		id, expires, err := s.replaceProtectedImportCandidateSession(r, scripts[0], req.ImportSessionID, func(candidate *dsl.Script) (*dsl.Script, error) {
-			return applySharedValuesToProtectedCandidate(candidate, req.Values, req.Bindings)
-		})
-		if err != nil {
-			// The draft stays saveable through the legacy path; the client
-			// drops the session it sent, and the uploaded source is not kept.
-			slog.Warn("shared values could not replace the protected import candidate", "error", err)
-		} else {
-			response["import_session_id"] = id
-			if !expires.IsZero() {
-				response["expires_at"] = expires
+	if len(sessionIDs) > 0 {
+		replaced := make([]string, len(sessionIDs))
+		var earliest time.Time
+		for index, id := range sessionIDs {
+			if !replaceSessions[index] {
+				continue
 			}
+			newID, expires, err := s.replaceProtectedImportCandidateSession(r, scripts[index], id, func(candidate *dsl.Script) (*dsl.Script, error) {
+				return applySharedValuesToProtectedCandidate(safeScripts, index, candidate, req.Values, req.Bindings)
+			})
+			if err != nil {
+				// The draft stays saveable through the legacy path; the client
+				// drops the session it sent, and the uploaded source is not kept.
+				slog.Warn("shared values could not replace the protected import candidate", "script_index", index, "error", err)
+				continue
+			}
+			replaced[index] = newID
+			if !expires.IsZero() && (earliest.IsZero() || expires.Before(earliest)) {
+				earliest = expires
+			}
+		}
+		if len(req.ImportSessionIDs) > 0 {
+			response["import_session_ids"] = replaced
+		} else if replaced[0] != "" {
+			response["import_session_id"] = replaced[0]
+		}
+		if !earliest.IsZero() {
+			response["expires_at"] = earliest
 		}
 	}
 
@@ -298,12 +329,31 @@ func (s *Server) handleApplyImportSharedValues(w http.ResponseWriter, r *http.Re
 }
 
 // applySharedValuesToProtectedCandidate applies the operator's values and
-// bindings to a protected candidate. The candidates are re-derived from the
-// candidate itself, so an ID the candidate does not share fails the
-// replacement instead of being silently skipped.
-func applySharedValuesToProtectedCandidate(candidate *dsl.Script, values map[string]string, bindings map[string]sharedvalue.Binding) (*dsl.Script, error) {
-	scripts := []*dsl.Script{candidate}
-	trusted := trustedSharedValueCandidates([]*dsl.Script{cloneScriptDefinition(candidate)})
+// bindings to the protected candidate of the draft at index among siblings
+// (the whole draft before the apply). Collection-wide candidates are
+// re-derived from the draft with the protected candidate in that script's
+// place, so an ID it does not share fails the replacement instead of being
+// silently skipped.
+func applySharedValuesToProtectedCandidate(siblings []*dsl.Script, index int, candidate *dsl.Script, values map[string]string, bindings map[string]sharedvalue.Binding) (*dsl.Script, error) {
+	if index < 0 || index >= len(siblings) {
+		return nil, errors.New("protected candidate is outside the draft")
+	}
+	scripts := make([]*dsl.Script, len(siblings))
+	for position, sibling := range siblings {
+		if position == index {
+			scripts[position] = candidate
+			continue
+		}
+		scripts[position] = cloneScriptDefinition(sibling)
+		if scripts[position] == nil {
+			return nil, errors.New("failed to project the draft for the protected candidate")
+		}
+	}
+	projected := make([]*dsl.Script, len(scripts))
+	for position, script := range scripts {
+		projected[position] = cloneScriptDefinition(script)
+	}
+	trusted := trustedSharedValueCandidates(projected)
 	known := make(map[string]struct{}, len(trusted))
 	for _, entry := range trusted {
 		known[entry.ID] = struct{}{}

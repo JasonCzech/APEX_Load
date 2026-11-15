@@ -393745,6 +393745,10 @@ paths:
                     additionalProperties: true
                 import_session_id:
                   type: string
+                import_session_ids:
+                  type: array
+                  items:
+                    type: string
                 script:
                   type: object
                   properties:

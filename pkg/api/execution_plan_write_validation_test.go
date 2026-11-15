@@ -33,6 +33,10 @@ func TestValidateExecutionPlanRefusesRowsTheRunCannotApply(t *testing.T) {
 		// A partial row that sets every setting an issue names owns it.
 		{`{"http":{"proxy_mode":"custom","proxy":{"url":""}},"override_fields":["http.proxy_mode","http.proxy.url"]}`, "config.http.proxy.url"},
 		{`{"web_runtime":{"network_simulation":{"mode":"preset","preset":"bogus"}},"override_fields":["web_runtime.network_simulation"]}`, "config.web_runtime.network_simulation.preset"},
+		// An issue naming a setting the partial row sets, without its config
+		// path, is the row's own: the scenario cannot clear it.
+		{`{"run_logic":{"termination_mode":"bogus"},"override_fields":["run_logic.termination_mode"]}`, "termination_mode must be duration or iterations"},
+		{`{"run_logic":{"termination_mode":"bogus"},"override_fields":["run_logic"]}`, "termination_mode must be duration or iterations"},
 	}
 	for _, tc := range refused {
 		status, message := validateExecutionPlanRawRow(t, tc.row)
