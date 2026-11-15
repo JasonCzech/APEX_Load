@@ -1286,7 +1286,11 @@ func (tr *TestRunner) restoreManagedTestRuntime(test *ManagedTest) error {
 	// script can be trusted. No value is written to the project secret store:
 	// unattributed historical rows must never gain secret-write authority during
 	// startup, failover, or an ordinary read.
-	protectedRuntimeSettings, rootValues, rootChanged, err := protectStoredRuntimeOverrideSecrets(test.ID, -1, nil, test.RuntimeSettings)
+	// A run created from an execution plan stores plain usernames as typed
+	// (the plan write rule), so restore keeps them literal as
+	// restoreStoredEngineGroupSpecs does.
+	literalIdentities := test.ExecutionPlan != nil
+	protectedRuntimeSettings, rootValues, rootChanged, err := protectStoredRuntimeOverrideSecretsIdentities(test.ID, -1, nil, test.RuntimeSettings, literalIdentities)
 	if err != nil {
 		return fmt.Errorf("protect restored test runtime credentials: %w", err)
 	}
@@ -1300,7 +1304,7 @@ func (tr *TestRunner) restoreManagedTestRuntime(test *ManagedTest) error {
 	runtimeOverridesChanged := rootChanged
 	protectedGroupSettings := make([]*RuntimeSettingsOverride, len(test.Groups))
 	for index := range test.Groups {
-		protected, values, changed, protectErr := protectStoredRuntimeOverrideSecrets(test.ID, index, test.Groups[index].script, test.Groups[index].RuntimeSettings)
+		protected, values, changed, protectErr := protectStoredRuntimeOverrideSecretsIdentities(test.ID, index, test.Groups[index].script, test.Groups[index].RuntimeSettings, literalIdentities)
 		if protectErr != nil {
 			clearValues(values)
 			return fmt.Errorf("protect restored group[%d] runtime credentials: %w", index, protectErr)
@@ -1521,11 +1525,12 @@ func restoreStoredEngineGroupSpecs(test *ManagedTest) ([]engine.GroupConfig, err
 		if err != nil {
 			return nil, fmt.Errorf("group[%d] restore redaction config: %w", index, err)
 		}
-		// A restore classifies env keys by the rule the row was stored under,
-		// like the repair before it, so a literal it kept stays a literal.
+		// A restore classifies the row as the repair before it does (the
+		// stored rule, narrowed to what the current rule also seals), so a
+		// literal it kept stays a literal.
 		// A plan entry's run kept its plain usernames literal at compile
 		// (protectPlanEntryRuntimeOverrideSecrets), so its restore does too.
-		_, projectedRuntimeSecrets, _, err := protectRuntimeOverrideSecretsSealingIdentities(test.ID, test.ID, index, group.script, mergeRuntimeSettings(test.RuntimeSettings, group.RuntimeSettings), false, false, true, test.ExecutionPlan != nil)
+		_, projectedRuntimeSecrets, _, err := protectStoredRuleRuntimeOverrideSecrets(test.ID, index, group.script, mergeRuntimeSettings(test.RuntimeSettings, group.RuntimeSettings), false, test.ExecutionPlan != nil)
 		if err != nil {
 			return nil, fmt.Errorf("group[%d] restore runtime credentials: %w", index, err)
 		}

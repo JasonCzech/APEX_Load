@@ -168,8 +168,53 @@ func protectLegacyRuntimeOverrideSecrets(scope string, groupIndex int, script *d
 // existed (a CRED_ID env value, a lower-case x-rapidapi-key header, a PAC URL
 // query credential) is kept rather than replaced by an unattributed
 // reference whose value the repair drops.
+//
+// A literal is sealed only when the current rule classifies it too. Where the
+// current rule is narrower (protocol free-text and gRPC metadata names such
+// as a session-affinity key, an auth scheme or a token endpoint URL), this
+// build writes the literal on purpose, so the stored rule alone would drop a
+// value a current write kept. A row written before the narrowing that the
+// older rule sealed already holds a reference, which repair leaves as it is;
+// a literal neither rule agrees on was legal under one of the rules the row
+// can have been written with. A bare [REDACTED] sentinel is never a value and
+// still becomes its deferred reference.
 func protectStoredRuntimeOverrideSecrets(scope string, groupIndex int, script *dsl.Script, overrides *RuntimeSettingsOverride) (*RuntimeSettingsOverride, map[string]string, bool, error) {
-	return protectRuntimeOverrideSecretsWithOptions(scope, groupIndex, script, overrides, false, true, true)
+	return protectStoredRuntimeOverrideSecretsIdentities(scope, groupIndex, script, overrides, false)
+}
+
+// protectStoredRuntimeOverrideSecretsIdentities is
+// protectStoredRuntimeOverrideSecrets; literalIdentities keeps plain
+// usernames literal, as the execution plan write path stored them
+// (protectPlanEntryRuntimeOverrideSecrets), for a run created from a plan.
+func protectStoredRuntimeOverrideSecretsIdentities(scope string, groupIndex int, script *dsl.Script, overrides *RuntimeSettingsOverride, literalIdentities bool) (*RuntimeSettingsOverride, map[string]string, bool, error) {
+	return protectStoredRuleRuntimeOverrideSecrets(scope, groupIndex, script, overrides, true, literalIdentities)
+}
+
+// protectStoredRuleRuntimeOverrideSecrets classifies a stored row as
+// protectStoredRuntimeOverrideSecrets does. deferRedacted false refuses a
+// bare sentinel (a restored compiled snapshot's row, already repaired).
+func protectStoredRuleRuntimeOverrideSecrets(scope string, groupIndex int, script *dsl.Script, overrides *RuntimeSettingsOverride, deferRedacted, literalIdentities bool) (*RuntimeSettingsOverride, map[string]string, bool, error) {
+	// First pass: record the paths the current write rule would seal. It
+	// seals nothing and records no value.
+	current := make(map[string]struct{})
+	_, _, _, currentErr := protectRuntimeOverrideSecretsFiltered(scope, scope, groupIndex, script, overrides, false, true, runtimeCredentialRuleCurrent, literalIdentities, func(path, _ string) bool {
+		current[path] = struct{}{}
+		return false
+	})
+	var sealable func(path, value string) bool
+	if currentErr == nil {
+		sealable = func(path, value string) bool {
+			if isRedactionSentinel(value) {
+				return true
+			}
+			_, ok := current[path]
+			return ok
+		}
+	}
+	// A row the current rule refuses outright (a typed credential in a list,
+	// a credential in the Kafka token endpoint) carries something it holds to
+	// be a credential; it is repaired by the stored rule alone, as before.
+	return protectRuntimeOverrideSecretsFiltered(scope, scope, groupIndex, script, overrides, false, deferRedacted, runtimeCredentialRuleStored, literalIdentities, sealable)
 }
 
 // protectScenarioUpdateRuntimeOverrideSecrets seals the literals of a saved
@@ -222,6 +267,18 @@ func protectRuntimeOverrideSecretsSealing(scope, sealScope string, groupIndex in
 // protectRuntimeOverrideSecretsSealing; literalIdentities keeps plain
 // usernames literal (protectPlanEntryRuntimeOverrideSecrets).
 func protectRuntimeOverrideSecretsSealingIdentities(scope, sealScope string, groupIndex int, script *dsl.Script, overrides *RuntimeSettingsOverride, rejectExistingRefs, deferRedacted, storedKeyRule, literalIdentities bool) (*RuntimeSettingsOverride, map[string]string, bool, error) {
+	rule := runtimeCredentialRuleCurrent
+	if storedKeyRule {
+		rule = runtimeCredentialRuleStored
+	}
+	return protectRuntimeOverrideSecretsFiltered(scope, sealScope, groupIndex, script, overrides, rejectExistingRefs, deferRedacted, rule, literalIdentities, nil)
+}
+
+// protectRuntimeOverrideSecretsFiltered is
+// protectRuntimeOverrideSecretsSealingIdentities with the rule given
+// directly. sealable, when set, is asked about every non-empty leaf the rule
+// classifies as a credential; a leaf it declines keeps its value.
+func protectRuntimeOverrideSecretsFiltered(scope, sealScope string, groupIndex int, script *dsl.Script, overrides *RuntimeSettingsOverride, rejectExistingRefs, deferRedacted bool, rule runtimeCredentialRule, literalIdentities bool, sealable func(path, value string) bool) (*RuntimeSettingsOverride, map[string]string, bool, error) {
 	// The override_fields bound applies where a client sends a row
 	// (validateRuntimeOverrideFieldCount), not here: this also protects rows
 	// the controller merged itself (a scenario root under a plan entry row, a
@@ -268,6 +325,9 @@ func protectRuntimeOverrideSecretsSealingIdentities(scope, sealScope string, gro
 		if value == "" || !sensitive {
 			return value, nil
 		}
+		if sealable != nil && !sealable(path, value) {
+			return value, nil
+		}
 		if runtimeOverrideExactSecretPattern.MatchString(strings.TrimSpace(value)) {
 			return value, nil
 		}
@@ -298,10 +358,6 @@ func protectRuntimeOverrideSecretsSealingIdentities(scope, sealScope string, gro
 		return "{{secret." + name + "}}", nil
 	}
 	var err error
-	rule := runtimeCredentialRuleCurrent
-	if storedKeyRule {
-		rule = runtimeCredentialRuleStored
-	}
 	// identity decides whether a username is sealed: by default beside an
 	// active credential (or when credential-shaped); with literalIdentities
 	// only when credential-shaped.
