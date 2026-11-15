@@ -316,9 +316,12 @@ func executionPlanTypedCredentials(overrides *RuntimeSettingsOverride) []executi
 		}
 	}
 	// requireIdentityReference holds a username to the reference rule when
-	// it is credential-shaped or sole is set.
+	// it is credential-shaped or sole is set. Only one exact reference
+	// satisfies it: the run seals or refuses a credential-shaped identity
+	// that is anything else ("Bearer {{secret.X}}" is refused there as
+	// mixing literal material with a reference), so the plan refuses it too.
 	requireIdentityReference := func(path, value string, sole bool, location ...any) {
-		if strings.TrimSpace(value) == "" || isExecutionPlanSchemedSecretReference(value) {
+		if strings.TrimSpace(value) == "" || isExecutionPlanSecretReference(value) {
 			return
 		}
 		if sole || sensitiveEnvValue(value) {
