@@ -2,7 +2,10 @@ package api
 
 import (
 	"encoding/json"
+	"errors"
 	"testing"
+
+	"github.com/jasonczech/apexload/pkg/storage"
 )
 
 // storeCopiedCredentialScenario stores a scenario with a sealed credential
@@ -128,5 +131,122 @@ func TestScenarioCopyRestoresCredentialsFromTheDurableSource(t *testing.T) {
 		SourceScenarioID: source.ID,
 	}); err == nil {
 		t.Fatal("copy restored masked credentials the stored source no longer holds")
+	}
+}
+
+// A copy another controller commits after the retirement read its
+// references but before the delete is seen when the retirement reads them
+// again, and the value is restored.
+func TestRuntimeCredentialRetirementRestoresAValueACopyCommittedDuringTheDelete(t *testing.T) {
+	server, records := newRuntimeOverrideTestServer(t)
+	server.runner.StoreScript(httpScript("script-a", "A"))
+	source, err := server.runner.StoreScenario(CreateScenarioRequest{
+		Name: "Source", Duration: "1m", ScenarioMode: "vuser_driven",
+		Groups: []CreateGroupEntry{{Name: "A", ScriptID: "script-a", VUsers: 1, RuntimeSettings: basicAuthRuntime("svc", "pw")}},
+	})
+	if err != nil {
+		t.Fatalf("StoreScenario source: %v", err)
+	}
+	full, scripts, err := records.GetScenario(source.ID)
+	if err != nil {
+		t.Fatalf("GetScenario: %v", err)
+	}
+	secrets := server.runner.projectSecretStore.(*runtimeProjectionSecretStore)
+	before := len(secrets.values)
+	copied := false
+	secrets.beforeRollback = func(string, string) {
+		if copied {
+			return
+		}
+		copied = true
+		// The other controller's copy commits now: after the scan, before
+		// the delete. This replica's cache never holds it.
+		copyRow := *full
+		copyRow.ID, copyRow.Name, copyRow.RefKey = "copy-during-retirement", "Copy", ""
+		copyScripts := append([]storage.ScenarioScript(nil), scripts...)
+		for index := range copyScripts {
+			copyScripts[index].ScenarioID = copyRow.ID
+		}
+		if err := records.SaveScenario(&copyRow, copyScripts); err != nil {
+			t.Errorf("SaveScenario copy: %v", err)
+		}
+	}
+	if !server.runner.DeleteScenario(source.ID) {
+		t.Fatal("delete source failed")
+	}
+	if !copied {
+		t.Fatal("precondition: the retirement deleted nothing, so the interleaving never ran")
+	}
+	if after := len(secrets.values); after != before || before == 0 {
+		t.Fatalf("stored credentials %d -> %d, want the value the copy references restored", before, after)
+	}
+}
+
+// scenarioSaveHookStore runs beforeSave before a scenario aggregate is
+// written, so a test can interleave another controller's retirement.
+type scenarioSaveHookStore struct {
+	*storage.SQLiteStore
+	beforeSave func()
+}
+
+func (s *scenarioSaveHookStore) SaveScenarioWithDataPoolBindings(scenario *storage.Scenario, scripts []storage.ScenarioScript, bindings []storage.ScenarioDataPoolBinding) error {
+	if s.beforeSave != nil {
+		s.beforeSave()
+	}
+	return s.SQLiteStore.SaveScenarioWithDataPoolBindings(scenario, scripts, bindings)
+}
+
+// A copy whose restored credential another controller retired after the
+// copy read its source (and after that retirement read references again)
+// finds the value gone once it commits: the copy is removed and refused
+// with a retryable conflict.
+func TestScenarioCopyIsRefusedWhenItsCredentialIsRetiredWhileCopying(t *testing.T) {
+	server, records := newRuntimeOverrideTestServer(t)
+	server.runner.StoreScript(httpScript("script-a", "A"))
+	source, err := server.runner.StoreScenario(CreateScenarioRequest{
+		Name: "Source", Duration: "1m", ScenarioMode: "vuser_driven",
+		Groups: []CreateGroupEntry{{Name: "A", ScriptID: "script-a", VUsers: 1, RuntimeSettings: basicAuthRuntime("svc", "pw")}},
+	})
+	if err != nil {
+		t.Fatalf("StoreScenario source: %v", err)
+	}
+	sqlite, ok := records.(*storage.SQLiteStore)
+	if !ok {
+		t.Fatalf("store is %T, want *storage.SQLiteStore", records)
+	}
+	secrets := server.runner.projectSecretStore.(*runtimeProjectionSecretStore)
+	hooked := &scenarioSaveHookStore{SQLiteStore: sqlite, beforeSave: func() {
+		secrets.mu.Lock()
+		for key := range secrets.values {
+			delete(secrets.values, key)
+			delete(secrets.creators, key)
+		}
+		secrets.mu.Unlock()
+	}}
+	server.runner.scenarioStore = hooked
+	before, err := records.ListScenarios()
+	if err != nil {
+		t.Fatal(err)
+	}
+	_, err = server.runner.StoreScenario(CreateScenarioRequest{
+		Name: "Source (copy)", Duration: "1m", ScenarioMode: "vuser_driven",
+		Groups:           editorEchoGroups(t, server, source.ID),
+		SourceScenarioID: source.ID,
+	})
+	if !errors.Is(err, errScenarioConcurrentChange) {
+		t.Fatalf("copy = %v, want the retryable concurrent-change refusal", err)
+	}
+	after, err := records.ListScenarios()
+	if err != nil {
+		t.Fatal(err)
+	}
+	if len(after) != len(before) {
+		t.Fatalf("scenarios %d -> %d, want the refused copy removed", len(before), len(after))
+	}
+	server.runner.mu.RLock()
+	cached := len(server.runner.scenarios)
+	server.runner.mu.RUnlock()
+	if cached != len(before) {
+		t.Fatalf("cached scenarios = %d, want %d (the refused copy is not listed)", cached, len(before))
 	}
 }

@@ -734,6 +734,17 @@ func (tr *TestRunner) storeScenarioLockedWithSources(id string, req CreateScenar
 			}
 		}
 	}
+	if persistErr == nil && existing == nil && prior != nil {
+		// A copy restored the source's stored references. Another controller
+		// may have retired one between the source read and this commit; the
+		// retirement reads references again after deleting, so a copy that
+		// finds its value gone now is the one it could not see. The copy is
+		// removed and refused for a retry.
+		if missing := tr.missingScenarioCopyRuntimeSecrets(projectID, runtimeSecretValues, scenario, scripts); len(missing) > 0 {
+			slog.Warn("scenario copy references retired credentials; the copy is removed", "scenario_id", id, "source_scenario_id", prior.ID, "secrets", strings.Join(missing, ","))
+			persistErr = tr.removeRefusedScenarioCopy(id, scenario.UpdatedAt, projectID, runtimeSecretAttempt)
+		}
+	}
 	cleanupErr := error(nil)
 	var superseded, committed map[string]struct{}
 	if persistErr == nil {
@@ -1817,4 +1828,32 @@ func (tr *TestRunner) scenarioProjectIDForContentMutation(id string) string {
 		return scenario.ProjectID
 	}
 	return ""
+}
+
+// removeRefusedScenarioCopy undoes a just-committed scenario copy whose
+// restored credentials were retired meanwhile (missingScenarioCopyRuntimeSecrets)
+// and returns the retryable refusal. The copy is deleted only while it is
+// unchanged, and the values its own save provisioned are rolled back. If the
+// copy cannot be removed it is kept (its runs fail closed until the
+// credential is entered again) and nil is returned. The caller holds
+// scenarioMutationMu but not tr.mu.
+func (tr *TestRunner) removeRefusedScenarioCopy(id string, updatedAt time.Time, projectID string, attempt runtimeOverrideSecretAttempt) error {
+	if tr.scenarioStore != nil {
+		store, ok := tr.scenarioStore.(conditionalScenarioDeletePersistence)
+		if !ok {
+			return nil
+		}
+		deleted, err := store.DeleteScenarioIfUnchanged(id, updatedAt)
+		if err != nil || !deleted {
+			slog.Warn("scenario copy referencing retired credentials could not be removed; it is kept", "scenario_id", id, "error", err)
+			return nil
+		}
+	}
+	if err := tr.rollbackRuntimeOverrideSecretAttempt(projectID, id, attempt, "scenario_copy_refused"); err != nil {
+		slog.Warn("refused scenario copy credential rollback deferred", "scenario_id", id, "error", err)
+		if attempt.ID != "" {
+			tr.scheduleRuntimeOverrideSecretAttempt(attempt.ID, attempt.LeaseExpiresAt)
+		}
+	}
+	return errScenarioCopyCredentialRetired
 }
