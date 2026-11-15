@@ -23553,6 +23553,7 @@ paths:
                       type: boolean
                     source_scenario_id:
                       type: string
+                      description: 'Copy only: the stored scenario this new scenario copies. A masked credential ([REDACTED]) in the copy''s runtime rows is restored from the source''s row of the same group (same script and name). The source must be in the same project. Ignored on an update and never stored. A copy whose restored credential is retired while it is being copied is refused with 409; retry it.'
                     start_delay:
                       type: string
                     telemetry_acceptance_policy_id:
@@ -76061,6 +76062,7 @@ paths:
                                   type: boolean
                                 source_scenario_id:
                                   type: string
+                                  description: 'Copy only: the stored scenario this new scenario copies. A masked credential ([REDACTED]) in the copy''s runtime rows is restored from the source''s row of the same group (same script and name). The source must be in the same project. Ignored on an update and never stored. A copy whose restored credential is retired while it is being copied is refused with 409; retry it.'
                                 start_delay:
                                   type: string
                                 telemetry_acceptance_policy_id:
@@ -192944,6 +192946,7 @@ paths:
                   type: boolean
                 source_scenario_id:
                   type: string
+                  description: 'Copy only: the stored scenario this new scenario copies. A masked credential ([REDACTED]) in the copy''s runtime rows is restored from the source''s row of the same group (same script and name). The source must be in the same project. Ignored on an update and never stored. A copy whose restored credential is retired while it is being copied is refused with 409; retry it.'
                 start_delay:
                   type: string
                 telemetry_acceptance_policy_id:
@@ -206615,6 +206618,7 @@ paths:
                   type: boolean
                 source_scenario_id:
                   type: string
+                  description: 'Copy only: the stored scenario this new scenario copies. A masked credential ([REDACTED]) in the copy''s runtime rows is restored from the source''s row of the same group (same script and name). The source must be in the same project. Ignored on an update and never stored. A copy whose restored credential is retired while it is being copied is refused with 409; retry it.'
                 start_delay:
                   type: string
                 telemetry_acceptance_policy_id:
@@ -227014,6 +227018,7 @@ paths:
                       type: boolean
                     source_scenario_id:
                       type: string
+                      description: 'Copy only: the stored scenario this new scenario copies. A masked credential ([REDACTED]) in the copy''s runtime rows is restored from the source''s row of the same group (same script and name). The source must be in the same project. Ignored on an update and never stored. A copy whose restored credential is retired while it is being copied is refused with 409; retry it.'
                     start_delay:
                       type: string
                     telemetry_acceptance_policy_id:
@@ -229482,6 +229487,7 @@ paths:
                         type: boolean
                       source_scenario_id:
                         type: string
+                        description: 'Copy only: the stored scenario this new scenario copies. A masked credential ([REDACTED]) in the copy''s runtime rows is restored from the source''s row of the same group (same script and name). The source must be in the same project. Ignored on an update and never stored. A copy whose restored credential is retired while it is being copied is refused with 409; retry it.'
                       start_delay:
                         type: string
                       telemetry_acceptance_policy_id:
@@ -232888,6 +232894,7 @@ paths:
                         type: boolean
                       source_scenario_id:
                         type: string
+                        description: 'Copy only: the stored scenario this new scenario copies. A masked credential ([REDACTED]) in the copy''s runtime rows is restored from the source''s row of the same group (same script and name). The source must be in the same project. Ignored on an update and never stored. A copy whose restored credential is retired while it is being copied is refused with 409; retry it.'
                       start_delay:
                         type: string
                       telemetry_acceptance_policy_id:
@@ -235106,6 +235113,7 @@ paths:
                       type: boolean
                     source_scenario_id:
                       type: string
+                      description: 'Copy only: the stored scenario this new scenario copies. A masked credential ([REDACTED]) in the copy''s runtime rows is restored from the source''s row of the same group (same script and name). The source must be in the same project. Ignored on an update and never stored. A copy whose restored credential is retired while it is being copied is refused with 409; retry it.'
                     start_delay:
                       type: string
                     telemetry_acceptance_policy_id:
@@ -237574,6 +237582,7 @@ paths:
                         type: boolean
                       source_scenario_id:
                         type: string
+                        description: 'Copy only: the stored scenario this new scenario copies. A masked credential ([REDACTED]) in the copy''s runtime rows is restored from the source''s row of the same group (same script and name). The source must be in the same project. Ignored on an update and never stored. A copy whose restored credential is retired while it is being copied is refused with 409; retry it.'
                       start_delay:
                         type: string
                       telemetry_acceptance_policy_id:
@@ -241011,6 +241020,7 @@ paths:
                   type: boolean
                 source_scenario_id:
                   type: string
+                  description: 'Copy only: the stored scenario this new scenario copies. A masked credential ([REDACTED]) in the copy''s runtime rows is restored from the source''s row of the same group (same script and name). The source must be in the same project. Ignored on an update and never stored. A copy whose restored credential is retired while it is being copied is refused with 409; retry it.'
                 start_delay:
                   type: string
                 telemetry_acceptance_policy_id:

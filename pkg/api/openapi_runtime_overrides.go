@@ -8,9 +8,24 @@ const runtimeOverrideFieldsDescription = "Paths this override sets, such as http
 	"A value at a path the list does not name is ignored and not stored; scenario saves and run creates name such paths in ignored_runtime_fields. " +
 	"GET /api/v1/dsl/config-catalog lists the valid paths; docs/RUNTIME_SETTINGS_PARITY.md#runtime-override-rows has the path grammar, implicit paths and layer order."
 
-// applyRuntimeSettingsOverrideDocs documents the partial-override field list.
+// sourceScenarioIDDescription documents CreateScenarioRequest.source_scenario_id.
+const sourceScenarioIDDescription = "Copy only: the stored scenario this new scenario copies. A masked credential ([REDACTED]) in the copy's runtime rows is restored from the source's row of the same group (same script and name). " +
+	"The source must be in the same project. Ignored on an update and never stored. A copy whose restored credential is retired while it is being copied is refused with 409; retry it."
+
+// applyRuntimeSettingsOverrideDocs documents the partial-override field list
+// and the scenario copy source.
 func applyRuntimeSettingsOverrideDocs(pkg, name string, schema *oasSchema) {
-	if schema == nil || (pkg != "" && pkg != "api") || name != "RuntimeSettingsOverride" {
+	if schema == nil || (pkg != "" && pkg != "api") {
+		return
+	}
+	if name == "CreateScenarioRequest" {
+		if property, ok := schema.Properties["source_scenario_id"]; ok {
+			property.Description = sourceScenarioIDDescription
+			schema.Properties["source_scenario_id"] = property
+		}
+		return
+	}
+	if name != "RuntimeSettingsOverride" {
 		return
 	}
 	if property, ok := schema.Properties["override_fields"]; ok {
