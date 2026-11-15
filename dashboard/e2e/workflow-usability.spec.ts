@@ -212,6 +212,63 @@ test('the script editor meets automated WCAG AA checks in Author and Debug, dark
  }
 })
 
+test('runtime settings surfaces have no serious or critical WCAG AA violations in dark and light', async ({ page, request, trackRun }) => {
+ test.setTimeout(180_000)
+ await page.addInitScript({ content: axe.source })
+ const workspace = await createWorkspace(request)
+ const http = await seedScript(request, workspace, 'Axe_Runtime_HTTP')
+ const websocket = idOf(await json(await request.post('/api/v1/scripts', { data: { project_id: workspace.projectId, script: { name: 'Axe_Runtime_WS', version: '1', protocol: 'websocket', config: { base_url: 'ws://127.0.0.1:1', websocket: { callback_interval_ms: 250 } }, actions: [{ name: 'Connect', type: 'ws_connect', target: 'ws://127.0.0.1:1' }] } } })))
+ const run = idOf(await json(await request.post('/api/v1/tests', { data: { project_id: workspace.projectId, application_id: workspace.applicationId, release_id: workspace.releaseId, name: 'Axe runtime settings', duration: '1m', groups: [{ name: 'orders', script_id: http, vusers: 1 }, { name: 'WS', script_id: websocket, vusers: 1 }] } })))
+ trackRun(run)
+ // Serious and critical findings only: the surfaces' own focus, naming and contrast.
+ const scan = async (selector: string, label: string) => {
+  await page.addStyleTag({ content: '* {animation:none!important;transition:none!important}' })
+  const violations = await page.evaluate(async target => {
+   const scanner = (window as unknown as { axe: typeof import('axe-core') }).axe
+   const root = document.querySelector(target)
+   if (!root) return [{ id: 'missing-surface', impact: 'critical', nodes: [{ target: [target], summary: 'surface not rendered' }] }]
+   const result = await scanner.run(root, { runOnly: { type: 'tag', values: ['wcag2a', 'wcag2aa', 'wcag21aa', 'wcag22aa'] } })
+   return result.violations.filter(violation => violation.impact === 'serious' || violation.impact === 'critical')
+    .map(violation => ({ id: violation.id, impact: violation.impact, nodes: violation.nodes.map(node => ({ target: node.target, summary: node.failureSummary })) }))
+  }, selector)
+  expect(violations, label).toEqual([])
+ }
+ for (const theme of ['dark', 'light']) {
+  await page.addInitScript(value => { try { localStorage.setItem('apexload.theme', value) } catch { /* private mode */ } }, theme)
+  // A hash-only goto keeps the document, so leave it to load the theme afresh.
+  await page.goto('about:blank')
+  await page.goto(`/#/command-center/${run}?${scopeQuery(workspace)}`)
+  const openGroup = async (group: string) => {
+   await page.getByRole('button', { name: `${group} runtime settings`, exact: true }).click()
+   const dialog = page.getByRole('dialog', { name: `Runtime Settings — ${group}`, exact: true })
+   await expect(dialog.getByRole('button', { name: 'Save to run', exact: true })).toBeVisible()
+   return dialog
+  }
+  const httpDialog = await openGroup('orders')
+  await scan('.group-run-settings-dialog', `group runtime settings summary in ${theme}`)
+  await httpDialog.getByRole('tab', { name: 'HTTP Transport', exact: true }).click()
+  await scan('.group-run-settings-dialog', `group runtime settings HTTP Transport in ${theme}`)
+  await page.keyboard.press('Escape')
+  await expect(httpDialog).toBeHidden()
+  const wsDialog = await openGroup('WS')
+  await wsDialog.getByRole('tab', { name: 'WebSocket', exact: true }).click()
+  await scan('.group-run-settings-dialog', `group runtime settings WebSocket in ${theme}`)
+  await page.keyboard.press('Escape')
+  await expect(wsDialog).toBeHidden()
+
+  await page.goto(`/#/scripts?mode=edit&scriptId=${http}&${scopeQuery(workspace)}`)
+  const mode = page.getByRole('group', { name: 'Script workspace' })
+  await mode.getByRole('button', { name: 'Author', exact: true }).click()
+  await page.getByRole('tab', { name: 'Runtime Settings', exact: true }).click()
+  await expect(page.getByRole('region', { name: 'Runtime Settings', exact: true })).toBeVisible()
+  await scan('section[aria-label="Runtime Settings"]', `Author runtime settings in ${theme}`)
+  await mode.getByRole('button', { name: 'Debug', exact: true }).click()
+  await page.getByRole('button', { name: /^Debug options \(\d+\)$/ }).click()
+  await expect(page.getByRole('region', { name: 'Session runtime overrides' })).toBeVisible()
+  await scan('[data-testid="debug-session-runtime-overrides"]', `debugger session runtime overrides in ${theme}`)
+ }
+})
+
 test('shared dialogs stay above app chrome and preserve nested discard decisions', async ({ page, request, trackRun }) => {
   const workspace = await createWorkspace(request)
   const scriptId = await seedScript(request, workspace)

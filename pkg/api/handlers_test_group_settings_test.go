@@ -466,6 +466,60 @@ func TestUpdateTestGroupRuntimeSettingsAppliesPreStart(t *testing.T) {
 	}
 }
 
+// The Command Center dialog sends an Exchange capture edit as a partial row
+// (results.message_detail only). The stored row stays partial and the
+// compiled run keeps the script's own Results siblings.
+func TestUpdateTestGroupRuntimeSettingsPartialResultsRowKeepsScriptSiblings(t *testing.T) {
+	server, _ := newRuntimeOverrideTestServer(t)
+	script := httpScript("script-results", "Results")
+	script.Actions[0].Name = "orders"
+	script.Config.Results = dsl.ResultsConfig{
+		CSVExports:        []dsl.CSVExport{{ID: "calls", FileName: "calls.csv", ActionName: "orders", Columns: []dsl.CSVExportColumn{{Name: "latency", Metric: "latency_ms"}}}},
+		PropertyAnalytics: []dsl.PropertyAnalytics{{Name: "category", Extraction: "category", Values: []string{"one"}}},
+	}
+	server.runner.StoreScript(script)
+	test, err := server.runner.CreateTest(CreateTestRequest{
+		Name:     "Partial results run",
+		Duration: "1m",
+		Groups:   []CreateGroupEntry{{Name: "orders", ScriptID: "script-results", VUsers: 1}},
+	})
+	if err != nil {
+		t.Fatalf("CreateTest: %v", err)
+	}
+	includeResources := false
+	if _, err := server.runner.UpdateTestGroupRuntimeSettings(test.ID, "orders", mustGroupSettingsRevision(t, server.runner, test.ID, "orders"), &RuntimeSettingsOverride{
+		Results:        &dsl.ResultsConfig{MessageDetail: &dsl.MessageDetailConfig{Mode: "off", IncludeResources: &includeResources}},
+		OverrideFields: []string{"results.message_detail"},
+	}, []string{"results"}); err != nil {
+		t.Fatalf("UpdateTestGroupRuntimeSettings: %v", err)
+	}
+
+	view, err := server.runner.GetTestGroupRuntimeSettingsView(test.ID, "orders")
+	if err != nil {
+		t.Fatalf("GetTestGroupRuntimeSettingsView: %v", err)
+	}
+	stored := view.RuntimeSettings
+	if stored == nil || stored.Results == nil || stored.Results.MessageDetail == nil || stored.Results.MessageDetail.Mode != "off" {
+		t.Fatalf("stored group row = %#v, want results.message_detail mode off", stored)
+	}
+	if len(stored.Results.CSVExports) != 0 || len(stored.Results.PropertyAnalytics) != 0 {
+		t.Fatalf("stored group row copied script Results siblings: %#v", stored.Results)
+	}
+	if !reflect.DeepEqual(stored.OverrideFields, []string{"results.message_detail"}) {
+		t.Fatalf("stored override_fields = %v, want [results.message_detail]", stored.OverrideFields)
+	}
+	effective := view.EffectiveSettings
+	if effective == nil || effective.Results == nil {
+		t.Fatalf("effective settings = %#v, want Results", effective)
+	}
+	if !reflect.DeepEqual(effective.Results.CSVExports, script.Config.Results.CSVExports) || !reflect.DeepEqual(effective.Results.PropertyAnalytics, script.Config.Results.PropertyAnalytics) {
+		t.Fatalf("effective Results lost script siblings: %#v", effective.Results)
+	}
+	if detail := effective.Results.MessageDetail; detail == nil || detail.Mode != "off" || detail.IncludeResources == nil || *detail.IncludeResources {
+		t.Fatalf("effective message_detail = %#v, want mode off without resources", detail)
+	}
+}
+
 func TestExecutableGroupEditsInvalidateShakeoutPassAndOverride(t *testing.T) {
 	seedShakeoutEvidence := func(runner *TestRunner, testID string) {
 		runner.mu.Lock()
