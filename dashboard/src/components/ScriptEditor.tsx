@@ -1,4 +1,5 @@
 import DebugCompletionSummary, { DebugSummaryRecordingDiff, type DebugSummaryTabRequest } from './DebugCompletionSummary'
+import type { DataGridPaste } from './ux/DataRowGrid'
 import { hasHeaderRow } from './inlineDataCodec'
 import { replayFrameForEvent, type ReplaySourceFrame } from './waterfall/replaySourceFrame'
 import { appliedReplayExtractions } from './replayExtractionValues'
@@ -6256,24 +6257,29 @@ export default function ScriptEditor({ scriptId, initialScript, initialAuthoring
     setSuccess(`Merged ${merge.sourceCount} parameter source files into ${merge.mergedSourceName}. Save Script to make this file change persist.`)
   }
 
-  const updateDataCell = (sourceIdx: number, rowIdx: number, colIdx: number, value: string) => {
+  const updateDataCell = (sourceIdx: number, rowIdx: number, colIdx: number, value: string): boolean => {
     const source = (script.data_sources || [])[sourceIdx]
-    if (!source) return
+    if (!source) return false
     const { columns, rows } = parseInlineData(source)
     const nextRows = rows.map(row => [...row])
     while (nextRows.length <= rowIdx) nextRows.push(Array(columns.length).fill(''))
     while (nextRows[rowIdx].length < columns.length) nextRows[rowIdx].push('')
     nextRows[rowIdx][colIdx] = value
-    mutateDataSource(sourceIdx, current => ({ ...current, inline_data: stringifyInlineData(source, columns, nextRows) }))
+    return mutateDataSource(sourceIdx, current => ({ ...current, inline_data: stringifyInlineData(current, columns, nextRows) }))
   }
 
-  const updateDataColumnName = (sourceIdx: number, colIdx: number, value: string) => {
+  const updateDataColumnName = (sourceIdx: number, colIdx: number, value: string): boolean | string => {
     try {
       replaceScriptWithHistory(renameDatasetColumn(script, sourceIdx, colIdx, value))
       setDataSourceHistory({})
       setError('')
       setSuccess('Renamed column and updated parameter mappings and executable references. Undo is available.')
-    } catch (error) { setError(error instanceof Error ? error.message : 'Unable to rename column.') }
+      return true
+    } catch (error) {
+      const message = error instanceof Error ? error.message : 'Unable to rename column.'
+      setError(message)
+      return message
+    }
   }
 
   const addDataRow = (sourceIdx: number) => {
@@ -6290,6 +6296,27 @@ export default function ScriptEditor({ scriptId, initialScript, initialAuthoring
     const { columns, rows } = parseInlineData(source)
     const nextRows = rows.filter((_, idx) => idx !== rowIdx)
     mutateDataSource(sourceIdx, current => ({ ...current, inline_data: stringifyInlineData(source, columns, nextRows) }))
+  }
+
+  const pasteDataCells = (sourceIdx: number, paste: DataGridPaste): boolean => {
+    const source = (script.data_sources || [])[sourceIdx]
+    if (!source) return false
+    const { columns, rows } = parseInlineData(source)
+    const nextRows = rows.map(row => [...row])
+    for (const change of paste.changes) {
+      const parsedRowIdx = Number(change.row.id)
+      const rowIdx = Number.isInteger(parsedRowIdx) && parsedRowIdx >= 0 ? parsedRowIdx : change.rowIndex
+      const parsedColIdx = Number(change.column)
+      const colIdx = Number.isInteger(parsedColIdx) && parsedColIdx >= 0 ? parsedColIdx : change.columnIndex
+      if (rowIdx < 0 || colIdx < 0 || colIdx >= columns.length) continue
+      while (nextRows.length <= rowIdx) nextRows.push(Array(columns.length).fill(''))
+      while (nextRows[rowIdx].length < columns.length) nextRows[rowIdx].push('')
+      nextRows[rowIdx][colIdx] = change.value
+    }
+    for (const addedRow of paste.added) {
+      nextRows.push(columns.map((_, colIdx) => addedRow[String(colIdx)] ?? ''))
+    }
+    return mutateDataSource(sourceIdx, current => ({ ...current, inline_data: stringifyInlineData(current, columns, nextRows) }))
   }
 
   const addDataColumn = (sourceIdx: number) => {
@@ -10635,6 +10662,7 @@ export default function ScriptEditor({ scriptId, initialScript, initialAuthoring
               onRedoDataSource={redoDataSource}
               onRemoveDataColumn={removeDataColumn}
               onRemoveDataRow={removeDataRow}
+              onPasteDataCells={pasteDataCells}
               onToggleDataEditorMode={toggleDataEditorModeAt}
               onUndoDataSource={undoDataSource}
               onUpdateDataCell={updateDataCell}

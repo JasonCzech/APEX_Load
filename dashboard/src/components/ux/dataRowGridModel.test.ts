@@ -1,5 +1,16 @@
 import { describe, expect, it } from 'vitest'
-import { isTabularText, newColumnError, orderedGridColumns, parseTabularPaste, rowsToCSV } from './dataRowGridModel'
+import {
+  compareGridValues,
+  gridRowMatches,
+  gridView,
+  isTabularText,
+  newColumnError,
+  orderedGridColumns,
+  parseTabularPaste,
+  planCellPaste,
+  rowsToCSV,
+  splitTabularLines,
+} from './dataRowGridModel'
 
 describe('dataRowGridModel', () => {
   it('orders columns by the stored order, then any other used column alphabetically', () => {
@@ -40,5 +51,51 @@ describe('dataRowGridModel', () => {
 
   it('writes rows as CSV with quoting where needed', () => {
     expect(rowsToCSV(['id', 'note'], [{ id: '1', note: 'a, "b"' }, { id: ' 2' }])).toBe('id,note\r\n1,"a, ""b"""\r\n" 2",\r\n')
+  })
+
+  it('builds filtered and sorted views with natural numeric ordering and blanks last', () => {
+    const rows = [
+      { id: '1', values: { name: 'bob', count: '10' } },
+      { id: '2', values: { name: 'alice', count: '2' } },
+      { id: '3', values: { name: 'carol', count: '' } },
+    ]
+    expect(gridRowMatches(rows[0], ['name', 'count'], 'BOB')).toBe(true)
+    expect(gridRowMatches(rows[0], ['name', 'count'], 'bob', 'count')).toBe(false)
+    expect(compareGridValues('2', '10')).toBeLessThan(0)
+    expect(compareGridValues('', 'a')).toBeGreaterThan(0)
+
+    expect(gridView(rows, ['name', 'count'], '', '', { column: 'count', direction: 'asc' }).map(e => e.index)).toEqual([1, 0, 2])
+    expect(gridView(rows, ['name', 'count'], '', '', { column: 'count', direction: 'desc' }).map(e => e.index)).toEqual([0, 1, 2])
+    expect(gridView(rows, ['name', 'count'], 'li', 'name', null).map(e => e.index)).toEqual([1])
+  })
+
+  it('plans multi-cell paste onto existing and added rows and detects column overflow', () => {
+    const rows = [
+      { id: '1', values: { a: 'old1', b: 'old2' } },
+      { id: '2', values: { a: 'old3', b: 'old4' } },
+    ]
+    const overflow = planCellPaste([['x', 'y']], ['a', 'b'], rows, 0, 1)
+    expect(overflow.overflow).toBe(1)
+    expect(overflow.changes).toEqual([])
+
+    const trailingEmpty = planCellPaste([['x', 'y', '', '   '], ['z', 'w', '']], ['a', 'b'], rows, 0, 0)
+    expect(trailingEmpty.overflow).toBe(0)
+    expect(trailingEmpty.changes).toEqual([
+      { row: rows[0], rowIndex: 0, column: 'a', columnIndex: 0, value: 'x' },
+      { row: rows[0], rowIndex: 0, column: 'b', columnIndex: 1, value: 'y' },
+      { row: rows[1], rowIndex: 1, column: 'a', columnIndex: 0, value: 'z' },
+      { row: rows[1], rowIndex: 1, column: 'b', columnIndex: 1, value: 'w' },
+    ])
+
+    const empty = planCellPaste([['']], ['a', 'b'], rows, 0, 0)
+    expect(empty).toEqual({ changes: [], added: [], overflow: 0 })
+
+    const plan = planCellPaste(splitTabularLines('n1\tn2\nn3\tn4\n'), ['a', 'b'], rows, 1, 0)
+    expect(plan.overflow).toBe(0)
+    expect(plan.changes).toEqual([
+      { row: rows[1], rowIndex: 1, column: 'a', columnIndex: 0, value: 'n1' },
+      { row: rows[1], rowIndex: 1, column: 'b', columnIndex: 1, value: 'n2' },
+    ])
+    expect(plan.added).toEqual([{ a: 'n3', b: 'n4' }])
   })
 })

@@ -3,7 +3,8 @@ import DatasetReadExplainer from './DatasetReadExplainer'
 import DatasetSettings from './DatasetSettings'
 import type { DataAliasUsage } from './scriptDataUsageModel'
 import type { ParameterDataDialogProps } from './ScriptEditorParameterFeatures'
-import { ParameterDataEditor } from './ScriptEditorParameterDataSources'
+import { ParameterDataEditor, type DatasetRawDraft } from './ScriptEditorParameterDataSources'
+import { rawDraftKey } from './scriptEditorParameterDataModel'
 import { isDelimitedDataSource } from './inlineDataCodec'
 import { datasetRemovalImpact } from './parameterIntegrity'
 import { parseInlineData, summarizeInlineData, validateInlineData } from './scriptEditorUtils'
@@ -12,6 +13,8 @@ import { confirmAction } from './ux/confirmAction'
 export function ParameterDatasetWorkspace(props: ParameterDataDialogProps & {
   index?: number
   dataUsage?: DataAliasUsage[]
+  rawDrafts?: Record<string, DatasetRawDraft>
+  onRawDraftChange?: (sourceName: string, draft: DatasetRawDraft | null) => void
   onShowParameter: (index: number) => void
 }) {
   const latestProps = useRef(props)
@@ -65,6 +68,8 @@ export function ParameterDatasetWorkspace(props: ParameterDataDialogProps & {
         source={source}
         dataEditorMode={props.dataEditorMode[index] || 'grid'}
         history={props.dataSourceHistory[index]}
+        rawDraft={props.rawDrafts?.[rawDraftKey(source.name)] ?? null}
+        onRawDraftChange={next => props.onRawDraftChange?.(source.name, next)}
         parsed={parseInlineData(source)}
         summary={summarizeInlineData(source)}
         warnings={validateInlineData(source)}

@@ -179,7 +179,7 @@ describe('ParameterDataDialog non-delimited sources', () => {
       dataTab.click()
     })
 
-    expect(container.querySelector('.parameter-grid')).toBeNull()
+    expect(container.querySelector('.data-grid-table')).toBeNull()
     expect(container.textContent).toContain('JSONL data is read-only here.')
   })
 
@@ -326,6 +326,77 @@ describe('ParameterDataDialog non-delimited sources', () => {
     const moveButton = Array.from(container.querySelectorAll('button')).find(btn => btn.textContent?.trim() === 'Move to a data pool') as HTMLButtonElement
     expect(moveButton.disabled).toBe(true)
     expect(container.textContent).toContain('because')
+  })
+
+  it('preserves name-keyed raw drafts across dataset switches and removes/shifts, while pruning deleted datasets', () => {
+    const script: ScriptDefinition = {
+      name: 'raw-draft-nav',
+      version: '1',
+      protocol: 'http',
+      config: { base_url: 'https://example.test' },
+      actions: [],
+      data_sources: [
+        { name: 'users', type: 'csv', strategy: 'sequential', first_row_header: true, inline_data: 'username\nalice' },
+        { name: 'orders', type: 'csv', strategy: 'sequential', first_row_header: true, inline_data: 'order_id\n100' },
+      ],
+      parameters: [{ name: 'uid', type: 'file', data_source: 'users', column: 'username' }],
+    }
+    let openIdx: number | null = 0
+    const renderWorkspace = (currentScript: ScriptDefinition, dataEditorMode: Record<number, 'grid' | 'raw'> = { 0: 'raw', 1: 'raw' }) => {
+      act(() => root.render(
+        <ParameterDataDialog
+          {...dialogProps(currentScript, {
+            section: 'datasets',
+            openDataEditor: openIdx,
+            dataEditorMode,
+            onSelectDataSource: idx => {
+              openIdx = idx
+              renderWorkspace(currentScript, dataEditorMode)
+            },
+          })}
+        />,
+      ))
+    }
+
+    renderWorkspace(script)
+
+    const setter = Object.getOwnPropertyDescriptor(HTMLTextAreaElement.prototype, 'value')?.set
+    const usersTextarea = container.querySelector('textarea[aria-label="Raw data for users"]') as HTMLTextAreaElement
+    act(() => {
+      setter?.call(usersTextarea, 'username\nalice\nbob')
+      usersTextarea.dispatchEvent(new Event('input', { bubbles: true }))
+    })
+
+    const datasetButtons = container.querySelectorAll('nav[aria-label="Dataset selection"] button')
+    expect(datasetButtons[0]?.textContent).toContain('Unreviewed raw changes')
+
+    act(() => {
+      (datasetButtons[1] as HTMLButtonElement).click()
+    })
+    expect(container.querySelector('section[aria-label="Dataset orders"]')).not.toBeNull()
+    const ordersTextarea = container.querySelector('textarea[aria-label="Raw data for orders"]') as HTMLTextAreaElement
+    act(() => {
+      setter?.call(ordersTextarea, 'order_id\n100\n200')
+      ordersTextarea.dispatchEvent(new Event('input', { bubbles: true }))
+    })
+    expect(container.querySelectorAll('nav[aria-label="Dataset selection"] button')[0]?.textContent).toContain('Unreviewed raw changes')
+    expect(container.querySelectorAll('nav[aria-label="Dataset selection"] button')[1]?.textContent).toContain('Unreviewed raw changes')
+
+    act(() => {
+      (container.querySelectorAll('nav[aria-label="Dataset selection"] button')[0] as HTMLButtonElement).click()
+    })
+    expect((container.querySelector('textarea[aria-label="Raw data for users"]') as HTMLTextAreaElement).value).toBe('username\nalice\nbob')
+
+    // Removing the first dataset shifts orders from index 1 to 0: orders keeps its raw draft while users is pruned.
+    openIdx = 0
+    renderWorkspace({
+      ...script,
+      data_sources: [script.data_sources![1]],
+      parameters: [],
+    }, { 0: 'raw' })
+
+    expect(container.querySelectorAll('nav[aria-label="Dataset selection"] button')[0]?.textContent).toContain('Unreviewed raw changes')
+    expect((container.querySelector('textarea[aria-label="Raw data for orders"]') as HTMLTextAreaElement).value).toBe('order_id\n100\n200')
   })
 })
 

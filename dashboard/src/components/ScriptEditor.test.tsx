@@ -2297,11 +2297,12 @@ describe('ScriptEditor', () => {
     const { readFileSync } = await import('node:fs')
     const cwd = (globalThis as typeof globalThis & { process: { cwd: () => string } }).process.cwd()
     const editorCss = readFileSync(`${cwd}/src/components/ScriptEditor.css`, 'utf8') as string
+    const dataGridCss = readFileSync(`${cwd}/src/components/ux/DataRowGrid.css`, 'utf8') as string
     const backdropRule = cssRule(editorCss, '.editor-dialog-backdrop')
     const dialogRule = cssRule(editorCss, '.parameter-data-dialog')
     const documentDialogRule = cssRule(editorCss, '.editor-dialog.parameter-data-document')
-    const gridScrollRule = cssRule(editorCss, '.parameter-grid-scroll')
-    const gridHeaderRule = cssRule(editorCss, '.parameter-grid thead th')
+    const gridScrollRule = cssRule(dataGridCss, '.data-grid-scroll.data-grid-scroll-fill')
+    const gridHeaderRule = cssRule(dataGridCss, '.data-grid-table thead th')
     const formFocusRule = cssRule(editorCss, '.script-editor :where(input, select, textarea):focus-visible')
 
     expect(backdropRule).toContain('z-index: var(--z-modal, 220);')
@@ -5888,7 +5889,7 @@ describe('ScriptEditor', () => {
     expect(container.querySelector('section[aria-label="Dataset users"]')).not.toBeNull()
     expect(container.querySelector('.parameter-sidebar-item.selected')?.textContent).toContain('username')
     expect(container.textContent).toContain('users')
-    expect(container.querySelector('section[aria-label="Dataset users"] .parameter-grid')).not.toBeNull()
+    expect(container.querySelector('section[aria-label="Dataset users"] .data-grid-table')).not.toBeNull()
 
     expect(Array.from(container.querySelectorAll('button')).some(button =>
       button.textContent?.trim() === 'Open In Parameter Data',
@@ -6196,11 +6197,11 @@ describe('ScriptEditor', () => {
     expect(sidebar?.textContent).toContain('username')
     expect(container.querySelector('.parameter-sidebar-item.selected')?.textContent).toContain('bbclink01')
     await activateParameterDataTab(container)
-    expect(Array.from(container.querySelectorAll('.parameter-grid tbody input')).map(input => (input as HTMLInputElement).value)).toContain('https://bbc.example/a')
+    expect(Array.from(container.querySelectorAll('.data-grid-table tbody tr[data-grid-row] input')).map(input => (input as HTMLInputElement).value)).toContain('https://bbc.example/a')
     const selectedDataView = container.querySelector('.parameter-data-selected-view') as HTMLDivElement | null
     expect(selectedDataView?.textContent).toContain('Shared dataset: bbclinks. Edits affect 2 parameters.')
     expect(selectedDataView?.textContent).toContain('Label')
-    expect(Array.from(selectedDataView?.querySelectorAll('.parameter-grid tbody input') || []).map(input => (input as HTMLInputElement).value)).toEqual([
+    expect(Array.from(selectedDataView?.querySelectorAll('.data-grid-table tbody tr[data-grid-row] input') || []).map(input => (input as HTMLInputElement).value)).toEqual([
       'https://bbc.example/a',
       'BBC A',
     ])
@@ -6346,7 +6347,7 @@ describe('ScriptEditor', () => {
     expect(activeDataPanel?.textContent).not.toContain('Delimiter')
     expect(activeDataPanel?.textContent).not.toContain('First row is header')
     const dataView = container.querySelector('.parameter-data-selected-view') as HTMLDivElement | null
-    expect(dataView?.querySelector('table.parameter-grid')).not.toBeNull()
+    expect(dataView?.querySelector('table.data-grid-table')).not.toBeNull()
     expect(Array.from(dataView?.querySelectorAll('button') || []).some(button => button.textContent?.trim() === 'Raw Mode')).toBe(true)
     expect(dataView?.querySelector('input[placeholder="/absolute/path/to/data.csv (optional when inline data is used)"]')).toBeNull()
   })
@@ -6423,7 +6424,7 @@ describe('ScriptEditor', () => {
     expect(tab('Data')?.getAttribute('aria-selected')).toBe('true')
     expect(infoSection()?.hasAttribute('hidden')).toBe(true)
     expect(dataSection()?.hasAttribute('hidden')).toBe(false)
-    expect(container.querySelector('.parameter-detail-data .parameter-data-selected-view table.parameter-grid')).not.toBeNull()
+    expect(container.querySelector('.parameter-detail-data .parameter-data-selected-view table.data-grid-table')).not.toBeNull()
 
     // Switching back to Settings restores the info panel.
     await activateParameterInfoTab(container)
@@ -6523,7 +6524,7 @@ describe('ScriptEditor', () => {
     expect(selectedDataView?.textContent).toContain('Shared dataset: merged_parameters. Edits affect 2 parameters.')
     expect(selectedDataView?.textContent).toContain('username')
     expect(selectedDataView?.textContent).toContain('password')
-    expect(Array.from(selectedDataView?.querySelectorAll('.parameter-grid tbody input') || []).map(input => (input as HTMLInputElement).value)).toEqual([
+    expect(Array.from(selectedDataView?.querySelectorAll('.data-grid-table tbody tr[data-grid-row] input') || []).map(input => (input as HTMLInputElement).value)).toEqual([
       'alice',
       'a-pass',
       'bob',
@@ -6606,17 +6607,16 @@ describe('ScriptEditor', () => {
     expect(container.querySelector('.parameter-data-dialog')).not.toBeNull()
     expect(container.querySelector('nav[aria-label="Dataset selection"] button[aria-current="true"]')?.textContent).toContain('users')
     expect(container.querySelector('section[aria-label="Dataset users"]')).not.toBeNull()
-    expect(container.querySelector('section[aria-label="Dataset users"] .parameter-grid')).not.toBeNull()
+    expect(container.querySelector('section[aria-label="Dataset users"] .data-grid-table')).not.toBeNull()
     expect(container.textContent).toContain('Users.dat')
     expect(container.textContent).toContain('2 rows · 1 column · Auto: Comma')
-    const columnNameInput = container.querySelector('.parameter-grid-head input[aria-label^="Column 1 name"]') as HTMLInputElement | null
+    const columnNameInput = container.querySelector('.data-grid-head input[aria-label^="Column 1 name"]') as HTMLInputElement | null
     expect(columnNameInput?.value).toBe('username')
     expect(columnNameInput?.getAttribute('aria-label')).toBe('Column 1 name for users')
-    const firstRowCells = Array.from(container.querySelectorAll('.parameter-grid tbody tr:first-child td'))
-    expect(firstRowCells[0]?.classList.contains('parameter-grid-row-action')).toBe(true)
-    expect(firstRowCells[0]?.querySelector('button')?.getAttribute('aria-label')).toBe('Remove row 1')
-    expect(firstRowCells[1]?.classList.contains('parameter-grid-index')).toBe(true)
-    expect(Array.from(container.querySelectorAll('.parameter-grid tbody input')).map(input => input.getAttribute('aria-label'))).toEqual([
+    const firstRow = container.querySelector('.data-grid-table tbody tr[data-grid-row]')
+    expect(firstRow?.querySelector('th.data-grid-number')?.textContent?.trim()).toBe('1')
+    expect(firstRow?.querySelector('td.data-grid-actions button')?.getAttribute('aria-label')).toBe('Remove row 1')
+    expect(Array.from(container.querySelectorAll('.data-grid-table tbody tr[data-grid-row] input')).map(input => input.getAttribute('aria-label'))).toEqual([
       'Row 1, username for users',
       'Row 2, username for users',
     ])
@@ -6720,8 +6720,8 @@ describe('ScriptEditor', () => {
 
     expect(container.querySelector('.parameter-data-dialog')).not.toBeNull()
     expect(container.textContent).toContain('2 rows · 2 columns · Auto: Tab')
-    expect((container.querySelector('.parameter-grid-head input[aria-label^="Column 1 name"]') as HTMLInputElement | null)?.value).toBe('username')
-    expect(Array.from(container.querySelectorAll('.parameter-grid tbody input')).map(input => (input as HTMLInputElement).value)).toEqual(['alice', 'secret', 'bob', 'hunter2'])
+    expect((container.querySelector('.data-grid-head input[aria-label^="Column 1 name"]') as HTMLInputElement | null)?.value).toBe('username')
+    expect(Array.from(container.querySelectorAll('.data-grid-table tbody tr[data-grid-row] input')).map(input => (input as HTMLInputElement).value)).toEqual(['alice', 'secret', 'bob', 'hunter2'])
     expect((container.querySelector('select[aria-label="Delimiter for users"]') as HTMLSelectElement | null)?.value).toBe('auto')
     expect(container.querySelector('.parameter-delimiter-toggle')).toBeNull()
 
@@ -6750,7 +6750,7 @@ describe('ScriptEditor', () => {
       gridModeButton?.dispatchEvent(new MouseEvent('click', { bubbles: true }))
     })
 
-    expect(Array.from(container.querySelectorAll('.parameter-grid tbody input')).map(input => (input as HTMLInputElement).value)).toEqual(['anna', 'apass', 'ben', 'bpass'])
+    expect(Array.from(container.querySelectorAll('.data-grid-table tbody tr[data-grid-row] input')).map(input => (input as HTMLInputElement).value)).toEqual(['anna', 'apass', 'ben', 'bpass'])
 
     const delimiterSelect = container.querySelector('select[aria-label="Delimiter for users"]') as HTMLSelectElement | null
     expect(delimiterSelect).toBeTruthy()
@@ -6810,8 +6810,8 @@ describe('ScriptEditor', () => {
       ascendingSort?.dispatchEvent(new MouseEvent('click', { bubbles: true }))
     })
 
-    expect(container.querySelector('.parameter-grid thead th[aria-sort="ascending"]')).not.toBeNull()
-    expect(Array.from(container.querySelectorAll('.parameter-grid tbody input')).map(input => (input as HTMLInputElement).value)).toEqual([
+    expect(container.querySelector('.data-grid-table thead th[aria-sort="ascending"]')).not.toBeNull()
+    expect(Array.from(container.querySelectorAll('.data-grid-table tbody tr[data-grid-row] input')).map(input => (input as HTMLInputElement).value)).toEqual([
       'alice',
       'apass',
       'bob',
@@ -6827,8 +6827,8 @@ describe('ScriptEditor', () => {
       descendingSort?.dispatchEvent(new MouseEvent('click', { bubbles: true }))
     })
 
-    expect(container.querySelector('.parameter-grid thead th[aria-sort="descending"]')).not.toBeNull()
-    expect(Array.from(container.querySelectorAll('.parameter-grid tbody input')).map(input => (input as HTMLInputElement).value)).toEqual([
+    expect(container.querySelector('.data-grid-table thead th[aria-sort="descending"]')).not.toBeNull()
+    expect(Array.from(container.querySelectorAll('.data-grid-table tbody tr[data-grid-row] input')).map(input => (input as HTMLInputElement).value)).toEqual([
       'carol',
       'cpass',
       'bob',
@@ -6889,11 +6889,11 @@ describe('ScriptEditor', () => {
     })
 
     expect(container.textContent).toContain('1/3 rows')
-    expect(Array.from(container.querySelectorAll('.parameter-grid tbody input')).map(input => (input as HTMLInputElement).value)).toEqual([
+    expect(Array.from(container.querySelectorAll('.data-grid-table tbody tr[data-grid-row] input')).map(input => (input as HTMLInputElement).value)).toEqual([
       'bob',
       'bpass',
     ])
-    expect(container.querySelector('.parameter-grid-index')?.textContent?.trim()).toBe('1')
+    expect(container.querySelector('.data-grid-table tbody tr[data-grid-row] th.data-grid-number')?.textContent?.trim()).toBe('1')
     expect(Array.from(columnSelect.options).map(option => option.textContent)).toEqual(['All columns', 'username', 'password'])
 
     await act(async () => {
@@ -6902,7 +6902,7 @@ describe('ScriptEditor', () => {
       columnSelect.dispatchEvent(new Event('change', { bubbles: true }))
     })
 
-    expect(Array.from(container.querySelectorAll('.parameter-grid tbody input')).map(input => (input as HTMLInputElement).value)).toEqual([
+    expect(Array.from(container.querySelectorAll('.data-grid-table tbody tr[data-grid-row] input')).map(input => (input as HTMLInputElement).value)).toEqual([
       'bob',
       'bpass',
     ])
@@ -6913,11 +6913,11 @@ describe('ScriptEditor', () => {
       searchInput.dispatchEvent(new Event('change', { bubbles: true }))
     })
 
-    expect(Array.from(container.querySelectorAll('.parameter-grid tbody input')).map(input => (input as HTMLInputElement).value)).toEqual([
+    expect(Array.from(container.querySelectorAll('.data-grid-table tbody tr[data-grid-row] input')).map(input => (input as HTMLInputElement).value)).toEqual([
       'alice',
       'apass',
     ])
-    expect(container.querySelector('.parameter-grid-index')?.textContent?.trim()).toBe('2')
+    expect(container.querySelector('.data-grid-table tbody tr[data-grid-row] th.data-grid-number')?.textContent?.trim()).toBe('2')
   })
 
   it('debugs the resolved draft with an unblurred data cell rather than an earlier copy', async () => {

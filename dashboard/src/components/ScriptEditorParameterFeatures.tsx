@@ -45,6 +45,7 @@ import {
   type ParameterChoiceOption,
 } from './parameterChoiceCopy'
 import ParameterForm, { type ParameterPatch } from './ParameterForm'
+import type { DataGridPaste } from './ux/DataRowGrid'
 import {
   parameterTypeMeta,
   pruneParameterForType,
@@ -68,8 +69,9 @@ import {
   getSameLineParameterSelectOptions,
   type ParameterSameLineOption,
   type ParameterSourceMergeSummary,
+  rawDraftKey,
 } from './scriptEditorParameterDataModel'
-import { ParameterDataEditor } from './ScriptEditorParameterDataSources'
+import { ParameterDataEditor, type DatasetRawDraft } from './ScriptEditorParameterDataSources'
 import { useEditorDialogRef } from './useEditorDialogRef'
 
 type ScriptData = ScriptDefinition
@@ -195,8 +197,9 @@ export interface ParameterDataDialogProps {
   onRemoveDataRow: (idx: number, rowIdx: number) => void
   onToggleDataEditorMode: (idx: number) => void
   onUndoDataSource: (idx: number) => void
-  onUpdateDataCell: (idx: number, rowIdx: number, colIdx: number, value: string) => void
-  onUpdateDataColumnName: (idx: number, colIdx: number, value: string) => void
+  onUpdateDataCell: (idx: number, rowIdx: number, colIdx: number, value: string) => Promise<boolean | string | void> | boolean | string | void
+  onUpdateDataColumnName: (idx: number, colIdx: number, value: string) => Promise<boolean | string | void> | boolean | string | void
+  onPasteDataCells?: (idx: number, paste: DataGridPaste) => Promise<boolean | string | void> | boolean | string | void
   onUpdateDataSource: (idx: number, field: keyof DataSourceConfig, value: unknown, trackHistory?: boolean) => void
   onUpdateParameter: (idx: number, field: keyof ParameterConfig, value: unknown) => void
   onUpdateParameterDraftName: (value: string) => void
@@ -263,6 +266,7 @@ export function ParameterDataDialog(props: ParameterDataDialogProps) {
   onUndoDataSource,
   onUpdateDataCell,
   onUpdateDataColumnName,
+  onPasteDataCells,
   onUpdateDataSource,
   onUpdateParameter,
   onUpdateParameterDraftName,
@@ -280,6 +284,7 @@ export function ParameterDataDialog(props: ParameterDataDialogProps) {
   const [internalSharedAlias, setInternalSharedAlias] = useState<string | null>(null)
   const [userChoseSection, setUserChoseSection] = useState(false)
   const [parameterSearch, setParameterSearch] = useState('')
+  const [rawDrafts, setRawDrafts] = useState<Record<string, DatasetRawDraft>>({})
   const activeSection = controlledSection ?? internalSection
   const setActiveSection = (next: DataWorkspaceSection, explicit = true) => {
     if (explicit) setUserChoseSection(true)
@@ -360,9 +365,56 @@ export function ParameterDataDialog(props: ParameterDataDialogProps) {
     setShowAddParameterDialog(true)
   }
 
+  useEffect(() => {
+    const sources = script.data_sources || []
+    setRawDrafts(current => {
+      let changed = false
+      const next: Record<string, DatasetRawDraft> = {}
+      for (const [key, draft] of Object.entries(current)) {
+        const source = sources.find(candidate => rawDraftKey(candidate.name) === key)
+        const currentSourceBase = source ? (source.inline_data || '') : null
+        const expectedSourceBase = draft.sourceBase ?? draft.base
+        if (!source || currentSourceBase !== expectedSourceBase || draft.value === draft.base) {
+          changed = true
+          continue
+        }
+        next[key] = draft
+      }
+      return changed ? next : current
+    })
+  }, [script.data_sources])
+
+  const unreviewedRawDatasets = useMemo(() => {
+    const sources = script.data_sources || []
+    const dirty = new Set<number>()
+    sources.forEach((source, idx) => {
+      const key = rawDraftKey(source.name)
+      if (!key) return
+      const draft = rawDrafts[key]
+      if (draft && (source.inline_data || '') === (draft.sourceBase ?? draft.base) && draft.value !== draft.base) {
+        dirty.add(idx)
+      }
+    })
+    return dirty
+  }, [rawDrafts, script.data_sources])
+
+  const updateRawDraftForSource = (sourceName: string, next: DatasetRawDraft | null) => {
+    const key = rawDraftKey(sourceName)
+    if (!key) return
+    setRawDrafts(current => {
+      if (!next || next.value === next.base) {
+        if (!(key in current)) return current
+        const copy = { ...current }
+        delete copy[key]
+        return copy
+      }
+      return { ...current, [key]: next }
+    })
+  }
+
   const nav = useMemo(
-    () => buildDataWorkspaceNav({ script, sharedUsage, unboundAliases }),
-    [script, sharedUsage, unboundAliases],
+    () => buildDataWorkspaceNav({ script, sharedUsage, unreviewedRawDatasets, unboundAliases }),
+    [script, sharedUsage, unreviewedRawDatasets, unboundAliases],
   )
   const shown = useMemo(() => filterDataWorkspaceNav(nav, parameterSearch), [nav, parameterSearch])
   const selection = useMemo(
@@ -509,7 +561,10 @@ export function ParameterDataDialog(props: ParameterDataDialogProps) {
             onUndoDataSource={onUndoDataSource}
             onUpdateDataCell={onUpdateDataCell}
             onUpdateDataColumnName={onUpdateDataColumnName}
+            onPasteDataCells={onPasteDataCells}
             onUpdateDataSource={onUpdateDataSource}
+            rawDrafts={rawDrafts}
+            onRawDraftChange={updateRawDraftForSource}
             onUpdateParameter={(field, value) => {
               if (selectedParameterIdx === null) return
               onUpdateParameter(selectedParameterIdx, field, value)
@@ -536,6 +591,9 @@ export function ParameterDataDialog(props: ParameterDataDialogProps) {
                 : (
                   <ParameterDatasetWorkspace
                     {...props}
+                    onPasteDataCells={onPasteDataCells}
+                    rawDrafts={rawDrafts}
+                    onRawDraftChange={updateRawDraftForSource}
                     index={selection.datasetIndex}
                     onShowParameter={index => {
                       setActiveSection('parameters')
@@ -941,8 +999,11 @@ interface ParameterDataDetailProps {
   onRemoveDataRow: (idx: number, rowIdx: number) => void
   onToggleDataEditorMode: (idx: number) => void
   onUndoDataSource: (idx: number) => void
-  onUpdateDataCell: (idx: number, rowIdx: number, colIdx: number, value: string) => void
-  onUpdateDataColumnName: (idx: number, colIdx: number, value: string) => void
+  onUpdateDataCell: (idx: number, rowIdx: number, colIdx: number, value: string) => Promise<boolean | string | void> | boolean | string | void
+  onUpdateDataColumnName: (idx: number, colIdx: number, value: string) => Promise<boolean | string | void> | boolean | string | void
+  onPasteDataCells?: (idx: number, paste: DataGridPaste) => Promise<boolean | string | void> | boolean | string | void
+  rawDrafts?: Record<string, DatasetRawDraft>
+  onRawDraftChange?: (sourceName: string, draft: DatasetRawDraft | null) => void
   onUpdateDataSource: (idx: number, field: keyof DataSourceConfig, value: unknown, trackHistory?: boolean) => void
   onUpdateParameter: (field: keyof ParameterConfig, value: unknown) => void
   script: ScriptData
@@ -972,6 +1033,9 @@ function ParameterDataDetail({
   onUndoDataSource,
   onUpdateDataCell,
   onUpdateDataColumnName,
+  onPasteDataCells,
+  rawDrafts,
+  onRawDraftChange,
   onUpdateDataSource,
   onUpdateParameter,
   script,
@@ -1073,7 +1137,10 @@ function ParameterDataDetail({
           onUndoDataSource={onUndoDataSource}
           onUpdateDataCell={onUpdateDataCell}
           onUpdateDataColumnName={onUpdateDataColumnName}
+          onPasteDataCells={onPasteDataCells}
           onUpdateDataSource={onUpdateDataSource}
+          rawDraft={rawDrafts?.[rawDraftKey(selectedSource.name)] ?? null}
+          onRawDraftChange={next => onRawDraftChange?.(selectedSource.name, next)}
           parsed={selectedParsed}
           highlightedColumnIndexes={selectedColumnIndexes}
           selectedParameterName={parameterName}

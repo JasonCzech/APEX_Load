@@ -210,6 +210,10 @@ function uniqueParameterMergeColumnName(requested: string, used: Set<string>): s
   return candidate
 }
 
+export function rawDraftKey(name: string): string {
+  return name.trim().toLowerCase()
+}
+
 function uniqueMergedParameterSourceName(sources: DataSourceConfig[]): string {
   const used = new Set(sources.map(source => normalizeParameterDataLookup(source.name)))
   const base = 'merged_parameters'
