@@ -5,6 +5,7 @@ import (
 	"encoding/json"
 	"fmt"
 	"reflect"
+	"slices"
 	"sort"
 	"strconv"
 	"strings"
@@ -41,23 +42,50 @@ func listedRuntimeEnvWithoutValue(body []byte, dst any) string {
 // that does not decode or whose override_fields do not parse is left to the
 // checks that report those.
 func runtimeRowListedEnvWithoutValue(raw []byte, path string) string {
+	return runtimeRowListedEnvRefusal(path, runtimeRowListedEnvKeysWithoutValue(raw), nil)
+}
+
+// runtimeRowListedEnvKeysWithoutValue lists the env keys a raw runtime
+// settings row's override_fields list with no env entry, in list order.
+func runtimeRowListedEnvKeysWithoutValue(raw []byte) []string {
 	raw = bytes.TrimSpace(raw)
 	if len(raw) == 0 || bytes.Equal(raw, []byte("null")) {
-		return ""
+		return nil
 	}
 	var row RuntimeSettingsOverride
 	if json.Unmarshal(raw, &row) != nil || len(row.OverrideFields) == 0 {
-		return ""
+		return nil
 	}
 	normalized, err := normalizeRuntimeOverrideFields(row.OverrideFields)
 	if err != nil {
-		return ""
+		return nil
 	}
-	if err := requireListedRuntimeOverrideEnvValues(normalized, row.Env); err != nil {
-		if path == "" {
-			return err.Error()
+	var keys []string
+	for _, field := range normalized {
+		if !strings.HasPrefix(field, "env.") {
+			continue
 		}
-		return path + ": " + err.Error()
+		key := strings.TrimPrefix(field, "env.")
+		if _, ok := row.Env[key]; !ok && !slices.Contains(keys, key) {
+			keys = append(keys, key)
+		}
+	}
+	return keys
+}
+
+// runtimeRowListedEnvRefusal is the refusal for the first of keys not in
+// kept (requireListedRuntimeOverrideEnvValues' text), prefixed with path, or
+// "" when every key is kept.
+func runtimeRowListedEnvRefusal(path string, keys []string, kept map[string]bool) string {
+	for _, key := range keys {
+		if kept[key] {
+			continue
+		}
+		refusal := requireListedRuntimeOverrideEnvValues([]string{"env." + key}, nil).Error()
+		if path == "" {
+			return refusal
+		}
+		return path + ": " + refusal
 	}
 	return ""
 }
@@ -129,29 +157,56 @@ func sortedRawKeys(object map[string]json.RawMessage) []string {
 }
 
 // executionPlanEntryListedEnvWithoutValue is listedRuntimeEnvWithoutValue for
-// plan entry rows. As with stored unknown keys, a refusal the stored plan
-// (existing, nil on create) already earns on an entry for the same scenario
-// is kept: sending back what was read must not fail.
+// plan entry rows. As with stored unknown keys, a row the stored plan
+// (existing, nil on create) already holds is kept: sending back what was read
+// must not fail. Each stored entry keeps one entry of the update for the same
+// scenario whose listed-without-value env keys are all among its own, so an
+// update can neither add such a key to a stored row nor add another entry
+// carrying one.
 func executionPlanEntryListedEnvWithoutValue(plan, existing *storage.ExecutionPlan) string {
 	if plan == nil {
 		return ""
 	}
-	stored := map[string]map[string]bool{} // scenario ID -> stored refusals
+	stored := map[string][][]string{} // scenario ID -> each stored entry's keys
 	if existing != nil {
 		for _, entry := range existing.Entries {
-			if refusal := runtimeRowListedEnvWithoutValue(entry.RuntimeOverrides, "runtime_overrides"); refusal != "" {
+			if keys := runtimeRowListedEnvKeysWithoutValue(entry.RuntimeOverrides); len(keys) > 0 {
 				scenarioID := strings.TrimSpace(entry.ScenarioID)
-				if stored[scenarioID] == nil {
-					stored[scenarioID] = map[string]bool{}
-				}
-				stored[scenarioID][refusal] = true
+				stored[scenarioID] = append(stored[scenarioID], keys)
 			}
 		}
 	}
 	for index, entry := range plan.Entries {
-		refusal := runtimeRowListedEnvWithoutValue(entry.RuntimeOverrides, "runtime_overrides")
-		if refusal == "" || stored[strings.TrimSpace(entry.ScenarioID)][refusal] {
+		keys := runtimeRowListedEnvKeysWithoutValue(entry.RuntimeOverrides)
+		if len(keys) == 0 {
 			continue
+		}
+		scenarioID := strings.TrimSpace(entry.ScenarioID)
+		held := stored[scenarioID]
+		match := slices.IndexFunc(held, func(storedKeys []string) bool {
+			for _, key := range keys {
+				if !slices.Contains(storedKeys, key) {
+					return false
+				}
+			}
+			return true
+		})
+		if match >= 0 {
+			stored[scenarioID] = slices.Delete(held, match, match+1)
+			continue
+		}
+		// Name a key no stored entry for the scenario holds when there is
+		// one; otherwise (another entry carrying a stored row's key) the
+		// first key.
+		kept := map[string]bool{}
+		for _, storedKeys := range held {
+			for _, key := range storedKeys {
+				kept[key] = true
+			}
+		}
+		refusal := runtimeRowListedEnvRefusal("runtime_overrides", keys, kept)
+		if refusal == "" {
+			refusal = runtimeRowListedEnvRefusal("runtime_overrides", keys, nil)
 		}
 		return fmt.Sprintf("entry %d (%s): %s", index+1, executionEntryLabel(entry), refusal)
 	}

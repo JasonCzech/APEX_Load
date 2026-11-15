@@ -124,6 +124,25 @@ func TestExecutionPlanEntryRowsRefuseAListedEnvKeyWithoutAValue(t *testing.T) {
 	if rec := put(`{"override_fields":["env.REGION"]}`, `{"override_fields":["env.REGION"]}`); rec.Code != http.StatusBadRequest || !strings.Contains(rec.Body.String(), "entry 2 (scn-2): runtime_overrides: "+listedEnvRefusal) {
 		t.Fatalf("update adding the row to the other entry = %d %s, want 400 naming entry 2", rec.Code, rec.Body.String())
 	}
+	// The stored row keeps only the keys it already lists without a value:
+	// an update can neither list another such key behind it, in either
+	// order, nor add a second entry for the scenario carrying it.
+	for _, row := range []string{`{"override_fields":["env.REGION","env.ZONE"]}`, `{"override_fields":["env.ZONE","env.REGION"]}`} {
+		if rec := put(row, `{"http":{"request_timeout_ms":1000}}`); rec.Code != http.StatusBadRequest || !strings.Contains(rec.Body.String(), `entry 1 (scn-1): runtime_overrides: override_fields lists \"env.ZONE\"`) {
+			t.Fatalf("update adding env.ZONE behind the stored row (%s) = %d %s, want 400 naming env.ZONE", row, rec.Code, rec.Body.String())
+		}
+	}
+	current, _ := store.GetExecutionPlan(created.ID)
+	duplicate := timeslotRequest(t, server, http.MethodPut, "/api/v1/execution-plans/"+created.ID, map[string]any{
+		"name": current.Name, "run_mode": current.RunMode, "revision": current.Revision,
+		"entries": []map[string]any{
+			{"order": 0, "scenario_id": "scn-1", "runtime_overrides": json.RawMessage(`{"override_fields":["env.REGION"]}`)},
+			{"order": 1, "scenario_id": "scn-1", "runtime_overrides": json.RawMessage(`{"override_fields":["env.REGION"]}`)},
+		},
+	})
+	if duplicate.Code != http.StatusBadRequest || !strings.Contains(duplicate.Body.String(), "entry 2 (scn-1): runtime_overrides: "+listedEnvRefusal) {
+		t.Fatalf("update adding a second entry with the stored row = %d %s, want 400 naming entry 2", duplicate.Code, duplicate.Body.String())
+	}
 	if rec := put(`{"override_fields":["env.REGION"]}`, `{"http":{"request_timeout_ms":1000}}`); rec.Code != http.StatusOK {
 		t.Fatalf("update sending back the stored row on its own entry = %d %s, want 200", rec.Code, rec.Body.String())
 	}
