@@ -116,3 +116,108 @@ func TestClientRunRefusesHTTPRowsABrowserGroupIgnores(t *testing.T) {
 		t.Fatalf("run changing the browser group's HTTP proxy: err = %v, want a refusal", err)
 	}
 }
+
+// A group whose script is swapped (and may be renamed) keeps the runtime row
+// it had, so a stored HTTP value it carries onto a browser script is a value
+// the scenario already holds: the save goes through and the editor lists it
+// with a reset. A new value on the swapped group is still refused.
+func TestClientScenarioSaveKeepsStoredHTTPRowsAcrossAScriptSwap(t *testing.T) {
+	server, _ := newRuntimeOverrideTestServer(t)
+	server.runner.StoreScript(browserHTTPRowsScript("swap-browser"))
+	server.runner.StoreScript(httpScript("swap-http", "API"))
+
+	timeoutRow := func(ms int) *RuntimeSettingsOverride {
+		return &RuntimeSettingsOverride{HTTP: &dsl.HTTPConfig{RequestTimeoutMs: ms}, OverrideFields: []string{"http.request_timeout_ms"}}
+	}
+	scenario, err := server.runner.StoreScenario(CreateScenarioRequest{
+		Name: "Script swap", Duration: "1m", ScenarioMode: "vuser_driven",
+		Groups: []CreateGroupEntry{
+			{Name: "API", ScriptID: "swap-http", VUsers: 1, RuntimeSettings: timeoutRow(45000)},
+			{Name: "Other", ScriptID: "swap-http", VUsers: 1},
+		},
+	})
+	if err != nil {
+		t.Fatalf("StoreScenario: %v", err)
+	}
+	update := func(groups ...CreateGroupEntry) error {
+		_, found, err := server.runner.UpdateScenario(scenario.ID, CreateScenarioRequest{
+			Name: "Script swap", Duration: "1m", ScenarioMode: "vuser_driven",
+			Groups: groups, clientAuthoredRuntime: true,
+		})
+		if !found {
+			t.Fatalf("scenario %s not found", scenario.ID)
+		}
+		return err
+	}
+	if err := update(
+		CreateGroupEntry{Name: "Storefront", ScriptID: "swap-browser", VUsers: 1, RuntimeSettings: timeoutRow(45000)},
+		CreateGroupEntry{Name: "Other", ScriptID: "swap-http", VUsers: 1},
+	); err != nil {
+		t.Fatalf("saving a group swapped onto a browser script with its stored HTTP timeout: %v", err)
+	}
+	if err := update(
+		CreateGroupEntry{Name: "Storefront", ScriptID: "swap-browser", VUsers: 1, RuntimeSettings: timeoutRow(60000)},
+		CreateGroupEntry{Name: "Other", ScriptID: "swap-http", VUsers: 1},
+	); err == nil || !strings.Contains(err.Error(), "http.request_timeout_ms") {
+		t.Fatalf("new HTTP timeout on the swapped browser group: err = %v, want a refusal naming http.request_timeout_ms", err)
+	}
+}
+
+// Renaming one of two browser groups that share a script keeps the legacy
+// HTTP values it holds saving.
+func TestClientScenarioSaveKeepsStoredHTTPRowsWhenASharedScriptGroupIsRenamed(t *testing.T) {
+	server, _ := newRuntimeOverrideTestServer(t)
+	server.runner.StoreScript(browserHTTPRowsScript("shared-browser"))
+
+	legacy := func() *RuntimeSettingsOverride {
+		return &RuntimeSettingsOverride{HTTP: &dsl.HTTPConfig{RequestTimeoutMs: 45000, ProxyMode: "custom", Proxy: dsl.ProxyConfig{URL: "http://proxy.example.test:8080"}}}
+	}
+	request := func(firstName string) CreateScenarioRequest {
+		return CreateScenarioRequest{
+			Name: "Shared browser script", Duration: "1m", ScenarioMode: "vuser_driven",
+			Groups: []CreateGroupEntry{
+				{Name: firstName, ScriptID: "shared-browser", VUsers: 1, RuntimeSettings: legacy()},
+				{Name: "Sellers", ScriptID: "shared-browser", VUsers: 1, RuntimeSettings: legacy()},
+			},
+		}
+	}
+	scenario, err := server.runner.StoreScenario(request("Buyers"))
+	if err != nil {
+		t.Fatalf("StoreScenario: %v", err)
+	}
+	renamed := request("Shoppers")
+	renamed.clientAuthoredRuntime = true
+	if _, _, err := server.runner.UpdateScenario(scenario.ID, renamed); err != nil {
+		t.Fatalf("renaming a browser group that holds legacy HTTP values: %v", err)
+	}
+}
+
+// A run that swaps a scenario group's script keeps the row the group held.
+func TestClientRunKeepsStoredHTTPRowsAcrossAScriptSwap(t *testing.T) {
+	server, _ := newRuntimeOverrideTestServer(t)
+	server.runner.StoreScript(browserHTTPRowsScript("run-swap-browser"))
+	server.runner.StoreScript(httpScript("run-swap-http", "API"))
+
+	timeoutRow := func(ms int) *RuntimeSettingsOverride {
+		return &RuntimeSettingsOverride{HTTP: &dsl.HTTPConfig{RequestTimeoutMs: ms}, OverrideFields: []string{"http.request_timeout_ms"}}
+	}
+	scenario, err := server.runner.StoreScenario(CreateScenarioRequest{
+		Name: "Run swap", Duration: "1m", ScenarioMode: "vuser_driven",
+		Groups: []CreateGroupEntry{{Name: "API", ScriptID: "run-swap-http", VUsers: 1, RuntimeSettings: timeoutRow(45000)}},
+	})
+	if err != nil {
+		t.Fatalf("StoreScenario: %v", err)
+	}
+	if _, err := server.runner.CreateTest(CreateTestRequest{
+		ScenarioID: scenario.ID, clientAuthoredRuntime: true,
+		Groups: []CreateGroupEntry{{Name: "Storefront", ScriptID: "run-swap-browser", VUsers: 1, RuntimeSettings: timeoutRow(45000)}},
+	}); err != nil {
+		t.Fatalf("run swapping a group onto a browser script with its stored HTTP timeout: %v", err)
+	}
+	if _, err := server.runner.CreateTest(CreateTestRequest{
+		ScenarioID: scenario.ID, clientAuthoredRuntime: true,
+		Groups: []CreateGroupEntry{{Name: "Storefront", ScriptID: "run-swap-browser", VUsers: 1, RuntimeSettings: timeoutRow(60000)}},
+	}); err == nil || !strings.Contains(err.Error(), "http.request_timeout_ms") {
+		t.Fatalf("run with a new HTTP timeout on the swapped browser group: err = %v, want a refusal", err)
+	}
+}

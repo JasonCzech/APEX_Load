@@ -372,9 +372,12 @@ func (tr *TestRunner) storeScenarioLockedWithSources(id string, req CreateScenar
 	if req.clientAuthoredRuntime {
 		// A browser group ignores the HTTP replay's proxy, TLS, credentials
 		// and timeouts: a client may not write a new one there. Values the
-		// saved scenario (or the copied one) already holds keep loading.
-		if err := tr.rejectBrowserInertGroupHTTPWritesLocked(req.Groups, func(i int) []*RuntimeSettingsOverride {
-			return []*RuntimeSettingsOverride{existingGroupRuntime(prior, req.Groups, i), existingRootRuntime(prior)}
+		// saved scenario (or the copied one) already holds keep loading,
+		// whichever of its rows holds them: a group keeps its row when its
+		// script is swapped or it is renamed, so no group identity is needed.
+		held := storedScenarioRuntimeRows(prior)
+		if err := tr.rejectBrowserInertGroupHTTPWritesLocked(req.Groups, func(int) []*RuntimeSettingsOverride {
+			return held
 		}); err != nil {
 			return nil, err
 		}

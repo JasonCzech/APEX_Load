@@ -1534,8 +1534,8 @@ func rejectBrowserInertHTTPValues(after *RuntimeSettingsOverride, protocol strin
 
 // rejectBrowserInertGroupHTTPWritesLocked applies rejectBrowserInertHTTPValues
 // to each client-written group row whose script is a browser script. priors
-// returns the stored rows a group's values may come from (its stored group
-// row, the scope row it was saved beside); their values stay accepted.
+// returns the stored rows a group's values may come from (the source's scope
+// row and group rows); their values stay accepted.
 func (tr *TestRunner) rejectBrowserInertGroupHTTPWritesLocked(groups []CreateGroupEntry, priors func(int) []*RuntimeSettingsOverride) error {
 	for i := range groups {
 		row := groups[i].RuntimeSettings
@@ -1557,6 +1557,42 @@ func (tr *TestRunner) rejectBrowserInertGroupHTTPWritesLocked(groups []CreateGro
 		}
 	}
 	return nil
+}
+
+// storedScenarioRuntimeRows returns the scenario-root row and every group row
+// a stored scenario holds (nil rows dropped).
+func storedScenarioRuntimeRows(scenario *StoredScenario) []*RuntimeSettingsOverride {
+	if scenario == nil {
+		return nil
+	}
+	rows := []*RuntimeSettingsOverride{}
+	if scenario.RuntimeSettings != nil {
+		rows = append(rows, scenario.RuntimeSettings)
+	}
+	for _, ref := range scenario.Scripts {
+		if ref.RuntimeSettings != nil {
+			rows = append(rows, ref.RuntimeSettings)
+		}
+	}
+	return rows
+}
+
+// managedTestRuntimeRows returns the run-level row and every group row a
+// stored run holds (nil rows dropped).
+func managedTestRuntimeRows(test *ManagedTest) []*RuntimeSettingsOverride {
+	if test == nil {
+		return nil
+	}
+	rows := []*RuntimeSettingsOverride{}
+	if test.RuntimeSettings != nil {
+		rows = append(rows, test.RuntimeSettings)
+	}
+	for index := range test.Groups {
+		if test.Groups[index].RuntimeSettings != nil {
+			rows = append(rows, test.Groups[index].RuntimeSettings)
+		}
+	}
+	return rows
 }
 
 // flattenRuntimeLeaves writes each non-empty leaf of a decoded JSON tree under
