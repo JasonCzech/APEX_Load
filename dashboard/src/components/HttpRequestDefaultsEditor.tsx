@@ -81,7 +81,6 @@ interface PinnedCookie {
 
 /** A pinned-cookie row's typed name and value, kept while the row is edited. */
 interface CookieDraft {
-  index: number
   name: string
   value: string
 }
@@ -503,9 +502,10 @@ export default function HttpRequestDefaultsEditor({
   // The row being typed into shows what was typed while it still stands for
   // the stored cookie (the stored text is trimmed, so a space typed at the end
   // survives) or while it cannot be stored (an inline error explains why).
-  const [cookieDraft, setCookieDraft] = useState<CookieDraft | null>(null)
+  // Each row keeps its own draft, by row position.
+  const [cookieDrafts, setCookieDrafts] = useState<ReadonlyMap<number, CookieDraft>>(() => new Map())
   const cookieRow = (cookie: PinnedCookie, index: number) => {
-    const draft = cookieDraft?.index === index ? cookieDraft : null
+    const draft = cookieDrafts.get(index) ?? null
     const typingError = draft ? cookieTypingError(draft.name, draft.value) : ''
     const shown = draft && (typingError || (draft.name.trim() === cookie.name && draft.value.trim() === cookie.value))
       ? draft
@@ -514,11 +514,22 @@ export default function HttpRequestDefaultsEditor({
   }
   // Leaving a row drops a draft the stored cookie already shows; one that
   // cannot be stored stays, with its error, until it is corrected.
-  const leaveCookie = () => setCookieDraft(current => current && cookieTypingError(current.name, current.value) ? current : null)
-  const typeCookie = (index: number, typed: { name: string, value: string }) => {
-    setCookieDraft({ index, ...typed })
+  const leaveCookie = (index: number) => setCookieDrafts(current => {
+    const draft = current.get(index)
+    if (!draft || cookieTypingError(draft.name, draft.value)) return current
+    const next = new Map(current)
+    next.delete(index)
+    return next
+  })
+  const typeCookie = (index: number, typed: CookieDraft) => {
+    setCookieDrafts(current => new Map(current).set(index, typed))
     if (cookieTypingError(typed.name, typed.value)) return
     commitCookies(cookies.map((item, itemIndex) => itemIndex === index ? { ...item, ...typed } : item))
+  }
+  // A removed row takes its draft with it; the rows after it move up one.
+  const removeCookie = (index: number) => {
+    setCookieDrafts(current => new Map([...current].flatMap(([row, draft]) => row === index ? [] : [[row > index ? row - 1 : row, draft] as const])))
+    commitCookies(cookies.filter((_, itemIndex) => itemIndex !== index))
   }
 
   const selectedAction = requestActions[Math.min(previewActionIndex, Math.max(0, requestActions.length - 1))]
@@ -615,12 +626,9 @@ export default function HttpRequestDefaultsEditor({
                 return (
                 <div className={`http-cookie-grid-row ${finding ? 'invalid' : ''}`} role="row" key={`cookie-${index}`}>
                   <span role="cell"><input aria-label={`Pinned cookie ${index + 1} enabled`} type="checkbox" checked={cookie.enabled} onChange={event => commitCookies(cookies.map((item, itemIndex) => itemIndex === index ? { ...item, enabled: event.target.checked } : item))} /></span>
-                  <span role="cell"><input aria-invalid={Boolean(finding)} aria-label={`Pinned cookie ${index + 1} name`} value={shown.name} onChange={event => typeCookie(index, { name: event.target.value, value: shown.value })} onBlur={leaveCookie} placeholder="dark-route" /></span>
-                  <span role="cell"><input aria-invalid={typingError ? true : undefined} aria-label={`Pinned cookie ${index + 1} value`} type="text" value={shown.value} onChange={event => typeCookie(index, { name: shown.name, value: event.target.value })} onBlur={leaveCookie} placeholder="{{secret.dark_cookie}}" /></span>
-                  <span role="cell"><button type="button" className="btn-icon danger" aria-label={`Remove pinned cookie ${index + 1}`} onClick={() => {
-                    setCookieDraft(null)
-                    commitCookies(cookies.filter((_, itemIndex) => itemIndex !== index))
-                  }}>×</button></span>
+                  <span role="cell"><input aria-invalid={Boolean(finding)} aria-label={`Pinned cookie ${index + 1} name`} value={shown.name} onChange={event => typeCookie(index, { name: event.target.value, value: shown.value })} onBlur={() => leaveCookie(index)} placeholder="dark-route" /></span>
+                  <span role="cell"><input aria-invalid={typingError ? true : undefined} aria-label={`Pinned cookie ${index + 1} value`} type="text" value={shown.value} onChange={event => typeCookie(index, { name: shown.name, value: event.target.value })} onBlur={() => leaveCookie(index)} placeholder="{{secret.dark_cookie}}" /></span>
+                  <span role="cell"><button type="button" className="btn-icon danger" aria-label={`Remove pinned cookie ${index + 1}`} onClick={() => removeCookie(index)}>×</button></span>
                   {finding && <span className="http-cookie-finding" role="cell">{finding}</span>}
                 </div>
                 )

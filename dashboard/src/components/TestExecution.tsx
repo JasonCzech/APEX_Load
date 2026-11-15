@@ -594,6 +594,7 @@ export default function TestExecution({
           archiveError={archiveError}
           archiveLoading={archiveLoading}
           archiveReport={archiveReport}
+          manifest={manifest}
           archiveAnalysis={archiveAnalysis}
           archiveAnalysisLoading={archiveAnalysisLoading}
           archiveAnalysisError={archiveAnalysisError}

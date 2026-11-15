@@ -6,7 +6,7 @@ import { act } from 'react'
 import { createRoot, Root } from 'react-dom/client'
 import { afterEach, beforeEach, describe, expect, it, vi } from 'vitest'
 
-import type { RunArchiveAnalysisResponse, RunArchiveReport, TestSummary, TransactionEvent } from '../types'
+import type { RunArchiveAnalysisResponse, RunArchiveReport, TestRunManifest, TestSummary, TransactionEvent } from '../types'
 import { formatSnapshotRequestSection, formatSnapshotResponseSection } from '../utils/snapshotFormatUtils'
 import { formatSOAPFaultSummary } from './soapFaultUtils'
 import TestExecutionArchive from './TestExecutionArchive'
@@ -1777,11 +1777,51 @@ describe('TestExecutionArchive', () => {
     expect(view.textContent).not.toContain('[REDACTED]')
   })
 
+  const scriptLayerReport = () => ({
+    ...archiveReport,
+    manifest: {
+      ...archiveReport.manifest,
+      provenance: {
+        ...archiveReport.manifest.provenance,
+        runtime_settings: { http: { connect_timeout_ms: 5000 }, override_fields: ['http.connect_timeout_ms'] },
+        groups: [{ name: 'buyers', script_id: 'script-1', script_name: 'Checkout Flow', protocol: 'http', vusers: 1 }],
+      },
+    },
+  }) as unknown as RunArchiveReport
+
+  it('lists every archived setting with its source from the script layer the run manifest recorded', async () => {
+    const report = scriptLayerReport()
+    const manifest = {
+      test_id: report.manifest.test_id,
+      scripts: [{ group_name: 'buyers', protocol: 'http', script_config: { base_url: 'https://shop.example.test', http: { request_timeout_ms: 45000 } } }],
+    } as unknown as TestRunManifest
+    await renderArchiveView('report-metadata', report, test, vi.fn(), manifest)
+
+    const view = container.querySelector('[data-testid="effective-runtime-settings"]')!
+    expect(view.querySelector('h3')?.textContent).toBe('Effective runtime settings')
+    const toggle = view.querySelector<HTMLInputElement>('[data-testid="effective-runtime-show-all"]')!
+    expect(toggle.closest('label')?.textContent).toBe('Show all effective settings')
+    await act(async () => toggle.click())
+    const row = (path: string) => view.querySelector(`[data-runtime-path="${path}"]`)
+    expect(row('http.connect_timeout_ms')?.getAttribute('data-provenance')).toBe('scenario_default')
+    expect(row('http.request_timeout_ms')?.getAttribute('data-provenance')).toBe('script')
+    expect(row('http.request_timeout_ms')?.textContent).toContain('45000 ms (45 s)')
+  })
+
+  it('does not lay a manifest from another run under the archived groups', async () => {
+    const manifest = { test_id: 'another-run', scripts: [{ group_name: 'buyers', protocol: 'http', script_config: { base_url: 'https://other.example.test' } }] } as unknown as TestRunManifest
+    await renderArchiveView('report-metadata', scriptLayerReport(), test, vi.fn(), manifest)
+    const view = container.querySelector('[data-testid="effective-runtime-settings"]')!
+    expect(view.querySelector('h3')?.textContent).toBe('Runtime overrides')
+    expect(view.textContent).not.toContain('other.example.test')
+  })
+
   async function renderArchiveView(
     view: Parameters<typeof TestExecutionArchive>[0]['view'],
     report: RunArchiveReport = archiveReport,
     testRecord: TestSummary = test,
     onSelectAction: (action: string) => void = vi.fn(),
+    manifest?: TestRunManifest | null,
   ) {
     await act(async () => {
       root.render(
@@ -1789,6 +1829,7 @@ describe('TestExecutionArchive', () => {
           view={view}
           hasArchive={true}
           test={testRecord}
+          manifest={manifest}
           archiveError=""
           archiveLoading={false}
           archiveReport={report}

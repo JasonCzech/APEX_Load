@@ -329,6 +329,25 @@ describe('HttpRequestDefaultsEditor', () => {
       expect(latest.default_header_list).toEqual([{ name: 'Cookie', value: 'na=v' }])
     })
 
+    it('keeps each row\'s typed text and error to that row', () => {
+      act(() => root.render(<Stateful initial={{ default_header_list: [{ name: 'Cookie', value: 'a=1' }, { name: 'Cookie', value: 'b=2' }] }} />))
+      typeKeys(input('Pinned cookie 1 value'), ';x')
+      act(() => { input('Pinned cookie 1 value').dispatchEvent(new FocusEvent('focusout', { bubbles: true })) })
+      typeKeys(input('Pinned cookie 2 value'), '0')
+      expect(input('Pinned cookie 1 value').value).toBe('1;x')
+      expect(input('Pinned cookie 1 value').getAttribute('aria-invalid')).toBe('true')
+      expect(input('Pinned cookie 2 value').value).toBe('20')
+      expect(input('Pinned cookie 2 value').getAttribute('aria-invalid')).toBeNull()
+      expect(latest.default_header_list?.map(entry => entry.value)).toEqual(['a=1', 'b=20'])
+      typeKeys(input('Pinned cookie 2 value'), ';')
+      expect(input('Pinned cookie 1 value').value).toBe('1;x')
+      expect(input('Pinned cookie 2 value').value).toBe('20;')
+      // Removing a row keeps the other row's draft with that row.
+      act(() => click(container.querySelector('button[aria-label="Remove pinned cookie 1"]')))
+      expect(input('Pinned cookie 1 value').value).toBe('20;')
+      expect(input('Pinned cookie 1 value').getAttribute('aria-invalid')).toBe('true')
+    })
+
     it('keeps each Cookie entry in place and a combined entry whole when one cookie is edited', () => {
       act(() => root.render(<Stateful initial={{ default_header_list: [
         { name: 'Cookie', value: 'a=1; b=2' },

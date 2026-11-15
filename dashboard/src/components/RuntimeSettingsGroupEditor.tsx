@@ -238,7 +238,10 @@ const SUMMARY_FIELDS: RuntimeFieldKey[] = [
   'java_vuser',
 ]
 
-/** Override roots a reset-all leaves alone: environment variables and redaction rules are reset one by one. */
+/**
+ * Override roots a reset-all leaves alone on a host that cannot save them
+ * (editsEnvAndRedaction off): the layer only lists them there.
+ */
 const RESET_ALL_KEPT_ROOTS = ['env', 'redaction_rules'] as const
 
 /**
@@ -956,10 +959,11 @@ export default function RuntimeSettingsGroupEditor({
     ? 'scenario'
     : envNames.some(name => !overridden(`env.${name}`)) ? 'mixed' : 'group'
 
-  // Reset all returns every path this layer lists to inherited, except the
-  // environment variables and redaction rules a host edits or protects apart.
-  const resetAllPaths = listedPaths.filter(path => !RESET_ALL_KEPT_ROOTS.some(root => pathUnder(path, root)))
-  const keptRootsListed = RESET_ALL_KEPT_ROOTS.some(root => listedPaths.some(path => pathUnder(path, root)))
+  // Reset all returns every path this layer lists to inherited. A host that
+  // cannot save environment variables and redaction rules keeps them.
+  const resetAllKeptRoots: readonly string[] = editsEnvAndRedaction ? [] : RESET_ALL_KEPT_ROOTS
+  const resetAllPaths = listedPaths.filter(path => !resetAllKeptRoots.some(root => pathUnder(path, root)))
+  const keptRootsListed = resetAllKeptRoots.some(root => listedPaths.some(path => pathUnder(path, root)))
   const resetAll = () => {
     setResetAllPending(false)
     if (keptRootsListed) {
@@ -1582,6 +1586,9 @@ export default function RuntimeSettingsGroupEditor({
             Reset {resetAllPaths.length} {resetAllPaths.length === 1 ? 'override' : 'overrides'} in this layer to inherited?
             {keptRootsListed ? ' Environment variables and redaction rules are kept.' : ''}
           </p>
+          <ul data-testid="runtime-reset-all-paths">
+            {resetAllPaths.map(path => <li key={path}>{effectiveRuntimeFieldLabel(path)}</li>)}
+          </ul>
           <button type="button" className="btn btn-sm btn-danger" onClick={resetAll} data-testid="runtime-reset-all-confirm-button">
             Reset all
           </button>

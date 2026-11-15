@@ -12,7 +12,7 @@ import { type BrowserConfig, type BrowserEmulationConfig, type ErrorHandlingConf
 import { runtimeConfigField } from '../types/generated/runtimeConfigCatalog'
 import { formatBrowserRuntimeSummary } from './browserRuntimeSummary'
 import { formatHTTPVersion } from './httpVersionModel'
-import { formatMillisecondsRangeWithHint, formatMillisecondsWithHint, formatPacingTiming, formatThinkTimeMean } from './runtimeTiming'
+import { formatMillisecondsRangeWithHint, formatMillisecondsWithHint, formatPacingTiming, formatRuntimeUnitValue, formatThinkTimeMean } from './runtimeTiming'
 import { AUTO_TRANSACTIONS_OPTIONS, LOG_LEVEL_OPTIONS, RETRY_BACKOFF_OPTIONS } from './runtime-settings/scenarioOverrideOptions'
 import { effectiveThinkTimeMode } from './thinkTimeConfig'
 import { RUNTIME_VALUE_PROVENANCE_LABELS } from './runtime-settings/runtimeValueProvenance'
@@ -91,12 +91,33 @@ export function formatPacing(pacing?: RuntimeSettingsOverride['pacing']): string
   return formatPacingTiming(pacing)
 }
 
+/** Leaves a think time section with no type can still carry, in the order the editor shows them. */
+const UNTYPED_THINK_TIME_LEAVES = ['mean_ms', 'std_ms', 'min_ms', 'max_ms', 'min_percent', 'max_percent', 'multiplier', 'limit_ms'] as const
+
+/**
+ * A section the engine samples no delay for. With an explicit type (none, or
+ * one the engine does not sample) or no values it reads None; a section with
+ * no type that still carries values names them, so a mean or bounds set
+ * without a type are not hidden.
+ */
+function formatUntypedThinkTime(thinkTime: ThinkTimeConfig): string {
+  if (thinkTime.type?.trim()) return 'None'
+  const leaves = UNTYPED_THINK_TIME_LEAVES.flatMap(key => {
+    const value = thinkTime[key]
+    if (typeof value !== 'number' || !Number.isFinite(value)) return []
+    const field = runtimeConfigField(`think_time.${key}`)
+    const label = field?.short_label || field?.label || key.replace(/_/g, ' ')
+    return [`${label} ${formatRuntimeUnitValue(value, field?.unit)}`]
+  })
+  return leaves.length ? `None (no type set) · ${leaves.join(', ')}` : 'None'
+}
+
 export function formatThinkTime(thinkTime?: RuntimeSettingsOverride['think_time']): string | null {
   if (!thinkTime) return null
   if (thinkTime.ignore) return 'Disabled'
   // The mode the engine samples: an exponential distribution wins over the type.
   const mode = effectiveThinkTimeMode(thinkTime)
-  if (mode === 'none') return 'None'
+  if (mode === 'none') return formatUntypedThinkTime(thinkTime)
   if (mode === 'random_percentage') return `${thinkTime.min_percent ?? 0}–${thinkTime.max_percent ?? 0}% of recorded think time`
   if (mode === 'recorded') return 'Replay recorded think time'
   if (mode === 'uniform') return `Uniform · ${formatMillisecondsRangeWithHint(thinkTime.min_ms ?? 0, thinkTime.max_ms ?? 0)}`

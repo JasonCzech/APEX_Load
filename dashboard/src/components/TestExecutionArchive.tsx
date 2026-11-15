@@ -23,7 +23,7 @@ import { handleTabKey } from './tabKeyboard'
 import './TestExecution.css'
 import { Fragment, useMemo, useState } from 'react'
 
-import { BrowserDeviceLiveMetrics, BrowserEngineLiveMetrics, BrowserLiveMetrics, BrowserPlatformLiveMetrics, MetricsHistoryPoint, RunArchiveAnalysisEdge, RunArchiveAnalysisNode, RunArchiveAnalysisResponse, RunArchiveAnalysisStats, RunArchiveActionStats, RunArchiveErrorPattern, RunArchiveReport, RunArchiveSOAPFaultTimelineBucket, RunArchiveSOAPPayloadTimelineBucket, RunArchiveTransactionDrilldown, TestSummary, TransactionEvent } from '../types'
+import { BrowserDeviceLiveMetrics, BrowserEngineLiveMetrics, BrowserLiveMetrics, BrowserPlatformLiveMetrics, MetricsHistoryPoint, RunArchiveAnalysisEdge, RunArchiveAnalysisNode, RunArchiveAnalysisResponse, RunArchiveAnalysisStats, RunArchiveActionStats, RunArchiveErrorPattern, RunArchiveReport, RunArchiveSOAPFaultTimelineBucket, RunArchiveSOAPPayloadTimelineBucket, RunArchiveTransactionDrilldown, TestRunManifest, TestSummary, TransactionEvent } from '../types'
 import BrowserBreakdownChart from './BrowserBreakdownChart'
 import BrowserUXAssessment from './BrowserUXAssessment'
 import { SortIndicator as ArchiveSortIndicator } from './SortIndicator'
@@ -57,7 +57,7 @@ import { formatBrowserRuntimeSummary } from './browserRuntimeSummary'
 import { runtimeBrowserSettings } from './runtimeSettingsModel'
 import { EffectiveRuntimeSettingsView } from './runtime-settings/EffectiveRuntimeSettingsView'
 import { RUN_DEFAULT_LABEL } from './runtime-settings/runtimeValueProvenance'
-import { effectiveRuntimeGroupSources } from './runtime-settings/effectiveRuntimeSources'
+import { effectiveRuntimeGroupSources, withManifestScriptConfigs } from './runtime-settings/effectiveRuntimeSources'
 import { formatTimeCompact } from '../utils/timeUtils'
 import {
   ARCHIVE_PAGE_SIZE_OPTIONS,
@@ -103,6 +103,11 @@ interface Props {
   archiveError: string
   archiveLoading: boolean
   archiveReport: RunArchiveReport | null
+  /**
+   * The run's manifest, for the script layer it recorded per group (the script's own config
+   * before overrides). Used only when it is this archive's run.
+   */
+  manifest?: TestRunManifest | null
   archiveAnalysis?: RunArchiveAnalysisResponse | null
   archiveAnalysisLoading?: boolean
   archiveAnalysisError?: string
@@ -857,6 +862,7 @@ export default function TestExecutionArchive({
   archiveError,
   archiveLoading,
   archiveReport,
+  manifest,
   archiveAnalysis = null,
   archiveAnalysisLoading = false,
   archiveAnalysisError = '',
@@ -1210,9 +1216,15 @@ export default function TestExecutionArchive({
                       </div>
                     ))}
                   </div>
-                  {/* The archived run's own group and run-level rows (masked), resolved the way it ran. */}
+                  {/* The archived run's own group and run-level rows (masked), resolved the way it ran, over the script layer its manifest recorded. */}
                   <div className="advanced-group-table-wrap archive-effective-runtime">
-                    <EffectiveRuntimeSettingsView groups={effectiveRuntimeGroupSources(archiveReport.manifest.provenance?.groups)} scenarioRow={archiveReport.manifest.provenance?.runtime_settings} scenarioRowLabel={RUN_DEFAULT_LABEL} headingLevel={3} />
+                    <EffectiveRuntimeSettingsView
+                      groups={withManifestScriptConfigs(effectiveRuntimeGroupSources(archiveReport.manifest.provenance?.groups), manifest?.test_id === archiveReport.manifest.test_id ? manifest : null)}
+                      scenarioRow={archiveReport.manifest.provenance?.runtime_settings}
+                      scenarioRowLabel={RUN_DEFAULT_LABEL}
+                      headingLevel={3}
+                      showAllToggle
+                    />
                   </div>
                   <MonitorRuleResults results={archiveReport.manifest.monitor_rule_results} />
                   <PrometheusArchiveEvidence report={archiveReport} testId={test.id} history={loadImpactData} /><ElasticArchiveEvidence report={archiveReport} testId={test.id} history={loadImpactData} /><MonitorArchiveEvidence report={archiveReport} testId={test.id} history={loadImpactData} />

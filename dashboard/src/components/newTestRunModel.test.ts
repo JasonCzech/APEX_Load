@@ -1306,8 +1306,8 @@ describe('run-launch overlays on partial (override_fields) rows', () => {
       scenario.scripts = [group]
       const runDefaults = buildEmptyRunDefaultOverrides()
       // The v1 section replaces the scenario's whole think_time, type included: with no type
-      // the engine samples no delay.
-      expect(buildGroupRuntimeTableValues(group, scenario, runDefaults).thinkTime).toBe('None')
+      // the engine samples no delay, and the mean it carries is named.
+      expect(buildGroupRuntimeTableValues(group, scenario, runDefaults).thinkTime).toBe('None (no type set) · Mean delay 800 ms')
     })
 
     it('writes group pacing and think time in one unit format, with option labels and a readable hint', () => {
