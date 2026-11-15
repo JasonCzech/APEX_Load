@@ -219,6 +219,21 @@ type preparedReplayExecution struct {
 	ActionGraphDigest string
 }
 
+// stripReplayManagedHARArtifactDir drops the controller-managed HAR directory
+// from a replay or debug session's runtime overrides in place: the session
+// pins it, so a row may not name it and a value it sets is dropped (also from
+// what the session reports as applied), as a scenario save does. It writes
+// the refusal and returns false when the row names the leaf.
+func stripReplayManagedHARArtifactDir(w http.ResponseWriter, overrides **RuntimeSettingsOverride) bool {
+	stripped, err := stripManagedHARArtifactDirOverride(*overrides, nil)
+	if err != nil {
+		writeError(w, http.StatusBadRequest, err.Error())
+		return false
+	}
+	*overrides = stripped
+	return true
+}
+
 func (s *Server) applyReplayOrDebugRuntimeOverrides(
 	w http.ResponseWriter,
 	id string,
@@ -459,6 +474,9 @@ func (s *Server) handleReplayRequestContext(requestCtx context.Context, w http.R
 	}
 	var runtimeSecretValues map[string]string
 	if req.RuntimeOverrides != nil {
+		if !stripReplayManagedHARArtifactDir(w, &req.RuntimeOverrides) {
+			return
+		}
 		var ok bool
 		script, runtimeSecretValues, req.RedactionRules, ok = s.applyReplayOrDebugRuntimeOverrides(
 			w,
