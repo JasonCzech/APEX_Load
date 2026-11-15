@@ -1,5 +1,5 @@
 import type { ScriptParameterDefinition } from '../types/scripts'
-import { formatDataSelectionStrategy } from './scenarioDataBindingModel'
+import { formatDataSelectionStrategy } from './dataSelectionStrategy'
 import EmptyState from './ux/EmptyState'
 import LoadingState from './ux/LoadingState'
 import './parityPanels.css'

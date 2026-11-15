@@ -94,4 +94,8 @@ describe('route static imports', () => {
   it('keeps CodeMirror and Three.js off the Test execution route', () => {
     expect(forbiddenImportChain('/src/components/TestExecution.tsx', CODEMIRROR_OR_THREE)).toBeNull()
   })
+
+  it('keeps the virtual list off the Test execution route', () => {
+    expect(forbiddenImportChain('/src/components/TestExecution.tsx', /^@tanstack\/(?:react-virtual|virtual-core)(?:\/|$)/)).toBeNull()
+  })
 })

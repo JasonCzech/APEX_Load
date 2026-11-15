@@ -10,7 +10,9 @@ import type {
   ParameterPatch,
 } from '../types/inputs'
 import type { ScriptParameterDefinition } from '../types/scripts'
-import { FALLBACK_DSL_PARAMETER_CATALOG } from './dslParameterCatalogFallback'
+import { NON_OVERRIDABLE_FIELDS, hasParameterPatch } from './parameterPatch'
+
+export { hasParameterPatch }
 
 export const LAYER_LABELS: Record<InputLayer | 'script', string> = {
   script: 'Script',
@@ -27,10 +29,6 @@ export const SOURCE_LABELS: Record<DataSourceKind, string> = {
   missing: 'Missing',
 }
 
-const NON_OVERRIDABLE_FIELDS = new Set(
-  FALLBACK_DSL_PARAMETER_CATALOG.fields.filter(field => !field.overridable).map(field => field.name),
-)
-
 const LAYER_RANK: Record<InputLayer, number> = {
   scenario: 1,
   plan_entry: 2,
@@ -45,11 +43,6 @@ export function normalizeGroupName(name: string): string {
   return name.trim().replace(/\s+/g, ' ').toLowerCase()
 }
 
-/** Whether a parameter patch overrides at least one overridable field. */
-export function hasParameterPatch(patch?: ParameterPatch): boolean {
-  return hasPatchFields(patch)
-}
-
 function copyDefinedPatch(patch?: ParameterPatch): ParameterPatch {
   const clean: Record<string, unknown> = {}
   if (!patch) return clean as ParameterPatch
@@ -58,14 +51,6 @@ function copyDefinedPatch(patch?: ParameterPatch): ParameterPatch {
     clean[key] = Array.isArray(value) ? [...value] : value
   }
   return clean as ParameterPatch
-}
-
-function hasPatchFields(patch?: ParameterPatch): boolean {
-  if (!patch) return false
-  for (const [key, value] of Object.entries(patch)) {
-    if (!NON_OVERRIDABLE_FIELDS.has(key) && value !== undefined && value !== null) return true
-  }
-  return false
 }
 
 /** A parameter with a patch applied: set fields replace, others stay. Never mutates. */
@@ -120,7 +105,7 @@ export function withParameterPatch(
     }
   }
   const clean = copyDefinedPatch(patch)
-  if (hasPatchFields(clean)) {
+  if (hasParameterPatch(clean)) {
     next[name] = clean
   }
   return next
@@ -180,7 +165,7 @@ export function staleOverrideNames(
 ): string[] {
   if (!overrides) return []
   const known = new Set(parameters.map(parameter => normalizeParamName(parameter.name)))
-  return Object.keys(overrides).filter(key => hasPatchFields(overrides[key]) && !known.has(normalizeParamName(key)))
+  return Object.keys(overrides).filter(key => hasParameterPatch(overrides[key]) && !known.has(normalizeParamName(key)))
 }
 
 /** Data needs after this layer's bindings: a binding whose alias matches (ignoring case) supplies the need. */
@@ -298,7 +283,7 @@ export function overrideCount(overrides?: GroupParameterOverrides): number {
   for (const groupOverrides of Object.values(overrides)) {
     if (!groupOverrides) continue
     for (const patch of Object.values(groupOverrides)) {
-      if (hasPatchFields(patch)) count += 1
+      if (hasParameterPatch(patch)) count += 1
     }
   }
   return count
@@ -341,7 +326,7 @@ export function withGroupOverrides(
     const clean: ParameterOverrides = {}
     for (const [paramKey, paramPatch] of Object.entries(groupPatch)) {
       const cleaned = copyDefinedPatch(paramPatch)
-      if (hasPatchFields(cleaned)) clean[paramKey] = cleaned
+      if (hasParameterPatch(cleaned)) clean[paramKey] = cleaned
     }
     if (Object.keys(clean).length > 0) {
       next[trimmedName] = clean

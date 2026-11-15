@@ -19,7 +19,7 @@ import {
   debugContainerKind,
 } from './scriptEditorWorkbench'
 import { createKafkaDraft } from './scriptDraftFactories'
-import { effectiveThinkTimeLabel } from './runtimeWorkspaceModel'
+import { effectiveThinkTimeLabel } from './thinkTimeConfig'
 import { formatLogLevel } from './runtimeSettingsModel'
 import { effectiveHttpProxyMode } from './proxyCredentialSecrets'
 import {
