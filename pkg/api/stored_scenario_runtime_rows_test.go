@@ -5,6 +5,8 @@ import (
 	"encoding/json"
 	"log/slog"
 	"net/http"
+	"net/http/httptest"
+	"reflect"
 	"strings"
 	"testing"
 	"time"
@@ -482,5 +484,104 @@ func TestSecondControllerLoadsAQueuedRunWithPartialOverridesUnchanged(t *testing
 	}
 	if loaded.Groups[0].script == nil || loaded.Groups[0].script.Config.HTTP.RequestTimeoutMs != 5000 {
 		t.Fatalf("compiled request timeout on the second controller = %#v", loaded.Groups[0].script)
+	}
+}
+
+// The dashboard repairs an unusable row by discarding it: it reads the
+// scenario (the row reads as null and runtime_settings_issues names its owner,
+// "scenario" or "group[N]"), then saves with an explicit {} for that row
+// only. The discarded row is cleared and the row it did not send stays as
+// stored and flagged.
+func TestDiscardingOneUnusableRuntimeRowRoundTrip(t *testing.T) {
+	for _, kind := range unusableRuntimeRowKinds {
+		t.Run(kind.name, func(t *testing.T) {
+			server, records := newRuntimeOverrideTestServer(t)
+			loaded, wantRoot, _ := storeUnusableRuntimeRows(t, server, records, kind.root, kind.group)
+			read := authoringAPIRequest(t, server, http.MethodGet, "/api/v1/scenarios/"+loaded.ID, nil, "")
+			if read.Code != http.StatusOK {
+				t.Fatalf("GET: %d %s", read.Code, read.Body.String())
+			}
+			var got struct {
+				RuntimeSettingsIssues []string `json:"runtime_settings_issues"`
+				Scripts               []struct {
+					Name     string `json:"name"`
+					ScriptID string `json:"script_id"`
+					VUsers   int    `json:"vusers"`
+				} `json:"scripts"`
+			}
+			if err := json.Unmarshal(read.Body.Bytes(), &got); err != nil {
+				t.Fatal(err)
+			}
+			if len(got.RuntimeSettingsIssues) != 2 || !strings.HasPrefix(got.RuntimeSettingsIssues[0], "scenario runtime settings") || !strings.HasPrefix(got.RuntimeSettingsIssues[1], "group[0] runtime settings") {
+				t.Fatalf("issues = %v, want one naming the scenario row and one naming group[0]", got.RuntimeSettingsIssues)
+			}
+			body := map[string]any{
+				"name": loaded.Name, "duration": "1m", "scenario_mode": "vuser_driven",
+				"groups": []any{map[string]any{"name": got.Scripts[0].Name, "script_id": got.Scripts[0].ScriptID, "vusers": got.Scripts[0].VUsers, "runtime_settings": map[string]any{}}},
+			}
+			if response := authoringAPIRequest(t, server, http.MethodPut, "/api/v1/scenarios/"+loaded.ID, body, ""); response.Code != http.StatusOK {
+				t.Fatalf("discarding save: %d %s", response.Code, response.Body.String())
+			}
+			if group := storedGroupRuntimeJSON(t, records, loaded.ID); string(group) != "null" && string(group) != "{}" {
+				t.Fatalf("discarded group row = %s, want it cleared (no overrides)", group)
+			}
+			if root := storedRootRuntimeJSON(t, records, loaded.ID); !bytes.Equal(root, wantRoot) {
+				t.Fatalf("root row = %s, want it kept as stored %s", root, wantRoot)
+			}
+			scenario, _ := server.runner.GetScenario(loaded.ID)
+			if len(scenario.RuntimeSettingsIssues) != 1 || !strings.HasPrefix(scenario.RuntimeSettingsIssues[0], "scenario ") {
+				t.Fatalf("issues after discarding the group row = %v, want only the scenario row", scenario.RuntimeSettingsIssues)
+			}
+		})
+	}
+}
+
+// The authoring document lists the unusable rows (each reads as no runtime
+// settings there), so an API client sees why the scenario cannot run.
+func TestScenarioAuthoringDocumentListsUnusableRuntimeRows(t *testing.T) {
+	for _, kind := range unusableRuntimeRowKinds {
+		t.Run(kind.name, func(t *testing.T) {
+			server, records := newRuntimeOverrideTestServer(t)
+			loaded, _, _ := storeUnusableRuntimeRows(t, server, records, kind.root, kind.group)
+			projection, _, _ := requireScenarioAuthoringView(t, server, loaded.ID)
+			if !reflect.DeepEqual(projection.Scenario.RuntimeSettingsIssues, loaded.RuntimeSettingsIssues) {
+				t.Fatalf("authoring issues = %v, want the scenario read's %v", projection.Scenario.RuntimeSettingsIssues, loaded.RuntimeSettingsIssues)
+			}
+		})
+	}
+	server, _ := newRuntimeOverrideTestServer(t)
+	server.runner.StoreScript(httpScript("script-a", "Script A"))
+	usable := storeRuntimeRowScenario(t, server, "Usable")
+	if projection, _, body := requireScenarioAuthoringView(t, server, usable.ID); len(projection.Scenario.RuntimeSettingsIssues) != 0 || strings.Contains(body, "runtime_settings_issues") {
+		t.Fatalf("a usable scenario's authoring document lists issues: %s", body)
+	}
+}
+
+// A library export of a scenario with an unusable row would carry no runtime
+// settings for it (or drop its unknown values), so it is refused with a 409
+// naming the scenario and the row until the row is repaired.
+func TestLibraryExportRefusesAScenarioWithUnusableRuntimeRows(t *testing.T) {
+	for _, kind := range unusableRuntimeRowKinds {
+		t.Run(kind.name, func(t *testing.T) {
+			server, records := newRuntimeOverrideTestServer(t)
+			loaded, _, _ := storeUnusableRuntimeRows(t, server, records, kind.root, kind.group)
+			export := func() *httptest.ResponseRecorder {
+				return authoringAPIRequest(t, server, http.MethodPost, "/api/v1/library/export", LibraryTransferRequest{Kind: "scenario", ID: loaded.ID, IncludeDependencies: true}, "")
+			}
+			rec := export()
+			if rec.Code != http.StatusConflict || !strings.Contains(rec.Body.String(), loaded.ID) || !strings.Contains(rec.Body.String(), "group[0] runtime settings") || !strings.Contains(rec.Body.String(), "repair its runtime settings first") {
+				t.Fatalf("export = %d %s, want 409 naming the scenario, the row and the repair", rec.Code, rec.Body.String())
+			}
+			body := map[string]any{
+				"name": loaded.Name, "duration": "1m", "scenario_mode": "vuser_driven", "runtime_settings": map[string]any{},
+				"groups": []any{map[string]any{"name": "Group A", "script_id": "script-a", "vusers": 1, "runtime_settings": map[string]any{}}},
+			}
+			if response := authoringAPIRequest(t, server, http.MethodPut, "/api/v1/scenarios/"+loaded.ID, body, ""); response.Code != http.StatusOK {
+				t.Fatalf("repairing save: %d %s", response.Code, response.Body.String())
+			}
+			if rec := export(); rec.Code != http.StatusOK {
+				t.Fatalf("export after the repair = %d %s", rec.Code, rec.Body.String())
+			}
+		})
 	}
 }

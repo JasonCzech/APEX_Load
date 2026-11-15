@@ -41,6 +41,13 @@ export interface ScenarioFormState {
    * server keeps the source's stored credentials behind the copied masks.
    */
   source_scenario_id?: string
+  /**
+   * Why the stored scenario-wide runtime row cannot be used (the server's
+   * runtime_settings_issues entry for it); it reads as no runtime settings.
+   */
+  stored_runtime_issue?: string
+  /** Saving sends an explicit empty row, replacing (discarding) the unusable stored one. */
+  discard_stored_runtime?: boolean
 }
 
 export interface ScenarioFormGroup {
@@ -58,4 +65,8 @@ export interface ScenarioFormGroup {
   runtimeSettings?: ScenarioRuntimeSettingsDraft
   assignment?: GeneratorAssignmentSettings
 	transactionResponseTimeSlaMs?: number
+  /** Why this group's stored runtime row cannot be used; it reads as no runtime settings. */
+  storedRuntimeIssue?: string
+  /** Saving sends an explicit empty row, replacing (discarding) the unusable stored one. */
+  discardStoredRuntime?: boolean
 }

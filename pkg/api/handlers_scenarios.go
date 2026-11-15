@@ -18,7 +18,7 @@ const (
 
 func (s *Server) handleCreateScenario(w http.ResponseWriter, r *http.Request) {
 	var req CreateScenarioRequest
-	if !decodeJSONBody(w, r, &req) {
+	if !decodeJSONBodyRefusingUnknownRuntimeSettings(w, r, &req) {
 		return
 	}
 	req.clientAuthoredRuntime = true
@@ -224,7 +224,7 @@ func (s *Server) handleGetScenario(w http.ResponseWriter, r *http.Request) {
 
 func (s *Server) handleUpdateScenario(w http.ResponseWriter, r *http.Request) {
 	var req CreateScenarioRequest
-	if !decodeJSONBody(w, r, &req) {
+	if !decodeJSONBodyRefusingUnknownRuntimeSettings(w, r, &req) {
 		return
 	}
 	req.clientAuthoredRuntime = true

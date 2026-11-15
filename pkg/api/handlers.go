@@ -47,7 +47,7 @@ func (s *Server) handleCreateTest(w http.ResponseWriter, r *http.Request) {
 		return
 	}
 	var req CreateTestRequest
-	if !decodeJSONBody(w, r, &req) {
+	if !decodeJSONBodyRefusingUnknownRuntimeSettings(w, r, &req) {
 		return
 	}
 	req.clientAuthoredRuntime = true
@@ -193,7 +193,7 @@ func (s *Server) claimTestCreate(w http.ResponseWriter, r *http.Request, req *Cr
 
 func (s *Server) handleEstimateTest(w http.ResponseWriter, r *http.Request) {
 	var req CreateTestRequest
-	if !decodeJSONBody(w, r, &req) {
+	if !decodeJSONBodyRefusingUnknownRuntimeSettings(w, r, &req) {
 		return
 	}
 
@@ -208,7 +208,7 @@ func (s *Server) handleEstimateTest(w http.ResponseWriter, r *http.Request) {
 
 func (s *Server) handlePreflightTest(w http.ResponseWriter, r *http.Request) {
 	var req LaunchPreflightRequest
-	if !decodeJSONBody(w, r, &req) {
+	if !decodeJSONBodyRefusingUnknownRuntimeSettings(w, r, &req) {
 		return
 	}
 

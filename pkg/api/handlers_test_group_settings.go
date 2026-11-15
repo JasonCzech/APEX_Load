@@ -1854,7 +1854,7 @@ func (s *Server) handleUpdateTestGroupRuntimeSettings(w http.ResponseWriter, r *
 		Fields           []string                 `json:"fields"`
 		ExpectedRevision string                   `json:"expected_revision"`
 	}
-	if !decodeJSONBody(w, r, &req) {
+	if !decodeJSONBodyRefusingUnknownRuntimeSettings(w, r, &req) {
 		return
 	}
 	if strings.TrimSpace(req.ExpectedRevision) == "" {

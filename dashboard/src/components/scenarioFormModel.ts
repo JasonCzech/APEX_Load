@@ -487,14 +487,38 @@ export function copiedMaskedCredentialNotice(scenario: StoredScenario): string {
   return `Stored credentials of ${masked.join(', ')} are kept from ${scenario.name}. If you change a group's script or name, re-enter its credentials before saving.`
 }
 
+/**
+ * The stored runtime rows the server cannot use, by owner: each
+ * runtime_settings_issues entry starts with "scenario " (the scenario-wide
+ * row) or "group[N] " (the Nth group in order).
+ */
+export function storedRuntimeRowIssues(issues: readonly string[] | undefined): { scenario?: string; groups: Map<number, string> } {
+  const result: { scenario?: string; groups: Map<number, string> } = { groups: new Map() }
+  for (const issue of issues || []) {
+    const group = /^group\[(\d+)\] /.exec(issue)
+    if (group) {
+      const index = Number(group[1])
+      result.groups.set(index, result.groups.has(index) ? `${result.groups.get(index)}; ${issue}` : issue)
+    } else if (issue.startsWith('scenario ')) {
+      result.scenario = result.scenario ? `${result.scenario}; ${issue}` : issue
+    }
+  }
+  return result
+}
+
 export function scenarioFormStateFromStoredScenario(
   scenario: StoredScenario,
   fallbackScriptId: string,
   cloneDraft = false,
 ): ScenarioFormState {
+  const rowIssues = storedRuntimeRowIssues(scenario.runtime_settings_issues)
   const groups = [...(scenario.scripts || [])]
     .sort((left, right) => (left.order ?? 0) - (right.order ?? 0))
-    .map(group => scenarioFormGroupFromStored(group, fallbackScriptId))
+    .map((group, index) => {
+      const formGroup = scenarioFormGroupFromStored(group, fallbackScriptId)
+      const issue = rowIssues.groups.get(index)
+      return issue ? { ...formGroup, storedRuntimeIssue: issue } : formGroup
+    })
   const rootRuntime = scenario.runtime_settings
 
   return {
@@ -533,5 +557,6 @@ export function scenarioFormStateFromStoredScenario(
     // A copy keeps the source's masked credentials; its save names the source
     // so the server restores them.
     ...(cloneDraft && scenario.id ? { source_scenario_id: scenario.id } : {}),
+    ...(rowIssues.scenario ? { stored_runtime_issue: rowIssues.scenario } : {}),
   }
 }

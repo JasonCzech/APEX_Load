@@ -2827,6 +2827,8 @@ export interface ScenarioDraftGroup {
   assignment?: GeneratorAssignmentSettings
 	/** Optional group override; omitted values inherit the scenario default. */
 	transactionResponseTimeSlaMs?: number
+  /** Without runtime settings of its own, the save sends an empty row to discard the unusable stored one. */
+  discardStoredRuntimeSettings?: boolean
 }
 
 export interface ScenarioDraftRevisionContext {
@@ -2879,6 +2881,8 @@ export interface ScenarioDraft {
   revisionContext?: ScenarioDraftRevisionContext
   /** The saved scenario a copy was made from, whose stored credentials a save keeps. */
   sourceScenarioId?: string
+  /** Without scenario-wide runtime settings, the save sends an empty row to discard the unusable stored one. */
+  discardStoredRuntimeSettings?: boolean
 }
 
 export type TestStatus =

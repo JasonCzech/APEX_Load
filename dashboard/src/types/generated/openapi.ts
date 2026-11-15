@@ -22650,6 +22650,7 @@ export interface operations {
                   "ref_key"?: string;
                   "resource_baseline"?: boolean;
                   "runtime_settings"?: (Record<string, unknown>) | null;
+                  "runtime_settings_issues"?: Array<string>;
                   "scenario_mode"?: string;
                   "script_shakeout"?: boolean;
                   "start_delay"?: string;
@@ -27177,6 +27178,7 @@ export interface operations {
                   "web_runtime"?: (Record<string, unknown>) | null;
                   "websocket"?: (Record<string, unknown>) | null;
                 }) | null;
+                "runtime_settings_issues"?: Array<string>;
                 "scenario_mode"?: string;
                 "script_shakeout"?: boolean;
                 "start_delay"?: string;
@@ -28704,6 +28706,7 @@ export interface operations {
                   "web_runtime"?: (Record<string, unknown>) | null;
                   "websocket"?: (Record<string, unknown>) | null;
                 }) | null;
+                "runtime_settings_issues"?: Array<string>;
                 "scenario_mode"?: string;
                 "script_shakeout"?: boolean;
                 "start_delay"?: string;
@@ -50473,6 +50476,7 @@ export interface operations {
                   "web_runtime"?: (Record<string, unknown>) | null;
                   "websocket"?: (Record<string, unknown>) | null;
                 }) | null;
+                "runtime_settings_issues"?: Array<string>;
                 "scenario_mode"?: string;
                 "script_shakeout"?: boolean;
                 "start_delay"?: string;
@@ -105957,6 +105961,7 @@ export interface operations {
                   "web_runtime"?: (Record<string, unknown>) | null;
                   "websocket"?: (Record<string, unknown>) | null;
                 }) | null;
+                "runtime_settings_issues"?: Array<string>;
                 "scenario_mode"?: string;
                 "script_shakeout"?: boolean;
                 "start_delay"?: string;
@@ -107769,6 +107774,7 @@ export interface operations {
                   "write_timeout_ms"?: number;
                 }) | null;
               }) | null;
+              "runtime_settings_issues"?: Array<string>;
               "scenario_mode"?: string;
               "script_shakeout"?: boolean;
               "start_delay"?: string;
@@ -128131,6 +128137,11 @@ export interface operations {
           "application/json": components["schemas"]["ErrorResponse"];
         };
       };
+      "409": {
+        content: {
+          "application/json": components["schemas"]["ErrorResponse"];
+        };
+      };
       "413": {
         content: {
           "application/json": components["schemas"]["ErrorResponse"];
@@ -128644,6 +128655,11 @@ export interface operations {
         };
       };
       "404": {
+        content: {
+          "application/json": components["schemas"]["ErrorResponse"];
+        };
+      };
+      "409": {
         content: {
           "application/json": components["schemas"]["ErrorResponse"];
         };
@@ -227771,6 +227787,7 @@ export interface operations {
                   "web_runtime"?: (Record<string, unknown>) | null;
                   "websocket"?: (Record<string, unknown>) | null;
                 }) | null;
+                "runtime_settings_issues"?: Array<string>;
                 "scenario_mode"?: string;
                 "script_shakeout"?: boolean;
                 "start_delay"?: string;

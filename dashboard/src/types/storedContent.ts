@@ -54,6 +54,8 @@ export interface ScenarioAuthoringDocument {
   duration: string
   groups: Array<Record<string, unknown> & { script_id: string; vusers: number }>
   data_pools: Array<Record<string, unknown> & { pool_id: string; alias: string }>
+  /** Read-only: the stored runtime rows this controller cannot use (each reads as no runtime settings above). */
+  runtime_settings_issues?: string[]
   [field: string]: unknown
 }
 

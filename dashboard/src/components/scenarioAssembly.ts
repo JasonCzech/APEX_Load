@@ -60,6 +60,7 @@ export function scenarioDraftGroupFromForm(group: ScenarioFormGroup): ScenarioDr
     runtimeSettings: group.runtimeSettings,
     assignment: group.assignment,
     transactionResponseTimeSlaMs: group.transactionResponseTimeSlaMs,
+    ...(group.discardStoredRuntime ? { discardStoredRuntimeSettings: true } : {}),
   }
 }
 
@@ -91,6 +92,7 @@ export function scenarioDraftFromForm(form: ScenarioFormState): ScenarioDraft {
     ...(form.telemetry_budget_policy_id ? { telemetryBudgetPolicyId: form.telemetry_budget_policy_id } : {}),
     dataPools: (form.data_pools || []).map(binding => ({ ...binding, access_mode: binding.access_mode === 'live' ? 'live' as const : 'read_only' as const, ...(binding.live_options ? { live_options: structuredClone(binding.live_options) } : {}) })),
     ...(form.source_scenario_id ? { sourceScenarioId: form.source_scenario_id } : {}),
+    ...(form.discard_stored_runtime ? { discardStoredRuntimeSettings: true } : {}),
   }
 }
 
@@ -142,6 +144,7 @@ export function scenarioUpsertPayload(draft: ScenarioDraft, context: ScenarioUps
     telemetryBudgetPolicyId: draft.telemetryBudgetPolicyId,
     dataPools: draft.dataPools,
     sourceScenarioId: draft.sourceScenarioId,
+    discardStoredRuntimeSettings: draft.discardStoredRuntimeSettings,
   })
 }
 

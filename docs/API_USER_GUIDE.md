@@ -449,7 +449,12 @@ list does not name is ignored and not stored. The write still succeeds; scenario
 responses and run create responses name those paths in `ignored_runtime_fields` (for example
 `runtime_settings.base_url` or `groups[0].runtime_settings.think_time.type`), so add a path to
 `override_fields` when its value should apply. An unknown `override_fields` path is refused with
-400 `... invalid override_fields: unknown runtime override field "..."`. A `runtime_settings` row given on
+400 `... invalid override_fields: unknown runtime override field "..."`, and a key inside the row that no
+runtime setting reads, at any depth, is refused with 400 naming its JSON path (for example
+`unknown runtime settings key groups[0].runtime_settings.kafka.sasl`) instead of being dropped. The same
+check applies to `POST /api/v1/tests` (and its estimate and preflight), the Command Center group edit
+(`PATCH /api/v1/tests/{id}/groups/{group}/runtime-settings`) and execution plan entry
+`runtime_overrides`; keys outside the row stay tolerated. A `runtime_settings` row given on
 `POST /api/v1/tests` replaces the scenario's row at that place for the run. The
 [runtime override rows reference](RUNTIME_SETTINGS_PARITY.md#runtime-override-rows) covers the path
 grammar, the implicit paths, layer order and credential rules.

@@ -184,6 +184,12 @@ func storedScenarioRuntimeSettingsUsable(scenario *StoredScenario) error {
 	return fmt.Errorf("scenario %s cannot run: %s; save the scenario's runtime settings again to replace the rows this controller cannot use", scenario.ID, strings.Join(scenario.RuntimeSettingsIssues, "; "))
 }
 
+// storedRuntimeRowIssue is storedRuntimeSettingsIssue for one stored row.
+func storedRuntimeRowIssue(owner string, stored any) string {
+	settings, _, err := decodeStoredRuntimeSettingsChecked(stored)
+	return storedRuntimeSettingsIssue(owner, settings, err)
+}
+
 // storedRuntimeSettingsIssue describes why a stored runtime settings row
 // cannot be used: it could not be decoded, or its override_fields name a path
 // this build does not know (a row from a newer build, or a renamed field).

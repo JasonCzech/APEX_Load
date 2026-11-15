@@ -75680,6 +75680,12 @@ paths:
                 $ref: '#/components/schemas/ErrorResponse'
               example:
                 error: Insufficient permissions for this operation.
+        "409":
+          description: Conflict
+          content:
+            application/json:
+              schema:
+                $ref: '#/components/schemas/ErrorResponse'
         "413":
           description: Request Entity Too Large
           content:
@@ -77039,6 +77045,12 @@ paths:
                 error: Insufficient permissions for this operation.
         "404":
           description: Not Found
+          content:
+            application/json:
+              schema:
+                $ref: '#/components/schemas/ErrorResponse'
+        "409":
+          description: Conflict
           content:
             application/json:
               schema:
@@ -192909,6 +192921,11 @@ paths:
                                     additionalProperties: true
                                     nullable: true
                                 nullable: true
+                              runtime_settings_issues:
+                                type: array
+                                readOnly: true
+                                items:
+                                  type: string
                               scenario_mode:
                                 type: string
                               script_shakeout:
@@ -197288,6 +197305,11 @@ paths:
                                     additionalProperties: true
                                     nullable: true
                                 nullable: true
+                              runtime_settings_issues:
+                                type: array
+                                readOnly: true
+                                items:
+                                  type: string
                               scenario_mode:
                                 type: string
                               script_shakeout:
@@ -202313,6 +202335,11 @@ paths:
                                     format: int64
                                 nullable: true
                             nullable: true
+                          runtime_settings_issues:
+                            type: array
+                            readOnly: true
+                            items:
+                              type: string
                           scenario_mode:
                             type: string
                           script_shakeout:
@@ -206220,6 +206247,11 @@ paths:
                                 additionalProperties: true
                                 nullable: true
                             nullable: true
+                          runtime_settings_issues:
+                            type: array
+                            readOnly: true
+                            items:
+                              type: string
                           scenario_mode:
                             type: string
                           script_shakeout:
@@ -210474,6 +210506,11 @@ paths:
                                 additionalProperties: true
                                 nullable: true
                             nullable: true
+                          runtime_settings_issues:
+                            type: array
+                            readOnly: true
+                            items:
+                              type: string
                           scenario_mode:
                             type: string
                           script_shakeout:
@@ -215620,6 +215657,11 @@ paths:
                                 additionalProperties: true
                                 nullable: true
                             nullable: true
+                          runtime_settings_issues:
+                            type: array
+                            readOnly: true
+                            items:
+                              type: string
                           scenario_mode:
                             type: string
                           script_shakeout:
@@ -219616,6 +219658,11 @@ paths:
                                 type: object
                                 additionalProperties: true
                                 nullable: true
+                              runtime_settings_issues:
+                                type: array
+                                readOnly: true
+                                items:
+                                  type: string
                               scenario_mode:
                                 type: string
                               script_shakeout:
