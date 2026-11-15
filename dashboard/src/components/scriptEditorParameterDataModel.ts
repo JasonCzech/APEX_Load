@@ -1,9 +1,8 @@
 import type { ScriptDefinition, ScriptDataSource, ScriptParameterDefinition } from '../types/scripts'
-import { hasHeaderRow } from './inlineDataCodec'
+import { hasHeaderRow, resolveInlineDataDelimiter } from './inlineDataCodec'
 import {
   EMPTY_DATA_SOURCE,
   EMPTY_PARAMETER,
-  inferDelimiter,
   parseInlineData,
   sanitizeVarName,
   stringifyInlineData,
@@ -53,30 +52,47 @@ export function getSameLineParameterSelectOptions(
   return [{ label: `${currentValue} (unmatched)`, value: currentValue }, ...sameLineOptions]
 }
 
-export type DataSourceDelimiterChoice = 'auto' | 'comma' | 'tab'
+export type DataSourceDelimiterChoice = 'auto' | 'comma' | 'tab' | 'custom'
 export type DataSourceSortDirection = 'asc' | 'desc'
 
 const dataSourceSortCollator = new Intl.Collator(undefined, { numeric: true, sensitivity: 'base' })
 
 export function getDataSourceDelimiterChoice(source: DataSourceConfig): DataSourceDelimiterChoice {
   const rawDelimiter = source.delimiter || ''
-  const delimiter = rawDelimiter === '\t' ? '\t' : rawDelimiter.trim()
+  if (rawDelimiter === '\t') return 'tab'
+  const delimiter = rawDelimiter.trim()
   const normalized = delimiter.toLowerCase()
   if (!delimiter || normalized === 'auto') return 'auto'
-  if (normalized === 'comma') return 'comma'
-  if (delimiter === '\t' || delimiter === '\\t' || normalized === 'tab') return 'tab'
-  return 'comma'
+  if (normalized === 'comma' || delimiter === ',') return 'comma'
+  if (delimiter === '\\t' || normalized === 'tab') return 'tab'
+  return 'custom'
 }
 
-export function getDataSourceDelimiterValue(choice: DataSourceDelimiterChoice): string {
+export function getDataSourceDelimiterValue(choice: DataSourceDelimiterChoice, custom = ''): string {
   if (choice === 'auto') return 'auto'
-  return choice === 'tab' ? 'tab' : 'comma'
+  if (choice === 'tab') return 'tab'
+  if (choice === 'comma') return 'comma'
+  return custom
+}
+
+export function customDelimiterError(value: string): string {
+  if (value === '\r' || value === '\n') return 'Quotes and line breaks cannot be used as a delimiter.'
+  if (value === '\t') return 'Use Comma or Tab for that separator.'
+  const trimmed = value.trim()
+  if (!trimmed) return 'Enter a single delimiter character.'
+  if (trimmed === '\\t' || trimmed === ',') return 'Use Comma or Tab for that separator.'
+  if (Array.from(trimmed).length !== 1) return 'Use a single delimiter character.'
+  if (trimmed === '"') return 'Quotes and line breaks cannot be used as a delimiter.'
+  return ''
 }
 
 export function formatDataSourceDelimiterLabel(source: DataSourceConfig): string {
   const choice = getDataSourceDelimiterChoice(source)
-  const detected = inferDelimiter(source) === '\t' ? 'Tab' : 'Comma'
-  return choice === 'auto' ? `Auto: ${detected}` : detected
+  const resolved = resolveInlineDataDelimiter(source)
+  if (choice === 'auto') return `Auto: ${resolved === '\t' ? 'Tab' : 'Comma'}`
+  if (choice === 'tab') return 'Tab'
+  if (choice === 'comma') return 'Comma'
+  return `Custom (${resolved})`
 }
 
 export function compareDataSourceCellValues(first: string | undefined, second: string | undefined): number {

@@ -148,16 +148,26 @@ describe('ParameterDataDialog non-delimited sources', () => {
     parameters: [{ name: 'event_id', type: 'file', data_source: 'events', column: 'id' }],
   }
 
-  it('shows a jsonl source’s type and fields read-only', () => {
+  it('shows a jsonl source’s type and fields read-only in its dataset', () => {
     act(() => root.render(<ParameterDataDialog {...dialogProps(jsonlScript)} />))
 
     expect(container.querySelector('select[aria-label="File Type for event_id"]')).toBeNull()
-    expect(container.querySelector('[aria-label="File type for event_id"]')?.textContent).toBe('jsonl')
+    expect(container.querySelector('[aria-label="File type for event_id"]')).toBeNull()
     expect(container.querySelector('select[aria-label="Delimiter for event_id"]')).toBeNull()
-    expect(container.textContent).toContain('id ← $.id')
     const columnSelect = container.querySelector('select[aria-label="Column for event_id"]') as HTMLSelectElement
     const optionValues = Array.from(columnSelect.options).map(option => option.value)
     expect(optionValues).toEqual(expect.arrayContaining(['id', 'user']))
+
+    const openDatasetButton = Array.from(container.querySelectorAll('button')).find(button => button.textContent?.trim() === 'Open the dataset') as HTMLButtonElement
+    expect(openDatasetButton).toBeTruthy()
+    act(() => {
+      openDatasetButton.click()
+    })
+
+    expect(container.querySelector('section[aria-label="Dataset events"]')).not.toBeNull()
+    expect(container.querySelector('[aria-label="File type for events"]')?.textContent).toBe('jsonl')
+    expect(container.querySelector('select[aria-label="Delimiter for events"]')).toBeNull()
+    expect(container.textContent).toContain('id ← $.id')
   })
 
   it('does not render a grid for a jsonl source', () => {
@@ -171,6 +181,151 @@ describe('ParameterDataDialog non-delimited sources', () => {
 
     expect(container.querySelector('.parameter-grid')).toBeNull()
     expect(container.textContent).toContain('JSONL data is read-only here.')
+  })
+
+  it('shows parameters, datasets and shared data in one nav with counts', () => {
+    const script: ScriptDefinition = {
+      name: 'nav-counts',
+      version: '1',
+      protocol: 'http',
+      config: { base_url: 'https://example.test' },
+      actions: [],
+      data_sources: [
+        { name: 'users', type: 'csv', strategy: 'sequential', first_row_header: true, inline_data: 'id\n1' },
+        { name: 'orders', type: 'csv', strategy: 'sequential', first_row_header: true, inline_data: 'id\n2' },
+      ],
+      parameters: [{ name: 'uid', type: 'file', data_source: 'users', column: 'id' }],
+    }
+    act(() => root.render(
+      <ParameterDataDialog
+        {...dialogProps(script, {
+          sharedUsage: [
+            {
+              alias: 'jobs',
+              columns: ['id'],
+              operations: ['lease'],
+              nativeOperations: [],
+              mutates: true,
+              kinds: ['native_queue'],
+              readsEachIteration: false,
+              suppliedByScript: false,
+              steps: [],
+            },
+          ],
+        })}
+      />,
+    ))
+
+    expect(container.querySelectorAll('nav[aria-label="Parameter selection"] button')).toHaveLength(1)
+    expect(container.querySelectorAll('nav[aria-label="Dataset selection"] button')).toHaveLength(2)
+    expect(container.querySelectorAll('nav[aria-label="Shared data selection"] button')).toHaveLength(1)
+    expect(Array.from(container.querySelectorAll('.data-workspace-count')).map(el => el.textContent)).toEqual(['1', '2', '1'])
+    expect(Array.from(container.querySelectorAll('button')).some(btn => btn.textContent?.trim() === 'Datasets')).toBe(false)
+  })
+
+  it('selecting a dataset reports the section and index', () => {
+    const onSectionChange = vi.fn()
+    const onSelectDataSource = vi.fn()
+    const script: ScriptDefinition = {
+      name: 'select-ds',
+      version: '1',
+      protocol: 'http',
+      config: { base_url: 'https://example.test' },
+      actions: [],
+      data_sources: [
+        { name: 'users', type: 'csv', strategy: 'sequential', first_row_header: true, inline_data: 'id\n1' },
+        { name: 'orders', type: 'csv', strategy: 'sequential', first_row_header: true, inline_data: 'id\n2' },
+      ],
+      parameters: [{ name: 'uid', type: 'file', data_source: 'users', column: 'id' }],
+    }
+    act(() => root.render(
+      <ParameterDataDialog
+        {...dialogProps(script, {
+          section: 'parameters',
+          onSectionChange,
+          onSelectDataSource,
+        })}
+      />,
+    ))
+
+    const datasetButtons = container.querySelectorAll('nav[aria-label="Dataset selection"] button')
+    act(() => {
+      (datasetButtons[1] as HTMLButtonElement).click()
+    })
+    expect(onSectionChange).toHaveBeenCalledWith('datasets')
+    expect(onSelectDataSource).toHaveBeenCalledWith(1)
+  })
+
+  it('renders the shared detail for the selected alias', () => {
+    const script: ScriptDefinition = {
+      name: 'shared-detail',
+      version: '1',
+      protocol: 'http',
+      config: { base_url: 'https://example.test' },
+      actions: [],
+      data_sources: [],
+      parameters: [],
+    }
+    act(() => root.render(
+      <ParameterDataDialog
+        {...dialogProps(script, {
+          section: 'shared',
+          selectedSharedAlias: 'jobs',
+          sharedUsage: [
+            {
+              alias: 'jobs',
+              columns: ['id'],
+              operations: ['lease'],
+              nativeOperations: [],
+              mutates: true,
+              kinds: ['native_queue'],
+              readsEachIteration: false,
+              suppliedByScript: false,
+              steps: [],
+            },
+          ],
+          sharedDetail: alias => <p>detail {alias}</p>,
+        })}
+      />,
+    ))
+    expect(container.textContent).toContain('detail jobs')
+  })
+
+  it('offers Move to a data pool only when allowed and explains a blocker', () => {
+    const script: ScriptDefinition = {
+      name: 'pool-move-btn',
+      version: '1',
+      protocol: 'http',
+      config: { base_url: 'https://example.test' },
+      actions: [],
+      data_sources: [
+        { name: 'users', type: 'csv', strategy: 'sequential', first_row_header: true, inline_data: 'id\n1' },
+      ],
+      parameters: [],
+    }
+    act(() => root.render(
+      <ParameterDataDialog
+        {...dialogProps(script, {
+          section: 'datasets',
+          openDataEditor: 0,
+        })}
+      />,
+    ))
+    expect(Array.from(container.querySelectorAll('button')).find(btn => btn.textContent?.trim() === 'Move to a data pool')).toBeUndefined()
+
+    act(() => root.render(
+      <ParameterDataDialog
+        {...dialogProps(script, {
+          section: 'datasets',
+          openDataEditor: 0,
+          onMoveDatasetToPool: vi.fn(),
+          moveDatasetBlocker: () => 'because',
+        })}
+      />,
+    ))
+    const moveButton = Array.from(container.querySelectorAll('button')).find(btn => btn.textContent?.trim() === 'Move to a data pool') as HTMLButtonElement
+    expect(moveButton.disabled).toBe(true)
+    expect(container.textContent).toContain('because')
   })
 })
 

@@ -234,6 +234,7 @@ export interface ScriptRuntimeSettingsViewProps {
   canEditProtocol?: boolean
   draftScope?: string
   onSave?: () => void
+  onOpenDataAlias?: (alias: string) => void
   onAddHTTPRuntimeAction?: (type: HTTPRuntimeActionType) => void
   onSelectHTTPTransportTab: (tab: HTTPTransportTabId) => void
   onSelectSection: (section: RuntimeSettingsSectionId) => void
@@ -370,6 +371,7 @@ export function ScriptRuntimeSettingsView({
   canEditProtocol = false,
   draftScope,
   onSave = () => {},
+  onOpenDataAlias,
   onAddHTTPRuntimeAction,
   onSelectHTTPTransportTab,
   onSelectSection,
@@ -655,7 +657,7 @@ export function ScriptRuntimeSettingsView({
             Read-only compatibility notice: imported JMeter or sampler schedule metadata (config.jmeter / config.sampler_schedules) is preserved on this script for scenario conversion.
           </div>
         )}
-        <NativeServicesEditor declarations={script.config.native_services?.live_tables} onChange={live_tables => updateField('config.native_services', { ...script.config.native_services, live_tables })} />
+        <NativeServicesEditor declarations={script.config.native_services?.live_tables} onChange={live_tables => updateField('config.native_services', { ...script.config.native_services, live_tables })} onOpenAlias={onOpenDataAlias} />
         <div className="form-grid">
           <label>
             <span>Protocol</span>

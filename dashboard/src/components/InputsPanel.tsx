@@ -24,6 +24,7 @@ import {
 } from './inputsModel'
 import {
   bindingColumns,
+  bindingForNeed,
   dataBindingMismatches,
   dataPoolColumnNames,
   scenarioDataNeeds,
@@ -140,7 +141,7 @@ function buildScenarioNeedFallback(groupName: string, need: EffectiveDataNeed): 
   return {
     alias: need.alias,
     columns: need.columns || [],
-    operations: [],
+    operations: need.uses_table_steps ? ['read'] : [],
     nativeOperations: [],
     mutates: false,
     kinds: [],
@@ -354,6 +355,7 @@ export default function InputsPanel({
         }
 
         const matchedScriptNeed = parsedScenarioNeeds.find(candidate => normalizeKey(candidate.alias) === aliasKey)
+        const scenarioNeed = matchedScriptNeed || buildScenarioNeedFallback(group.script_name || group.name, need)
         const mismatches: string[] = []
         if (configuredBinding) {
           const pool = dataPools.pools.find(candidate => candidate.id === configuredBinding.pool_id)
@@ -365,7 +367,6 @@ export default function InputsPanel({
             dataPoolColumnNames(pool),
             projectTable?.columns,
           )
-          const scenarioNeed = matchedScriptNeed || buildScenarioNeedFallback(group.script_name || group.name, need)
           for (const msg of dataBindingMismatches(configuredBinding, scenarioNeed, {
             columns: availableCols,
             kind: projectTable?.profile,
@@ -378,6 +379,7 @@ export default function InputsPanel({
 
         return {
           need,
+          scenarioNeed,
           layerBinding,
           rowIssues,
           mismatches,
@@ -456,7 +458,7 @@ export default function InputsPanel({
     scripts,
   ])
 
-  const bindNeed = useCallback((need: EffectiveDataNeed) => {
+  const bindNeed = useCallback((need: EffectiveDataNeed, scenarioNeed?: ScenarioDataNeed) => {
     const existing = bindings.find(binding => normalizeKey(binding.alias) === normalizeKey(need.alias))
     if (existing) {
       pendingFocusAliasRef.current = existing.alias
@@ -467,16 +469,19 @@ export default function InputsPanel({
     pendingFocusAliasRef.current = need.alias
     setFocusTick(tick => tick + 1)
     setAnnouncement(`Binding added for ${need.alias}.`)
+    const nextBinding: ScenarioDataPoolBinding = scenarioNeed && capabilities.tableChoices.includes('run')
+      ? bindingForNeed(scenarioNeed)
+      : {
+          pool_id: '',
+          alias: need.alias,
+          access_mode: 'read_only',
+          selection_strategy: 'sequential',
+        }
     onBindingsChange([
       ...bindings,
-      {
-        pool_id: '',
-        alias: need.alias,
-        access_mode: 'read_only',
-        selection_strategy: 'sequential',
-      },
+      nextBinding,
     ])
-  }, [bindings, onBindingsChange])
+  }, [bindings, capabilities.tableChoices, onBindingsChange])
 
   const applyParameterOverride = useCallback((groupName: string, paramName: string, nextPatch: ParameterPatch | undefined) => {
     if (!onParameterOverridesChange) return
@@ -601,7 +606,7 @@ export default function InputsPanel({
                   </tr>
                 </thead>
                 <tbody>
-                  {dataRows.map(({ need, layerBinding, rowIssues, mismatches }) => {
+                  {dataRows.map(({ need, scenarioNeed, layerBinding, rowIssues, mismatches }) => {
                     const poolLabel = need.pool_name || (need.pool_id ? dataPools.nameOf(need.pool_id) : '')
                     const hasMessages = rowIssues.length > 0 || mismatches.length > 0
                     const actionLabel = layerBinding
@@ -655,7 +660,7 @@ export default function InputsPanel({
                                   className="btn btn-sm btn-ghost"
                                   disabled={disabled}
                                   aria-label={actionAriaLabel}
-                                  onClick={() => bindNeed(need)}
+                                  onClick={() => bindNeed(need, scenarioNeed)}
                                 >
                                   {actionLabel}
                                 </button>
@@ -665,7 +670,7 @@ export default function InputsPanel({
                                   className="btn btn-sm btn-secondary"
                                   disabled={disabled}
                                   aria-label={actionAriaLabel}
-                                  onClick={() => bindNeed(need)}
+                                  onClick={() => bindNeed(need, scenarioNeed)}
                                 >
                                   {actionLabel}
                                 </button>

@@ -1,0 +1,308 @@
+[
+  {
+    "name": "auto_allocated_duration_file_with_start_row",
+    "parameter": {
+      "name": "user",
+      "type": "file",
+      "data_source": "users",
+      "column": "id",
+      "selection": "unique",
+      "update": "each_iteration",
+      "auto_allocate": true,
+      "on_exhaustion": "last",
+      "start_row": 2
+    },
+    "data_sources": [
+      {
+        "name": "users",
+        "type": "csv",
+        "strategy": "unique",
+        "first_row_header": true,
+        "inline_data": "id\nskip\na\nb\nc\nd\ne\nf\ng\n"
+      }
+    ],
+    "vusers": 2,
+    "iterations": 0,
+    "vuser_ordinal": 2,
+    "want_ok": true,
+    "want_rows": 7,
+    "want_block_size": 3,
+    "want_range": { "start": 5, "end": 7 }
+  },
+  {
+    "name": "auto_allocated_iteration_run_file",
+    "parameter": {
+      "name": "user",
+      "type": "file",
+      "data_source": "users",
+      "column": "id",
+      "selection": "unique",
+      "update": "each_iteration",
+      "auto_allocate": true,
+      "on_exhaustion": "wrap"
+    },
+    "data_sources": [
+      {
+        "name": "users",
+        "type": "csv",
+        "strategy": "unique",
+        "first_row_header": true,
+        "inline_data": "id\n1\n2\n3\n4\n5\n6\n7\n8\n9\n10\n"
+      }
+    ],
+    "vusers": 2,
+    "iterations": 4,
+    "vuser_ordinal": 1,
+    "want_ok": true,
+    "want_rows": 10,
+    "want_block_size": 4,
+    "want_range": { "start": 1, "end": 4 }
+  },
+  {
+    "name": "auto_allocated_update_once_list",
+    "parameter": {
+      "name": "account",
+      "type": "list",
+      "values": ["a", "b", "c"],
+      "selection": "unique",
+      "update": "once",
+      "auto_allocate": true,
+      "on_exhaustion": "last"
+    },
+    "data_sources": [],
+    "vusers": 2,
+    "iterations": 100,
+    "vuser_ordinal": 2,
+    "want_ok": true,
+    "want_rows": 3,
+    "want_block_size": 1,
+    "want_range": { "start": 2, "end": 2 }
+  },
+  {
+    "name": "implicit_unique_list_auto_allocates",
+    "parameter": {
+      "name": "account",
+      "type": "list",
+      "values": ["A1", "A2", "A3", "A4", "A5", "A6"],
+      "selection": "unique",
+      "update": "each_iteration"
+    },
+    "data_sources": [],
+    "vusers": 3,
+    "iterations": 2,
+    "vuser_ordinal": 3,
+    "want_ok": true,
+    "want_rows": 6,
+    "want_block_size": 2,
+    "want_range": { "start": 5, "end": 6 }
+  },
+  {
+    "name": "implicit_unique_each_occurrence_rejected",
+    "parameter": {
+      "name": "account",
+      "type": "list",
+      "values": ["A1", "A2", "A3", "A4"],
+      "selection": "unique",
+      "update": "each_occurrence"
+    },
+    "data_sources": [],
+    "vusers": 2,
+    "iterations": 1,
+    "vuser_ordinal": 1,
+    "want_ok": false
+  },
+  {
+    "name": "explicit_block_size_within_capacity",
+    "parameter": {
+      "name": "user",
+      "type": "file",
+      "data_source": "users",
+      "column": "id",
+      "selection": "unique",
+      "block_size": 2
+    },
+    "data_sources": [
+      {
+        "name": "users",
+        "type": "csv",
+        "strategy": "unique",
+        "first_row_header": true,
+        "inline_data": "id\nu1\nu2\nu3\nu4\nu5\n"
+      }
+    ],
+    "vusers": 2,
+    "iterations": 0,
+    "vuser_ordinal": 2,
+    "want_ok": true,
+    "want_rows": 5,
+    "want_block_size": 2,
+    "want_range": { "start": 3, "end": 4 }
+  },
+  {
+    "name": "explicit_block_insufficient_rows_rejected",
+    "parameter": {
+      "name": "user",
+      "type": "file",
+      "data_source": "users",
+      "column": "id",
+      "selection": "unique",
+      "block_size": 2
+    },
+    "data_sources": [
+      {
+        "name": "users",
+        "type": "csv",
+        "strategy": "unique",
+        "first_row_header": true,
+        "inline_data": "id\nu1\nu2\nu3\nu4\nu5\n"
+      }
+    ],
+    "vusers": 4,
+    "iterations": 0,
+    "vuser_ordinal": 1,
+    "want_ok": false
+  },
+  {
+    "name": "explicit_block_exhausts_iterations_on_error",
+    "parameter": {
+      "name": "item",
+      "type": "list",
+      "values": ["1", "2", "3", "4", "5", "6"],
+      "selection": "unique",
+      "block_size": 2,
+      "update": "each_iteration",
+      "on_exhaustion": "error"
+    },
+    "data_sources": [],
+    "vusers": 2,
+    "iterations": 3,
+    "vuser_ordinal": 1,
+    "want_ok": false
+  },
+  {
+    "name": "explicit_block_wraps_past_iterations_when_not_error",
+    "parameter": {
+      "name": "item",
+      "type": "list",
+      "values": ["1", "2", "3", "4", "5", "6"],
+      "selection": "unique",
+      "block_size": 2,
+      "update": "each_iteration",
+      "on_exhaustion": "last"
+    },
+    "data_sources": [],
+    "vusers": 2,
+    "iterations": 3,
+    "vuser_ordinal": 2,
+    "want_ok": true,
+    "want_rows": 6,
+    "want_block_size": 2,
+    "want_range": { "start": 3, "end": 4 }
+  },
+  {
+    "name": "last_vuser_partial_block_rejected_when_error_and_short",
+    "parameter": {
+      "name": "item",
+      "type": "list",
+      "values": ["a", "b", "c", "d", "e"],
+      "selection": "unique",
+      "block_size": 3,
+      "update": "each_iteration",
+      "on_exhaustion": "error"
+    },
+    "data_sources": [],
+    "vusers": 2,
+    "iterations": 3,
+    "vuser_ordinal": 2,
+    "want_ok": false
+  },
+  {
+    "name": "last_vuser_partial_block_allowed_when_iterations_fit",
+    "parameter": {
+      "name": "item",
+      "type": "list",
+      "values": ["a", "b", "c", "d", "e"],
+      "selection": "unique",
+      "block_size": 3,
+      "update": "each_iteration",
+      "on_exhaustion": "error"
+    },
+    "data_sources": [],
+    "vusers": 2,
+    "iterations": 2,
+    "vuser_ordinal": 2,
+    "want_ok": true,
+    "want_rows": 5,
+    "want_block_size": 3,
+    "want_range": { "start": 4, "end": 6 }
+  },
+  {
+    "name": "unique_counter_valid_block_with_zero_start",
+    "parameter": {
+      "name": "seq_id",
+      "type": "counter",
+      "start": 0,
+      "step": 1,
+      "selection": "unique",
+      "block_size": 100
+    },
+    "data_sources": [],
+    "vusers": 3,
+    "iterations": 50,
+    "vuser_ordinal": 2,
+    "want_ok": true,
+    "want_block_size": 100,
+    "want_range": { "start": 100, "end": 199 }
+  },
+  {
+    "name": "unique_counter_rejects_non_unit_step",
+    "parameter": {
+      "name": "seq_id",
+      "type": "counter",
+      "start": 1,
+      "step": 2,
+      "selection": "unique",
+      "block_size": 10
+    },
+    "data_sources": [],
+    "vusers": 2,
+    "iterations": 1,
+    "vuser_ordinal": 1,
+    "want_ok": false
+  },
+  {
+    "name": "unique_counter_rejects_end_or_auto_allocate",
+    "parameter": {
+      "name": "seq_id",
+      "type": "counter",
+      "start": 1,
+      "end": 500,
+      "step": 1,
+      "selection": "unique",
+      "block_size": 10
+    },
+    "data_sources": [],
+    "vusers": 2,
+    "iterations": 1,
+    "vuser_ordinal": 1,
+    "want_ok": false
+  },
+  {
+    "name": "unique_counter_rejects_iteration_exhaustion_on_error",
+    "parameter": {
+      "name": "seq_id",
+      "type": "counter",
+      "start": 10,
+      "step": 1,
+      "selection": "unique",
+      "block_size": 5,
+      "update": "each_iteration",
+      "on_exhaustion": "error"
+    },
+    "data_sources": [],
+    "vusers": 2,
+    "iterations": 6,
+    "vuser_ordinal": 1,
+    "want_ok": false
+  }
+]

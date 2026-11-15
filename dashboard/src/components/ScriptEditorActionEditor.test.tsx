@@ -6,6 +6,7 @@ import { afterEach, beforeEach, describe, expect, it, vi } from 'vitest'
 
 import { useState, type ReactNode } from 'react'
 import type { ScriptActionDefinition, ScriptAssertionDefinition } from '../types/scripts'
+import { ForEachSourceContext } from './forEachSourceContext'
 import { ActionEditor, ControlBranchEditor, ControlFlowFields } from './ScriptEditorActionEditor'
 import { CODE_LINE_WRAP_STORAGE_KEY } from './codeLineWrapPreference'
 
@@ -161,8 +162,8 @@ describe('ControlFlowFields', () => {
     expect(labelInputIn(container, 'Loop Count')).toBeTruthy()
 
     act(() => { setSelectValue(modeSelect, 'foreach') })
-    expect(labelInputIn(container, 'Data Source')).toBeTruthy()
-    expect(labelInputIn(container, 'Row Variable')).toBeTruthy()
+    expect(labelInputIn(container, 'Data source')).toBeTruthy()
+    expect(labelInputIn(container, 'Row variable')).toBeTruthy()
     expect(labelInputIn(container, 'Loop Count')).toBeFalsy()
   })
 
@@ -627,5 +628,95 @@ describe('ActionEditor transaction field', () => {
 
     const labelledById = txInput?.getAttribute('aria-labelledby')
     expect(labelledById ? document.getElementById(labelledById)?.textContent : null).toBe('Transaction')
+  })
+})
+
+describe('ControlFlowFields for_each data source picker', () => {
+  const foreachAction = (source = ''): ScriptActionDefinition => ({
+    name: 'Iterate rows',
+    type: 'control_loop',
+    target: '',
+    control: {
+      for_each: { source, var: 'row' },
+      steps: [],
+    },
+  })
+
+  function setForEachSelect(select: HTMLSelectElement, value: string) {
+    select.value = value
+    select.dispatchEvent(new Event('change', { bubbles: true }))
+  }
+
+  function setForEachInput(input: HTMLInputElement, value: string) {
+    const setter = Object.getOwnPropertyDescriptor(HTMLInputElement.prototype, 'value')?.set
+    setter?.call(input, value)
+    input.dispatchEvent(new Event('input', { bubbles: true }))
+    input.dispatchEvent(new Event('change', { bubbles: true }))
+  }
+
+  it('lists script datasets and shared data grouped in a select and supports selecting an option', async () => {
+    const onUpdate = vi.fn()
+    await act(async () => root.render(
+      <ForEachSourceContext.Provider value={[
+        { name: 'users', group: 'dataset', label: 'users' },
+        { name: 'orders', group: 'shared', label: 'orders' },
+      ]}>
+        <ControlFlowFields action={foreachAction('')} index={0} onUpdate={onUpdate} />
+      </ForEachSourceContext.Provider>,
+    ))
+
+    const select = container.querySelector('select[aria-label="Data source"]') as HTMLSelectElement
+    expect(select).not.toBeNull()
+    expect(Array.from(select.querySelectorAll('optgroup')).map(g => g.label)).toEqual([
+      'Datasets in this script',
+      'Shared data',
+    ])
+    expect(container.querySelector('input[aria-label="Data source name"]')).toBeNull()
+    expect(container.textContent).toContain('Row variable')
+
+    await act(async () => setForEachSelect(select, 'orders'))
+    expect(onUpdate).toHaveBeenCalledWith(
+      0,
+      'control',
+      expect.objectContaining({
+        for_each: { source: 'orders', var: 'row' },
+      }),
+    )
+  })
+
+  it('reveals a custom name input when Other name is selected or when source is not in options', async () => {
+    const onUpdate = vi.fn()
+    await act(async () => root.render(
+      <ForEachSourceContext.Provider value={[{ name: 'users', group: 'dataset', label: 'users' }]}>
+        <ControlFlowFields action={foreachAction('users')} index={0} onUpdate={onUpdate} />
+      </ForEachSourceContext.Provider>,
+    ))
+
+    const select = container.querySelector('select[aria-label="Data source"]') as HTMLSelectElement
+    await act(async () => setForEachSelect(select, '__custom__'))
+    const nameInput = container.querySelector('input[aria-label="Data source name"]') as HTMLInputElement
+    expect(nameInput).not.toBeNull()
+
+    await act(async () => setForEachInput(nameInput, 'external_feed'))
+    expect(onUpdate).toHaveBeenLastCalledWith(
+      0,
+      'control',
+      expect.objectContaining({
+        for_each: { source: 'external_feed', var: 'row' },
+      }),
+    )
+  })
+
+  it('falls back to a plain text Data source input when no known sources exist', async () => {
+    const onUpdate = vi.fn()
+    await act(async () => root.render(
+      <ForEachSourceContext.Provider value={[]}>
+        <ControlFlowFields action={foreachAction('custom_rows')} index={0} onUpdate={onUpdate} />
+      </ForEachSourceContext.Provider>,
+    ))
+
+    expect(container.querySelector('select[aria-label="Data source"]')).toBeNull()
+    const input = container.querySelector('input[aria-label="Data source"]') as HTMLInputElement
+    expect(input.value).toBe('custom_rows')
   })
 })

@@ -346,6 +346,91 @@ describe('InputsPanel', () => {
     expect(container.querySelector('.sr-only[role="status"]')?.textContent).toBe('Binding added for orders.')
   })
 
+  it('Bind adds a run-scoped live table binding when table steps use the alias', async () => {
+    const onBindingsChange = vi.fn()
+    const tableEffective: EffectiveInputsResponse = {
+      editable: true,
+      groups: [
+        {
+          name: 'Workers',
+          group_index: 0,
+          script_id: 's-jobs',
+          script_name: 'JobsScript',
+          data: [
+            {
+              alias: 'jobs',
+              columns: ['order_id'],
+              source: 'missing',
+              uses_table_steps: true,
+            },
+          ],
+          parameters: [],
+        },
+      ],
+    }
+    const jobScript: StoredScript = {
+      id: 's-jobs',
+      name: 'JobsScript',
+      protocol: 'http',
+      version: '1',
+      created_at: '',
+      script: {
+        name: 'JobsScript',
+        version: '1',
+        protocol: 'http',
+        config: { base_url: '' },
+        actions: [
+          {
+            name: 'push_job',
+            type: 'live_table',
+            target: '',
+            params: {
+              alias: 'jobs',
+              operation: 'push',
+              values: { order_id: '1001' },
+            },
+          },
+        ],
+      },
+    }
+    await act(async () => {
+      root.render(
+        <InputsPanel
+          projectId="proj-1"
+          layer="scenario"
+          inherited={tableEffective}
+          bindings={[]}
+          onBindingsChange={onBindingsChange}
+          parameterOverrides={{}}
+          scripts={[jobScript]}
+          capabilities={{ editBindings: true, tableChoices: ['snapshot', 'run', 'project'], editParameters: true }}
+          canManageDataPools
+          canImportRows
+        />,
+      )
+    })
+    await flush()
+
+    await act(async () => {
+      ;(container.querySelector('button[aria-label="Bind jobs"]') as HTMLButtonElement).click()
+    })
+
+    expect(onBindingsChange).toHaveBeenCalledTimes(1)
+    const arg = onBindingsChange.mock.calls[0][0] as ScenarioDataPoolBinding[]
+    expect(arg[arg.length - 1]).toMatchObject({
+      pool_id: '',
+      alias: 'jobs',
+      access_mode: 'live',
+      scope: 'run',
+      selection_strategy: 'manual',
+      live_options: {
+        profile: 'native_queue',
+        seed_policy: 'empty',
+        columns: ['order_id'],
+      },
+    })
+  })
+
   it('read-only capabilities render no actions', async () => {
     await act(async () => {
       root.render(

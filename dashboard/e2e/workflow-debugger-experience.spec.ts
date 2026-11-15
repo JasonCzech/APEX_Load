@@ -214,7 +214,7 @@ test('debugger captures successful evidence, diagnoses runtime failure, repairs 
   await page.screenshot({ path: testInfo.outputPath('debugger-operator-experience.png'), fullPage: true })
   await page.setViewportSize({ width: 1800, height: 1100 })
   await mode.getByRole('button', { name: 'Author', exact: true }).click()
-  await page.getByRole('tab', { name: 'Parameters', exact: true }).click()
+  await page.getByRole('tab', { name: 'Data and parameters', exact: true }).click()
   const paramActions = page.locator('.parameter-workspace-actions')
   await expect(paramActions.getByLabel('New parameter type', { exact: true })).toHaveCount(0)
   await expect(paramActions.getByRole('button', { name: 'Auto Params', exact: true })).toHaveCount(0)
@@ -223,19 +223,19 @@ test('debugger captures successful evidence, diagnoses runtime failure, repairs 
   const addParamDialog = page.getByRole('dialog', { name: 'Add parameter', exact: true })
   await expect(addParamDialog).toBeVisible()
   await expect(addParamDialog.getByLabel('New parameter type', { exact: true })).toBeVisible()
-  await expect(addParamDialog.getByLabel('Import Data File', { exact: true })).toBeVisible()
+  await expect(addParamDialog.getByLabel('Import data file', { exact: true })).toBeVisible()
   await expect(addParamDialog.getByRole('button', { name: 'Auto Params', exact: true })).toBeVisible()
   await expect(addParamDialog.getByRole('button', { name: 'Deep Scan', exact: true })).toBeVisible()
-  await addParamDialog.getByLabel('Parameter Name', { exact: true }).fill('random_region')
+  await addParamDialog.getByLabel('Parameter name', { exact: true }).fill('random_region')
   await addParamDialog.getByLabel('New parameter type', { exact: true }).selectOption('file')
-  await addParamDialog.getByLabel('Iteration Strategy', { exact: true }).selectOption('random')
-  await addParamDialog.getByLabel('Import Data File', { exact: true }).setInputFiles({
+  await addParamDialog.getByLabel('Selection for random_region', { exact: true }).selectOption('random')
+  await addParamDialog.getByLabel('Import data file', { exact: true }).setInputFiles({
     name: 'regions.csv',
     mimeType: 'text/csv',
     buffer: Buffer.from('region\nalpha\nbeta\n'),
   })
   await expect(addParamDialog).toContainText('regions.csv')
-  await addParamDialog.getByRole('button', { name: 'Create Parameter', exact: true }).click()
+  await addParamDialog.getByRole('button', { name: 'Create parameter', exact: true }).click()
   await expect(addParamDialog).toHaveCount(0)
   await expect(page.getByRole('navigation', { name: 'Parameter selection', exact: true }).getByRole('button', { name: /random_region/ })).toHaveAttribute('aria-current', 'true')
   await mode.getByRole('button', { name: 'Debug', exact: true }).click()

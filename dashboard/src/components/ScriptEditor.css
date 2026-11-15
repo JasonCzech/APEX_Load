@@ -7981,13 +7981,19 @@ button.debugger-problem-row:hover {
 .parameter-workspace-toolbar h3 { margin: 0 0 6px; }
 .parameter-workspace-toolbar p { color: var(--text-secondary); margin: 0 0 12px; }
 .parameter-workspace-actions { display: flex; flex-wrap: wrap; align-items: center; gap: 10px; }
-.parameter-workspace-actions [aria-pressed="true"] { border-color: var(--accent); background: var(--bg-hover); }
 .parameter-workspace-layout { display: grid; grid-template-columns: minmax(180px, 230px) minmax(0, 1fr); min-height: 0; flex: 1; overflow: hidden; }
 .parameter-workspace-nav { padding: 16px; overflow-y: auto; border-right: 1px solid var(--border); }
+.parameter-workspace-nav nav + nav { margin-top: 16px; }
+.parameter-workspace-nav h4 { display: flex; justify-content: space-between; margin: 0 0 8px; font-size: 13px; }
+.data-workspace-count { color: var(--text-secondary); font-variant-numeric: tabular-nums; }
 .parameter-workspace-nav label { display: grid; gap: 8px; margin-bottom: 12px; }
 .parameter-workspace-nav button { display: grid; gap: 5px; width: 100%; text-align: left; padding: 12px; margin-bottom: 6px; border: 1px solid var(--border); border-radius: 6px; background: var(--bg-secondary); color: var(--text-primary); }
 .parameter-workspace-nav button[aria-current="true"] { border-color: var(--accent); background: var(--bg-hover); }
 .parameter-workspace-nav small { color: var(--text-secondary); overflow-wrap: anywhere; }
+.dataset-read-explainer { margin: 12px 0; padding: 12px 16px; border: 1px solid var(--border); border-radius: 8px; background: var(--bg-secondary); }
+.dataset-read-explainer dt { font-weight: 600; margin-top: 8px; }
+.dataset-read-explainer dd { margin: 4px 0 0; }
+.parameter-allocation-preview { margin: 12px 0; padding: 12px 16px; border: 1px solid var(--border); border-radius: 8px; background: var(--bg-secondary); }
 .parameter-workspace-detail { overflow: auto; min-width: 0; }
 .parameter-data-selected-heading .panel-title, .parameter-data-selected-heading .cell-mono { text-transform: none; }
 .parameter-workspace-detail .editor-dialog-body { overflow: visible; }

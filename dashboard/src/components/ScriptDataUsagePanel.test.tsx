@@ -3,7 +3,7 @@ import { act } from 'react'
 import { createRoot, type Root } from 'react-dom/client'
 import { afterEach, beforeEach, expect, it, vi } from 'vitest'
 
-import ScriptDataUsagePanel from './ScriptDataUsagePanel'
+import ScriptDataUsagePanel, { ScriptDataAliasDetail } from './ScriptDataUsagePanel'
 import type { DataAliasUsage } from './scriptDataUsageModel'
 import type { ScriptScenarioBindings } from './useScriptScenarioBindings'
 
@@ -62,4 +62,23 @@ it('says when it cannot tell, and checks again on request', async () => {
   expect(retry).toHaveBeenCalled()
   await act(async () => root.render(<ScriptDataUsagePanel usage={usage} saved={false} bindings={bindings({ status: 'idle', byAlias: new Map() })} onSelectStep={() => undefined} />))
   expect(container.textContent).toContain('Save the script, then bind these aliases')
+})
+
+it('renders a single alias detail card with an optional children slot', async () => {
+  await act(async () => root.render(
+    <ScriptDataAliasDetail item={usage[0]} saved bindings={bindings()} onSelectStep={() => undefined}>
+      <div data-testid="native-slot">Native declaration block</div>
+    </ScriptDataAliasDetail>,
+  ))
+  const region = container.querySelector('section[aria-label="Shared data the script reads"]') as HTMLElement
+  expect(region.querySelector('h3')?.textContent).toBe('jobs')
+  expect(container.querySelectorAll('.script-data-alias')).toHaveLength(1)
+  expect(container.querySelector('[data-testid="native-slot"]')?.textContent).toBe('Native declaration block')
+})
+
+it('says a same-named dataset is replaced by a binding', async () => {
+  await act(async () => root.render(
+    <ScriptDataAliasDetail item={usage[0]} saved bindings={bindings()} onSelectStep={() => undefined} alsoDataset />,
+  ))
+  expect(container.textContent).toContain('This script also has a dataset named jobs. A scenario binding with this alias replaces that dataset for the scenario\'s runs.')
 })

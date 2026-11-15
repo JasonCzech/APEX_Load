@@ -4,6 +4,7 @@ import { useActionParameterMenu } from './useActionParameterMenu'
 import { OpenActionBody } from './actionInspectorContext'
 import type { HTTP3ScriptContext } from './httpQUICModel'
 import { useState, useEffect, createContext, useContext, useId, type ReactNode } from 'react'
+import { useForEachSources } from './forEachSourceContext'
 import TabList from './ux/TabList'
 import type { ScriptActionDefinition, ScriptAssertionDefinition, ScriptParameterDefinition, ScriptValidationResponse } from '../types/scripts'
 import type { ActionEditorParameterDraft } from './scriptEditorState'
@@ -633,6 +634,67 @@ interface ControlFlowFieldsProps {
   depth?: number
 }
 
+function ForEachSourceField({ value, onChange }: { value: string; onChange: (value: string) => void }) {
+  const options = useForEachSources()
+  const datasetOptions = options.filter(option => option.group === 'dataset')
+  const sharedOptions = options.filter(option => option.group === 'shared')
+  const matched = options.find(option => option.name.toLowerCase() === value.trim().toLowerCase())
+  const [customMode, setCustomMode] = useState(Boolean(value.trim()) && options.length > 0 && !matched)
+  useEffect(() => {
+    if (matched) setCustomMode(false)
+    else if (value.trim() && options.length > 0) setCustomMode(true)
+  }, [matched, options.length, value])
+  if (options.length === 0) {
+    return (
+      <label>
+        <span>Data source</span>
+        <input aria-label="Data source" value={value} onChange={e => onChange(e.target.value)} placeholder="users" />
+      </label>
+    )
+  }
+  const selectValue = customMode ? '__custom__' : matched ? matched.name : ''
+  return (
+    <>
+      <label>
+        <span>Data source</span>
+        <select
+          aria-label="Data source"
+          value={selectValue}
+          onChange={e => {
+            const next = e.target.value
+            if (next === '__custom__') {
+              setCustomMode(true)
+              if (matched) onChange('')
+              return
+            }
+            setCustomMode(false)
+            onChange(next)
+          }}
+        >
+          <option value="">Select a data source…</option>
+          {datasetOptions.length > 0 && (
+            <optgroup label="Datasets in this script">
+              {datasetOptions.map(option => <option key={`ds:${option.name}`} value={option.name}>{option.label}</option>)}
+            </optgroup>
+          )}
+          {sharedOptions.length > 0 && (
+            <optgroup label="Shared data">
+              {sharedOptions.map(option => <option key={`shared:${option.name}`} value={option.name}>{option.label}</option>)}
+            </optgroup>
+          )}
+          <option value="__custom__">Other name…</option>
+        </select>
+      </label>
+      {customMode && (
+        <label>
+          <span>Data source name</span>
+          <input aria-label="Data source name" value={value} onChange={e => onChange(e.target.value)} placeholder="users" />
+        </label>
+      )}
+    </>
+  )
+}
+
 export function ControlFlowFields({ action, index, onUpdate, depth = 0 }: ControlFlowFieldsProps) {
   const control = (action.control || {}) as Record<string, any>
   const condition = (control.condition || {}) as Record<string, any>
@@ -763,12 +825,9 @@ export function ControlFlowFields({ action, index, onUpdate, depth = 0 }: Contro
 
         {isLoop && loopMode === 'foreach' && (
           <>
+            <ForEachSourceField value={forEach.source || ''} onChange={source => updateForEach({ source })} />
             <label>
-              <span>Data Source</span>
-              <input value={forEach.source || ''} onChange={e => updateForEach({ source: e.target.value })} placeholder="users" />
-            </label>
-            <label>
-              <span>Row Variable</span>
+              <span>Row variable</span>
               <input value={forEach.var || ''} onChange={e => updateForEach({ var: e.target.value })} placeholder="row" />
             </label>
             <div className="control-foreach-hint full-width">Each row binds as {`{{var.${forEach.var || 'row'}.<column>}}`} for the loop body.</div>

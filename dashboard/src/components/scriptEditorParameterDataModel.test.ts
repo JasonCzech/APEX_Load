@@ -3,6 +3,7 @@ import type { ScriptDefinition, ScriptDataSource } from '../types/scripts'
 import { EMPTY_SCRIPT } from './scriptEditorUtils'
 import {
   buildMergedParameterSourceScript,
+  customDelimiterError,
   dataSourceRowMatchesFilter,
   formatDataSourceColumnLabel,
   formatDataSourceDelimiterLabel,
@@ -201,5 +202,24 @@ describe('resolveBuiltinParameterRequest', () => {
     expect(result.parameters[1]).toMatchObject({ name: 'session', type: 'counter', start: 5, step: 1 })
     expect(result.parameters[0]).toEqual({ name: 'user', type: 'list', values: ['a'] })
     expect(parameters).toHaveLength(1)
+  })
+})
+
+describe('custom delimiter helpers', () => {
+  it('recognizes, formats, and validates custom single-character delimiters', () => {
+    const pipe = source({ delimiter: '|', inline_data: 'username|password\nalice|secret' })
+    expect(getDataSourceDelimiterChoice(pipe)).toBe('custom')
+    expect(formatDataSourceDelimiterLabel(pipe)).toBe('Custom (|)')
+    expect(getDataSourceDelimiterValue('custom', ';')).toBe(';')
+
+    expect(customDelimiterError(';')).toBe('')
+    expect(customDelimiterError('')).toBe('Enter a single delimiter character.')
+    expect(customDelimiterError('   ')).toBe('Enter a single delimiter character.')
+    expect(customDelimiterError('||')).toBe('Use a single delimiter character.')
+    expect(customDelimiterError(',')).toBe('Use Comma or Tab for that separator.')
+    expect(customDelimiterError('\t')).toBe('Use Comma or Tab for that separator.')
+    expect(customDelimiterError('\\t')).toBe('Use Comma or Tab for that separator.')
+    expect(customDelimiterError('"')).toBe('Quotes and line breaks cannot be used as a delimiter.')
+    expect(customDelimiterError('\n')).toBe('Quotes and line breaks cannot be used as a delimiter.')
   })
 })

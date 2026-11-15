@@ -1,11 +1,21 @@
 import { ParameterValuePreview } from './ParameterValuePreview'
+import ParameterAllocationPreview from './ParameterAllocationPreview'
 import ParameterRenameInput from './ParameterRenameInput'
 import { hasHeaderRow, isDelimitedDataSource } from './inlineDataCodec'
 import { parameterRemovalImpact, parameterUsages } from './parameterIntegrity'
 import { confirmAction } from './ux/confirmAction'
+import EmptyState from './ux/EmptyState'
 import { buildDslDocument, lineRangeForTargetPath } from './dslJsonPointers'
 import { parameterUsageActionName } from './scriptSidebarModel'
 import { ParameterDatasetWorkspace } from './ParameterDatasetWorkspace'
+import {
+  buildDataWorkspaceNav,
+  filterDataWorkspaceNav,
+  resolveDataWorkspaceSelection,
+  type DataWorkspaceNavItem,
+  type DataWorkspaceSection,
+} from './dataWorkspaceModel'
+import type { DataAliasUsage } from './scriptDataUsageModel'
 import TabList from './ux/TabList'
 import DialogLayer from './ux/DialogLayer'
 import { handleTabKey } from './tabKeyboard'
@@ -21,7 +31,6 @@ import {
   EMPTY_DATA_SOURCE,
   countUniqueColumnValues,
   ensureUniqueParameterName,
-  inferDelimiter,
   parseInlineData,
   sanitizeVarName,
   summarizeInlineData,
@@ -54,12 +63,9 @@ import {
 } from './scriptEditorImportModel'
 import {
   formatDataSourceColumnLabel,
-  getDataSourceDelimiterChoice,
-  getDataSourceDelimiterValue,
   getParameterDataColumnIndexes,
   getSameLineParameterOptions,
   getSameLineParameterSelectOptions,
-  type DataSourceDelimiterChoice,
   type ParameterSameLineOption,
   type ParameterSourceMergeSummary,
 } from './scriptEditorParameterDataModel'
@@ -140,6 +146,17 @@ export interface CreateParameterRequest {
 }
 
 export interface ParameterDataDialogProps {
+  section?: DataWorkspaceSection
+  onSectionChange?: (section: DataWorkspaceSection) => void
+  selectedSharedAlias?: string | null
+  onSelectSharedAlias?: (alias: string | null) => void
+  sharedUsage?: DataAliasUsage[]
+  dataUsage?: DataAliasUsage[]
+  unboundAliases?: ReadonlySet<string>
+  /** Detail for the selected shared alias; the dialog only chooses which alias. */
+  sharedDetail?: ((alias: string) => ReactNode) | null
+  onMoveDatasetToPool?: (index: number) => void
+  moveDatasetBlocker?: (index: number) => string
   onAddDataset?: () => void
   /** Deletes the named parameter. The dialog confirms first when it is referenced. */
   onRemoveParameter?: (name: string) => void
@@ -193,8 +210,33 @@ export interface ParameterDataDialogProps {
   variant?: 'modal' | 'document'
 }
 
+function DataWorkspaceNavButton({
+  item,
+  current,
+  onClick,
+}: {
+  item: DataWorkspaceNavItem
+  current: boolean
+  onClick: () => void
+}) {
+  return (
+    <button type="button" aria-current={current ? 'true' : undefined} onClick={onClick}>
+      <strong>{item.label}</strong>
+      <small>{item.subtitle}</small>
+      {item.badge && <small role="status">{item.badge}</small>}
+    </button>
+  )
+}
+
 export function ParameterDataDialog(props: ParameterDataDialogProps) {
   const {
+  section: controlledSection,
+  onSectionChange,
+  selectedSharedAlias: controlledSharedAlias,
+  onSelectSharedAlias,
+  sharedUsage = [],
+  unboundAliases,
+  sharedDetail = null,
   dataEditorMode,
   dataSourceHistory,
   onAddDataColumn,
@@ -234,8 +276,21 @@ export function ParameterDataDialog(props: ParameterDataDialogProps) {
   variant = 'modal',
 } = props
   const [showAddParameterDialog, setShowAddParameterDialog] = useState(false)
-  const [workspaceView, setWorkspaceView] = useState<'parameters' | 'datasets'>('parameters')
+  const [internalSection, setInternalSection] = useState<DataWorkspaceSection>('parameters')
+  const [internalSharedAlias, setInternalSharedAlias] = useState<string | null>(null)
+  const [userChoseSection, setUserChoseSection] = useState(false)
   const [parameterSearch, setParameterSearch] = useState('')
+  const activeSection = controlledSection ?? internalSection
+  const setActiveSection = (next: DataWorkspaceSection, explicit = true) => {
+    if (explicit) setUserChoseSection(true)
+    if (onSectionChange) onSectionChange(next)
+    else setInternalSection(next)
+  }
+  const activeSharedAlias = controlledSharedAlias !== undefined ? controlledSharedAlias : internalSharedAlias
+  const setActiveSharedAlias = (alias: string | null) => {
+    if (onSelectSharedAlias) onSelectSharedAlias(alias)
+    else setInternalSharedAlias(alias)
+  }
   const dialogRef = useRef<HTMLDivElement | null>(null)
   useModalDialog({
     dialogRef,
@@ -301,9 +356,29 @@ export function ParameterDataDialog(props: ParameterDataDialogProps) {
   }, [onSelectParameter, script.parameters, selectedParameterIdx])
 
   const openAddParameterModal = () => {
-    setWorkspaceView('parameters')
+    setActiveSection('parameters')
     setShowAddParameterDialog(true)
   }
+
+  const nav = useMemo(
+    () => buildDataWorkspaceNav({ script, sharedUsage, unboundAliases }),
+    [script, sharedUsage, unboundAliases],
+  )
+  const shown = useMemo(() => filterDataWorkspaceNav(nav, parameterSearch), [nav, parameterSearch])
+  const selection = useMemo(
+    () => resolveDataWorkspaceSelection(
+      {
+        section: activeSection,
+        parameterIndex: selectedParameterIdx,
+        datasetIndex: openDataEditor,
+        sharedAlias: activeSharedAlias,
+      },
+      nav,
+      { preferNonEmpty: activeSection === 'parameters' && !userChoseSection },
+    ),
+    [activeSection, activeSharedAlias, nav, openDataEditor, selectedParameterIdx, userChoseSection],
+  )
+  const selectedSourceIndexForParameter = findDataSourceIndexByName(script.data_sources, selectedParameter?.data_source)
 
   const dialog = (
       <div
@@ -311,33 +386,75 @@ export function ParameterDataDialog(props: ParameterDataDialogProps) {
         className={`editor-dialog parameter-data-dialog ${variant === 'document' ? 'parameter-data-document' : ''}`}
         role={variant === 'document' ? 'region' : 'dialog'}
         aria-modal={variant === 'document' ? undefined : true}
-        aria-label="Parameters"
+        aria-label="Data and parameters"
       >
         <div className="parameter-workspace-toolbar">
-          <div><h3>Parameters &amp; datasets</h3><p>Define values, allocate rows, and inspect where each parameter is used.</p></div>
+          <div><h3>Data and parameters</h3><p>Define parameters, edit this script&apos;s datasets, and see the shared data its scenarios supply.</p></div>
           <div className="parameter-workspace-actions">
-            <button type="button" className="btn btn-sm btn-secondary" aria-pressed={workspaceView === 'parameters'} onClick={() => setWorkspaceView('parameters')}>Parameters</button>
-            <button type="button" className="btn btn-sm btn-secondary" aria-pressed={workspaceView === 'datasets'} onClick={() => setWorkspaceView('datasets')}>Datasets</button>
             <button type="button" className="btn btn-sm btn-secondary" disabled={!props.canUndoStructure} onClick={props.onUndoStructure}>Undo structural edit</button>
             <button type="button" className="btn btn-sm btn-primary" onClick={openAddParameterModal}>+ Add Parameter</button>
+            {props.onAddDataset && (
+              <button type="button" className="btn btn-sm btn-secondary" onClick={() => { props.onAddDataset!(); setActiveSection('datasets') }}>
+                Add dataset
+              </button>
+            )}
+            {props.onMergeSources && <button type="button" className="btn btn-sm btn-secondary" disabled={!props.mergeSummary?.canMerge} onClick={props.onMergeSources}>Merge compatible sources</button>}
             {props.toolbarActions}
           </div>
         </div>
-        {workspaceView === 'datasets' ? <ParameterDatasetWorkspace {...props} onShowParameter={index => { onSelectParameter(index); setWorkspaceView('parameters') }} /> : <div className="parameter-workspace-layout">
-          <nav className="parameter-workspace-nav" aria-label="Parameter selection">
-            <label>Find parameter<input type="search" autoComplete="off" value={parameterSearch} onChange={event => setParameterSearch(event.target.value)} /></label>
-            {(script.parameters || []).map((parameter, index) => ({ parameter, index })).filter(({ parameter }) => `${parameter.name} ${parameter.type} ${parameter.data_source || ''}`.toLowerCase().includes(parameterSearch.toLowerCase())).map(({ parameter, index }) => (
-              <button type="button" aria-current={index === selectedParameterIdx ? 'true' : undefined} key={index} onClick={() => {
-                onSelectParameter(index)
-                onSelectDataSource(findDataSourceIndexByName(script.data_sources, parameter.data_source))
-              }}>
-                <strong>{parameter.name}</strong><small>{parameter.type} · {parameterUsages(script, parameter.name).length} references</small>
-                <small>{parameter.data_source || 'Generated / inline value'}</small>{parameter.data_source && findDataSourceIndexByName(script.data_sources, parameter.data_source) === null && <small role="status">Missing dataset</small>}
-              </button>
-            ))}
-            {!(script.parameters || []).some(parameter => `${parameter.name} ${parameter.type} ${parameter.data_source || ''}`.toLowerCase().includes(parameterSearch.toLowerCase())) && <p>No matching parameters.</p>}
-          </nav>
+        <div className="parameter-workspace-layout">
+          <div className="parameter-workspace-nav">
+            <label>Find by name<input type="search" autoComplete="off" value={parameterSearch} onChange={event => setParameterSearch(event.target.value)} /></label>
+            <nav aria-label="Parameter selection">
+              <h4>Parameters <span className="data-workspace-count">{nav.counts.parameters}</span></h4>
+              {shown.parameters.map(item => (
+                <DataWorkspaceNavButton
+                  key={item.key}
+                  item={item}
+                  current={selection.section === 'parameters' && selection.parameterIndex === item.index}
+                  onClick={() => {
+                    setActiveSection('parameters')
+                    onSelectParameter(item.index!)
+                    onSelectDataSource(findDataSourceIndexByName(script.data_sources, script.parameters?.[item.index!]?.data_source))
+                  }}
+                />
+              ))}
+              {nav.parameters.length === 0 ? <p>No parameters yet.</p> : shown.parameters.length === 0 && <p>No matching parameters.</p>}
+            </nav>
+            <nav aria-label="Dataset selection">
+              <h4>Datasets <span className="data-workspace-count">{nav.counts.datasets}</span></h4>
+              {shown.datasets.map(item => (
+                <DataWorkspaceNavButton
+                  key={item.key}
+                  item={item}
+                  current={selection.section === 'datasets' && selection.datasetIndex === item.index}
+                  onClick={() => {
+                    setActiveSection('datasets')
+                    onSelectDataSource(item.index!)
+                  }}
+                />
+              ))}
+              {nav.datasets.length === 0 ? <p>No datasets yet.</p> : shown.datasets.length === 0 && <p>No matching datasets.</p>}
+            </nav>
+            <nav aria-label="Shared data selection">
+              <h4>Shared data the script reads <span className="data-workspace-count">{nav.counts.shared}</span></h4>
+              {shown.shared.map(item => (
+                <DataWorkspaceNavButton
+                  key={item.key}
+                  item={item}
+                  current={selection.section === 'shared' && selection.sharedAlias === item.alias}
+                  onClick={() => {
+                    setActiveSection('shared')
+                    setActiveSharedAlias(item.alias ?? null)
+                  }}
+                />
+              ))}
+              {nav.shared.length === 0 ? <p>This script reads no shared data.</p> : shown.shared.length === 0 && <p>No matching shared data.</p>}
+            </nav>
+          </div>
           <div className="parameter-workspace-detail">
+            {selection.section === 'parameters' && (
+              <>
         <div className="editor-dialog-header">
           <div className="parameter-data-selected-heading">
             <h3 className="panel-title">
@@ -369,6 +486,11 @@ export function ParameterDataDialog(props: ParameterDataDialogProps) {
           )}
           <ParameterDataDetail
             onInspectUsage={props.onInspectUsage}
+            onShowUsesInSource={props.onShowUsesInSource}
+            onOpenDataset={() => {
+              setActiveSection('datasets')
+              if (selectedSourceIndexForParameter !== null) onSelectDataSource(selectedSourceIndexForParameter)
+            }}
             dataEditorMode={dataEditorMode}
             dataSourceHistory={dataSourceHistory}
             onAddParameter={openAddParameterModal}
@@ -400,7 +522,41 @@ export function ParameterDataDialog(props: ParameterDataDialogProps) {
             script={script}
           />
         </div>
-        </div></div>}
+              </>
+            )}
+            {selection.section === 'datasets' && (
+              selection.datasetIndex === null
+                ? (
+                  <EmptyState
+                    title="No datasets yet."
+                    hint="A dataset is a table of rows stored in this script."
+                    action={props.onAddDataset && <button type="button" className="btn btn-sm btn-primary" onClick={props.onAddDataset}>Add dataset</button>}
+                  />
+                )
+                : (
+                  <ParameterDatasetWorkspace
+                    {...props}
+                    index={selection.datasetIndex}
+                    onShowParameter={index => {
+                      setActiveSection('parameters')
+                      onSelectParameter(index)
+                      onSelectDataSource(findDataSourceIndexByName(script.data_sources, script.parameters?.[index]?.data_source))
+                    }}
+                  />
+                )
+            )}
+            {selection.section === 'shared' && (
+              !selection.sharedAlias || !sharedDetail
+                ? (
+                  <EmptyState
+                    title="No shared data yet."
+                    hint="Steps that read {{data.alias.column}} from a name this script does not hold, and table steps, appear here."
+                  />
+                )
+                : sharedDetail(selection.sharedAlias)
+            )}
+          </div>
+        </div>
         {showAddParameterDialog && (
           <AddParameterDialog
             canDeepScan={canDeepScan}
@@ -767,6 +923,8 @@ function AddParameterDialog({
 
 interface ParameterDataDetailProps {
   onInspectUsage?: (path: string, parameterName?: string, line?: number) => void
+  onShowUsesInSource?: (name: string) => void
+  onOpenDataset?: () => void
   dataEditorMode: Record<number, 'grid' | 'raw'>
   dataSourceHistory: Record<number, DataSourceHistory>
   onAddDataColumn: (idx: number) => void
@@ -794,6 +952,8 @@ interface ParameterDataDetailProps {
 
 function ParameterDataDetail({
   onInspectUsage,
+  onShowUsesInSource,
+  onOpenDataset,
   dataEditorMode,
   dataSourceHistory,
   onAddDataColumn,
@@ -887,7 +1047,12 @@ function ParameterDataDetail({
 
     return (
       <div className="parameter-data-selected-view">
-        <p className="parameter-scope-note">Shared dataset: {selectedSource.name}. Edits affect {(script.parameters || []).filter(parameter => normalizeParameterDataLookup(parameter.data_source) === normalizeParameterDataLookup(selectedSource.name)).length} parameters. Selected column: <strong>{selectedParameter.column}</strong>. Open Datasets for a wider view.</p>
+        <p className="parameter-scope-note">
+          Shared dataset: {selectedSource.name}. Edits affect {(script.parameters || []).filter(parameter => normalizeParameterDataLookup(parameter.data_source) === normalizeParameterDataLookup(selectedSource.name)).length} parameters. Selected column: <strong>{selectedParameter.column}</strong>.{' '}
+          {onOpenDataset && (
+            <button type="button" className="link-button" onClick={onOpenDataset}>Open the dataset</button>
+          )}
+        </p>
         <ParameterDataEditor
           dataEditorMode={dataEditorMode[selectedSourceIndex] || 'grid'}
           history={dataSourceHistory[selectedSourceIndex]}
@@ -958,6 +1123,11 @@ function ParameterDataDetail({
         return (
           <section role="tabpanel" aria-label="Parameter usage">
             <h4>Usage of <code>{`{{param.${parameterName}}}`}</code></h4>
+            {onShowUsesInSource && (
+              <button type="button" className="btn btn-sm btn-ghost" onClick={() => onShowUsesInSource(parameterName)}>
+                Show uses in DSL
+              </button>
+            )}
             {usages.length > 0 ? (
               <div className="parameter-usage-table-wrap">
                 <table className="parameter-usage-table" data-table-pagination="off">
@@ -1032,7 +1202,7 @@ function ParameterDataDetail({
         <ParameterInfoPanel
           columnIndexes={selectedColumnIndexes}
           dataSources={script.data_sources || []}
-          onUpdateDataSource={onUpdateDataSource}
+          onOpenDataset={onOpenDataset}
           onUpdateParameter={onUpdateParameter}
           parameter={selectedParameter}
           parameters={script.parameters || []}
@@ -1042,6 +1212,7 @@ function ParameterDataDetail({
           selectedSourceIndex={selectedSourceIndex}
           summary={selectedSourceSummary}
         />
+        <ParameterAllocationPreview key={`${selectedParameterIdx}:allocation`} script={script} parameter={selectedParameter} />
       </section>
       {isDataBacked && (
         <section className="parameter-detail-data" aria-label="Parameter data" role="tabpanel" hidden={activeTab !== 'data'}>
@@ -1055,10 +1226,10 @@ function ParameterDataDetail({
 interface ParameterInfoPanelProps {
   columnIndexes: number[]
   dataSources: DataSourceConfig[]
-  onUpdateDataSource: (idx: number, field: keyof DataSourceConfig, value: unknown, trackHistory?: boolean) => void
+  onOpenDataset?: () => void
   onUpdateParameter: (field: keyof ParameterConfig, value: unknown) => void
   parameter: ParameterConfig
-  parameters: ParameterConfig[]
+  parameters?: ParameterConfig[]
   parsed: { columns: string[]; rows: string[][] } | null
   selectedParameterIdx: number | null
   selectedSource: DataSourceConfig | null
@@ -1069,10 +1240,10 @@ interface ParameterInfoPanelProps {
 function ParameterInfoPanel({
   columnIndexes,
   dataSources,
-  onUpdateDataSource,
+  onOpenDataset,
   onUpdateParameter,
   parameter,
-  parameters,
+  parameters = [],
   parsed,
   selectedParameterIdx,
   selectedSource,
@@ -1080,10 +1251,8 @@ function ParameterInfoPanel({
   summary,
 }: ParameterInfoPanelProps) {
   const { catalog } = useDslParameterCatalog()
-  const parameterName = parameter.name || 'Parameter'
   const parameterType = parameter.type || 'list'
   const isDataBacked = parameterType === 'file' || parameterType === 'list'
-  const showsDataMapping = isDataBacked || parameterType === 'host'
   const hasSource = Boolean(selectedSource && selectedSourceIndex !== null)
   const delimited = isDelimitedDataSource(selectedSource)
   const showsStats = isDataBacked && hasSource && Boolean(parsed && summary)
@@ -1131,54 +1300,16 @@ function ParameterInfoPanel({
       </section>
 
       {isDataBacked && selectedSource && selectedSourceIndex !== null && (
-        <section className="parameter-info-group">
-          <h5 className="parameter-info-group-title">Data file</h5>
-          <div className="parameter-data-file-controls parameter-info-file-controls">
-            <label>
-              <span>File Type</span>
-              {delimited ? (
-                <select aria-label={`File Type for ${parameterName}`} value={(selectedSource.type || 'csv').trim().toLowerCase() || 'csv'} onChange={event => onUpdateDataSource(selectedSourceIndex, 'type', event.target.value)}>
-                  <option value="csv">csv</option>
-                  <option value="dat">dat</option>
-                </select>
-              ) : (
-                <span className="parameter-info-readonly cell-mono" aria-label={`File type for ${parameterName}`}>{selectedSource.type}</span>
-              )}
-            </label>
-            {delimited && (
-              <>
-                <label>
-                  <span>Delimiter</span>
-                  <select aria-label={`Delimiter for ${parameterName}`} value={getDataSourceDelimiterChoice(selectedSource)} onChange={event => onUpdateDataSource(selectedSourceIndex, 'delimiter', getDataSourceDelimiterValue(event.target.value as DataSourceDelimiterChoice), true)}>
-                    <option value="auto">Auto ({inferDelimiter(selectedSource) === '\t' ? 'Tab' : 'Comma'})</option>
-                    <option value="comma">Comma</option>
-                    <option value="tab">Tab</option>
-                  </select>
-                </label>
-                <label className="checkbox-label compact parameter-data-header-toggle">
-                  <input
-                    type="checkbox"
-                    aria-label={`First row is header for ${parameterName}`}
-                    checked={hasHeaderRow(selectedSource)}
-                    onChange={event => onUpdateDataSource(selectedSourceIndex, 'first_row_header', event.target.checked)}
-                  />
-                  <span>{hasHeaderRow(selectedSource) ? 'First row is header' : 'No header row'}</span>
-                </label>
-              </>
-            )}
-          </div>
-          {(selectedSource.type || '').trim().toLowerCase() === 'jsonl' && (
-            <div className="parameter-info-fields">
-              <h6>Fields</h6>
-              {Object.keys(selectedSource.fields || {}).length > 0
-                ? <ul>{Object.entries(selectedSource.fields || {}).sort(([a], [b]) => a.localeCompare(b)).map(([column, path]) => <li key={column}><code>{column}</code> ← <code>{path}</code></li>)}</ul>
-                : <p className="parameter-info-help">No field mapping. Columns are the declared columns, or every top-level key of the JSON lines.</p>}
-              <p className="parameter-info-help">JSONL type and field mapping are read-only here. Edit them in the DSL tab.</p>
-            </div>
+        <p className="parameter-scope-note">
+          File type, delimiter, header row and row selection belong to the dataset <code>{selectedSource.name}</code> and apply to every parameter that reads it.
+          {onOpenDataset && (
+            <>
+              {' '}
+              <button type="button" className="link-button" onClick={onOpenDataset}>Open the dataset</button>
+            </>
           )}
-        </section>
+        </p>
       )}
-      {showsDataMapping && selectedSource && <p className="parameter-scope-note">File type, delimiter, and header options affect all {parameters.filter(candidate => normalizeParameterDataLookup(candidate.data_source) === normalizeParameterDataLookup(selectedSource.name)).length} parameters using this dataset.</p>}
       {showsStats && (
         <section className="parameter-info-group">
           <h5 className="parameter-info-group-title">Data Statistics</h5>

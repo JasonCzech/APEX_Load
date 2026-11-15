@@ -28,8 +28,9 @@ test('a linked lease workflow is inserted, replayed against sandbox rows and bou
   expect(stored.script.actions.map(action => action.name)).toEqual(['Publish a job', 'Lease a row from jobs', 'When a row was leased'])
   expect(stored.script.actions[2]).toMatchObject({ control: { condition: { left: '{{var.leased.status}}', op: 'eq', right: 'ok' }, steps: [{ params: { operation: 'ack', lease_ref: 'leased' } }] } })
 
-  await page.getByRole('tab', { name: 'Parameters', exact: true }).click()
-  const data = page.getByRole('region', { name: 'Data this script uses' })
+  await page.getByRole('tab', { name: 'Data and parameters', exact: true }).click()
+  await page.getByRole('navigation', { name: 'Shared data selection' }).getByRole('button').first().click()
+  const data = page.getByRole('region', { name: 'Shared data the script reads' })
   await expect(data).toContainText('Bind in a scenario before running')
 
   // Debug against sandbox rows made from the script, with no JSON.
@@ -66,10 +67,10 @@ test('a linked lease workflow is inserted, replayed against sandbox rows and bou
   await page.reload()
   await editScenarioFromRow(page.locator('.scenario-library-table').getByRole('row').filter({ hasText: 'Shared data authoring run' }), 'Shared data authoring run')
   await page.getByLabel('Scenario builder steps').getByRole('button', { name: /^Data/ }).click()
-  const needs = page.getByRole('region', { name: 'Data the scripts need' })
-  await expect(needs).toContainText('jobsNot bound')
+  const needs = page.getByRole('region', { name: 'Inputs' })
+  await expect(needs).toContainText('Missing — nothing supplies this alias')
   await needs.getByRole('button', { name: 'Bind jobs', exact: true }).click()
-  await expect(needs).toContainText('Bound: live table for this run')
+  await expect(needs).toContainText('Live table for this run')
   await expect(page.getByRole('radio', { name: /^Live table for this run/ })).toBeChecked()
   await page.getByRole('combobox', { name: 'Data pool', exact: true }).selectOption(pool)
   await expect(page.locator('.scenario-data-mismatch')).toHaveCount(0)

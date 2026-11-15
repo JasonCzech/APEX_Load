@@ -504,8 +504,8 @@ process, acknowledge** the update or acknowledgment sits in a block that runs on
 a row was got (**When the row was read**, **When a row was leased**), and your steps go
 in that block before it. A failed iteration leaves the lease to expire, and the row is
 delivered again. A block you save from selected steps keeps its links,
-and inserting it again gives its table steps new result names. The **Parameters** tab
-shows **Data this script uses**: each alias with its columns, table steps, whether it
+and inserting it again gives its table steps new result names. The **Data and parameters** tab
+shows **Shared data the script reads**: each alias with its columns, table steps, whether it
 expects a row each iteration, and which saved scenarios bind it, or "Bind in a
 scenario before running".
 

@@ -27,8 +27,14 @@ import { NO_RESPONSE_ACTION_TYPES, HTTP_RUNTIME_ACTION_TYPES, liveTableFormConte
 import { buildReferenceScope, type InsertionPoint } from './referenceScopeModel'
 import { ReferenceFieldContext, type FieldPath, type ReferenceFieldContextValue } from './referenceFieldContext'
 import { AuthorInsertDialog, type InsertSharedData } from './AuthorInsertDialog'
-import ScriptDataUsagePanel from './ScriptDataUsagePanel'
-import { earlierVariables, scriptActionNames, scriptDataUsage, takenVariableNames, usesTableSteps, withUniqueResultPrefixes, type DataAliasStep } from './scriptDataUsageModel'
+import { ScriptDataAliasDetail } from './ScriptDataUsagePanel'
+import { earlierVariables, scriptActionNames, scriptDataUsage, takenVariableNames, withUniqueResultPrefixes, type DataAliasStep } from './scriptDataUsageModel'
+import { forEachSourceOptions, sharedDataUsage, type DataWorkspaceSection } from './dataWorkspaceModel'
+import { ForEachSourceContext } from './forEachSourceContext'
+import NativeServicesEditor from './NativeServicesEditor'
+import { datasetPoolMoveBlocker } from './datasetPoolMoveModel'
+import { useCanManageDataPools } from './useCanManageDataPools'
+import MoveDatasetToPoolDialog from './MoveDatasetToPoolDialog'
 import { useScriptScenarioBindings } from './useScriptScenarioBindings'
 import { checkFamily, lastStepEvent, replayEventStepKey, replayEventStepPath, replayResolver, type ChecksReplay } from './actionChecksModel'
 import CorrelationReviewDialog from './CorrelationReviewDialog'
@@ -1137,6 +1143,10 @@ export default function ScriptEditor({ scriptId, initialScript, initialAuthoring
   const [replayRunVariablesKey, setReplayRunVariablesKey] = useState(() => replayVariablesKey(undefined))
   const [focusParameterIdx, setFocusParameterIdx] = useState<number | null>(null)
   const [selectedParameterIdx, setSelectedParameterIdx] = useState<number | null>(null)
+  const [dataWorkspaceSection, setDataWorkspaceSection] = useState<DataWorkspaceSection>('parameters')
+  const [selectedSharedAlias, setSelectedSharedAlias] = useState<string | null>(null)
+  const [moveDatasetIndex, setMoveDatasetIndex] = useState<number | null>(null)
+  const canManageDataPools = useCanManageDataPools(projectId || undefined)
   // Holds the pending selection while the Parameterize choice dialog (File vs Built-in Function)
   // is open. Cleared once the user picks a branch.
   const [parameterizeChoice, setParameterizeChoice] = useState<ActionEditorParameterDraft | null>(null)
@@ -1446,7 +1456,7 @@ export default function ScriptEditor({ scriptId, initialScript, initialAuthoring
       { id: 'debug-summary', label: 'Summary', title: 'Debug run summary', closeable: false },
       ...(isBrowserScript ? [{ id: BROWSER_REPLAY_TAB_ID, label: 'Browser Replay', title: 'Browser Replay Cockpit', closeable: false }] : []),
       { id: 'runtime-settings', label: 'Runtime Settings', title: 'Runtime Settings', closeable: false },
-      { id: 'parameter-data', label: 'Parameters', title: 'Parameters', closeable: false },
+      { id: 'parameter-data', label: 'Data and parameters', title: 'Data and parameters', closeable: false },
       // The full imported metadata JSON is not a tab: DSL opens it on
       // demand, so its multi-MB read-only editor never mounts unasked.
       ...(importMetadata ? [{ id: 'imported-metadata' as const, label: 'Source Mapping', title: 'Source Mapping', closeable: false }] : []),
@@ -1680,6 +1690,7 @@ export default function ScriptEditor({ scriptId, initialScript, initialAuthoring
     openCenterTab('parameter-data')
     const sourceIndex = findDataSourceIndexByName(script.data_sources, sourceName)
     if (sourceIndex !== null) {
+      setDataWorkspaceSection('datasets')
       setOpenDataEditor(sourceIndex)
     }
     const parameterIndex = findFirstParameterIndexByDataSource(script.parameters, sourceName)
@@ -2346,6 +2357,7 @@ export default function ScriptEditor({ scriptId, initialScript, initialAuthoring
     const focusedDataSourceIndex = findDataSourceIndexByName(initialScript.data_sources, initialFocusedDataSourceName)
     if (focusedDataSourceIndex !== null) {
       openCenterTab('parameter-data')
+      setDataWorkspaceSection('datasets')
       setOpenDataEditor(focusedDataSourceIndex)
     }
 
@@ -2373,6 +2385,7 @@ export default function ScriptEditor({ scriptId, initialScript, initialAuthoring
   }
 
   const selectParameterData = useCallback((index: number | null) => {
+    if (index !== null) setDataWorkspaceSection('parameters')
     setSelectedParameterIdx(index)
     const parameter = index !== null ? script.parameters?.[index] || null : null
     if (!parameter) {
@@ -7174,7 +7187,10 @@ export default function ScriptEditor({ scriptId, initialScript, initialAuthoring
           : issue.secret ? scriptId ? openProjectSecrets : showSaveAndConfigureSecrets
           : issue.config ? () => openScriptConfiguration(inBaseUrl)
           : used ? () => openActionRow(used)
-          : variable || issue.id.startsWith('readiness:data:') ? () => openCenterTab('parameter-data')
+          : variable || issue.id.startsWith('readiness:data:') ? () => {
+            openCenterTab('parameter-data')
+            if (script.data_sources?.length) setDataWorkspaceSection('datasets')
+          }
           : undefined,
       }
     })
@@ -7827,7 +7843,8 @@ export default function ScriptEditor({ scriptId, initialScript, initialAuthoring
   }
   // The data aliases the script reads or changes, and how saved scenarios bind them.
   const dataUsage = useMemo(() => scriptDataUsage(script), [script])
-  const scenarioDataUsage = useMemo(() => dataUsage.filter(usage => !usage.suppliedByScript || usesTableSteps(usage)), [dataUsage])
+  const scenarioDataUsage = useMemo(() => sharedDataUsage(dataUsage), [dataUsage])
+  const forEachSources = useMemo(() => forEachSourceOptions(script, dataUsage), [dataUsage, script])
   const scenarioBindings = useScriptScenarioBindings(scriptId || undefined, projectId || undefined, scenarioDataUsage.length > 0)
   const unboundAliases = useMemo(() => !scriptId || scenarioBindings.status === 'ready'
     ? new Set(scenarioDataUsage.filter(usage => !scenarioBindings.byAlias.has(usage.alias)).map(usage => usage.alias))
@@ -8092,8 +8109,27 @@ export default function ScriptEditor({ scriptId, initialScript, initialAuthoring
     setError('')
   }
 
+  const openReferenceInDataWorkspace = (reference: string) => {
+    const [root, name] = reference.split('.')
+    if (root === 'param') {
+      const index = (script.parameters || []).findIndex(parameter => parameter.name === name)
+      if (index >= 0) selectParameterData(index)
+    } else {
+      const sourceIndex = findDataSourceIndexByName(script.data_sources, name)
+      if (sourceIndex !== null) {
+        setDataWorkspaceSection('datasets')
+        setOpenDataEditor(sourceIndex)
+      } else {
+        setDataWorkspaceSection('shared')
+        setSelectedSharedAlias(name || null)
+      }
+    }
+    openCenterTab('parameter-data')
+  }
+
   const renderActionInspectorContent = (): ReactNode => (
     activeInspectorScope ? (
+      <ForEachSourceContext.Provider value={forEachSources}>
       <ReferenceFieldContext.Provider value={referenceFieldContext}>
         <CatalogFieldDraftContext.Provider value={catalogFieldDrafts.forAction(activeInspectorScope.key, activeInspectorScope.action, { disabled: saving || savedScriptOpening || jsonDirty, sourcePending: jsonDirty })}>
         <p className="inspector-selection-path" title={`${actionBreadcrumb(script, authorCodeFocus || activeInspectorScope)} (${activeInspectorScope.path})`}>{actionBreadcrumb(script, authorCodeFocus || activeInspectorScope)}<small>{activeInspectorScope.path}</small></p>
@@ -8139,6 +8175,7 @@ export default function ScriptEditor({ scriptId, initialScript, initialAuthoring
         />
         </CatalogFieldDraftContext.Provider>
       </ReferenceFieldContext.Provider>
+      </ForEachSourceContext.Provider>
     ) : null
   )
   // A new table step at the insertion point: what is set before it, and the names in use.
@@ -9031,7 +9068,7 @@ export default function ScriptEditor({ scriptId, initialScript, initialAuthoring
         />
       )
     }
-    if (tabId === 'request-body') return renderStructuredCenterDocument('Request body', activeInspectorScope ? <ReferenceFieldContext.Provider value={referenceFieldContext}><AuraEnvelopeDraftContext.Provider value={auraEnvelopeDrafts.forAction(activeInspectorScope.key, activeInspectorScope.action)}><ActionBodyWorkspace key={activeInspectorScope.path} action={activeInspectorScope.action} index={activeInspectorScope.actionIndex} path={activeInspectorScope.path} parameters={script.parameters || []} script={script} onInspectReference={reference => { if (reference.startsWith('param.') || reference.startsWith('data.')) openCenterTab('parameter-data'); else { setShowFullScriptJson(true); openCenterTab(SCRIPT_JSON_TAB_ID) } }} onUpdate={(field, value) => updatePhaseAction(activeInspectorScope.phase, activeInspectorScope.actionIndex, field, value)} onParameterize={draft => openParameterizeChoice({ ...draft, phase: activeInspectorScope.phase, stepPath: authorCodeFocus?.stepPath })} /></AuraEnvelopeDraftContext.Provider></ReferenceFieldContext.Provider> : <p>Select an action to edit its request body.</p>)
+    if (tabId === 'request-body') return renderStructuredCenterDocument('Request body', activeInspectorScope ? <ReferenceFieldContext.Provider value={referenceFieldContext}><AuraEnvelopeDraftContext.Provider value={auraEnvelopeDrafts.forAction(activeInspectorScope.key, activeInspectorScope.action)}><ActionBodyWorkspace key={activeInspectorScope.path} action={activeInspectorScope.action} index={activeInspectorScope.actionIndex} path={activeInspectorScope.path} parameters={script.parameters || []} script={script} onInspectReference={reference => { if (reference.startsWith('param.') || reference.startsWith('data.')) openReferenceInDataWorkspace(reference); else { setShowFullScriptJson(true); openCenterTab(SCRIPT_JSON_TAB_ID) } }} onUpdate={(field, value) => updatePhaseAction(activeInspectorScope.phase, activeInspectorScope.actionIndex, field, value)} onParameterize={draft => openParameterizeChoice({ ...draft, phase: activeInspectorScope.phase, stepPath: authorCodeFocus?.stepPath })} /></AuraEnvelopeDraftContext.Provider></ReferenceFieldContext.Provider> : <p>Select an action to edit its request body.</p>)
     if (tabId === ACTION_LIST_TAB_ID) return workspaceTab === 'debug' ? null : renderActionListCenterDocument()
     if (tabId !== SCRIPT_JSON_TAB_ID) return null
     return (
@@ -9681,6 +9718,26 @@ export default function ScriptEditor({ scriptId, initialScript, initialAuthoring
         if (sharedAssetsDialog.section === 'saved-blocks') void reloadAuthoringComponents()
         else scenarioBindings.retry()
       }} />}
+      {moveDatasetIndex !== null && projectId && script.data_sources?.[moveDatasetIndex] && (() => {
+        const source = script.data_sources![moveDatasetIndex]
+        return (
+          <MoveDatasetToPoolDialog
+            source={source}
+            projectId={projectId}
+            onClose={() => setMoveDatasetIndex(null)}
+            onMoved={pool => {
+              removeDataSource(source.name)
+              setMoveDatasetIndex(null)
+              setOpenDataEditor(null)
+              setDataWorkspaceSection('shared')
+              setSelectedSharedAlias(source.name)
+              setError('')
+              setSuccess(`Moved ${source.name} to the data pool ${pool.name}. Save the script, then bind ${source.name} in its scenarios.`)
+              scenarioBindings.retry()
+            }}
+          />
+        )
+      })()}
       {secretBindingsOpen && scriptId && projectId && (
         <ScriptSecretBindingsDialog
           scriptId={scriptId}
@@ -10283,6 +10340,11 @@ export default function ScriptEditor({ scriptId, initialScript, initialAuthoring
                 onSave={handleSave}
                 onSelectHTTPTransportTab={setActiveHTTPTransportTab}
                 onSelectSection={selectRuntimeSettingsSection}
+                onOpenDataAlias={alias => {
+                  setDataWorkspaceSection('shared')
+                  setSelectedSharedAlias(alias)
+                  openCenterTab('parameter-data')
+                }}
                 onUpdateField={updateField}
                 onUpdateProtocol={updateProtocol}
                 saveDisabled={saveScriptDisabled}
@@ -10480,13 +10542,47 @@ export default function ScriptEditor({ scriptId, initialScript, initialAuthoring
 
           {centerTabMountTarget('parameter-data') && createPortal(
             <ParameterDataCellDraftProvider onDraftChange={stageParameterDataCellEdit}>
-              {renderStructuredCenterDocument('Parameters', (<>
-                {scenarioDataUsage.length > 0 && <ScriptDataUsagePanel usage={scenarioDataUsage} saved={Boolean(scriptId)} bindings={scenarioBindings} onSelectStep={focusDataStep}
-                  onOpenTable={projectId ? (section, resourceId) => setSharedAssetsDialog({ section, resourceId }) : undefined} />}
+              {renderStructuredCenterDocument('Data and parameters', (
                 <ParameterDataDialog
-              onAddDataset={addParameterDataset}
-              onRemoveParameter={removeParameter}
-              onRemoveDataSource={removeDataSource}
+                  section={dataWorkspaceSection}
+                  onSectionChange={setDataWorkspaceSection}
+                  selectedSharedAlias={selectedSharedAlias}
+                  onSelectSharedAlias={setSelectedSharedAlias}
+                  sharedUsage={scenarioDataUsage}
+                  dataUsage={dataUsage}
+                  unboundAliases={unboundAliases}
+                  onMoveDatasetToPool={projectId && canManageDataPools ? setMoveDatasetIndex : undefined}
+                  moveDatasetBlocker={index => datasetPoolMoveBlocker(script, index)}
+                  sharedDetail={alias => {
+                    const item = scenarioDataUsage.find(usage => usage.alias.toLowerCase() === alias.toLowerCase())
+                    if (!item) return null
+                    return (
+                      <ScriptDataAliasDetail
+                        item={item}
+                        saved={Boolean(scriptId)}
+                        bindings={scenarioBindings}
+                        onSelectStep={focusDataStep}
+                        alsoDataset={item.suppliedByScript}
+                        onOpenTable={projectId ? (section, resourceId) => setSharedAssetsDialog({ section, resourceId }) : undefined}
+                      >
+                        <details open={item.nativeOperations.length > 0}>
+                          <summary>Native code access</summary>
+                          <NativeServicesEditor
+                            alias={item.alias}
+                            declarations={script.config.native_services?.live_tables}
+                            onChange={live_tables => updateField('config.native_services', { ...script.config.native_services, live_tables })}
+                            onOpenRuntimeSettings={() => {
+                              selectRuntimeSettingsSection('script_config')
+                              openCenterTab('runtime-settings')
+                            }}
+                          />
+                        </details>
+                      </ScriptDataAliasDetail>
+                    )
+                  }}
+                  onAddDataset={addParameterDataset}
+                  onRemoveParameter={removeParameter}
+                  onRemoveDataSource={removeDataSource}
               onCreateParameter={createParameterFromDialog}
               onScanAutoParameters={scanForAutoParameters}
               onDeepScan={() => { void runServerParameterization() }}
@@ -10551,11 +10647,11 @@ export default function ScriptEditor({ scriptId, initialScript, initialAuthoring
               openDataEditor={openDataEditor}
               pendingParameterDraft={pendingParameterDraft}
               selectedParameterIdx={selectedParameterIdx}
-              onSelectParameter={selectParameterData}
+              onSelectParameter={setSelectedParameterIdx}
               script={script}
-                variant="document"
-              />
-              </>))}
+              variant="document"
+                />
+              ))}
             </ParameterDataCellDraftProvider>, centerTabMountTarget('parameter-data')!)}
 
           {replayScreenshotSelection && !runtimeVariablesUnavailable && (

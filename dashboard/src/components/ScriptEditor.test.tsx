@@ -100,6 +100,11 @@ const apiMock = {
   listAuthoringComponents: vi.fn(),
   createAuthoringComponent: vi.fn(),
   deleteAuthoringComponent: vi.fn(),
+  getAuthEffectiveAccess: vi.fn(),
+  listDataPools: vi.fn(),
+  createDataPool: vi.fn(),
+  createDataPoolRow: vi.fn(),
+  previewParameterAllocation: vi.fn(),
 }
 
 // A compatible controller echoes the binding it validated: the draft
@@ -622,6 +627,13 @@ describe('ScriptEditor', () => {
     codeMirrorScrollDoms.length = 0
     apiMock.getScript.mockResolvedValue({ script: initialScript })
     apiMock.listScenarios.mockResolvedValue({ scenarios: [] })
+    apiMock.getAuthEffectiveAccess.mockResolvedValue({
+      enabled: true,
+      authenticated: true,
+      resources: [{ id: 'authoring', operations: [{ id: 'manage_data_pools', allowed: true }] }],
+    })
+    apiMock.listDataPools.mockResolvedValue({ data_pools: [], count: 0 })
+    apiMock.previewParameterAllocation.mockResolvedValue({ block_size: 1, blocks: [] })
     apiMock.getScriptAuthoring.mockImplementation(async (id: string, projectId?: string) => authoringFixture((await apiMock.getScript(id)).script, id, projectId))
     apiMock.getScriptSecretStatus.mockResolvedValue({
       script_id: 'script-1',
@@ -2886,13 +2898,13 @@ describe('ScriptEditor', () => {
 
   it('keeps a fixed tab active when the script\'s tab set changes', async () => {
     await act(async () => { root.render(<ScriptEditor initialScript={initialScript} />) })
-    await act(async () => { findCenterTab(container, 'Parameters')?.click() })
-    expect(findCenterTab(container, 'Parameters')?.getAttribute('aria-selected')).toBe('true')
+    await act(async () => { findCenterTab(container, 'Data and parameters')?.click() })
+    expect(findCenterTab(container, 'Data and parameters')?.getAttribute('aria-selected')).toBe('true')
     // A browser script adds its own fixed tabs, which rebuilds the set on offer.
     await act(async () => { root.render(<ScriptEditor initialScript={{ ...initialScript, protocol: 'browser' }} />) })
     await flushReact()
     expect(findCenterTab(container, 'HTTP Conversion')).toBeDefined()
-    expect(findCenterTab(container, 'Parameters')?.getAttribute('aria-selected')).toBe('true')
+    expect(findCenterTab(container, 'Data and parameters')?.getAttribute('aria-selected')).toBe('true')
   })
 
   it('keeps the script documents in fixed center tabs and only the steps in the outline', async () => {
@@ -2912,8 +2924,8 @@ describe('ScriptEditor', () => {
 
     // The script's documents are always there and cannot be closed.
     const tabLabels = Array.from(container.querySelectorAll('.center-tab-button')).map(button => button.textContent?.trim())
-    expect(tabLabels.slice(0, 4)).toEqual(['Action editor', 'DSL', 'Runtime Settings', 'Parameters'])
-    for (const label of ['Action editor', 'DSL', 'Runtime Settings', 'Parameters']) {
+    expect(tabLabels.slice(0, 4)).toEqual(['Action editor', 'DSL', 'Runtime Settings', 'Data and parameters'])
+    for (const label of ['Action editor', 'DSL', 'Runtime Settings', 'Data and parameters']) {
       const tab = findCenterTab(container, label)
       expect(tab?.closest('.center-tab-item')?.querySelector('.center-tab-close')).toBeNull()
       expect(tab?.getAttribute('aria-keyshortcuts')).toBeNull()
@@ -2967,9 +2979,9 @@ describe('ScriptEditor', () => {
 
     // The Parameters tab lists the parameters; its Usage tab shows a table with Action name, Reference, and Line, and clicking an item jumps to the exact DSL element and highlights the parameter.
     await act(async () => {
-      findCenterTab(container, 'Parameters')?.dispatchEvent(new MouseEvent('click', { bubbles: true }))
+      findCenterTab(container, 'Data and parameters')?.dispatchEvent(new MouseEvent('click', { bubbles: true }))
     })
-    const workspace = container.querySelector('[aria-label="Parameters"]')
+    const workspace = container.querySelector('[aria-label="Data and parameters"]')
     const parameterItem = Array.from(workspace?.querySelectorAll<HTMLButtonElement>('nav[aria-label="Parameter selection"] button') || [])
       .find(button => button.textContent?.includes('session_id'))
     await act(async () => {
@@ -3867,14 +3879,14 @@ describe('ScriptEditor', () => {
     })
     expect(findCenterTab(container, 'Source Mapping')?.getAttribute('aria-selected')).toBe('true')
 
-    const parameterLauncher = findCenterTab(container, 'Parameters')
+    const parameterLauncher = findCenterTab(container, 'Data and parameters')
     expect(parameterLauncher).toBeDefined()
     await act(async () => {
       parameterLauncher?.dispatchEvent(new MouseEvent('click', { bubbles: true }))
     })
-    expect(findCenterTab(container, 'Parameters')?.getAttribute('aria-selected')).toBe('true')
-    expect(container.querySelector('[aria-label="Parameters"]')?.textContent).toContain('Parameter: session_id')
-    expect(container.querySelector('[aria-label="Parameters"]')?.textContent).toContain('{{param.session_id}}')
+    expect(findCenterTab(container, 'Data and parameters')?.getAttribute('aria-selected')).toBe('true')
+    expect(container.querySelector('[aria-label="Data and parameters"]')?.textContent).toContain('Parameter: session_id')
+    expect(container.querySelector('[aria-label="Data and parameters"]')?.textContent).toContain('{{param.session_id}}')
   })
 
   it('only exposes the Source Mapping and Metadata JSON center tabs for scripts with actual import metadata', async () => {
@@ -4091,12 +4103,12 @@ describe('ScriptEditor', () => {
       root.render(<ScriptEditor initialScript={initialScript} />)
     })
 
-    expect(findCenterTab(container, 'Parameters')?.getAttribute('aria-selected')).toBe('true')
+    expect(findCenterTab(container, 'Data and parameters')?.getAttribute('aria-selected')).toBe('true')
     expect(Array.from(container.querySelectorAll('.center-tab-button')).map(button => button.textContent?.trim())).toEqual([
       'Action editor',
       'DSL',
       'Runtime Settings',
-      'Parameters',
+      'Data and parameters',
       'Request body',
     ])
     expect(findCenterTab(container, 'Configuration')).toBeUndefined()
@@ -4626,7 +4638,7 @@ describe('ScriptEditor', () => {
     expect(apiMock.getScript).not.toHaveBeenCalled()
     expect(container.textContent).toContain('Action List')
     expect(container.textContent).toContain('Login')
-    expect(findCenterTab(container, 'Parameters')).toBeDefined()
+    expect(findCenterTab(container, 'Data and parameters')).toBeDefined()
     expect(container.textContent).not.toContain('Named Parameters')
 
     const nameInput = Array.from(container.querySelectorAll('input')).find(input => input.placeholder === 'My_Test_Script')
@@ -4640,14 +4652,14 @@ describe('ScriptEditor', () => {
     expect(configPanel?.querySelector('select[aria-label="Protocol"]')).toBeNull()
   })
 
-  it('opens parameter data from the Parameters tab', async () => {
+  it('opens parameter data from the Data and parameters tab', async () => {
     await act(async () => {
       root.render(<ScriptEditor initialScript={initialScript} />)
     })
 
     expect(container.querySelector('.editor-dialog')).toBeNull()
 
-    const parameterButton = findCenterTab(container, 'Parameters')
+    const parameterButton = findCenterTab(container, 'Data and parameters')
     expect(parameterButton).toBeTruthy()
     if (!parameterButton) {
       return
@@ -4681,7 +4693,7 @@ describe('ScriptEditor', () => {
       root.render(<ScriptEditor initialScript={initialScript} />)
     })
 
-    const parameterButton = findCenterTab(container, 'Parameters')
+    const parameterButton = findCenterTab(container, 'Data and parameters')
     expect(parameterButton).toBeTruthy()
     if (!parameterButton) {
       return
@@ -4691,7 +4703,7 @@ describe('ScriptEditor', () => {
       parameterButton.dispatchEvent(new MouseEvent('click', { bubbles: true }))
     })
 
-    const dialog = container.querySelector('[aria-label="Parameters"]')
+    const dialog = container.querySelector('[aria-label="Data and parameters"]')
     const typeSelect = dialog?.querySelector('select[aria-label="Type for session_id"]')
     const readonlyType = dialog?.querySelector('.parameter-type-readonly[aria-label="Type for session_id: Counter"]')
 
@@ -5044,12 +5056,12 @@ describe('ScriptEditor', () => {
       root.render(<ScriptEditor initialScript={initialScript} />)
     })
     await act(async () => {
-      findCenterTab(container, 'Parameters')?.dispatchEvent(new MouseEvent('click', { bubbles: true }))
+      findCenterTab(container, 'Data and parameters')?.dispatchEvent(new MouseEvent('click', { bubbles: true }))
     })
 
-    expect(findCenterTab(container, 'Parameters')?.getAttribute('aria-selected')).toBe('true')
+    expect(findCenterTab(container, 'Data and parameters')?.getAttribute('aria-selected')).toBe('true')
 
-    const parameterWorkspace = container.querySelector('[aria-label="Parameters"]')
+    const parameterWorkspace = container.querySelector('[aria-label="Data and parameters"]')
     const activePanel = container.querySelector('.center-tab-panel.active') as HTMLDivElement | null
     const addButton = Array.from(parameterWorkspace?.querySelectorAll('.parameter-workspace-actions button') || []).find(button =>
       button.textContent?.trim() === '+ Add Parameter',
@@ -5153,7 +5165,7 @@ describe('ScriptEditor', () => {
     })
 
     await act(async () => {
-      findCenterTab(container, 'Parameters')?.dispatchEvent(new MouseEvent('click', { bubbles: true }))
+      findCenterTab(container, 'Data and parameters')?.dispatchEvent(new MouseEvent('click', { bubbles: true }))
     })
     const addButton = Array.from(container.querySelectorAll('.parameter-workspace-actions button')).find(button =>
       button.textContent?.trim() === '+ Add Parameter',
@@ -5677,7 +5689,7 @@ describe('ScriptEditor', () => {
     expect(metadataSection?.textContent).not.toContain('Parameter File Mappings')
     expect(container.querySelector('.imported-parameter-mappings-dialog')).toBeNull()
     await act(async () => {
-      findCenterTab(container, 'Parameters')?.dispatchEvent(new MouseEvent('click', { bubbles: true }))
+      findCenterTab(container, 'Data and parameters')?.dispatchEvent(new MouseEvent('click', { bubbles: true }))
     })
     const openMappingsButton = findButtonByText(container, 'Imported parameter files (1)')
     expect(openMappingsButton).toBeDefined()
@@ -5840,7 +5852,7 @@ describe('ScriptEditor', () => {
     expect(container.textContent).toContain('Parameter substitution')
 
     await act(async () => {
-      findCenterTab(container, 'Parameters')?.dispatchEvent(new MouseEvent('click', { bubbles: true }))
+      findCenterTab(container, 'Data and parameters')?.dispatchEvent(new MouseEvent('click', { bubbles: true }))
     })
     const openMappingListButton = findButtonByText(container, 'Imported parameter files (1)')
     expect(openMappingListButton).toBeTruthy()
@@ -5872,12 +5884,11 @@ describe('ScriptEditor', () => {
 
     expect(container.querySelector('.imported-parameter-mappings-dialog')).toBeNull()
     expect(container.querySelector('.parameter-data-dialog')).not.toBeNull()
-    expect(container.querySelector('.parameter-data-dialog')?.textContent).toContain('Parameter: username')
-    expect(container.querySelector('.parameter-data-dialog')?.textContent).toContain('{{param.username}}')
+    expect(container.querySelector('nav[aria-label="Dataset selection"] button[aria-current="true"]')?.textContent).toContain('users')
+    expect(container.querySelector('section[aria-label="Dataset users"]')).not.toBeNull()
     expect(container.querySelector('.parameter-sidebar-item.selected')?.textContent).toContain('username')
     expect(container.textContent).toContain('users')
-    await activateParameterDataTab(container)
-    expect(container.querySelector('.parameter-data-selected-view')).not.toBeNull()
+    expect(container.querySelector('section[aria-label="Dataset users"] .parameter-grid')).not.toBeNull()
 
     expect(Array.from(container.querySelectorAll('button')).some(button =>
       button.textContent?.trim() === 'Open In Parameter Data',
@@ -6265,9 +6276,7 @@ describe('ScriptEditor', () => {
     expect(infoPanel?.textContent).toContain('Identity')
     expect(infoPanel?.textContent).toContain('Values and selection')
     expect(infoPanel?.textContent).toContain('Allocation')
-    expect(infoPanel?.textContent).toContain('File Type')
-    expect(infoPanel?.textContent).toContain('Delimiter')
-    expect(infoPanel?.textContent).toContain('First row is header')
+    expect(infoPanel?.textContent).toContain('Open the dataset')
     expect(infoPanel?.textContent).toContain('Data Statistics')
 
     const statRows = Array.from(container.querySelectorAll('.parameter-info-stats-table tbody tr'))
@@ -6595,11 +6604,10 @@ describe('ScriptEditor', () => {
     })
 
     expect(container.querySelector('.parameter-data-dialog')).not.toBeNull()
-    expect(container.querySelector('.parameter-data-dialog')?.textContent).toContain('Parameter: username')
-    expect(container.querySelector('.parameter-data-dialog')?.textContent).toContain('{{param.username}}')
-    expect(container.querySelector('.parameter-data-selected-view')).not.toBeNull()
+    expect(container.querySelector('nav[aria-label="Dataset selection"] button[aria-current="true"]')?.textContent).toContain('users')
+    expect(container.querySelector('section[aria-label="Dataset users"]')).not.toBeNull()
+    expect(container.querySelector('section[aria-label="Dataset users"] .parameter-grid')).not.toBeNull()
     expect(container.textContent).toContain('Users.dat')
-    expect(container.querySelector('.parameter-sidebar-item.selected')?.textContent).toContain('username')
     expect(container.textContent).toContain('2 rows · 1 column · Auto: Comma')
     const columnNameInput = container.querySelector('.parameter-grid-head input[aria-label^="Column 1 name"]') as HTMLInputElement | null
     expect(columnNameInput?.value).toBe('username')
@@ -6612,7 +6620,7 @@ describe('ScriptEditor', () => {
       'Row 1, username for users',
       'Row 2, username for users',
     ])
-    expect((container.querySelector('select[aria-label="Delimiter for username"]') as HTMLSelectElement | null)?.value).toBe('auto')
+    expect((container.querySelector('select[aria-label="Delimiter for users"]') as HTMLSelectElement | null)?.value).toBe('auto')
   })
 
   it('saves a focused parameter-grid edit in the exact keyboard-save snapshot and keeps it undoable', async () => {
@@ -6714,7 +6722,7 @@ describe('ScriptEditor', () => {
     expect(container.textContent).toContain('2 rows · 2 columns · Auto: Tab')
     expect((container.querySelector('.parameter-grid-head input[aria-label^="Column 1 name"]') as HTMLInputElement | null)?.value).toBe('username')
     expect(Array.from(container.querySelectorAll('.parameter-grid tbody input')).map(input => (input as HTMLInputElement).value)).toEqual(['alice', 'secret', 'bob', 'hunter2'])
-    expect((container.querySelector('select[aria-label="Delimiter for username"]') as HTMLSelectElement | null)?.value).toBe('auto')
+    expect((container.querySelector('select[aria-label="Delimiter for users"]') as HTMLSelectElement | null)?.value).toBe('auto')
     expect(container.querySelector('.parameter-delimiter-toggle')).toBeNull()
 
     const rawModeButton = Array.from(container.querySelectorAll('button')).find(button => button.textContent?.trim() === 'Raw Mode') as HTMLButtonElement | undefined
@@ -6744,7 +6752,7 @@ describe('ScriptEditor', () => {
 
     expect(Array.from(container.querySelectorAll('.parameter-grid tbody input')).map(input => (input as HTMLInputElement).value)).toEqual(['anna', 'apass', 'ben', 'bpass'])
 
-    const delimiterSelect = container.querySelector('select[aria-label="Delimiter for username"]') as HTMLSelectElement | null
+    const delimiterSelect = container.querySelector('select[aria-label="Delimiter for users"]') as HTMLSelectElement | null
     expect(delimiterSelect).toBeTruthy()
     if (!delimiterSelect) {
       return
@@ -6761,7 +6769,7 @@ describe('ScriptEditor', () => {
     expect(findButtonByText(document.body, 'Apply dataset change')?.disabled).toBe(true)
     await act(async () => { findButtonByText(document.body, 'Cancel')?.click() })
     expect(container.textContent).toContain('2 rows · 2 columns · Auto: Tab')
-    expect((container.querySelector('select[aria-label="Delimiter for username"]') as HTMLSelectElement | null)?.value).toBe('auto')
+    expect((container.querySelector('select[aria-label="Delimiter for users"]') as HTMLSelectElement | null)?.value).toBe('auto')
   })
 
   it('sorts focused data source rows by a selected grid column', async () => {
@@ -13848,7 +13856,7 @@ describe('ScriptEditor', () => {
 
     // Imported parameter files are reviewed from the Parameters tab.
     await act(async () => {
-      findCenterTab(container, 'Parameters')?.dispatchEvent(new MouseEvent('click', { bubbles: true }))
+      findCenterTab(container, 'Data and parameters')?.dispatchEvent(new MouseEvent('click', { bubbles: true }))
     })
     const openMappingsButton = findButtonByText(container, 'Imported parameter files (1)')
     expect(openMappingsButton).toBeDefined()
@@ -17727,7 +17735,7 @@ describe('ScriptEditor', () => {
     await flushReact()
 
     await act(async () => {
-      findButtonByText(container, 'Datasets')?.click()
+      container.querySelector<HTMLButtonElement>('nav[aria-label="Dataset selection"] button')?.click()
     })
     await flushReact()
 
@@ -17743,9 +17751,8 @@ describe('ScriptEditor', () => {
     })
     await flushReact()
 
-    const datasetSelect = container.querySelector<HTMLSelectElement>('select[aria-label="Dataset"]')!
-    expect(datasetSelect.options).toHaveLength(0)
-    expect(container.textContent).toContain('No shared datasets.')
+    expect(container.querySelectorAll('nav[aria-label="Dataset selection"] button')).toHaveLength(0)
+    expect(container.textContent).toContain('No datasets yet.')
   })
 
   it('labels Runtime Settings as author settings in Author', async () => {
@@ -17791,7 +17798,28 @@ describe('ScriptEditor', () => {
     await act(async () => { editButton.click() })
     await flushReact()
 
-    expect(findCenterTab(container, 'Parameters')?.getAttribute('aria-selected')).toBe('true')
+    expect(findCenterTab(container, 'Data and parameters')?.getAttribute('aria-selected')).toBe('true')
     expect(container.querySelector('.parameter-data-dialog')?.textContent).toContain('Parameter: session_id')
+  })
+
+  it('opens a dataset from an imported source review in the Datasets section', async () => {
+    await act(async () => {
+      root.render(
+        <ScriptEditor
+          initialScript={{
+            ...initialScript,
+            data_sources: [
+              { name: 'users', type: 'csv', strategy: 'sequential', inline_data: 'id,username\n1,ada\n', first_row_header: true },
+            ],
+          }}
+          initialFocusedDataSourceName="users"
+        />,
+      )
+    })
+    await flushReact()
+
+    expect(findCenterTab(container, 'Data and parameters')?.getAttribute('aria-selected')).toBe('true')
+    expect(container.querySelector('nav[aria-label="Dataset selection"] button[aria-current="true"]')?.textContent).toContain('users')
+    expect(container.querySelector('section[aria-label="Dataset users"]')).not.toBeNull()
   })
 })
