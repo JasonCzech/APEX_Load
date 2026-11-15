@@ -81,7 +81,10 @@ export default function SoapOverrideTab({ effective, inherited, overridden, over
       resetPath(TIMESTAMP)
       return
     }
-    const ttl = typeof ttlOverride === 'number' && ttlOverride > 0 ? ttlOverride : undefined
+    // The block is one override: Sent over an inherited timestamp keeps the
+    // TTL it inherits instead of falling back to the 300 s default.
+    const inheritedTTL = inheritedTimestamp?.ttl_seconds && inheritedTimestamp.ttl_seconds > 0 ? inheritedTimestamp.ttl_seconds : undefined
+    const ttl = typeof ttlOverride === 'number' && ttlOverride > 0 ? ttlOverride : inheritedTTL
     setPath(TIMESTAMP, next ? (ttl === undefined ? {} : { ttl_seconds: ttl }) : undefined)
   }
   const namespaces = Object.entries(effective.namespaces ?? {})

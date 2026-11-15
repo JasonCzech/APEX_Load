@@ -131,6 +131,29 @@ describe('WebHttpTab', () => {
     expect(last?.network_simulation?.mode).toBeUndefined()
   })
 
+  it('keeps a Custom mode picked in the Mode select after a value is typed and cleared again', () => {
+    let web: WebRuntimeConfig | undefined
+    const setWeb = (next: WebRuntimeConfig | undefined) => {
+      web = next
+      render(web, setWeb)
+    }
+    render(web, setWeb)
+    const field = (label: string, tag: 'input' | 'select') => Array.from(container.querySelectorAll('label'))
+      .find(candidate => candidate.querySelector('span')?.textContent === label)
+      ?.querySelector(tag) as HTMLInputElement & HTMLSelectElement
+    const selectSetter = Object.getOwnPropertyDescriptor(window.HTMLSelectElement.prototype, 'value')!.set!
+    const inputSetter = Object.getOwnPropertyDescriptor(window.HTMLInputElement.prototype, 'value')!.set!
+    selectSetter.call(field('Mode', 'select'), 'custom')
+    act(() => field('Mode', 'select').dispatchEvent(new Event('change', { bubbles: true })))
+    inputSetter.call(field('Latency (ms)', 'input'), '300')
+    act(() => field('Latency (ms)', 'input').dispatchEvent(new Event('input', { bubbles: true })))
+    expect(web?.network_simulation).toEqual({ mode: 'custom', latency_ms: 300 })
+    inputSetter.call(field('Latency (ms)', 'input'), '')
+    act(() => field('Latency (ms)', 'input').dispatchEvent(new Event('input', { bubbles: true })))
+    expect(web?.network_simulation?.mode).toBe('custom')
+    expect(field('Mode', 'select').value).toBe('custom')
+  })
+
   it('writes preset mode when a preset is picked while the network simulation mode inherits', () => {
     const setWeb = vi.fn()
     render(undefined, setWeb)

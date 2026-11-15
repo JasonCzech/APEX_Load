@@ -40,7 +40,17 @@ type DetectedProtocol struct {
 	Warnings                []string            `json:"warnings,omitempty"`
 	RequiredEvidence        []string            `json:"required_evidence,omitempty"`
 	RunnerRequirement       string              `json:"runner_requirement,omitempty"`
+	// ReviewReason names a review_only routing that a script change can
+	// clear, so a review can re-derive the mode from the live draft. Empty
+	// for every other routing.
+	ReviewReason string `json:"review_reason,omitempty"`
 }
+
+// DetectedReviewReasonDatabaseDriver marks a database import routed
+// review_only only because its driver is not linked in this build (decision
+// 4: postgres and sqlite). The import is executable again once the draft's
+// driver is changed to one of them.
+const DetectedReviewReasonDatabaseDriver = "database_driver_not_in_build"
 
 type ReviewArtifact struct {
 	ID                 string           `json:"id"`

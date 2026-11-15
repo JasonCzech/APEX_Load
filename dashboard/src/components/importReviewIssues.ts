@@ -2,7 +2,7 @@ import type { ImportReviewSection } from '../types/scriptImports'
 import type { ReplayPreflight, ScriptActionDefinition, ScriptDefinition, SourceReview } from '../types/scripts'
 import { countLabel } from '../utils/numberFormat'
 import { ADVISORY_CALLOUTS_METADATA_KEY, canonicalSecretName, ENCRYPTED_PROXY_PASSWORD_CODE, executionBlockerCodeBlocks, httpProxyCredentialsActive, proxyCredentialBlockerText } from './proxyCredentialSecrets'
-import { matchingSelectOptionValue } from './protocolRuntimeOptions'
+import { unsupportedDatabaseDriverIssue } from './protocolRuntimeOptions'
 import { replayBlockingKinds } from './replayPreflightUtils'
 import { activeProxyOnlySecretRefs, inactiveProxyOnlySecretNames } from './scriptSecretReferenceModel'
 import { analyzeVariableReadiness } from './variableFlow'
@@ -83,10 +83,8 @@ const PROXY_CREDENTIAL_CODE = 'proxy_credential_unbound:'
 // it clears as soon as the driver is changed to postgres or sqlite.
 const DATABASE_DRIVER_CODE = 'database_driver_unsupported'
 export function unsupportedDatabaseDriverText(script: ScriptDefinition): string {
-  if (script.protocol !== 'database') return ''
-  const driver = (script.config?.database?.driver || '').trim()
-  if (!driver || matchingSelectOptionValue('config.database.driver', driver) !== undefined) return ''
-  return `config.database.driver "${driver}" is not included in this build; choose postgres or sqlite. Replay and runs are refused until the driver is changed in the import settings or the script's runtime settings.`
+  const issue = unsupportedDatabaseDriverIssue(script)
+  return issue ? `${issue}. Replay and runs are refused until the driver is changed in the import settings or the script's runtime settings.` : ''
 }
 /**
  * Whether an issue is a configuration reference. It leads with its

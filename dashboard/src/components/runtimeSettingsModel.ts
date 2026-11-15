@@ -177,11 +177,24 @@ export function isExchangeCaptureApplicable(protocol?: string): boolean {
   return isHTTPProtocol(protocol)
 }
 
+// config.base_url's catalog protocols (pkg/dsl protoBaseURL): the adapters
+// that target it. Messaging, database, network, Appium and Java VUser scripts
+// have none, and the server drops a base URL override for them
+// (fieldApplicableForProtocol("base_url")).
+const BASE_URL_PROTOCOLS: ReadonlySet<string> = new Set(['http', 'soap', 'java_http', 'websocket', 'grpc', 'browser'])
+
 /**
- * WebSocket settings apply to WebSocket scripts and to HTTP scripts, whose ws_*
- * steps (LoadRunner web_websocket_*) run on the same config.websocket values.
- * Mirrors the backend fieldApplicableForProtocol("websocket").
+ * Whether a base URL override applies to a script protocol, as the catalog
+ * filter reads it: the legacy https, web and web_http spellings and the
+ * versioned HTTP aliases are HTTP; an unknown (empty) protocol keeps every field.
  */
+export function isBaseURLApplicable(protocol?: string): boolean {
+  const trimmed = (protocol || '').trim().toLowerCase()
+  if (!trimmed) return true
+  const family = trimmed === 'https' || trimmed === 'web' || trimmed === 'web_http' ? 'http' : runtimeProtocolFamily(trimmed)
+  return BASE_URL_PROTOCOLS.has(family)
+}
+
 /**
  * The Browser Emulation tab (HTTP replay identity and cache simulation) is
  * for HTTP-family groups; a browser group edits the new-user cache toggle
@@ -207,6 +220,11 @@ export function browserReadBrowserEmulation<T extends { cache?: { new_user_each_
   return { cache: kept } as T
 }
 
+/**
+ * WebSocket settings apply to WebSocket scripts and to HTTP scripts, whose ws_*
+ * steps (LoadRunner web_websocket_*) run on the same config.websocket values.
+ * Mirrors the backend fieldApplicableForProtocol("websocket").
+ */
 export function isWebSocketSettingsProtocol(protocol?: string): boolean {
   const family = runtimeProtocolFamily(protocol)
   return family === 'websocket' || family === 'http' || family === 'https' || family === 'web' || family === 'web_http'

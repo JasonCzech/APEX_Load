@@ -1257,3 +1257,44 @@ func TestSOAPExecuteSOAP12AuthoredContentTypeCarriesAction(t *testing.T) {
 		})
 	}
 }
+
+// The evidence copy of an authored header list gets the same SOAP 1.2 action
+// parameter as the wire list, so a failed sample's snapshot shows the
+// Content-Type sent.
+func TestSOAPExecuteSOAP12ActionParameterReachesRedactedHeaderList(t *testing.T) {
+	var seenContentType string
+	ts := httptest.NewServer(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
+		seenContentType = r.Header.Get("Content-Type")
+		// A failed sample keeps a snapshot of the request.
+		w.WriteHeader(http.StatusInternalServerError)
+		_, _ = w.Write([]byte(`<env:Envelope xmlns:env="http://www.w3.org/2003/05/soap-envelope"></env:Envelope>`))
+	}))
+	defer ts.Close()
+	s := &SOAP{}
+	if err := s.Init(context.Background(), map[string]any{"base_url": ts.URL, "soap_version": "1.2"}); err != nil {
+		t.Fatalf("Init returned error: %v", err)
+	}
+	list := protocol.HeaderList{{Name: "Content-Type", Value: "application/soap+xml; charset=utf-8"}}
+	redacted := append(protocol.HeaderList(nil), list...)
+	action := &protocol.Action{
+		Name: "lookup", Target: "/AuthService",
+		Body:               []byte(`<Envelope><Body><Lookup/></Body></Envelope>`),
+		HeaderList:         list,
+		RedactedHeaderList: redacted,
+		SOAP:               &protocol.SOAPActionConfig{Action: "urn:auth#Lookup"},
+	}
+	result, err := s.Execute(context.Background(), action)
+	if err != nil || result == nil || result.Snapshot == nil {
+		t.Fatalf("Execute = %+v, %v", result, err)
+	}
+	want := `application/soap+xml; charset=utf-8; action="urn:auth#Lookup"`
+	if seenContentType != want {
+		t.Fatalf("wire content-type = %q, want %q", seenContentType, want)
+	}
+	if got := result.Snapshot.RequestHeaders["Content-Type"]; got != want {
+		t.Fatalf("snapshot content-type = %q, want the wire value %q", got, want)
+	}
+	if redacted[0].Value != "application/soap+xml; charset=utf-8" {
+		t.Fatalf("authored redacted header list was mutated: %#v", redacted)
+	}
+}

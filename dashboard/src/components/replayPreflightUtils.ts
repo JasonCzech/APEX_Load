@@ -5,6 +5,7 @@ import {
   actionMetadataBool,
 } from './scriptActionHelpers'
 import { analyzeVariableReadiness } from './variableFlow'
+import { unsupportedDatabaseDriverIssue } from './protocolRuntimeOptions'
 import { proxyCredentialBlockerText, withoutProxyCredentials } from './proxyCredentialSecrets'
 import { activeProxyOnlySecretRefs, inactiveProxySecretCheckDetail, withoutInactiveProxySecretNames } from './scriptSecretReferenceModel'
 
@@ -568,9 +569,20 @@ export function buildLocalReplayPreflight(script: ScriptDefinition, variables?: 
     },
   ]
   if (browserRequired) checks.push(browserEvidenceCaptureCheck(script))
+  // As the server's database_driver check (importreview.ReplayMessagingPreflight):
+  // a stored driver this build does not link refuses replay until it is changed.
+  const driverIssue = unsupportedDatabaseDriverIssue(script)
+  if (script.protocol === 'database') {
+    checks.push({
+      id: 'database_driver',
+      label: 'Database driver',
+      status: driverIssue ? 'fail' : 'pass',
+      detail: driverIssue || 'The database driver is included in this build.',
+    })
+  }
 
   return {
-    valid: hasRequiredFields && gateIssues.length === 0 && blockingVariableList.length === 0 && dataWarnings.length === 0,
+    valid: hasRequiredFields && gateIssues.length === 0 && blockingVariableList.length === 0 && dataWarnings.length === 0 && !driverIssue,
     action_count: definitionCount,
     expected_action_count: expectedCount,
     data_source_count: script.data_sources?.length || 0,
@@ -586,7 +598,7 @@ export function buildLocalReplayPreflight(script: ScriptDefinition, variables?: 
     required_secrets: requiredSecretList,
     missing_secrets: requiredSecretList,
     runtime_prerequisites: prerequisites,
-    issues: gateIssues,
+    issues: driverIssue ? [...gateIssues, driverIssue] : gateIssues,
     warnings: placeholderVariableList.length > 0
       ? [...dataWarnings, `variable(s) with no seed or preceding extractor are sent as placeholder text: ${placeholderVariableList.join(', ')}`]
       : dataWarnings,

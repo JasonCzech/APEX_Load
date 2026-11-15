@@ -1,5 +1,5 @@
 import { describe, expect, it } from 'vitest'
-import { archiveReviewOutcome, archiveScriptFidelityReport } from './enterpriseArchiveReviewOutcome'
+import { archiveReviewOutcome, archiveScriptFidelityReport, withEffectiveImportMode } from './enterpriseArchiveReviewOutcome'
 
 function state(protocol = 'http'): Parameters<typeof archiveReviewOutcome>[0] {
   return {
@@ -186,5 +186,29 @@ describe('multi-lane fidelity after a TLS repair', () => {
     item.result!.fidelity_report = original
     expect(outcome(item)).toBe('Needs review')
     expect(archiveScriptFidelityReport(sibling,item.result)?.blockers).toEqual([limitation])
+  })
+})
+
+describe('database driver import gate', () => {
+  const gated = { canonical_source_protocol: 'database', apexload_protocol: 'database', import_mode: 'review_only', confidence: 'high', review_reason: 'database_driver_not_in_build' }
+  const database = (driver: string) => ({ name: 'orders', version: '1.0', protocol: 'database', actions: [], config: { base_url: '', database: { driver } } })
+
+  it('is review only while the draft keeps a driver this build does not link, and executable once it is changed', () => {
+    expect(withEffectiveImportMode(gated, database('odbc'))?.import_mode).toBe('review_only')
+    expect(withEffectiveImportMode(gated, database('postgres'))?.import_mode).toBe('executable')
+    expect(withEffectiveImportMode(gated, database('SQLite3'))?.import_mode).toBe('executable')
+    // Any other review-only routing is not cleared by a driver.
+    const other = { ...gated, review_reason: undefined }
+    expect(withEffectiveImportMode(other, database('postgres'))?.import_mode).toBe('review_only')
+    expect(withEffectiveImportMode(null, database('postgres'))).toBeNull()
+  })
+
+  it('reads the queue outcome from the live driver', () => {
+    const item = state('database')
+    item.result!.detected_protocol = gated
+    item.result!.scripts = [database('odbc')]
+    expect(outcome(item)).toBe('Review only')
+    item.result!.scripts = [database('postgres')]
+    expect(outcome(item)).not.toBe('Review only')
   })
 })

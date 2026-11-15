@@ -194,16 +194,15 @@ func (s *SOAP) Execute(ctx context.Context, action *protocol.Action) (*protocol.
 	// body is never altered.
 	securityXML, evidenceSecurityXML, securityErr := s.securityHeaders()
 	securedBody, inserted := insertSOAPSecurityHeader(preparedBody, securityXML)
-	if securityErr == nil && !inserted {
-		securityErr = errSOAPSecurityNotInsertable
-	}
-	if securityErr != nil {
-		// Fail the action rather than send a request the server can only
-		// reject for missing credentials; nothing goes on the wire.
+	if failure := soapSecurityFailure(securityErr, inserted); failure != "" {
+		// Fail the sample rather than send a request the server can only
+		// reject for missing credentials; nothing goes on the wire. A
+		// WS-Security configuration problem is the sample's failure, reported
+		// on the result like any other failed step, not an adapter error.
 		return &protocol.Result{
 			StartTime:      time.Now(),
 			DependencyType: "soap",
-			ErrorMessage:   securityErr.Error(),
+			ErrorMessage:   failure,
 		}, nil
 	}
 	prepared.Body = securedBody
@@ -1176,6 +1175,19 @@ func applySOAPDefaultsWithDefaultHeaders(action *protocol.Action, version, chars
 	}
 }
 
+// soapSecurityFailure is the failed-sample message for a WS-Security header
+// that could not be built or inserted, or "" when the request can be sent.
+func soapSecurityFailure(buildErr error, inserted bool) string {
+	switch {
+	case buildErr != nil:
+		return buildErr.Error()
+	case !inserted:
+		return errSOAPSecurityNotInsertable.Error()
+	default:
+		return ""
+	}
+}
+
 // addSOAP12ActionParameter carries the SOAP 1.2 action on an authored
 // application/soap+xml Content-Type that has no action parameter. SOAP 1.2
 // has no SOAPAction header, so without the parameter a configured action
@@ -1198,8 +1210,26 @@ func addSOAP12ActionParameter(action *protocol.Action, soapAction string, defaul
 			}
 		}
 	}
-	var list protocol.HeaderList
-	for i, entry := range action.HeaderList {
+	action.HeaderList = soap12HeaderListWithAction(action.HeaderList, soapAction)
+	// The evidence copy of the list (a snapshot's request headers) gets the
+	// parameter the wire list got, with the redacted action when it differs.
+	if len(action.RedactedHeaderList) > 0 {
+		redactedAction := soapAction
+		if action.RedactedSOAP != nil {
+			redactedAction = strings.TrimSpace(action.RedactedSOAP.Action)
+		}
+		if redactedAction != "" {
+			action.RedactedHeaderList = soap12HeaderListWithAction(action.RedactedHeaderList, redactedAction)
+		}
+	}
+}
+
+// soap12HeaderListWithAction returns list with the SOAP 1.2 action parameter
+// added to each application/soap+xml Content-Type entry that lacks one: a copy
+// when anything changes, list itself otherwise.
+func soap12HeaderListWithAction(list protocol.HeaderList, soapAction string) protocol.HeaderList {
+	var updatedList protocol.HeaderList
+	for i, entry := range list {
 		if !strings.EqualFold(strings.TrimSpace(entry.Name), "Content-Type") {
 			continue
 		}
@@ -1207,14 +1237,15 @@ func addSOAP12ActionParameter(action *protocol.Action, soapAction string, defaul
 		if !ok {
 			continue
 		}
-		if list == nil {
-			list = append(protocol.HeaderList(nil), action.HeaderList...)
+		if updatedList == nil {
+			updatedList = append(protocol.HeaderList(nil), list...)
 		}
-		list[i].Value = updated
+		updatedList[i].Value = updated
 	}
-	if list != nil {
-		action.HeaderList = list
+	if updatedList != nil {
+		return updatedList
 	}
+	return list
 }
 
 // effectiveDefaultHeader returns the script default header value the HTTP

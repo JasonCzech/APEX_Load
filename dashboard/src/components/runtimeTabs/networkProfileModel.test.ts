@@ -26,5 +26,7 @@ describe('networkProfileModel', () => {
     // A mode the previous values did not imply was chosen in the Mode select: keep it.
     expect(withImpliedNetworkSimulationMode({ mode: 'custom', latency_ms: 300 }, { mode: 'custom' })).toEqual({ mode: 'custom', latency_ms: 300 })
     expect(withImpliedNetworkSimulationMode({ mode: 'max' }, { mode: 'max', latency_ms: 300 })).toEqual({ mode: 'max' })
+    // A mode picked explicitly stays, even where later values would have implied it.
+    expect(withImpliedNetworkSimulationMode({ mode: 'custom' }, { mode: 'custom', latency_ms: 300 }, true)).toEqual({ mode: 'custom' })
   })
 })

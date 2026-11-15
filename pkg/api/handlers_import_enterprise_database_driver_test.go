@@ -31,6 +31,10 @@ func TestEnterpriseArchiveDatabaseImportFlagsUnlinkedDriverAsBlocker(t *testing.
 			t.Fatalf("%s: status = %d body=%s", tc.source, resp.Code, resp.Body.String())
 		}
 		var result struct {
+			DetectedProtocol struct {
+				ImportMode   string `json:"import_mode"`
+				ReviewReason string `json:"review_reason"`
+			} `json:"detected_protocol"`
 			Script struct {
 				Config struct {
 					Database struct {
@@ -50,8 +54,18 @@ func TestEnterpriseArchiveDatabaseImportFlagsUnlinkedDriverAsBlocker(t *testing.
 		if result.Script.Config.Database.Driver != tc.driver {
 			t.Fatalf("%s: driver = %q, want %q (import preserves the source driver)", tc.source, result.Script.Config.Database.Driver, tc.driver)
 		}
+		wantMode, wantReason := "executable", ""
+		if tc.blocked {
+			wantMode, wantReason = "review_only", "database_driver_not_in_build"
+		}
+		if result.DetectedProtocol.ImportMode != wantMode || result.DetectedProtocol.ReviewReason != wantReason {
+			t.Fatalf("%s: detected_protocol = %+v, want %s/%q", tc.source, result.DetectedProtocol, wantMode, wantReason)
+		}
 		blocked := false
 		for _, suggestion := range result.RepairSuggestions {
+			if suggestion.ID == "protocol:review-artifact" {
+				t.Fatalf("%s: the driver gate is cleared by changing the driver, not by a review artifact: %#v", tc.source, suggestion)
+			}
 			if suggestion.ID == "database:unsupported-driver" {
 				if suggestion.Severity != "blocker" || !strings.Contains(suggestion.Description, `"`+tc.driver+`" is not included in this build`) {
 					t.Fatalf("%s: suggestion = %#v, want a blocker naming the driver", tc.source, suggestion)

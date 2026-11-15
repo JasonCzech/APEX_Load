@@ -8,7 +8,7 @@ import kafkaValidationSource from '../../../pkg/dsl/catalog_kafka_validation.go?
 import type { ScriptDefinition } from '../types/scripts'
 import { BrowserAccessFields } from './BrowserAccessFields'
 import { KafkaRuntimeSection } from './KafkaRuntimeSection'
-import { KAFKA_OAUTH_MODE, PROTOCOL_RUNTIME_SELECT_OPTIONS } from './protocolRuntimeOptions'
+import { KAFKA_OAUTH_MODE, matchingSelectOptionValue, PROTOCOL_RUNTIME_SELECT_OPTIONS, type ProtocolRuntimeSelectPath } from './protocolRuntimeOptions'
 import { JavaHTTPRuntimeSection } from './ScriptRuntimeSettingsProtocolSections'
 
 // Runs in the node environment: Vite serves the Go sources (?raw) only there,
@@ -51,8 +51,18 @@ function catalogPathsWithPrefix(prefix: string): string[] {
 const NOT_OFFERED: Record<string, string[]> = {
   // Empty helper mode is the embedded default; the view offers embedded itself.
   'config.java_http.helper_mode': [''],
-  // sqlite3 is an accepted alias of sqlite; the view offers sqlite itself.
+  // Accepted spellings that run as an offered option (SELECT_VALUE_ALIASES):
+  // pkg/dsl validation and the catalog keep them so stored scripts stay valid,
+  // and the select shows a stored one as the option it runs as. sqlite3 runs
+  // as sqlite, raw as the raw-bytes default, winsock as TCP.
   'config.database.driver': ['sqlite3'],
+  'config.kafka.serialization': ['raw'],
+  'config.network.subprotocol': ['winsock'],
+}
+const NOT_OFFERED_ALIASES: Record<string, Record<string, string>> = {
+  'config.database.driver': { sqlite3: 'sqlite' },
+  'config.kafka.serialization': { raw: '' },
+  'config.network.subprotocol': { winsock: 'tcp' },
 }
 
 describe('protocol runtime select options parity with pkg/dsl', () => {
@@ -68,6 +78,17 @@ describe('protocol runtime select options parity with pkg/dsl', () => {
       if (missing.length) problems.push(`${path}: misses ${missing.join(', ')}`)
     }
     expect(problems).toEqual([])
+  })
+
+  it('shows each accepted spelling it does not offer as the option it runs as', () => {
+    for (const [path, aliases] of Object.entries(NOT_OFFERED_ALIASES)) {
+      expect(Object.keys(aliases).sort(), path).toEqual([...NOT_OFFERED[path]].sort())
+      for (const [stored, runsAs] of Object.entries(aliases)) {
+        expect(catalogOptions(path), path).toContain(stored)
+        expect(matchingSelectOptionValue(path as ProtocolRuntimeSelectPath, stored), `${path} ${stored}`).toBe(runsAs)
+        expect(matchingSelectOptionValue(path as ProtocolRuntimeSelectPath, stored.toUpperCase()), `${path} ${stored}`).toBe(runsAs)
+      }
+    }
   })
 
   it('offers only the sqlite and postgres drivers, the ones the build links', () => {

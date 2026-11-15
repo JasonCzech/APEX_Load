@@ -1259,7 +1259,10 @@ func buildEnterpriseArchiveImportRepairSuggestions(result *enterprisearchive.Con
 		suggestions = append(suggestions, trueClientWeb2RepairSuggestions(summary)...)
 	}
 
-	if result.DetectedProtocol != nil && result.DetectedProtocol.ImportMode != enterprisearchive.ImportModeExecutable {
+	// A database driver gate has its own blocker below and clears by changing
+	// the driver, not by saving a review artifact.
+	if result.DetectedProtocol != nil && result.DetectedProtocol.ImportMode != enterprisearchive.ImportModeExecutable &&
+		result.DetectedProtocol.ReviewReason != enterprisearchive.DetectedReviewReasonDatabaseDriver {
 		combinedJavaVuser := result.DetectedProtocol.ImportMode == enterprisearchive.ImportModeExternalRunnerRequired &&
 			isGovernedJavaVuserDraft(result.Script)
 		fidelityReport := result.FidelityReport.WithoutAdvisoryBlockers()
@@ -1310,9 +1313,9 @@ func buildEnterpriseArchiveImportRepairSuggestions(result *enterprisearchive.Con
 		}
 	}
 
-	// Import preserves an Oracle, MySQL or ODBC source driver and the draft
-	// stays saveable, so the routing is not review-gated; the driver itself is
-	// the blocker. This suggestion describes the converted script of this
+	// Import preserves an Oracle, MySQL or ODBC source driver; the routing is
+	// review_only for that reason alone (decision 4) and the driver is the
+	// blocker. This suggestion describes the converted script of this
 	// response only. The import review's driver blocker and the replay
 	// preflight read the current script, so those clear once the driver is
 	// changed to postgres or sqlite.

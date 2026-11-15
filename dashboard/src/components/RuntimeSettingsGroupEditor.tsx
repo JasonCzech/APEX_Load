@@ -15,7 +15,9 @@ import {
   applyRuntimeOverrideDiff,
   applyRuntimeOverrideEdit,
   formatEffectiveRuntimeField,
+  isBaseURLApplicable,
   isFieldOverridden,
+  isPartialRuntimeDraft,
   isRuntimeProtocolSectionApplicable,
   RUNTIME_PROTOCOL_OVERRIDE_SECTIONS,
   isRuntimeDraftEmpty,
@@ -475,6 +477,9 @@ export default function RuntimeSettingsGroupEditor({
     }
     return true
   }
+  // The base URL applies where a member protocol's adapter targets it (the
+  // catalog's config.base_url protocols); elsewhere the server drops it.
+  const baseURLApplicable = (scopeMount ? applicableProtocols! : [focusGroup?.protocol]).some(protocol => isBaseURLApplicable(protocol))
   // Exchange capture inside the results section records HTTP-family exchanges
   // only; property analytics applies to every protocol.
   const exchangeCaptureApplicable = applicableProtocols && applicableProtocols.length > 0
@@ -646,6 +651,7 @@ export default function RuntimeSettingsGroupEditor({
     return effectiveRuntimeValue(path, { script: focusGroup.scriptConfig, engine: engineDefaults }).provenance
   }
   const overridden = (path: string) => isFieldOverridden(overrides[index], path)
+  const baseURLOverridden = overridden('base_url')
   const overrideValue = (path: string) => overrideFieldValue(overrides[index], path)
   const listedPaths = runtimeOverrideFieldPaths(overrides[index])
   /** This layer's boolean override, or undefined when it sets no value. A
@@ -934,9 +940,10 @@ export default function RuntimeSettingsGroupEditor({
     error_handling: ['error_handling'],
     log: ['log'],
     run_logic: ['run_logic'],
-    // The HTTP cache toggle writes both cache paths (HTTP_CACHE_PATHS), so the
-    // transport row owns simulate_cache too: Clear must not leave half of it.
-    http: ['http', HTTP_CACHE_PATHS[1]],
+    // The HTTP cache toggle writes both cache paths (HTTP_CACHE_PATHS); the
+    // transport row owns simulate_cache only where that toggle wrote it
+    // (httpRowPaths), never because a whole browser_emulation section covers it.
+    http: ['http'],
     websocket: ['websocket'],
     web_runtime: ['web_runtime'],
     browser_config: ['browser'],
@@ -944,12 +951,24 @@ export default function RuntimeSettingsGroupEditor({
     java_vuser: ['java_vuser'],
   }
 
+  // The HTTP transport row also owns simulate_cache when a partial row lists
+  // that leaf, or overrides http.cache_enabled beside it (what the HTTP cache
+  // toggle writes). A v1 row's browser_emulation section is whole: its own row
+  // counts and clears it, and Clear on HTTP must not rewrite it as partial.
+  const rowPaths = (field: RuntimeFieldKey): string[] => {
+    const draftRow = overrides[index]
+    if (field !== 'http' || !isPartialRuntimeDraft(draftRow)) return FIELD_PATHS[field]
+    const leaf = HTTP_CACHE_PATHS[1]
+    const listsLeaf = runtimeOverrideFieldPaths(draftRow).some(path => path === leaf || path.startsWith(`${leaf}.`))
+    return listsLeaf || isFieldOverridden(draftRow, HTTP_CACHE_PATHS[0]) ? [...FIELD_PATHS.http, leaf] : FIELD_PATHS.http
+  }
+
   // Clear returns the row's paths to inherited; every other overridden field —
   // including siblings in the same section — keeps its override.
-  const clearField = (field: RuntimeFieldKey) => resetPaths(...FIELD_PATHS[field])
+  const clearField = (field: RuntimeFieldKey) => resetPaths(...rowPaths(field))
 
   const fieldHasOverride = (field: RuntimeFieldKey): boolean =>
-    FIELD_PATHS[field].some(path => isFieldOverridden(overrides[index], path))
+    rowPaths(field).some(path => isFieldOverridden(overrides[index], path))
 
   // The Java Env editor hands back the whole effective section; only the fields
   // that changed are overridden (a field set back to empty inherits again).
@@ -1241,7 +1260,12 @@ export default function RuntimeSettingsGroupEditor({
 
         {activeTab === 'target' && (
           <>
-            <div className="scenario-browser-grid">
+            {!baseURLApplicable && (
+              <p className="form-hint">{baseURLOverridden
+                ? 'This protocol has no base URL, so the run ignores this override. Reset it to clear it.'
+                : 'This protocol has no base URL: its scripts address their own brokers, databases or hosts.'}</p>
+            )}
+            {(baseURLApplicable || baseURLOverridden) && <div className="scenario-browser-grid">
               {field('base_url', 'Base URL', (
                 <label className="scenario-browser-grid-wide">
                   <span>Base URL</span>
@@ -1258,8 +1282,8 @@ export default function RuntimeSettingsGroupEditor({
                   />
                 </label>
               ), true)}
-            </div>
-            <p className="form-hint">Requests with relative URLs resolve against this base URL. User agent and language are under HTTP Transport → Request Defaults{browserEmulationApplicable ? '; the emulated browser identity is under Browser Emulation' : ''}.</p>
+            </div>}
+            {baseURLApplicable && <p className="form-hint">Requests with relative URLs resolve against this base URL. User agent and language are under HTTP Transport → Request Defaults{browserEmulationApplicable ? '; the emulated browser identity is under Browser Emulation' : ''}.</p>}
             {panelOverrides('target')}
           </>
         )}

@@ -30,6 +30,20 @@ export function effectiveNetworkSimulationMode(sim?: NetworkSimulationConfig | n
   return ''
 }
 
+/** The mode a block's values imply, ignoring its stored mode. */
+function impliedNetworkSimulationMode(values: NetworkSimulationConfig): string {
+  return effectiveNetworkProfileMode({ ...values, mode: undefined })
+}
+
+/**
+ * Whether a stored block's mode reads as picked in the Mode select: its values
+ * do not imply it (a Custom mode with no values yet, say).
+ */
+export function networkSimulationModeChosen(sim?: NetworkSimulationConfig | null): boolean {
+  const mode = (sim?.mode || '').trim()
+  return Boolean(mode) && mode !== impliedNetworkSimulationMode(sim!)
+}
+
 /**
  * A preset, bandwidth or latency typed while the mode inherits writes the mode
  * it implies, so the stored override says how it shapes. Jitter and packet loss
@@ -38,13 +52,12 @@ export function effectiveNetworkSimulationMode(sim?: NetworkSimulationConfig | n
  * Given the block before the edit, a mode those earlier values implied is
  * treated as implied, not chosen: it follows the new values, and goes away
  * (back to Inherit) once nothing implies a mode. A mode picked in the Mode
- * select that the values did not imply is kept.
+ * select (`modeChosen`), or one the values did not imply, is kept.
  */
-export function withImpliedNetworkSimulationMode(sim: NetworkSimulationConfig, previous?: NetworkSimulationConfig | null): NetworkSimulationConfig {
+export function withImpliedNetworkSimulationMode(sim: NetworkSimulationConfig, previous?: NetworkSimulationConfig | null, modeChosen = false): NetworkSimulationConfig {
   const mode = (sim.mode || '').trim()
-  const impliedBy = (values?: NetworkSimulationConfig | null) => (values ? effectiveNetworkProfileMode({ ...values, mode: undefined }) : '')
-  if (mode && (!previous || mode !== impliedBy(previous))) return sim
-  const implied = impliedBy(sim)
+  if (mode && (modeChosen || !previous || mode !== impliedNetworkSimulationMode(previous))) return sim
+  const implied = impliedNetworkSimulationMode(sim)
   if (implied) return { ...sim, mode: implied }
   const rest = { ...sim }
   delete rest.mode

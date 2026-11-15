@@ -17,7 +17,7 @@ import {
 // sources (pkg/dsl/config_catalog.go and pkg/api/import_settings_fields.json)
 // so the fallback cannot drift from what the import POST accepts.
 
-type CatalogEntry = { path: string; group: string; type: string; options?: string[]; protocols: string[]; scopes: string[]; secret: boolean }
+type CatalogEntry = { path: string; group: string; type: string; options?: string[]; protocols: string[]; scopes: string[]; secret: boolean; triState: boolean; defaultTrue: boolean }
 
 function parseCatalog(source: string): CatalogEntry[] {
  const constants: Record<string, string> = {}
@@ -42,6 +42,8 @@ function parseCatalog(source: string): CatalogEntry[] {
    protocols: list(get('Protocols')) || [],
    scopes: list(get('Scopes')) ?? ['<unparsed>'],
    secret: get('Secret') === 'true',
+   triState: get('TriState') === 'true',
+   defaultTrue: get('Default') === 'true',
   })
  }
  return entries
@@ -183,6 +185,16 @@ describe('offline import runtime catalog parity with pkg/dsl/config_catalog.go',
    .filter(field => !(compatible[byPath.get(field.path)!.type] || []).includes(field.type))
    .map(field => `${field.path}: ${field.type} for ${byPath.get(field.path)!.type}`)
   expect(mismatches).toEqual([])
+ })
+
+ // A TriState boolean that defaults on (the adapter runs it when no layer sets
+ // it) must not read an absent value as off.
+ it('marks a catalog TriState boolean that defaults on as three-state offline', () => {
+  const missing = importRuntimeFields
+   .filter(field => field.type === 'boolean' && byPath.get(field.path)?.triState && byPath.get(field.path)?.defaultTrue && !field.triState)
+   .map(field => field.path)
+  expect(missing).toEqual([])
+  expect(importRuntimeFields.find(field => field.path === 'config.websocket.reconnect')?.triState).toBe(true)
  })
 
  it('takes the served options and group over the offline ones once the field list arrives', () => {

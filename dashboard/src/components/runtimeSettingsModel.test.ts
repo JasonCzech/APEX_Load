@@ -1,6 +1,7 @@
 import { describe, expect, it } from 'vitest'
 
 import {
+  isBaseURLApplicable,
   RUNTIME_OVERRIDE_SCHEMA,
   RUNTIME_PROTOCOL_OVERRIDE_SECTIONS,
   isRuntimeProtocolSectionApplicable,
@@ -1052,5 +1053,20 @@ describe('native protocol sections (Phase 4)', () => {
     const stored = runtimeDraftFromOverride({ java_vuser: { action_timeout_ms: 9000 } })!
     expect(upgradeRuntimeDraftToPartial(stored).override_fields).toEqual(['java_vuser.action_timeout_ms'])
     expect(overrideFromRuntimeDraft(stored)).toEqual({ java_vuser: { action_timeout_ms: 9000 } })
+  })
+})
+
+describe('isBaseURLApplicable', () => {
+  it('follows the config.base_url catalog protocols (pkg/dsl protoBaseURL)', async () => {
+    // @ts-expect-error Vitest runs in Node, while the dashboard app intentionally omits Node types.
+    const { readFileSync } = await import('node:fs')
+    const catalog = readFileSync(new URL('../../../pkg/dsl/config_catalog.go', import.meta.url), 'utf8') as string
+    const listed = /\bprotoBaseURL\s*=\s*\[\]string\{([^}]*)\}/.exec(catalog)?.[1] ?? ''
+    const goProtocols = Array.from(listed.matchAll(/"([^"]+)"/g), match => match[1])
+    expect(goProtocols.length).toBeGreaterThan(0)
+    expect(/Path:\s*"config\.base_url",[^}]*?Protocols:\s*protoBaseURL,/.test(catalog)).toBe(true)
+    for (const protocol of goProtocols) expect(isBaseURLApplicable(protocol), protocol).toBe(true)
+    for (const protocol of ['HTTP/2', 'https', 'web', 'web_http', '']) expect(isBaseURLApplicable(protocol), protocol).toBe(true)
+    for (const protocol of ['kafka', 'jms-solace', 'eventhubs', 'database', 'network', 'appium', 'java_vuser']) expect(isBaseURLApplicable(protocol), protocol).toBe(false)
   })
 })

@@ -71,7 +71,10 @@ func BuildImportFidelityReport(result *ConvertResult, files map[string]string, p
 		report.ConvertedFunctions = result.Stats.NativeFunctions + result.Stats.ExternalRequiredFunctions
 		report.ConvertedActions = result.Stats.ConvertedActions
 		report.Warnings = append([]string(nil), result.Warnings...)
-		if result.DetectedProtocol != nil && result.DetectedProtocol.ImportMode != ImportModeExecutable && !javaVuserExternalRunnerPreservesSource(result) {
+		// A database driver gate is not stored as a blocker: the review and the
+		// replay preflight read it from the live driver, so it clears there.
+		if result.DetectedProtocol != nil && result.DetectedProtocol.ImportMode != ImportModeExecutable && !javaVuserExternalRunnerPreservesSource(result) &&
+			result.DetectedProtocol.ReviewReason != DetectedReviewReasonDatabaseDriver {
 			report.Blockers = append(report.Blockers, "Source protocol is classified as "+string(result.DetectedProtocol.ImportMode)+" and cannot be promoted as executable.")
 		}
 		report.Blockers = append(report.Blockers, javaVuserLifecycleFidelityBlockers(result)...)

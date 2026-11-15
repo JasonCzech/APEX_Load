@@ -169,6 +169,8 @@ describe('protocol override field specs parity with pkg/dsl/config_catalog.go', 
     expect(defaultOf('kafka.max_message_bytes')).toBeUndefined()
     expect(defaultOf('eventhubs.auth_type')).toBeUndefined()
     expect(defaultOf('websocket.callback_interval_ms')).toBe(500)
+    // Read from the reconnect entry itself (loadCatalog splits entries), not the next Default in the file.
+    expect(defaultOf('websocket.reconnect')).toBe(true)
   })
 
   it('shows the catalog help for the Solace message VPN', async () => {

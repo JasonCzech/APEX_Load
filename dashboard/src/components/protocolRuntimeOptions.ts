@@ -245,6 +245,18 @@ export const DATABASE_DSN_PLACEHOLDERS: Record<string, string> = {
   postgres: 'postgres://app_user@db.example.test:5432/orders?sslmode=require',
 }
 
+/**
+ * The blocking issue for a database script whose stored driver this build does
+ * not link (decision 4: postgres and sqlite), worded as
+ * dsl.UnsupportedDatabaseDriverIssue words it, or '' when it can run.
+ */
+export function unsupportedDatabaseDriverIssue(script: { protocol?: string; config?: { database?: { driver?: string } } } | null | undefined): string {
+  if (script?.protocol !== 'database') return ''
+  const driver = (script.config?.database?.driver || '').trim()
+  if (!driver || matchingSelectOptionValue('config.database.driver', driver) !== undefined) return ''
+  return `config.database.driver "${driver}" is not included in this build; choose postgres or sqlite`
+}
+
 /** Placeholder for config.database.dsn that the selected driver accepts. */
 export function databaseDSNPlaceholder(driver: string | undefined): string {
   const normalized = (driver || '').trim().toLowerCase()
