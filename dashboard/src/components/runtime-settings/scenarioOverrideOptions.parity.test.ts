@@ -5,6 +5,8 @@ import dslTypesSource from '../../../../pkg/dsl/types.go?raw'
 import httpLimitsSource from '../../../../pkg/protocol/httpcontract/limits.go?raw'
 import { MAX_THINK_TIME_MULTIPLIER } from '../thinkTimeConfig'
 import groupEditorSource from '../RuntimeSettingsGroupEditor.tsx?raw'
+import httpSoapSpecControlSource from '../runtimeTabs/HttpSoapSpecOverrideFields.tsx?raw'
+import errorsLoggingTabSource from '../runtimeTabs/ErrorsLoggingOverrideTab.tsx?raw'
 import { HTTP_VERSION_OPTIONS } from '../httpVersionModel'
 import * as overrideOptions from './scenarioOverrideOptions'
 import {
@@ -99,11 +101,13 @@ describe('scenario override options parity with pkg/dsl', () => {
   // checks above; every option list it maps must be one they cover.
   it('builds every group editor select from a list the parity checks cover', () => {
     // Tri-state booleans (Inherit, true, false) are not enum-backed.
-    const literalValues = [...groupEditorSource.matchAll(/<option\s+value="([^"]+)"/g)].map(match => match[1])
+    // The shared HTTP/SOAP control takes its options from the field specs (httpSoapOverrideFieldSpecs.parity.test.ts).
+    const editorSources = `${groupEditorSource}\n${errorsLoggingTabSource}`
+    const literalValues = [...`${editorSources}\n${httpSoapSpecControlSource}`.matchAll(/<option\s+value="([^"]+)"/g)].map(match => match[1])
       .filter(value => value !== 'true' && value !== 'false')
     expect(literalValues).toEqual([])
     const covered = new Set<unknown>([...Object.values(SCENARIO_OVERRIDE_SELECT_OPTIONS), HTTP_VERSION_OPTIONS])
-    const lists = new Set([...groupEditorSource.matchAll(/\b([A-Z][A-Z0-9_]*_OPTIONS)\b/g)].map(match => match[1]))
+    const lists = new Set([...editorSources.matchAll(/\b([A-Z][A-Z0-9_]*_OPTIONS)\b/g)].map(match => match[1]))
     expect(lists.size).toBeGreaterThan(0)
     const uncovered = [...lists].filter(name => {
       const list = name === 'HTTP_VERSION_OPTIONS' ? HTTP_VERSION_OPTIONS : (overrideOptions as Record<string, unknown>)[name]

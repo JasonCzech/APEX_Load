@@ -177,6 +177,30 @@ describe('ScriptRuntimeSettingsView canonical group rail', () => {
     expect(pill('errors_logging_diagnostics')?.getAttribute('aria-pressed')).toBe('true')
   })
 
+  it('opens the JMS broker target from the Target & identity pill on JMS scripts and keeps that pill active', () => {
+    act(() => {
+      root.render(
+        <AuthorView
+          script={{
+            ...baseScript,
+            protocol: 'jms-solace',
+            config: { base_url: '', jms: { provider: 'solace', broker_url: 'tcps://broker.example.com:55443', destination: 'orders' } },
+          }}
+        />,
+      )
+    })
+
+    act(() => {
+      pill('target_identity')?.click()
+    })
+    const labels = Array.from(container.querySelectorAll('label > span')).map(span => span.textContent)
+    expect(labels).toContain('JMS broker URL')
+    expect(labels).toContain('Solace message VPN')
+    expect(container.querySelector<HTMLInputElement>('input[value="tcps://broker.example.com:55443"]')).toBeTruthy()
+    expect(pill('target_identity')?.getAttribute('aria-pressed')).toBe('true')
+    expect(pill('transport_connections')?.getAttribute('aria-pressed')).toBe('false')
+  })
+
   it('opens the Kafka section on its Security sub-group from the Security pill, with consecutive pill numbers', () => {
     const scrolled: Element[] = []
     const original = Element.prototype.scrollIntoView

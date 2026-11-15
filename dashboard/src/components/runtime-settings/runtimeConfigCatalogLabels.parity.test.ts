@@ -1,7 +1,11 @@
 import { describe, expect, it } from 'vitest'
 import groupEditorSource from '../RuntimeSettingsGroupEditor.tsx?raw'
+import httpSoapSpecControlSource from '../runtimeTabs/HttpSoapSpecOverrideFields.tsx?raw'
+import errorsLoggingTabSource from '../runtimeTabs/ErrorsLoggingOverrideTab.tsx?raw'
+import httpSoapSpecSource from './httpSoapOverrideFieldSpecs.ts?raw'
 import authorSource from '../ScriptRuntimeSettingsView.tsx?raw'
 import authorProtocolSectionsSource from '../ScriptRuntimeSettingsProtocolSections.tsx?raw'
+import authorNativeSectionsSource from '../ScriptRuntimeSettingsNativeSections.tsx?raw'
 import debuggerSource from '../ScriptReplayDebuggerView.tsx?raw'
 import { RUN_EVIDENCE_REDACTION_LABEL } from '../runEvidenceRedactionCopy'
 import { RUNTIME_WORKSPACE_CATEGORIES } from '../runtimeWorkspaceModel'
@@ -26,6 +30,7 @@ import {
 import { CANONICAL_RUNTIME_GROUPS } from './canonicalRuntimeTaxonomy'
 import { effectiveRuntimeFieldLabel, SCRIPT_KEY_PATHS } from './effectiveRuntimeSummaryModel'
 import { PROTOCOL_OVERRIDE_FIELD_SPECS } from './protocolOverrideFieldSpecs'
+import { HTTP_SOAP_OVERRIDE_FIELD_SPECS } from './httpSoapOverrideFieldSpecs'
 
 // Every surface names a setting the way pkg/dsl/config_catalog.go does, read
 // through the generated catalog: the catalog label, or the declared short label
@@ -140,8 +145,11 @@ describe('runtime settings labels come from the generated config catalog', () =>
   })
 
   it('names every scenario group editor field with the catalog label of the path it edits', () => {
-    const calls = Array.from(groupEditorSource.matchAll(/\bfield\('([^']+)', ([^,]+?)(?:, '([a-z]+)')?\)?, /g))
-    expect(calls.length).toBeGreaterThan(80)
+    // The group editor's own fields and those of the tabs split out of it.
+    const calls = Array.from(`${groupEditorSource}\n${errorsLoggingTabSource}`.matchAll(/\b(?:field|renderField)\('([^']+)', ([^,]+?)(?:, '([a-z]+)')?\)?, /g))
+    // The HTTP fields the shared spec control renders take the same catalog label.
+    expect(httpSoapSpecControlSource).toContain('const label = editorRuntimeFieldLabel(spec.path)')
+    expect(calls.length + HTTP_SOAP_OVERRIDE_FIELD_SPECS.filter(spec => !spec.editor).length).toBeGreaterThan(80)
     // base_url takes the protocol's name for it (WebSocket URL, gRPC target),
     // as Author does; the catalog row covers only the HTTP family.
     const handWritten = calls
@@ -152,7 +160,7 @@ describe('runtime settings labels come from the generated config catalog', () =>
 
   it('names every Author field bound to a catalog path with the catalog label', () => {
     const handWritten: string[] = []
-    for (const source of [authorSource, authorProtocolSectionsSource]) {
+    for (const source of [authorSource, authorProtocolSectionsSource, authorNativeSectionsSource]) {
       for (const match of source.matchAll(/<span>([A-Z][^<{}]*)<\/span>/g)) {
         const start = source.lastIndexOf('<label', match.index)
         const end = source.indexOf('</label>', match.index)
@@ -194,7 +202,7 @@ describe('runtime settings labels come from the generated config catalog', () =>
   })
 
   it('takes the proxy mode and auth scheme options of the Author and scenario editors from the shared tables', () => {
-    for (const source of [authorSource, groupEditorSource]) {
+    for (const source of [authorSource, httpSoapSpecSource]) {
       expect(source).toContain('PROXY_MODE_OPTIONS')
       expect(source).toContain('AUTH_TYPE_OPTIONS')
       expect(source).not.toMatch(/<option value="(basic|negotiate_any|system|pac)">/)

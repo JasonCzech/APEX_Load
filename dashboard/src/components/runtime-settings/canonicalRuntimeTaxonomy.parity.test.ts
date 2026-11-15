@@ -9,6 +9,7 @@ import {
 import {
   CANONICAL_RUNTIME_GROUPS,
   CANONICAL_RUNTIME_GROUP_IDS,
+  catalogFieldsForProtocol,
   getCanonicalGroupDestination,
   getCanonicalGroupForPath,
   getCanonicalGroupForSection,
@@ -207,6 +208,30 @@ describe('canonicalRuntimeTaxonomy navigation parity with section availability',
       }
       expect(isLocationInCanonicalGroup(group.id, destination.section, destination.httpTransportTab)).toBe(true)
     }
+  })
+
+  it.each(protocols)('opens a %s pill on a panel that renders one of its group fields, when the protocol has any', protocol => {
+    // Browser scripts keep HTTP transport hidden; their pills land on the HTTP
+    // panels that point to the Browser settings instead.
+    if (protocol === 'browser') return
+    const fields = catalogFieldsForProtocol(protocol, 'author')
+    for (const group of getCanonicalRuntimeGroupsForProtocol(protocol, 'author')) {
+      const rendered = fields
+        .filter(field => field.group === group.id)
+        .map(field => getRuntimeFieldLocation(field.path, protocol))
+        .filter((location): location is NonNullable<typeof location> => location !== null)
+      if (rendered.length === 0) continue
+      const destination = getCanonicalGroupDestination(group.id, protocol)
+      const opensOne = rendered.some(location => location.section === destination.section
+        && (location.section !== 'http' || location.httpTransportTab === destination.httpTransportTab))
+      expect(opensOne, `${group.id} -> ${destination.section}${destination.httpTransportTab ? `/${destination.httpTransportTab}` : ''}`).toBe(true)
+    }
+  })
+
+  it.each(['jms-solace', 'jms-ibmmq', 'jms-servicebus'])('routes Target & identity to the JMS section, which holds the broker URL and destination, for %s', protocol => {
+    expect(getCanonicalGroupDestination('target_identity', protocol)).toEqual({ section: 'jms' })
+    expect(getRuntimeFieldLocation('config.jms.broker_url', protocol)).toEqual({ section: 'jms' })
+    expect(isLocationInCanonicalGroup('target_identity', 'jms')).toBe(true)
   })
 
   it.each(['jms-solace', 'jms-ibmmq', 'jms-servicebus'])('routes Transport & connections to the JMS section for %s', protocol => {

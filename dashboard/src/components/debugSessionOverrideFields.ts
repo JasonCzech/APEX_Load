@@ -1,23 +1,15 @@
 import { CANONICAL_RUNTIME_GROUPS, getCanonicalGroupForPath, getCanonicalRuntimeGroup, type CanonicalRuntimeGroupId } from './runtime-settings/canonicalRuntimeTaxonomy'
 import {
-  AUTH_TYPE_OPTIONS,
   LOG_LEVEL_OPTIONS,
   LOG_MAX_RESPONSE_BYTES,
   MAX_ERROR_RETRIES,
-  MAX_HTTP_CONNS_PER_HOST,
-  MAX_HTTP_REDIRECTS,
-  MAX_HTTP_TIMEOUT_MS,
   MAX_PROTOCOL_TIMEOUT_MS,
   MAX_THINK_TIME_PERCENT,
-  PROXY_MODE_OPTIONS,
   RETRY_BACKOFF_OPTIONS,
-  SOAP_PASSWORD_TYPE_OPTIONS,
-  SOAP_VERSION_OPTIONS,
   THINK_TIME_TYPE_OPTIONS,
-  TLS_VERSION_OPTIONS,
   type OverrideOption,
 } from './runtime-settings/scenarioOverrideOptions'
-import { HTTP_VERSION_OPTIONS } from './httpVersionModel'
+import { HTTP_SOAP_OVERRIDE_FIELD_SPECS } from './runtime-settings/httpSoapOverrideFieldSpecs'
 import { effectiveRuntimeValue, overrideFieldValue } from './runtimeSettingsModel'
 import { isSessionOverridden, promoteSessionOverrides, scriptDefaultHeaderValue, sessionOverridePaths, type DebugSessionOverrideDraft } from './debugSessionOverrides'
 import type { ScriptConfig } from '../types/scripts'
@@ -69,19 +61,42 @@ export interface DebugOverrideFieldSpec {
   explicitEmptyLabel?: string
 }
 
-const HTTP_VERSION_OVERRIDE_OPTIONS: readonly OverrideOption[] = HTTP_VERSION_OPTIONS
-  .filter(option => option.value !== '')
-  .map(option => ({ value: option.value, label: option.label }))
+type AuthoredDebugOverrideField = Omit<DebugOverrideFieldSpec, 'label' | 'group'> & Partial<Pick<DebugOverrideFieldSpec, 'label' | 'group'>>
 
-// Timeouts and max connections per host are omitempty ints where 0 means the
-// engine default (dsl.HTTPConfig), so an override starts at 1. Every upper
-// bound is the one script validation enforces at run start
-// (scenarioOverrideOptions.parity.test.ts ties the constants to the Go limits).
-// A row without a catalog path (the SOAP timestamp presence switch) names its
-// own label and group.
-const AUTHORED_DEBUG_OVERRIDE_FIELDS: readonly (Omit<DebugOverrideFieldSpec, 'label' | 'group'> & Partial<Pick<DebugOverrideFieldSpec, 'label' | 'group'>>)[] = [
+const DEBUG_RENDERED_KINDS: ReadonlySet<string> = new Set<DebugOverrideFieldKind>(['text', 'url', 'number', 'select', 'tri', 'secret', 'username'])
+
+/**
+ * The HTTP and SOAP session fields: every shared spec the debugger offers
+ * (httpSoapOverrideFieldSpecs, `debug`), with its control kind, options and
+ * bounds, so the scenario editor and the debugger state each field once.
+ */
+const HTTP_SOAP_DEBUG_OVERRIDE_FIELDS: readonly AuthoredDebugOverrideField[] = HTTP_SOAP_OVERRIDE_FIELD_SPECS
+  .filter(spec => spec.debug)
+  .flatMap(spec => {
+    if (!DEBUG_RENDERED_KINDS.has(spec.kind)) throw new Error(`debug override field ${spec.path}: the debugger has no ${spec.kind} control`)
+    const field: AuthoredDebugOverrideField = {
+      path: spec.path,
+      kind: spec.kind as DebugOverrideFieldKind,
+      scope: spec.path.startsWith('soap.') ? 'soap' : 'http',
+      ...(spec.options ? { options: spec.options } : {}),
+      ...(spec.min !== undefined ? { min: spec.min } : {}),
+      ...(spec.max !== undefined ? { max: spec.max } : {}),
+      ...(spec.explicitEmptyLabel ? { explicitEmptyLabel: spec.explicitEmptyLabel } : {}),
+      ...(spec.requiresUsernameToken ? { requiresUsernameToken: true } : {}),
+    }
+    // The timestamp block's presence (no catalog path) is switched on or off
+    // just before its lifetime.
+    return spec.path === 'soap.ws_security.timestamp.ttl_seconds'
+      ? [{ path: 'soap.ws_security.timestamp', label: 'WS-Security timestamp', kind: 'presence', group: 'security_proxy_auth', scope: 'soap' }, field]
+      : [field]
+  })
+
+// Think-time and retry upper bounds are the ones script validation enforces at
+// run start (scenarioOverrideOptions.parity.test.ts ties the constants to the
+// Go limits). A row without a catalog path (the SOAP timestamp presence switch)
+// names its own label and group.
+const AUTHORED_DEBUG_OVERRIDE_FIELDS: readonly AuthoredDebugOverrideField[] = [
   { path: 'base_url', kind: 'url', scope: 'target' },
-  { path: 'http.user_agent', kind: 'text', scope: 'http' },
   { path: 'think_time.type', kind: 'select', options: THINK_TIME_TYPE_OPTIONS },
   { path: 'think_time.mean_ms', kind: 'number', min: 0, max: MAX_PROTOCOL_TIMEOUT_MS },
   { path: 'think_time.std_ms', kind: 'number', min: 0, max: MAX_PROTOCOL_TIMEOUT_MS, thinkTimeMode: 'std' },
@@ -91,39 +106,7 @@ const AUTHORED_DEBUG_OVERRIDE_FIELDS: readonly (Omit<DebugOverrideFieldSpec, 'la
   { path: 'think_time.max_ms', kind: 'number', min: 0, max: MAX_PROTOCOL_TIMEOUT_MS },
   { path: 'think_time.multiplier', kind: 'number', min: 0, max: MAX_THINK_TIME_MULTIPLIER, decimal: true },
   { path: 'think_time.limit_ms', kind: 'number', min: 0, max: MAX_PROTOCOL_TIMEOUT_MS },
-  { path: 'http.version', kind: 'select', scope: 'http', options: HTTP_VERSION_OVERRIDE_OPTIONS, explicitEmptyLabel: HTTP_VERSION_OPTIONS[0].label },
-  { path: 'http.request_timeout_ms', kind: 'number', scope: 'http', min: 1, max: MAX_HTTP_TIMEOUT_MS },
-  { path: 'http.connect_timeout_ms', kind: 'number', scope: 'http', min: 1, max: MAX_HTTP_TIMEOUT_MS },
-  { path: 'http.tls_timeout_ms', kind: 'number', scope: 'http', min: 1, max: MAX_HTTP_TIMEOUT_MS },
-  { path: 'http.idle_timeout_ms', kind: 'number', scope: 'http', min: 1, max: MAX_HTTP_TIMEOUT_MS },
-  { path: 'http.max_conns_per_host', kind: 'number', scope: 'http', min: 1, max: MAX_HTTP_CONNS_PER_HOST },
-  { path: 'http.keep_alive', kind: 'tri', scope: 'http' },
-  { path: 'http.tls.min_version', kind: 'select', scope: 'http', options: TLS_VERSION_OPTIONS },
-  { path: 'http.tls.max_version', kind: 'select', scope: 'http', options: TLS_VERSION_OPTIONS },
-  { path: 'http.tls.insecure_skip_verify', kind: 'tri', scope: 'http' },
-  { path: 'http.proxy_mode', kind: 'select', scope: 'http', options: PROXY_MODE_OPTIONS },
-  { path: 'http.proxy.url', kind: 'text', scope: 'http' },
-  // Proxy mode offers PAC script, which validation refuses without a PAC URL.
-  { path: 'http.proxy.pac_url', kind: 'url', scope: 'http' },
-  { path: 'http.proxy.username', kind: 'username', scope: 'http' },
-  { path: 'http.proxy.password', kind: 'secret', scope: 'http' },
-  { path: 'http.auth.type', kind: 'select', scope: 'http', options: AUTH_TYPE_OPTIONS, explicitEmptyLabel: 'None' },
-  { path: 'http.auth.username', kind: 'username', scope: 'http' },
-  { path: 'http.auth.password', kind: 'secret', scope: 'http' },
-  { path: 'http.auth.token', kind: 'secret', scope: 'http' },
-  { path: 'http.auth.domain', kind: 'text', scope: 'http' },
-  { path: 'soap.ws_security.username_token.username', kind: 'username', scope: 'soap' },
-  { path: 'soap.ws_security.username_token.password', kind: 'secret', scope: 'soap' },
-  { path: 'soap.ws_security.username_token.password_type', kind: 'select', scope: 'soap', options: SOAP_PASSWORD_TYPE_OPTIONS, requiresUsernameToken: true },
-  { path: 'soap.ws_security.username_token.nonce', kind: 'tri', scope: 'soap', requiresUsernameToken: true },
-  { path: 'soap.ws_security.username_token.created', kind: 'tri', scope: 'soap', requiresUsernameToken: true },
-  { path: 'soap.ws_security.timestamp', label: 'WS-Security timestamp', kind: 'presence', group: 'security_proxy_auth', scope: 'soap' },
-  // Validation sets no upper bound on the timestamp lifetime.
-  { path: 'soap.ws_security.timestamp.ttl_seconds', kind: 'number', scope: 'soap', min: 1 },
-  { path: 'http.max_redirects', kind: 'number', scope: 'http', min: 0, max: MAX_HTTP_REDIRECTS },
-  { path: 'http.cookies_enabled', kind: 'tri', scope: 'http' },
-  { path: 'soap.version', kind: 'select', scope: 'soap', options: SOAP_VERSION_OPTIONS },
-  { path: 'soap.fault_handling.fail_on_fault', kind: 'tri', scope: 'soap' },
+  ...HTTP_SOAP_DEBUG_OVERRIDE_FIELDS,
   { path: 'error_handling.max_retries', kind: 'number', min: 0, max: MAX_ERROR_RETRIES },
   { path: 'error_handling.retry_delay_ms', kind: 'number', min: 1, max: MAX_PROTOCOL_TIMEOUT_MS },
   { path: 'error_handling.retry_backoff', kind: 'select', options: RETRY_BACKOFF_OPTIONS },

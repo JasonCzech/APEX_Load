@@ -1,5 +1,3 @@
-import PropertyAnalyticsFields from './PropertyAnalyticsFields'
-import { MessageDetailFields } from './MessageDetailFields'
 import { HTTPReplayPolicyFields } from './HTTPReplayPolicyFields'
 import ThinkTimePercentageInputs from './ThinkTimePercentageInputs'
 import TabList from './ux/TabList'
@@ -11,8 +9,6 @@ import { type PacingRateStage as ScriptPacingRateStage, type QuotaPacingConfig, 
 import { inheritedPlaceholder as inh } from './runtimeFieldParsers'
 import {
   EMPTY_RUNTIME_DRAFT,
-  HTTP_VERSION_OPTIONS,
-  formatHTTPVersion,
   applyRuntimeOverrideDiff,
   applyRuntimeOverrideEdit,
   isBaseURLApplicable,
@@ -76,6 +72,8 @@ import {
 } from './httpRequestDefaultsModel'
 import AuthHostsField from './AuthHostsField'
 import SoapOverrideTab from './runtimeTabs/SoapOverrideTab'
+import ErrorsLoggingOverrideTab from './runtimeTabs/ErrorsLoggingOverrideTab'
+import { HttpSoapSpecOverrideFields, type HttpSoapSpecOverrideContext } from './runtimeTabs/HttpSoapSpecOverrideFields'
 import { renderProtocolOverrideFields } from './runtimeTabs/ProtocolOverrideTab'
 import { PROTOCOL_OVERRIDE_TAB_LABELS } from './runtime-settings/protocolOverrideFieldSpecs'
 import { runtimeConfigField } from '../types/generated/runtimeConfigCatalog'
@@ -99,20 +97,16 @@ import {
 } from './runtime-settings/canonicalRuntimeTaxonomy'
 import { describeEffectiveRuntimeSection } from './runtime-settings/effectiveRuntimeSummaryModel'
 import {
-  MaskedTextOverrideInput,
   RuntimeOverrideField,
   RuntimeOverridePanelList,
-  SecretOverrideInput,
   TriStateOverrideSelect,
 } from './runtime-settings/ScenarioOverrideFields'
 import { provenanceLabel } from './runtime-settings/scenarioOverrideValues'
 import { AfterInlineFields } from './runtime-settings/AfterInlineFields'
 import { createInlineOverridePaths } from './runtime-settings/inlineOverridePaths'
 import { useCanonicalGroupPin } from './runtime-settings/useCanonicalGroupPin'
-import { RUN_EVIDENCE_REDACTION_LABEL, RUN_EVIDENCE_REDACTION_NOTE } from './runEvidenceRedactionCopy'
 import {
   ARRIVAL_PROCESS_OPTIONS,
-  AUTH_TYPE_OPTIONS,
   AUTO_TRANSACTIONS_OPTIONS,
   BROWSER_CAPTURE_SCREENSHOTS_OPTIONS,
   BROWSER_DEVICE_PROFILE_OPTIONS,
@@ -121,20 +115,11 @@ import {
   BROWSER_ENGINE_OPTIONS,
   BROWSER_ORIENTATION_OPTIONS,
   BROWSER_QUIC_OPTIONS,
-  LOG_LEVEL_OPTIONS,
-  LOG_MAX_RESPONSE_BYTES,
   MAX_ARRIVAL_BURSTINESS,
-  MAX_HTTP_CONNS_PER_HOST,
-  MAX_HTTP_REDIRECTS,
-  MAX_HTTP_TIMEOUT_MS,
   PACING_TYPE_OPTIONS,
-  PROXY_MODE_OPTIONS,
-  RETRY_BACKOFF_OPTIONS,
-  RETRY_ON_OPTIONS,
   TERMINATION_MODE_OPTIONS,
   THINK_TIME_DISTRIBUTION_OPTIONS,
   THINK_TIME_TYPE_OPTIONS,
-  TLS_VERSION_OPTIONS,
   WORKLOAD_MODEL_OPTIONS,
 } from './runtime-settings/scenarioOverrideOptions'
 import { editorRuntimeFieldLabel as catalogLabel } from './runtime-settings/effectiveRuntimeSummaryModel'
@@ -330,28 +315,6 @@ const PLAIN_BOOL_OVERRIDE_PATHS: ReadonlySet<string> = new Set([
   'pacing.quota.adaptive_aimd',
 ])
 
-/** The select value standing for "override with the empty value" (auto-negotiate, no auth), apart from Inherit. */
-const EXPLICIT_EMPTY_OPTION = '__explicit_empty__'
-
-/** An Inherit option that names what it inherits, as the TLS max version select does. */
-function inheritLabel(inherited?: string): string {
-  return inherited ? `Inherit (${inherited})` : 'Inherit'
-}
-
-/** An Inherit option naming the inherited value by its option label (NTLM, PAC script), not the stored value. */
-function inheritOptionLabel(options: ReadonlyArray<{ value: string; label: string }>, inherited?: string): string {
-  if (!inherited) return inheritLabel()
-  const wanted = inherited.trim().toLowerCase()
-  return inheritLabel(options.find(option => option.value.toLowerCase() === wanted)?.label ?? inherited)
-}
-
-/** A typed timeout: 0 (or less) means "no timeout override" to every protocol, so it returns the field to inherited. */
-function timeoutPatchValue(raw: string): number | undefined {
-  if (raw === '') return undefined
-  const value = Math.trunc(Number(raw))
-  return Number.isFinite(value) && value >= 1 ? value : undefined
-}
-
 /**
  * The leaves that belong to the think time type, which Distribution: Inherit
  * returns to inherited. The multiplier, limit and ignore leaves apply to every
@@ -455,6 +418,12 @@ const QUOTA_NUMBER_FIELDS: ReadonlyArray<[keyof Omit<PacingQuota, 'adaptive_aimd
   ['default_tokens', 'Default tokens', undefined],
   ['headroom_ratio', 'Headroom ratio', 1],
 ]
+
+/** The value at a dot path under `root`, or undefined where a step is missing. */
+function pathValue(root: unknown, path: string): unknown {
+  return path.split('.').reduce<unknown>((node, key) =>
+    (node && typeof node === 'object' ? (node as Record<string, unknown>)[key] : undefined), root)
+}
 
 function hasValue(value: unknown): boolean {
   return value !== undefined && value !== null && value !== '' && !(Array.isArray(value) && value.length === 0)
@@ -941,13 +910,6 @@ export default function RuntimeSettingsGroupEditor({
 
   const patchPacing = (next: Partial<PacingSettings>) => editSection('pacing', next)
 
-  const toggleLogOption = (option: string, on: boolean) => {
-    const current = effectiveLog.extended_options ?? []
-    const nextOptions = on ? Array.from(new Set([...current, option])) : current.filter(o => o !== option)
-    patchLog({ extended_options: nextOptions })
-  }
-
-  const patchLog = (next: Partial<LogSettings>) => editSection('log', next)
   const patchRunLogic = (next: Partial<RunLogicSettings>) => editSection('run_logic', next)
   // Open workloads require TPS pacing at a positive rate, so choosing Open
   // also overrides pacing to TPS where the effective pacing is not.
@@ -960,22 +922,6 @@ export default function RuntimeSettingsGroupEditor({
       if (Object.keys(pacingPatch).length > 0) next = applyRuntimeOverrideEdit(next, 'pacing', pacingPatch)
     }
     commit(next)
-  }
-  const patchErrorHandling = (next: Partial<ErrorHandlingSettings>) => editSection('error_handling', next)
-  // retry_on is one override leaf: a toggle writes the whole effective list. An
-  // empty list is no filter (the engine retries every failed step), so the last
-  // ticked condition cannot be unticked on its own: the user picks
-  // 'Any error (no filter)' explicitly, or sets Max retries to 0 to stop retrying.
-  const effectiveRetryOn = (effectiveError.retry_on ?? []).map(condition => condition.trim().toLowerCase())
-  const retryOnAnyError = effectiveRetryOn.length === 0
-  const writeRetryOn = (next: string[]) => {
-    if (next.length === 0 && !(inheritedError.retry_on?.length)) resetPaths('error_handling.retry_on')
-    else commit(setOverrideField(overrides[index], 'error_handling.retry_on', next))
-  }
-  const toggleRetryOn = (condition: string, on: boolean) => {
-    const next = on ? Array.from(new Set([...effectiveRetryOn, condition])) : effectiveRetryOn.filter(item => item !== condition)
-    if (next.length === 0) return
-    writeRetryOn(next)
   }
   const patchBrowserConfig = (next: Partial<BrowserSettings>) => editSection('browser', next)
   const patchBrowserEmulation = (next: Partial<BrowserEmulationSettings>) => editSection('browser_emulation', next)
@@ -1375,15 +1321,29 @@ export default function RuntimeSettingsGroupEditor({
     </>
   )
 
-  const patchProxy = (next: Partial<NonNullable<NonNullable<ScenarioRuntimeSettingsDraft['http']>['proxy']>>) => {
-    patchHttp({ proxy: next })
-  }
   const tlsMaxVersionWarning = getTlsMaxVersionHttp3Warning(effectiveHttp.version, effectiveHttp.tls?.max_version, focusGroup.protocol)
-  const patchTls = (next: Partial<NonNullable<NonNullable<ScenarioRuntimeSettingsDraft['http']>['tls']>>) => {
-    patchHttp({ tls: next })
-  }
   const patchAuth = (next: Partial<NonNullable<NonNullable<ScenarioRuntimeSettingsDraft['http']>['auth']>>) => {
     patchHttp({ auth: next })
+  }
+
+  // The HTTP fields the shared spec control renders (httpSoapOverrideFieldSpecs):
+  // the lower layers' value comes from the materialized inherited section, as
+  // every other HTTP control reads it.
+  const inheritedHttpSoap = { http: inheritedHttp, soap: inheritedSoap }
+  const effectiveHttpSoap = { http: effectiveHttp, soap: effectiveSoap }
+  const httpSpecContext: HttpSoapSpecOverrideContext = {
+    overridden,
+    overrideValue,
+    boolOverride,
+    stringOverride,
+    triInherited: (path, inheritedValue, effectiveValue) => triInherited(path, inheritedValue, effectiveValue),
+    inheritedAt: path => pathValue(inheritedHttpSoap, path),
+    effectiveAt: path => pathValue(effectiveHttpSoap, path),
+    setPath: (path, value) => commit(value === undefined ? resetOverrideField(overrides[index], path) : setOverrideField(overrides[index], path, value)),
+    setExplicitEmpty: path => commit(setOverrideField(overrides[index], path, '')),
+    renderField: (path, label, control) => field(path, label, control),
+    // Each iteration starts a new user, which already clears the cookie jar.
+    disabled: path => path === 'http.clear_cookies_per_iteration' && Boolean(effectiveBrowserEmulation.cache?.new_user_each_iteration),
   }
 
   const applyPanelAvailable = !hideApplyPanel && groups.length > 1
@@ -1997,181 +1957,27 @@ export default function RuntimeSettingsGroupEditor({
         )}
 
         {activeTab === 'error_handling' && (
-          <>
-            {fieldApplicable('results') && exchangeCaptureApplicable && <MessageDetailFields value={draft.results?.message_detail ?? inheritedOverride?.results?.message_detail} onChange={value => (value === undefined ? resetPaths('results.message_detail') : commit(setOverrideField(overrides[index], 'results.message_detail', value)))} />}
-            {fieldApplicable('results') && <PropertyAnalyticsFields value={draft.results?.property_analytics ?? inheritedOverride?.results?.property_analytics} onChange={value => (value === undefined ? resetPaths('results.property_analytics') : commit(setOverrideField(overrides[index], 'results.property_analytics', value)))} />}
-            <div className="scenario-browser-grid">
-              {field('error_handling.continue_on_error', catalogLabel('error_handling.continue_on_error'), (
-                <TriStateOverrideSelect
-                  label={catalogLabel('error_handling.continue_on_error')}
-                  value={boolOverride('error_handling.continue_on_error')}
-                  // Inside a scenario continue-on-error is on unless a layer disables it.
-                  inheritedValue={triInherited('error_handling.continue_on_error', explicitInheritedContinueOnError ?? true, effectiveError.continue_on_error ?? true)}
-                  onChange={next => (next === undefined ? resetPaths('error_handling.continue_on_error') : patchErrorHandling({ continue_on_error: next }))}
-                />
-              ))}
-              {field('error_handling.fail_transaction_on_error_message', catalogLabel('error_handling.fail_transaction_on_error_message'), (
-                <TriStateOverrideSelect
-                  label={catalogLabel('error_handling.fail_transaction_on_error_message')}
-                  value={boolOverride('error_handling.fail_transaction_on_error_message')}
-                  inheritedValue={triInherited('error_handling.fail_transaction_on_error_message', Boolean(inheritedError.fail_transaction_on_error_message), Boolean(effectiveError.fail_transaction_on_error_message))}
-                  onChange={next => patchErrorHandling({ fail_transaction_on_error_message: next })}
-                />
-              ))}
-            </div>
-            <div className="scenario-option-grid">
-              <label className={`scenario-option-card ${effectiveError.snapshot_on_error ? 'selected' : ''}`}>
-                <input type="checkbox" checked={effectiveError.snapshot_on_error ?? false} onChange={event => patchErrorHandling({ snapshot_on_error: event.target.checked })} />
-                <div><strong>Snapshot on error</strong><span>Capture diagnostics when a step fails.</span></div>
-              </label>
-            </div>
-            <div className="scenario-browser-grid">
-              {field('log.level', catalogLabel('log.level'), (
-                <label>
-                  <span>{catalogLabel('log.level')}</span>
-                  <select className="settings-input" value={draft.log?.level ?? draft.log_level ?? ''} onChange={event => patchLog({ level: event.target.value || undefined })}>
-                    <option value="">Inherit</option>
-                    {LOG_LEVEL_OPTIONS.map(option => <option key={option.value} value={option.value}>{option.label}</option>)}
-                  </select>
-                </label>
-              ))}
-              {field('error_handling.max_retries', catalogLabel('error_handling.max_retries'), (
-                <label>
-                  <span>{catalogLabel('error_handling.max_retries')}</span>
-                  <input
-                    className="settings-input"
-                    type="number"
-                    min={0}
-                    value={draft.max_retries ?? ''}
-                    onChange={event => patchErrorHandling({ max_retries: event.target.value === '' ? undefined : Number(event.target.value) })}
-                    placeholder={inh(inheritedError.max_retries, '0')}
-                  />
-                </label>
-              ))}
-              {field('error_handling.retry_delay_ms', catalogLabel('error_handling.retry_delay_ms'), (
-                <label>
-                  <span>{catalogLabel('error_handling.retry_delay_ms')}</span>
-                  <input
-                    className="settings-input"
-                    type="number"
-                    min={0}
-                    value={draft.retry_delay_ms ?? ''}
-                    onChange={event => patchErrorHandling({ retry_delay_ms: event.target.value === '' ? undefined : Number(event.target.value) })}
-                    placeholder={inh(inheritedError.retry_delay_ms)}
-                  />
-                </label>
-              ))}
-              {field('error_handling.retry_backoff', catalogLabel('error_handling.retry_backoff'), (
-                <label>
-                  <span>{catalogLabel('error_handling.retry_backoff')}</span>
-                  <select
-                    className="settings-input"
-                    value={draft.retry_backoff || ''}
-                    onChange={event => patchErrorHandling({ retry_backoff: event.target.value || undefined })}
-                  >
-                    <option value="">Inherit</option>
-                    {RETRY_BACKOFF_OPTIONS.map(option => <option key={option.value} value={option.value}>{option.label}</option>)}
-                  </select>
-                </label>
-              ))}
-              {field('error_handling.honor_retry_after', catalogLabel('error_handling.honor_retry_after'), (
-                <TriStateOverrideSelect
-                  label={catalogLabel('error_handling.honor_retry_after')}
-                  value={boolOverride('error_handling.honor_retry_after')}
-                  inheritedValue={triInherited('error_handling.honor_retry_after', Boolean(inheritedError.honor_retry_after), Boolean(effectiveError.honor_retry_after))}
-                  onChange={next => patchErrorHandling({ honor_retry_after: next })}
-                />
-              ))}
-              {field('error_handling.retry_after_max_ms', catalogLabel('error_handling.retry_after_max_ms'), (
-                <label>
-                  <span>{catalogLabel('error_handling.retry_after_max_ms')}</span>
-                  <input
-                    className="settings-input"
-                    type="number"
-                    min={0}
-                    value={overridden('error_handling.retry_after_max_ms') ? String(overrideValue('error_handling.retry_after_max_ms') ?? '') : ''}
-                    onChange={event => patchErrorHandling({ retry_after_max_ms: event.target.value === '' ? undefined : Math.max(0, Number(event.target.value) || 0) })}
-                    placeholder={inh(inheritedError.retry_after_max_ms)}
-                  />
-                </label>
-              ))}
-              {field('error_handling.retry_on', catalogLabel('error_handling.retry_on'), (
-                <fieldset className="runtime-override-checkbox-row" aria-label={catalogLabel('error_handling.retry_on')}>
-                  <legend>{catalogLabel('error_handling.retry_on')}</legend>
-                  <label>
-                    <input
-                      type="checkbox"
-                      aria-label="Any error (no filter)"
-                      checked={retryOnAnyError}
-                      // Leaving 'Any error' means ticking a specific condition.
-                      disabled={retryOnAnyError}
-                      onChange={event => { if (event.target.checked) writeRetryOn([]) }}
-                    />
-                    <span>Any error (no filter)</span>
-                  </label>
-                  {RETRY_ON_OPTIONS.map(option => {
-                    const checked = effectiveRetryOn.includes(option.value)
-                    const onlyCondition = checked && effectiveRetryOn.length === 1
-                    return (
-                      <label key={option.value}>
-                        <input
-                          type="checkbox"
-                          checked={checked}
-                          disabled={onlyCondition}
-                          title={onlyCondition ? 'Choose Any error (no filter) to retry on every error' : undefined}
-                          onChange={event => toggleRetryOn(option.value, event.target.checked)}
-                        />
-                        <span>{option.label}</span>
-                      </label>
-                    )
-                  })}
-                  <p className="form-hint" data-testid="retry-on-hint">
-                    No ticked condition means no filter: every failed step is retried, including 4xx and assertion failures. To stop retries, set Max retries to 0.
-                  </p>
-                </fieldset>
-              ), true)}
-              {field('log.max_response_bytes', catalogLabel('log.max_response_bytes'), (
-                <label>
-                  <span>{catalogLabel('log.max_response_bytes')}</span>
-                  <input
-                    className="settings-input"
-                    type="number"
-                    min={0}
-                    max={LOG_MAX_RESPONSE_BYTES}
-                    value={overridden('log.max_response_bytes') ? String(overrideValue('log.max_response_bytes') ?? '') : ''}
-                    onChange={event => patchLog({ max_response_bytes: event.target.value === '' ? undefined : Math.min(LOG_MAX_RESPONSE_BYTES, Math.max(0, Math.trunc(Number(event.target.value) || 0))) })}
-                    placeholder={inh(inheritedLog.max_response_bytes)}
-                  />
-                </label>
-              ))}
-            </div>
-            <div className="scenario-option-grid">
-              <label><span>Error history buffer (bytes)</span><input type="number" min={0} max={1048576} value={effectiveLog.error_buffer_bytes ?? ''} placeholder="102400 by default" onChange={event => patchLog({ error_buffer_bytes: event.target.value === '' ? undefined : Number(event.target.value) })} /></label>
-              <label className={`scenario-option-card ${effectiveLog.on_error_only ? 'selected' : ''}`}>
-                <input type="checkbox" checked={Boolean(effectiveLog.on_error_only)} onChange={event => patchLog({ on_error_only: event.target.checked })} />
-                <div><strong>Extended logging on error only</strong><span>Use extended logging only when a step fails.</span></div>
-              </label>
-              {/* Defaults OFF: an absent value reads as unchecked. Governs run output only — the script keeps
-                  its literal credential values either way. */}
-              <label className={`scenario-option-card ${effectiveLog.redact_run_evidence ? 'selected' : ''}`}>
-                <input type="checkbox" checked={Boolean(effectiveLog.redact_run_evidence)} onChange={event => patchLog({ redact_run_evidence: event.target.checked })} />
-                <div><strong>{RUN_EVIDENCE_REDACTION_LABEL}</strong><span>{RUN_EVIDENCE_REDACTION_NOTE}</span></div>
-              </label>
-              <label className={`scenario-option-card ${effectiveLog.extended_options?.includes('parameter_substitution') ? 'selected' : ''}`}>
-                <input type="checkbox" checked={Boolean(effectiveLog.extended_options?.includes('parameter_substitution'))} onChange={event => toggleLogOption('parameter_substitution', event.target.checked)} />
-                <div><strong>Parameter substitution</strong><span>Log each parameter substitution.</span></div>
-              </label>
-              <label className={`scenario-option-card ${effectiveLog.extended_options?.includes('data_returned') ? 'selected' : ''}`}>
-                <input type="checkbox" checked={Boolean(effectiveLog.extended_options?.includes('data_returned'))} onChange={event => toggleLogOption('data_returned', event.target.checked)} />
-                <div><strong>Data returned</strong><span>Log the data returned by the server.</span></div>
-              </label>
-              <label className={`scenario-option-card ${effectiveLog.extended_options?.includes('advanced_trace') ? 'selected' : ''}`}>
-                <input type="checkbox" checked={Boolean(effectiveLog.extended_options?.includes('advanced_trace'))} onChange={event => toggleLogOption('advanced_trace', event.target.checked)} />
-                <div><strong>Advanced trace</strong><span>Capture DNS/connect/TLS/TTFB timings, socket reuse, TLS cipher/ALPN, compression ratios, and cookie counts.</span></div>
-              </label>
-            </div>
+          <ErrorsLoggingOverrideTab
+            draft={draft}
+            inheritedResults={inheritedOverride?.results}
+            showMessageDetail={fieldApplicable('results') && Boolean(exchangeCaptureApplicable)}
+            showPropertyAnalytics={fieldApplicable('results')}
+            inheritedError={inheritedError}
+            effectiveError={effectiveError}
+            inheritedLog={inheritedLog}
+            effectiveLog={effectiveLog}
+            explicitInheritedContinueOnError={explicitInheritedContinueOnError}
+            overridden={overridden}
+            overrideValue={overrideValue}
+            boolOverride={boolOverride}
+            triInherited={triInherited}
+            editSection={editSection}
+            setPath={(path, value) => commit(setOverrideField(overrides[index], path, value))}
+            resetPaths={resetPaths}
+            renderField={field}
+          >
             {panelOverrides('error_handling')}
-          </>
+          </ErrorsLoggingOverrideTab>
         )}
 
         {activeTab === 'http_transport' && (
@@ -2232,12 +2038,7 @@ export default function RuntimeSettingsGroupEditor({
               )}
               {httpSubTab === 'request_defaults' && (
                 <div className="scenario-browser-grid" aria-label="Trace context overrides">
-                  {field('http.traceparent', catalogLabel('http.traceparent'), (
-                    <TriStateOverrideSelect label={catalogLabel('http.traceparent')} value={boolOverride('http.traceparent')} inheritedValue={triInherited('http.traceparent', inheritedHttp.traceparent !== false, effectiveHttp.traceparent !== false)} enabledLabel="Generate / propagate" disabledLabel="Disabled" onChange={next => patchHttp({ traceparent: next })} />
-                  ))}
-                  {field('http.traceparent_sampled', catalogLabel('http.traceparent_sampled'), (
-                    <TriStateOverrideSelect label={catalogLabel('http.traceparent_sampled')} value={boolOverride('http.traceparent_sampled')} inheritedValue={triInherited('http.traceparent_sampled', inheritedHttp.traceparent_sampled !== false, effectiveHttp.traceparent_sampled !== false)} enabledLabel="Sampled" disabledLabel="Not sampled" onChange={next => patchHttp({ traceparent_sampled: next })} />
-                  ))}
+                  <HttpSoapSpecOverrideFields tab="request_defaults" ctx={httpSpecContext} />
                 </div>
               )}
 
@@ -2254,12 +2055,7 @@ export default function RuntimeSettingsGroupEditor({
                   value={httpSettingsValue}
                 />
                 <div className="scenario-browser-grid" aria-label="Cookie jar and cache overrides">
-                  {field('http.cookies_enabled', catalogLabel('http.cookies_enabled'), (
-                    <TriStateOverrideSelect label={catalogLabel('http.cookies_enabled')} value={boolOverride('http.cookies_enabled')} inheritedValue={triInherited('http.cookies_enabled', inheritedHttp.cookies_enabled !== false, effectiveHttp.cookies_enabled !== false)} onChange={next => patchHttp({ cookies_enabled: next })} />
-                  ))}
-                  {field('http.clear_cookies_per_iteration', catalogLabel('http.clear_cookies_per_iteration'), (
-                    <TriStateOverrideSelect label={catalogLabel('http.clear_cookies_per_iteration')} value={boolOverride('http.clear_cookies_per_iteration')} inheritedValue={triInherited('http.clear_cookies_per_iteration', Boolean(inheritedHttp.clear_cookies_per_iteration), Boolean(effectiveHttp.clear_cookies_per_iteration))} disabled={Boolean(effectiveBrowserEmulation.cache?.new_user_each_iteration)} onChange={next => patchHttp({ clear_cookies_per_iteration: next })} />
-                  ))}
+                  <HttpSoapSpecOverrideFields tab="session_cache" ctx={httpSpecContext} />
                   {field('http.cache_enabled', catalogLabel('http.cache_enabled'), (
                     <TriStateOverrideSelect
                       label={catalogLabel('http.cache_enabled')}
@@ -2277,42 +2073,27 @@ export default function RuntimeSettingsGroupEditor({
                 <div className="scenario-browser-grid">
                   <HTTPReplayPolicyFields section="timeouts" value={draft.http} inherited={inheritedHttp} onChange={patchHttp} />
                   <p className="form-hint full-width">Timeouts are at least 1 ms; clearing a timeout (or entering 0) returns it to the inherited value.</p>
-                  {field('http.connect_timeout_ms', catalogLabel('http.connect_timeout_ms'), <label><span>{catalogLabel('http.connect_timeout_ms')}</span><input className="settings-input" type="number" min={1} max={MAX_HTTP_TIMEOUT_MS} step={1} value={draft.http?.connect_timeout_ms || ''} onChange={event => patchHttp({ connect_timeout_ms: timeoutPatchValue(event.target.value) })} placeholder={overridden('http.connect_timeout_ms') && !draft.http?.connect_timeout_ms ? 'Engine default' : inh(inheritedHttp.connect_timeout_ms)} /></label>)}
-                  {field('http.request_timeout_ms', catalogLabel('http.request_timeout_ms'), <label><span>{catalogLabel('http.request_timeout_ms')}</span><input className="settings-input" type="number" min={1} max={MAX_HTTP_TIMEOUT_MS} step={1} value={draft.http?.request_timeout_ms || ''} onChange={event => patchHttp({ request_timeout_ms: timeoutPatchValue(event.target.value) })} placeholder={overridden('http.request_timeout_ms') && !draft.http?.request_timeout_ms ? 'Engine default' : inh(inheritedHttp.request_timeout_ms)} /></label>)}
-                  {field('http.tls_timeout_ms', catalogLabel('http.tls_timeout_ms'), <label><span>{catalogLabel('http.tls_timeout_ms')}</span><input className="settings-input" type="number" min={1} max={MAX_HTTP_TIMEOUT_MS} step={1} value={draft.http?.tls_timeout_ms || ''} onChange={event => patchHttp({ tls_timeout_ms: timeoutPatchValue(event.target.value) })} placeholder={overridden('http.tls_timeout_ms') && !draft.http?.tls_timeout_ms ? 'Engine default' : inh(inheritedHttp.tls_timeout_ms)} /></label>)}
-                  {field('http.idle_timeout_ms', catalogLabel('http.idle_timeout_ms'), <label><span>{catalogLabel('http.idle_timeout_ms')}</span><input className="settings-input" type="number" min={1} max={MAX_HTTP_TIMEOUT_MS} step={1} value={draft.http?.idle_timeout_ms || ''} onChange={event => patchHttp({ idle_timeout_ms: timeoutPatchValue(event.target.value) })} placeholder={overridden('http.idle_timeout_ms') && !draft.http?.idle_timeout_ms ? 'Engine default' : inh(inheritedHttp.idle_timeout_ms)} /></label>)}
+                  <HttpSoapSpecOverrideFields tab="timeouts" ctx={httpSpecContext} />
                 </div>
               )}
 
               {httpSubTab === 'connection' && (
                 <div className="scenario-browser-grid">
                   <HTTPReplayPolicyFields section="connection" value={draft.http} inherited={inheritedHttp} onChange={patchHttp} />
-                  {field('http.version', catalogLabel('http.version'), (
-                    <label>
-                      <span>{catalogLabel('http.version')}</span>
-                      <select className="settings-input" value={overridden('http.version') && !draft.http?.version ? EXPLICIT_EMPTY_OPTION : draft.http?.version || ''} onChange={event => (event.target.value === EXPLICIT_EMPTY_OPTION ? commit(setOverrideField(overrides[index], 'http.version', '')) : patchHttp({ version: event.target.value || undefined }))}>
-                        <option value="">{inheritLabel(inheritedHttp.version ? formatHTTPVersion(inheritedHttp.version) : undefined)}</option>
-                        <option value={EXPLICIT_EMPTY_OPTION}>{HTTP_VERSION_OPTIONS[0].label}</option>
-                        {HTTP_VERSION_OPTIONS.slice(1).map(option => (
-                          <option key={option.value} value={option.value}>{option.label}</option>
-                        ))}
-                      </select>
-                    </label>
-                  ))}
-                  {http3PolicyIssues(effectiveHttp.version, { http: effectiveHttp, web: effectiveWebRuntimeForHTTP3, target: focusGroup.scriptConfig?.base_url }).map(issue => <p key={issue} className="http3-policy-issue" role="alert">{issue}</p>)}
-                  <div className="form-hint">
-                    Inherit uses the next configured layer; an effective empty value auto-negotiates. Explicit versions are exact, and required HTTP/2 never falls back to HTTP/1.1.
-                    <HTTP3ExecutionNote policy={effectiveHttp.version} />
-                  </div>
-                  <HTTPQUICSettingsFields value={draft.http?.quic} inherited={inheritedHttp.quic}
-                    disabledReason={quicPanelDisabledReason(effectiveHttp, effectiveWebRuntimeForHTTP3)}
-                    onChange={patch => patchQuic(patch as Record<string, unknown>)} />
-                  {field('http.max_conns_per_host', catalogLabel('http.max_conns_per_host'), <label><span>{catalogLabel('http.max_conns_per_host')}</span><input className="settings-input" type="number" min={0} max={MAX_HTTP_CONNS_PER_HOST} value={draft.http?.max_conns_per_host ?? ''} onChange={event => patchHttp({ max_conns_per_host: event.target.value === '' ? undefined : Number(event.target.value) })} placeholder={inh(inheritedHttp.max_conns_per_host)} /></label>)}
-                  {field('http.max_idle_conns', catalogLabel('http.max_idle_conns'), <label><span>{catalogLabel('http.max_idle_conns')}</span><input className="settings-input" type="number" min={0} value={draft.http?.max_idle_conns ?? ''} onChange={event => patchHttp({ max_idle_conns: event.target.value === '' ? undefined : Number(event.target.value) })} placeholder={inh(inheritedHttp.max_idle_conns)} /></label>)}
-                  {field('http.max_redirects', catalogLabel('http.max_redirects'), <label><span>{catalogLabel('http.max_redirects')}</span><input className="settings-input" type="number" min={0} max={MAX_HTTP_REDIRECTS} value={draft.http?.max_redirects ?? ''} onChange={event => patchHttp({ max_redirects: event.target.value === '' ? undefined : Number(event.target.value) })} placeholder={inh(inheritedHttp.max_redirects)} /></label>)}
-                  {field('http.keep_alive', catalogLabel('http.keep_alive'), (
-                    <TriStateOverrideSelect label={catalogLabel('http.keep_alive')} value={boolOverride('http.keep_alive')} inheritedValue={triInherited('http.keep_alive', inheritedHttp.keep_alive !== false, effectiveHttp.keep_alive !== false)} onChange={next => patchHttp({ keep_alive: next })} />
-                  ))}
+                  <HttpSoapSpecOverrideFields tab="connection" ctx={httpSpecContext} after={{
+                    'http.version': (
+                      <>
+                        {http3PolicyIssues(effectiveHttp.version, { http: effectiveHttp, web: effectiveWebRuntimeForHTTP3, target: focusGroup.scriptConfig?.base_url }).map(issue => <p key={issue} className="http3-policy-issue" role="alert">{issue}</p>)}
+                        <div className="form-hint">
+                          Inherit uses the next configured layer; an effective empty value auto-negotiates. Explicit versions are exact, and required HTTP/2 never falls back to HTTP/1.1.
+                          <HTTP3ExecutionNote policy={effectiveHttp.version} />
+                        </div>
+                        <HTTPQUICSettingsFields value={draft.http?.quic} inherited={inheritedHttp.quic}
+                          disabledReason={quicPanelDisabledReason(effectiveHttp, effectiveWebRuntimeForHTTP3)}
+                          onChange={patch => patchQuic(patch as Record<string, unknown>)} />
+                      </>
+                    ),
+                  }} />
                   <details className="http-advanced-options">
                     <summary>Advanced connection guidance</summary>
                     <p>Connection-specific headers require exact HTTP/1.1. Unsupported imported socket options remain review-only compatibility metadata.</p>
@@ -2327,31 +2108,9 @@ export default function RuntimeSettingsGroupEditor({
               {httpSubTab === 'tls' && (
                 <>
                   <div className="scenario-browser-grid">
-                    {field('http.tls.min_version', catalogLabel('http.tls.min_version'), (
-                      <label>
-                        <span>{catalogLabel('http.tls.min_version')}</span>
-                        <select className="settings-input" value={draft.http?.tls?.min_version || ''} onChange={event => patchTls({ min_version: event.target.value || undefined })}>
-                          <option value="">{inheritOptionLabel(TLS_VERSION_OPTIONS, inheritedHttp.tls?.min_version)}</option>
-                          {TLS_VERSION_OPTIONS.map(option => <option key={option.value} value={option.value}>{option.label}</option>)}
-                        </select>
-                      </label>
-                    ))}
-                    {field('http.tls.max_version', catalogLabel('http.tls.max_version'), (
-                      <label>
-                        <span>{catalogLabel('http.tls.max_version')}</span>
-                        <select className="settings-input" value={overridden('http.tls.max_version') ? String(overrideValue('http.tls.max_version') ?? '') : ''} onChange={event => patchTls({ max_version: event.target.value || undefined })}>
-                          <option value="">{inheritOptionLabel(TLS_VERSION_OPTIONS, inheritedHttp.tls?.max_version)}</option>
-                          {TLS_VERSION_OPTIONS.map(option => <option key={option.value} value={option.value}>{option.label}</option>)}
-                        </select>
-                      </label>
-                    ))}
-                    {tlsMaxVersionWarning && <p className="http3-policy-issue" role="alert" data-testid="tls-max-version-http3-warning">{tlsMaxVersionWarning}</p>}
-                    {field('http.tls.client_cert_file', catalogLabel('http.tls.client_cert_file'), <label><span>{catalogLabel('http.tls.client_cert_file')}</span><input className="settings-input" type="text" value={draft.http?.tls?.client_cert_file || ''} onChange={event => patchTls({ client_cert_file: event.target.value || undefined })} placeholder={inh(inheritedHttp.tls?.client_cert_file)} /></label>)}
-                    {field('http.tls.client_key_file', catalogLabel('http.tls.client_key_file'), <label><span>{catalogLabel('http.tls.client_key_file')}</span><input className="settings-input" type="text" value={draft.http?.tls?.client_key_file || ''} onChange={event => patchTls({ client_key_file: event.target.value || undefined })} placeholder={inh(inheritedHttp.tls?.client_key_file)} /></label>)}
-                    {field('http.tls.ca_cert_file', catalogLabel('http.tls.ca_cert_file'), <label><span>{catalogLabel('http.tls.ca_cert_file')}</span><input className="settings-input" type="text" value={draft.http?.tls?.ca_cert_file || ''} onChange={event => patchTls({ ca_cert_file: event.target.value || undefined })} placeholder={inh(inheritedHttp.tls?.ca_cert_file)} /></label>)}
-                    {field('http.tls.insecure_skip_verify', catalogLabel('http.tls.insecure_skip_verify'), (
-                      <TriStateOverrideSelect label={catalogLabel('http.tls.insecure_skip_verify')} value={boolOverride('http.tls.insecure_skip_verify')} inheritedValue={triInherited('http.tls.insecure_skip_verify', Boolean(inheritedHttp.tls?.insecure_skip_verify), Boolean(effectiveHttp.tls?.insecure_skip_verify))} onChange={next => patchTls({ insecure_skip_verify: next })} />
-                    ))}
+                    <HttpSoapSpecOverrideFields tab="tls" ctx={httpSpecContext} after={{
+                      'http.tls.max_version': tlsMaxVersionWarning && <p className="http3-policy-issue" role="alert" data-testid="tls-max-version-http3-warning">{tlsMaxVersionWarning}</p>,
+                    }} />
                   </div>
                   <p className="form-hint">Skipping TLS verification does not validate the server certificate (test environments only).</p>
                 </>
@@ -2359,51 +2118,13 @@ export default function RuntimeSettingsGroupEditor({
 
               {httpSubTab === 'proxy' && (
                 <div className="scenario-browser-grid">
-                  {field('http.proxy_mode', catalogLabel('http.proxy_mode'), <label>
-                    <span>{catalogLabel('http.proxy_mode')}</span>
-                    <select className="settings-input" value={draft.http?.proxy_mode || ''} onChange={event => patchHttp({ proxy_mode: event.target.value || undefined })}>
-                      <option value="">{inheritOptionLabel(PROXY_MODE_OPTIONS, inheritedHttp.proxy_mode)}</option>
-                      {PROXY_MODE_OPTIONS.map(option => <option key={option.value} value={option.value}>{option.label}</option>)}
-                    </select>
-                  </label>)}
-                  {field('http.proxy.pac_url', catalogLabel('http.proxy.pac_url'), <label><span>{catalogLabel('http.proxy.pac_url')}</span><input className="settings-input" value={draft.http?.proxy?.pac_url || ''} onChange={event => patchProxy({ pac_url: event.target.value || undefined })} placeholder={inh(inheritedHttp.proxy?.pac_url)} /></label>)}
-                  {field('http.proxy.url', catalogLabel('http.proxy.url'), <label><span>{catalogLabel('http.proxy.url')}</span><input className="settings-input" type="text" value={draft.http?.proxy?.url || ''} onChange={event => patchProxy({ url: event.target.value || undefined })} placeholder={inh(inheritedHttp.proxy?.url, 'http://proxy:8080')} /></label>)}
-                  {field('http.proxy.username', catalogLabel('http.proxy.username'), (
-                    <MaskedTextOverrideInput label={catalogLabel('http.proxy.username')} value={stringOverride('http.proxy.username')} inheritPlaceholder={inh(inheritedHttp.proxy?.username)} onChange={next => patchProxy({ username: next })} />
-                  ))}
-                  {field('http.proxy.password', catalogLabel('http.proxy.password'), (
-                    <SecretOverrideInput label={catalogLabel('http.proxy.password')} value={stringOverride('http.proxy.password')} inheritsValue={Boolean(inheritedHttp.proxy?.password)} onChange={next => patchProxy({ password: next })} />
-                  ))}
-                  {field('http.proxy.no_proxy', catalogLabel('http.proxy.no_proxy'), <label>
-                    <span>{catalogLabel('http.proxy.no_proxy')}</span>
-                    <input className="settings-input" type="text" value={draft.http?.proxy?.no_proxy?.join(', ') || ''} onChange={event => {
-                      const hosts = event.target.value.split(',').map(value => value.trim()).filter(Boolean)
-                      patchProxy({ no_proxy: hosts.length ? hosts : undefined })
-                    }} placeholder={inh(inheritedHttp.proxy?.no_proxy?.join(', '), 'localhost, 127.0.0.1')} />
-                  </label>)}
+                  <HttpSoapSpecOverrideFields tab="proxy" ctx={httpSpecContext} />
                 </div>
               )}
 
               {httpSubTab === 'authentication' && (
                 <div className="scenario-browser-grid">
-                  {field('http.auth.type', catalogLabel('http.auth.type'), <label>
-                    <span>{catalogLabel('http.auth.type')}</span>
-                    <select className="settings-input" value={overridden('http.auth.type') && !draft.http?.auth?.type ? EXPLICIT_EMPTY_OPTION : draft.http?.auth?.type || ''} onChange={event => (event.target.value === EXPLICIT_EMPTY_OPTION ? commit(setOverrideField(overrides[index], 'http.auth.type', '')) : patchAuth({ type: event.target.value || undefined }))}>
-                      <option value="">{inheritOptionLabel(AUTH_TYPE_OPTIONS, inheritedHttp.auth?.type)}</option>
-                      <option value={EXPLICIT_EMPTY_OPTION}>None</option>
-                      {AUTH_TYPE_OPTIONS.map(option => <option key={option.value} value={option.value}>{option.label}</option>)}
-                    </select>
-                  </label>)}
-                  {field('http.auth.username', catalogLabel('http.auth.username'), (
-                    <MaskedTextOverrideInput label={catalogLabel('http.auth.username')} value={stringOverride('http.auth.username')} inheritPlaceholder={inh(inheritedHttp.auth?.username)} onChange={next => patchAuth({ username: next })} />
-                  ))}
-                  {field('http.auth.password', catalogLabel('http.auth.password'), (
-                    <SecretOverrideInput label={catalogLabel('http.auth.password')} value={stringOverride('http.auth.password')} inheritsValue={Boolean(inheritedHttp.auth?.password)} onChange={next => patchAuth({ password: next })} />
-                  ))}
-                  {field('http.auth.token', catalogLabel('http.auth.token'), (
-                    <SecretOverrideInput label={catalogLabel('http.auth.token')} value={stringOverride('http.auth.token')} inheritsValue={Boolean(inheritedHttp.auth?.token)} onChange={next => patchAuth({ token: next })} />
-                  ))}
-                  {field('http.auth.domain', catalogLabel('http.auth.domain'), <label><span>{catalogLabel('http.auth.domain')}</span><input className="settings-input" type="text" value={String(overrideValue('http.auth.domain') ?? '')} onChange={event => patchAuth({ domain: event.target.value || undefined })} placeholder={inh(inheritedHttp.auth?.domain, 'NTLM / Negotiate domain')} /></label>)}
+                  <HttpSoapSpecOverrideFields tab="authentication" ctx={httpSpecContext} />
                   {field('http.auth.hosts', catalogLabel('http.auth.hosts'), (
                     <AuthHostsField
                       hosts={effectiveHttp.auth?.hosts}

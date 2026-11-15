@@ -9,7 +9,7 @@ import { defaultSOAPEnvelopeNamespace, syncSOAPEnvelopeNamespace } from '../scri
 import { SecretOverrideInput, TriStateOverrideSelect } from '../runtime-settings/ScenarioOverrideFields'
 import { useValueBeforeTyping } from '../runtime-settings/useValueBeforeTyping'
 import { REDACTED_SECRET } from '../runtime-settings/scenarioOverrideValues'
-import { SOAP_PASSWORD_TYPE_OPTIONS, SOAP_VERSION_OPTIONS } from '../runtime-settings/scenarioOverrideOptions'
+import { requireHttpSoapOverrideFieldSpec } from '../runtime-settings/httpSoapOverrideFieldSpecs'
 
 type Draft = ScenarioRuntimeSettingsDraft | undefined
 
@@ -41,6 +41,9 @@ const NAMESPACES = 'soap.namespaces'
 const TOKEN = 'soap.ws_security.username_token'
 const TIMESTAMP = 'soap.ws_security.timestamp'
 const TTL = 'soap.ws_security.timestamp.ttl_seconds'
+// The option lists the debugger offers for the same fields (httpSoapOverrideFieldSpecs).
+const SOAP_VERSION_CHOICES = requireHttpSoapOverrideFieldSpec(VERSION).options ?? []
+const PASSWORD_TYPE_CHOICES = requireHttpSoapOverrideFieldSpec(`${TOKEN}.password_type`).options ?? []
 
 const sameNamespaces = (a: Record<string, string>, b: Record<string, string>) => {
   const keys = Object.keys(a)
@@ -220,8 +223,8 @@ export default function SoapOverrideTab({ effective, inherited, overridden, over
                 })
               }}
             >
-              <option value="">Inherit ({SOAP_VERSION_OPTIONS.find(option => option.value === inheritedVersion)?.label ?? inheritedVersion})</option>
-              {SOAP_VERSION_OPTIONS.map(option => <option key={option.value} value={option.value}>{option.label}</option>)}
+              <option value="">Inherit ({SOAP_VERSION_CHOICES.find(option => option.value === inheritedVersion)?.label ?? inheritedVersion})</option>
+              {SOAP_VERSION_CHOICES.map(option => <option key={option.value} value={option.value}>{option.label}</option>)}
             </select>
           </label>
         ), false, inheritVersion)}
@@ -335,8 +338,8 @@ export default function SoapOverrideTab({ effective, inherited, overridden, over
               value={overridden(`${TOKEN}.password_type`) ? String(overrideValue(`${TOKEN}.password_type`) ?? '') : ''}
               onChange={event => setOrReset(`${TOKEN}.password_type`, event.target.value || undefined)}
             >
-              <option value="">Inherit ({SOAP_PASSWORD_TYPE_OPTIONS.find(option => option.value === (inheritedToken.password_type || 'text'))?.label ?? inheritedToken.password_type})</option>
-              {SOAP_PASSWORD_TYPE_OPTIONS.map(option => <option key={option.value} value={option.value}>{option.label}</option>)}
+              <option value="">Inherit ({PASSWORD_TYPE_CHOICES.find(option => option.value === (inheritedToken.password_type || 'text'))?.label ?? inheritedToken.password_type})</option>
+              {PASSWORD_TYPE_CHOICES.map(option => <option key={option.value} value={option.value}>{option.label}</option>)}
             </select>
           </label>
         ))}

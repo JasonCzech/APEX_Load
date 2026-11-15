@@ -1,10 +1,11 @@
 // @vitest-environment jsdom
-import { act } from 'react'
+import { act, useState } from 'react'
 import { createRoot, type Root } from 'react-dom/client'
 import { afterEach, beforeEach, describe, expect, it, vi } from 'vitest'
 import type { ScriptDefinition } from '../../types/scripts'
 import { RuntimeSettingsEditor } from './RuntimeSettingsEditor'
 import type { RuntimeSettingsSurfaceMode } from './canonicalRuntimeTaxonomy'
+import type { HTTPTransportTabId, RuntimeSettingsSectionId } from '../scriptEditorRuntimeSettingsModel'
 
 describe('RuntimeSettingsEditor', () => {
   let container: HTMLDivElement
@@ -207,19 +208,27 @@ describe('RuntimeSettingsEditor', () => {
   it('routes an override badge pill to the section and HTTP tab that render the overridden field', () => {
     const sections: string[] = []
     const tabs: string[] = []
+    // A host that feeds the selected section and tab back, as every surface does.
+    function Host({ provenance }: { provenance: Record<string, 'group_override' | 'scenario_default'> }) {
+      const [section, setSection] = useState<RuntimeSettingsSectionId>('script_config')
+      const [tab, setTab] = useState<HTTPTransportTabId>('request_defaults')
+      return (
+        <RuntimeSettingsEditor
+          mode="scenario"
+          script={baseScript}
+          provenance={provenance}
+          activeSection={section}
+          onSelectSection={next => { sections.push(next); setSection(next) }}
+          activeHTTPTransportTab={tab}
+          onSelectHTTPTransportTab={next => { tabs.push(next); setTab(next) }}
+        >
+          <div />
+        </RuntimeSettingsEditor>
+      )
+    }
     const renderWith = (provenance: Record<string, 'group_override' | 'scenario_default'>) => {
       act(() => {
-        root.render(
-          <RuntimeSettingsEditor
-            mode="scenario"
-            script={baseScript}
-            provenance={provenance}
-            onSelectSection={section => sections.push(section)}
-            onSelectHTTPTransportTab={tab => tabs.push(tab)}
-          >
-            <div />
-          </RuntimeSettingsEditor>,
-        )
+        root.render(<Host provenance={provenance} />)
       })
     }
 
@@ -232,6 +241,7 @@ describe('RuntimeSettingsEditor', () => {
     })
     expect(sections[sections.length - 1]).toBe('http')
     expect(tabs[tabs.length - 1]).toBe('timeouts')
+    expect(pill('transport_connections')?.getAttribute('aria-pressed')).toBe('true')
 
     renderWith({ 'config.browser_emulation.mode': 'scenario_default' })
     expect(
@@ -241,5 +251,7 @@ describe('RuntimeSettingsEditor', () => {
       pill('protocol_behavior_session')?.click()
     })
     expect(sections[sections.length - 1]).toBe('browser_emulation')
+    expect(pill('protocol_behavior_session')?.getAttribute('aria-pressed')).toBe('true')
+    expect(pill('transport_connections')?.getAttribute('aria-pressed')).toBe('false')
   })
 })

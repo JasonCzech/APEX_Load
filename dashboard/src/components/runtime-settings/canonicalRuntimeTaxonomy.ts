@@ -115,7 +115,9 @@ export const CANONICAL_RUNTIME_GROUPS: readonly CanonicalRuntimeGroupDefinition[
     description:
       'Base URL, protocol identity, native service bindings, script metadata, and read-only JMeter and sampler schedule metadata.',
     defaultSectionId: 'script_config',
-    sectionIds: ['script_config', 'imported_source'],
+    // A JMS script's broker URL, message VPN, destination and client ID (target
+    // fields in the catalog) live in its JMS section, the one place they render.
+    sectionIds: ['script_config', 'imported_source', 'jms'],
     configPaths: [
       'base_url',
       'native_services',
@@ -587,7 +589,8 @@ export function getCanonicalGroupDestination(
   const normalized = normalizeRuntimeProtocol(protocol)
   switch (groupId) {
     case 'target_identity':
-      return { section: 'script_config' }
+      // JMS scripts edit their broker target in the JMS section.
+      return getNativeTransportSectionForProtocol(normalized) === 'jms' ? { section: 'jms' } : { section: 'script_config' }
     case 'run_logic_pacing':
       return { section: 'runlogic' }
     case 'think_time':
