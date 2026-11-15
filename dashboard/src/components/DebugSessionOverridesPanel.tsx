@@ -13,7 +13,6 @@ import { formatOverrideValue } from './runtime-settings/scenarioOverrideValues'
 import {
   DEBUG_PACING_SKIPPED_LABEL,
   DEBUG_SESSION_PRECEDENCE,
-  NATIVE_REPLAY_SESSION_OVERRIDES_NOTE,
   inheritedDebugValue,
   isSessionOverridden,
   resetSessionOverride,
@@ -231,7 +230,6 @@ export default function DebugSessionOverridesPanel({
           ? 'Runs the saved script with these overrides applied by the controller. The script itself is not sent, so imported credentials and Java VUser approval stay valid.'
           : 'The run sends the editor’s copy of the script (it has unsaved edits, or its saved revision is not loaded), and these overrides apply on top of it. Overrides never change the script; promote them to keep them.'}
       </p>
-      {protocol === 'browser' && <p className="replay-panel-subtitle" data-testid="debug-session-overrides-native-replay">{NATIVE_REPLAY_SESSION_OVERRIDES_NOTE}</p>}
       <p className="replay-panel-subtitle">{DEBUG_SESSION_PRECEDENCE}</p>
       <RuntimeSettingsEditor mode="debug" protocol={protocol} script={script} activeGroupId={groupId} onSelectGroup={setGroupId} provenance={provenance}>
         <fieldset className="replay-options-grid debug-session-override-fields" disabled={disabled} data-canonical-group={groupId}>

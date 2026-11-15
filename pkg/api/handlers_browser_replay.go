@@ -6,6 +6,7 @@ import (
 	"context"
 	"errors"
 	"net/http"
+	"strings"
 
 	"github.com/jasonczech/apexload/pkg/dsl"
 	"github.com/jasonczech/apexload/pkg/engine"
@@ -26,6 +27,13 @@ type BrowserReplayStartRequest struct {
 	IgnoreThinkTime           *bool                         `json:"ignore_think_time,omitempty"`
 	RunID                     string                        `json:"run_id,omitempty"`
 	ContinueOnError           *bool                         `json:"continue_on_error,omitempty"`
+	// RuntimeOverrides are the debugger's session runtime overrides. They are
+	// applied to an execution-only copy of the script exactly as on the debug
+	// and replay starts (v1 whole-section semantics without override_fields,
+	// partial with them; credentials become sealed references), on top of the
+	// browser field above: the dashboard mirrors the script's own browser
+	// settings there, so a session override wins where both set a value.
+	RuntimeOverrides *RuntimeSettingsOverride `json:"runtime_overrides,omitempty"`
 	// RecordHAR records a native HAR of the replay. It is opt-in: a
 	// recording runs under the HAR size, memory and owner limits, which close
 	// the browser context, so an unrequested one could fail a replay that
@@ -41,6 +49,7 @@ type BrowserReplayStartRequest struct {
 	// unchanged durable script loaded by the canonical stored-script route.
 	// Draft JSON cannot set it.
 	trustedPreservedImport  bool
+	storedBaseScript        *dsl.Script
 	executionContext        context.Context
 	releaseExecutionContext context.CancelFunc
 }
@@ -62,7 +71,7 @@ func (s *Server) handleStartBrowserReplayDraftScript(w http.ResponseWriter, r *h
 	if !requireNonEmptyReplayBody(w, r) {
 		return
 	}
-	if !decodeJSONBody(w, r, &req) {
+	if !decodeReplayStartBody(w, r, &req) {
 		return
 	}
 	if !bindDraftReplayRequestScript(w, req.Script, req.ProjectID) {
@@ -87,6 +96,7 @@ func (s *Server) handleStartBrowserReplayScript(w http.ResponseWriter, r *http.R
 		return
 	}
 	req.trustedPreservedImport = trustedPreservedImport
+	req.storedBaseScript = stored.Script
 
 	s.handleStartBrowserReplayRequest(w, r, stored.ID, script, req)
 }
@@ -110,6 +120,35 @@ func (s *Server) handleStartBrowserReplayRequest(w http.ResponseWriter, r *http.
 	}
 	req.browserAuthoredDefinition = engine.BrowserOriginalAuthoredDefinition(script)
 	script = applyBrowserReplayOverrides(script, req)
+	var runtimeSecretValues map[string]string
+	if req.RuntimeOverrides != nil {
+		var ok bool
+		script, runtimeSecretValues, req.RedactionRules, ok = s.applyReplayOrDebugRuntimeOverrides(
+			w,
+			id,
+			req.storedBaseScript,
+			script,
+			req.RuntimeOverrides,
+			req.RedactionRules,
+		)
+		if !ok {
+			return
+		}
+		if _, err := engine.NewRedactionConfig(req.RedactionRules); err != nil {
+			writeError(w, http.StatusBadRequest, "redaction config: "+err.Error())
+			return
+		}
+		// The browser field is folded into the script above, so the
+		// session overrides layered on it win and the runtime profile reports
+		// the settings the replay actually uses.
+		req.Browser = nil
+		// A think-time override decides whether the replay waits, as on the
+		// debug start; an explicit ignore_think_time still wins.
+		if req.IgnoreThinkTime == nil && runtimeOverridesSpecifiesThinkTime(req.RuntimeOverrides) && script != nil {
+			ignore := strings.EqualFold(strings.TrimSpace(script.Config.ThinkTime.Type), "none")
+			req.IgnoreThinkTime = &ignore
+		}
+	}
 	preparedExec, ok := s.prepareReplayOrDebugExecution(r.Context(), w, replayExecutionPrepOptions{
 		ScriptID:               id,
 		Script:                 script,
@@ -119,6 +158,7 @@ func (s *Server) handleStartBrowserReplayRequest(w http.ResponseWriter, r *http.
 		TrustedPreservedImport: req.trustedPreservedImport,
 		LiveTableSeeds:         req.LiveTableSeeds,
 		Variables:              req.Variables,
+		RuntimeSecretValues:    runtimeSecretValues,
 		RequireBrowserProtocol: true,
 		CheckArchivedScript:    true,
 	})

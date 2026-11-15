@@ -35,11 +35,14 @@ type handlerContractAnalysis struct {
 	responseMedia    map[string]bool
 	jsonRequest      bool
 	optionalJSONBody bool
-	multipartRequest bool
-	rawRequest       bool
-	jsonResponse     bool
-	requestSchema    *oasSchema
-	responseSchemas  map[int]oasSchema
+	// requiredBodyGuard records a handler that refuses an empty body before
+	// its tolerant decoder runs, so its body is required after all.
+	requiredBodyGuard bool
+	multipartRequest  bool
+	rawRequest        bool
+	jsonResponse      bool
+	requestSchema     *oasSchema
+	responseSchemas   map[int]oasSchema
 }
 
 func newHandlerContractAnalysis() *handlerContractAnalysis {
@@ -1021,6 +1024,8 @@ func inspectHandlerContract(name string, functions map[string]*ast.FuncDecl, fun
 			analysis.jsonRequest = true
 			analysis.optionalJSONBody = true
 			setInferredRequestSchema(call, variableTypes, typeDefinitions, analysis)
+		case "requireNonEmptyReplayBody":
+			analysis.requiredBodyGuard = true
 		case "ParseMultipartForm", "MultipartReader":
 			analysis.multipartRequest = true
 		case "NewDecoder":
@@ -1344,7 +1349,7 @@ func inferredRequestBody(route discoveredRoute, analysis *handlerContractAnalysi
 			}
 		}
 		return &oasRequestBody{
-			Required: !analysis.optionalJSONBody,
+			Required: !analysis.optionalJSONBody || analysis.requiredBodyGuard,
 			Content: map[string]oasMediaType{
 				"application/json": {Schema: schema},
 			},

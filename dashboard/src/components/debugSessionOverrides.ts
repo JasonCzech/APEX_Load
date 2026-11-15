@@ -185,16 +185,6 @@ export function storedSessionSendsScriptBody(context: { unsavedEdits: boolean; b
   return context.unsavedEdits || !context.baselineRevision?.trim()
 }
 
-/** Native browser replay has no runtime_overrides on its start request, so session overrides never reach it. */
-export const NATIVE_REPLAY_SESSION_OVERRIDES_NOTE = 'Session runtime overrides apply to debug runs only. Native browser replay uses the script’s runtime settings.'
-
-/** The native browser replay control's note while the debugger holds session overrides it will not apply. */
-export function nativeReplaySessionOverridesNote(draft?: DebugSessionOverrideDraft): string | undefined {
-  const count = sessionOverrideCount(draft)
-  if (count === 0) return undefined
-  return `${count} session runtime ${count === 1 ? 'override is' : 'overrides are'} not applied here. ${NATIVE_REPLAY_SESSION_OVERRIDES_NOTE}`
-}
-
 /**
  * The body for a stored script's debug or replay start. With no unsaved edits
  * and a known baseline revision it sends no script: the server runs its own
@@ -224,7 +214,10 @@ export function storedSessionRequestBody<T extends { script?: ScriptDefinition }
   return { ...rest, expected_content_revision: baselineRevision, ...(runtimeOverrides ? { runtime_overrides: runtimeOverrides } : {}) }
 }
 
-/** The body for a draft (unsaved, no script id) debug or replay start: the draft plus the session overrides. */
+/**
+ * The body for a draft (unsaved, no script id) debug or replay start: the draft plus the session overrides.
+ * Native browser replay uses it on both routes, since its stored route always runs the editor's copy.
+ */
 export function draftSessionRequestBody<T extends { script: ScriptDefinition }>(payload: T, overrides?: DebugSessionOverrideDraft): T & { runtime_overrides?: PartialRuntimeSettingsOverride } {
   const runtimeOverrides = sessionRuntimeOverrides(overrides)
   const next = { ...payload } as T & { runtime_overrides?: PartialRuntimeSettingsOverride }

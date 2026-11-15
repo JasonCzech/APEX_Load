@@ -7,7 +7,6 @@ import {
   draftSessionRequestBody,
   effectiveDebugValue,
   isDebugSessionOverridablePath,
-  nativeReplaySessionOverridesNote,
   promoteSessionOverrides,
   resetSessionOverride,
   scriptDefaultHeaderValue,
@@ -132,13 +131,6 @@ describe('debug and replay request bodies', () => {
     }
     expect(storedSessionSendsScriptBody({ unsavedEdits: false, baselineRevision: undefined })).toBe(true)
     expect(storedSessionSendsScriptBody({ unsavedEdits: false, baselineRevision: REVISION })).toBe(false)
-  })
-
-  it('notes on native browser replay only while session overrides exist', () => {
-    expect(nativeReplaySessionOverridesNote(undefined)).toBeUndefined()
-    const one = setSessionOverride(undefined, 'base_url', 'https://staging.example.test')
-    expect(nativeReplaySessionOverridesNote(one)).toBe('1 session runtime override is not applied here. Session runtime overrides apply to debug runs only. Native browser replay uses the script’s runtime settings.')
-    expect(nativeReplaySessionOverridesNote(setSessionOverride(one, 'think_time.mean_ms', 10))).toMatch(/^2 session runtime overrides are not applied here\./)
   })
 
   it('keeps the draft body when the script has unsaved edits and adds only the session overrides', () => {

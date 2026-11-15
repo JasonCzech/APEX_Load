@@ -91,11 +91,10 @@ describe('DebugSessionOverridesPanel', () => {
     expect(container.querySelector('[data-testid="debug-session-overrides-source"]')?.textContent).toContain('The run sends the editor’s copy of the script (it has unsaved edits, or its saved revision is not loaded), and these overrides apply on top of it')
   })
 
-  it('tells a browser script that native browser replay does not apply the session overrides', async () => {
-    await render(<Harness />)
-    expect(container.querySelector('[data-testid="debug-session-overrides-native-replay"]')).toBeNull()
+  it('does not tell a browser script that native browser replay skips the session overrides', async () => {
     await render(<Harness script={{ ...SCRIPT, protocol: 'browser' }} />)
-    expect(container.querySelector('[data-testid="debug-session-overrides-native-replay"]')?.textContent).toBe('Session runtime overrides apply to debug runs only. Native browser replay uses the script’s runtime settings.')
+    expect(container.querySelector('[data-testid="debug-session-overrides-native-replay"]')).toBeNull()
+    expect(container.textContent).not.toContain('apply to debug runs only')
   })
 
   it('starts timeout and max connection overrides at 1 and never turns a typed 0 into 1 ms', async () => {

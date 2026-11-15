@@ -660,3 +660,139 @@ func TestWriteBrowserReplayStartErrorExplainsTheCause(t *testing.T) {
 		t.Fatalf("logs = %s, want the cause logged", logs.String())
 	}
 }
+
+type browserReplayStartProfile struct {
+	Session struct {
+		RuntimeProfile struct {
+			BrowserEngine   string `json:"browser_engine"`
+			DeviceProfile   string `json:"device_profile"`
+			IgnoreThinkTime bool   `json:"ignore_think_time"`
+			FailurePolicy   string `json:"failure_policy"`
+		} `json:"runtime_profile"`
+		ContinueOnError bool `json:"continue_on_error"`
+	} `json:"session"`
+}
+
+func browserReplaySessionOverridesBody(extra map[string]any) map[string]any {
+	body := map[string]any{
+		// The dashboard mirrors the script's own browser settings here.
+		"browser": map[string]any{"engine": "chromium", "headless": true},
+		"runtime_overrides": map[string]any{
+			"override_fields": []string{"browser_config.engine", "browser_config.device_profile", "think_time.type", "think_time.mean_ms", "error_handling.continue_on_error"},
+			"browser_config":  map[string]any{"engine": "webkit", "device_profile": "iphone_15_pro"},
+			"think_time":      map[string]any{"type": "fixed", "mean_ms": 25},
+			"error_handling":  map[string]any{"continue_on_error": false},
+		},
+	}
+	for key, value := range extra {
+		body[key] = value
+	}
+	return body
+}
+
+func startBrowserReplayForTest(t *testing.T, server *Server, path string, body map[string]any) (int, browserReplayStartProfile, string) {
+	t.Helper()
+	raw, _ := json.Marshal(body)
+	req := httptest.NewRequest(http.MethodPost, path, bytes.NewReader(raw))
+	req.Header.Set("Content-Type", "application/json")
+	resp := httptest.NewRecorder()
+	server.mux.ServeHTTP(resp, req)
+	var payload browserReplayStartProfile
+	if resp.Code == http.StatusOK {
+		if err := json.Unmarshal(resp.Body.Bytes(), &payload); err != nil {
+			t.Fatalf("json.Unmarshal returned error: %v", err)
+		}
+	}
+	return resp.Code, payload, resp.Body.String()
+}
+
+func assertBrowserReplaySessionOverridesApplied(t *testing.T, payload browserReplayStartProfile) {
+	t.Helper()
+	profile := payload.Session.RuntimeProfile
+	if profile.BrowserEngine != "webkit" || profile.DeviceProfile != "iphone_15_pro" {
+		t.Fatalf("runtime profile browser = %q/%q, want the session override webkit/iphone_15_pro", profile.BrowserEngine, profile.DeviceProfile)
+	}
+	if profile.IgnoreThinkTime {
+		t.Fatal("ignore_think_time = true, want the session think-time override to keep think time")
+	}
+	if profile.FailurePolicy != "stop_on_error" || payload.Session.ContinueOnError {
+		t.Fatalf("failure policy = %q continue=%v, want the session override stop_on_error", profile.FailurePolicy, payload.Session.ContinueOnError)
+	}
+}
+
+func TestHandleStartBrowserReplayDraftScriptAppliesSessionRuntimeOverrides(t *testing.T) {
+	server := NewServer(ServerConfig{})
+	code, payload, body := startBrowserReplayForTest(t, server, "/api/v1/scripts/browser-replay/sessions", browserReplaySessionOverridesBody(map[string]any{
+		"script": map[string]any{
+			"name":     "Browser Draft",
+			"version":  "1.0.0",
+			"protocol": "browser",
+			"config":   map[string]any{"browser": map[string]any{"engine": "chromium"}},
+			"actions":  []map[string]any{{"name": "Capture current page", "type": "browser_screenshot"}},
+		},
+	}))
+	if code != http.StatusOK {
+		t.Fatalf("status = %d, want 200 body=%s", code, body)
+	}
+	assertBrowserReplaySessionOverridesApplied(t, payload)
+}
+
+func TestHandleStartBrowserReplayScriptAppliesSessionRuntimeOverridesWithoutChangingStoredScript(t *testing.T) {
+	server := NewServer(ServerConfig{})
+	stored := server.runner.StoreScript(&dsl.Script{
+		Name:     "Browser Script",
+		Protocol: "browser",
+		Version:  "1.0.0",
+		Config:   dsl.ScriptConfig{Browser: dsl.BrowserConfig{Engine: "chromium"}},
+		Actions:  []dsl.Action{{Name: "Capture current page", Type: "browser_screenshot"}},
+	})
+	code, payload, body := startBrowserReplayForTest(t, server, "/api/v1/scripts/"+stored.ID+"/browser-replay/sessions", browserReplaySessionOverridesBody(nil))
+	if code != http.StatusOK {
+		t.Fatalf("status = %d, want 200 body=%s", code, body)
+	}
+	assertBrowserReplaySessionOverridesApplied(t, payload)
+	reloaded, ok := server.runner.GetScript(stored.ID)
+	if !ok || reloaded.Script.Config.Browser.Engine != "chromium" || reloaded.Script.Config.ThinkTime.Type == "fixed" {
+		t.Fatalf("stored script changed by session overrides: %+v", reloaded.Script.Config)
+	}
+}
+
+func TestHandleStartBrowserReplayRejectsInvalidSessionRuntimeOverridesOnBothRoutes(t *testing.T) {
+	server := NewServer(ServerConfig{})
+	stored := server.runner.StoreScript(&dsl.Script{
+		Name:     "Browser Script",
+		Protocol: "browser",
+		Version:  "1.0.0",
+		Config:   dsl.ScriptConfig{Browser: dsl.BrowserConfig{Engine: "chromium"}},
+		Actions:  []dsl.Action{{Name: "Capture current page", Type: "browser_screenshot"}},
+	})
+	draftScript := map[string]any{
+		"name":     "Browser Draft",
+		"version":  "1.0.0",
+		"protocol": "browser",
+		"config":   map[string]any{"browser": map[string]any{"engine": "chromium"}},
+		"actions":  []map[string]any{{"name": "Capture current page", "type": "browser_screenshot"}},
+	}
+	cases := map[string]map[string]any{
+		"unknown override key":      {"runtime_overrides": map[string]any{"think_tme": map[string]any{"type": "none"}}},
+		"reserved secret reference": {"runtime_overrides": map[string]any{"base_url": "{{secret." + runtimeOverrideSecretPrefix + "x}}"}},
+	}
+	for name, body := range cases {
+		for _, route := range []struct {
+			path   string
+			script bool
+		}{{"/api/v1/scripts/browser-replay/sessions", true}, {"/api/v1/scripts/" + stored.ID + "/browser-replay/sessions", false}} {
+			request := map[string]any{}
+			for key, value := range body {
+				request[key] = value
+			}
+			if route.script {
+				request["script"] = draftScript
+			}
+			code, _, respBody := startBrowserReplayForTest(t, server, route.path, request)
+			if code != http.StatusBadRequest {
+				t.Fatalf("%s on %s: status = %d, want 400 body=%s", name, route.path, code, respBody)
+			}
+		}
+	}
+}

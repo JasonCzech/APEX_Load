@@ -7102,7 +7102,7 @@ describe('ScriptEditor', () => {
     expect(source).toContain('The run sends the editor’s copy of the script')
   })
 
-  it('notes on native browser replay that it does not apply the session runtime overrides', async () => {
+  it('sends the session runtime overrides with native browser replay', async () => {
     const browserScript: ScriptDefinition = {
       version: '1.0',
       name: 'Browser Checkout',
@@ -7120,12 +7120,25 @@ describe('ScriptEditor', () => {
     const optionsButton = Array.from(container.querySelectorAll<HTMLButtonElement>('button')).find(button => button.textContent?.startsWith('Debug options'))
     await act(async () => { optionsButton!.click() })
     await vi.waitFor(() => expect(container.querySelector('[data-testid="debug-session-runtime-overrides"] [data-override-path="base_url"] input')).toBeTruthy())
-    expect(container.querySelector('[data-testid="debug-session-overrides-native-replay"]')).toBeTruthy()
+    expect(container.querySelector('[data-testid="debug-session-overrides-native-replay"]')).toBeNull()
     await act(async () => {
       changeInputValue(container.querySelector<HTMLInputElement>('[data-testid="debug-session-runtime-overrides"] [data-override-path="base_url"] input')!, 'https://staging.example.test')
     })
     await flushReact()
-    expect(container.querySelector('[aria-label="Native browser replay"] [data-testid="native-replay-note"]')?.textContent).toContain('1 session runtime override is not applied here.')
+    expect(container.querySelector('[aria-label="Native browser replay"] [data-testid="native-replay-note"]')).toBeNull()
+    const nativeRegion = container.querySelector<HTMLElement>('[aria-label="Native browser replay"]')!
+    const runNativeBtn = Array.from(nativeRegion.querySelectorAll<HTMLButtonElement>('button')).find(btn => btn.textContent?.trim() === 'Run native browser replay')!
+    await act(async () => {
+      runNativeBtn.click()
+      await Promise.resolve()
+    })
+    await flushReact()
+    expect(apiMock.startBrowserReplaySession).toHaveBeenCalledTimes(1)
+    const [, request] = apiMock.startBrowserReplaySession.mock.calls[0]
+    expect(request.runtime_overrides?.base_url).toBe('https://staging.example.test')
+    expect(request.runtime_overrides?.override_fields).toEqual(['base_url'])
+    // The editor's copy still runs; the overrides never change it.
+    expect(request.script.config.base_url).toBe('https://shop.example.test')
   })
 
   it('refuses a clean stored-script debug start when the stored revision moved past the editor baseline', async () => {

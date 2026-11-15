@@ -1,5 +1,5 @@
 import type { ClientMetrics } from './metrics'
-import type { RedactionRule } from './runtimeSettings'
+import type { PartialRuntimeSettingsOverride, RedactionRule } from './runtimeSettings'
 import type { BrowserConfig, HTTPActionVersion, ReplayPreflight, ScriptDefinition } from './scripts'
 import type { JsonRequestBody } from './generated/openapi'
 
@@ -379,6 +379,9 @@ export interface BrowserReplayStartRequest {
   run_id?: string
   /** What follows a failed action; omitted does what a test run of the script would. */
   continue_on_error?: boolean
+  /** The debugger's session runtime overrides, applied to an execution-only
+   * copy of the script as on the debug start; `browser` wins where both set a value. */
+  runtime_overrides?: PartialRuntimeSettingsOverride
   /** Record a native HAR of the replay (opt-in; recording runs under the
    * HAR size and memory limits). Otherwise the replay serves the native HAR
    * its script's own capture policy recorded, if any, or else the synthetic

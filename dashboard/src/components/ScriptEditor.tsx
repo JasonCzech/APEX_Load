@@ -275,7 +275,7 @@ import { omitUnavailableReplayReport, omitUnavailableReplaySession, replayVariab
 import { EMPTY_DEBUG_RUNTIME, admitDebugRuntimeSession, admitDebugRuntimeDelta, beginDebugRuntime, invalidateDebugRuntime, currentRuntimeLookup, runtimeRequestIsCurrent, runtimeCommandIsAcknowledged, type DebugRuntimeAdmission, type DebugRuntimeCommand, type DebugRuntimeRequest, type RuntimeInspectionMode } from './debugRuntimeState'
 import { ScriptReplayDebuggerView } from './ScriptReplayDebuggerView'
 import { debugRunTarget } from './debugRunConfigurationModel'
-import { draftSessionRequestBody, nativeReplaySessionOverridesNote, storedSessionRequestBody, storedSessionSendsScriptBody } from './debugSessionOverrides'
+import { draftSessionRequestBody, storedSessionRequestBody, storedSessionSendsScriptBody } from './debugSessionOverrides'
 import {
   applyValidationRuntimeSettingsMetadata,
   findActionIndexByName,
@@ -8737,7 +8737,6 @@ export default function ScriptEditor({ scriptId, initialScript, initialAuthoring
           nativeReplayUnavailable={nativeReplayUnavailable}
           nativeReplayDisabled={replaying || nativeReplayBusy || replayGateButton.disabled || Boolean(jsonParseMessage)}
           nativeReplayTitle={replayGateButton.disabled ? replayGateButton.title : undefined}
-          nativeReplayNote={nativeReplaySessionOverridesNote(replayOptions.runtimeOverrides)}
           onStartNativeReplay={async () => {
             const replayResourceScope = editorResourceScopeRef.current
             if (replaying || nativeReplayRunningRef.current || replayStartInFlightRef.current === replayResourceScope) return null
@@ -8762,7 +8761,7 @@ export default function ScriptEditor({ scriptId, initialScript, initialAuthoring
               const liveTableSeeds = parseLiveTableSandboxSeeds(replayOptions.liveTableSeedsText)
               const runIdProblem = debugRunIdError(replayOptions.runId)
               if (runIdProblem) throw new Error(runIdProblem)
-              const payload = {
+              const payload = draftSessionRequestBody({
                 ...buildReplayStartPayload(currentScript, {
                   projectId,
                   groupName: replayOptions.groupName,
@@ -8773,7 +8772,7 @@ export default function ScriptEditor({ scriptId, initialScript, initialAuthoring
                 ...(replayOptions.runId.trim() ? { run_id: replayOptions.runId.trim() } : {}),
                 ...(replayOptions.afterFailure !== 'test-run' ? { continue_on_error: replayOptions.afterFailure === 'continue' } : {}),
                 record_har: true,
-              }
+              }, replayOptions.runtimeOverrides)
               const response = scriptId
                 ? await api.startBrowserReplaySession(scriptId, payload)
                 : await api.startDraftBrowserReplaySession(payload)
