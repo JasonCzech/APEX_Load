@@ -154,6 +154,29 @@ describe('WebHttpTab', () => {
     expect(field('Mode', 'select').value).toBe('custom')
   })
 
+  it('forgets a picked mode once the network simulation block is cleared from outside', () => {
+    let web: WebRuntimeConfig | undefined
+    const setWeb = (next: WebRuntimeConfig | undefined) => {
+      web = next
+      render(web, setWeb)
+    }
+    render(web, setWeb)
+    const field = (label: string, tag: 'input' | 'select') => Array.from(container.querySelectorAll('label'))
+      .find(candidate => candidate.querySelector('span')?.textContent === label)
+      ?.querySelector(tag) as HTMLInputElement & HTMLSelectElement
+    const selectSetter = Object.getOwnPropertyDescriptor(window.HTMLSelectElement.prototype, 'value')!.set!
+    selectSetter.call(field('Mode', 'select'), 'custom')
+    act(() => field('Mode', 'select').dispatchEvent(new Event('change', { bubbles: true })))
+    expect(web?.network_simulation?.mode).toBe('custom')
+    // Reset to inherited from outside the tab, then a stored preset block arrives.
+    setWeb(undefined)
+    setWeb({ network_simulation: { mode: 'preset', preset: 'dsl' } } as WebRuntimeConfig)
+    selectSetter.call(field('Preset', 'select'), '')
+    act(() => field('Preset', 'select').dispatchEvent(new Event('change', { bubbles: true })))
+    // The preset implied its mode, and nothing was picked since the reset.
+    expect(web?.network_simulation?.mode).toBeUndefined()
+  })
+
   it('writes preset mode when a preset is picked while the network simulation mode inherits', () => {
     const setWeb = vi.fn()
     render(undefined, setWeb)

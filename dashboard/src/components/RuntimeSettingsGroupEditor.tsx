@@ -959,8 +959,12 @@ export default function RuntimeSettingsGroupEditor({
     const draftRow = overrides[index]
     if (field !== 'http' || !isPartialRuntimeDraft(draftRow)) return FIELD_PATHS[field]
     const leaf = HTTP_CACHE_PATHS[1]
-    const listsLeaf = runtimeOverrideFieldPaths(draftRow).some(path => path === leaf || path.startsWith(`${leaf}.`))
-    return listsLeaf || isFieldOverridden(draftRow, HTTP_CACHE_PATHS[0]) ? [...FIELD_PATHS.http, leaf] : FIELD_PATHS.http
+    const listed = runtimeOverrideFieldPaths(draftRow)
+    const listsLeaf = listed.some(path => path === leaf || path.startsWith(`${leaf}.`))
+    // Only an explicitly listed cache toggle leaf counts: a whole listed http
+    // section does not make the HTTP row own browser_emulation's cache.
+    const listsCacheToggle = listed.includes(HTTP_CACHE_PATHS[0])
+    return listsLeaf || listsCacheToggle ? [...FIELD_PATHS.http, leaf] : FIELD_PATHS.http
   }
 
   // Clear returns the row's paths to inherited; every other overridden field —
@@ -2530,7 +2534,7 @@ export default function RuntimeSettingsGroupEditor({
 
         {activeTab === 'web_http' && (
           <>
-            <WebHttpTab web={draft.web_runtime} inheritedWeb={inheritedWeb} setWeb={setWebRuntime} />
+            <WebHttpTab key={`web-http-${index}`} web={draft.web_runtime} inheritedWeb={inheritedWeb} setWeb={setWebRuntime} />
             {panelOverrides('web_http')}
           </>
         )}

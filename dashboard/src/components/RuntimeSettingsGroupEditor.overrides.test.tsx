@@ -818,6 +818,21 @@ describe('RuntimeSettingsGroupEditor review fixes', () => {
     expect(payload()?.browser_emulation).toEqual({ mode: 'specific' })
   })
 
+  it('leaves a whole listed browser emulation section alone when the HTTP row lists the whole http section', () => {
+    mount({
+      group: HTTP_GROUP,
+      initial: runtimeDraftFromOverride({
+        http: { request_timeout_ms: 30000 },
+        browser_emulation: { mode: 'specific', cache: { simulate_cache: true } },
+        override_fields: ['http', 'browser_emulation'],
+      } as RuntimeSettingsOverride),
+    })
+    clickTab('Summary')
+    click(container.querySelector('button[aria-label="Clear HTTP transport override"]')!)
+    expect(payload()?.override_fields).toEqual(['browser_emulation'])
+    expect(payload()?.browser_emulation).toEqual({ mode: 'specific', cache: { simulate_cache: true } })
+  })
+
   it('marks the HTTP cache field overridden when only simulate_cache is overridden', () => {
     mount({
       group: { ...HTTP_GROUP, scriptConfig: { base_url: '', browser_emulation: { cache: { simulate_cache: true } } } as ScriptConfig },

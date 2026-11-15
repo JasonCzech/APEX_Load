@@ -1,4 +1,4 @@
-import { useState } from 'react'
+import { useEffect, useState } from 'react'
 import {
   type ContentCheckConfig,
   type DFETransform,
@@ -53,6 +53,12 @@ export default function WebHttpTab({ web, inheritedWeb, setWeb }: WebHttpTabProp
   // value typed and cleared again does not drop it back to Inherit. A stored
   // mode its values do not imply reads as picked.
   const [modeChosen, setModeChosen] = useState(() => networkSimulationModeChosen(web?.network_simulation))
+  // A block cleared from outside (reset to inherited, another layer) starts
+  // over: nothing is picked until the Mode select is used again.
+  const networkSimulationCleared = !web?.network_simulation
+  useEffect(() => {
+    if (networkSimulationCleared) setModeChosen(false)
+  }, [networkSimulationCleared])
   const patchWeb = (next: Partial<WebRuntimeConfig>) => {
     const merged = { ...web, ...next } as WebRuntimeConfig
     setWeb(isWebEmpty(merged) ? undefined : merged)
