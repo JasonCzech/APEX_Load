@@ -1,5 +1,6 @@
 import type { HTTPConfig } from '../types/scripts'
 import { IP_VERSION_OPTIONS } from './runtime-settings/scenarioOverrideOptions'
+import { inheritLabel } from './runtimeFieldParsers'
 
 type Props = {
   value?: HTTPConfig
@@ -12,7 +13,7 @@ type Props = {
 export function HTTPReplayPolicyFields({ value = {}, inherited, onChange, section }: Props) {
   const number = (key: 'receive_buffer_bytes' | 'max_meta_refresh' | 'content_check_error_limit' | 'page_timeout_ms' | 'cache_max_unused_iterations' | 'challenge_delay_ms', label: string, max: number) => (
     <label><span>{label}</span><input className="settings-input" type="number" min={0} max={max}
-      placeholder={inherited ? `Inherited: ${inherited[key] ?? 0}` : '0 (disabled)'} value={value[key] ?? ''}
+      placeholder={inherited ? inheritLabel(inherited[key] ?? 0) : '0 (disabled)'} value={value[key] ?? ''}
       onChange={event => onChange({ [key]: event.target.value === '' ? undefined : Number(event.target.value) })} /></label>
   )
   const list = (key: 'cache_excluded_mime_types' | 'html_excluded_mime_types', label: string) => (

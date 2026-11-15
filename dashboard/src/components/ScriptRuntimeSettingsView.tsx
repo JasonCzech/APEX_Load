@@ -6,26 +6,32 @@ import { formatScriptHTTPVersion } from './httpVersionModel'
 import { KafkaRuntimeSection } from './KafkaRuntimeSection'
 import { RuntimeContextSummary, type DebugRuntimeContext } from './RuntimeContextSummary'
 import { RuntimeFieldEvidence } from './RuntimeFieldEvidence'
-import { RuntimeSectionIcon } from './RuntimeSectionIcon'
 import {
   RuntimeSettingsEditor,
   catalogFieldsForProtocol,
+  getCanonicalGroupForSection,
+  getCanonicalGroupPanelPointers,
+  getCanonicalGroupPanels,
+  getCanonicalRuntimeGroup,
   getRuntimeFieldLocation,
   hasIgnoredSoapConfigOnHttpScript,
   runtimeSearchMatches,
+  type CanonicalRuntimeGroupId,
   type RuntimeSettingsSurfaceMode,
 } from './runtime-settings'
+import { CanonicalGroupFilterContext } from './runtime-settings/canonicalGroupFilter'
 import { scriptUsesWebSocketSteps } from './runtimeSettingsModel'
 import { RUNTIME_SEARCH_TERMS, RUNTIME_WORKSPACE_CATEGORIES, runtimeTimingIssues } from './runtimeWorkspaceModel'
 import {
+  HTTP_TRANSPORT_PANEL_HEADINGS,
   HTTP_TRANSPORT_TAB_OPTIONS,
   buildScriptRuntimeSummary,
   formatRuntimeSettingStatusLabel,
+  formatScriptProtocolLabel,
   getRuntimeProtocolCapabilities,
   httpTransportTabIsAvailable,
   readImportedRuntimeFiles,
   readImportedRuntimeSettingDispositions,
-  runtimeSettingsSectionIsAvailable,
   summarizeImportedRuntimeDispositions,
   type HTTPTransportTabId,
   type RuntimeSettingsSectionId,
@@ -53,16 +59,40 @@ import {
 import { PacingRuntimeSection, RunLogicRuntimeSection } from './ScriptRuntimeSettingsRunLogicPacingSections'
 import { ScriptConfigRuntimeSection } from './ScriptRuntimeSettingsTargetSection'
 import { ThinkTimeRuntimeSection } from './ScriptRuntimeSettingsThinkTimeSection'
-import { handleTabKey } from './tabKeyboard'
-import TabList from './ux/TabList'
 
 /*
- * The Author (and debugger) runtime settings view. The shell supplies the
- * canonical group rail; this view owns the section list, the Modified only
+ * The Author (and debugger) runtime settings view. The shell's canonical
+ * group rail is the navigation: the selected group shows every section that
+ * holds its settings as a sub-section. This view owns the Modified only
  * filter and the save header, and each section lives in its own file by
  * canonical group (target, think time, run logic & pacing, errors & logging,
  * HTTP transport, browser emulation, and the protocol sections).
  */
+
+/** The sub-section heading of each Author section where a group shows several panels. */
+const RUNTIME_SUBSECTION_HEADINGS: Readonly<Record<RuntimeSettingsSectionId, string>> = {
+  script_config: 'Script configuration',
+  imported_source: 'Imported source runtime settings',
+  runlogic: 'Run logic',
+  pacing: 'Iteration pacing',
+  think: 'Think time',
+  http: 'HTTP transport',
+  browser_emulation: 'Browser emulation',
+  errors: 'Error handling',
+  log: 'Logging',
+  soap: 'SOAP',
+  java_http: 'Java over HTTP',
+  java_vuser: 'Java VUser',
+  jms: 'JMS',
+  kafka: 'Kafka',
+  eventhubs: 'Event Hubs',
+  websocket: 'WebSocket',
+  grpc: 'gRPC',
+  database: 'Database',
+  network: 'Network',
+  appium: 'Appium device',
+  web_runtime: 'Web HTTP/HTML compatibility',
+}
 
 interface RuntimeParityEntry {
   area: string
@@ -197,7 +227,6 @@ export function ScriptRuntimeSettingsView({
   } = capabilities
   const supportsBrowserEmulation = capabilities.browserEmulation
   const { httpProxyMode, httpProxySummary } = buildScriptRuntimeSummary(script)
-  const runtimeSectionIsActive = (section: RuntimeSettingsSectionId) => activeSection === section
   const selectRuntimeSettingsSection = onSelectSection
   const setActiveHTTPTransportTab = onSelectHTTPTransportTab
   const updateField = (path: string, value: unknown) => {
@@ -263,12 +292,147 @@ export function ScriptRuntimeSettingsView({
       return location?.section === category.id && runtimeSearchMatches(search, field.path, field.label ?? '')
     })
   }
-  const visibleCategories = RUNTIME_WORKSPACE_CATEGORIES.filter(category => {
-    return runtimeSettingsSectionIsAvailable(category.id, script.protocol, { webSocketSteps }) && (category.id !== 'imported_source' || hasImportedRuntimeFiles || hasPreservedRunOrder) && categoryMatchesSearch(category) && (!modifiedOnly || categoryModified(category))
-  })
-  const activeSectionIsVisible = visibleCategories.some(category => category.id === activeSection)
+  const sectionShown = (section: RuntimeSettingsSectionId) => {
+    const category = RUNTIME_WORKSPACE_CATEGORIES.find(candidate => candidate.id === section)
+    if (!category) return false
+    if (section === 'imported_source' && !hasImportedRuntimeFiles && !hasPreservedRunOrder) return false
+    return categoryMatchesSearch(category) && (!modifiedOnly || categoryModified(category))
+  }
 
-  const workspaceBody = (
+  // A sub-section's heading says when its settings differ from the saved script.
+  const sectionStatus = (section: RuntimeSettingsSectionId): string | null => {
+    const category = RUNTIME_WORKSPACE_CATEGORIES.find(candidate => candidate.id === section)
+    if (!category) return null
+    if (section === 'imported_source') return hasImportedRuntimeFiles ? `${importedDispositionSummary.total} settings dispositioned` : 'Preserved run order'
+    if (!categoryModified(category)) return null
+    return baselineConfig ? 'Modified' : 'Configured'
+  }
+
+  // The canonical groups are the navigation: a group shows every panel that
+  // holds its settings, one sub-section each, and a panel shared by several
+  // groups (a protocol's own section) only its sub-groups for this group.
+  const renderGroupBody = (groupId: CanonicalRuntimeGroupId) => {
+    const group = getCanonicalRuntimeGroup(groupId)
+    const groupPanels = getCanonicalGroupPanels(groupId, script.protocol, { webSocketSteps })
+    const applicable = groupPanels.filter(panel => panel.section !== 'imported_source' || hasImportedRuntimeFiles || hasPreservedRunOrder)
+    const pointers = getCanonicalGroupPanelPointers(groupId, script.protocol, editorMode ?? (debugContext ? 'debug' : 'author'), { webSocketSteps })
+    const panels = applicable.filter(panel => sectionShown(panel.section))
+    const sections = [...new Set(panels.map(panel => panel.section))]
+    const httpTabs = panels.filter(panel => panel.section === 'http' && panel.httpTransportTab).map(panel => panel.httpTransportTab!)
+    const sectionIsActive = (section: RuntimeSettingsSectionId) => sections.includes(section)
+    // One sub-section heading per panel; a group with one panel needs none.
+    const headed = applicable.length > 1
+    const subsection = (section: RuntimeSettingsSectionId, body: ReactNode) => (
+      <section key={section} className="runtime-group-subsection" data-runtime-section={section} aria-labelledby={headed && section !== 'http' ? `runtime-subsection-${section}` : undefined}>
+        {headed && section !== 'http' && (
+          <h4 id={`runtime-subsection-${section}`} className="runtime-group-subsection-heading">
+            {section === 'jms' ? formatScriptProtocolLabel(script.protocol) : RUNTIME_SUBSECTION_HEADINGS[section]}
+            {sectionStatus(section) && <span className="repository-status-pill runtime-subsection-status" data-testid={`runtime-subsection-status-${section}`}>{sectionStatus(section)}</span>}
+          </h4>
+        )}
+        {body}
+      </section>
+    )
+    const sectionProps = { script, sectionIsActive, onSelectSection: selectRuntimeSettingsSection, onUpdateField: updateField }
+    const renderSection = (section: RuntimeSettingsSectionId): ReactNode => {
+      switch (section) {
+        case 'script_config':
+          return <ScriptConfigRuntimeSection {...sectionProps} canEditProtocol={canEditProtocol} onUpdateProtocol={updateProtocol} />
+        case 'imported_source':
+          return (
+            <ImportedSourceRuntimeSection
+              key={script.id || script.name}
+              sectionIsActive={sectionIsActive}
+              onSelectSection={selectRuntimeSettingsSection}
+              importedRuntimeFileNames={importedRuntimeFileNames}
+              importedRuntimeFiles={importedRuntimeFiles}
+              importedRuntimeDispositions={importedRuntimeDispositions}
+              importedDispositionSummary={importedDispositionSummary}
+              runLogic={script.config.run_logic}
+            />
+          )
+        case 'think': return <ThinkTimeRuntimeSection {...sectionProps} draftScope={draftScope} />
+        case 'pacing': return <PacingRuntimeSection {...sectionProps} />
+        case 'runlogic': return <RunLogicRuntimeSection {...sectionProps} />
+        case 'errors': return <ErrorHandlingRuntimeSection {...sectionProps} />
+        case 'log': return <LoggingRuntimeSection {...sectionProps} />
+        case 'jms': return isJmsScript ? <JmsRuntimeSection {...sectionProps} /> : null
+        case 'kafka': return isKafkaScript ? <KafkaRuntimeSection {...sectionProps} /> : null
+        case 'eventhubs': return isEventHubsScript ? <EventHubsRuntimeSection {...sectionProps} /> : null
+        case 'websocket': return hasWebSocketSettings ? <WebSocketRuntimeSection {...sectionProps} /> : null
+        case 'grpc': return isGrpcScript ? <GrpcRuntimeSection {...sectionProps} /> : null
+        case 'database': return isDatabaseScript ? <DatabaseRuntimeSection {...sectionProps} /> : null
+        case 'network': return isNetworkScript ? <NetworkRuntimeSection {...sectionProps} /> : null
+        case 'appium': return isAppiumScript ? <AppiumRuntimeSection {...sectionProps} /> : null
+        case 'http':
+          return isHttpTransportScript
+            ? <HttpTransportRuntimeSection {...sectionProps} httpTransportTabs={httpTabs} onAddHTTPRuntimeAction={onAddHTTPRuntimeAction} />
+            : null
+        case 'browser_emulation':
+          return supportsBrowserEmulation
+            ? <BrowserEmulationRuntimeSection {...sectionProps} onSelectHTTPTransportTab={setActiveHTTPTransportTab} />
+            : null
+        case 'soap': return isSoapScript ? <SoapRuntimeSection {...sectionProps} /> : null
+        case 'java_http': return isJavaHttpScript ? <JavaHTTPRuntimeSection {...sectionProps} /> : null
+        case 'java_vuser': return isJavaVuserScript ? <JavaVuserRuntimeSection {...sectionProps} /> : null
+        case 'web_runtime':
+          return isHttpTransportScript
+            ? (
+              <WebRuntimeCompatibilitySection
+                {...sectionProps}
+                httpProxyMode={httpProxyMode}
+                httpProxySummary={httpProxySummary}
+                onOpenCanonicalProxy={() => {
+                  selectRuntimeSettingsSection('http')
+                  setActiveHTTPTransportTab('proxy')
+                }}
+              />
+            )
+            : null
+        default:
+          return null
+      }
+    }
+    const evidenceFields = [...new Set(sections.flatMap(section => RUNTIME_WORKSPACE_CATEGORIES.find(category => category.id === section)?.fields ?? []))]
+    const timingGroup = groupId === 'think_time' || groupId === 'run_logic_pacing'
+    return (
+      <div className="runtime-settings-detail" role="region" aria-labelledby="runtime-settings-active-heading" data-active-canonical-group={groupId}>
+        <h3 id="runtime-settings-active-heading" className="runtime-active-heading">
+          {group.label}
+          {timingGroup && timingIssues.length > 0 && <span className="runtime-settings-heading-issues">{` · ${timingIssues.length} timing issues`}</span>}
+        </h3>
+        {applicable.length === 0 && pointers.length === 0 && (
+          <p className="runtime-settings-empty" role="status" data-testid="runtime-settings-group-empty">
+            No {group.label.toLowerCase()} settings apply to {formatScriptProtocolLabel(script.protocol)} scripts.
+          </p>
+        )}
+        {applicable.length > 0 && panels.length === 0 && (
+          <p className="runtime-settings-empty" role="status" data-testid="runtime-settings-group-filtered">
+            No settings in this group match. Clear the search or turn off Modified only.
+          </p>
+        )}
+        <CanonicalGroupFilterContext.Provider value={groupId}>
+          {sections.map(section => subsection(section, renderSection(section)))}
+        </CanonicalGroupFilterContext.Provider>
+        {pointers.map(pointer => {
+          const label = pointer.section === 'http' && pointer.httpTransportTab ? HTTP_TRANSPORT_PANEL_HEADINGS[pointer.httpTransportTab] : RUNTIME_SUBSECTION_HEADINGS[pointer.section]
+          const home = getCanonicalRuntimeGroup(getCanonicalGroupForSection(pointer.section, pointer.httpTransportTab))
+          return (
+            <p key={`${pointer.section}:${pointer.httpTransportTab ?? ''}`} className="runtime-group-pointer form-hint" data-testid={`runtime-group-pointer-${pointer.section}${pointer.httpTransportTab ? `-${pointer.httpTransportTab}` : ''}`}>
+              {label} settings of this group are kept together under{' '}
+              <button type="button" className="link-button" onClick={() => {
+                selectRuntimeSettingsSection(pointer.section)
+                if (pointer.httpTransportTab) setActiveHTTPTransportTab(pointer.httpTransportTab)
+              }}>{home.label}</button>.
+            </p>
+          )
+        })}
+        <RuntimeFieldEvidence script={script} baseline={baselineConfig} fields={evidenceFields} sectionId={sections[0] ?? activeSection} sectionLabel={group.label} />
+      </div>
+    )
+  }
+
+  const workspaceBody = (groupId: CanonicalRuntimeGroupId) => (
 <section className="center-document runtime-settings config-panel center-document-runtime" style={{ padding: 0 }} aria-label="Runtime Settings">
   {!hideSave && <div className="center-document-header runtime-settings-save-header">
     <div className="runtime-settings-header-actions">
@@ -286,159 +450,9 @@ export function ScriptRuntimeSettingsView({
     </div>
   )}
   {timingIssues.length > 0 && <ul className="runtime-timing-issues" role="alert">{timingIssues.map(issue => <li key={issue}>{issue}</li>)}</ul>}
-  <div className="runtime-settings-grid">
-  <nav className="runtime-settings-tabs" aria-label="Runtime setting categories">
-    {visibleCategories.length === 0 && <p className="runtime-settings-empty" role="status">No sections match. Clear the search or turn off Modified only.</p>}
-    {visibleCategories.length > 0 && <TabList className="scenario-run-settings-tabs runtime-settings-tab-list" aria-label="Runtime settings sections" aria-orientation="vertical" onKeyDown={handleTabKey}>
-      {visibleCategories.map(category => {
-        const changed = categoryModified(category)
-        const summary = category.id === 'imported_source'
-          ? hasImportedRuntimeFiles ? `${importedDispositionSummary.total} settings dispositioned` : 'Preserved run order'
-          : changed ? (baselineConfig ? 'Modified' : 'Configured') : 'Saved / default'
-        return <button type="button" role="tab" key={category.id} id={`runtime-settings-tab-${category.id}`} aria-controls="runtime-settings-tab-panel" aria-selected={runtimeSectionIsActive(category.id)} tabIndex={runtimeSectionIsActive(category.id) ? 0 : -1} className={`scenario-run-settings-tab runtime-settings-tab ${runtimeSectionIsActive(category.id) ? 'active' : ''}`} onClick={() => selectRuntimeSettingsSection(category.id)}>
-          <RuntimeSectionIcon section={category.id} />
-          <span className="runtime-settings-tab-label">{category.label}</span>
-          <span className="runtime-settings-tab-summary">{summary}{['think', 'pacing', 'runlogic'].includes(category.id) && timingIssues.length ? ` · ${timingIssues.length} timing issues` : ''}</span>
-        </button>
-      })}
-    </TabList>}
-  </nav>
-  <div className="runtime-settings-detail" role="tabpanel" id="runtime-settings-tab-panel" aria-labelledby={activeSectionIsVisible ? `runtime-settings-tab-${activeSection}` : 'runtime-settings-active-heading'}>
-  <h3 id="runtime-settings-active-heading" className="runtime-active-heading">{RUNTIME_WORKSPACE_CATEGORIES.find(category => category.id === activeSection)?.label}</h3>
-  <ScriptConfigRuntimeSection
-    script={script}
-    sectionIsActive={runtimeSectionIsActive}
-    onSelectSection={selectRuntimeSettingsSection}
-    onUpdateField={updateField}
-    canEditProtocol={canEditProtocol}
-    onUpdateProtocol={updateProtocol}
-  />
-  <ThinkTimeRuntimeSection script={script} sectionIsActive={runtimeSectionIsActive} onSelectSection={selectRuntimeSettingsSection} onUpdateField={updateField} draftScope={draftScope} />
-
-  <PacingRuntimeSection script={script} sectionIsActive={runtimeSectionIsActive} onSelectSection={selectRuntimeSettingsSection} onUpdateField={updateField} />
-
-  <RunLogicRuntimeSection script={script} sectionIsActive={runtimeSectionIsActive} onSelectSection={selectRuntimeSettingsSection} onUpdateField={updateField} />
-
-  <ErrorHandlingRuntimeSection script={script} sectionIsActive={runtimeSectionIsActive} onSelectSection={selectRuntimeSettingsSection} onUpdateField={updateField} />
-
-  {isJmsScript && (
-    <JmsRuntimeSection
-      script={script}
-      sectionIsActive={runtimeSectionIsActive}
-      onSelectSection={selectRuntimeSettingsSection}
-      onUpdateField={updateField}
-    />
-  )}
-
-  {isKafkaScript && (
-    <KafkaRuntimeSection
-      script={script}
-      sectionIsActive={runtimeSectionIsActive}
-      onSelectSection={selectRuntimeSettingsSection}
-      onUpdateField={updateField}
-    />
-  )}
-
-  {isEventHubsScript && (
-    <EventHubsRuntimeSection script={script} sectionIsActive={runtimeSectionIsActive} onSelectSection={selectRuntimeSettingsSection} onUpdateField={updateField} />
-  )}
-
-  {hasWebSocketSettings && (
-    <WebSocketRuntimeSection script={script} sectionIsActive={runtimeSectionIsActive} onSelectSection={selectRuntimeSettingsSection} onUpdateField={updateField} />
-  )}
-
-  {isGrpcScript && (
-    <GrpcRuntimeSection script={script} sectionIsActive={runtimeSectionIsActive} onSelectSection={selectRuntimeSettingsSection} onUpdateField={updateField} />
-  )}
-
-  {isDatabaseScript && (
-    <DatabaseRuntimeSection script={script} sectionIsActive={runtimeSectionIsActive} onSelectSection={selectRuntimeSettingsSection} onUpdateField={updateField} />
-  )}
-
-  {isNetworkScript && (
-    <NetworkRuntimeSection script={script} sectionIsActive={runtimeSectionIsActive} onSelectSection={selectRuntimeSettingsSection} onUpdateField={updateField} />
-  )}
-
-  {isAppiumScript && (
-    <AppiumRuntimeSection script={script} sectionIsActive={runtimeSectionIsActive} onSelectSection={selectRuntimeSettingsSection} onUpdateField={updateField} />
-  )}
-
-  {isHttpTransportScript && (
-    <HttpTransportRuntimeSection
-      script={script}
-      sectionIsActive={runtimeSectionIsActive}
-      onSelectSection={selectRuntimeSettingsSection}
-      onUpdateField={updateField}
-      activeHTTPTransportTab={effectiveHTTPTransportTab}
-      onSelectHTTPTransportTab={setActiveHTTPTransportTab}
-      onAddHTTPRuntimeAction={onAddHTTPRuntimeAction}
-    />
-  )}
-
-  {supportsBrowserEmulation && (
-    <BrowserEmulationRuntimeSection
-      script={script}
-      sectionIsActive={runtimeSectionIsActive}
-      onSelectSection={selectRuntimeSettingsSection}
-      onUpdateField={updateField}
-      onSelectHTTPTransportTab={setActiveHTTPTransportTab}
-    />
-  )}
-
-  {isSoapScript && (
-    <SoapRuntimeSection
-      script={script}
-      sectionIsActive={runtimeSectionIsActive}
-      onSelectSection={selectRuntimeSettingsSection}
-      onUpdateField={updateField}
-    />
-  )}
-
-  {isJavaHttpScript && (
-    <JavaHTTPRuntimeSection
-      script={script}
-      sectionIsActive={runtimeSectionIsActive}
-      onSelectSection={selectRuntimeSettingsSection}
-      onUpdateField={updateField}
-    />
-  )}
-
-  {isJavaVuserScript && (
-    <JavaVuserRuntimeSection script={script} sectionIsActive={runtimeSectionIsActive} onSelectSection={selectRuntimeSettingsSection} onUpdateField={updateField} />
-  )}
-
-  {isHttpTransportScript && (
-    <WebRuntimeCompatibilitySection
-      script={script}
-      sectionIsActive={runtimeSectionIsActive}
-      onSelectSection={selectRuntimeSettingsSection}
-      onUpdateField={updateField}
-      httpProxyMode={httpProxyMode}
-      httpProxySummary={httpProxySummary}
-      onOpenCanonicalProxy={() => {
-        selectRuntimeSettingsSection('http')
-        setActiveHTTPTransportTab('proxy')
-      }}
-    />
-  )}
-
-  <LoggingRuntimeSection script={script} sectionIsActive={runtimeSectionIsActive} onSelectSection={selectRuntimeSettingsSection} onUpdateField={updateField} />
-  {/* Imported Source Runtime Settings (read-only) */}
-  {(hasImportedRuntimeFiles || hasPreservedRunOrder) && (
-    <ImportedSourceRuntimeSection
-      key={script.id || script.name}
-      sectionIsActive={runtimeSectionIsActive}
-      onSelectSection={selectRuntimeSettingsSection}
-      importedRuntimeFileNames={importedRuntimeFileNames}
-      importedRuntimeFiles={importedRuntimeFiles}
-      importedRuntimeDispositions={importedRuntimeDispositions}
-      importedDispositionSummary={importedDispositionSummary}
-      runLogic={script.config.run_logic}
-    />
-  )}
-  <RuntimeFieldEvidence script={script} baseline={baselineConfig} fields={RUNTIME_WORKSPACE_CATEGORIES.find(category => category.id === activeSection)?.fields || []} sectionId={activeSection} sectionLabel={RUNTIME_WORKSPACE_CATEGORIES.find(category => category.id === activeSection)?.label} />
+  <div className="runtime-settings-grid runtime-settings-grid-grouped">
+    {renderGroupBody(groupId)}
   </div>
-</div>
 </section>
   )
 

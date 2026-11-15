@@ -5,6 +5,7 @@ import { createRoot, Root } from 'react-dom/client'
 import { afterEach, beforeEach, describe, expect, it, vi } from 'vitest'
 
 import CreateTestRuntimeOverrides from './CreateTestRuntimeOverrides'
+import { allRuntimePanelLabels, runtimePanelButton } from './runtimeTabs/groupEditorTestNavigation'
 import { ScenarioDraft } from '../types'
 
 ;(globalThis as typeof globalThis & { IS_REACT_ACT_ENVIRONMENT?: boolean }).IS_REACT_ACT_ENVIRONMENT = true
@@ -32,12 +33,9 @@ describe('CreateTestRuntimeOverrides', () => {
     vi.clearAllMocks()
   })
 
+  /** The Summary entry or canonical group pill that shows a panel. */
   function tabButton(label: string): HTMLButtonElement {
-    const button = Array.from(container.querySelectorAll('button[role="tab"]')).find(
-      candidate => candidate.textContent?.trim() === label,
-    ) as HTMLButtonElement | undefined
-    expect(button, `tab ${label}`).toBeDefined()
-    return button as HTMLButtonElement
+    return runtimePanelButton(container, label)
   }
 
   it('mounts the shared runtime editor with the full tab set', async () => {
@@ -53,9 +51,8 @@ describe('CreateTestRuntimeOverrides', () => {
     })
 
     expect(container.textContent).toContain('Runtime Settings Overrides')
-    for (const label of ['Summary', 'Think Time', 'Iteration Pacing', 'Run Logic', 'Error Handling', 'HTTP Transport', 'Browser Emulation', 'Web/HTTP']) {
-      tabButton(label)
-    }
+    expect(allRuntimePanelLabels(container)).toEqual(expect.arrayContaining(['Target & identity', 'Think Time', 'Iteration Pacing', 'Run Logic', 'Error Handling', 'HTTP Transport', 'Browser Emulation', 'Web/HTTP']))
+    expect(tabButton('Summary')).toBeTruthy()
     // Single settings object: no cross-group copy panel and no focus dropdown.
     expect(container.textContent).not.toContain('Apply to groups')
     expect(container.querySelector('select[aria-label="Focus group"]')).toBeNull()
@@ -71,9 +68,7 @@ describe('CreateTestRuntimeOverrides', () => {
         />,
       )
     })
-    for (const label of ['HTTP Transport', 'Web/HTTP', 'Java VUser', 'SOAP', 'WebSocket', 'Kafka', 'JMS', 'Event Hubs', 'gRPC', 'Database', 'Network', 'Appium', 'Java over HTTP']) {
-      tabButton(label)
-    }
+    expect(allRuntimePanelLabels(container)).toEqual(expect.arrayContaining(['HTTP Transport', 'Web/HTTP', 'Java VUser', 'SOAP', 'WebSocket', 'Kafka', 'JMS', 'Event Hubs', 'gRPC', 'Database', 'Network', 'Appium', 'Java over HTTP']))
   })
 
   it('replaces the whole runtime settings object when a field changes', async () => {

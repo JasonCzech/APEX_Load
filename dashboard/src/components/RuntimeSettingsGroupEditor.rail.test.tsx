@@ -5,7 +5,8 @@ import { createRoot, type Root } from 'react-dom/client'
 import { afterEach, beforeEach, describe, expect, it, vi } from 'vitest'
 
 import RuntimeSettingsGroupEditor, { type RuntimeEditorGroup } from './RuntimeSettingsGroupEditor'
-import { type ScenarioRuntimeSettingsDraft } from '../types'
+import { type RuntimeSettingsOverride, type ScenarioRuntimeSettingsDraft } from '../types'
+import { openRuntimeView, shownRuntimeView } from './runtimeTabs/groupEditorTestNavigation'
 import { ALL_RUNTIME_SECTION_PROTOCOLS } from './runtimeSettingsModel'
 
 // The canonical rail as the scenario, plan-entry and Create Test editors mount
@@ -46,7 +47,6 @@ function mount(props: EditorProps & { groups: RuntimeEditorGroup[] }) {
 const badge = () => container.querySelector('[data-testid="runtime-editor-protocol-badge"]')?.textContent
 const legend = () => Array.from(container.querySelectorAll('[data-testid="runtime-settings-provenance-legend"] li')).map(item => item.textContent)
 const pillNumbers = () => Array.from(container.querySelectorAll('.runtime-canonical-group-index')).map(item => item.textContent)
-const selectedTab = () => (container.querySelector('[role="tab"][aria-selected="true"]')?.textContent || '').trim()
 
 describe('RuntimeSettingsGroupEditor canonical rail', () => {
   it('badges a mount spanning several protocols instead of naming one of them', () => {
@@ -86,75 +86,118 @@ describe('RuntimeSettingsGroupEditor canonical rail', () => {
       Object.getOwnPropertyDescriptor(window.HTMLInputElement.prototype, 'value')!.set!.call(search, 'Maximum redirects')
       search.dispatchEvent(new Event('input', { bubbles: true }))
     })
-    expect(Array.from(container.querySelectorAll('[data-testid="runtime-settings-canonical-groups"] button')).map(button => button.getAttribute('data-canonical-group')))
+    expect(Array.from(container.querySelectorAll('[data-testid="runtime-settings-canonical-groups"] button[data-canonical-group]')).map(button => button.getAttribute('data-canonical-group')))
       .toEqual(['transport_connections'])
   })
 
-  it('numbers the pills a protocol offers consecutively', () => {
+  it('numbers every group 1 to 7 and says when one has nothing for the protocol', () => {
     mount({ groups: [{ name: 'Socket', scriptId: 'w1', protocol: 'websocket' }] })
-    const numbers = pillNumbers()
-    expect(numbers.length).toBeGreaterThan(0)
-    expect(numbers).toEqual(numbers.map((_, position) => `${position + 1}.`))
+    expect(pillNumbers()).toEqual(['1.', '2.', '3.', '4.', '5.', '6.', '7.'])
+    openRuntimeView(container, 'security_proxy_auth')
+    expect(container.querySelector('[data-testid="runtime-override-group-empty"]')?.textContent).toBe('No security, proxy & auth settings apply to WebSocket scripts.')
   })
 
-  it('opens on the tab and HTTP sub-tab the host asks for', () => {
-    mount({ groups: [{ name: 'Orders SOAP', scriptId: 'soap1', protocol: 'soap' }], initialTab: 'soap' })
-    expect(selectedTab()).toBe('SOAP')
+  it('opens on the group the host asks for', () => {
+    mount({ groups: [{ name: 'Orders SOAP', scriptId: 'soap1', protocol: 'soap' }], initialView: 'security_proxy_auth' })
+    expect(shownRuntimeView(container)).toBe('security_proxy_auth')
+    expect(container.querySelector('[data-soap-part="ws_security"]')).toBeTruthy()
     act(() => root.unmount())
     root = createRoot(container)
-    mount({ groups: [{ name: 'Checkout', scriptId: 's1', protocol: 'http' }], initialTab: 'http_transport', initialHttpSubTab: 'timeouts' })
-    expect(selectedTab()).toBe('HTTP Transport')
-    expect(container.querySelector('.http-transport-tabs [aria-selected="true"]')?.textContent).toContain('Timeouts')
+    mount({ groups: [{ name: 'Checkout', scriptId: 's1', protocol: 'http' }], initialView: 'transport_connections' })
+    expect(Array.from(container.querySelectorAll('[data-http-subtab-panel]')).map(panel => panel.getAttribute('data-http-subtab-panel'))).toEqual(['timeouts', 'connection'])
   })
 
-  it('brings a shared protocol tab’s sub-group into view from its pill', () => {
-    const scrolled: Element[] = []
-    Element.prototype.scrollIntoView = function scrollIntoView(this: Element) { scrolled.push(this) }
-    mount({ groups: [{ name: 'Orders', scriptId: 'k1', protocol: 'kafka' }] })
-    act(() => container.querySelector<HTMLButtonElement>('[data-testid="runtime-settings-canonical-group-security_proxy_auth"]')!.click())
-    expect(selectedTab()).toBe('Kafka')
-    expect(scrolled.some(element => element.getAttribute('data-canonical-group') === 'security_proxy_auth' && element.tagName !== 'BUTTON')).toBe(true)
-  })
-
-  it('clears a pinned pill once the user moves away, so coming back shows the derived group', () => {
+  it('shows a protocol under each group with that group\'s settings only, and no tab row', () => {
     mount({ groups: [{ name: 'Orders', scriptId: 'k1', protocol: 'kafka' }] })
     const pill = (id: string) => container.querySelector<HTMLButtonElement>(`[data-testid="runtime-settings-canonical-group-${id}"]`)!
-    const tab = (label: string) => Array.from(container.querySelectorAll<HTMLButtonElement>('[role="tab"]')).find(button => (button.textContent || '').trim() === label)!
+    const kafkaGroups = () => Array.from(container.querySelectorAll('[data-testid="runtime-kafka-overrides"] [data-canonical-group]')).map(block => block.getAttribute('data-canonical-group'))
+    expect(container.querySelector('[role="tab"]')).toBeNull()
     act(() => pill('security_proxy_auth').click())
-    expect(selectedTab()).toBe('Kafka')
     expect(pill('security_proxy_auth').getAttribute('aria-pressed')).toBe('true')
-    act(() => tab('Summary').click())
-    act(() => tab('Kafka').click())
-    expect(pill('transport_connections').getAttribute('aria-pressed')).toBe('true')
+    expect(kafkaGroups()).toEqual(['security_proxy_auth'])
+    // Inside the Kafka sub-section the protocol name is not repeated: real headings, short labels.
+    const headings = Array.from(container.querySelectorAll('[data-testid="runtime-kafka-overrides"] h6')).map(heading => heading.textContent)
+    expect(headings).toEqual(expect.arrayContaining(['Security', 'OAuth', 'TLS']))
+    expect(Array.from(container.querySelectorAll('[data-testid="runtime-kafka-overrides"] label > span')).map(span => span.textContent)).toContain('Security protocol')
+    act(() => pill('transport_connections').click())
+    expect(kafkaGroups()).toEqual(['transport_connections'])
     expect(pill('security_proxy_auth').getAttribute('aria-pressed')).toBe('false')
+    // Summary has its own entry; while it shows, no group pill is pressed.
+    openRuntimeView(container, 'summary')
+    expect(container.querySelector('.runtime-override-summary')).toBeTruthy()
+    expect(pill('transport_connections').getAttribute('aria-pressed')).toBe('false')
   })
 
-  // Summary is the opening tab; the protocol tabs resolve every field through
-  // the layered resolver, so each must read the row once, not once per field.
-  it.each(['Summary', 'HTTP Transport', 'JMS', 'Kafka', 'gRPC'])('reads the row once per render however many paths it lists (%s)', (tabLabel) => {
+  const largeLayer = () => {
     const headers: Record<string, string> = {}
     const fields: string[] = []
     for (let index = 0; index < 400; index++) {
       headers[`X-Header-${index}`] = `value-${index}`
       fields.push(`http.default_headers.X-Header-${index}`)
     }
-    const draft = { http: { default_headers: headers }, override_fields: fields } as unknown as ScenarioRuntimeSettingsDraft
-    const group: RuntimeEditorGroup = { name: 'Entry', scriptId: 'plan-entry-overrides' }
-    const props = { groups: [group], overrides: [draft], applicableProtocols: ALL_RUNTIME_SECTION_PROTOCOLS }
-    mount(props)
-    const tab = Array.from(container.querySelectorAll<HTMLButtonElement>('[role="tab"]')).find(candidate => (candidate.textContent || '').trim() === tabLabel)
-    expect(tab).toBeDefined()
-    act(() => tab!.click())
+    return { http: { default_headers: headers }, override_fields: fields } as unknown as ScenarioRuntimeSettingsDraft
+  }
+  const countSectionClones = (render: () => void) => {
     // Cloning the whole listed section (all 400 headers) is the per-query cost;
-    // a leaf value clone is cheap. One render rebuilds the row a bounded number
-    // of times, not once per listed path or per field control.
+    // a leaf value clone is cheap.
     const original = globalThis.structuredClone
     let sectionClones = 0
     vi.spyOn(globalThis, 'structuredClone').mockImplementation(((value: unknown, options?: StructuredSerializeOptions) => {
       if (value && typeof value === 'object' && JSON.stringify(value).includes('X-Header-399')) sectionClones++
       return original(value, options)
     }) as typeof structuredClone)
+    render()
+    vi.restoreAllMocks()
+    return sectionClones
+  }
+  const scriptedHttpGroup: RuntimeEditorGroup = { name: 'Checkout', scriptId: 's1', protocol: 'http', scriptConfig: { base_url: 'https://example.test', http: { default_headers: { Existing: 'kept' } } } }
+
+  // Summary is the opening view; the groups resolve every field through the
+  // layered resolver, so each must read the row once, not once per field.
+  it.each(['summary', 'protocol_behavior_session', 'transport_connections', 'target_identity', 'security_proxy_auth'] as const)('reads the row once per render however many paths it lists (%s)', (view) => {
+    const scope = { groups: [{ name: 'Entry', scriptId: 'plan-entry-overrides' }], overrides: [largeLayer()], applicableProtocols: ALL_RUNTIME_SECTION_PROTOCOLS, initialView: view }
+    mount(scope)
+    expect(countSectionClones(() => mount(scope))).toBeLessThan(10)
+    // A group with its own HTTP script reads its row as cheaply.
+    const scripted = { groups: [scriptedHttpGroup], overrides: [largeLayer()], initialView: view }
+    act(() => root.unmount())
+    root = createRoot(container)
+    mount(scripted)
+    expect(countSectionClones(() => mount(scripted))).toBeLessThan(10)
+  })
+
+  it('lays a large scenario-default layer over the script once, not on every keystroke', () => {
+    const scenarioDefault = largeLayer() as unknown as RuntimeSettingsOverride
+    const props = { groups: [scriptedHttpGroup], overrides: [undefined], scenarioDefault, initialView: 'protocol_behavior_session' as const }
     mount(props)
-    expect(sectionClones).toBeLessThan(10)
+    // A keystroke re-renders the editor with the same scenario default: its
+    // readers clone the layer a fixed number of times (6), and laying it over
+    // the script again would add two more (and one per listed path before the
+    // apply model read the layer once).
+    const keystroke = { ...props, overrides: [{ think_time: { mean_ms: 10 }, override_fields: ['think_time.mean_ms'] } as unknown as ScenarioRuntimeSettingsDraft] }
+    expect(countSectionClones(() => mount(keystroke))).toBeLessThanOrEqual(6)
+  })
+  // A database script's driver and a network script's target are target
+  // settings of their protocol: the scenario editor shows them in the
+  // protocol's sub-section of Target & identity (Author keeps them on Script
+  // configuration), and a search hit opens that group with the field focused.
+  it.each([
+    ['database', 'Database driver', 'database.driver', { database: { driver: 'sqlite', dsn: ':memory:' } }],
+    ['network', 'Target host', 'network.host', { network: { subprotocol: 'tcp', host: 'h', port: 1 } }],
+    ['network', 'Target port', 'network.port', { network: { subprotocol: 'tcp', host: 'h', port: 1 } }],
+    ['network', 'Network subprotocol', 'network.subprotocol', { network: { subprotocol: 'tcp', host: 'h', port: 1 } }],
+  ] as const)('opens the %s search hit %s in the group that renders it', (protocol, label, path, config) => {
+    mount({ groups: [{ name: 'G', scriptId: 's1', protocol, scriptConfig: { base_url: '', ...config } as never }] })
+    const search = container.querySelector<HTMLInputElement>('[data-testid="runtime-settings-canonical-group-search"]')!
+    act(() => {
+      Object.getOwnPropertyDescriptor(window.HTMLInputElement.prototype, 'value')!.set!.call(search, label)
+      search.dispatchEvent(new Event('input', { bubbles: true }))
+    })
+    const visible = Array.from(container.querySelectorAll('[data-testid="runtime-settings-canonical-groups"] button[data-canonical-group]')).map(button => button.getAttribute('data-canonical-group'))
+    expect(visible).toEqual(['target_identity'])
+    act(() => container.querySelector<HTMLButtonElement>('[data-testid="runtime-settings-canonical-group-target_identity"]')!.click())
+    const field = container.querySelector(`[data-override-path="${path}"]`)
+    expect(field?.closest('[data-override-panel]')?.getAttribute('data-override-panel')).toBe(protocol)
+    expect(document.activeElement?.closest('[data-override-path]')?.getAttribute('data-override-path')).toBe(path)
   })
 })

@@ -524,9 +524,13 @@ export function getCanonicalGroupForSection(
     case 'database':
     case 'network':
     case 'appium':
+      return 'transport_connections'
+    // Java over HTTP and Java VUser settings are mostly protocol behavior (the
+    // codec, JVM and class loading); Java VUser runner timeouts and JVM sharing
+    // are its Transport sub-group.
     case 'java_http':
     case 'java_vuser':
-      return 'transport_connections'
+      return 'protocol_behavior_session'
     case 'http':
       switch (httpTransportTab) {
         case 'tls':
@@ -863,6 +867,110 @@ export function getCanonicalGroupDestinationForPaths(
     return fallback
   }
   return locations[0]
+}
+
+/**
+ * Panels shared by several groups that lay their fields out in
+ * data-canonical-group sub-groups (CanonicalSubGroup), with the groups they
+ * hold. Inside a group the panel shows only that group's sub-groups, so a
+ * protocol's TLS and SASL settings sit under Security, proxy & auth and its
+ * timeouts under Transport & connections. A parity test checks these lists
+ * against the catalog and the rendered sub-groups.
+ */
+export const RUNTIME_PANEL_SUB_GROUPS: Readonly<Partial<Record<RuntimeSettingsSectionId, readonly CanonicalRuntimeGroupId[]>>> = {
+  soap: ['security_proxy_auth', 'protocol_behavior_session'],
+  jms: ['target_identity', 'transport_connections', 'security_proxy_auth', 'protocol_behavior_session'],
+  kafka: ['target_identity', 'transport_connections', 'security_proxy_auth', 'protocol_behavior_session'],
+  eventhubs: ['target_identity', 'transport_connections', 'security_proxy_auth', 'protocol_behavior_session', 'errors_logging_diagnostics'],
+  websocket: ['target_identity', 'transport_connections', 'protocol_behavior_session'],
+  grpc: ['target_identity', 'transport_connections', 'security_proxy_auth', 'protocol_behavior_session'],
+  database: ['transport_connections', 'security_proxy_auth', 'protocol_behavior_session'],
+  network: ['target_identity', 'transport_connections', 'security_proxy_auth', 'protocol_behavior_session'],
+  appium: ['target_identity', 'transport_connections', 'protocol_behavior_session'],
+  java_http: ['protocol_behavior_session'],
+  java_vuser: ['transport_connections', 'protocol_behavior_session'],
+}
+
+/**
+ * Every Author panel in the order a group lists them. The HTTP transport
+ * section contributes one panel per tab, so a group shows its own tabs as
+ * sub-sections (Transport: connection and timeouts; Security: TLS, proxy and
+ * authentication).
+ */
+export const RUNTIME_PANEL_ORDER: readonly RuntimeFieldLocation[] = [
+  { section: 'script_config' },
+  { section: 'imported_source' },
+  { section: 'runlogic' },
+  { section: 'pacing' },
+  { section: 'think' },
+  { section: 'http', httpTransportTab: 'request_defaults' },
+  { section: 'http', httpTransportTab: 'session_cache' },
+  { section: 'http', httpTransportTab: 'connection' },
+  { section: 'http', httpTransportTab: 'timeouts' },
+  { section: 'http', httpTransportTab: 'tls' },
+  { section: 'http', httpTransportTab: 'proxy' },
+  { section: 'http', httpTransportTab: 'authentication' },
+  { section: 'http', httpTransportTab: 'browser' },
+  { section: 'browser_emulation' },
+  { section: 'web_runtime' },
+  { section: 'soap' },
+  { section: 'java_http' },
+  { section: 'jms' },
+  { section: 'kafka' },
+  { section: 'eventhubs' },
+  { section: 'websocket' },
+  { section: 'grpc' },
+  { section: 'database' },
+  { section: 'network' },
+  { section: 'appium' },
+  { section: 'java_vuser' },
+  { section: 'errors' },
+  { section: 'log' },
+]
+
+/** Whether a panel holds settings of a canonical group (a sub-grouped panel holds each of its listed groups). */
+export function isPanelInCanonicalGroup(groupId: CanonicalRuntimeGroupId, panel: RuntimeFieldLocation): boolean {
+  const subGroups = RUNTIME_PANEL_SUB_GROUPS[panel.section]
+  if (subGroups) return subGroups.includes(groupId)
+  return getCanonicalGroupForSection(panel.section, panel.httpTransportTab) === groupId
+}
+
+/**
+ * The Author panels a canonical group shows for a protocol, in display order:
+ * the group's own panels and the sub-groups it holds in shared panels. Empty
+ * when nothing in the group applies to the protocol (the view says so).
+ */
+export function getCanonicalGroupPanels(
+  groupId: CanonicalRuntimeGroupId,
+  protocol?: string,
+  context: RuntimeProtocolContext = {},
+): RuntimeFieldLocation[] {
+  const normalized = normalizeRuntimeProtocol(protocol)
+  return RUNTIME_PANEL_ORDER.filter(panel =>
+    isRuntimeFieldLocationAvailable(panel, normalized, context) && isPanelInCanonicalGroup(groupId, panel))
+}
+
+/**
+ * Panels that render some of a group's catalog fields but are shown in
+ * another group (the Playwright browser tab of a browser script holds its
+ * proxy, credentials and diagnostics under Protocol behavior & session). The
+ * group points to each, so every setting of the group stays one click away.
+ */
+export function getCanonicalGroupPanelPointers(
+  groupId: CanonicalRuntimeGroupId,
+  protocol: string | undefined,
+  mode: RuntimeSettingsEditorMode,
+  context: RuntimeProtocolContext = {},
+): RuntimeFieldLocation[] {
+  const shown = getCanonicalGroupPanels(groupId, protocol, context)
+  const pointers: RuntimeFieldLocation[] = []
+  for (const field of catalogFieldsForProtocol(protocol, mode)) {
+    if (field.group !== groupId) continue
+    const location = getRuntimeFieldLocation(field.path, protocol, context)
+    if (!location || shown.some(panel => sameRuntimeFieldLocation(panel, location)) || pointers.some(panel => sameRuntimeFieldLocation(panel, location))) continue
+    pointers.push(location)
+  }
+  return pointers
 }
 
 /** Plan 6.2 names for the shared primitives. */

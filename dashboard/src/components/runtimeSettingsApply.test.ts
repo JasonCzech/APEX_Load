@@ -1,4 +1,4 @@
-import { describe, expect, it } from 'vitest'
+import { describe, expect, it, vi } from 'vitest'
 
 import { type ScenarioRuntimeSettingsDraft, type StoredScript } from '../types'
 import { applyEffectiveRuntimeSettingsToGroups, applyEffectiveRuntimeSettingsToGroupsWithReport, copyRuntimeSettingsForProtocol, materializeRuntimeSettingsForApply } from './runtimeSettingsApply'
@@ -673,5 +673,32 @@ describe('Apply to groups base URL and source handling', () => {
     const groups = applyEffectiveRuntimeSettingsToGroups(input, scripts, undefined, undefined, 1, [1, 2])
     expect(groups[1]).toBe(input[1])
     expect(groups[2].runtimeSettings?.iterations ?? groups[2].runtimeSettings?.run_logic?.iterations).toBe(3)
+  })
+})
+
+describe('materializeRuntimeSettingsForApply render cost', () => {
+  it('reads a large partial layer once, not once per path it lists', () => {
+    const headers: Record<string, string> = {}
+    const fields: string[] = []
+    for (let index = 0; index < 400; index++) {
+      headers[`X-Header-${index}`] = `value-${index}`
+      fields.push(`http.default_headers.X-Header-${index}`)
+    }
+    const layer = { http: { default_headers: headers }, override_fields: fields } as unknown as ScenarioRuntimeSettingsDraft
+    const original = globalThis.structuredClone
+    let sectionClones = 0
+    const spy = vi.spyOn(globalThis, 'structuredClone').mockImplementation(((value: unknown, options?: StructuredSerializeOptions) => {
+      if (value && typeof value === 'object' && JSON.stringify(value).includes('X-Header-399')) sectionClones++
+      return original(value, options)
+    }) as typeof structuredClone)
+    try {
+      const result = materializeRuntimeSettingsForApply(undefined, { base_url: '', http: { default_headers: { Existing: 'kept' } } }, layer)
+      expect(Object.keys(result?.http?.default_headers ?? {})).toHaveLength(401)
+    } finally {
+      spy.mockRestore()
+    }
+    // Rebuilding the layer's partial state clones its whole http section; a
+    // fixed number of those per layer, however many paths it lists.
+    expect(sectionClones).toBeLessThan(10)
   })
 })

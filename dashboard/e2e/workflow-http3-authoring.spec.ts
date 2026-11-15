@@ -53,8 +53,7 @@ async function openEditor(page: Page, workspace: Workspace, id: string) {
 async function openConnectionSettings(page: Page): Promise<Locator> {
   await page.getByRole('tab', { name: 'Runtime Settings', exact: true }).click()
   const runtime = page.getByRole('region', { name: 'Runtime Settings', exact: true })
-  await runtime.getByRole('navigation', { name: 'Runtime setting categories' }).getByRole('tab', { name: 'HTTP Transport', exact: true }).click()
-  await runtime.getByRole('tab', { name: /^Connection/ }).click()
+  await runtime.getByRole('navigation', { name: 'Canonical runtime settings groups' }).getByRole('button', { name: /Transport & connections/ }).click()
   return runtime
 }
 

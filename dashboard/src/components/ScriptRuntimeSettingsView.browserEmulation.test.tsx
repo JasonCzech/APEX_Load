@@ -70,20 +70,19 @@ describe('ScriptRuntimeSettingsView Browser Emulation', () => {
   }
 
   it('offers the Browser Emulation runtime tab for http scripts but not browser or grpc scripts', () => {
-    render(httpScript())
+    // Protocol behavior & session holds Browser emulation for HTTP scripts only.
+    render(httpScript(), { activeSection: 'browser_emulation' })
+    expect(container.querySelector('[data-runtime-section="browser_emulation"]')).toBeTruthy()
     expect(container.textContent).toContain('Browser Emulation')
 
     act(() => root.unmount())
     root = createRoot(container)
-    render(browserScript())
-    // The top-level section is absent; the label only appears as the
-    // browser-protocol HTTP Transport sub-tab when that section is open.
-    const tabLabels = Array.from(container.querySelectorAll('.runtime-settings-tab-label')).map(el => el.textContent)
-    expect(tabLabels).not.toContain('Browser Emulation')
+    render(browserScript(), { activeSection: 'browser_emulation' })
+    expect(container.querySelector('[data-runtime-section="browser_emulation"]')).toBeNull()
 
     act(() => root.unmount())
     root = createRoot(container)
-    render({ ...httpScript(), protocol: 'grpc' })
+    render({ ...httpScript(), protocol: 'grpc' }, { activeSection: 'browser_emulation' })
     expect(container.textContent).not.toContain('Browser Emulation')
   })
 
@@ -199,20 +198,16 @@ describe('ScriptRuntimeSettingsView Browser Emulation', () => {
   })
 
   it('hides the Playwright browser sub-tab for http scripts and keeps it for browser scripts', () => {
+    // A stale hidden tab opens its group (Protocol behavior & session) without it.
     render(httpScript(), { activeSection: 'http', activeHTTPTransportTab: 'browser' })
-    const tabLabels = Array.from(container.querySelectorAll('.http-transport-tab')).map(el => el.textContent)
-    expect(tabLabels).not.toContain('Browser (Playwright)')
-    // Stale hidden tab clamps to the first visible panel.
     expect(container.querySelector('#http-transport-panel-request-defaults')).toBeTruthy()
     expect(container.querySelector('#http-transport-panel-browser')).toBeFalsy()
 
     act(() => root.unmount())
     root = createRoot(container)
     render(browserScript(), { activeSection: 'http', activeHTTPTransportTab: 'browser' })
-    const browserTabLabels = Array.from(container.querySelectorAll('.http-transport-tab')).map(el => el.textContent)
-    expect(browserTabLabels).toContain('Browser (Playwright)')
-    expect(browserTabLabels).not.toContain('Browser Emulation')
-    expect(container.querySelector('#http-transport-panel-browser h5')?.textContent).toBe('Browser (Playwright)')
+    expect(container.querySelector('[data-runtime-section="browser_emulation"]')).toBeNull()
+    expect(container.querySelector('#http-transport-panel-browser h4')?.textContent).toBe('Browser (Playwright)')
     expect(container.querySelector('#http-transport-panel-browser')).toBeTruthy()
     expect(container.textContent).toContain('Browser engine')
   })

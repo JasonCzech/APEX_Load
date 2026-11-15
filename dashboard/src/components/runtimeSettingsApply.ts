@@ -13,6 +13,7 @@ import {
   overrideFieldValue,
   resetOverrideField,
   runtimeDraftFromOverride,
+  prepareRuntimeOverrideReader,
   runtimeOverrideFieldPaths,
   runtimeOverridePathWireSegments,
   runtimeOverrideFromScriptConfig,
@@ -411,7 +412,10 @@ function setNested(target: Record<string, unknown>, segments: string[], value: u
  */
 function applyPartialRuntimeLayer(base: RuntimeSettingsOverride, layer: PartialRuntimeSettingsOverride): RuntimeSettingsOverride {
   const next = structuredClone(base) as PartialRuntimeSettingsOverride
-  const fields = runtimeOverrideFieldPaths(layer)
+  // The layer is read once: a per-path overrideFieldValue rebuilds its partial
+  // state (a clone of every section) for each of the paths it lists.
+  const reader = prepareRuntimeOverrideReader(layer)
+  const fields = reader.fields
   // Fold the compact aliases a lower layer carries into their sections, so a
   // listed leaf lands where it executes (the section wins in v1 layers).
   const foldAliases = (section: string) => {
@@ -434,7 +438,7 @@ function applyPartialRuntimeLayer(base: RuntimeSettingsOverride, layer: PartialR
     }
   }
   for (const path of fields) {
-    const value = overrideFieldValue(layer, path)
+    const value = reader.value(path)
     if (path === 'env') {
       // A listed env with no keys drops the lower layers' env (mergeRuntimeSettingsPartial
       // sets merged.Env to nil for it); otherwise the keys merge over them.

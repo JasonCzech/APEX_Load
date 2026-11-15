@@ -32,6 +32,12 @@ export interface SoapOverrideTabProps {
   /** This layer lists soap.namespaces (or all of soap) whole, so it replaces
    *  the namespace map of every script below it. */
   namespacesListedWhole?: boolean
+  /**
+   * The canonical group's part to show: the envelope, namespaces and faults
+   * (Protocol behavior & session) or WS-Security (Security, proxy & auth).
+   * Unset shows both.
+   */
+  part?: 'envelope' | 'ws_security'
 }
 
 const VERSION = 'soap.version'
@@ -56,7 +62,7 @@ const sameNamespaces = (a: Record<string, string>, b: Record<string, string>) =>
  * WS-Security password typed here follows the override secret lifecycle: a
  * stored one comes back as "[REDACTED]" and is sent back unchanged, "" clears it.
  */
-export default function SoapOverrideTab({ effective, inherited, overridden, overrideValue, edit, renderField, scriptless, namespacesListedWhole }: SoapOverrideTabProps) {
+export default function SoapOverrideTab({ effective, inherited, overridden, overrideValue, edit, renderField, scriptless, namespacesListedWhole, part }: SoapOverrideTabProps) {
   const [newPrefix, setNewPrefix] = useState('')
   const [newUri, setNewUri] = useState('')
   // A prefix edit that would be empty or collide with another row stays local
@@ -195,7 +201,8 @@ export default function SoapOverrideTab({ effective, inherited, overridden, over
   }
 
   return (
-    <div className="runtime-soap-overrides" data-testid="runtime-soap-overrides">
+    <div className="runtime-soap-overrides" data-testid="runtime-soap-overrides" data-soap-part={part}>
+      {part !== 'ws_security' && <>
       <h5>Envelope</h5>
       <div className="scenario-browser-grid">
         {renderField(VERSION, 'SOAP version', (
@@ -305,7 +312,9 @@ export default function SoapOverrideTab({ effective, inherited, overridden, over
           </div>
         </div>
       ), true, undefined, true)}
+      </>}
 
+      {part !== 'envelope' && <>
       <h5>WS-Security username token</h5>
       <div className="scenario-browser-grid">
         {renderField(`${TOKEN}.username`, 'WS-Security username', (
@@ -394,6 +403,7 @@ export default function SoapOverrideTab({ effective, inherited, overridden, over
           ? 'No wsu:Timestamp is sent, whatever the script or the layers below set.'
           : `A TTL override sends a wsu:Timestamp on every request${inheritedTimestamp === undefined ? ', although the script sends none' : ''}. Leave it empty to inherit; the default TTL is 300 s (5 min). Choose Not sent to turn the timestamp off.`}
       </p>
+      </>}
     </div>
   )
 }

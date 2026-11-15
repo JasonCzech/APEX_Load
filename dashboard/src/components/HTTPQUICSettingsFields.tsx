@@ -34,7 +34,7 @@ export function HTTPQUICSettingsFields({ value, inherited, onChange, disabledRea
   const locked = disabled || Boolean(disabledReason)
   const placeholder = (field: QUICField, fallback: number | string) => {
     const layered = inherited?.[field]
-    return layered !== undefined && layered !== '' ? `Inherited: ${typeof layered === 'number' ? layered.toLocaleString() : layered}` : `Default: ${typeof fallback === 'number' ? fallback.toLocaleString() : fallback}`
+    return layered !== undefined && layered !== '' ? `Inherit (${typeof layered === 'number' ? layered.toLocaleString() : layered})` : `Inherit (${typeof fallback === 'number' ? fallback.toLocaleString() : fallback})`
   }
   return <fieldset className="http-quic-settings" aria-describedby={`${id}-scope`} disabled={locked}>
     <legend>QUIC (HTTP/3)</legend>

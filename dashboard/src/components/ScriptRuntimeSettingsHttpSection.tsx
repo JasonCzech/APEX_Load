@@ -27,6 +27,7 @@ import {
   lookupBrowserDeviceProfile,
 } from './scriptEditorWorkbench'
 import {
+  HTTP_TRANSPORT_PANEL_HEADINGS,
   HTTP_TRANSPORT_TAB_OPTIONS,
   buildScriptRuntimeSummary,
   formatLineList,
@@ -38,15 +39,16 @@ import {
 import { scriptHTTPSettingsWriters } from './scriptHttpSettingsWriters'
 import { scriptInactiveProxyCredentialNotes } from './scriptSecretReferenceModel'
 import { type RuntimeSettingsSectionProps } from './ScriptRuntimeSettingsProtocolSections'
-import TabList from './ux/TabList'
-import { handleTabKey } from './tabKeyboard'
 
 const WEBKIT_INSTALL_ADVISORY = 'WebKit execution requires Playwright WebKit assets installed on the controller host. Run go run github.com/playwright-community/playwright-go/cmd/playwright@v0.5700.1 install webkit before running browser tests or replay sessions.'
 
 export interface HttpTransportRuntimeSectionProps extends RuntimeSettingsSectionProps {
-  /** The HTTP Transport sub-tab shown (already clamped to one this protocol offers). */
-  activeHTTPTransportTab: HTTPTransportTabId
-  onSelectHTTPTransportTab: (tab: HTTPTransportTabId) => void
+  /**
+   * The HTTP transport panels to show, each as a sub-section with its own
+   * heading (a canonical group shows its own: Transport shows connection and
+   * timeouts, Security shows TLS, proxy and authentication).
+   */
+  httpTransportTabs: readonly HTTPTransportTabId[]
   onAddHTTPRuntimeAction?: (type: HTTPRuntimeActionType) => void
 }
 
@@ -55,12 +57,11 @@ export interface HttpTransportRuntimeSectionProps extends RuntimeSettingsSection
  * defaults, session and cache, connection, timeouts, TLS, proxy,
  * authentication and (for browser scripts) the Playwright browser.
  */
-export function HttpTransportRuntimeSection({ script, sectionIsActive, onSelectSection, onUpdateField, activeHTTPTransportTab, onSelectHTTPTransportTab, onAddHTTPRuntimeAction }: HttpTransportRuntimeSectionProps) {
+export function HttpTransportRuntimeSection({ script, sectionIsActive, onSelectSection, onUpdateField, httpTransportTabs, onAddHTTPRuntimeAction }: HttpTransportRuntimeSectionProps) {
   const runtimeSectionIsActive = sectionIsActive
   const selectRuntimeSettingsSection = onSelectSection
   const updateField = onUpdateField
-  const setActiveHTTPTransportTab = onSelectHTTPTransportTab
-  const effectiveHTTPTransportTab = activeHTTPTransportTab
+  const showTab = (tab: HTTPTransportTabId) => httpTransportTabs.includes(tab) && httpTransportTabIsAvailable(tab, script.protocol)
   const isSoapScript = getRuntimeProtocolCapabilities(script.protocol).soap
   const httpVersionSettings = scriptHTTPVersionSettings(script.protocol, script.config.http?.version)
   // The policy the engine applies: an explicit config.http.version, else the
@@ -112,46 +113,17 @@ export function HttpTransportRuntimeSection({ script, sectionIsActive, onSelectS
               Boolean(script.config.browser_emulation?.cache?.new_user_each_iteration),
             )}</span>
           </div>
-          <label className="http-transport-mobile-select">
-            <span>HTTP settings group</span>
-            <select value={effectiveHTTPTransportTab} onChange={event => setActiveHTTPTransportTab(event.target.value as HTTPTransportTabId)}>
-              {visibleHTTPTransportTabs.map(tab => <option value={tab.id} key={tab.id}>{tab.label}</option>)}
-            </select>
-          </label>
-          <TabList className="http-transport-tabs" role="tablist" aria-label="HTTP Transport option groups" onKeyDown={handleTabKey}>
-            {visibleHTTPTransportTabs.map(tab => (
-              <button
-                key={tab.id}
-                type="button"
-                role="tab"
-                id={`http-transport-tab-${tab.id}`}
-                aria-controls={`http-transport-panel-${tab.id}`}
-                aria-selected={effectiveHTTPTransportTab === tab.id}
-                className={`http-transport-tab ${effectiveHTTPTransportTab === tab.id ? 'active' : ''}`}
-                onClick={() => setActiveHTTPTransportTab(tab.id)} tabIndex={(effectiveHTTPTransportTab === tab.id) ? 0 : -1}
-              >
-                <span>{tab.label}</span>
-                {tab.id === 'request_defaults' && (
-                  <>
-                    <span className="http-tab-count">{countHTTPDefaultHeaders(httpSettingsValue)}</span>
-                    {requestDefaultErrorCount > 0 && <span className="http-tab-error" aria-label={`${requestDefaultErrorCount} request default errors`}>{requestDefaultErrorCount} errors</span>}
-                  </>
-                )}
-                {tab.id === 'session_cache' && (
-                  <>
-                    <span className="http-tab-count">{countPinnedCookies(httpSettingsValue)}</span>
-                    {pinnedCookieErrorCount > 0 && <span className="http-tab-error" aria-label={`${pinnedCookieErrorCount} pinned cookie errors`}>{pinnedCookieErrorCount} errors</span>}
-                  </>
-                )}
-              </button>
-            ))}
-          </TabList>
-          {effectiveHTTPTransportTab === 'request_defaults' && <div
+          {showTab('request_defaults') && <div
             id="http-transport-panel-request-defaults"
             className="settings-sub-group http-transport-tab-panel"
-            role="tabpanel"
-            aria-labelledby="http-transport-tab-request_defaults"
+            role="group"
+            aria-labelledby="http-transport-heading-request_defaults"
           >
+            <h4 id="http-transport-heading-request_defaults" className="runtime-group-subsection-heading">
+              {HTTP_TRANSPORT_PANEL_HEADINGS.request_defaults}
+              <span className="http-tab-count">{countHTTPDefaultHeaders(httpSettingsValue)}</span>
+              {requestDefaultErrorCount > 0 && <span className="http-tab-error" aria-label={`${requestDefaultErrorCount} request default errors`}>{requestDefaultErrorCount} errors</span>}
+            </h4>
             <HttpRequestDefaultsEditor
               actions={[...(script.init || []), ...(script.actions || []), ...(script.teardown || [])]}
               newUserEachIteration={Boolean(script.config.browser_emulation?.cache?.new_user_each_iteration)}
@@ -163,12 +135,17 @@ export function HttpTransportRuntimeSection({ script, sectionIsActive, onSelectS
               value={httpSettingsValue}
             />
           </div>}
-          {effectiveHTTPTransportTab === 'session_cache' && <div
+          {showTab('session_cache') && <div
             id="http-transport-panel-session-cache"
             className="settings-sub-group http-transport-tab-panel"
-            role="tabpanel"
-            aria-labelledby="http-transport-tab-session_cache"
+            role="group"
+            aria-labelledby="http-transport-heading-session_cache"
           >
+            <h4 id="http-transport-heading-session_cache" className="runtime-group-subsection-heading">
+              {HTTP_TRANSPORT_PANEL_HEADINGS.session_cache}
+              <span className="http-tab-count">{countPinnedCookies(httpSettingsValue)}</span>
+              {pinnedCookieErrorCount > 0 && <span className="http-tab-error" aria-label={`${pinnedCookieErrorCount} pinned cookie errors`}>{pinnedCookieErrorCount} errors</span>}
+            </h4>
             {isSoapScript && (
               <div className="sub-header" style={{ marginBottom: 8 }}>
                 <span className="repository-status-pill" data-testid="soap-inactive-cache-resource-badge">
@@ -187,13 +164,13 @@ export function HttpTransportRuntimeSection({ script, sectionIsActive, onSelectS
             />
             <div className="form-grid"><HTTPReplayPolicyFields section="session" value={script.config.http} onChange={patch => updateField('config.http', { ...script.config.http, ...patch })} /></div>
           </div>}
-          {effectiveHTTPTransportTab === 'timeouts' && <div
+          {showTab('timeouts') && <div
             id="http-transport-panel-timeouts"
             className="settings-sub-group http-transport-tab-panel"
-            role="tabpanel"
-            aria-labelledby="http-transport-tab-timeouts"
+            role="group"
+            aria-labelledby="http-transport-heading-timeouts"
           >
-            <h5>Timeouts</h5>
+            <h4 id="http-transport-heading-timeouts" className="runtime-group-subsection-heading">{HTTP_TRANSPORT_PANEL_HEADINGS.timeouts}</h4>
             <div className="form-grid">
               <HTTPReplayPolicyFields section="timeouts" value={script.config.http} onChange={patch => updateField('config.http', { ...script.config.http, ...patch })} />
               <label><span>{runtimeConfigFieldDisplayLabel('config.http.connect_timeout_ms', { unit: 's' })}</span>
@@ -210,13 +187,13 @@ export function HttpTransportRuntimeSection({ script, sectionIsActive, onSelectS
                   onChangeMs={value => updateField('config.http', { ...script.config.http, idle_timeout_ms: value ?? 0 })} /></label>
             </div>
           </div>}
-          {effectiveHTTPTransportTab === 'connection' && <div
+          {showTab('connection') && <div
             id="http-transport-panel-connection"
             className="settings-sub-group http-transport-tab-panel"
-            role="tabpanel"
-            aria-labelledby="http-transport-tab-connection"
+            role="group"
+            aria-labelledby="http-transport-heading-connection"
           >
-            <h5>Connection</h5>
+            <h4 id="http-transport-heading-connection" className="runtime-group-subsection-heading">{HTTP_TRANSPORT_PANEL_HEADINGS.connection}</h4>
             <div className="form-grid">
               <HTTPReplayPolicyFields section="connection" value={script.config.http} onChange={patch => updateField('config.http', { ...script.config.http, ...patch })} />
               <label><span>HTTP version</span>
@@ -265,13 +242,13 @@ export function HttpTransportRuntimeSection({ script, sectionIsActive, onSelectS
               />
             </div>
           </div>}
-          {effectiveHTTPTransportTab === 'tls' && <div
+          {showTab('tls') && <div
             id="http-transport-panel-tls"
             className="settings-sub-group http-transport-tab-panel"
-            role="tabpanel"
-            aria-labelledby="http-transport-tab-tls"
+            role="group"
+            aria-labelledby="http-transport-heading-tls"
           >
-            <h5>TLS / SSL</h5>
+            <h4 id="http-transport-heading-tls" className="runtime-group-subsection-heading">{HTTP_TRANSPORT_PANEL_HEADINGS.tls}</h4>
             {tlsMaxVersionHttp3Warning && (
               <p className="full-width http3-policy-issue" role="alert" data-testid="http-tls-max-version-h3-warning">
                 {tlsMaxVersionHttp3Warning}
@@ -311,14 +288,14 @@ export function HttpTransportRuntimeSection({ script, sectionIsActive, onSelectS
             </div>
           </div>}
             </>
-          {effectiveHTTPTransportTab === 'proxy' && (
+          {showTab('proxy') && (
             <div
               id="http-transport-panel-proxy"
               className="settings-sub-group http-transport-tab-panel"
-              role="tabpanel"
-              aria-labelledby="http-transport-tab-proxy"
+              role="group"
+              aria-labelledby="http-transport-heading-proxy"
             >
-              <h5>Proxy</h5>
+              <h4 id="http-transport-heading-proxy" className="runtime-group-subsection-heading">{HTTP_TRANSPORT_PANEL_HEADINGS.proxy}</h4>
               <div className="form-grid">
                 <label>
                   <span>Proxy mode</span>
@@ -353,13 +330,13 @@ export function HttpTransportRuntimeSection({ script, sectionIsActive, onSelectS
           )}
           {runtimeSectionIsActive('http') && (
             <>
-          {effectiveHTTPTransportTab === 'authentication' && <div
+          {showTab('authentication') && <div
             id="http-transport-panel-authentication"
             className="settings-sub-group http-transport-tab-panel"
-            role="tabpanel"
-            aria-labelledby="http-transport-tab-authentication"
+            role="group"
+            aria-labelledby="http-transport-heading-authentication"
           >
-            <h5>Authentication</h5>
+            <h4 id="http-transport-heading-authentication" className="runtime-group-subsection-heading">{HTTP_TRANSPORT_PANEL_HEADINGS.authentication}</h4>
             <div className="form-grid">
               <label><span>{runtimeConfigFieldDisplayLabel('config.http.auth.type')}</span>
                 <select aria-label={runtimeConfigFieldDisplayLabel('config.http.auth.type')} value={script.config.http?.auth?.type || ''}
@@ -395,13 +372,13 @@ export function HttpTransportRuntimeSection({ script, sectionIsActive, onSelectS
               )}
             </div>
           </div>}
-          {effectiveHTTPTransportTab === 'browser' && <div
+          {showTab('browser') && <div
             id="http-transport-panel-browser"
             className="settings-sub-group http-transport-tab-panel"
-            role="tabpanel"
-            aria-labelledby="http-transport-tab-browser"
+            role="group"
+            aria-labelledby="http-transport-heading-browser"
           >
-            <h5>Browser (Playwright)</h5>
+            <h4 id="http-transport-heading-browser" className="runtime-group-subsection-heading">{HTTP_TRANSPORT_PANEL_HEADINGS.browser}</h4>
             <div className="form-grid">
               <label>
                 <span>{runtimeConfigFieldDisplayLabel('config.browser.user_agent')}</span>

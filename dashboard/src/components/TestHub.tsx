@@ -202,7 +202,9 @@ const runSettingsSections: Array<{ label: string; tab: RunSettingsTab; section?:
   { label: 'Ramp pattern', tab: 'scenario', section: 'stages' },
   { label: 'Run phases', tab: 'scenario', section: 'phases' },
   { label: 'Advanced settings', tab: 'scenario', section: 'advanced' },
-  { label: 'Browser/script runtime', tab: 'runtime' },
+  // The scenario's runtime settings editor (scenario defaults and per-group
+  // overrides of the scripts' runtime settings, by canonical group).
+  { label: 'Runtime settings', tab: 'runtime' },
   { label: 'Controller/generator', tab: 'infrastructure' },
 ]
 

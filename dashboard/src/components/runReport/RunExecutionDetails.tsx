@@ -115,19 +115,32 @@ export default function RunExecutionDetails({ test, report, history = [], histor
         <h2>Groups and configuration</h2>
         <p>{facts.immutable ? 'Configuration preserved in the immutable run manifest.' : 'Configuration from the retained test record. It may reflect later changes; the original plan is unverified.'}</p>
         {facts.groups.length > 0 ? <div className="run-report-table-wrap"><table className="run-report-table run-execution-groups">
-          <thead><tr><th scope="col">Group</th><th scope="col">Script</th><th scope="col">Configured VUsers</th><th scope="col">Configuration details</th></tr></thead>
+          <thead><tr><th scope="col">Group</th><th scope="col">Script</th><th scope="col">Configured VUsers</th><th scope="col">Runtime settings</th></tr></thead>
           <tbody>{facts.groups.map((group, index) => <tr key={`${group.name}-${index}`}>
             <th scope="row">{group.name || 'Unnamed group'}</th><td>{group.script_name || group.script_id || 'Not recorded'}</td><td>{recordedNumber(group.vusers)}</td>
-            <td><details><summary>View configuration</summary><dl className="manifest-definition-grid run-execution-group-config">
-              <div className="manifest-definition"><dt>Protocol</dt><dd>{manifest?.scripts?.find(script => script.group_name === group.name)?.protocol || 'Not recorded'}</dd></div>
-              <div className="manifest-definition"><dt>Ramp up</dt><dd>{group.ramp_up || 'Not recorded'}</dd></div>
-              <div className="manifest-definition"><dt>Initialization</dt><dd>{group.initialization || 'Not recorded'}</dd></div>
-            </dl>
-            <EffectiveRuntimeSettingsView groups={[{ ...runtimeGroups[index], protocol: manifest?.scripts?.find(script => script.group_name === group.name)?.protocol || group.protocol }]} scenarioRow={runtimeScenarioRow} showGroupNames={false} headingLevel={3} />
-            </details></td>
+            <td><a href={`#run-execution-runtime-${index}`}>Runtime settings</a></td>
           </tr>)}</tbody>
         </table></div> : <p>No group configuration was retained.</p>}
       </section>
+      {/* Each group's run configuration and runtime settings have their own
+          labelled section, by canonical group, rather than a disclosure in a table cell. */}
+      {facts.groups.length > 0 && <section className="run-report-panel" aria-label="Group runtime settings" data-testid="run-execution-runtime-settings">
+        <h2>Group runtime settings</h2>
+        <p>What each group ran with beyond its script: the run, scenario and group overrides, by canonical group. Settings not listed run with the script&apos;s own values.</p>
+        {facts.groups.map((group, index) => {
+          const protocol = manifest?.scripts?.find(script => script.group_name === group.name)?.protocol || group.protocol
+          const groupName = group.name || `Group ${index + 1}`
+          return <section key={`${group.name}-${index}`} id={`run-execution-runtime-${index}`} className="run-execution-group-runtime" aria-label={`${groupName} runtime settings`}>
+            <h3>{groupName}</h3>
+            <dl className="manifest-definition-grid run-execution-group-config">
+              <div className="manifest-definition"><dt>Protocol</dt><dd>{protocol || 'Not recorded'}</dd></div>
+              <div className="manifest-definition"><dt>Ramp up</dt><dd>{group.ramp_up || 'Not recorded'}</dd></div>
+              <div className="manifest-definition"><dt>Initialization</dt><dd>{group.initialization || 'Not recorded'}</dd></div>
+            </dl>
+            <EffectiveRuntimeSettingsView groups={[{ ...runtimeGroups[index], protocol }]} scenarioRow={runtimeScenarioRow} showGroupNames={false} headingLevel={4} />
+          </section>
+        })}
+      </section>}
     </>}
     <section className="run-report-panel" aria-label="Execution events">
       <h2>Execution events</h2>

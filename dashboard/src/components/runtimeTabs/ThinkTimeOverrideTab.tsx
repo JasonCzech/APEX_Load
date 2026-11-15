@@ -3,7 +3,7 @@ import type { ReactNode } from 'react'
 import type { RuntimeSettingsOverride } from '../../types'
 import { THINK_TIME_DISTRIBUTION_OPTIONS, THINK_TIME_TYPE_OPTIONS } from '../runtime-settings/scenarioOverrideOptions'
 import { editorRuntimeFieldLabel as catalogLabel } from '../runtime-settings/effectiveRuntimeSummaryModel'
-import { inheritedPlaceholder as inh } from '../runtimeFieldParsers'
+import { inheritLabel, inheritedPlaceholder as inh } from '../runtimeFieldParsers'
 import { applyRuntimeOverrideEdit, resetOverrideField, setOverrideField } from '../runtimeSettingsModel'
 import ThinkTimeMultiplierInput from '../ThinkTimeMultiplierInput'
 import ThinkTimePercentageInputs from '../ThinkTimePercentageInputs'
@@ -118,7 +118,7 @@ export default function ThinkTimeOverrideTab({ ctx, effective, inherited, draftS
                 patchThinkTime(type === 'exponential' ? { type, distribution: 'exponential' } as Partial<ThinkTimeSettings> : { type })
               }}
             >
-              <option value="">Inherit</option>
+              <option value="">{inheritLabel(inheritedThink.type)}</option>
               {THINK_TIME_TYPE_OPTIONS.map(option => <option key={option.value} value={option.value}>{option.label}</option>)}
             </select>
           </label>

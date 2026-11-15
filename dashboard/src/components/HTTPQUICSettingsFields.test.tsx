@@ -21,7 +21,7 @@ describe('HTTPQUICSettingsFields', () => {
     expect(handshake.getAttribute('aria-invalid')).toBe('true')
     const errorId = handshake.getAttribute('aria-describedby')!.split(' ')[1]
     expect(document.getElementById(errorId)?.textContent).toBe('Enter 1,000 to 60,000 ms.')
-    expect(input('Max idle timeout (ms)').placeholder).toBe('Default: 30,000')
+    expect(input('Max idle timeout (ms)').placeholder).toBe('Inherit (30,000)')
     act(() => {
       const setter = Object.getOwnPropertyDescriptor(HTMLInputElement.prototype, 'value')!.set!
       setter.call(handshake, '3000')
@@ -37,7 +37,7 @@ describe('HTTPQUICSettingsFields', () => {
 
   it('shows inherited values and keeps unknown keys visible', () => {
     act(() => root.render(<HTTPQUICSettingsFields inherited={{ broken_ttl_ms: 60000, alt_svc_cache: 'per_iteration', receive_window: 5 } as never} onChange={vi.fn()} />))
-    expect(input('Broken origin TTL (ms)').placeholder).toBe('Inherited: 60,000')
+    expect(input('Broken origin TTL (ms)').placeholder).toBe('Inherit (60,000)')
     expect((input('Alt-Svc cache') as unknown as HTMLSelectElement).options[0].textContent).toBe('Inherited (Per iteration)')
     expect(container.querySelector('[role="alert"]')?.textContent).toContain('Not script settings: receive_window')
   })

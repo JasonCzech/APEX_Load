@@ -2,6 +2,7 @@ import { type RunLogicBlock, type ScriptDefinition } from '../types/scripts'
 import { runtimeConfigFieldDisplayLabel } from '../types/generated/runtimeConfigCatalog'
 import { useState } from 'react'
 import { RuntimeSectionIcon } from './RuntimeSectionIcon'
+import { CanonicalSubGroup } from './runtime-settings/CanonicalSubGroup'
 import SecondsFromMillisecondsInput from './SecondsFromMillisecondsInput'
 import NetworkProfileRows from './runtimeTabs/NetworkProfileRows'
 import { effectiveNetworkSimulationMode } from './runtimeTabs/networkProfileModel'
@@ -98,6 +99,7 @@ export function SoapRuntimeSection({ script, sectionIsActive, onSelectSection, o
       </button>
       {runtimeSectionIsActive('soap') && (
         <div className="section-body">
+          <CanonicalSubGroup group="protocol_behavior_session">
           <div className="settings-sub-group">
             <h5>Envelope</h5>
             <div className="form-grid">
@@ -164,7 +166,9 @@ export function SoapRuntimeSection({ script, sectionIsActive, onSelectSection, o
               </button>
             </div>
           </div>
+          </CanonicalSubGroup>
 
+          <CanonicalSubGroup group="security_proxy_auth">
           <div className="settings-sub-group">
             <h5>WS-Security UsernameToken</h5>
             <div className="form-grid">
@@ -229,6 +233,7 @@ export function SoapRuntimeSection({ script, sectionIsActive, onSelectSection, o
                 : `Every request carries a wsu:Timestamp expiring after ${timestamp.ttl_seconds && timestamp.ttl_seconds > 0 ? `${timestamp.ttl_seconds} s` : '300 s (5 min), the default'}.`}
             </p>
           </div>
+          </CanonicalSubGroup>
         </div>
       )}
     </div>
@@ -273,6 +278,7 @@ export function JavaHTTPRuntimeSection({ script, sectionIsActive, onSelectSectio
       </button>
       {runtimeSectionIsActive('java_http') && (
         <div className="section-body">
+          <CanonicalSubGroup group="protocol_behavior_session">
           <div className="settings-sub-group">
             <h5>Codec</h5>
             <div className="form-grid">
@@ -322,6 +328,7 @@ export function JavaHTTPRuntimeSection({ script, sectionIsActive, onSelectSectio
             addLabel="Add mapping"
             onChange={updateResponseMapping}
           />
+          </CanonicalSubGroup>
         </div>
       )}
     </div>
@@ -351,8 +358,8 @@ export function JmsRuntimeSection({ script, sectionIsActive, onSelectSection, on
       </button>
       {sectionIsActive('jms') && (
         <div className="section-body">
-          <div className="settings-sub-group">
-            <h5>Connection</h5>
+          {/* Laid out in the canonical groups the catalog assigns each field. */}
+          <CanonicalSubGroup group="target_identity" heading="Target & identity">
             <div className="form-grid">
               <label className="full-width"><span>{runtimeConfigFieldDisplayLabel('config.jms.broker_url')}</span>
                 <input value={script.config.jms?.broker_url || ''} placeholder="tcps://broker.example.com:55443"
@@ -366,17 +373,28 @@ export function JmsRuntimeSection({ script, sectionIsActive, onSelectSection, on
                     onChange={e => patchJms({ message_vpn: e.target.value })} />
                   <small className="form-hint">{JMS_MESSAGE_VPN_HELP}</small></label>
               )}
+              <label><span>{runtimeConfigFieldDisplayLabel('config.jms.destination')}</span>
+                <input value={script.config.jms?.destination || ''} placeholder="orders.in"
+                  onChange={e => patchJms({ destination: e.target.value })} /></label>
+            </div>
+          </CanonicalSubGroup>
+          <CanonicalSubGroup group="transport_connections" heading="Transport & connections">
+            <div className="form-grid">
+              <label><span>Timeout (s)</span>
+                <SecondsFromMillisecondsInput valueMs={script.config.jms?.timeout_ms} fallbackMs={5000}
+                  onChangeMs={value => patchJms({ timeout_ms: value ?? 0 })} /></label>
+            </div>
+          </CanonicalSubGroup>
+          <CanonicalSubGroup group="security_proxy_auth" heading="Security, proxy & auth">
+            <div className="form-grid">
               <label><span>{runtimeConfigFieldDisplayLabel('config.jms.username')}</span>
                 <input value={script.config.jms?.username || ''}
                   onChange={e => patchJms({ username: e.target.value })} /></label>
               <CredentialField label="Password" path="config.jms.password" value={script.config.jms?.password}
                 onChange={value => patchJms({ password: value })} />
-              <label className="checkbox-label">
-                {/* The JMS adapter treats an unset mock as off (real broker). */}
-                <input type="checkbox" checked={script.config.jms?.mock ?? false}
-                  onChange={e => patchJms({ mock: e.target.checked })} />
-                <span>{runtimeConfigFieldDisplayLabel('config.jms.mock')}</span>
-              </label>
+            </div>
+            <h5>Broker TLS</h5>
+            <div className="form-grid">
               <label><span>{runtimeConfigFieldDisplayLabel('config.jms.tls.ca_cert_secret')}</span>
                 <input autoComplete="off" spellCheck={false} value={script.config.jms?.tls?.ca_cert_secret || ''} placeholder="jms-broker-ca"
                   onChange={e => patchJms({ tls: { ...script.config.jms?.tls, ca_cert_secret: e.target.value } })} /></label>
@@ -389,13 +407,15 @@ export function JmsRuntimeSection({ script, sectionIsActive, onSelectSection, on
                 <span>{runtimeConfigFieldDisplayLabel('config.jms.tls.insecure_skip_verify')}</span>
               </label>
             </div>
-          </div>
-          <div className="settings-sub-group">
-            <h5>Defaults</h5>
+          </CanonicalSubGroup>
+          <CanonicalSubGroup group="protocol_behavior_session" heading="Protocol behavior & session">
             <div className="form-grid">
-              <label><span>{runtimeConfigFieldDisplayLabel('config.jms.destination')}</span>
-                <input value={script.config.jms?.destination || ''} placeholder="orders.in"
-                  onChange={e => patchJms({ destination: e.target.value })} /></label>
+              <label className="checkbox-label">
+                {/* The JMS adapter treats an unset mock as off (real broker). */}
+                <input type="checkbox" checked={script.config.jms?.mock ?? false}
+                  onChange={e => patchJms({ mock: e.target.checked })} />
+                <span>{runtimeConfigFieldDisplayLabel('config.jms.mock')}</span>
+              </label>
               <SelectField label="Destination type" path="config.jms.destination_type" value={script.config.jms?.destination_type} defaultValue="queue"
                 onChange={value => patchJms({ destination_type: value })} />
               <label><span>{runtimeConfigFieldDisplayLabel('config.jms.reply_to')}</span>
@@ -406,29 +426,26 @@ export function JmsRuntimeSection({ script, sectionIsActive, onSelectSection, on
                   <input value={script.config.jms?.subscription || ''} placeholder="orders-workers"
                     onChange={e => patchJms({ subscription: e.target.value })} /></label>
               )}
-              <label><span>Timeout (s)</span>
-                <SecondsFromMillisecondsInput valueMs={script.config.jms?.timeout_ms} fallbackMs={5000}
-                  onChangeMs={value => patchJms({ timeout_ms: value ?? 0 })} /></label>
               <SelectField label="Acknowledgement" path="config.jms.acknowledgement" value={script.config.jms?.acknowledgement} defaultValue="auto"
                 onChange={value => patchJms({ acknowledgement: value })} />
               <SelectField label="Delivery mode" path="config.jms.delivery_mode" value={script.config.jms?.delivery_mode} defaultValue="persistent"
                 onChange={value => patchJms({ delivery_mode: value })} />
             </div>
-          </div>
-          <KeyValueMapField
-            label="JMS connection properties"
-            path="config.jms.properties"
-            value={script.config.jms?.properties}
-            keyPlaceholder="Property name"
-            valuePlaceholder="Value"
-            addLabel="Add property"
-            onChange={properties => patchJms({ properties })}
-          />
-          <div className="parameter-empty-state" style={{ marginTop: 12 }}>
+            <KeyValueMapField
+              label="JMS connection properties"
+              path="config.jms.properties"
+              value={script.config.jms?.properties}
+              keyPlaceholder="Property name"
+              valuePlaceholder="Value"
+              addLabel="Add property"
+              onChange={properties => patchJms({ properties })}
+            />
+          </CanonicalSubGroup>
+          <CanonicalSubGroup group="target_identity" className="parameter-empty-state runtime-protocol-build-note">
             {jmsProvider === 'ibmmq'
               ? 'IBM MQ supports mock replay only; real-mode validation fails closed until a governed MQI adapter is present.'
               : `${formatScriptProtocolLabel(script.protocol)} real execution requires a build that includes its provider adapter; use mock replay for local shakeout.`}
-          </div>
+          </CanonicalSubGroup>
         </div>
       )}
     </div>

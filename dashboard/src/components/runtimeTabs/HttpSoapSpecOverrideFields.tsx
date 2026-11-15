@@ -1,6 +1,6 @@
 import { Fragment, type ReactNode } from 'react'
 
-import { inheritedPlaceholder as inh } from '../runtimeFieldParsers'
+import { INHERIT_NOT_SET, inheritedPlaceholder as inh } from '../runtimeFieldParsers'
 import { MaskedTextOverrideInput, SecretOverrideInput, TriStateOverrideSelect } from '../runtime-settings/ScenarioOverrideFields'
 import { editorRuntimeFieldLabel } from '../runtime-settings/effectiveRuntimeSummaryModel'
 import {
@@ -39,7 +39,7 @@ export interface HttpSoapSpecOverrideContext {
 
 /** An Inherit choice that names the inherited value by its option label. */
 function inheritChoiceLabel(spec: HttpSoapOverrideFieldSpec, inherited: unknown): string {
-  if (inherited === undefined || inherited === null || inherited === '') return 'Inherit'
+  if (inherited === undefined || inherited === null || inherited === '') return INHERIT_NOT_SET
   const value = String(inherited)
   if (spec.formatInherited) return `Inherit (${spec.formatInherited(value)})`
   const wanted = value.trim().toLowerCase()

@@ -1,7 +1,7 @@
 import { type ReactNode } from 'react'
 
 import { type ScenarioRuntimeSettingsDraft } from '../../types'
-import { inheritedPlaceholder as inh } from '../runtimeFieldParsers'
+import { INHERIT_NOT_SET, inheritLabel, inheritedPlaceholder as inh } from '../runtimeFieldParsers'
 import { resetOverrideField, setOverrideField } from '../runtimeSettingsModel'
 import { ClearableTextOverrideInput, MaskedTextOverrideInput, SecretOverrideInput, TriStateOverrideSelect } from '../runtime-settings/ScenarioOverrideFields'
 import { REDACTED_SECRET } from '../runtime-settings/scenarioOverrideValues'
@@ -20,6 +20,7 @@ import {
   PROTOCOL_OVERRIDE_OPTION_LABELS,
   protocolOverrideFieldLabel,
   PROTOCOL_OVERRIDE_PAIRED_PATHS,
+  PROTOCOL_OVERRIDE_TAB_LABELS,
   protocolOverrideNumberIssue,
   protocolOverrideProfileDefault,
   type ProtocolOverrideFieldSpec,
@@ -52,6 +53,26 @@ export interface ProtocolOverrideTabProps {
   renderField: (path: string, label: string, control: ReactNode, wide?: boolean, onReset?: () => void, ownsChildren?: boolean) => ReactNode
   /** Limits the tab to these paths (the Java Env tab shows only the fields its own editor lacks). */
   paths?: readonly string[]
+  /**
+   * Shows only the fields of this canonical group, as the protocol's
+   * sub-section inside that group: no group heading, and labels and
+   * sub-headings without the protocol's name in front ("Client ID" under
+   * Kafka, not "Kafka client ID").
+   */
+  groupId?: CanonicalRuntimeGroupId
+}
+
+/** A label or sub-heading without a leading protocol name ("Kafka TLS" → "TLS" inside the Kafka sub-section). */
+export function withoutProtocolPrefix(text: string, protocolLabel: string): string {
+  if (!text.startsWith(`${protocolLabel} `)) return text === protocolLabel ? '' : text
+  const rest = text.slice(protocolLabel.length + 1)
+  return /^[a-z]/.test(rest) && !/^[a-z]+[A-Z]/.test(rest) ? rest.charAt(0).toUpperCase() + rest.slice(1) : rest
+}
+
+/** The canonical groups that hold at least one of a section's override fields. */
+export function protocolOverrideSectionGroups(section: ProtocolOverrideSpecSection, paths?: readonly string[]): CanonicalRuntimeGroupId[] {
+  const groups = new Set(PROTOCOL_OVERRIDE_FIELD_SPECS[section].filter(spec => !paths || paths.includes(spec.path)).map(protocolOverrideSpecGroup))
+  return CANONICAL_RUNTIME_GROUP_IDS.filter(groupId => groups.has(groupId))
 }
 
 /**
@@ -109,8 +130,13 @@ function asRecord(value: unknown): Record<string, unknown> {
  * own render, so every renderField call has run before the host lists the
  * section's remaining overrides.
  */
-export function renderProtocolOverrideFields({ section, effectiveAt, inheritedAt, overridden, overrideValue, edit, renderField, paths }: ProtocolOverrideTabProps): ReactNode {
-  const specs = PROTOCOL_OVERRIDE_FIELD_SPECS[section].filter(spec => !paths || paths.includes(spec.path))
+export function renderProtocolOverrideFields({ section, effectiveAt, inheritedAt, overridden, overrideValue, edit, renderField, paths, groupId }: ProtocolOverrideTabProps): ReactNode {
+  const specs = PROTOCOL_OVERRIDE_FIELD_SPECS[section]
+    .filter(spec => !paths || paths.includes(spec.path))
+    .filter(spec => !groupId || protocolOverrideSpecGroup(spec) === groupId)
+  const protocolLabel = PROTOCOL_OVERRIDE_TAB_LABELS[section]
+  // Inside the protocol's own sub-section the protocol name is not repeated.
+  const fieldLabel = (spec: ProtocolOverrideFieldSpec) => groupId ? withoutProtocolPrefix(protocolOverrideFieldLabel(spec), protocolLabel) : protocolOverrideFieldLabel(spec)
   const setPath = (path: string, value: unknown) => edit(draft => setOverrideField(draft, path, value))
   // Splitting a map this layer lists whole also lists the keys the layers below
   // supply, so the ones the row was clearing stay cleared.
@@ -131,7 +157,7 @@ export function renderProtocolOverrideFields({ section, effectiveAt, inheritedAt
   const fallbackFor = (spec: ProtocolOverrideFieldSpec) => protocolOverrideProfileDefault(spec.path, effectiveAt) ?? spec.defaultValue
   const placeholderFor = (spec: ProtocolOverrideFieldSpec) => {
     const fallback = fallbackFor(spec)
-    return inh(inheritedAt(spec.path), fallback === undefined ? 'Inherit' : String(fallback))
+    return inh(inheritedAt(spec.path), inheritLabel(fallback))
   }
 
   // A paired field (the parameter delimiters) applies only together with its
@@ -198,7 +224,7 @@ export function renderProtocolOverrideFields({ section, effectiveAt, inheritedAt
   }
 
   const control = (spec: ProtocolOverrideFieldSpec): ReactNode => {
-    const label = protocolOverrideFieldLabel(spec)
+    const label = fieldLabel(spec)
     const { path } = spec
     switch (spec.kind) {
       case 'bool': {
@@ -253,7 +279,7 @@ export function renderProtocolOverrideFields({ section, effectiveAt, inheritedAt
                 else setPath(path, next === NONE_OPTION_VALUE ? '' : next)
               }}
             >
-              <option value="">Inherit ({below ? optionLabel(path, below) : 'Default'})</option>
+              <option value="">{below ? inheritLabel(optionLabel(path, below)) : INHERIT_NOT_SET}</option>
               {offersNone && <option value={NONE_OPTION_VALUE}>{noneLabel}</option>}
               {storedOutside && <option value={current}>{storedValueNotSupportedLabel(current)}</option>}
               {options.filter(option => option !== '').map(option => <option key={option} value={option}>{optionLabel(path, option)}</option>)}
@@ -340,7 +366,7 @@ export function renderProtocolOverrideFields({ section, effectiveAt, inheritedAt
             <ListOverrideTextarea
               label={label}
               listed={listed}
-              placeholder={listed !== undefined && listed.length === 0 ? 'No entries (overrides inherited)' : below.length > 0 ? below.join('\n') : 'Inherit (one per line)'}
+              placeholder={listed !== undefined && listed.length === 0 ? 'No entries (overrides inherited)' : below.length > 0 ? below.join('\n') : 'Inherit (not set; one per line)'}
               onList={next => setOrReset(path, next.length === 0 ? undefined : next)}
             />
             {clearable && listed === undefined && below.length > 0 && (
@@ -380,26 +406,26 @@ export function renderProtocolOverrideFields({ section, effectiveAt, inheritedAt
   // them (as the Author view's protocol sections do), each group holding the
   // fields' catalog subgroups, so a group pill lands on its own sub-group.
   const canonicalGroups: Array<{ id: CanonicalRuntimeGroupId; subgroups: Array<{ name: string; specs: ProtocolOverrideFieldSpec[] }> }> = []
-  for (const groupId of CANONICAL_RUNTIME_GROUP_IDS) {
+  for (const canonicalGroupId of CANONICAL_RUNTIME_GROUP_IDS) {
     const subgroups: Array<{ name: string; specs: ProtocolOverrideFieldSpec[] }> = []
     for (const spec of specs) {
-      if (protocolOverrideSpecGroup(spec) !== groupId) continue
-      const name = spec.group ?? ''
+      if (protocolOverrideSpecGroup(spec) !== canonicalGroupId) continue
+      const name = groupId ? withoutProtocolPrefix(spec.group ?? '', protocolLabel) : spec.group ?? ''
       const existing = subgroups.find(subgroup => subgroup.name === name)
       if (existing) existing.specs.push(spec)
       else subgroups.push({ name, specs: [spec] })
     }
-    if (subgroups.length > 0) canonicalGroups.push({ id: groupId, subgroups })
+    if (subgroups.length > 0) canonicalGroups.push({ id: canonicalGroupId, subgroups })
   }
 
   return (
     <div className="runtime-protocol-overrides" data-testid={`runtime-${section}-overrides`}>
       {canonicalGroups.map(group => (
         <div key={group.id} className="runtime-protocol-override-group" data-canonical-group={group.id}>
-          <h5>{runtimeConfigGroupLabel(group.id)}</h5>
+          {!groupId && <h5>{runtimeConfigGroupLabel(group.id)}</h5>}
           {group.subgroups.map(subgroup => (
             <section key={subgroup.name || 'fields'}>
-              {subgroup.name && <h6>{subgroup.name}</h6>}
+              {subgroup.name && <h6 className="runtime-protocol-override-subheading">{subgroup.name}</h6>}
               <div className="scenario-browser-grid">
                 {subgroup.specs.map(spec => {
                   const owns = spec.kind === 'map' || spec.kind === 'capabilities'
@@ -409,7 +435,7 @@ export function renderProtocolOverrideFields({ section, effectiveAt, inheritedAt
                   const body = help
                     ? <>{control(spec)}<small className="form-hint runtime-override-field-help" data-testid={`protocol-override-help-${spec.path}`} data-field-help={spec.path}>{help}</small></>
                     : control(spec)
-                  return renderField(spec.path, protocolOverrideFieldLabel(spec), body, wide, resetFor(spec.path), owns)
+                  return renderField(spec.path, fieldLabel(spec), body, wide, resetFor(spec.path), owns)
                 })}
               </div>
             </section>

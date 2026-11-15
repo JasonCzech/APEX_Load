@@ -8,6 +8,7 @@ import { afterEach, beforeEach, describe, expect, it, vi } from 'vitest'
 import { TopbarContributionProvider } from '../hooks/TopbarContributionRoot'
 import { type LoadModelTemplate, type StoredScript, type StoredScenario } from '../types'
 import TestHub from './TestHub'
+import { runtimePanelButton } from './runtimeTabs/groupEditorTestNavigation'
 import { withScenarioAuthoring } from '../test/scenarioAuthoringFixtures'
 import { ApiError } from '../hooks/apiClient'
 import { duplicateScenarioGroupNameIndexes, scenarioGroupNameAfterScriptSelection } from './scenarioGroupUtils'
@@ -187,8 +188,10 @@ describe('TestHub', () => {
     })
   }
 
+  // A run settings tab, or inside the runtime editor the canonical group that shows a panel.
   const clickRunSettingsTab = async (text: string) => {
     const button = Array.from(container.querySelectorAll('.scenario-run-settings-tab')).find(item => item.textContent?.includes(text))
+      ?? (container.querySelector('[data-testid="runtime-settings-canonical-groups"]') ? runtimePanelButton(container, text) : undefined)
     expect(button).toBeTruthy()
     if (!button) return
     await act(async () => {
@@ -2364,7 +2367,7 @@ describe('TestHub', () => {
     const tabs = Array.from(container.querySelectorAll('.scenario-run-settings-tab'))
     expect(tabs.map(tab => tab.textContent)).toEqual([
       'Target load', 'Ramp pattern', 'Run phases', 'Advanced settings',
-      'Browser/script runtime',
+      'Runtime settings',
       'Controller/generator',
     ])
     expect(tabs[0].getAttribute('aria-selected')).toBe('true')
@@ -2411,13 +2414,13 @@ describe('TestHub', () => {
     expect(container.textContent).toContain('Automatic placement')
     expect(container.textContent).not.toContain('Load per group')
 
-    await clickRunSettingsTab('Browser/script runtime')
+    await clickRunSettingsTab('Runtime settings')
 
     expect(container.textContent).toContain('Scenario runtime defaults')
     expect(container.textContent).toContain('Iterations per VUser')
     expect(container.textContent).toContain('Pacing')
     expect(container.textContent).toContain('Automatic transaction wrapping')
-    expect(container.textContent).toContain('Think Time')
+    expect(container.textContent).toContain('Think time')
     expect(container.textContent).not.toContain('Automatic placement')
   })
 
@@ -2457,7 +2460,7 @@ describe('TestHub', () => {
     if (!threshold) return
     await act(async () => setInputValue(threshold, '7.5'))
 
-    await clickRunSettingsTab('Browser/script runtime')
+    await clickRunSettingsTab('Runtime settings')
     expect(container.querySelectorAll('[data-testid="protect-the-run"]')).toHaveLength(0)
     expect(container.querySelectorAll('[data-testid="pre-run-assurance"]')).toHaveLength(0)
     await clickRunSettingsTab('Advanced settings')
@@ -2572,7 +2575,7 @@ describe('TestHub', () => {
     expect(container.querySelector('.scenario-script-group-card strong')?.textContent).toBe('Checkout Flow')
   })
 
-  it('persists script runtime settings from the Browser/script runtime tab', async () => {
+  it('persists script runtime settings from the Runtime settings tab', async () => {
     const onSelectTest = vi.fn()
 
     await act(async () => {
@@ -2592,7 +2595,7 @@ describe('TestHub', () => {
 
     await chooseLibraryScriptForGroup()
     await clickWizardStep('Run settings')
-    await clickRunSettingsTab('Browser/script runtime')
+    await clickRunSettingsTab('Runtime settings')
     const scope = findControlByLabel<HTMLSelectElement>(container, 'Runtime scope', 'select')!
     await act(async () => setSelectValue(scope, '0'))
 
@@ -2954,7 +2957,7 @@ describe('TestHub', () => {
     await addGroupWithScript()
     await addGroupWithScript()
     await clickWizardStep('Run settings')
-    await clickRunSettingsTab('Browser/script runtime')
+    await clickRunSettingsTab('Runtime settings')
     await act(async () => setSelectValue(container.querySelector<HTMLSelectElement>('[aria-label="Runtime scope"]')!, '1'))
     await clickWizardStep('Start')
     await act(async () => container.querySelector<HTMLButtonElement>('.scenario-script-group-card .scenario-group-remove')!.click())
@@ -2998,7 +3001,7 @@ describe('TestHub', () => {
     })
     await flushPromises()
     await clickWizardStep('Run settings')
-    await clickRunSettingsTab('Browser/script runtime')
+    await clickRunSettingsTab('Runtime settings')
     const scope = findControlByLabel<HTMLSelectElement>(container, 'Runtime scope', 'select')!
     await act(async () => setSelectValue(scope, '0'))
     await clickRunSettingsTab('Run Logic')
@@ -4181,21 +4184,18 @@ describe('TestHub', () => {
     await chooseLibraryScriptForGroup('Mobile Checkout')
     await clickWizardStep('Run settings')
 
-    expect(container.textContent).toContain('Browser/script runtime')
+    expect(container.textContent).toContain('Runtime settings')
     expect(container.textContent).not.toContain('Emulated device profile')
 
-    await clickRunSettingsTab('Browser/script runtime')
+    await clickRunSettingsTab('Runtime settings')
     const scope = findControlByLabel<HTMLSelectElement>(container, 'Runtime scope', 'select')!
     await act(async () => setSelectValue(scope, '0'))
 
     expect(container.textContent).toContain('Runtime overrides')
 
-    // Browser device settings fold into the HTTP Transport tab's "Browser emulation" sub-tab.
+    // Browser device settings are the HTTP panel's Browser (Playwright) sub-section, under Protocol behavior & session.
     await clickRunSettingsTab('HTTP Transport')
-    await act(async () => {
-      const browserEmulationTab = Array.from(container.querySelectorAll('.http-transport-tab')).find(tab => tab.textContent?.includes('Browser (Playwright)'))
-      browserEmulationTab?.dispatchEvent(new MouseEvent('click', { bubbles: true }))
-    })
+    expect(container.querySelector('[data-http-subtab-panel="browser_emulation"]')).toBeTruthy()
 
     const profileSelect = Array.from(container.querySelectorAll('select')).find(select => select.parentElement?.textContent?.includes('Emulated device profile')) as HTMLSelectElement | undefined
     const orientationSelect = Array.from(container.querySelectorAll('select')).find(select => select.parentElement?.textContent?.includes('Screen orientation')) as HTMLSelectElement | undefined

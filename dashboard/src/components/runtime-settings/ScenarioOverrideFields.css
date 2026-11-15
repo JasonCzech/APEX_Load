@@ -83,3 +83,35 @@
   align-items: center;
   gap: 6px;
 }
+
+/* A canonical group shows its panels as headed sub-sections; a protocol's
+   sub-section heads its catalog subgroups (Consumer, TLS, OAuth) with real
+   headings, not label-sized text. Fields align on their bottom edge, so a
+   long label that wraps does not push its input out of the row. */
+.runtime-override-subsection + .runtime-override-subsection {
+  margin-top: 18px;
+  padding-top: 14px;
+  border-top: 1px solid var(--border);
+}
+.runtime-override-subsection > .runtime-group-subsection-heading,
+.runtime-override-subsection .http-transport-subsection > .runtime-group-subsection-heading {
+  display: flex;
+  align-items: center;
+  gap: 8px;
+  margin: 0 0 10px;
+  color: var(--text-primary);
+  font-size: 14px;
+  font-weight: 700;
+}
+.runtime-override-subsection .http-transport-subsection + .http-transport-subsection {
+  margin-top: 16px;
+}
+.runtime-protocol-override-group .runtime-protocol-override-subheading {
+  margin: 12px 0 6px;
+  color: var(--text-primary);
+  font-size: 13px;
+  font-weight: 700;
+}
+.runtime-override-subsection .scenario-browser-grid {
+  align-items: end;
+}

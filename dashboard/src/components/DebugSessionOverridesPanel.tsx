@@ -1,4 +1,4 @@
-import { useMemo, useState } from 'react'
+import { useEffect, useMemo, useRef, useState } from 'react'
 import type { ScriptConfig, ScriptDefinition } from '../types/scripts'
 import { RuntimeSettingsEditor } from './runtime-settings/RuntimeSettingsEditor'
 import type { CanonicalRuntimeGroupId } from './runtime-settings/canonicalRuntimeTaxonomy'
@@ -63,6 +63,9 @@ export interface DebugSessionOverridesPanelProps {
   onPromote?: () => number
   /** Why Promote is unavailable right now (for example, unapplied Source edits); the overrides stay. */
   promoteDisabledReason?: string
+  /** The debugger's Runtime overrides entry opened the panel: bring it into view and focus its search. */
+  focusRequested?: boolean
+  onFocusHandled?: () => void
 }
 
 /** The select value for a spec's explicitEmptyLabel choice; the select's own "" is Inherit. */
@@ -84,7 +87,16 @@ export default function DebugSessionOverridesPanel({
   engineDefaults,
   onPromote,
   promoteDisabledReason,
+  focusRequested,
+  onFocusHandled,
 }: DebugSessionOverridesPanelProps) {
+  const sectionRef = useRef<HTMLElement>(null)
+  useEffect(() => {
+    if (!focusRequested) return
+    sectionRef.current?.scrollIntoView?.({ block: 'start' })
+    sectionRef.current?.querySelector<HTMLInputElement>('input')?.focus()
+    onFocusHandled?.()
+  }, [focusRequested, onFocusHandled])
   const [groupId, setGroupId] = useState<CanonicalRuntimeGroupId>('target_identity')
   const [headerName, setHeaderName] = useState('')
   const [headerValue, setHeaderValue] = useState('')
@@ -274,7 +286,7 @@ export default function DebugSessionOverridesPanel({
   const showHeaders = groupId === 'protocol_behavior_session' && httpLike
 
   return (
-    <section className="debug-session-runtime-overrides" aria-label="Session runtime overrides" data-testid="debug-session-runtime-overrides">
+    <section ref={sectionRef} id="debug-session-runtime-overrides" className="debug-session-runtime-overrides" aria-label="Session runtime overrides" data-testid="debug-session-runtime-overrides">
       <div className="debugger-settings-head">
         <strong>Session runtime overrides{count > 0 ? ` (${count})` : ''}</strong>
       </div>

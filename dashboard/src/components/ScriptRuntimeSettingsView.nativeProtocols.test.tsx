@@ -1,6 +1,6 @@
 // @vitest-environment jsdom
 
-import { act } from 'react'
+import { act, useState } from 'react'
 import { createRoot, type Root } from 'react-dom/client'
 import { afterEach, beforeEach, describe, expect, it, vi } from 'vitest'
 
@@ -9,6 +9,7 @@ import { ScriptRuntimeSettingsView } from './ScriptRuntimeSettingsView'
 import type { HTTPTransportTabId, RuntimeSettingsSectionId } from './scriptEditorRuntimeSettingsModel'
 import AppiumRuntimeFields from './AppiumRuntimeFields'
 import { RUNTIME_CONFIG_FIELDS, runtimeConfigField } from '../types/generated/runtimeConfigCatalog'
+import { CANONICAL_RUNTIME_GROUP_IDS } from './runtime-settings/canonicalRuntimeTaxonomy'
 
 ;(globalThis as typeof globalThis & { IS_REACT_ACT_ENVIRONMENT?: boolean }).IS_REACT_ACT_ENVIRONMENT = true
 
@@ -30,22 +31,46 @@ function script(protocol: string, config: Partial<ScriptDefinition['config']>): 
   return { name: `${protocol} script`, version: '1', protocol, actions: [], config: { base_url: '', ...config } as ScriptDefinition['config'] }
 }
 
-function render(value: ScriptDefinition, activeSection: RuntimeSettingsSectionId, activeHTTPTransportTab: HTTPTransportTabId = 'timeouts', onUpdateField = vi.fn()) {
-  act(() => root.render(
+/** The Author view with its own section and tab state, as the Script Editor mounts it. */
+function AuthorHarness({ value, initialSection, initialTab, onUpdateField }: { value: ScriptDefinition; initialSection: RuntimeSettingsSectionId; initialTab: HTTPTransportTabId; onUpdateField: (path: string, value: unknown) => void }) {
+  const [section, setSection] = useState(initialSection)
+  const [tab, setTab] = useState(initialTab)
+  return (
     <ScriptRuntimeSettingsView
-      activeHTTPTransportTab={activeHTTPTransportTab}
-      activeSection={activeSection}
-      onSelectHTTPTransportTab={vi.fn()}
-      onSelectSection={vi.fn()}
+      activeHTTPTransportTab={tab}
+      activeSection={section}
+      onSelectHTTPTransportTab={setTab}
+      onSelectSection={setSection}
       onUpdateField={onUpdateField}
       script={value}
-    />,
-  ))
+    />
+  )
+}
+
+function render(value: ScriptDefinition, activeSection: RuntimeSettingsSectionId, activeHTTPTransportTab: HTTPTransportTabId = 'timeouts', onUpdateField = vi.fn()) {
+  act(() => root.render(<AuthorHarness key={`${value.protocol}:${activeSection}`} value={value} initialSection={activeSection} initialTab={activeHTTPTransportTab} onUpdateField={onUpdateField} />))
   return onUpdateField
 }
 
+/** Opens a canonical group from the rail, as a user moves between groups. */
+function openGroup(groupId: string) {
+  const pill = container.querySelector<HTMLButtonElement>(`[data-testid="runtime-settings-canonical-group-${groupId}"]`)
+  expect(pill, groupId).not.toBeNull()
+  act(() => pill!.click())
+}
+
+function findField<T extends HTMLElement>(path: string, selector: string): T | null {
+  return container.querySelector<T>(`[data-catalog-path="${path}"] ${selector}`) ?? container.querySelector<T>(`${selector}[data-catalog-path="${path}"]`)
+}
+
+/** The control for a catalog path, opening the canonical group that holds it when it is not on screen. */
 function field<T extends HTMLElement = HTMLInputElement>(path: string, selector = 'input'): T {
-  const node = container.querySelector<T>(`[data-catalog-path="${path}"] ${selector}`) ?? container.querySelector<T>(`${selector}[data-catalog-path="${path}"]`)
+  let node = findField<T>(path, selector)
+  const group = runtimeConfigField(path)?.group
+  if (!node && group) {
+    openGroup(group)
+    node = findField<T>(path, selector)
+  }
   expect(node, path).not.toBeNull()
   return node!
 }
@@ -69,8 +94,15 @@ function click(element: HTMLElement) {
   act(() => element.click())
 }
 
+/** A button by its text, looking through the canonical groups when it is not on screen. */
 function button(text: string): HTMLButtonElement {
-  const found = Array.from(container.querySelectorAll<HTMLButtonElement>('button')).find(candidate => candidate.textContent?.trim() === text)
+  const find = () => Array.from(container.querySelectorAll<HTMLButtonElement>('button')).find(candidate => candidate.textContent?.trim() === text)
+  let found = find()
+  for (const group of CANONICAL_RUNTIME_GROUP_IDS) {
+    if (found) break
+    openGroup(group)
+    found = find()
+  }
   expect(found, text).toBeTruthy()
   return found!
 }
@@ -78,12 +110,12 @@ function button(text: string): HTMLButtonElement {
 describe('Kafka runtime section', () => {
   it('appears only for Kafka scripts and drops the Base URL field', () => {
     render(script('kafka', {}), 'kafka')
-    expect(Array.from(container.querySelectorAll('[role="tab"]')).map(tab => tab.id)).toContain('runtime-settings-tab-kafka')
+    expect(container.querySelector('[data-runtime-section="kafka"]')).not.toBeNull()
     expect(container.querySelector('[data-testid="kafka-runtime-section"]')).not.toBeNull()
     expect(container.querySelector('[data-author-field="base_url"]')).toBeNull()
 
     render(script('http', {}), 'kafka')
-    expect(Array.from(container.querySelectorAll('[role="tab"]')).map(tab => tab.id)).not.toContain('runtime-settings-tab-kafka')
+    expect(container.querySelector('[data-runtime-section="kafka"]')).toBeNull()
     expect(container.querySelector('[data-testid="kafka-runtime-section"]')).toBeNull()
   })
 
@@ -193,6 +225,7 @@ describe('Database runtime fields', () => {
       .find(toggle => toggle.querySelector('.section-label')?.textContent === 'Database Runtime')?.querySelector('.section-summary')?.textContent
     render(script('database', { database: { driver: 'postgres', dsn: 'postgres://app@db.example.test/orders', dsn_secret: 'ORDERS_DSN' } }), 'database')
     expect(summary()).toBe('DSN configured')
+    openGroup('security_proxy_auth')
     expect(container.querySelector('[data-catalog-path="config.database.dsn_secret"] [data-secret-reference-note]')?.textContent)
       .toBe('The DSN / fixture below is used at run time; clear it to use project secret ORDERS_DSN.')
     render(script('database', { database: { driver: 'postgres', dsn_secret: 'ORDERS_DSN' } }), 'database')
@@ -201,6 +234,7 @@ describe('Database runtime fields', () => {
 
   it('shows unset read-only and rollback guards as off, as the engine runs them', () => {
     const onUpdateField = render(script('database', { database: { driver: 'sqlite' } }), 'database')
+    openGroup('protocol_behavior_session')
     const checkbox = (text: string) => Array.from(container.querySelectorAll<HTMLInputElement>('input[type="checkbox"]')).find(input => input.closest('label')?.textContent?.includes(text))!
     expect(checkbox('Read-only session mode').checked).toBe(false)
     expect(checkbox('Rollback uncommitted transactions on teardown').checked).toBe(false)
@@ -216,6 +250,7 @@ describe('JMS, Event Hubs, gRPC and network fields', () => {
     const password = field('config.jms.password')
     expect(password.type).toBe('text')
     expect(password.value).toBe('imported-pw')
+    openGroup('protocol_behavior_session')
     const mock = Array.from(container.querySelectorAll<HTMLInputElement>('input[type="checkbox"]')).find(input => input.closest('label')?.textContent?.includes('Use in-memory mock JMS broker'))!
     expect(mock.checked).toBe(false)
     const group = container.querySelector('[data-catalog-path="config.jms.properties"]')!
@@ -227,6 +262,7 @@ describe('JMS, Event Hubs, gRPC and network fields', () => {
 
   it('refuses a duplicate JMS property key instead of overwriting the entry', () => {
     const onUpdateField = render(script('jms-solace', { jms: { provider: 'solace', properties: { a: '1', b: '2' } } }), 'jms')
+    openGroup('protocol_behavior_session')
     const group = container.querySelector('[data-catalog-path="config.jms.properties"]')!
     type(group.querySelector<HTMLInputElement>('[aria-label="JMS connection properties key 2"]')!, 'a')
     expect(onUpdateField).not.toHaveBeenCalled()
@@ -236,6 +272,7 @@ describe('JMS, Event Hubs, gRPC and network fields', () => {
 
   it('never commits an empty or whitespace-variant JMS property key on rename', () => {
     const onUpdateField = render(script('jms-solace', { jms: { provider: 'solace', properties: { foo: '1', bar: '2' } } }), 'jms')
+    openGroup('protocol_behavior_session')
     const group = container.querySelector('[data-catalog-path="config.jms.properties"]')!
     const key2 = () => group.querySelector<HTMLInputElement>('[aria-label="JMS connection properties key 2"]')!
     type(key2(), '')
@@ -255,6 +292,7 @@ describe('JMS, Event Hubs, gRPC and network fields', () => {
 
   it('refuses an empty or whitespace-variant gRPC metadata key on rename', () => {
     const onUpdateField = render(script('grpc', { grpc: { metadata: { authorization: 'x', tenant: 'a' } } }), 'grpc')
+    openGroup('protocol_behavior_session')
     const group = container.querySelector('[data-catalog-path="config.grpc.metadata"]')!
     const key1 = () => group.querySelector<HTMLInputElement>('[aria-label="Default call metadata key 1"]')!
     type(key1(), '')
@@ -277,6 +315,7 @@ describe('JMS, Event Hubs, gRPC and network fields', () => {
       }
     })
     render(current, 'jms', 'timeouts', onUpdateField)
+    openGroup('protocol_behavior_session')
     const group = () => container.querySelector('[data-catalog-path="config.jms.properties"]')!
     const key = (row: number) => group().querySelector<HTMLInputElement>(`[aria-label="JMS connection properties key ${row}"]`)!
     const val = (row: number) => group().querySelector<HTMLInputElement>(`[aria-label="JMS connection properties value ${row}"]`)!
@@ -329,6 +368,7 @@ describe('JMS, Event Hubs, gRPC and network fields', () => {
 
   it('edits gRPC metadata and shows unset reflection as off', () => {
     const onUpdateField = render(script('grpc', { base_url: 'dns:///api:443', grpc: { authority: 'api.example.test' } }), 'grpc')
+    openGroup('protocol_behavior_session')
     const reflection = Array.from(container.querySelectorAll<HTMLInputElement>('input[type="checkbox"]')).find(input => input.closest('label')?.textContent?.includes('Use gRPC server reflection'))!
     expect(reflection.checked).toBe(false)
     const group = container.querySelector('[data-catalog-path="config.grpc.metadata"]')!
@@ -356,6 +396,7 @@ describe('JMS, Event Hubs, gRPC and network fields', () => {
 
   it('treats a stored upper-case SMTP subprotocol as SMTP, as validation does', () => {
     render(script('network', { network: { subprotocol: 'SMTP', host: 'mail' } }), 'network')
+    openGroup('protocol_behavior_session')
     expect(container.querySelector('[data-testid="network-smtp-defaults"]')).not.toBeNull()
     render(script('network', { network: { subprotocol: 'SMTP', host: 'mail' } }), 'script_config')
     const subprotocol = field<HTMLSelectElement>('config.network.subprotocol', 'select')
@@ -368,6 +409,7 @@ describe('JMS, Event Hubs, gRPC and network fields', () => {
 describe('Java Vuser parameter delimiters', () => {
   it('edits both braces and flags a one-sided delimiter', () => {
     const onUpdateField = render(script('java_vuser', { java_vuser: { param_left_brace: '<<' } }), 'java_vuser')
+    openGroup('protocol_behavior_session')
     expect(container.querySelector('[data-testid="java-vuser-parameter-braces"] [role="alert"]')?.textContent).toContain('both')
     type(field('config.java_vuser.param_right_brace'), '>>')
     expect(onUpdateField).toHaveBeenLastCalledWith('config.java_vuser.param_right_brace', '>>')
@@ -457,12 +499,21 @@ describe('native protocol Author sections render catalog fields in their catalog
 
   it.each(cases)('lays out every $protocol catalog field under its catalog group', ({ protocol, section, prefix, testId, targetFields, config }) => {
     render(script(protocol, config), section)
-    const body = container.querySelector(`[data-testid="${testId}"]`)
-    expect(body, testId).not.toBeNull()
+    // Each canonical group shows the section's part of that group only.
     const rendered = new Map<string, string | undefined>()
-    for (const element of Array.from(body!.querySelectorAll('[data-catalog-path]'))) {
-      rendered.set(element.getAttribute('data-catalog-path')!, element.closest('[data-canonical-group]')?.getAttribute('data-canonical-group') ?? undefined)
+    let shown = 0
+    for (const groupId of CANONICAL_RUNTIME_GROUP_IDS) {
+      openGroup(groupId)
+      const body = container.querySelector(`[data-testid="${testId}"]`)
+      if (!body) continue // groups that hold none of the section's settings do not show it
+      shown++
+      for (const element of Array.from(body.querySelectorAll('[data-catalog-path]'))) {
+        const group = element.closest('[data-canonical-group]')?.getAttribute('data-canonical-group') ?? undefined
+        expect(group, `${element.getAttribute('data-catalog-path')} shown under ${groupId}`).toBe(groupId)
+        rendered.set(element.getAttribute('data-catalog-path')!, group)
+      }
     }
+    expect(shown, testId).toBeGreaterThan(1)
     const problems: string[] = []
     for (const [path, group] of rendered) {
       const catalog = runtimeConfigField(path)

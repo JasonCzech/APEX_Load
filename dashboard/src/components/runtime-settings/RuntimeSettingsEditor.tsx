@@ -23,9 +23,10 @@ import { focusRuntimeSettingControl, scrollToCanonicalGroupBlock } from './focus
 import { useCanonicalGroupPin } from './useCanonicalGroupPin'
 
 // The canonical runtime settings shell: the group rail above the body a
-// surface renders as children (the Author view wraps itself in it; the
-// debugger passes its session override fields). Selecting a pill moves the
-// body to the section, HTTP tab and field the group's settings live in.
+// surface renders as children (the Author view wraps itself in it and shows
+// the selected group's settings; the debugger passes its session override
+// fields). Selecting a pill moves the body to the group, and to the section,
+// HTTP tab and field the pill's settings live in.
 
 export interface RuntimeSettingsEditorProps {
   mode?: RuntimeSettingsSurfaceMode
@@ -52,8 +53,11 @@ export interface RuntimeSettingsEditorProps {
   provenance?: Readonly<Record<string, RuntimeValueProvenance>>
   /** The only fields the rail search may hit, when the children render a subset (debug session overrides). */
   searchFields?: readonly CanonicalCatalogFieldRef[]
-  /** The surface's own settings body, shown under the rail. */
-  children: ReactNode
+  /**
+   * The surface's own settings body, shown under the rail; a function receives
+   * the canonical group on screen, so the body can show that group's settings.
+   */
+  children: ReactNode | ((groupId: CanonicalRuntimeGroupId) => ReactNode)
 }
 
 export function RuntimeSettingsEditor({
@@ -170,7 +174,7 @@ export function RuntimeSettingsEditor({
         provenance={provenance}
         searchFields={searchFields}
       />
-      {children}
+      {typeof children === 'function' ? children(currentGroupId) : children}
     </div>
   )
 }

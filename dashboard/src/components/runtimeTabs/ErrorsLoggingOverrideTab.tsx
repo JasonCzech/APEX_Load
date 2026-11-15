@@ -1,7 +1,7 @@
 import { type ReactNode } from 'react'
 
 import { type RuntimeSettingsOverride, type ScenarioRuntimeSettingsDraft } from '../../types'
-import { inheritedPlaceholder as inh } from '../runtimeFieldParsers'
+import { inheritLabel, inheritedPlaceholder as inh } from '../runtimeFieldParsers'
 import { MessageDetailFields } from '../MessageDetailFields'
 import PropertyAnalyticsFields from '../PropertyAnalyticsFields'
 import { RUN_EVIDENCE_REDACTION_LABEL, RUN_EVIDENCE_REDACTION_NOTE } from '../runEvidenceRedactionCopy'
@@ -130,7 +130,7 @@ export default function ErrorsLoggingOverrideTab({
           <label>
             <span>{catalogLabel('log.level')}</span>
             <select className="settings-input" value={draft.log?.level ?? draft.log_level ?? ''} onChange={event => patchLog({ level: event.target.value || undefined })}>
-              <option value="">Inherit</option>
+              <option value="">{inheritLabel(inheritedLog.level)}</option>
               {LOG_LEVEL_OPTIONS.map(option => <option key={option.value} value={option.value}>{option.label}</option>)}
             </select>
           </label>
@@ -144,7 +144,7 @@ export default function ErrorsLoggingOverrideTab({
               min={0}
               value={draft.max_retries ?? ''}
               onChange={event => patchErrorHandling({ max_retries: event.target.value === '' ? undefined : Number(event.target.value) })}
-              placeholder={inh(inheritedError.max_retries, '0')}
+              placeholder={inh(inheritedError.max_retries, 'Inherit (0)')}
             />
           </label>
         ))}
@@ -169,7 +169,7 @@ export default function ErrorsLoggingOverrideTab({
               value={draft.retry_backoff || ''}
               onChange={event => patchErrorHandling({ retry_backoff: event.target.value || undefined })}
             >
-              <option value="">Inherit</option>
+              <option value="">{inheritLabel(inheritedError.retry_backoff)}</option>
               {RETRY_BACKOFF_OPTIONS.map(option => <option key={option.value} value={option.value}>{option.label}</option>)}
             </select>
           </label>

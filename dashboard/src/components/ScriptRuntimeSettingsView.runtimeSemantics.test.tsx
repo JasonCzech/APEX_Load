@@ -18,15 +18,17 @@ let latest: ScriptDefinition | null = null
 
 function Harness({ initial, section, tab = 'timeouts' }: { initial: ScriptDefinition; section: RuntimeSettingsSectionId; tab?: HTTPTransportTabId }) {
   const [script, setScript] = useState(initial)
+  const [activeSection, setActiveSection] = useState(section)
+  const [activeTab, setActiveTab] = useState(tab)
   latest = script
   return (
     <ScriptRuntimeSettingsView
-      activeHTTPTransportTab={tab}
-      activeSection={section}
+      activeHTTPTransportTab={activeTab}
+      activeSection={activeSection}
       canEditProtocol={false}
       onSave={vi.fn()}
-      onSelectHTTPTransportTab={vi.fn()}
-      onSelectSection={vi.fn()}
+      onSelectHTTPTransportTab={setActiveTab}
+      onSelectSection={setActiveSection}
       onUpdateScript={updater => setScript(prev => updater(prev))}
       saveDisabled={false}
       saving={false}
@@ -92,6 +94,8 @@ describe('ScriptRuntimeSettingsView runtime semantics', () => {
       config: { base_url: 'https://soap.example.test', soap: { version: '1.1', ws_security: { username_token: { username: 'svc', password: 'imported-wsse-pass' } } } },
       actions: [],
     }, 'soap')
+    // WS-Security is the SOAP section's part of Security, proxy & auth.
+    act(() => container.querySelector<HTMLButtonElement>('[data-testid="runtime-settings-canonical-group-security_proxy_auth"]')!.click())
     const input = container.querySelector<HTMLInputElement>('input[aria-label="WS-Security password"]')!
     expect(input.type).toBe('text')
     expect(input.value).toBe('imported-wsse-pass')

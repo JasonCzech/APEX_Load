@@ -1,20 +1,22 @@
 import { describe, expect, it } from 'vitest'
 
-import { formatKeyValues, formatList, inheritedPlaceholder, parseKeyValues, parseList } from './runtimeFieldParsers'
+import { formatKeyValues, formatList, inheritLabel, inheritedPlaceholder, parseKeyValues, parseList } from './runtimeFieldParsers'
 
 describe('runtimeFieldParsers', () => {
-  it('renders inherited values as placeholders, falling back when unset', () => {
-    // Concrete inherited values are stringified for the placeholder.
-    expect(inheritedPlaceholder(30000)).toBe('30000')
-    expect(inheritedPlaceholder('mozilla/5.0')).toBe('mozilla/5.0')
+  it('renders inherited values as placeholders in one format, falling back when unset', () => {
+    // Concrete inherited values read "Inherit (<value>)" on every override surface.
+    expect(inheritedPlaceholder(30000)).toBe('Inherit (30000)')
+    expect(inheritedPlaceholder('mozilla/5.0')).toBe('Inherit (mozilla/5.0)')
     // 0 and false are real inherited values, not "unset".
-    expect(inheritedPlaceholder(0)).toBe('0')
-    expect(inheritedPlaceholder(false)).toBe('false')
+    expect(inheritedPlaceholder(0)).toBe('Inherit (0)')
+    expect(inheritedPlaceholder(false)).toBe('Inherit (false)')
     // undefined/null/'' mean nothing is inherited → the fallback label.
-    expect(inheritedPlaceholder(undefined)).toBe('Inherit')
-    expect(inheritedPlaceholder(null)).toBe('Inherit')
-    expect(inheritedPlaceholder('')).toBe('Inherit')
-    expect(inheritedPlaceholder(undefined, 'Duration-driven')).toBe('Duration-driven')
+    expect(inheritedPlaceholder(undefined)).toBe('Inherit (not set)')
+    expect(inheritedPlaceholder(null)).toBe('Inherit (not set)')
+    expect(inheritedPlaceholder('')).toBe('Inherit (not set)')
+    expect(inheritedPlaceholder(undefined, 'Inherit (duration-driven)')).toBe('Inherit (duration-driven)')
+    expect(inheritLabel(45000)).toBe('Inherit (45000)')
+    expect(inheritLabel(undefined)).toBe('Inherit (not set)')
   })
 
   it('parses comma- and newline-separated lists', () => {

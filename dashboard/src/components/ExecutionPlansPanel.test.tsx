@@ -5,6 +5,7 @@ import { createRoot, Root } from 'react-dom/client'
 import { afterEach, beforeEach, describe, expect, it, vi } from 'vitest'
 
 import ExecutionPlansPanel from './ExecutionPlansPanel'
+import { allRuntimePanelLabels, findInRuntimeGroups, runtimeLabelVariants, runtimePanelButton } from './runtimeTabs/groupEditorTestNavigation'
 import { planEntryServerCredentialRefusal } from './executionPlanRuntimeSecrets'
 import { ApiError } from '../hooks/apiClient'
 import { ExecutionPlan } from '../types'
@@ -1089,8 +1090,15 @@ describe('ExecutionPlansPanel', () => {
       await act(async () => button.click())
       await flush()
     }
+    /** An input by its label, in the canonical group that shows it. */
     function inputLabelled(dialog: HTMLElement, label: string) {
-      return Array.from(dialog.querySelectorAll('label')).find(candidate => candidate.querySelector('span')?.textContent === label)?.querySelector('input') ?? null
+      const names = runtimeLabelVariants(label)
+      return findInRuntimeGroups(dialog, () => Array.from(dialog.querySelectorAll('label')).find(candidate => names.includes(candidate.querySelector('span')?.textContent ?? ''))?.querySelector('input')) ?? null
+    }
+    /** Types into a labelled input, found (in its canonical group) before the edit. */
+    async function typeLabelled(dialog: HTMLElement, label: string, value: string) {
+      const input = inputLabelled(dialog, label)
+      await act(async () => setValue(input, value))
     }
     async function savePlan() {
       await clickIn(document, 'Save')
@@ -1205,11 +1213,11 @@ describe('ExecutionPlansPanel', () => {
       const v1 = { kafka: { client_id: 'orders' }, log_level: 'extended' }
       await openEditor([{ order: 0, scenario_id: 's1', enabled: true, runtime_overrides: structuredClone(v1) }])
       const dialog = await openEntryRuntime(1)
-      const kafka = Array.from(dialog.querySelectorAll<HTMLButtonElement>('[role="tab"]')).find(candidate => (candidate.textContent || '').trim() === 'Kafka')
+      const kafka = runtimePanelButton(dialog, 'Kafka')
       await act(async () => kafka!.click())
       await flush()
-      await act(async () => setValue(inputLabelled(dialog, 'Kafka client ID'), 'changed'))
-      await act(async () => setValue(inputLabelled(dialog, 'Kafka client ID'), 'orders'))
+      await typeLabelled(dialog, 'Kafka client ID', 'changed')
+      await typeLabelled(dialog, 'Kafka client ID', 'orders')
       await clickIn(dialog, 'Apply to entry')
       const saved = await savePlan()
       expect(saved.entries[0].runtime_overrides).toEqual(v1)
@@ -1283,7 +1291,7 @@ describe('ExecutionPlansPanel', () => {
         { order: 0, scenario_id: 's1', enabled: true, runtime_overrides: { soap: { ws_security: { username_token: { username: 'svc', password: 'hunter2' } } } } },
       ])
       const dialog = await openEntryRuntime(1)
-      const soapTab = Array.from(dialog.querySelectorAll<HTMLButtonElement>('[role="tab"]')).find(candidate => (candidate.textContent || '').trim() === 'SOAP')
+      const soapTab = runtimePanelButton(dialog, 'SOAP WS-Security')
       expect(soapTab).toBeDefined()
       await act(async () => soapTab!.click())
       await flush()
@@ -1297,13 +1305,11 @@ describe('ExecutionPlansPanel', () => {
       expect(saved.entries[0].runtime_overrides?.soap?.ws_security?.username_token).toEqual({ username: 'svc', password: '{{secret.SOAP_PASSWORD}}' })
     })
 
+    /** Opens the canonical group that shows an HTTP panel (Authentication and Proxy: Security, proxy & auth). */
     async function openHttpSubTab(dialog: HTMLElement, label: string) {
-      for (const tabLabel of ['HTTP Transport', label]) {
-        const tab = Array.from(dialog.querySelectorAll<HTMLButtonElement>('[role="tab"]')).find(candidate => (candidate.textContent || '').trim() === tabLabel)
-        if (!tab) throw new Error(`${tabLabel} tab not found`)
-        await act(async () => tab.click())
-        await flush()
-      }
+      const tab = runtimePanelButton(dialog, label)
+      await act(async () => tab.click())
+      await flush()
     }
 
     it.each([
@@ -1315,7 +1321,7 @@ describe('ExecutionPlansPanel', () => {
       await openEditor([{ order: 0, scenario_id: 's1', enabled: true }])
       const dialog = await openEntryRuntime(1)
       await openHttpSubTab(dialog, subTab)
-      await act(async () => setValue(inputLabelled(dialog, label), typed))
+      await typeLabelled(dialog, label, typed)
       await clickIn(dialog, 'Apply to entry')
       const alert = dialog.querySelector('[role="alert"]')?.textContent ?? ''
       expect(alert).toContain('{{secret.NAME}}')
@@ -1331,7 +1337,7 @@ describe('ExecutionPlansPanel', () => {
       await openEditor([{ order: 0, scenario_id: 's1', enabled: true }])
       const dialog = await openEntryRuntime(1)
       await openHttpSubTab(dialog, 'Authentication')
-      await act(async () => setValue(inputLabelled(dialog, 'Authentication password'), '{{secret.API_PASSWORD}}'))
+      await typeLabelled(dialog, 'Authentication password', '{{secret.API_PASSWORD}}')
       await clickIn(dialog, 'Apply to entry')
       expect(document.querySelector('[data-testid="plan-entry-runtime-dialog"]')).toBeNull()
       const saved = await savePlan()
@@ -1352,7 +1358,7 @@ describe('ExecutionPlansPanel', () => {
       expect(field?.querySelector('[role="alert"]')?.textContent).toContain('{{secret.NAME}}')
       expect(dialog.querySelector('[data-override-path="http.auth.password"] [role="alert"]')).toBeNull()
       // Editing the row clears the stale refusal.
-      await act(async () => setValue(inputLabelled(dialog, 'Authentication username'), '{{secret.API_USER}}'))
+      await typeLabelled(dialog, 'Authentication username', '{{secret.API_USER}}')
       expect(dialog.querySelector('[data-override-path="http.auth.username"] [role="alert"]')).toBeNull()
     })
 
@@ -1366,7 +1372,7 @@ describe('ExecutionPlansPanel', () => {
       await openEditor([{ order: 0, scenario_id: 's1', enabled: true }])
       const dialog = await openEntryRuntime(1)
       await openHttpSubTab(dialog, 'Proxy')
-      await act(async () => setValue(inputLabelled(dialog, 'Proxy password'), '{{secret.APEX_RUNTIME_OVERRIDE_X}}'))
+      await typeLabelled(dialog, 'Proxy password', '{{secret.APEX_RUNTIME_OVERRIDE_X}}')
       await clickIn(dialog, 'Apply to entry')
       expect(dialog.querySelector('[role="alert"]')?.textContent).toContain('http.proxy.password')
     })
@@ -1374,12 +1380,12 @@ describe('ExecutionPlansPanel', () => {
     it('offers the native protocol tabs and refuses a typed Kafka SASL password', async () => {
       await openEditor([{ order: 0, scenario_id: 's1', enabled: true }])
       const dialog = await openEntryRuntime(1)
-      const tabs = Array.from(dialog.querySelectorAll<HTMLButtonElement>('[role="tab"]')).map(candidate => (candidate.textContent || '').trim())
+      const tabs = allRuntimePanelLabels(dialog)
       expect(tabs).toEqual(expect.arrayContaining(['Kafka', 'JMS', 'Event Hubs', 'gRPC', 'Database', 'Network', 'Appium', 'Java over HTTP']))
-      const kafka = Array.from(dialog.querySelectorAll<HTMLButtonElement>('[role="tab"]')).find(candidate => (candidate.textContent || '').trim() === 'Kafka')
+      const kafka = runtimePanelButton(dialog, 'Kafka')
       await act(async () => kafka!.click())
       await flush()
-      await act(async () => setValue(inputLabelled(dialog, 'SASL password'), 'hunter2'))
+      await typeLabelled(dialog, 'SASL password', 'hunter2')
       await clickIn(dialog, 'Apply to entry')
       expect(dialog.querySelector('[role="alert"]')?.textContent).toContain('kafka.sasl_password')
       await clickIn(dialog, 'Cancel')
@@ -1390,11 +1396,11 @@ describe('ExecutionPlansPanel', () => {
     it('offers the WebSocket section, since an entry row applies to every group of its scenario', async () => {
       await openEditor([{ order: 0, scenario_id: 's1', enabled: true }])
       const dialog = await openEntryRuntime(1)
-      const tab = Array.from(dialog.querySelectorAll<HTMLButtonElement>('[role="tab"]')).find(candidate => (candidate.textContent || '').trim() === 'Error Handling')
+      const tab = runtimePanelButton(dialog, 'Error Handling')
       if (!tab) throw new Error('Error Handling tab not found')
       await act(async () => tab.click())
       await flush()
-      const label = Array.from(dialog.querySelectorAll('label')).find(candidate => candidate.querySelector('span')?.textContent === 'Callback dispatch interval (ms)')
+      const label = findInRuntimeGroups(dialog, () => Array.from(dialog.querySelectorAll('label')).find(candidate => candidate.querySelector('span')?.textContent === 'Callback dispatch interval (ms)'))
       await act(async () => setValue(label?.querySelector('input') ?? null, '250'))
       await clickIn(dialog, 'Apply to entry')
       const saved = await savePlan()

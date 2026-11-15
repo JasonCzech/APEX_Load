@@ -7,8 +7,22 @@
  * string, or the fallback when nothing is inherited (undefined/null/empty) so a
  * field's placeholder shows the actual inherited value instead of a bare label.
  */
-export function inheritedPlaceholder(value: unknown, fallback = 'Inherit'): string {
-  return value === undefined || value === null || value === '' ? fallback : String(value)
+/**
+ * The placeholder of an override field that inherits: one format on every
+ * override surface, "Inherit (<value>)" with the value the layers below
+ * resolve to. With nothing below, the caller's description of what then
+ * applies, else "Inherit (not set)".
+ */
+export function inheritedPlaceholder(value: unknown, fallback = INHERIT_NOT_SET): string {
+  return value === undefined || value === null || value === '' ? fallback : inheritLabel(value)
+}
+
+/** What an inheriting override shows when no layer below sets the field. */
+export const INHERIT_NOT_SET = 'Inherit (not set)'
+
+/** "Inherit (<value>)": an inheriting override's option or placeholder with the value it resolves to. */
+export function inheritLabel(value: unknown): string {
+  return value === undefined || value === null || value === '' ? INHERIT_NOT_SET : `Inherit (${String(value)})`
 }
 
 /** Join a string array for display in a single-line comma input. */

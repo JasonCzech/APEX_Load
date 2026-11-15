@@ -6,7 +6,7 @@ import {
 } from '../../types/scripts'
 import NetworkProfileRows from './NetworkProfileRows'
 import { networkSimulationModeChosen, withImpliedNetworkSimulationMode } from './networkProfileModel'
-import { formatKeyValues, formatList, inheritedPlaceholder as inh, parseKeyValues, parseList } from '../runtimeFieldParsers'
+import { formatKeyValues, formatList, inheritLabel, inheritedPlaceholder as inh, parseKeyValues, parseList } from '../runtimeFieldParsers'
 
 export interface WebHttpTabProps {
   web?: WebRuntimeConfig
@@ -216,7 +216,7 @@ export default function WebHttpTab({ web, inheritedWeb, setWeb, overridden, rese
             value={web?.download_filters?.mode || ''}
             onChange={event => patchWeb({ download_filters: { ...web?.download_filters, mode: event.target.value || undefined } })}
           >
-            <option value="">Inherit</option>
+            <option value="">{inheritLabel(inheritedWeb?.download_filters?.mode)}</option>
             <option value="none">None</option>
             <option value="allow_list">Allow list</option>
             <option value="block_list">Block list</option>
@@ -256,7 +256,7 @@ export default function WebHttpTab({ web, inheritedWeb, setWeb, overridden, rese
             setModeChosen(Boolean(event.target.value))
             patchWeb({ network_simulation: { ...web?.network_simulation, mode: event.target.value || undefined } })
           }}>
-            <option value="">Inherit</option>
+            <option value="">{inheritLabel(inheritedWeb?.network_simulation?.mode)}</option>
             <option value="max">Maximum throughput</option>
             <option value="preset">Preset</option>
             <option value="custom">Custom</option>
@@ -265,7 +265,7 @@ export default function WebHttpTab({ web, inheritedWeb, setWeb, overridden, rese
         <label>
           <span>Preset</span>
           <select className="settings-input" value={web?.network_simulation?.preset || ''} onChange={event => patchWeb({ network_simulation: withImpliedNetworkSimulationMode({ ...web?.network_simulation, preset: event.target.value || undefined }, web?.network_simulation, modeChosen) })}>
-            <option value="">Inherit</option>
+            <option value="">{inheritLabel(inheritedWeb?.network_simulation?.preset)}</option>
             <option value="56k">56k modem</option>
             <option value="dsl">DSL</option>
             <option value="t1">T1</option>
@@ -285,7 +285,7 @@ export default function WebHttpTab({ web, inheritedWeb, setWeb, overridden, rese
         <label>
           <span>Mode</span>
           <select className="settings-input" value={web?.streaming?.mode || ''} onChange={event => patchWeb({ streaming: { ...web?.streaming, mode: event.target.value || undefined } })}>
-            <option value="">Inherit</option>
+            <option value="">{inheritLabel(inheritedWeb?.streaming?.mode)}</option>
             <option value="adaptive">Adaptive</option>
             <option value="fixed">Fixed bitrate</option>
           </select>
@@ -295,7 +295,7 @@ export default function WebHttpTab({ web, inheritedWeb, setWeb, overridden, rese
         <label>
           <span>Bandwidth estimation</span>
           <select className="settings-input" value={web?.streaming?.bandwidth_estimation || ''} onChange={event => patchWeb({ streaming: { ...web?.streaming, bandwidth_estimation: event.target.value || undefined } })}>
-            <option value="">Inherit</option>
+            <option value="">{inheritLabel(inheritedWeb?.streaming?.bandwidth_estimation)}</option>
             <option value="rolling">Rolling average</option>
             <option value="instant">Instant</option>
           </select>

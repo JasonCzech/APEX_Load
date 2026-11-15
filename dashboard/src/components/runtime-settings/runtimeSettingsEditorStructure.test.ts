@@ -36,18 +36,16 @@ describe('runtime settings editor structure', () => {
     }
   })
 
-  it('renders each canonical group tab of the scenario editor from its own tab component', () => {
-    const tabs: Record<string, string> = {
-      target: 'TargetIdentityOverrideTab',
-      think_time: 'ThinkTimeOverrideTab',
-      pacing: 'PacingOverrideTab',
-      run_logic: 'RunLogicOverrideTab',
-      error_handling: 'ErrorsLoggingOverrideTab',
-      http_transport: 'HttpTransportOverrideTab',
-      browser_emulation: 'BrowserEmulationOverrideTab',
+  it('renders each canonical group panel of the scenario editor from its own tab component', () => {
+    for (const component of ['TargetIdentityOverrideTab', 'ThinkTimeOverrideTab', 'PacingOverrideTab', 'RunLogicOverrideTab', 'ErrorsLoggingOverrideTab', 'HttpTransportOverrideTab', 'BrowserEmulationOverrideTab', 'SoapOverrideTab']) {
+      expect(groupEditorSource).toContain(`<${component}`)
     }
-    for (const [tab, component] of Object.entries(tabs)) {
-      expect(groupEditorSource).toMatch(new RegExp(`activeTab === '${tab}' && \\(\\s*<${component}\\b`))
+  })
+
+  it('has no section tab list beside the canonical groups in the Author view or the scenario editor', () => {
+    for (const source of [authorViewSource, groupEditorSource]) {
+      expect(source).not.toMatch(/role="tab"/)
+      expect(source).not.toMatch(/<TabList\b/)
     }
   })
 })

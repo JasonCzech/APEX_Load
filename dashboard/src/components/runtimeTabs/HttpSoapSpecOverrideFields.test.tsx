@@ -6,9 +6,11 @@ import { afterEach, beforeEach, describe, expect, it, vi } from 'vitest'
 import type { ScriptDefinition } from '../../types/scripts'
 import DebugSessionOverridesPanel from '../DebugSessionOverridesPanel'
 import { DEBUG_OVERRIDE_FIELDS } from '../debugSessionOverrideFields'
+import { openRuntimeView } from './groupEditorTestNavigation'
 import RuntimeSettingsGroupEditor from '../RuntimeSettingsGroupEditor'
 import { editorRuntimeFieldLabel } from '../runtime-settings/effectiveRuntimeSummaryModel'
-import { HTTP_SOAP_OVERRIDE_FIELD_SPECS, type HttpSoapOverrideTab } from '../runtime-settings/httpSoapOverrideFieldSpecs'
+import { runtimeConfigField } from '../../types/generated/runtimeConfigCatalog'
+import { HTTP_SOAP_OVERRIDE_FIELD_SPECS } from '../runtime-settings/httpSoapOverrideFieldSpecs'
 import { HttpSoapSpecOverrideFields, type HttpSoapSpecOverrideContext } from './HttpSoapSpecOverrideFields'
 
 ;(globalThis as typeof globalThis & { IS_REACT_ACT_ENVIRONMENT?: boolean }).IS_REACT_ACT_ENVIRONMENT = true
@@ -27,30 +29,12 @@ afterEach(() => {
   container.remove()
 })
 
-function clickTab(label: string) {
-  // A sub-tab may carry a count after its name (Request Defaults 0).
-  const tab = Array.from(container.querySelectorAll<HTMLButtonElement>('[role="tab"]'))
-    .find(button => (button.querySelector('span')?.textContent ?? button.textContent ?? '').trim() === label)
-  if (!tab) throw new Error(`tab not found: ${label}`)
-  act(() => tab.click())
-}
-
 function changeValue(element: HTMLInputElement | HTMLSelectElement, value: string) {
   const prototype = element instanceof HTMLSelectElement ? HTMLSelectElement.prototype : HTMLInputElement.prototype
   act(() => {
     Object.getOwnPropertyDescriptor(prototype, 'value')!.set!.call(element, value)
     element.dispatchEvent(new Event(element instanceof HTMLSelectElement ? 'change' : 'input', { bubbles: true }))
   })
-}
-
-const HTTP_SUB_TAB_LABELS: Record<Exclude<HttpSoapOverrideTab, 'soap'>, string> = {
-  request_defaults: 'Request Defaults',
-  session_cache: 'Session & Cache',
-  connection: 'Connection',
-  timeouts: 'Timeouts',
-  tls: 'TLS / SSL',
-  proxy: 'Proxy',
-  authentication: 'Authentication',
 }
 
 describe('HTTP and SOAP fields rendered from the shared field specs', () => {
@@ -65,13 +49,14 @@ describe('HTTP and SOAP fields rendered from the shared field specs', () => {
         onApplyToGroups={() => {}}
       />,
     ))
-    clickTab('HTTP Transport')
     const shared = HTTP_SOAP_OVERRIDE_FIELD_SPECS.filter(spec => !spec.editor)
     expect(shared.length).toBeGreaterThan(25)
     for (const spec of shared) {
       expect(spec.tab).not.toBe('soap')
-      clickTab(HTTP_SUB_TAB_LABELS[spec.tab as Exclude<HttpSoapOverrideTab, 'soap'>])
-      const control = container.querySelector(`[data-override-path="${spec.path}"] [data-http-soap-spec="${spec.path}"], [data-override-path="${spec.path}"][data-http-soap-spec="${spec.path}"]`)
+      // Each HTTP panel is a sub-section of its catalog group.
+      openRuntimeView(container, runtimeConfigField(spec.path)!.group)
+      const panel = `[data-http-subtab-panel="${spec.tab}"]`
+      const control = container.querySelector(`${panel} [data-override-path="${spec.path}"] [data-http-soap-spec="${spec.path}"], ${panel} [data-override-path="${spec.path}"][data-http-soap-spec="${spec.path}"]`)
       expect(control, spec.path).toBeTruthy()
       expect(control?.textContent, spec.path).toContain(editorRuntimeFieldLabel(spec.path))
     }
@@ -144,7 +129,7 @@ describe('HttpSoapSpecOverrideFields', () => {
     const ctx = context({}, { 'http.proxy.no_proxy': ['localhost'] })
     act(() => root.render(<HttpSoapSpecOverrideFields tab="proxy" ctx={ctx} />))
     const input = control<HTMLInputElement>('http.proxy.no_proxy', 'input')
-    expect(input.placeholder).toBe('localhost')
+    expect(input.placeholder).toBe('Inherit (localhost)')
     changeValue(input, 'a.test, b.test')
     expect(ctx.setPath).toHaveBeenLastCalledWith('http.proxy.no_proxy', ['a.test', 'b.test'])
     changeValue(input, ' , ')

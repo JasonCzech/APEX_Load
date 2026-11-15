@@ -75,6 +75,11 @@ export interface CanonicalRuntimeGroupRailProps {
   availableGroupIds?: readonly CanonicalRuntimeGroupId[]
   /** The only fields a search may hit (a surface that renders a subset, such as the debugger's session overrides). */
   searchFields?: readonly CanonicalCatalogFieldRef[]
+  /**
+   * An entry before the numbered groups (the scenario editor's Summary of
+   * effective values); while it is active no group pill is.
+   */
+  leadingEntry?: { label: string; active: boolean; onSelect: () => void; testId?: string }
 }
 
 export function CanonicalRuntimeGroupRail({
@@ -91,6 +96,7 @@ export function CanonicalRuntimeGroupRail({
   provenance: provenanceProp,
   availableGroupIds,
   searchFields,
+  leadingEntry,
 }: CanonicalRuntimeGroupRailProps) {
   const [ownSearch, setOwnSearch] = useState('')
   const search = searchProp ?? ownSearch
@@ -108,10 +114,16 @@ export function CanonicalRuntimeGroupRail({
     () => stableCatalogProp ?? catalogFieldsForProtocol(protocol, mode),
     [stableCatalogProp, protocol, mode],
   )
-  const supportedGroups = useMemo(
-    () => getCanonicalRuntimeGroupsForProtocol(protocol, mode)
-      .filter(group => !availableGroupIds || availableGroupIds.includes(group.id)),
-    [protocol, mode, availableGroupIds],
+  // Every group is listed, numbered 1 to 7, so the numbers never skip; a
+  // group with nothing for this protocol stays reachable and explains that.
+  const railGroups = useMemo(
+    () => CANONICAL_RUNTIME_GROUPS.filter(group => group.modes.includes(mode)
+      && (!availableGroupIds || availableGroupIds.includes(group.id))),
+    [mode, availableGroupIds],
+  )
+  const supportedGroupIds = useMemo(
+    () => new Set(getCanonicalRuntimeGroupsForProtocol(protocol, mode).map(group => group.id)),
+    [protocol, mode],
   )
   const showProvenance = PROVENANCE_MODES.includes(mode)
   const legendKinds = provenanceKinds
@@ -121,7 +133,7 @@ export function CanonicalRuntimeGroupRail({
     () => (showProvenance ? overridePathsByCanonicalGroup(provenance, catalogFields) : {}),
     [showProvenance, provenance, catalogFields],
   )
-  const visibleGroups = supportedGroups.filter(group =>
+  const visibleGroups = railGroups.filter(group =>
     canonicalGroupMatchesSearch(group, search, catalogFields, mode, searchFields),
   )
   const currentGroup = getCanonicalRuntimeGroup(currentGroupId)
@@ -148,12 +160,11 @@ export function CanonicalRuntimeGroupRail({
         >
           {protocolBadgeLabel ?? formatScriptProtocolLabel(protocol)}
         </span>
-        <span
-          className="text-muted"
-          data-testid="runtime-editor-active-group-summary"
-        >
-          {currentGroup.label} — {canonicalGroupDescription(currentGroup, searchFields)}
-        </span>
+        {/* The group's description stays one click away, so the header does not push the first field down. */}
+        <details className="runtime-canonical-group-about text-muted" data-testid="runtime-editor-active-group-summary">
+          <summary>{leadingEntry?.active ? leadingEntry.label : currentGroup.label}</summary>
+          {!leadingEntry?.active && <span> — {canonicalGroupDescription(currentGroup, searchFields)}</span>}
+        </details>
       </div>
       <input
         type="search"
@@ -185,20 +196,34 @@ export function CanonicalRuntimeGroupRail({
         aria-label="Canonical runtime settings groups"
         data-testid="runtime-settings-canonical-groups"
       >
+        {leadingEntry && (
+          <button
+            type="button"
+            className={`runtime-canonical-group-pill runtime-canonical-group-leading ${leadingEntry.active ? 'active' : ''}`}
+            data-testid={leadingEntry.testId}
+            aria-pressed={leadingEntry.active}
+            onClick={leadingEntry.onSelect}
+          >
+            {leadingEntry.label}
+          </button>
+        )}
         {CANONICAL_RUNTIME_GROUPS.filter(group => visibleGroups.some(item => item.id === group.id)).map(group => {
-          // Numbered by position among the groups this protocol offers, so the
-          // numbers run 1, 2, 3... and stay put while a search filters the rail.
-          const number = supportedGroups.findIndex(item => item.id === group.id) + 1
-          const isActive = group.id === currentGroupId
+          // Numbered by position among all groups, so the numbers run 1 to 7
+          // and stay put while a search filters the rail.
+          const number = railGroups.findIndex(item => item.id === group.id) + 1
+          const isActive = !leadingEntry?.active && group.id === currentGroupId
+          const applies = supportedGroupIds.has(group.id)
           const groupOverridePaths = overridePaths[group.id] ?? []
           const overrides = groupOverridePaths.length
           return (
             <button
               key={group.id}
               type="button"
-              className={`runtime-canonical-group-pill ${isActive ? 'active' : ''}`}
+              className={`runtime-canonical-group-pill ${isActive ? 'active' : ''} ${applies ? '' : 'not-applicable'}`}
               data-testid={`runtime-settings-canonical-group-${group.id}`}
               data-canonical-group={group.id}
+              data-applicable={applies ? undefined : 'false'}
+              title={applies ? undefined : `No ${group.label.toLowerCase()} settings apply to ${protocolBadgeLabel ?? formatScriptProtocolLabel(protocol)}`}
               aria-pressed={isActive}
               onClick={() => onSelectGroup(group.id, focusPathsForGroup(group))}
             >

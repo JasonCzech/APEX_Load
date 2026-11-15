@@ -5,6 +5,7 @@ import { afterEach, beforeEach, describe, expect, it } from 'vitest'
 import type { ScriptConfig, ScriptDefinition } from '../types/scripts'
 import type { HTTPTransportTabId, RuntimeSettingsSectionId } from './scriptEditorRuntimeSettingsModel'
 import { ScriptRuntimeSettingsView } from './ScriptRuntimeSettingsView'
+import { getCanonicalRuntimeGroup } from './runtime-settings/canonicalRuntimeTaxonomy'
 
 ;(globalThis as typeof globalThis & { IS_REACT_ACT_ENVIRONMENT?: boolean }).IS_REACT_ACT_ENVIRONMENT = true
 
@@ -127,10 +128,14 @@ describe('ScriptRuntimeSettingsView canonical group rail', () => {
     act(() => {
       pill('security_proxy_auth')?.click()
     })
+    // The group is the page: its heading, and the Database section's
+    // security part only.
     expect(container.querySelector('#runtime-settings-active-heading')?.textContent).toBe(
-      'Database Runtime',
+      'Security, proxy & auth',
     )
     expect(pill('security_proxy_auth')?.getAttribute('aria-pressed')).toBe('true')
+    const databaseGroups = () => Array.from(container.querySelectorAll('[data-runtime-section="database"] [data-canonical-group]')).map(block => block.getAttribute('data-canonical-group'))
+    expect(databaseGroups()).toEqual(['security_proxy_auth'])
 
     const transportPill = container.querySelector<HTMLButtonElement>(
       '[data-testid="runtime-settings-canonical-group-transport_connections"]',
@@ -139,8 +144,9 @@ describe('ScriptRuntimeSettingsView canonical group rail', () => {
       transportPill?.click()
     })
     expect(container.querySelector('#runtime-settings-active-heading')?.textContent).toBe(
-      'Database Runtime',
+      'Transport & connections',
     )
+    expect(databaseGroups()).toEqual(['transport_connections'])
   })
 
   function pill(groupId: string) {
@@ -165,8 +171,12 @@ describe('ScriptRuntimeSettingsView canonical group rail', () => {
     act(() => {
       pill('security_proxy_auth')?.click()
     })
-    const headings = Array.from(container.querySelectorAll('h5')).map(heading => heading.textContent)
-    expect(headings).toContain('WS-Security UsernameToken')
+    const headings = () => Array.from(container.querySelectorAll('h5')).map(heading => heading.textContent)
+    expect(headings()).toContain('WS-Security UsernameToken')
+    expect(headings()).not.toContain('Envelope')
+    // HTTP TLS, proxy and authentication sit beside WS-Security in the group.
+    const subsections = () => Array.from(container.querySelectorAll('.runtime-group-subsection-heading')).map(heading => heading.firstChild?.textContent?.trim())
+    expect(subsections()).toEqual(['HTTP TLS', 'HTTP proxy', 'HTTP authentication', 'SOAP'])
     expect(pill('security_proxy_auth')?.getAttribute('aria-pressed')).toBe('true')
     expect(pill('protocol_behavior_session')?.getAttribute('aria-pressed')).toBe('false')
 
@@ -235,12 +245,18 @@ describe('ScriptRuntimeSettingsView canonical group rail', () => {
     act(() => {
       root.render(<AuthorView script={{ ...baseScript, protocol: 'websocket', config: { base_url: 'wss://example.test' } }} />)
     })
+    // Every group is listed and numbered 1 to 7; one with nothing for the
+    // protocol says so when opened.
     const numbers = Array.from(container.querySelectorAll('.runtime-canonical-group-index')).map(item => item.textContent)
-    expect(numbers.length).toBeLessThan(7)
-    expect(numbers).toEqual(numbers.map((_, position) => `${position + 1}.`))
+    expect(numbers).toEqual(['1.', '2.', '3.', '4.', '5.', '6.', '7.'])
+    expect(pill('security_proxy_auth')?.getAttribute('data-applicable')).toBe('false')
+    act(() => {
+      pill('security_proxy_auth')?.click()
+    })
+    expect(container.querySelector('[data-testid="runtime-settings-group-empty"]')?.textContent).toBe('No security, proxy & auth settings apply to WebSocket scripts.')
   })
 
-  it('highlights Transport & connections when the Kafka tab is open and routes that pill to Kafka', () => {
+  it('shows the Kafka section under each group with only that group\'s settings, and no second section list', () => {
     act(() => {
       root.render(
         <AuthorView
@@ -254,21 +270,31 @@ describe('ScriptRuntimeSettingsView canonical group rail', () => {
         />,
       )
     })
-    expect(pill('transport_connections')).toBeTruthy()
-    act(() => {
-      container.querySelector<HTMLButtonElement>('#runtime-settings-tab-kafka')?.click()
-    })
-    expect(container.querySelector('#runtime-settings-tab-kafka')?.getAttribute('aria-selected')).toBe('true')
-    expect(pill('transport_connections')?.getAttribute('aria-pressed')).toBe('true')
-    expect(pill('target_identity')?.getAttribute('aria-pressed')).toBe('false')
-
-    act(() => {
-      pill('think_time')?.click()
-    })
+    expect(container.querySelector('[aria-label="Runtime setting categories"]')).toBeNull()
+    expect(container.querySelector('[role="tab"]')).toBeNull()
+    const kafkaGroups = () => Array.from(container.querySelectorAll('[data-testid="kafka-runtime-section"] [data-canonical-group]')).map(block => block.getAttribute('data-canonical-group'))
     act(() => {
       pill('transport_connections')?.click()
     })
-    expect(container.querySelector('#runtime-settings-tab-kafka')?.getAttribute('aria-selected')).toBe('true')
+    expect(pill('transport_connections')?.getAttribute('aria-pressed')).toBe('true')
+    expect(kafkaGroups()).toEqual(['transport_connections'])
+    expect(fieldLabels()).toContain('Operation timeout (s)')
+    expect(fieldLabels()).not.toContain('SASL authentication mechanism')
+
+    act(() => {
+      pill('security_proxy_auth')?.click()
+    })
+    expect(kafkaGroups()).toEqual(['security_proxy_auth'])
+    expect(fieldLabels()).toContain('SASL authentication mechanism')
+    expect(fieldLabels()).not.toContain('Operation timeout (s)')
+
+    act(() => {
+      pill('target_identity')?.click()
+    })
+    expect(kafkaGroups()).toEqual(['target_identity', 'target_identity'])
+    expect(container.querySelector('[data-catalog-path="config.kafka.brokers"]')).toBeTruthy()
+    // Script configuration and Kafka sit in the group as two headed sub-sections.
+    expect(Array.from(container.querySelectorAll('.runtime-group-subsection-heading')).map(heading => heading.firstChild?.textContent)).toEqual(['Script configuration', 'Kafka'])
   })
 
   function typeRailSearch(value: string) {
@@ -298,10 +324,10 @@ describe('ScriptRuntimeSettingsView canonical group rail', () => {
   // Each field sits on a panel of its group other than the group's default
   // panel, so the pill must open the field's own panel.
   it.each([
-    ['challenge_delay', 'transport_connections', 'Digest authentication delay (ms)', 'HTTP Transport'],
-    ['custom_user_agent', 'protocol_behavior_session', 'Browser', 'Browser Emulation'],
-    ['browser_type', 'protocol_behavior_session', 'Browser', 'Browser Emulation'],
-    ['network_simulation', 'protocol_behavior_session', 'Network simulation preset', 'Web HTTP/HTML Compatibility'],
+    ['challenge_delay', 'transport_connections', 'Digest authentication delay (ms)', 'HTTP timeouts'],
+    ['custom_user_agent', 'protocol_behavior_session', 'Browser', 'Browser emulation'],
+    ['browser_type', 'protocol_behavior_session', 'Browser', 'Browser emulation'],
+    ['network_simulation', 'protocol_behavior_session', 'Network simulation preset', 'Web HTTP/HTML compatibility'],
   ] as const)('opens the panel that renders the %s search hit', (query, groupId, expectedLabel, expectedHeading) => {
     act(() => {
       root.render(<AuthorView script={baseScript} />)
@@ -311,12 +337,13 @@ describe('ScriptRuntimeSettingsView canonical group rail', () => {
     act(() => {
       pill(groupId)?.click()
     })
-    expect(activeHeading()).toContain(expectedHeading)
+    expect(activeHeading()).toBe(getCanonicalRuntimeGroup(groupId).label)
+    expect(Array.from(container.querySelectorAll('.runtime-group-subsection-heading')).map(heading => heading.firstChild?.textContent?.trim())).toContain(expectedHeading)
     expect(fieldLabels()).toContain(expectedLabel)
     expect(pill(groupId)?.getAttribute('aria-pressed')).toBe('true')
   })
 
-  it('clears a pinned pill once the user moves away, so coming back shows the derived group', () => {
+  it('keeps the clicked pill active on a shared panel and shows only that group\'s part of it', () => {
     act(() => {
       root.render(
         <AuthorView
@@ -324,21 +351,18 @@ describe('ScriptRuntimeSettingsView canonical group rail', () => {
         />,
       )
     })
-    // The SOAP section is shared: the Security pill opens it and stays pressed.
+    const soapHeadings = () => Array.from(container.querySelectorAll('[data-runtime-section="soap"] h5')).map(heading => heading.textContent)
     act(() => {
       pill('security_proxy_auth')?.click()
     })
     expect(pill('security_proxy_auth')?.getAttribute('aria-pressed')).toBe('true')
+    expect(soapHeadings()).toEqual(['WS-Security UsernameToken', 'WS-Security timestamp'])
     act(() => {
-      pill('errors_logging_diagnostics')?.click()
-    })
-    const soapToggle = container.querySelector<HTMLButtonElement>('#runtime-settings-tab-soap')
-    expect(soapToggle).toBeTruthy()
-    act(() => {
-      soapToggle?.click()
+      pill('protocol_behavior_session')?.click()
     })
     expect(pill('protocol_behavior_session')?.getAttribute('aria-pressed')).toBe('true')
     expect(pill('security_proxy_auth')?.getAttribute('aria-pressed')).toBe('false')
+    expect(soapHeadings()).toEqual(['Envelope'])
   })
 
   it('keeps the group default panel when a search hit already lives there', () => {
@@ -375,4 +399,34 @@ describe('ScriptRuntimeSettingsView canonical group rail', () => {
     expect(rendered).toContain(path)
   })
 
+  it('points a browser script\'s security settings to the Playwright tab that holds them', () => {
+    act(() => {
+      root.render(<AuthorView script={{ ...baseScript, protocol: 'browser', config: { base_url: 'https://shop.example.test', browser: { engine: 'chromium' } } }} />)
+    })
+    act(() => {
+      pill('security_proxy_auth')?.click()
+    })
+    const pointer = container.querySelector('[data-testid="runtime-group-pointer-http-browser"]')
+    expect(pointer?.textContent).toContain('Browser (Playwright) settings of this group are kept together under Protocol behavior & session')
+    act(() => {
+      pointer?.querySelector<HTMLButtonElement>('button')?.click()
+    })
+    expect(pill('protocol_behavior_session')?.getAttribute('aria-pressed')).toBe('true')
+    expect(container.querySelector('#http-transport-panel-browser')).toBeTruthy()
+  })
+
+  it('keeps the header short: one search, the group description folded, no second section list', () => {
+    act(() => {
+      root.render(<AuthorView script={baseScript} />)
+    })
+    expect(container.querySelectorAll('input[type="search"]')).toHaveLength(1)
+    const about = container.querySelector<HTMLDetailsElement>('details[data-testid="runtime-editor-active-group-summary"]')
+    expect(about).toBeTruthy()
+    expect(about?.open).toBe(false)
+    expect(about?.querySelector('summary')?.textContent).toBe('Target & identity')
+    expect(container.querySelector('.runtime-settings-tabs, [aria-label="Runtime setting categories"]')).toBeNull()
+    // The selected group's first field follows the header directly.
+    const detail = container.querySelector('.runtime-settings-detail')
+    expect(detail?.querySelector('input, select, textarea')).toBeTruthy()
+  })
 })

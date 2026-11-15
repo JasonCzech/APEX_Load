@@ -11,6 +11,20 @@ import { ScriptRuntimeSettingsSidebar, ScriptRuntimeSettingsView } from './Scrip
 
 ;(globalThis as typeof globalThis & { IS_REACT_ACT_ENVIRONMENT?: boolean }).IS_REACT_ACT_ENVIRONMENT = true
 
+/** The Author view with its own section and tab state, as the Script Editor mounts it. */
+function StatefulRuntimeView({ initialSection, initialTab = 'timeouts', ...props }: Omit<Parameters<typeof ScriptRuntimeSettingsView>[0], 'activeSection' | 'activeHTTPTransportTab' | 'onSelectSection' | 'onSelectHTTPTransportTab'> & { initialSection: RuntimeSettingsSectionId; initialTab?: HTTPTransportTabId }) {
+  const [section, setSection] = useState(initialSection)
+  const [tab, setTab] = useState<HTTPTransportTabId>(initialTab)
+  return <ScriptRuntimeSettingsView {...props} activeSection={section} onSelectSection={setSection} activeHTTPTransportTab={tab} onSelectHTTPTransportTab={setTab} />
+}
+
+/** Opens a canonical group from the rail, the Author view's navigation. */
+function openGroup(container: HTMLElement, groupId: string) {
+  const pill = container.querySelector<HTMLButtonElement>(`[data-testid="runtime-settings-canonical-group-${groupId}"]`)
+  expect(pill, groupId).not.toBeNull()
+  act(() => pill!.click())
+}
+
 function javaVuserScript(legacy = false): ScriptDefinition {
   return {
     name: 'Imported Java Vuser',
@@ -333,6 +347,8 @@ describe('ScriptRuntimeSettingsView Java Vuser settings', () => {
       expect.objectContaining({ skip_parameter_evaluation: true }),
     )
 
+    // The runner timeouts are Java VUser transport settings.
+    openGroup(container, 'transport_connections')
     const startup = container.querySelector<HTMLInputElement>('input[aria-label="Java Vuser startup timeout"]')
     act(() => setInputValue(startup!, '5'))
     expect(onUpdateField).toHaveBeenCalledWith('config.java_vuser.startup_timeout_ms', 5000)
@@ -563,7 +579,7 @@ describe('ScriptRuntimeSettingsView Java Vuser settings', () => {
 
     expect(container.textContent).toContain('Target iteration rate (TPS)')
     expect(container.textContent).toContain('Target iterations per second')
-    expect(container.querySelector<HTMLInputElement>('input[type="number"]')?.value).toBe('12.5')
+    expect(container.querySelector<HTMLInputElement>('[data-runtime-section="pacing"] input[type="number"]')?.value).toBe('12.5')
   })
 
   it('shows imported fixed-interval pacing in seconds in the summary and editor', () => {
@@ -751,6 +767,7 @@ describe('ScriptRuntimeSettingsView JMS TLS settings', () => {
         />,
       )
     })
+    openGroup(container, 'security_proxy_auth')
     const caCert = Array.from(container.querySelectorAll<HTMLInputElement>('input'))
       .find(input => input.closest('label')?.textContent?.includes('JMS CA certificate secret'))
     expect(caCert).toBeTruthy()
@@ -801,13 +818,10 @@ describe('ScriptRuntimeSettingsView Event Hubs settings', () => {
   function renderEventHubs(onUpdateField = vi.fn()) {
     act(() => {
       root.render(
-        <ScriptRuntimeSettingsView
-          activeHTTPTransportTab="timeouts"
-          activeSection="eventhubs"
+        <StatefulRuntimeView
+          initialSection="eventhubs"
           canEditProtocol={false}
           onSave={vi.fn()}
-          onSelectHTTPTransportTab={vi.fn()}
-          onSelectSection={vi.fn()}
           onUpdateField={onUpdateField}
           onUpdateProtocol={vi.fn()}
           saveDisabled={false}
@@ -822,7 +836,9 @@ describe('ScriptRuntimeSettingsView Event Hubs settings', () => {
   it('renders the Event Hubs section for an imported capture script', () => {
     renderEventHubs()
     expect(container.textContent).toContain('Event Hubs Runtime')
+    openGroup(container, 'protocol_behavior_session')
     expect(container.textContent).toContain('Observer start position')
+    openGroup(container, 'target_identity')
     const eventHub = Array.from(container.querySelectorAll<HTMLInputElement>('input'))
       .find(input => input.closest('label')?.textContent?.includes('Event Hub name'))
     expect(eventHub?.value).toBe('orders')
@@ -830,6 +846,7 @@ describe('ScriptRuntimeSettingsView Event Hubs settings', () => {
 
   it('edits config.eventhubs without dropping the fields it does not touch', () => {
     const onUpdateField = renderEventHubs()
+    openGroup(container, 'protocol_behavior_session')
     const consumerGroup = Array.from(container.querySelectorAll<HTMLInputElement>('input'))
       .find(input => input.closest('label')?.textContent?.includes('Event Hubs consumer group'))
     expect(consumerGroup).toBeTruthy()
@@ -952,8 +969,8 @@ describe('ScriptRuntimeSettingsView imported source runtime settings', () => {
     expect(container.querySelector('.parameter-sidebar-list > .imported-runtime-file summary')).toBeNull()
     expect(container.querySelectorAll('.imported-runtime-file-header')).toHaveLength(2)
     expect(container.querySelectorAll('.imported-runtime-table[data-table-pagination="off"]')).toHaveLength(3)
-    expect(container.querySelector('.runtime-settings-tab[aria-selected="true"]')?.textContent).toContain('Imported Source Runtime Settings')
-    expect(Array.from(container.querySelectorAll('.runtime-settings-tab')).some(tab => tab.textContent?.includes('Preserved run order'))).toBe(false)
+    expect(container.querySelector('[data-runtime-section="imported_source"] .runtime-group-subsection-heading')?.textContent).toContain('Imported source runtime settings')
+    expect(container.querySelector('[data-testid="runtime-subsection-status-imported_source"]')?.textContent).toBe('4 settings dispositioned')
   })
 
   it('filters source setting groups with pills and keeps preserved run order in the same view', () => {
@@ -1441,6 +1458,7 @@ describe('ScriptRuntimeSettingsView extracted protocol sections', () => {
         />,
       )
     })
+    openGroup(container, 'security_proxy_auth')
     const secretPlaceholderInput = Array.from(container.querySelectorAll<HTMLInputElement>('input'))
       .find(input => input.closest('label')?.textContent?.includes('DSN project secret name'))
     const dsnInput = Array.from(container.querySelectorAll<HTMLInputElement>('input'))
@@ -1492,7 +1510,8 @@ describe('ScriptRuntimeSettingsView runtime tabs', () => {
       )
     })
 
-    expect(container.querySelector('[role="tablist"]')?.getAttribute('aria-orientation')).toBe('vertical')
+    // The canonical groups are the only navigation: no section tab list.
+    expect(container.querySelector('[role="tablist"]')).toBeNull()
     const search = container.querySelector<HTMLInputElement>('[data-testid="runtime-settings-canonical-group-search"]')
     expect(search).toBeTruthy()
     act(() => {
@@ -1502,8 +1521,9 @@ describe('ScriptRuntimeSettingsView runtime tabs', () => {
     })
 
     expect(onSelectSection).not.toHaveBeenCalled()
-    expect(container.querySelector('#runtime-settings-active-heading')?.textContent).toBe('Think Time')
+    expect(container.querySelector('#runtime-settings-active-heading')?.textContent).toBe('Think time')
     expect(container.querySelector('.runtime-settings-detail')?.getAttribute('aria-labelledby')).toBe('runtime-settings-active-heading')
+    expect(container.querySelector('[data-testid="runtime-settings-group-filtered"]')).toBeTruthy()
   })
 
   it('filters the group rail and the section list from one search box that knows on-screen labels', () => {
@@ -1516,8 +1536,8 @@ describe('ScriptRuntimeSettingsView runtime tabs', () => {
     }
     act(() => {
       root.render(
-        <ScriptRuntimeSettingsView activeHTTPTransportTab="timeouts" activeSection="think" canEditProtocol={false} onSave={vi.fn()}
-          onSelectHTTPTransportTab={vi.fn()} onSelectSection={vi.fn()} onUpdateField={vi.fn()} onUpdateProtocol={vi.fn()}
+        <StatefulRuntimeView initialSection="think" canEditProtocol={false} onSave={vi.fn()}
+          onUpdateField={vi.fn()} onUpdateProtocol={vi.fn()}
           saveDisabled={false} saving={false} script={script} />,
       )
     })
@@ -1527,16 +1547,17 @@ describe('ScriptRuntimeSettingsView runtime tabs', () => {
       Object.getOwnPropertyDescriptor(HTMLInputElement.prototype, 'value')?.set?.call(search, value)
       search.dispatchEvent(new Event('input', { bubbles: true }))
     })
-    const sections = () => Array.from(container.querySelectorAll('.runtime-settings-tab-label')).map(label => label.textContent)
-    const pills = () => Array.from(container.querySelectorAll('[data-canonical-group]')).map(pill => pill.getAttribute('data-canonical-group'))
-    for (const query of ['Keep-alive', 'max connections', 'Bypass hosts']) {
+    const pills = () => Array.from(container.querySelectorAll('[data-testid="runtime-settings-canonical-groups"] [data-canonical-group]')).map(pill => pill.getAttribute('data-canonical-group'))
+    const httpShown = () => container.querySelector('[data-runtime-section="http"]') !== null
+    for (const [query, groupId] of [['Keep-alive', 'transport_connections'], ['max connections', 'transport_connections'], ['Bypass hosts', 'security_proxy_auth']] as const) {
       type(query)
-      expect(sections(), query).toContain('HTTP Transport')
-      expect(pills().length, query).toBeGreaterThan(0)
+      expect(pills(), query).toContain(groupId)
+      openGroup(container, groupId)
+      expect(httpShown(), query).toBe(true)
     }
+    // The same search hides the groups it does not hit.
     type('max connections')
-    expect(pills()).toContain('transport_connections')
-    expect(sections()).not.toContain('Think Time')
+    expect(pills()).not.toContain('think_time')
   })
 
   it('focuses the setting a search hit stands for when its pill opens the section', () => {
@@ -2675,14 +2696,15 @@ describe('ScriptRuntimeSettingsView section placement', () => {
       config: { base_url: '', jms: { provider: 'solace', broker_url: 'tcps://broker.example.com:55443', destination: 'orders.in', message_vpn: 'default' } },
       actions: [],
     }
+    // Target & identity shows Script configuration and the JMS target part,
+    // each field once and only in the JMS section.
     render(script, 'script_config')
-    expect(inputsFor('config.jms.broker_url')).toBe(0)
-    expect(inputsFor('config.jms.destination')).toBe(0)
-    expect(inputsFor('config.jms.message_vpn')).toBe(0)
-    render(script, 'jms')
-    expect(inputsFor('config.jms.broker_url')).toBe(1)
-    expect(inputsFor('config.jms.destination')).toBe(1)
-    expect(inputsFor('config.jms.message_vpn')).toBe(1)
+    for (const path of ['config.jms.broker_url', 'config.jms.destination', 'config.jms.message_vpn']) {
+      expect(inputsFor(path), path).toBe(1)
+    }
+    const scriptConfig = container.querySelector('[data-runtime-section="script_config"]')
+    expect(scriptConfig?.textContent).not.toContain(runtimeConfigFieldDisplayLabel('config.jms.broker_url'))
+    expect(container.querySelector('[data-runtime-section="jms"]')?.textContent).toContain(runtimeConfigFieldDisplayLabel('config.jms.broker_url'))
   })
 
   it('shows the proxy editor on the HTTP proxy tab and only points to it from Web HTTP/HTML compatibility', () => {
@@ -2710,10 +2732,10 @@ describe('ScriptRuntimeSettingsView section placement', () => {
       goal_config: { transaction_rules: rules },
       actions: [],
     }
-    const errorsSummary = () => container.querySelector('#runtime-settings-tab-errors .runtime-settings-tab-summary')?.textContent
+    const errorsStatus = () => container.querySelector('[data-testid="runtime-subsection-status-errors"]')?.textContent
     render(script, 'errors', { baselineConfig: script.config, baselineGoalConfig: { transaction_rules: rules } })
-    expect(errorsSummary()).toBe('Saved / default')
+    expect(errorsStatus()).toBeUndefined()
     render(script, 'errors', { baselineConfig: script.config, baselineGoalConfig: {} })
-    expect(errorsSummary()).toBe('Modified')
+    expect(errorsStatus()).toBe('Modified')
   })
 })

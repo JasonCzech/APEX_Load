@@ -1,6 +1,5 @@
 // @vitest-environment jsdom
-import { act } from 'react'
-import { afterEach, beforeEach, describe, expect, it, vi } from 'vitest'
+import { afterEach, beforeEach, describe, expect, it } from 'vitest'
 
 import { changeValue, createTabHarness, overrideTabContext } from './overrideTabTestHarness'
 import HttpTransportOverrideTab, { type HttpTransportOverrideTabProps } from './HttpTransportOverrideTab'
@@ -10,20 +9,13 @@ beforeEach(() => harness.setup())
 afterEach(() => harness.teardown())
 const control = (path: string, selector = 'input, select') => harness.container.querySelector<HTMLInputElement & HTMLSelectElement>(`[data-override-path="${path}"] ${selector}`)!
 
-const SUB_TABS: HttpTransportOverrideTabProps['subTabs'] = [
-  { id: 'request_defaults', label: 'Request Defaults' },
-  { id: 'session_cache', label: 'Session & Cache' },
-  { id: 'tls', label: 'TLS / SSL' },
-]
+const SUB_TABS: HttpTransportOverrideTabProps['subTabs'] = ['request_defaults', 'session_cache', 'browser_emulation']
 
 function mount(ctx: HttpTransportOverrideTabProps['ctx'], props: Partial<HttpTransportOverrideTabProps> = {}) {
-  const onSelectSubTab = vi.fn()
   harness.render(
     <HttpTransportOverrideTab
       ctx={ctx}
-      subTab="session_cache"
       subTabs={SUB_TABS}
-      onSelectSubTab={onSelectSubTab}
       protocol="http"
       browserApplicable={false}
       effectiveHttp={{}}
@@ -42,16 +34,18 @@ function mount(ctx: HttpTransportOverrideTabProps['ctx'], props: Partial<HttpTra
       {...props}
     />,
   )
-  return onSelectSubTab
 }
 
 describe('HttpTransportOverrideTab', () => {
-  it('lists the visible sub-tabs and reports the one picked', () => {
-    const onSelectSubTab = mount(overrideTabContext().ctx)
-    const tabs = Array.from(harness.container.querySelectorAll<HTMLButtonElement>('[role="tab"]'))
-    expect(tabs.map(tab => tab.querySelector('span')?.textContent)).toEqual(['Request Defaults', 'Session & Cache', 'TLS / SSL'])
-    act(() => tabs[2].click())
-    expect(onSelectSubTab).toHaveBeenCalledWith('tls')
+  it('shows each panel its group asks for as a headed sub-section, the browser one only for browser groups', () => {
+    mount(overrideTabContext().ctx)
+    const panels = () => Array.from(harness.container.querySelectorAll('[data-http-subtab-panel]')).map(panel => panel.getAttribute('data-http-subtab-panel'))
+    const headings = () => Array.from(harness.container.querySelectorAll('[data-http-subtab-panel] > .runtime-group-subsection-heading')).map(heading => heading.firstChild?.textContent)
+    expect(harness.container.querySelector('[role="tab"]')).toBeNull()
+    expect(panels()).toEqual(['request_defaults', 'session_cache'])
+    expect(headings()).toEqual(['HTTP request defaults', 'HTTP session and cache'])
+    mount(overrideTabContext().ctx, { browserApplicable: true })
+    expect(panels()).toEqual(['request_defaults', 'session_cache', 'browser_emulation'])
   })
 
   it('writes the cache toggle to both switches once browser emulation sets simulate_cache', () => {

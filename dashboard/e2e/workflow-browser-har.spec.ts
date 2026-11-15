@@ -38,8 +38,7 @@ async function startManagedChainTarget() {
 async function openBrowserEmulationSettings(page: Page): Promise<Locator> {
   await page.getByRole('tab', { name: 'Runtime Settings', exact: true }).click()
   const runtime = page.getByRole('region', { name: 'Runtime Settings', exact: true })
-  await runtime.getByRole('navigation', { name: 'Runtime setting categories' }).getByRole('tab', { name: 'HTTP Transport', exact: true }).click()
-  await runtime.getByRole('tab', { name: /^Browser Emulation/ }).click()
+  await runtime.getByRole('navigation', { name: 'Canonical runtime settings groups' }).getByRole('button', { name: /Protocol behavior & session/ }).click()
   return runtime
 }
 

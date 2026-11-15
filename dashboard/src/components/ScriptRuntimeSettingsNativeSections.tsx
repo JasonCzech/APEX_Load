@@ -3,6 +3,7 @@ import type { ScriptActionDefinition, ScriptDefinition } from '../types/scripts'
 import { JavaEnvSettingsFields } from './JavaEnvSettingsFields'
 import { readImportedJavaVMParameters } from './scriptEditorImportModel'
 import { RuntimeSectionIcon } from './RuntimeSectionIcon'
+import { CanonicalSubGroup } from './runtime-settings/CanonicalSubGroup'
 import AppiumRuntimeFields from './AppiumRuntimeFields'
 import { appiumDeviceSummary } from './appiumRuntimeModel'
 import { CheckboxField, CredentialField, IntegerField, KeyValueMapField, LineListField, SelectField, TextField } from './RuntimeConfigFieldControls'
@@ -40,8 +41,8 @@ export function EventHubsRuntimeSection({ script, sectionIsActive, onSelectSecti
       </button>
       {runtimeSectionIsActive('eventhubs') && (
         <div className="section-body">
-          <div className="settings-sub-group">
-            <h5>Namespace</h5>
+          {/* Laid out in the canonical groups the catalog assigns each field. */}
+          <CanonicalSubGroup group="target_identity" heading="Target & identity">
             <div className="form-grid">
               <label className="full-width"><span>{runtimeConfigFieldDisplayLabel('config.eventhubs.namespace')}</span>
                 <input value={script.config.eventhubs?.namespace || ''} placeholder="contoso.servicebus.windows.net"
@@ -49,6 +50,21 @@ export function EventHubsRuntimeSection({ script, sectionIsActive, onSelectSecti
               <label><span>{runtimeConfigFieldDisplayLabel('config.eventhubs.event_hub')}</span>
                 <input value={script.config.eventhubs?.event_hub || ''} placeholder="orders"
                   onChange={e => updateField('config.eventhubs', { ...script.config.eventhubs, event_hub: e.target.value })} /></label>
+            </div>
+          </CanonicalSubGroup>
+          <CanonicalSubGroup group="transport_connections" heading="Transport & connections">
+            <div className="form-grid">
+              <label><span>Timeout (s)</span>
+                <SecondsFromMillisecondsInput valueMs={script.config.eventhubs?.timeout_ms} fallbackMs={5000}
+                  onChangeMs={value => updateField('config.eventhubs', { ...script.config.eventhubs, timeout_ms: value ?? 0 })} /></label>
+              {(script.config.eventhubs?.consumer_mode === 'processor' || script.config.eventhubs?.processor_max_partitions !== undefined) && (
+                <IntegerField label="Max processor partitions" path="config.eventhubs.processor_max_partitions" value={script.config.eventhubs?.processor_max_partitions} min={0} max={32} placeholder="32"
+                  onChange={value => updateField('config.eventhubs', { ...script.config.eventhubs, processor_max_partitions: value })} />
+              )}
+            </div>
+          </CanonicalSubGroup>
+          <CanonicalSubGroup group="security_proxy_auth" heading="Security, proxy & auth">
+            <div className="form-grid">
               <SelectField label="Authentication" path="config.eventhubs.auth_type" value={script.config.eventhubs?.auth_type} defaultValue="connection_string"
                 onChange={value => updateField('config.eventhubs', { ...script.config.eventhubs, auth_type: value })} />
               <label><span>{runtimeConfigFieldDisplayLabel('config.eventhubs.connection_string_secret')}</span>
@@ -56,16 +72,15 @@ export function EventHubsRuntimeSection({ script, sectionIsActive, onSelectSecti
                   onChange={e => updateField('config.eventhubs', { ...script.config.eventhubs, connection_string_secret: e.target.value })} /></label>
               <CredentialField label="Connection string" path="config.eventhubs.connection_string" value={script.config.eventhubs?.connection_string}
                 onChange={value => updateField('config.eventhubs', { ...script.config.eventhubs, connection_string: value })} />
+            </div>
+          </CanonicalSubGroup>
+          <CanonicalSubGroup group="protocol_behavior_session" heading="Protocol behavior & session">
+            <div className="form-grid">
               <label className="checkbox-label">
                 <input type="checkbox" checked={script.config.eventhubs?.mock ?? false}
                   onChange={e => updateField('config.eventhubs', { ...script.config.eventhubs, mock: e.target.checked })} />
                 <span>{runtimeConfigFieldDisplayLabel('config.eventhubs.mock')}</span>
               </label>
-            </div>
-          </div>
-          <div className="settings-sub-group">
-            <h5>Defaults</h5>
-            <div className="form-grid">
               <label><span>{runtimeConfigFieldDisplayLabel('config.eventhubs.partition_key')}</span>
                 <input value={script.config.eventhubs?.partition_key || ''} placeholder="{{customer_id}}"
                   onChange={e => updateField('config.eventhubs', { ...script.config.eventhubs, partition_key: e.target.value })} /></label>
@@ -77,45 +92,44 @@ export function EventHubsRuntimeSection({ script, sectionIsActive, onSelectSecti
                   onChange={e => updateField('config.eventhubs', { ...script.config.eventhubs, consumer_group: e.target.value })} /></label>
               <SelectField label="Observer start position" path="config.eventhubs.start_position" value={script.config.eventhubs?.start_position} defaultValue="latest"
                 onChange={value => updateField('config.eventhubs', { ...script.config.eventhubs, start_position: value })} />
-              <label><span>Timeout (s)</span>
-                <SecondsFromMillisecondsInput valueMs={script.config.eventhubs?.timeout_ms} fallbackMs={5000}
-                  onChangeMs={value => updateField('config.eventhubs', { ...script.config.eventhubs, timeout_ms: value ?? 0 })} /></label>
             </div>
-          </div>
-          <div className="settings-sub-group" data-testid="eventhubs-consumer-fields">
-            <h5>Consumer processing</h5>
-            <div className="form-grid">
-              <SelectField label="Consumer mode" path="config.eventhubs.consumer_mode" value={script.config.eventhubs?.consumer_mode} defaultValue="observer"
-                onChange={value => updateField('config.eventhubs', { ...script.config.eventhubs, consumer_mode: value })} />
-              {(script.config.eventhubs?.consumer_mode === 'processor' || script.config.eventhubs?.checkpoint_container_url) && (
-                <TextField fullWidth label="Checkpoint Blob container URL" path="config.eventhubs.checkpoint_container_url" value={script.config.eventhubs?.checkpoint_container_url}
-                  placeholder="https://account.blob.core.windows.net/checkpoints"
-                  onChange={value => updateField('config.eventhubs', { ...script.config.eventhubs, checkpoint_container_url: value || undefined })} />
-              )}
-              {(script.config.eventhubs?.consumer_mode === 'processor' || script.config.eventhubs?.processor_max_partitions !== undefined) && (
-                <IntegerField label="Max processor partitions" path="config.eventhubs.processor_max_partitions" value={script.config.eventhubs?.processor_max_partitions} min={0} max={32} placeholder="32"
-                  onChange={value => updateField('config.eventhubs', { ...script.config.eventhubs, processor_max_partitions: value })} />
-              )}
-              {(script.config.eventhubs?.consumer_mode === 'exclusive' || (script.config.eventhubs?.owner_level !== undefined && script.config.eventhubs?.owner_level !== null)) && (
-                <IntegerField label="Exclusive owner level" path="config.eventhubs.owner_level" value={script.config.eventhubs?.owner_level} min={0}
-                  onChange={value => updateField('config.eventhubs', { ...script.config.eventhubs, owner_level: value })} />
-              )}
-              {/* Partition-tail settings are processor-only (catalog_eventhubs_validation.go); a stored value stays visible so it can be cleared. */}
-              {(script.config.eventhubs?.consumer_mode === 'processor' || Boolean(script.config.eventhubs?.tail_poll_interval_ms)) && (
-                <IntegerField label="Tail poll interval (ms)" path="config.eventhubs.tail_poll_interval_ms" value={script.config.eventhubs?.tail_poll_interval_ms} min={10000} max={300000} placeholder="10000"
-                  onChange={value => updateField('config.eventhubs', { ...script.config.eventhubs, tail_poll_interval_ms: value })} />
-              )}
-            </div>
-            {(script.config.eventhubs?.consumer_mode === 'processor' || Boolean(script.config.eventhubs?.observe_partition_tail)) && (
-              <div className="runtime-checkbox-list">
-                <CheckboxField label="Observe partition tail lag" path="config.eventhubs.observe_partition_tail" checked={Boolean(script.config.eventhubs?.observe_partition_tail)}
-                  onChange={value => updateField('config.eventhubs', { ...script.config.eventhubs, observe_partition_tail: value || undefined })} />
+            <div className="settings-sub-group" data-testid="eventhubs-consumer-fields">
+              <h5>Consumer processing</h5>
+              <div className="form-grid">
+                <SelectField label="Consumer mode" path="config.eventhubs.consumer_mode" value={script.config.eventhubs?.consumer_mode} defaultValue="observer"
+                  onChange={value => updateField('config.eventhubs', { ...script.config.eventhubs, consumer_mode: value })} />
+                {(script.config.eventhubs?.consumer_mode === 'processor' || script.config.eventhubs?.checkpoint_container_url) && (
+                  <TextField fullWidth label="Checkpoint Blob container URL" path="config.eventhubs.checkpoint_container_url" value={script.config.eventhubs?.checkpoint_container_url}
+                    placeholder="https://account.blob.core.windows.net/checkpoints"
+                    onChange={value => updateField('config.eventhubs', { ...script.config.eventhubs, checkpoint_container_url: value || undefined })} />
+                )}
+                {(script.config.eventhubs?.consumer_mode === 'exclusive' || (script.config.eventhubs?.owner_level !== undefined && script.config.eventhubs?.owner_level !== null)) && (
+                  <IntegerField label="Exclusive owner level" path="config.eventhubs.owner_level" value={script.config.eventhubs?.owner_level} min={0}
+                    onChange={value => updateField('config.eventhubs', { ...script.config.eventhubs, owner_level: value })} />
+                )}
               </div>
+            </div>
+          </CanonicalSubGroup>
+          <CanonicalSubGroup group="errors_logging_diagnostics" heading="Errors, logging & diagnostics" testId="eventhubs-partition-tail-fields">
+            {/* Partition-tail settings are processor-only (catalog_eventhubs_validation.go); a stored value stays visible so it can be cleared. */}
+            {(script.config.eventhubs?.consumer_mode === 'processor' || Boolean(script.config.eventhubs?.tail_poll_interval_ms) || Boolean(script.config.eventhubs?.observe_partition_tail)) ? (
+              <>
+                <div className="form-grid">
+                  <IntegerField label="Tail poll interval (ms)" path="config.eventhubs.tail_poll_interval_ms" value={script.config.eventhubs?.tail_poll_interval_ms} min={10000} max={300000} placeholder="10000"
+                    onChange={value => updateField('config.eventhubs', { ...script.config.eventhubs, tail_poll_interval_ms: value })} />
+                </div>
+                <div className="runtime-checkbox-list">
+                  <CheckboxField label="Observe partition tail lag" path="config.eventhubs.observe_partition_tail" checked={Boolean(script.config.eventhubs?.observe_partition_tail)}
+                    onChange={value => updateField('config.eventhubs', { ...script.config.eventhubs, observe_partition_tail: value || undefined })} />
+                </div>
+              </>
+            ) : (
+              <p className="form-hint">Partition tail lag diagnostics apply to the processor consumer mode (Protocol behavior &amp; session).</p>
             )}
-          </div>
-          <div className="parameter-empty-state" style={{ marginTop: 12 }}>
+          </CanonicalSubGroup>
+          <CanonicalSubGroup group="target_identity" className="parameter-empty-state runtime-protocol-build-note">
             Event Hubs real execution requires a build that includes the Azure adapter (-tags eventhubs_real); use mock replay for local shakeout.
-          </div>
+          </CanonicalSubGroup>
         </div>
       )}
     </div>
@@ -137,16 +151,14 @@ export function WebSocketRuntimeSection({ script, sectionIsActive, onSelectSecti
       {runtimeSectionIsActive('websocket') && (
         <div className="section-body" data-testid="websocket-runtime-section">
           {/* Laid out in the canonical groups the catalog assigns each field. */}
-          <div className="settings-sub-group" data-canonical-group="target_identity">
-            <h5>Target &amp; identity</h5>
+          <CanonicalSubGroup group="target_identity" heading="Target & identity">
             <div className="form-grid">
               <label data-catalog-path="config.websocket.origin"><span>{runtimeConfigFieldDisplayLabel('config.websocket.origin')}</span>
                 <input value={script.config.websocket?.origin || ''}
                   onChange={e => updateField('config.websocket', { ...script.config.websocket, origin: e.target.value })} placeholder="https://app.example.com" /></label>
             </div>
-          </div>
-          <div className="settings-sub-group" data-canonical-group="transport_connections">
-            <h5>Transport &amp; connections</h5>
+          </CanonicalSubGroup>
+          <CanonicalSubGroup group="transport_connections" heading="Transport & connections">
             <div className="form-grid">
               <label data-catalog-path="config.websocket.read_timeout_ms"><span>Read Timeout (s)</span>
                 <SecondsFromMillisecondsInput valueMs={script.config.websocket?.read_timeout_ms} fallbackMs={30000}
@@ -168,16 +180,15 @@ export function WebSocketRuntimeSection({ script, sectionIsActive, onSelectSecti
                 <span>{runtimeConfigFieldDisplayLabel('config.websocket.reconnect')}</span>
               </label>
             </div>
-          </div>
-          <div className="settings-sub-group" data-canonical-group="protocol_behavior_session">
-            <h5>Protocol behavior &amp; session</h5>
+          </CanonicalSubGroup>
+          <CanonicalSubGroup group="protocol_behavior_session" heading="Protocol behavior & session">
             <div className="form-grid">
               <label data-catalog-path="config.websocket.callback_interval_ms"><span>{runtimeConfigFieldDisplayLabel('config.websocket.callback_interval_ms')}</span><input type="number" min={1} max={60000} value={script.config.websocket?.callback_interval_ms || 500} onChange={e => updateField('config.websocket', {...script.config.websocket,callback_interval_ms:Number(e.target.value)})} /></label>
               <label data-catalog-path="config.websocket.subprotocol"><span>{runtimeConfigFieldDisplayLabel('config.websocket.subprotocol')}</span>
                 <input value={script.config.websocket?.subprotocol || ''}
                   onChange={e => updateField('config.websocket', { ...script.config.websocket, subprotocol: e.target.value })} placeholder="graphql-transport-ws" /></label>
             </div>
-          </div>
+          </CanonicalSubGroup>
         </div>
       )}
     </div>
@@ -198,41 +209,56 @@ export function GrpcRuntimeSection({ script, sectionIsActive, onSelectSection, o
       </button>
       {runtimeSectionIsActive('grpc') && (
         <div className="section-body">
-          <div className="form-grid">
-            <label className="checkbox-label">
-              {/* The gRPC adapter enables reflection only when use_reflection is true. */}
-              <input type="checkbox" checked={script.config.grpc?.use_reflection ?? false}
-                onChange={e => updateField('config.grpc', { ...script.config.grpc, use_reflection: e.target.checked })} />
-              <span>{runtimeConfigFieldDisplayLabel('config.grpc.use_reflection')}</span>
-            </label>
-            <label className="checkbox-label">
-              <input type="checkbox" checked={script.config.grpc?.plain_text ?? false}
-                onChange={e => updateField('config.grpc', { ...script.config.grpc, plain_text: e.target.checked })} />
-              <span>{runtimeConfigFieldDisplayLabel('config.grpc.plain_text')}</span>
-            </label>
-            <label><span>Timeout (s)</span>
-              <SecondsFromMillisecondsInput valueMs={script.config.grpc?.timeout_ms} fallbackMs={30000}
-                onChangeMs={value => updateField('config.grpc', { ...script.config.grpc, timeout_ms: value ?? 0 })} /></label>
-            <label><span>{runtimeConfigFieldDisplayLabel('config.grpc.max_recv_msg_size')}</span>
-              <input type="number" value={script.config.grpc?.max_recv_msg_size || 4194304}
-                onChange={e => updateField('config.grpc', { ...script.config.grpc, max_recv_msg_size: Number(e.target.value) })} /></label>
-            <label><span>{runtimeConfigFieldDisplayLabel('config.grpc.authority')}</span>
-              <input value={script.config.grpc?.authority || ''}
-                onChange={e => updateField('config.grpc', { ...script.config.grpc, authority: e.target.value })} placeholder="api.example.com" /></label>
-            <label className="full-width"><span>Proto Files</span>
-              <input value={(script.config.grpc?.proto_files || []).join(', ')}
-                onChange={e => updateField('config.grpc', { ...script.config.grpc, proto_files: e.target.value.split(',').map(value => value.trim()).filter(Boolean) })}
-                placeholder="contracts/orders.proto, contracts/common.proto" /></label>
-          </div>
-          <KeyValueMapField
-            label="Default call metadata"
-            path="config.grpc.metadata"
-            value={script.config.grpc?.metadata}
-            keyPlaceholder="x-tenant-id"
-            valuePlaceholder="{{tenant_id}}"
-            addLabel="Add metadata"
-            onChange={metadata => updateField('config.grpc', { ...script.config.grpc, metadata })}
-          />
+          {/* Laid out in the canonical groups the catalog assigns each field. */}
+          <CanonicalSubGroup group="target_identity" heading="Target & identity">
+            <div className="form-grid">
+              <label><span>{runtimeConfigFieldDisplayLabel('config.grpc.authority')}</span>
+                <input value={script.config.grpc?.authority || ''}
+                  onChange={e => updateField('config.grpc', { ...script.config.grpc, authority: e.target.value })} placeholder="api.example.com" /></label>
+            </div>
+          </CanonicalSubGroup>
+          <CanonicalSubGroup group="transport_connections" heading="Transport & connections">
+            <div className="form-grid">
+              <label><span>Timeout (s)</span>
+                <SecondsFromMillisecondsInput valueMs={script.config.grpc?.timeout_ms} fallbackMs={30000}
+                  onChangeMs={value => updateField('config.grpc', { ...script.config.grpc, timeout_ms: value ?? 0 })} /></label>
+              <label><span>{runtimeConfigFieldDisplayLabel('config.grpc.max_recv_msg_size')}</span>
+                <input type="number" value={script.config.grpc?.max_recv_msg_size || 4194304}
+                  onChange={e => updateField('config.grpc', { ...script.config.grpc, max_recv_msg_size: Number(e.target.value) })} /></label>
+            </div>
+          </CanonicalSubGroup>
+          <CanonicalSubGroup group="security_proxy_auth" heading="Security, proxy & auth">
+            <div className="form-grid">
+              <label className="checkbox-label">
+                <input type="checkbox" checked={script.config.grpc?.plain_text ?? false}
+                  onChange={e => updateField('config.grpc', { ...script.config.grpc, plain_text: e.target.checked })} />
+                <span>{runtimeConfigFieldDisplayLabel('config.grpc.plain_text')}</span>
+              </label>
+            </div>
+          </CanonicalSubGroup>
+          <CanonicalSubGroup group="protocol_behavior_session" heading="Protocol behavior & session">
+            <div className="form-grid">
+              <label className="checkbox-label">
+                {/* The gRPC adapter enables reflection only when use_reflection is true. */}
+                <input type="checkbox" checked={script.config.grpc?.use_reflection ?? false}
+                  onChange={e => updateField('config.grpc', { ...script.config.grpc, use_reflection: e.target.checked })} />
+                <span>{runtimeConfigFieldDisplayLabel('config.grpc.use_reflection')}</span>
+              </label>
+              <label className="full-width"><span>Proto Files</span>
+                <input value={(script.config.grpc?.proto_files || []).join(', ')}
+                  onChange={e => updateField('config.grpc', { ...script.config.grpc, proto_files: e.target.value.split(',').map(value => value.trim()).filter(Boolean) })}
+                  placeholder="contracts/orders.proto, contracts/common.proto" /></label>
+            </div>
+            <KeyValueMapField
+              label="Default call metadata"
+              path="config.grpc.metadata"
+              value={script.config.grpc?.metadata}
+              keyPlaceholder="x-tenant-id"
+              valuePlaceholder="{{tenant_id}}"
+              addLabel="Add metadata"
+              onChange={metadata => updateField('config.grpc', { ...script.config.grpc, metadata })}
+            />
+          </CanonicalSubGroup>
         </div>
       )}
     </div>
@@ -255,8 +281,7 @@ export function DatabaseRuntimeSection({ script, sectionIsActive, onSelectSectio
         <div className="section-body" data-testid="database-runtime-section">
           {/* Laid out in the canonical groups the catalog assigns each field; the
               driver is the script's target and stays with the script settings. */}
-          <div className="settings-sub-group" data-canonical-group="security_proxy_auth">
-            <h5>Security, proxy &amp; auth</h5>
+          <CanonicalSubGroup group="security_proxy_auth" heading="Security, proxy & auth">
             <div className="form-grid">
               <label data-catalog-path="config.database.dsn_secret">
                 <span>{runtimeConfigFieldDisplayLabel('config.database.dsn_secret')}</span>
@@ -269,9 +294,8 @@ export function DatabaseRuntimeSection({ script, sectionIsActive, onSelectSectio
               <CredentialField fullWidth label="DSN / Fixture" path="config.database.dsn" value={script.config.database?.dsn}
                 onChange={value => updateField('config.database.dsn', value)} placeholder={databaseDSNPlaceholder(script.config.database?.driver)} />
             </div>
-          </div>
-          <div className="settings-sub-group" data-canonical-group="transport_connections">
-            <h5>Transport &amp; connections</h5>
+          </CanonicalSubGroup>
+          <CanonicalSubGroup group="transport_connections" heading="Transport & connections">
             <div className="form-grid">
               <label data-catalog-path="config.database.query_timeout_ms"><span>Query Timeout (s)</span>
                 <SecondsFromMillisecondsInput valueMs={script.config.database?.query_timeout_ms} fallbackMs={30000}
@@ -285,9 +309,8 @@ export function DatabaseRuntimeSection({ script, sectionIsActive, onSelectSectio
                 <input type="number" value={script.config.database?.max_idle_conns || 0}
                   onChange={e => updateField('config.database', { ...script.config.database, max_idle_conns: Number(e.target.value) || undefined })} /></label>
             </div>
-          </div>
-          <div className="settings-sub-group" data-canonical-group="protocol_behavior_session">
-            <h5>Protocol behavior &amp; session</h5>
+          </CanonicalSubGroup>
+          <CanonicalSubGroup group="protocol_behavior_session" heading="Protocol behavior & session">
             <div className="form-grid">
               <label data-catalog-path="config.database.max_rows"><span>{runtimeConfigFieldDisplayLabel('config.database.max_rows')}</span>
                 <input type="number" value={script.config.database?.max_rows || 100}
@@ -304,7 +327,7 @@ export function DatabaseRuntimeSection({ script, sectionIsActive, onSelectSectio
                 <span>{runtimeConfigFieldDisplayLabel('config.database.rollback_on_teardown')}</span>
               </label>
             </div>
-          </div>
+          </CanonicalSubGroup>
         </div>
       )}
     </div>
@@ -328,24 +351,21 @@ export function NetworkRuntimeSection({ script, sectionIsActive, onSelectSection
           {/* Laid out in the canonical groups the catalog assigns each field; the
               subprotocol, host and port are the script's target and stay with
               the script settings. */}
-          <div className="settings-sub-group" data-canonical-group="target_identity">
-            <h5>Target &amp; identity</h5>
+          <CanonicalSubGroup group="target_identity" heading="Target & identity">
             <div className="form-grid">
               <label data-catalog-path="config.network.address"><span>{runtimeConfigFieldDisplayLabel('config.network.address')}</span>
                 <input value={script.config.network?.address || ''}
                   onChange={e => updateField('config.network', { ...script.config.network, address: e.target.value })} placeholder="127.0.0.1:2525" /></label>
             </div>
-          </div>
-          <div className="settings-sub-group" data-canonical-group="transport_connections">
-            <h5>Transport &amp; connections</h5>
+          </CanonicalSubGroup>
+          <CanonicalSubGroup group="transport_connections" heading="Transport & connections">
             <div className="form-grid">
               <label data-catalog-path="config.network.timeout_ms"><span>Timeout (s)</span>
                 <SecondsFromMillisecondsInput valueMs={script.config.network?.timeout_ms} fallbackMs={30000}
                   onChangeMs={value => updateField('config.network', { ...script.config.network, timeout_ms: value ?? 0 })} /></label>
             </div>
-          </div>
-          <div className="settings-sub-group" data-canonical-group="security_proxy_auth">
-            <h5>Security, proxy &amp; auth</h5>
+          </CanonicalSubGroup>
+          <CanonicalSubGroup group="security_proxy_auth" heading="Security, proxy & auth">
             <div className="form-grid">
               <label className="checkbox-label" data-catalog-path="config.network.tls">
                 <input type="checkbox" checked={script.config.network?.tls ?? false}
@@ -358,9 +378,8 @@ export function NetworkRuntimeSection({ script, sectionIsActive, onSelectSection
               <CredentialField label="Password" path="config.network.password" value={script.config.network?.password}
                 onChange={value => updateField('config.network', { ...script.config.network, password: value })} />
             </div>
-          </div>
-          <div className="settings-sub-group" data-canonical-group="protocol_behavior_session">
-            <h5>Protocol behavior &amp; session</h5>
+          </CanonicalSubGroup>
+          <CanonicalSubGroup group="protocol_behavior_session" heading="Protocol behavior & session">
             <div className="form-grid">
               <label data-catalog-path="config.network.base_dn"><span>{runtimeConfigFieldDisplayLabel('config.network.base_dn')}</span>
                 <input value={script.config.network?.base_dn || ''}
@@ -375,7 +394,7 @@ export function NetworkRuntimeSection({ script, sectionIsActive, onSelectSection
                   onChange={value => updateField('config.network', { ...script.config.network, to: value.length > 0 ? value : undefined })} />
               </div>
             </div>}
-          </div>
+          </CanonicalSubGroup>
         </div>
       )}
     </div>
@@ -440,6 +459,7 @@ export function JavaVuserRuntimeSection({ script, sectionIsActive, onSelectSecti
       </button>
       {runtimeSectionIsActive('java_vuser') && (
         <div className="section-body">
+          <CanonicalSubGroup group="protocol_behavior_session" heading="Protocol behavior & session">
           <JavaEnvSettingsFields
             idPrefix="script-java-vuser"
             value={script.config.java_vuser ?? {}}
@@ -449,9 +469,10 @@ export function JavaVuserRuntimeSection({ script, sectionIsActive, onSelectSecti
               ? 'Each Java VUser keeps its own Actions instance and child loader for its full lifecycle, and its own JVM unless shared JVMs are on. Java fields and saved LoadRunner parameters persist across init, repeated action iterations, and end, then the session is closed during teardown.'
               : 'This legacy full_lifecycle script uses one-shot JVM execution. Java fields and saved LoadRunner parameters do not persist between action invocations. Re-import the Java archive to generate the combined init/action/end lifecycle.'}
           />
+          </CanonicalSubGroup>
 
-          <div className="settings-sub-group">
-            <h5>Runner Timeouts</h5>
+          <CanonicalSubGroup group="transport_connections" heading="Transport & connections">
+            <h5>Runner timeouts</h5>
             <div className="form-grid">
               <label>
                 <span>Startup timeout (s)</span>
@@ -474,9 +495,9 @@ export function JavaVuserRuntimeSection({ script, sectionIsActive, onSelectSecti
                 />
               </label>
             </div>
-          </div>
+          </CanonicalSubGroup>
 
-          <div className="settings-sub-group" data-testid="java-vuser-parameter-braces">
+          <CanonicalSubGroup group="protocol_behavior_session" testId="java-vuser-parameter-braces">
             <h5>Parameter delimiters</h5>
             <div className="form-grid">
               <TextField label="Parameter left brace" path="config.java_vuser.param_left_brace" value={script.config.java_vuser?.param_left_brace} placeholder="{"
@@ -488,7 +509,7 @@ export function JavaVuserRuntimeSection({ script, sectionIsActive, onSelectSecti
               <p className="field-error" role="alert">{javaVuserParamBraceIssue(script.config.java_vuser?.param_left_brace, script.config.java_vuser?.param_right_brace)}</p>
             )}
             <p className="form-hint">lr.eval_string resolves parameters between these delimiters; empty keeps {'{'} and {'}'}.</p>
-          </div>
+          </CanonicalSubGroup>
         </div>
       )}
     </div>

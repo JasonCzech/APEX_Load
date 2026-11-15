@@ -26,27 +26,35 @@ function script(protocol: string, config: Partial<ScriptDefinition['config']> = 
   return { name: 'Section', version: '1.0', protocol, config: { base_url: '', ...config }, actions: [], ...extra }
 }
 
-function mount(value: ScriptDefinition, activeTab: Parameters<typeof HttpTransportRuntimeSection>[0]['activeHTTPTransportTab'] = 'request_defaults') {
-  const handlers = { onUpdateField: vi.fn(), onSelectHTTPTransportTab: vi.fn() }
+function mount(value: ScriptDefinition, tabs: Parameters<typeof HttpTransportRuntimeSection>[0]['httpTransportTabs'] = ['request_defaults']) {
+  const handlers = { onUpdateField: vi.fn() }
   act(() => root.render(
-    <HttpTransportRuntimeSection script={value} sectionIsActive={section => section === 'http'} onSelectSection={() => {}} activeHTTPTransportTab={activeTab} {...handlers} />,
+    <HttpTransportRuntimeSection script={value} sectionIsActive={section => section === 'http'} onSelectSection={() => {}} httpTransportTabs={tabs} {...handlers} />,
   ))
   return handlers
 }
 
-describe('HttpTransportRuntimeSection', () => {
-  it('offers the Playwright browser sub-tab only to browser scripts and reports the sub-tab picked', () => {
-    const handlers = mount(script('http'))
-    expect(container.querySelector('#http-transport-tab-browser')).toBeNull()
-    act(() => container.querySelector<HTMLButtonElement>('#http-transport-tab-tls')!.click())
-    expect(handlers.onSelectHTTPTransportTab).toHaveBeenCalledWith('tls')
+const headings = () => Array.from(container.querySelectorAll('.runtime-group-subsection-heading')).map(heading => heading.firstChild?.textContent?.trim())
 
-    mount(script('browser'))
-    expect(container.querySelector('#http-transport-tab-browser')).toBeTruthy()
+describe('HttpTransportRuntimeSection', () => {
+  it('shows the Playwright browser panel only to browser scripts', () => {
+    mount(script('http'), ['request_defaults', 'browser'])
+    expect(container.querySelector('#http-transport-panel-browser')).toBeNull()
+    expect(container.querySelector('#http-transport-panel-request-defaults')).toBeTruthy()
+
+    mount(script('browser'), ['browser'])
+    expect(container.querySelector('#http-transport-panel-browser')).toBeTruthy()
   })
 
-  it('shows the panel of the active sub-tab', () => {
-    mount(script('http'), 'session_cache')
+  it('shows the panels a group asks for as headed sub-sections, with no tab row', () => {
+    mount(script('http'), ['tls', 'proxy', 'authentication'])
+    expect(container.querySelector('[role="tab"]')).toBeNull()
+    expect(container.querySelector('.http-transport-mobile-select')).toBeNull()
+    expect(headings()).toEqual(['HTTP TLS', 'HTTP proxy', 'HTTP authentication'])
+    expect(container.querySelector('#http-transport-panel-tls')?.getAttribute('aria-labelledby')).toBe('http-transport-heading-tls')
+    expect(container.querySelector('#http-transport-panel-request-defaults')).toBeNull()
+
+    mount(script('http'), ['session_cache'])
     expect(container.querySelector('#http-transport-panel-session-cache')).toBeTruthy()
     expect(container.querySelector('#http-transport-panel-request-defaults')).toBeNull()
   })

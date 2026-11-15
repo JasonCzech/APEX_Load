@@ -428,7 +428,18 @@ export function ScriptReplayDebuggerView({
     replayEditableActionsKey === currentEditableActionsKey
   const dataUsage = useMemo(() => scriptDataUsage(script), [script])
 
-  useEffect(() => { if (debuggerSettingsOpen) debuggerSettingsRef.current?.querySelector<HTMLInputElement>('input')?.focus() }, [debuggerSettingsOpen, debuggerSettingsRef])
+  // The runtime overrides have their own toolbar entry: it opens the session
+  // popover on them (brought into view, their search focused) instead of on
+  // the run options above them.
+  const [runtimeOverridesFocusPending, setRuntimeOverridesFocusPending] = useState(false)
+  const runtimeOverridesFocusRef = useRef(false)
+  const requestRuntimeOverridesFocus = (requested: boolean) => {
+    runtimeOverridesFocusRef.current = requested
+    setRuntimeOverridesFocusPending(requested)
+  }
+  // Opening the popover focuses its first option, unless the Runtime overrides
+  // entry opened it: the panel then takes focus itself (it may still be loading).
+  useEffect(() => { if (debuggerSettingsOpen && !runtimeOverridesFocusRef.current) debuggerSettingsRef.current?.querySelector<HTMLInputElement>('input')?.focus() }, [debuggerSettingsOpen, debuggerSettingsRef])
   const variablesError = sessionVariablesError(replayOptions.variablesText)
   const runIdError = debugRunIdError(replayOptions.runId)
   const optionsError = variablesError || runIdError || liveTableSandboxError(replayOptions.liveTableSeedsText)
@@ -590,6 +601,20 @@ export function ScriptReplayDebuggerView({
                 }}
               >
                 Checks &amp; readiness
+              </button>
+              <button
+                type="button"
+                className="btn btn-sm btn-secondary"
+                aria-controls="debug-session-options"
+                data-testid="debug-runtime-overrides-entry"
+                title="Temporary runtime settings for the next debug run, by canonical group"
+                onClick={() => {
+                  setDebuggerReadinessOpen(false)
+                  requestRuntimeOverridesFocus(true)
+                  setDebuggerSettingsOpen(true)
+                }}
+              >
+                Runtime overrides ({sessionOverrides})
               </button>
               {(replaying || replayReport) ? (
                 <div className={`debugger-live-strip ${debuggerStatusState}`}>
@@ -754,6 +779,8 @@ export function ScriptReplayDebuggerView({
                       engineDefaults={engineDefaults}
                       onPromote={promoteToScript}
                       promoteDisabledReason={promoteSessionOverridesBlockedReason}
+                      focusRequested={runtimeOverridesFocusPending}
+                      onFocusHandled={() => requestRuntimeOverridesFocus(false)}
                     />
                   </Suspense>
                 </LazyLoadBoundary>

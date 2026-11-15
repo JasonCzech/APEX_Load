@@ -13,6 +13,8 @@ import {
   getCanonicalGroupDestination,
   getCanonicalGroupForPath,
   getCanonicalGroupForSection,
+  getCanonicalGroupPanelPointers,
+  getCanonicalGroupPanels,
   getCanonicalGroupsForProtocol,
   getCanonicalRuntimeGroupsForProtocol,
   getNativeTransportSectionForProtocol,
@@ -23,6 +25,8 @@ import {
   isLocationInCanonicalGroup,
   isTlsMaxVersionIncompatibleWithHttp3,
   mapLegacySectionToCanonicalGroup,
+  RUNTIME_PANEL_ORDER,
+  RUNTIME_PANEL_SUB_GROUPS,
   type CanonicalCatalogFieldRef,
 } from './canonicalRuntimeTaxonomy'
 
@@ -284,5 +288,65 @@ describe('HTTP/3 TLS max version warning', () => {
     expect(isTlsMaxVersionIncompatibleWithHttp3('2', '1.2', 'http/3')).toBe(false)
     expect(isTlsMaxVersionIncompatibleWithHttp3('HTTP/3', '1.2', 'http')).toBe(true)
     expect(isTlsMaxVersionIncompatibleWithHttp3('existing-auto', '1.2', 'http/3')).toBe(false)
+  })
+})
+
+describe('canonical groups as the Author navigation', () => {
+  const protocols = [...SCRIPT_PROTOCOL_OPTIONS.map(option => option.value as string), 'http/2', 'java_vuser']
+
+  it('files every catalog field an Author panel renders in a group that shows that panel', () => {
+    const missing: string[] = []
+    for (const field of RUNTIME_CONFIG_FIELDS.filter(candidate => candidate.scopes.includes('author'))) {
+      const fieldProtocols = field.protocols.includes('*') ? ['http'] : field.protocols
+      for (const protocol of fieldProtocols) {
+        const location = getRuntimeFieldLocation(field.path, protocol, { webSocketSteps: true })
+        if (!location) continue // no Author panel renders the field for this protocol
+        const same = (panel: { section: string; httpTransportTab?: string }) => panel.section === location.section && (location.section !== 'http' || panel.httpTransportTab === location.httpTransportTab)
+        // Shown in the group, or pointed to from it (a browser script's
+        // Playwright tab spans several groups and is kept whole).
+        const shown = getCanonicalGroupPanels(field.group, protocol, { webSocketSteps: true }).some(same)
+          || getCanonicalGroupPanelPointers(field.group, protocol, 'author', { webSocketSteps: true }).some(same)
+        if (!shown) missing.push(`${field.path} (${protocol}): ${field.group} does not show ${location.section}${location.httpTransportTab ? `/${location.httpTransportTab}` : ''}`)
+      }
+    }
+    expect(missing).toEqual([])
+  })
+
+  it('lists for each sub-grouped panel exactly the groups its catalog fields are filed in', () => {
+    const problems: string[] = []
+    for (const [section, groups] of Object.entries(RUNTIME_PANEL_SUB_GROUPS)) {
+      const catalogGroups = new Set(RUNTIME_CONFIG_FIELDS
+        .filter(field => field.scopes.includes('author'))
+        .filter(field => field.protocols.some(protocol => getRuntimeFieldLocation(field.path, protocol === '*' ? 'http' : protocol, { webSocketSteps: true })?.section === section))
+        .map(field => field.group))
+      const declared = new Set(groups)
+      for (const group of catalogGroups) if (!declared.has(group)) problems.push(`${section}: catalog files a field in ${group}`)
+      for (const group of declared) if (!catalogGroups.has(group)) problems.push(`${section}: declares ${group} with no catalog field there`)
+    }
+    expect(problems).toEqual([])
+  })
+
+  it.each(protocols)('shows every Author panel of a %s script in at least one group, and every group in the panel order', protocol => {
+    const shown = CANONICAL_RUNTIME_GROUP_IDS.flatMap(groupId => getCanonicalGroupPanels(groupId, protocol, { webSocketSteps: true }))
+    const available = RUNTIME_PANEL_ORDER.filter(panel => runtimeSettingsSectionIsAvailable(panel.section, protocol, { webSocketSteps: true })
+      && (!panel.httpTransportTab || httpTransportTabIsAvailable(panel.httpTransportTab, protocol)))
+    for (const panel of available) {
+      expect(shown.some(candidate => candidate.section === panel.section && candidate.httpTransportTab === panel.httpTransportTab), `${panel.section}${panel.httpTransportTab ? `/${panel.httpTransportTab}` : ''}`).toBe(true)
+    }
+  })
+
+  it('splits the HTTP transport tabs over their groups and the protocol sections over theirs', () => {
+    const tabs = (groupId: Parameters<typeof getCanonicalGroupPanels>[0]) => getCanonicalGroupPanels(groupId, 'http').filter(panel => panel.section === 'http').map(panel => panel.httpTransportTab)
+    expect(tabs('transport_connections')).toEqual(['connection', 'timeouts'])
+    expect(tabs('security_proxy_auth')).toEqual(['tls', 'proxy', 'authentication'])
+    expect(tabs('protocol_behavior_session')).toEqual(['request_defaults', 'session_cache'])
+    expect(getCanonicalGroupPanels('security_proxy_auth', 'kafka').map(panel => panel.section)).toEqual(['kafka'])
+    expect(getCanonicalGroupPanels('security_proxy_auth', 'soap').map(panel => panel.section)).toEqual(['http', 'http', 'http', 'soap'])
+    expect(getCanonicalGroupPanels('target_identity', 'jms-solace').map(panel => panel.section)).toEqual(['script_config', 'imported_source', 'jms'])
+    expect(getCanonicalGroupPanels('security_proxy_auth', 'websocket')).toEqual([])
+    // A browser script's Playwright tab is kept whole under Protocol behavior &
+    // session; the other groups its settings belong to point to it.
+    expect(getCanonicalGroupPanelPointers('security_proxy_auth', 'browser', 'author')).toEqual([{ section: 'http', httpTransportTab: 'browser' }])
+    expect(getCanonicalGroupPanelPointers('protocol_behavior_session', 'browser', 'author')).toEqual([])
   })
 })

@@ -95,6 +95,21 @@ export const HTTP_TRANSPORT_TAB_OPTIONS = [
 
 export type HTTPTransportTabId = typeof HTTP_TRANSPORT_TAB_OPTIONS[number]['id']
 
+/**
+ * The heading of each HTTP transport panel where a canonical group shows it
+ * as a sub-section beside the group's other settings.
+ */
+export const HTTP_TRANSPORT_PANEL_HEADINGS: Readonly<Record<HTTPTransportTabId, string>> = {
+  request_defaults: 'HTTP request defaults',
+  session_cache: 'HTTP session and cache',
+  connection: 'HTTP connection',
+  timeouts: 'HTTP timeouts',
+  tls: 'HTTP TLS',
+  proxy: 'HTTP proxy',
+  authentication: 'HTTP authentication',
+  browser: 'Browser (Playwright)',
+}
+
 export interface RuntimeProtocolCapabilities {
   appium: boolean
   browser: boolean

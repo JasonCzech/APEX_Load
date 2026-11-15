@@ -2,6 +2,7 @@ import { useEffect, useRef, useState } from 'react'
 
 import type { AppiumConfig } from '../types/scripts'
 import SecondsFromMillisecondsInput from './SecondsFromMillisecondsInput'
+import { CanonicalSubGroup } from './runtime-settings/CanonicalSubGroup'
 import { secretReferenceNames } from './protocolRuntimeOptions'
 
 function formatCapabilities(capabilities?: Record<string, unknown>): string {
@@ -67,8 +68,7 @@ export default function AppiumRuntimeFields({
   // Laid out in the canonical groups the catalog assigns each field.
   return (
     <>
-      <div className="settings-sub-group" data-canonical-group="target_identity">
-        <h5>Target &amp; identity</h5>
+      <CanonicalSubGroup group="target_identity" heading="Target & identity">
         <div className="form-grid">
           <label className="full-width" data-catalog-path="config.appium.server_url">
             <span>Appium server URL</span>
@@ -86,9 +86,8 @@ export default function AppiumRuntimeFields({
             )}
           </label>
         </div>
-      </div>
-      <div className="settings-sub-group" data-canonical-group="transport_connections">
-        <h5>Transport &amp; connections</h5>
+      </CanonicalSubGroup>
+      <CanonicalSubGroup group="transport_connections" heading="Transport & connections">
         <div className="form-grid">
           <label data-catalog-path="config.appium.session_timeout_ms">
             <span>Session start timeout (s)</span>
@@ -107,9 +106,8 @@ export default function AppiumRuntimeFields({
             />
           </label>
         </div>
-      </div>
-      <div className="settings-sub-group" data-canonical-group="protocol_behavior_session">
-        <h5>Protocol behavior &amp; session</h5>
+      </CanonicalSubGroup>
+      <CanonicalSubGroup group="protocol_behavior_session" heading="Protocol behavior & session">
         <div className="form-grid">
           <label className="full-width" data-catalog-path="config.appium.capabilities">
             <span>Capabilities (JSON)</span>
@@ -130,7 +128,7 @@ export default function AppiumRuntimeFields({
             )}
           </label>
         </div>
-      </div>
+      </CanonicalSubGroup>
     </>
   )
 }

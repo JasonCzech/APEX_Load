@@ -5,6 +5,8 @@ import { createRoot, type Root } from 'react-dom/client'
 import { afterEach, beforeEach, describe, expect, it } from 'vitest'
 
 import RuntimeSettingsGroupEditor, { type RuntimeEditorGroup } from './RuntimeSettingsGroupEditor'
+import { CANONICAL_RUNTIME_GROUP_IDS } from './runtime-settings/canonicalRuntimeTaxonomy'
+import { allRuntimePanelLabels, findInRuntimeGroups, openRuntimePanel, runtimeLabelVariants, shownRuntimePanels, shownRuntimeView } from './runtimeTabs/groupEditorTestNavigation'
 import { type RuntimeSettingsOverride, type ScenarioRuntimeSettingsDraft } from '../types'
 import { type ScriptConfig } from '../types/scripts'
 import { ALL_RUNTIME_SECTION_PROTOCOLS, effectiveRuntimeValue, runtimeDraftFromOverride } from './runtimeSettingsModel'
@@ -80,27 +82,23 @@ function payload() {
 }
 
 function clickTab(label: string) {
-  // HTTP sub-tabs carry a count after their label span.
-  const tab = Array.from(container.querySelectorAll('[role="tab"]')).find(b =>
-    (b.textContent || '').trim() === label || (b.querySelector('span')?.textContent || '').trim() === label,
-  ) as HTMLButtonElement | undefined
-  if (!tab) throw new Error(`runtime tab not found: ${label}`)
-  act(() => tab.dispatchEvent(new MouseEvent('click', { bubbles: true })))
+  openRuntimePanel(container, label)
 }
 
 
 
 function control<T extends HTMLElement>(labelText: string, selector: string): T {
-  const label = Array.from(container.querySelectorAll('label')).find(candidate =>
-    Array.from(candidate.querySelectorAll(':scope > span')).some(span => (span.textContent || '').trim() === labelText),
-  )
+  const names = runtimeLabelVariants(labelText)
+  const label = findInRuntimeGroups(container, () => Array.from(container.querySelectorAll('label')).find(candidate =>
+    Array.from(candidate.querySelectorAll(':scope > span')).some(span => names.includes((span.textContent || '').trim())),
+  ))
   const found = label?.querySelector(selector) as T | null
   if (!found) throw new Error(`control not found for label: ${labelText}`)
   return found
 }
 
 function fieldFor(path: string): HTMLElement {
-  const found = container.querySelector(`.runtime-override-field[data-override-path="${path}"]`) as HTMLElement | null
+  const found = findInRuntimeGroups(container, () => container.querySelector<HTMLElement>(`.runtime-override-field[data-override-path="${path}"]`))
   if (!found) throw new Error(`override field not found: ${path}`)
   return found
 }
@@ -150,7 +148,7 @@ function click(element: Element) {
 }
 
 function button(text: string): HTMLButtonElement {
-  const found = Array.from(container.querySelectorAll('button')).find(b => (b.textContent || '').trim() === text)
+  const found = findInRuntimeGroups(container, () => Array.from(container.querySelectorAll('button')).find(b => (b.textContent || '').trim() === text))
   if (!found) throw new Error(`button not found: ${text}`)
   return found as HTMLButtonElement
 }
@@ -201,7 +199,7 @@ function lastRow() {
 describe('RuntimeSettingsGroupEditor protocol override tabs', () => {
   it('shows each protocol tab only for its protocol, and at scenario level when any group runs it', () => {
     mount({ group: KAFKA_GROUP })
-    const tabs = () => Array.from(container.querySelectorAll('[role="tab"]')).map(tab => (tab.textContent || '').trim())
+    const tabs = () => allRuntimePanelLabels(container)
     expect(tabs()).toContain('Kafka')
     expect(tabs()).not.toContain('JMS')
     act(() => root.unmount())
@@ -231,7 +229,7 @@ describe('RuntimeSettingsGroupEditor protocol override tabs', () => {
   })
 
   it('offers the WebSocket tab to an HTTP group whose script runs ws_* steps', () => {
-    const tabs = () => Array.from(container.querySelectorAll('[role="tab"]')).map(tab => (tab.textContent || '').trim())
+    const tabs = () => allRuntimePanelLabels(container)
     mount({ group: { name: 'HTTP', scriptId: 'h1', protocol: 'http', scriptActions: [{ name: 'home', type: 'request', method: 'GET', target: '/' }] } })
     expect(tabs()).not.toContain('WebSocket')
     act(() => root.unmount())
@@ -239,11 +237,11 @@ describe('RuntimeSettingsGroupEditor protocol override tabs', () => {
     mount({ group: { name: 'HTTP socket', scriptId: 'h2', protocol: 'http', scriptActions: [{ name: 'open', type: 'ws_connect', target: '/socket' }] } })
     expect(tabs()).toContain('WebSocket')
     clickTab('WebSocket')
-    expect(container.textContent).toContain('Reconnect')
+    expect(findInRuntimeGroups(container, () => container.textContent?.includes('Reconnect') || null)).toBe(true)
   })
 
   it('offers the WebSocket tab to an HTTP scope whose groups run ws_* steps, and where the steps are unknown', () => {
-    const tabs = () => Array.from(container.querySelectorAll('[role="tab"]')).map(tab => (tab.textContent || '').trim())
+    const tabs = () => allRuntimePanelLabels(container)
     const remount = (props: HarnessProps) => {
       act(() => root.unmount())
       root = createRoot(container)
@@ -253,7 +251,7 @@ describe('RuntimeSettingsGroupEditor protocol override tabs', () => {
     mount({ group: scope, applicableProtocols: ['http'], scopeUsesWebSocketSteps: true, overrideLabel: 'Scenario default' })
     expect(tabs()).toContain('WebSocket')
     clickTab('WebSocket')
-    expect(container.textContent).toContain('Reconnect')
+    expect(findInRuntimeGroups(container, () => container.textContent?.includes('Reconnect') || null)).toBe(true)
     remount({ group: scope, applicableProtocols: ['http'], scopeUsesWebSocketSteps: false, overrideLabel: 'Scenario default' })
     expect(tabs()).not.toContain('WebSocket')
     // A scope mount that cannot see its groups' steps offers the section.
@@ -265,7 +263,7 @@ describe('RuntimeSettingsGroupEditor protocol override tabs', () => {
   })
 
   it('gives a group on a versioned HTTP alias (http/2) the same tabs as an http group', () => {
-    const tabs = () => Array.from(container.querySelectorAll('[role="tab"]')).map(tab => (tab.textContent || '').trim())
+    const tabs = () => allRuntimePanelLabels(container)
     mount({ group: { name: 'HTTP', scriptId: 'h1', protocol: 'http' } })
     const httpTabs = tabs()
     expect(httpTabs).toEqual(expect.arrayContaining(['HTTP Transport', 'Browser Emulation', 'Web/HTTP']))
@@ -280,7 +278,7 @@ describe('RuntimeSettingsGroupEditor protocol override tabs', () => {
     clickTab('Kafka')
     expect(badgeText('kafka.topic')).toBe('Script default')
     expect(resetButton('kafka.topic')).toBeNull()
-    expect(control<HTMLInputElement>('Default Kafka topic', 'input').placeholder).toBe('orders')
+    expect(control<HTMLInputElement>('Default Kafka topic', 'input').placeholder).toBe('Inherit (orders)')
     setInput(control<HTMLInputElement>('Default Kafka topic', 'input'), 'payments')
     expect(lastRow()).toEqual({ kafka: { topic: 'payments' }, override_fields: ['kafka.topic'] })
     expect(badgeText('kafka.topic')).toBe('Group override')
@@ -415,7 +413,7 @@ describe('RuntimeSettingsGroupEditor protocol override tabs', () => {
   it('edits every websocket field as its own listed path', () => {
     mount({ group: { name: 'Socket', scriptId: 'w1', protocol: 'websocket', scriptConfig: { base_url: '', websocket: { read_timeout_ms: 15000, reconnect: true } } } })
     clickTab('WebSocket')
-    expect(control<HTMLInputElement>('WebSocket read timeout (ms)', 'input').placeholder).toBe('15000')
+    expect(control<HTMLInputElement>('WebSocket read timeout (ms)', 'input').placeholder).toBe('Inherit (15000)')
     setInput(control<HTMLInputElement>('WebSocket write timeout (ms)', 'input'), '2000')
     setInput(control<HTMLInputElement>('Maximum WebSocket message size (bytes)', 'input'), '4096')
     setInput(control<HTMLInputElement>('WebSocket subprotocol', 'input'), 'graphql-ws')
@@ -443,8 +441,8 @@ describe('RuntimeSettingsGroupEditor protocol override tabs', () => {
     mount({ group: { name: 'Plain Java', scriptId: 'jv', protocol: 'java_vuser', scriptConfig: { base_url: '' } } })
     clickTab('Java VUser')
     // pkg/protocol/java_vuser: actions default to 30 s; the JVM start has no limit.
-    expect(control<HTMLInputElement>('Java action timeout (ms)', 'input').placeholder).toBe('30000')
-    expect(control<HTMLInputElement>('JVM startup timeout (ms)', 'input').placeholder).toBe('Inherit')
+    expect(control<HTMLInputElement>('Java action timeout (ms)', 'input').placeholder).toBe('Inherit (30000)')
+    expect(control<HTMLInputElement>('JVM startup timeout (ms)', 'input').placeholder).toBe('Inherit (not set)')
     expect(fieldFor('java_vuser.startup_timeout_ms').textContent).toContain('no startup limit')
   })
 
@@ -474,7 +472,7 @@ describe('RuntimeSettingsGroupEditor protocol override tabs', () => {
     clickTab('Java VUser')
     setInput(control<HTMLInputElement>('JVM startup timeout (ms)', 'input'), '45000')
     expect(lastRow()).toEqual({ java_vuser: { startup_timeout_ms: 45000 }, override_fields: ['java_vuser.startup_timeout_ms'] })
-    expect(control<HTMLInputElement>('Java action timeout (ms)', 'input').placeholder).toBe('60000')
+    expect(control<HTMLInputElement>('Java action timeout (ms)', 'input').placeholder).toBe('Inherit (60000)')
     setInput(control<HTMLInputElement>('Parameter left delimiter', 'input'), '<<')
     expect(lastRow()).toEqual({
       java_vuser: { startup_timeout_ms: 45000, param_left_brace: '<<', param_right_brace: '}' },
@@ -735,30 +733,28 @@ describe('RuntimeSettingsGroupEditor protocol override tabs', () => {
     expect((container.querySelector('input[aria-label="Desired device capabilities platformName value"]') as HTMLInputElement).type).toBe('text')
   })
 
-  // Java over HTTP runs on the HTTP transport, so its pill opens HTTP Transport.
+  // Java over HTTP runs on the HTTP transport, so its Transport group shows the HTTP panel.
   it.each([
-    ['kafka', 'Kafka', 'Kafka'],
-    ['jms-solace', 'JMS', 'JMS'],
-    ['eventhubs', 'Event Hubs', 'Event Hubs'],
-    ['grpc', 'gRPC', 'gRPC'],
-    ['database', 'Database', 'Database'],
-    ['network', 'Network', 'Network'],
-    ['appium', 'Appium', 'Appium'],
-    ['java_http', 'Java over HTTP', 'HTTP Transport'],
-  ])('routes Transport & connections for %s and marks that pill on the protocol tab', (protocol, tabLabel, pillTab) => {
+    ['kafka', 'kafka'],
+    ['jms-solace', 'jms'],
+    ['eventhubs', 'eventhubs'],
+    ['grpc', 'grpc'],
+    ['database', 'database'],
+    ['network', 'network'],
+    ['appium', 'appium'],
+    ['java_http', 'http'],
+  ])('shows the %s transport settings under Transport & connections', (protocol, panel) => {
     const group: RuntimeEditorGroup = { name: `${protocol} group`, scriptId: protocol, protocol }
     const pill = (id: string) => container.querySelector<HTMLButtonElement>(`[data-testid="runtime-settings-canonical-group-${id}"]`)!
-    const selectedTab = () => (container.querySelector('[role="tab"][aria-selected="true"]')?.textContent || '').trim()
-    mount({ group })
-    clickTab(tabLabel)
-    expect(pill('transport_connections').getAttribute('aria-pressed')).toBe('true')
-    expect(pill('target_identity').getAttribute('aria-pressed')).toBe('false')
-    act(() => root.unmount())
-    root = createRoot(container)
     mount({ group })
     act(() => pill('transport_connections').click())
-    expect(selectedTab()).toBe(pillTab)
+    expect(shownRuntimeView(container)).toBe('transport_connections')
+    expect(shownRuntimePanels(container)).toContain(panel)
     expect(pill('transport_connections').getAttribute('aria-pressed')).toBe('true')
+    expect(pill('target_identity').getAttribute('aria-pressed')).toBe('false')
+    // Inside its group a protocol's sub-section holds only that group's fields.
+    const groups = Array.from(container.querySelectorAll('[data-override-panel] [data-canonical-group]')).map(block => block.getAttribute('data-canonical-group'))
+    expect(groups.every(groupId => groupId === 'transport_connections')).toBe(true)
   })
 
   it.each([
@@ -771,27 +767,29 @@ describe('RuntimeSettingsGroupEditor protocol override tabs', () => {
     ['appium', 'appium', 'Appium'],
     ['java_http', 'java_http', 'Java over HTTP'],
     ['websocket', 'websocket', 'WebSocket'],
-  ])('lays out the %s override tab in the catalog groups of its fields', (protocol, section, tabLabel) => {
+  ])('shows each %s override field under the canonical group of its catalog row', (protocol, section, tabLabel) => {
     mount({ group: { name: `${protocol} group`, scriptId: protocol, protocol } })
-    clickTab(tabLabel)
-    const tab = container.querySelector(`[data-testid="runtime-${section}-overrides"]`)
-    expect(tab, section).not.toBeNull()
+    expect(allRuntimePanelLabels(container)).toContain(tabLabel)
     const problems: string[] = []
-    const fields = Array.from(tab!.querySelectorAll('.runtime-override-field[data-override-path]'))
-    expect(fields.length).toBeGreaterThan(0)
-    for (const element of fields) {
-      const path = element.getAttribute('data-override-path')!
-      const catalogGroup = runtimeConfigField(path)?.group
-      const rendered = element.closest('[data-canonical-group]')?.getAttribute('data-canonical-group')
-      if (catalogGroup !== rendered) problems.push(`${path}: rendered under ${rendered}, catalog group ${catalogGroup}`)
+    let fields = 0
+    for (const groupId of CANONICAL_RUNTIME_GROUP_IDS) {
+      openRuntimePanel(container, groupId)
+      const tab = container.querySelector(`[data-testid="runtime-${section}-overrides"]`)
+      for (const element of Array.from(tab?.querySelectorAll('.runtime-override-field[data-override-path]') ?? [])) {
+        fields++
+        const path = element.getAttribute('data-override-path')!
+        const catalogGroup = runtimeConfigField(path)?.group
+        const rendered = element.closest('[data-canonical-group]')?.getAttribute('data-canonical-group')
+        if (catalogGroup !== rendered || rendered !== groupId) problems.push(`${path}: shown in ${groupId} under ${rendered}, catalog group ${catalogGroup}`)
+      }
     }
+    expect(fields).toBeGreaterThan(0)
     expect(problems).toEqual([])
   })
 
   it('offers the native protocol tabs in a plan entry editor', () => {
     mount({ group: { name: 'Entry overrides', scriptId: 'plan-entry-overrides' }, applicableProtocols: [...ALL_RUNTIME_SECTION_PROTOCOLS], overrideLabel: 'Entry override' })
-    const tabs = Array.from(container.querySelectorAll('[role="tab"]')).map(tab => (tab.textContent || '').trim())
-    expect(tabs).toEqual(expect.arrayContaining(['Kafka', 'JMS', 'Event Hubs', 'gRPC', 'Database', 'Network', 'Appium', 'Java over HTTP']))
+    expect(allRuntimePanelLabels(container)).toEqual(expect.arrayContaining(['Kafka', 'JMS', 'Event Hubs', 'gRPC', 'Database', 'Network', 'Appium', 'Java over HTTP']))
   })
 
   it('reads the inherited protocol values through the shared resolver (guard)', () => {
@@ -806,7 +804,7 @@ describe('RuntimeSettingsGroupEditor protocol override tabs', () => {
     ]
     for (const [path, label, badge] of cases) {
       const resolved = effectiveRuntimeValue(path, layers)
-      expect([path, control<HTMLInputElement>(label, 'input').placeholder]).toEqual([path, String(resolved.value)])
+      expect([path, control<HTMLInputElement>(label, 'input').placeholder]).toEqual([path, `Inherit (${String(resolved.value)})`])
       expect([path, badgeText(path)]).toEqual([path, badge])
     }
   })
@@ -892,11 +890,11 @@ describe('RuntimeSettingsGroupEditor protocol override tabs (round-4 fixes)', ()
     clickTab('Java over HTTP')
     const schema = control<HTMLSelectElement>('Java object class or schema', 'select')
     expect(Array.from(schema.options).map(option => option.textContent)).toEqual([
-      'Inherit (Default)', 'Override with no value', 'com.example.Order (stored value, not supported here)',
+      'Inherit (not set)', 'Override with no value', 'com.example.Order (stored value, not supported here)',
     ])
     expect(schema.value).toBe('com.example.Order')
     const extractor = control<HTMLSelectElement>('Default response extractor type', 'select')
-    expect(Array.from(extractor.options).map(option => option.textContent)).toEqual(['Inherit (Default)', 'Override with no value'])
+    expect(Array.from(extractor.options).map(option => option.textContent)).toEqual(['Inherit (not set)', 'Override with no value'])
     // Request mapping only removes what a lower layer supplies.
     expect(container.querySelector('input[aria-label="New Request field mapping key"]')).toBeNull()
     expect((container.querySelector('input[aria-label="Request field mapping id value"]') as HTMLInputElement).readOnly).toBe(true)
@@ -934,12 +932,12 @@ describe('RuntimeSettingsGroupEditor protocol override tabs (round-4 fixes)', ()
     clickTab('Kafka')
     expect(control<HTMLSelectElement>('Kafka security protocol', 'select').options[0].textContent).toBe('Inherit (SASL SSL)')
     expect(control<HTMLSelectElement>('SASL authentication mechanism', 'select').options[0].textContent).toBe('Inherit (PLAIN)')
-    expect(control<HTMLInputElement>('SASL username', 'input').placeholder).toBe('$ConnectionString')
+    expect(control<HTMLInputElement>('SASL username', 'input').placeholder).toBe('Inherit ($ConnectionString)')
     // Leaving the profile at this layer brings back the plain Kafka defaults.
     const profile = control<HTMLSelectElement>('Kafka broker profile', 'select')
     setSelect(profile, optionByText(profile, 'Standard Kafka').value)
     expect(control<HTMLSelectElement>('Kafka security protocol', 'select').options[0].textContent).toBe('Inherit (Plaintext)')
-    expect(control<HTMLSelectElement>('SASL authentication mechanism', 'select').options[0].textContent).toBe('Inherit (Default)')
+    expect(control<HTMLSelectElement>('SASL authentication mechanism', 'select').options[0].textContent).toBe('Inherit (not set)')
     expect(control<HTMLInputElement>('SASL username', 'input').placeholder).not.toBe('$ConnectionString')
   })
 
@@ -991,7 +989,7 @@ describe('RuntimeSettingsGroupEditor protocol override tabs (round-4 fixes)', ()
     clickTab('Kafka')
     expect(control<HTMLSelectElement>('Kafka security protocol', 'select').options[0].textContent).toBe('Inherit (SASL SSL)')
     expect(control<HTMLSelectElement>('SASL authentication mechanism', 'select').options[0].textContent).toBe('Inherit (PLAIN)')
-    expect(control<HTMLInputElement>('SASL username', 'input').placeholder).toBe('$ConnectionString')
+    expect(control<HTMLInputElement>('SASL username', 'input').placeholder).toBe('Inherit ($ConnectionString)')
   })
 
   it('labels the explicit no-value choice with the Event Hubs profile default it runs with', () => {
@@ -1177,9 +1175,10 @@ describe('RuntimeSettingsGroupEditor native protocol summary and rail', () => {
 
   it('shows each protocol field with its catalog unit and catalog description as help', () => {
     mount({ group: KAFKA_GROUP })
-    clickTab('Kafka')
+    clickTab('target_identity')
     expect(container.querySelector('[data-field-help="kafka.topic"]')?.textContent).toBe(runtimeConfigField('kafka.topic')?.description)
     expect(control<HTMLInputElement>('Maximum record size (bytes)', 'input')).toBeTruthy()
+    clickTab('protocol_behavior_session')
     const auth = Array.from(container.querySelectorAll('select')).find(select => Array.from(select.options).some(option => option.value === 'all'))!
     expect(Array.from(auth.options).map(option => option.textContent)).toContain('All in-sync replicas')
   })
@@ -1234,7 +1233,7 @@ describe('RuntimeSettingsGroupEditor native protocol summary and rail', () => {
     mount({ group: KAFKA_GROUP })
     railSearch('brokers')
     click(container.querySelector<HTMLButtonElement>('[data-testid="runtime-settings-canonical-group-target_identity"]')!)
-    expect(container.querySelector('[role="tab"][aria-selected="true"]')?.textContent).toBe('Kafka')
+    expect(shownRuntimePanels(container)).toContain('kafka')
     expect((document.activeElement as HTMLElement | null)?.closest('[data-override-path]')?.getAttribute('data-override-path')).toBe('kafka.brokers')
   })
 })

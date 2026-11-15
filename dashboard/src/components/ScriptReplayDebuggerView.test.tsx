@@ -656,6 +656,18 @@ describe('ScriptReplayDebuggerView', () => {
       })
     }
 
+    it('opens the session runtime overrides from their own toolbar entry, focused and counted', async () => {
+      await act(async () => { root.render(<Harness detailHost={portalHost} report={null} session={null} />) })
+      const entry = host.querySelector<HTMLButtonElement>('[data-testid="debug-runtime-overrides-entry"]')
+      expect(entry?.textContent).toBe('Runtime overrides (0)')
+      await act(async () => { entry!.click() })
+      await vi.waitFor(() => expect(host.querySelector('[data-testid="debug-session-runtime-overrides"]')).toBeTruthy())
+      // Focus lands in the runtime overrides, not on the run options above them.
+      await vi.waitFor(() => expect(document.activeElement?.closest('[data-testid="debug-session-runtime-overrides"]')).toBeTruthy())
+      await typeBaseURL('https://staging.example.test')
+      expect(host.querySelector('[data-testid="debug-runtime-overrides-entry"]')?.textContent).toBe('Runtime overrides (1)')
+    })
+
     it('shows the engine defaults for unset HTTP settings and marks pacing as skipped', async () => {
       await act(async () => { root.render(<Harness detailHost={portalHost} report={null} session={null} />) })
       await openRunConfiguration()

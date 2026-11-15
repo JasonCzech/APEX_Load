@@ -6,6 +6,7 @@ import { afterEach, beforeEach, describe, expect, it, vi } from 'vitest'
 
 import CreateTestRuntimeOverrides from './CreateTestRuntimeOverrides'
 import RuntimeSettingsGroupEditor, { type RuntimeEditorGroup } from './RuntimeSettingsGroupEditor'
+import { findInRuntimeGroups, openRuntimePanel, shownRuntimePanels } from './runtimeTabs/groupEditorTestNavigation'
 import { type ScenarioRuntimeSettingsDraft } from '../types'
 import { editReplacementSection, materializeRuntimeSettingsForApply } from './runtimeSettingsApply'
 import { overrideFromRuntimeDraft, runtimeDraftFromOverride } from './runtimeSettingsModel'
@@ -57,23 +58,27 @@ function setInputValue(input: HTMLInputElement, value: string) {
 }
 
 function findLabeledControl<T extends HTMLElement>(labelText: string, selector: string): T {
-  const label = Array.from(container.querySelectorAll('label')).find(candidate =>
+  const label = findInRuntimeGroups(container, () => Array.from(container.querySelectorAll('label')).find(candidate =>
     Array.from(candidate.querySelectorAll('span')).some(span => (span.textContent || '').trim() === labelText),
-  )
+  ))
   const control = label?.querySelector(selector) as T | null
   if (!control) throw new Error(`control not found for label: ${labelText}`)
   return control
 }
 
-/** The runtime editor now organizes its forms into tabs; fields live behind their tab. */
-function tabLabels(): string[] {
-  return Array.from(container.querySelectorAll('[role="tab"]')).map(b => (b.textContent || '').trim())
+/** The panels a canonical group shows for the focused group, by key. */
+function panelsIn(groupId: string): string[] {
+  openRuntimePanel(container, groupId)
+  return shownRuntimePanels(container)
+}
+
+/** The sub-sections of the shown HTTP panel. */
+function httpSubsections(): string[] {
+  return Array.from(container.querySelectorAll('[data-http-subtab-panel]')).map(section => section.getAttribute('data-http-subtab-panel') ?? '')
 }
 
 function clickTab(label: string) {
-  const tab = Array.from(container.querySelectorAll('[role="tab"]')).find(b => (b.textContent || '').trim() === label) as HTMLButtonElement | undefined
-  if (!tab) throw new Error(`runtime tab not found: ${label} (have: ${tabLabels().join(', ')})`)
-  act(() => tab.dispatchEvent(new MouseEvent('click', { bubbles: true })))
+  openRuntimePanel(container, label)
 }
 
 describe('RuntimeSettingsGroupEditor', () => {
@@ -213,18 +218,23 @@ describe('RuntimeSettingsGroupEditor', () => {
         )
       })
 
-    // Universal tabs always present.
+    // Summary and the seven canonical groups are the navigation; no tab row.
     render(0) // http
-    expect(tabLabels()).toEqual(['Summary', 'Target & identity', 'Think Time', 'Iteration Pacing', 'Run Logic', 'Error Handling', 'HTTP Transport', 'Browser Emulation', 'Web/HTTP'])
+    expect(container.querySelector('[role="tab"]')).toBeNull()
+    expect(container.querySelector('[data-testid="runtime-editor-summary-entry"]')).toBeTruthy()
+    expect(Array.from(container.querySelectorAll('.runtime-canonical-group-index')).map(item => item.textContent)).toEqual(['1.', '2.', '3.', '4.', '5.', '6.', '7.'])
+    expect(panelsIn('protocol_behavior_session')).toEqual(['http', 'browser_emulation', 'web_http'])
+    expect(panelsIn('transport_connections')).toEqual(['http'])
+    expect(panelsIn('errors_logging_diagnostics')).toEqual(['error_handling'])
 
-    render(1) // browser — HTTP Transport (with browser emulation) + Web/HTTP still show
-    expect(tabLabels()).toContain('HTTP Transport')
-    expect(tabLabels()).toContain('Web/HTTP')
+    render(1) // browser — HTTP transport (with the Playwright browser) + Web/HTTP still show
+    expect(panelsIn('protocol_behavior_session')).toEqual(['http', 'web_http'])
 
-    render(2) // grpc — HTTP tabs hidden, its own gRPC tab shown
-    expect(tabLabels()).not.toContain('HTTP Transport')
-    expect(tabLabels()).not.toContain('Web/HTTP')
-    expect(tabLabels()).toEqual(['Summary', 'Target & identity', 'Think Time', 'Iteration Pacing', 'Run Logic', 'Error Handling', 'gRPC'])
+    render(2) // grpc — HTTP panels hidden, its own gRPC settings shown in each of their groups
+    expect(panelsIn('protocol_behavior_session')).toEqual(['grpc'])
+    expect(panelsIn('transport_connections')).toEqual(['grpc'])
+    expect(panelsIn('security_proxy_auth')).toEqual(['grpc'])
+    expect(panelsIn('target_identity')).toEqual(['target', 'grpc'])
   })
 
   it('renders the browser device editor under HTTP Transport → Browser emulation for a browser group', () => {
@@ -245,10 +255,10 @@ describe('RuntimeSettingsGroupEditor', () => {
         />,
       )
     })
-    // HTTP Transport tab shows for the browser group and folds in Browser emulation.
+    // Protocol behavior & session shows the browser group's Playwright browser.
     clickTab('HTTP Transport')
+    expect(httpSubsections()).toContain('browser_emulation')
     expect(container.textContent || '').toContain('Browser (Playwright)')
-    clickTab('Browser (Playwright)')
     const deviceSelect = Array.from(container.querySelectorAll('select')).find(s =>
       Array.from(s.options).some(o => o.value === 'pixel_8'),
     )
@@ -273,7 +283,8 @@ describe('RuntimeSettingsGroupEditor', () => {
         />,
       )
     })
-    expect(tabLabels()).toContain('Java VUser')
+    expect(panelsIn('protocol_behavior_session')).toContain('java_env')
+    expect(panelsIn('transport_connections')).toContain('java_env')
 
     clickTab('Java VUser')
     // Imported VM parameters are listed together so they can be compared,
@@ -305,7 +316,8 @@ describe('RuntimeSettingsGroupEditor', () => {
         />,
       )
     })
-    expect(tabLabels()).not.toContain('Java VUser')
+    expect(panelsIn('protocol_behavior_session')).not.toContain('java_env')
+    expect(panelsIn('transport_connections')).not.toContain('java_env')
   })
 
   it('shows matrix-gated rows in the Summary table (http applies, browser_config does not, for an http group)', () => {
@@ -872,8 +884,9 @@ describe('RuntimeSettingsGroupEditor', () => {
         <RuntimeSettingsGroupEditor groups={groups} focusedIndex={1} onFocusChange={() => {}} overrides={[undefined, undefined]} onChange={() => {}} onApplyToGroups={() => {}} />,
       )
     })
-    // The Summary table (effective-value rows) is shown, not a stranded HTTP Transport panel.
-    expect(container.querySelector('.runtime-override-summary')).toBeTruthy()
+    // The group stays open and shows the gRPC group's settings, not a stranded HTTP panel.
+    expect(shownRuntimePanels(container)).toEqual(['grpc'])
+    expect(container.querySelector('[data-http-subtab-panel]')).toBeNull()
     expect(container.textContent || '').not.toContain('Authentication password')
   })
 
@@ -932,9 +945,9 @@ describe('RuntimeSettingsGroupEditor', () => {
       )
     })
     clickTab('Think Time')
-    expect(findLabeledControl<HTMLInputElement>('Standard deviation (ms)', 'input').placeholder).toBe('125')
-    expect(findLabeledControl<HTMLInputElement>('Minimum delay (ms)', 'input').placeholder).toBe('100')
-    expect(findLabeledControl<HTMLInputElement>('Maximum delay (ms)', 'input').placeholder).toBe('900')
+    expect(findLabeledControl<HTMLInputElement>('Standard deviation (ms)', 'input').placeholder).toBe('Inherit (125)')
+    expect(findLabeledControl<HTMLInputElement>('Minimum delay (ms)', 'input').placeholder).toBe('Inherit (100)')
+    expect(findLabeledControl<HTMLInputElement>('Maximum delay (ms)', 'input').placeholder).toBe('Inherit (900)')
 
     act(() => {
       root.render(
@@ -950,8 +963,8 @@ describe('RuntimeSettingsGroupEditor', () => {
       )
     })
     expect(container.textContent).not.toContain('Standard deviation (ms)')
-    expect(findLabeledControl<HTMLInputElement>('Minimum delay (ms)', 'input').placeholder).toBe('250')
-    expect(findLabeledControl<HTMLInputElement>('Maximum delay (ms)', 'input').placeholder).toBe('1750')
+    expect(findLabeledControl<HTMLInputElement>('Minimum delay (ms)', 'input').placeholder).toBe('Inherit (250)')
+    expect(findLabeledControl<HTMLInputElement>('Maximum delay (ms)', 'input').placeholder).toBe('Inherit (1750)')
   })
 
   it('does not author a zero think-time multiplier', () => {
@@ -1104,11 +1117,14 @@ describe('RuntimeSettingsGroupEditor', () => {
         <RuntimeSettingsGroupEditor groups={GROUPS} focusedIndex={0} onFocusChange={() => {}} overrides={[undefined, undefined]} onChange={onChange} onApplyToGroups={() => {}} />,
       )
     })
+    // Each group shows its own HTTP sub-sections, with no sub-tab row.
     clickTab('HTTP Transport')
-    // HTTP groups expose request and session editors alongside the typed settings.
-    const subTabs = Array.from(container.querySelectorAll('.http-transport-tab')).map(b => (b.textContent || '').trim())
-    expect(subTabs).toEqual(['Request Defaults0', 'Session & Cache0', 'Connection', 'Timeouts', 'TLS / SSL', 'Proxy', 'Authentication'])
+    expect(httpSubsections()).toEqual(['request_defaults', 'session_cache'])
+    expect(container.querySelector('.http-transport-tab')).toBeNull()
+    clickTab('Timeouts')
+    expect(httpSubsections()).toEqual(['timeouts', 'connection'])
     clickTab('Proxy')
+    expect(httpSubsections()).toEqual(['tls', 'proxy', 'authentication'])
     const noProxyInput = Array.from(container.querySelectorAll('input[type="text"]')).find(
       input => (input as HTMLInputElement).placeholder.includes('localhost'),
     ) as HTMLInputElement
@@ -1140,17 +1156,17 @@ describe('RuntimeSettingsGroupEditor', () => {
     clickTab('HTTP Transport')
     clickTab('Timeouts')
     const placeholders = (sel: string) =>
-      Array.from(container.querySelectorAll(sel)).map(i => (i as HTMLInputElement).placeholder)
+      Array.from(container.querySelectorAll(`[data-http-subtab-panel="${sel.includes('password') ? 'authentication' : 'timeouts'}"] ${sel}`)).map(i => (i as HTMLInputElement).placeholder)
     // The scenario's section supplies request timeout; connect timeout no longer
     // leaks through from the replaced engine section.
-    expect(placeholders('input[type="number"]')).not.toContain('30000')
-    expect(placeholders('input[type="number"]')).toContain('45000')
+    expect(placeholders('input[type="number"]')).not.toContain('Inherit (30000)')
+    expect(placeholders('input[type="number"]')).toContain('Inherit (45000)')
 
     // Secret fields never echo an inherited value — they stay generic.
     clickTab('Authentication')
     const secretPlaceholders = placeholders('input[type="password"]')
     expect(secretPlaceholders.length).toBeGreaterThan(0)
-    expect(secretPlaceholders.every(p => p === 'Inherit')).toBe(true)
+    expect(secretPlaceholders.every(p => p === 'Inherit (not set)')).toBe(true)
   })
 
   it('bounds HTTP timeouts, connections per host and redirects as run validation does', () => {
@@ -1480,7 +1496,7 @@ describe('RuntimeSettingsGroupEditor', () => {
     clickTab('HTTP Transport')
     clickTab('Connection')
     expect(container.querySelector('legend')?.textContent).toBe('QUIC (HTTP/3)')
-    expect(findLabeledControl<HTMLInputElement>('Broken origin TTL (ms)', 'input').placeholder).toBe('Inherited: 60,000')
+    expect(findLabeledControl<HTMLInputElement>('Broken origin TTL (ms)', 'input').placeholder).toBe('Inherit (60,000)')
     // Exact HTTP/3 against the inherited http:// base URL is reported at the version field.
     expect(Array.from(container.querySelectorAll('.http3-policy-issue')).map(issue => issue.textContent)).toEqual([expect.stringContaining('only https origins')])
     act(() => setInputValue(findLabeledControl<HTMLInputElement>('Handshake timeout (ms)', 'input'), '500'))
@@ -1561,7 +1577,7 @@ describe('RuntimeSettingsGroupEditor', () => {
     clickTab('Connection')
     const version = findLabeledControl<HTMLSelectElement>('HTTP protocol version', 'select')
     expect(Array.from(version.options).map(option => option.textContent)).toEqual([
-      'Inherit',
+      'Inherit (not set)',
       'Auto-negotiate (HTTP/2 or HTTP/1.1)',
       'Require HTTP/1.1',
       'Require HTTP/2 (no fallback)',
@@ -1778,11 +1794,8 @@ describe('RuntimeSettingsGroupEditor', () => {
     const written = onChange.mock.calls[onChange.mock.calls.length - 1]?.[1]
     expect(written?.browser_emulation).toMatchObject({ mode: 'specific', browser_type: 'chrome' })
 
-    clickTab('HTTP Transport')
-    const sessionCacheTab = Array.from(container.querySelectorAll('[role="tab"]'))
-      .find(tab => (tab.textContent || '').startsWith('Session & Cache'))
-    expect(sessionCacheTab).toBeTruthy()
-    act(() => sessionCacheTab!.dispatchEvent(new MouseEvent('click', { bubbles: true })))
+    // HTTP session and cache sits beside Browser emulation in the same group.
+    expect(httpSubsections()).toContain('session_cache')
     act(() => setSelectValue(findLabeledControl<HTMLSelectElement>('Enable HTTP response cache', 'select'), 'true'))
     const cacheWritten = onChange.mock.calls[onChange.mock.calls.length - 1]?.[1]
     expect(cacheWritten?.http).toMatchObject({ cache_enabled: true })
@@ -2085,11 +2098,11 @@ describe('RuntimeSettingsGroupEditor', () => {
         <RuntimeSettingsGroupEditor groups={GROUPS} focusedIndex={1} onFocusChange={() => {}} overrides={[undefined, undefined]} onChange={() => {}} onApplyToGroups={() => {}} />,
       )
     })
-    expect(tabLabels()).not.toContain('Browser Emulation')
+    expect(panelsIn('protocol_behavior_session')).not.toContain('browser_emulation')
   })
 
   it('shows the Browser emulation sub-tab only for browser groups', () => {
-    const subTabLabels = () => Array.from(container.querySelectorAll('.http-transport-tab')).map(b => (b.textContent || '').trim())
+    const subTabLabels = () => Array.from(container.querySelectorAll('[data-http-subtab-panel] .runtime-group-subsection-heading')).map(b => (b.firstChild?.textContent || '').trim())
     // http group → no Browser emulation sub-tab.
     act(() => {
       root.render(
@@ -2272,10 +2285,7 @@ describe('RuntimeSettingsGroupEditor', () => {
         />,
       )
     })
-    clickTab('HTTP Transport')
-    const sessionCacheTab = Array.from(container.querySelectorAll('[role="tab"]'))
-      .find(tab => (tab.textContent || '').startsWith('Session & Cache'))
-    act(() => sessionCacheTab!.dispatchEvent(new MouseEvent('click', { bubbles: true })))
+    clickTab('Session & Cache')
     const cacheOverride = findLabeledControl<HTMLSelectElement>('Enable HTTP response cache', 'select')
     expect(cacheOverride.value).toBe('')
     expect(cacheOverride.options[0].textContent).toBe('Inherit (Enabled)')

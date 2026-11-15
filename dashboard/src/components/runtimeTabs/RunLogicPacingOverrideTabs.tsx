@@ -12,7 +12,7 @@ import {
 } from '../runtime-settings/scenarioOverrideOptions'
 import { editorRuntimeFieldLabel as catalogLabel } from '../runtime-settings/effectiveRuntimeSummaryModel'
 import { TriStateOverrideSelect } from '../runtime-settings/ScenarioOverrideFields'
-import { inheritedPlaceholder as inh } from '../runtimeFieldParsers'
+import { inheritLabel, inheritedPlaceholder as inh } from '../runtimeFieldParsers'
 import { EMPTY_RUNTIME_DRAFT, applyRuntimeOverrideEdit, resetOverrideField, setOverrideField } from '../runtimeSettingsModel'
 import { formatMillisecondsAsSecondsValue } from '../runtimeTiming'
 import { canonicalPacingType } from '../runtimeWorkspaceModel'
@@ -254,7 +254,7 @@ export function PacingOverrideTab({ ctx, effective, inherited, openWorkload, use
                   step={1}
                   aria-label={catalogLabel('pacing.seed')}
                   value={overridden('pacing.seed') ? String(overrideValue('pacing.seed') ?? '') : ''}
-                  placeholder={inh(inheritedPacingExt.seed, 'Random each run')}
+                  placeholder={inh(inheritedPacingExt.seed, 'Inherit (random each run)')}
                   onChange={event => {
                     // Any number, 0 included, fixes the arrival sequence.
                     const parsed = Math.trunc(Number(event.target.value))
@@ -371,7 +371,7 @@ export function RunLogicOverrideTab({ ctx, effective, inherited, inheritedIterat
               min={0}
               value={draft.run_logic?.iterations ?? draft.iterations ?? ''}
               onChange={event => patchRunLogic({ iterations: event.target.value === '' ? undefined : Number(event.target.value) })}
-              placeholder={inh(inheritedIterations, 'Duration-driven')}
+              placeholder={inh(inheritedIterations, 'Inherit (duration-driven)')}
             />
           </label>
         ))}
@@ -379,7 +379,7 @@ export function RunLogicOverrideTab({ ctx, effective, inherited, inheritedIterat
           <label>
             <span>{catalogLabel('run_logic.auto_transactions')}</span>
             <select className="settings-input" value={draft.run_logic?.auto_transactions ?? draft.auto_transactions ?? ''} onChange={event => patchRunLogic({ auto_transactions: event.target.value || undefined })}>
-              <option value="">Inherit</option>
+              <option value="">{inheritLabel(inheritedRunLogic.auto_transactions)}</option>
               {AUTO_TRANSACTIONS_OPTIONS.map(option => <option key={option.value} value={option.value}>{option.label}</option>)}
             </select>
           </label>
@@ -388,7 +388,7 @@ export function RunLogicOverrideTab({ ctx, effective, inherited, inheritedIterat
           <label>
             <span>{catalogLabel('run_logic.workload_model')}</span>
             <select className="settings-input" value={draft.run_logic?.workload_model || ''} onChange={event => setWorkloadModel(event.target.value || undefined)}>
-              <option value="">Inherit</option>
+              <option value="">{inheritLabel(inheritedRunLogic.workload_model)}</option>
               {WORKLOAD_MODEL_OPTIONS.map(option => <option key={option.value} value={option.value}>{option.label}</option>)}
             </select>
           </label>
@@ -401,7 +401,7 @@ export function RunLogicOverrideTab({ ctx, effective, inherited, inheritedIterat
               type="number"
               min={0}
               value={overridden('run_logic.max_in_flight') ? String(overrideValue('run_logic.max_in_flight') ?? '') : ''}
-              placeholder={inh(inheritedRunLogic.max_in_flight, '0 (engine-derived limit)')}
+              placeholder={inh(inheritedRunLogic.max_in_flight, 'Inherit (engine-derived limit)')}
               onChange={event => patchRunLogic({ max_in_flight: event.target.value === '' ? undefined : Math.max(0, Math.trunc(Number(event.target.value) || 0)) })}
             />
           </label>

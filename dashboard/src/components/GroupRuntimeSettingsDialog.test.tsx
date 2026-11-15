@@ -5,6 +5,7 @@ import { createRoot, type Root } from 'react-dom/client'
 import { afterEach, beforeEach, describe, expect, it, vi } from 'vitest'
 
 import GroupRuntimeSettingsDialog from './GroupRuntimeSettingsDialog'
+import { findInRuntimeGroups, runtimeLabelVariants, runtimePanelButton } from './runtimeTabs/groupEditorTestNavigation'
 import {
   changedRuntimeFieldKeys,
   effectiveRuntimeFieldValue,
@@ -108,7 +109,7 @@ describe('GroupRuntimeSettingsDialog', () => {
     await act(async () => root.render(<GroupRuntimeSettingsDialog testId="results-run" groupName="HTTP" onClose={() => {}} onSaved={() => {}} />))
     await flush()
     const dialog = document.querySelector('.group-run-settings-dialog') as HTMLElement
-    const errorTab = Array.from(dialog.querySelectorAll('button')).find(button => button.textContent?.trim() === 'Error Handling') as HTMLButtonElement
+    const errorTab = runtimePanelButton(dialog, 'Error Handling')
     await act(async () => errorTab.click())
     const field = (name: string) => Array.from(dialog.querySelectorAll('label')).find(label => label.textContent?.includes(name))!
     const capture = field('Exchange capture').querySelector('select')!
@@ -204,9 +205,8 @@ describe('GroupRuntimeSettingsDialog', () => {
     await act(async () => root.render(<GroupRuntimeSettingsDialog testId="kafka-run" groupName="Orders" onClose={() => {}} onSaved={() => {}} />))
     await flush()
     const dialog = document.querySelector('.group-run-settings-dialog') as HTMLElement
-    const kafkaTab = Array.from(dialog.querySelectorAll<HTMLButtonElement>('[role="tab"]')).find(tab => (tab.textContent || '').trim() === 'Kafka')
-    if (kafkaTab) { await act(async () => kafkaTab.click()); await flush() }
-    const input = Array.from(dialog.querySelectorAll('label')).find(label => label.querySelector('span')?.textContent === 'Kafka client ID')?.querySelector('input')
+    // Inside the Kafka sub-section the protocol name is not repeated.
+    const input = findInRuntimeGroups(dialog, () => Array.from(dialog.querySelectorAll('label')).find(label => label.querySelector('span')?.textContent === 'Client ID')?.querySelector('input'))
     expect(input?.value).toBe('orders')
     await act(async () => { Object.getOwnPropertyDescriptor(HTMLInputElement.prototype, 'value')!.set!.call(input, 'changed'); input!.dispatchEvent(new Event('input', { bubbles: true })) })
     await act(async () => Array.from(dialog.querySelectorAll('button')).find(button => button.textContent?.includes('Save to run'))!.click())
@@ -229,14 +229,17 @@ describe('GroupRuntimeSettingsDialog', () => {
   }
 
   async function openTab(dialog: HTMLElement, label: string) {
-    const tab = Array.from(dialog.querySelectorAll<HTMLButtonElement>('[role="tab"]')).find(candidate => (candidate.textContent || '').trim() === label)
-    expect(tab, `${label} tab`).toBeTruthy()
-    await act(async () => tab!.click())
+    const tab = runtimePanelButton(dialog, label)
+    await act(async () => tab.click())
     await flush()
   }
 
+  /** An input by its label, in the canonical group that shows it. */
   function labeledInput(dialog: HTMLElement, label: string): HTMLInputElement | undefined {
-    return Array.from(dialog.querySelectorAll('label')).find(candidate => candidate.querySelector('span')?.textContent === label)?.querySelector('input') ?? undefined
+    const names = runtimeLabelVariants(label)
+    // A number label carries its unit ("… (ms)").
+    const named = (text: string) => names.some(name => text === name || text.startsWith(`${name} (`))
+    return findInRuntimeGroups(dialog, () => Array.from(dialog.querySelectorAll('label')).find(candidate => named(candidate.querySelector('span')?.textContent ?? ''))?.querySelector('input')) ?? undefined
   }
 
   async function typeInto(input: HTMLInputElement, value: string) {
@@ -302,7 +305,7 @@ describe('GroupRuntimeSettingsDialog', () => {
     await flush()
     const dialog = document.querySelector('.group-run-settings-dialog') as HTMLElement
     await openTab(dialog, 'Kafka')
-    const reset = Array.from(dialog.querySelectorAll<HTMLButtonElement>('button')).find(button => /reset|clear/i.test(button.getAttribute('aria-label') || '') && /Kafka client ID/.test(button.getAttribute('aria-label') || ''))
+    const reset = findInRuntimeGroups(dialog, () => Array.from(dialog.querySelectorAll<HTMLButtonElement>('button')).find(button => /reset|clear/i.test(button.getAttribute('aria-label') || '') && /Client ID/.test(button.getAttribute('aria-label') || '')))
     expect(reset).toBeTruthy()
     await act(async () => reset!.click())
     await clickSave(dialog)
@@ -353,7 +356,7 @@ describe('GroupRuntimeSettingsDialog', () => {
     await openTab(dialog, 'Kafka')
     const topic = labeledInput(dialog, 'Default Kafka topic')!
     const clientId = labeledInput(dialog, 'Kafka client ID')!
-    expect([topic.value || topic.placeholder, clientId.value || clientId.placeholder]).toEqual(['orders', 'script-client'])
+    expect([topic.value || topic.placeholder, clientId.value || clientId.placeholder]).toEqual(['Inherit (orders)', 'Inherit (script-client)'])
     await clickSave(dialog)
     expect(patched).toBe(false)
     expect(dialog.textContent).toContain('No changes to save.')
@@ -423,17 +426,14 @@ describe('GroupRuntimeSettingsDialog', () => {
   })
 
   function tabByLabel(dialog: HTMLElement, label: string) {
-    const tab = Array.from(dialog.querySelectorAll('[role="tab"]')).find(candidate =>
-      (candidate.textContent || '').trim() === label || (candidate.querySelector('span')?.textContent || '').trim() === label,
-    ) as HTMLButtonElement | undefined
-    if (!tab) throw new Error(`runtime tab not found: ${label}`)
-    return tab
+    return runtimePanelButton(dialog, label)
   }
 
   function labelledControl<T extends HTMLElement>(dialog: HTMLElement, labelText: string, selector: string): T {
-    const label = Array.from(dialog.querySelectorAll('label')).find(candidate =>
-      Array.from(candidate.querySelectorAll(':scope > span')).some(span => (span.textContent || '').trim() === labelText),
-    )
+    const names = runtimeLabelVariants(labelText)
+    const label = findInRuntimeGroups(dialog, () => Array.from(dialog.querySelectorAll('label')).find(candidate =>
+      Array.from(candidate.querySelectorAll(':scope > span')).some(span => names.includes((span.textContent || '').trim())),
+    ))
     const found = label?.querySelector(selector) as T | null
     if (!found) throw new Error(`control not found for label: ${labelText}`)
     return found
@@ -551,7 +551,7 @@ describe('GroupRuntimeSettingsDialog', () => {
     expect(dialog.textContent).not.toContain('Read-only')
     // The per-group runtime editor is mounted in editable mode with the
     // single-target framing: no cross-group apply affordance, no focus picker.
-    expect(dialog.querySelector('.runtime-override-tabs')).not.toBeNull()
+    expect(dialog.querySelector('[data-testid="runtime-settings-canonical-groups"]')).not.toBeNull()
     expect(dialog.textContent).toContain('Run overrides')
     // The apply row is a div; the WebSocket callback-interval label reuses its
     // class, and the run has no script steps here, so that row is offered.
@@ -660,7 +660,7 @@ describe('GroupRuntimeSettingsDialog', () => {
 
     const dialog = document.querySelector('.group-run-settings-dialog') as HTMLElement
     // Edit pacing through the editor's Iteration Pacing tab so the draft dirties.
-    const pacingTab = Array.from(dialog.querySelectorAll('button')).find(button => button.textContent?.trim() === 'Iteration Pacing') as HTMLButtonElement
+    const pacingTab = runtimePanelButton(dialog, 'Iteration Pacing')
     await act(async () => {
       pacingTab.click()
     })
@@ -685,7 +685,7 @@ describe('GroupRuntimeSettingsDialog', () => {
     expect(patchBody?.expected_revision).toBe('sha256:runtime-v1')
     // The rejection is shown, the editor stays mounted, and the edited value survives.
     expect(dialog.textContent).toContain('runtime settings blocked')
-    expect(dialog.querySelector('.runtime-override-tabs')).not.toBeNull()
+    expect(dialog.querySelector('[data-testid="runtime-settings-canonical-groups"]')).not.toBeNull()
     const survivingInput = Array.from(dialog.querySelectorAll('label'))
       .find(label => label.textContent?.includes('Post-iteration delay (seconds)'))
       ?.querySelector('input') as HTMLInputElement | undefined
@@ -730,8 +730,7 @@ describe('GroupRuntimeSettingsDialog', () => {
     await flush()
 
     const dialog = document.querySelector('.group-run-settings-dialog') as HTMLElement
-    const pacingTab = Array.from(dialog.querySelectorAll('button'))
-      .find(button => button.textContent?.trim() === 'Iteration Pacing') as HTMLButtonElement
+    const pacingTab = runtimePanelButton(dialog, 'Iteration Pacing')
     await act(async () => {
       pacingTab.click()
     })
@@ -799,8 +798,7 @@ describe('GroupRuntimeSettingsDialog', () => {
     await flush()
 
     const dialog = document.querySelector('.group-run-settings-dialog') as HTMLElement
-    const pacingTab = Array.from(dialog.querySelectorAll('button'))
-      .find(button => button.textContent?.trim() === 'Iteration Pacing') as HTMLButtonElement
+    const pacingTab = runtimePanelButton(dialog, 'Iteration Pacing')
     await act(async () => {
       pacingTab.click()
     })

@@ -5,6 +5,7 @@ import { createRoot, type Root } from 'react-dom/client'
 import { afterEach, beforeEach, describe, expect, it } from 'vitest'
 
 import RuntimeSettingsGroupEditor, { type RuntimeEditorGroup } from './RuntimeSettingsGroupEditor'
+import { findInRuntimeGroups, openRuntimePanel, shownRuntimePanels, shownRuntimeView } from './runtimeTabs/groupEditorTestNavigation'
 import { type RuntimeSettingsOverride, type ScenarioRuntimeSettingsDraft } from '../types'
 import { type ScriptConfig } from '../types/scripts'
 import { runtimeDraftFromOverride } from './runtimeSettingsModel'
@@ -77,33 +78,20 @@ function payload() {
 }
 
 function clickTab(label: string) {
-  // HTTP sub-tabs carry a count after their label span.
-  const tab = Array.from(container.querySelectorAll('[role="tab"]')).find(b =>
-    (b.textContent || '').trim() === label || (b.querySelector('span')?.textContent || '').trim() === label,
-  ) as HTMLButtonElement | undefined
-  if (!tab) throw new Error(`runtime tab not found: ${label}`)
-  act(() => tab.dispatchEvent(new MouseEvent('click', { bubbles: true })))
-}
-
-function activeTabLabel(): string {
-  return (container.querySelector('.runtime-override-tabs [role="tab"][aria-selected="true"]')?.textContent || '').trim()
-}
-
-function activeHttpSubTab(): string {
-  return (container.querySelector('.http-transport-tabs [role="tab"][aria-selected="true"]')?.textContent || '').trim()
+  openRuntimePanel(container, label)
 }
 
 function control<T extends HTMLElement>(labelText: string, selector: string): T {
-  const label = Array.from(container.querySelectorAll('label')).find(candidate =>
+  const label = findInRuntimeGroups(container, () => Array.from(container.querySelectorAll('label')).find(candidate =>
     Array.from(candidate.querySelectorAll(':scope > span')).some(span => (span.textContent || '').trim() === labelText),
-  )
+  ))
   const found = label?.querySelector(selector) as T | null
   if (!found) throw new Error(`control not found for label: ${labelText}`)
   return found
 }
 
 function fieldFor(path: string): HTMLElement {
-  const found = container.querySelector(`.runtime-override-field[data-override-path="${path}"]`) as HTMLElement | null
+  const found = findInRuntimeGroups(container, () => container.querySelector<HTMLElement>(`.runtime-override-field[data-override-path="${path}"]`))
   if (!found) throw new Error(`override field not found: ${path}`)
   return found
 }
@@ -164,17 +152,22 @@ describe('RuntimeSettingsGroupEditor canonical rail', () => {
     const pills = Array.from(container.querySelectorAll('[data-testid^="runtime-settings-canonical-group-"][data-canonical-group]')).map(pill => pill.getAttribute('data-canonical-group'))
     expect(pills).toEqual(['target_identity', 'run_logic_pacing', 'think_time', 'transport_connections', 'security_proxy_auth', 'protocol_behavior_session', 'errors_logging_diagnostics'])
 
+    // A pill shows its group: the HTTP TLS, proxy and authentication sub-sections for Security.
     click(container.querySelector('[data-testid="runtime-settings-canonical-group-security_proxy_auth"]')!)
-    expect(activeTabLabel()).toBe('HTTP Transport')
-    expect(activeHttpSubTab()).toBe('TLS / SSL')
+    expect(shownRuntimeView(container)).toBe('security_proxy_auth')
+    expect(Array.from(container.querySelectorAll('[data-http-subtab-panel]')).map(panel => panel.getAttribute('data-http-subtab-panel'))).toEqual(['tls', 'proxy', 'authentication'])
     expect(container.querySelector('[data-testid="runtime-settings-canonical-group-security_proxy_auth"]')?.getAttribute('aria-pressed')).toBe('true')
 
     click(container.querySelector('[data-testid="runtime-settings-canonical-group-errors_logging_diagnostics"]')!)
-    expect(activeTabLabel()).toBe('Error Handling')
+    expect(shownRuntimePanels(container)).toEqual(['error_handling'])
+    // The group's script steps are unknown, so its WebSocket settings are offered too.
     click(container.querySelector('[data-testid="runtime-settings-canonical-group-target_identity"]')!)
-    expect(activeTabLabel()).toBe('Target & identity')
+    expect(shownRuntimePanels(container)).toEqual(['target', 'websocket'])
 
-    // The existing tabs still drive the editor, and the active pill follows them.
+    // Summary is the entry before the groups; while it shows, no pill is active.
+    click(container.querySelector('[data-testid="runtime-editor-summary-entry"]')!)
+    expect(container.querySelector('.runtime-override-summary')).toBeTruthy()
+    expect(container.querySelector('.runtime-canonical-group-pill.active[data-canonical-group]')).toBeNull()
     clickTab('Think Time')
     expect(container.querySelector('[data-testid="runtime-settings-canonical-group-think_time"]')?.getAttribute('aria-pressed')).toBe('true')
   })
@@ -183,7 +176,9 @@ describe('RuntimeSettingsGroupEditor canonical rail', () => {
     mount({ group: HTTP_GROUP, initial: runtimeDraftFromOverride({ http: { request_timeout_ms: 5000, connect_timeout_ms: 1000 }, override_fields: ['http.request_timeout_ms', 'http.connect_timeout_ms'] }) })
     expect(container.querySelector('[data-testid="runtime-settings-canonical-group-overrides-transport_connections"]')?.textContent).toBe('2 overrides')
     click(container.querySelector('[data-testid="runtime-settings-canonical-group-transport_connections"]')!)
-    expect(activeHttpSubTab()).toBe('Timeouts')
+    expect(shownRuntimeView(container)).toBe('transport_connections')
+    // The pill stood for the overridden timeouts: the first one takes focus.
+    expect(document.activeElement?.closest('[data-http-subtab-panel]')?.getAttribute('data-http-subtab-panel')).toBe('timeouts')
   })
 })
 
@@ -192,7 +187,7 @@ describe('RuntimeSettingsGroupEditor override fields', () => {
     mount({ group: HTTP_GROUP })
     clickTab('Target & identity')
     const input = control<HTMLInputElement>('Base URL', 'input')
-    expect(input.placeholder).toBe('https://script.example.com')
+    expect(input.placeholder).toBe('Inherit (https://script.example.com)')
     expect(badgeText('base_url')).toBe('Script default')
     setInput(input, 'https://staging.example.com')
     expect(payload()).toEqual({ base_url: 'https://staging.example.com', override_fields: ['base_url'] })
@@ -227,12 +222,21 @@ describe('RuntimeSettingsGroupEditor override fields', () => {
   })
 
   it('shows the SOAP tab only where a member script uses SOAP', () => {
+    const panels = (groupId: string) => {
+      openRuntimePanel(container, groupId)
+      return shownRuntimePanels(container)
+    }
     mount({ group: HTTP_GROUP })
-    expect(Array.from(container.querySelectorAll('[role="tab"]')).map(tab => tab.textContent)).not.toContain('SOAP')
+    expect(panels('protocol_behavior_session')).not.toContain('soap')
+    expect(panels('security_proxy_auth')).not.toContain('soap')
     act(() => root.unmount())
     root = createRoot(container)
     mount({ group: { name: 'Scenario defaults', scriptId: 'defaults' }, applicableProtocols: ['http', 'soap'] })
-    expect(Array.from(container.querySelectorAll('[role="tab"]')).map(tab => tab.textContent)).toContain('SOAP')
+    // The envelope is protocol behavior; WS-Security sits with the other security settings.
+    expect(panels('protocol_behavior_session')).toContain('soap')
+    expect(container.querySelector('[data-soap-part="envelope"]')).toBeTruthy()
+    expect(panels('security_proxy_auth')).toContain('soap')
+    expect(container.querySelector('[data-soap-part="ws_security"]')).toBeTruthy()
   })
 
   it('edits SOAP version, fault handling, namespaces and WS-Security as listed paths', () => {
@@ -279,7 +283,7 @@ describe('RuntimeSettingsGroupEditor override fields', () => {
       'soap.ws_security.timestamp.ttl_seconds',
     ])
     // The script's username keeps applying.
-    expect(control<HTMLInputElement>('WS-Security username', 'input').placeholder).toBe('svc')
+    expect(control<HTMLInputElement>('WS-Security username', 'input').placeholder).toBe('Inherit (svc)')
   })
 
   it('says when no timestamp is inherited, refuses a 0 TTL, and warns when token overrides lack a username', () => {
@@ -1100,7 +1104,7 @@ describe('RuntimeSettingsGroupEditor v1 section credentials', () => {
     for (const label of ['Authentication password', 'Bearer token', 'Authentication username']) {
       expect(control<HTMLInputElement>(label, 'input').placeholder).toBe('Cleared')
     }
-    expect(Array.from(container.querySelectorAll('button')).some(b => (b.textContent || '').trim() === 'Override with no value')).toBe(false)
+    expect(Array.from(container.querySelectorAll('[data-http-subtab-panel="authentication"] button')).some(b => (b.textContent || '').trim() === 'Override with no value')).toBe(false)
   }
 
   it('reads credentials a v1 http row omits as Cleared, not inherited', () => {

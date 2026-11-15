@@ -152,7 +152,7 @@ export function SecretOverrideInput({ label, ariaLabel, value, inheritsValue, on
       ? 'Cleared'
       : inheritsValue
         ? 'Inherit (set by a lower layer)'
-        : 'Inherit'
+        : 'Inherit (not set)'
   return (
     <label>
       <span>{label}</span>

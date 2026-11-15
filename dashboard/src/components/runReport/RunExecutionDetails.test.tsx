@@ -86,6 +86,20 @@ describe('RunExecutionDetails load timeline', () => {
     expect(container.querySelector('[aria-label="Execution load timeline"]')?.textContent).toContain('do not say when, so the plan is drawn without the pause')
   })
 
+  it('gives each group a labelled runtime settings section, by canonical group, linked from its row', async () => {
+    const withOverrides = { ...run, groups: [{ ...run.groups![0], runtime_settings: { http: { request_timeout_ms: 45000 }, override_fields: ['http.request_timeout_ms'] } }] } as unknown as TestSummary
+    await act(async () => root.render(<RunExecutionDetails test={withOverrides} report={null} history={[]} manifestModel={manifestModel} />))
+    // No disclosure inside a table cell.
+    expect(container.querySelector('.run-execution-groups details')).toBeNull()
+    const link = container.querySelector<HTMLAnchorElement>('.run-execution-groups a')
+    expect(link?.textContent).toBe('Runtime settings')
+    const section = container.querySelector(`[id="${link!.getAttribute('href')!.slice(1)}"]`)
+    expect(section?.getAttribute('aria-label')).toBe('Browse runtime settings')
+    expect(section?.querySelector('h3')?.textContent).toBe('Browse')
+    expect(section?.closest('[aria-label="Group runtime settings"]')).toBeTruthy()
+    expect(section?.querySelector('[data-canonical-group="transport_connections"]')).toBeTruthy()
+  })
+
   it('keeps the telemetry receipt with the manifest on Execution, and in view on the evidence tabs', async () => {
     const withManifest = { ...(manifestModel as object), manifest: { telemetry_policy: {}, runtime_changes: [] } } as never
     await act(async () => root.render(<RunExecutionDetails test={run} report={null} history={[]} manifestModel={withManifest} />))
@@ -119,7 +133,7 @@ describe('RunExecutionDetails load timeline', () => {
     } } as never
     await act(async () => root.render(<RunExecutionDetails test={record} report={null} history={[]} manifestModel={immutable} />))
 
-    const groups = container.querySelector('[aria-label="Execution groups"]')
+    const groups = container.querySelector('[aria-label="Group runtime settings"]')
     expect(groups).toBeTruthy()
     if (!groups) return
     const view = groups.querySelector('[data-testid="effective-runtime-settings"]')
@@ -131,10 +145,12 @@ describe('RunExecutionDetails load timeline', () => {
     expect(row('http.tls.max_version')?.textContent).toContain('1.2')
     expect(row('soap.fault_handling.fail_on_fault')?.getAttribute('data-provenance')).toBe('group_override')
     expect(row('soap.ws_security.username_token.password')?.textContent).toContain('Stored secret (hidden)')
-    // Under the panel's h2: the block is an h3 and its categories h4, so no heading level is skipped.
-    expect(view.querySelector('h3')?.textContent).toBe('Runtime overrides')
-    expect(view.querySelectorAll('h4').length).toBe(view.querySelectorAll('[data-canonical-group]').length)
-    expect(view.querySelector('h2, h5, h6')).toBeNull()
+    // Under the panel's h2 and the group's h3: the block is an h4 and its
+    // categories h5, so no heading level is skipped.
+    expect(view.closest('[aria-label="Orders runtime settings"]')?.querySelector('h3')?.textContent).toBe('Orders')
+    expect(view.querySelector('h4')?.textContent).toBe('Runtime overrides')
+    expect(view.querySelectorAll('h5').length).toBe(view.querySelectorAll('[data-canonical-group]').length)
+    expect(view.querySelector('h2, h3, h6')).toBeNull()
     expect(view.querySelector('section, [role="region"]')).toBeNull()
     expect(view.textContent).not.toContain('later.example.test')
     expect(view.textContent).not.toContain('[REDACTED]')

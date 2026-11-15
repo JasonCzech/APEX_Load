@@ -293,7 +293,7 @@ export default function BrowserReplayDebugger({
           <h4>{mainVariant ? 'Browser Replay Cockpit' : 'Browser Debugger'}</h4>
           <p>{pageURL || sessionId || 'Waiting for the first browser event'}</p>
           {mainVariant && runtimeChips.length > 0 && (
-            <details><summary>Replay runtime</summary><div className="browser-debugger-runtime-chips" aria-label="Replay Runtime">
+            <details><summary>Replay runtime</summary><div className="browser-debugger-runtime-chips" aria-label="Replay runtime">
               {runtimeChips.map(chip => <span key={chip}>{chip}</span>)}
             </div></details>
           )}

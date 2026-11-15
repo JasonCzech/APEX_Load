@@ -6,6 +6,7 @@ import { ApiError } from '../hooks/apiClient'
 import { afterEach, beforeEach, describe, expect, it, vi } from 'vitest'
 
 import CreateTestModal from './CreateTestModal'
+import { runtimePanelButton } from './runtimeTabs/groupEditorTestNavigation'
 import { hasGoalModeConfiguration, validateGoalConfig } from './goalConfigValidation'
 import { NavigationGuardProvider } from '../hooks/NavigationGuardRoot'
 import { useNavigationGuard, useNavigationGuardRunner } from '../hooks/NavigationGuardProvider'
@@ -138,10 +139,7 @@ describe('CreateTestModal', () => {
 
     // The test-level overrides mount the shared runtime editor: drive its tabs.
     const clickRuntimeTab = async (label: string) => {
-      const tab = Array.from(container.querySelectorAll('button[role="tab"]')).find(
-        button => button.textContent?.trim() === label,
-      ) as HTMLButtonElement | undefined
-      expect(tab, `runtime tab ${label}`).toBeDefined()
+      const tab = runtimePanelButton(container, label)
       await act(async () => {
         tab?.dispatchEvent(new MouseEvent('click', { bubbles: true }))
       })
@@ -246,7 +244,7 @@ describe('CreateTestModal', () => {
     await act(async () => { open.click() })
     const drawer = document.querySelector('[data-testid="create-test-group-runtime-dialog"]') as HTMLElement
     expect(drawer).toBeTruthy()
-    const tab = Array.from(drawer.querySelectorAll('button[role="tab"]')).find(button => button.textContent?.trim() === 'Iteration Pacing') as HTMLButtonElement
+    const tab = runtimePanelButton(drawer, 'Iteration Pacing')
     await act(async () => { tab.click() })
     const pacing = Array.from(drawer.querySelectorAll('label')).find(label => label.textContent?.includes('Pacing mode'))?.querySelector('select') as HTMLSelectElement
     await act(async () => { pacing.value = 'fixed_delay'; pacing.dispatchEvent(new Event('change', { bubbles: true })) })
@@ -301,7 +299,7 @@ describe('CreateTestModal', () => {
 
     it('keeps both the drawer edit and the runtime iteration', async () => {
       const drawer = await openDrawer()
-      await clickIn(drawer, 'Iteration Pacing')
+      await act(async () => { runtimePanelButton(drawer, 'Iteration Pacing').click() })
       await editPacing(drawer)
       const group = await applyAndSubmit(drawer)
       expect(group.runtime_settings?.override_fields).toEqual(['run_logic.iterations', 'log.level', 'pacing.type'])
@@ -315,7 +313,7 @@ describe('CreateTestModal', () => {
     it('resets the iteration alongside another drawer edit and keeps the other override', async () => {
       const drawer = await openDrawer()
       await clickIn(drawer, 'Clear Iterations per VUser override')
-      await clickIn(drawer, 'Iteration Pacing')
+      await act(async () => { runtimePanelButton(drawer, 'Iteration Pacing').click() })
       await editPacing(drawer)
       const group = await applyAndSubmit(drawer)
       expect(group.runtime_settings?.override_fields).toEqual(['log.level', 'pacing.type'])

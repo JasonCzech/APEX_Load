@@ -5,6 +5,7 @@ import { createRoot, Root } from 'react-dom/client'
 import { afterEach, beforeEach, describe, expect, it, onTestFinished, vi } from 'vitest'
 
 import NewTestPage from './NewTestPage'
+import { runtimePanelButton } from './runtimeTabs/groupEditorTestNavigation'
 import { CLEARABLE_RUNTIME_SECTIONS, type ClearableRuntimeSection } from './newTestRunModel'
 import { pacingFromEdit } from './pacingEditModel'
 import { resolveRuntimeOverrideFields } from './runtimeSettingsModel'
@@ -2714,9 +2715,8 @@ describe('NewTestPage', () => {
       await act(async () => { (modal.querySelector('[data-testid="run-group-open-full-runtime"]') as HTMLButtonElement).click() })
       await flushPromises()
       const editor = document.querySelector('[data-testid="run-group-runtime-editor"]') as HTMLElement
-      const tab = Array.from(editor.querySelectorAll<HTMLButtonElement>('[role="tab"]')).find(candidate => (candidate.textContent || '').trim() === 'Iteration Pacing')
-      expect(tab).toBeDefined()
-      await act(async () => { tab!.click() })
+      const tab = runtimePanelButton(editor, 'Iteration Pacing')
+      await act(async () => { tab.click() })
       return editor
     }
 

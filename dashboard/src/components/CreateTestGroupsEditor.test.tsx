@@ -5,6 +5,7 @@ import { createRoot, Root } from 'react-dom/client'
 import { afterEach, beforeEach, describe, expect, it, vi } from 'vitest'
 
 import CreateTestGroupsEditor from './CreateTestGroupsEditor'
+import { allRuntimePanelLabels, runtimePanelButton } from './runtimeTabs/groupEditorTestNavigation'
 import { clampVUsersForRole, validateAggregateVUserDemand } from './observerGroupModel'
 import { type LoadStageDraft, type ScenarioDraftGroup, type StoredScript } from '../types'
 
@@ -461,7 +462,7 @@ describe('CreateTestGroupsEditor', () => {
     })
 
     it('offers the WebSocket tab when the fetched HTTP script runs ws_* steps', async () => {
-      const tabs = () => Array.from(dialog()!.querySelectorAll('[role="tab"]')).map(tab => (tab.textContent || '').trim())
+      const tabs = () => allRuntimePanelLabels(dialog()!)
       const renderEditor = async () => {
         await act(async () => {
           root.render(
@@ -589,9 +590,8 @@ describe('CreateTestGroupsEditor', () => {
 
     async function openPacingTab() {
       await click(container, 'Runtime settings for Buyers')
-      const tab = Array.from(dialog()!.querySelectorAll<HTMLButtonElement>('[role="tab"]')).find(candidate => (candidate.textContent || '').trim() === 'Iteration Pacing')
-      expect(tab).toBeDefined()
-      await act(async () => tab!.click())
+      const tab = runtimePanelButton(dialog()!, 'Iteration Pacing')
+      await act(async () => tab.click())
     }
 
     it('hides the LLM quota override for a group whose script runs no LLM actions', async () => {

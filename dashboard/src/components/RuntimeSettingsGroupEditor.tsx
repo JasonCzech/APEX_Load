@@ -1,6 +1,4 @@
-import TabList from './ux/TabList'
-import { handleTabKey } from './tabKeyboard'
-import { useEffect, useId, useMemo, useRef, useState, type ReactNode } from 'react'
+import { useEffect, useMemo, useRef, useState, type ReactNode } from 'react'
 
 import { type RuntimeSettingsOverride, type ScenarioRuntimeSettingsDraft } from '../types'
 import { type ScriptActionDefinition, type ScriptConfig } from '../types/scripts'
@@ -51,21 +49,20 @@ import { PacingOverrideTab, RunLogicOverrideTab, type ExtendedPacing } from './r
 import TargetIdentityOverrideTab from './runtimeTabs/TargetIdentityOverrideTab'
 import ThinkTimeOverrideTab from './runtimeTabs/ThinkTimeOverrideTab'
 import { HTTP_CACHE_PATHS, type RuntimeOverrideTabContext } from './runtimeTabs/runtimeOverrideTabContext'
-import { renderProtocolOverrideFields } from './runtimeTabs/ProtocolOverrideTab'
+import { protocolOverrideSectionGroups, renderProtocolOverrideFields } from './runtimeTabs/ProtocolOverrideTab'
 import { PROTOCOL_OVERRIDE_TAB_LABELS } from './runtime-settings/protocolOverrideFieldSpecs'
-import { runtimeConfigField } from '../types/generated/runtimeConfigCatalog'
+import { RUNTIME_CONFIG_FIELDS, runtimeConfigField } from '../types/generated/runtimeConfigCatalog'
 import { type RuntimeProtocolSectionKey } from '../types/runtimeSettings'
 import { canonicalWorkloadModel } from './runtimeWorkspaceModel'
-import { baseUrlFieldLabel, formatScriptProtocolLabel, scriptHasLLMActions, type HTTPTransportTabId, type RuntimeSettingsSectionId } from './scriptEditorRuntimeSettingsModel'
+import { baseUrlFieldLabel, formatScriptProtocolLabel, scriptHasLLMActions, type HTTPTransportTabId } from './scriptEditorRuntimeSettingsModel'
 import { CanonicalRuntimeGroupRail } from './runtime-settings/CanonicalRuntimeGroupRail'
-import { focusRuntimeSettingControl, scrollToCanonicalGroupBlock } from './runtime-settings/focusRuntimeSettingControl'
+import { focusRuntimeSettingControl } from './runtime-settings/focusRuntimeSettingControl'
 import {
   catalogFieldsForProtocol,
-  getCanonicalGroupDestinationForPaths,
-  getCanonicalGroupForSection,
+  getCanonicalGroupForPath,
+  getCanonicalRuntimeGroup,
   getRuntimeFieldLocation,
   isHttpLikeRuntimeProtocol,
-  isSharedRuntimePanel,
   normalizeRuntimeProtocol,
   type CanonicalCatalogFieldRef,
   type CanonicalRuntimeGroupId,
@@ -79,7 +76,6 @@ import {
 import { provenanceLabel } from './runtime-settings/scenarioOverrideValues'
 import { AfterInlineFields } from './runtime-settings/AfterInlineFields'
 import { createInlineOverridePaths } from './runtime-settings/inlineOverridePaths'
-import { useCanonicalGroupPin } from './runtime-settings/useCanonicalGroupPin'
 import { editorRuntimeFieldLabel as catalogLabel } from './runtime-settings/effectiveRuntimeSummaryModel'
 
 export interface RuntimeEditorGroup {
@@ -138,10 +134,25 @@ export interface RuntimeSettingsGroupEditorProps {
   scopeUsesWebSocketSteps?: boolean
   /** Server refusals keyed by override path, each shown beside its field. */
   fieldErrors?: Readonly<Record<string, string>>
-  /** The tab (and HTTP Transport sub-tab) the editor opens on; Summary when unset or not shown for the group. */
-  initialTab?: RuntimeTabId
-  initialHttpSubTab?: HttpSubTabId
+  /** The canonical group the editor opens on; Summary when unset. */
+  initialView?: RuntimeEditorView
 }
+
+/** What the editor shows: the Summary of effective values, or one canonical group's settings. */
+export type RuntimeEditorView = 'summary' | CanonicalRuntimeGroupId
+
+/** One sub-section of a canonical group: a panel of its settings (the HTTP panel heads its own parts). */
+interface OverridePanel {
+  key: string
+  heading?: string
+  render: () => ReactNode
+}
+
+/** The group whose WebSocket sub-section holds the callback interval (its compact row shows everywhere else). */
+const WEBSOCKET_CALLBACK_GROUP = runtimeConfigField('config.websocket.callback_interval_ms')?.group ?? 'transport_connections'
+
+/** Catalog rows by path, for the canonical group of an overridden path. */
+const CATALOG_GROUP_REFS: readonly CanonicalCatalogFieldRef[] = RUNTIME_CONFIG_FIELDS.map(field => ({ path: field.path, group: field.group }))
 
 // A summary row that stands for one setting carries that setting's catalog
 // label; a row for a section names the section.
@@ -246,53 +257,7 @@ const PLAIN_BOOL_OVERRIDE_PATHS: ReadonlySet<string> = new Set([
   'pacing.quota.adaptive_aimd',
 ])
 
-/** The Author section each tab edits, so the canonical rail tracks and opens the right tab. */
-const TAB_SECTION: Record<RuntimeTabId, RuntimeSettingsSectionId> = {
-  summary: 'script_config',
-  target: 'script_config',
-  think_time: 'think',
-  pacing: 'pacing',
-  run_logic: 'runlogic',
-  error_handling: 'errors',
-  http_transport: 'http',
-  browser_emulation: 'browser_emulation',
-  web_http: 'web_runtime',
-  soap: 'soap',
-  java_env: 'java_vuser',
-  websocket: 'websocket',
-  kafka: 'kafka',
-  jms: 'jms',
-  eventhubs: 'eventhubs',
-  grpc: 'grpc',
-  database: 'database',
-  network: 'network',
-  appium: 'appium',
-  java_http: 'java_http',
-}
 
-const SECTION_TAB: Partial<Record<RuntimeSettingsSectionId, RuntimeTabId>> = {
-  script_config: 'target',
-  imported_source: 'target',
-  runlogic: 'run_logic',
-  pacing: 'pacing',
-  think: 'think_time',
-  errors: 'error_handling',
-  log: 'error_handling',
-  http: 'http_transport',
-  browser_emulation: 'browser_emulation',
-  web_runtime: 'web_http',
-  soap: 'soap',
-  java_vuser: 'java_env',
-  websocket: 'websocket',
-  kafka: 'kafka',
-  jms: 'jms',
-  eventhubs: 'eventhubs',
-  grpc: 'grpc',
-  database: 'database',
-  network: 'network',
-  appium: 'appium',
-  java_http: 'java_http',
-}
 
 /** The tab (and HTTP sub-tab) whose controls render an override path, for its panel list. */
 const TAB_PATH_ROOTS: Partial<Record<RuntimeTabId, readonly string[]>> = {
@@ -324,6 +289,17 @@ const JAVA_ENV_SPEC_PATHS = [
   'java_vuser.param_left_brace',
   'java_vuser.param_right_brace',
 ] as const
+
+/**
+ * Whether a panel shared by several groups lists an overridden path while one
+ * group is shown: a path its catalog row (or the row holding it) files in that
+ * group. A path above every row (a v1 section listed whole, such as kafka) has
+ * no group of its own, so each group showing the panel lists it.
+ */
+function overridePathInGroup(path: string, groupId: CanonicalRuntimeGroupId): boolean {
+  const group = getCanonicalGroupForPath(path, CATALOG_GROUP_REFS)
+  return group === null || group === groupId
+}
 
 function pathUnder(path: string, root: string): boolean {
   return path === root || path.startsWith(`${root}.`)
@@ -358,10 +334,8 @@ export default function RuntimeSettingsGroupEditor({
   scopeUsesLLMActions,
   scopeUsesWebSocketSteps,
   fieldErrors,
-  initialTab,
-  initialHttpSubTab,
+  initialView,
 }: RuntimeSettingsGroupEditorProps) {
-  const tabPrefix = useId()
   const [applyOpen, setApplyOpen] = useState(false)
   const [applyTargets, setApplyTargets] = useState<number[]>([])
   const [applyNotice, setApplyNotice] = useState<string | null>(null)
@@ -374,28 +348,19 @@ export default function RuntimeSettingsGroupEditor({
     setApplyTargets([])
     setApplyNotice(null)
   }
-  const [rawActiveTab, setRawActiveTab] = useState<RuntimeTabId>(initialTab ?? 'summary')
-  const [rawHttpSubTab, setRawHttpSubTab] = useState<HttpSubTabId>(initialHttpSubTab ?? 'request_defaults')
+  const [view, setView] = useState<RuntimeEditorView>(initialView ?? 'summary')
+  // The group the rail keeps in its description while the Summary is shown.
+  const [lastGroup, setLastGroup] = useState<CanonicalRuntimeGroupId>(initialView && initialView !== 'summary' ? initialView : 'target_identity')
   const [resetAllPending, setResetAllPending] = useState(false)
-  // The canonical group pill the user clicked and the tab it opened.
-  const railPin = useCanonicalGroupPin<{ tab: RuntimeTabId; sub: HttpSubTabId }>()
   // The config paths a clicked pill stood for (search hits, else overridden
-  // paths); once the tab they live on renders, the first one's control takes focus.
+  // paths); once its group renders, the first one's control takes focus.
   const [railFocusPaths, setRailFocusPaths] = useState<string[] | null>(null)
-  // A pill that opens a panel shared by several groups (a protocol tab) with
-  // no field to focus brings its group's sub-group into view instead.
-  const [railFocusGroup, setRailFocusGroup] = useState<CanonicalRuntimeGroupId | null>(null)
   const editorRootRef = useRef<HTMLDivElement>(null)
   useEffect(() => {
     if (!railFocusPaths) return
     focusRuntimeSettingControl(editorRootRef.current, railFocusPaths)
     setRailFocusPaths(null)
   }, [railFocusPaths])
-  useEffect(() => {
-    if (!railFocusGroup) return
-    scrollToCanonicalGroupBlock(editorRootRef.current, railFocusGroup)
-    setRailFocusGroup(null)
-  }, [railFocusGroup])
 
   // Derived above the empty-groups early return below, because the catalog hook
   // that depends on them must run on every render (Rules of Hooks).
@@ -471,6 +436,18 @@ export default function RuntimeSettingsGroupEditor({
     return out
   }, [focusOverrideRow, railLayerProvenance])
 
+  // Resolve the inherited profile through the same precedence rules as the Go
+  // controller, once per change of its inputs: a scenario-default layer that
+  // lists hundreds of paths is laid over the script on every keystroke
+  // otherwise. Most runtime sections replace as a whole; web_runtime is the
+  // sole section whose populated top-level units overlay the lower layer.
+  const focusScriptConfig = focusGroup?.scriptConfig
+  const scenarioDefaultDraft = useMemo(() => runtimeDraftFromOverride(scenarioDefault), [scenarioDefault])
+  const inheritedOverride = useMemo(
+    () => overrideFromRuntimeDraft(materializeRuntimeSettingsForApply(engineDefaults, focusScriptConfig, scenarioDefaultDraft)),
+    [engineDefaults, focusScriptConfig, scenarioDefaultDraft],
+  )
+
   if (groups.length === 0) {
     return (
       <div className="scenario-subpanel">
@@ -498,15 +475,6 @@ export default function RuntimeSettingsGroupEditor({
   const engineDefault = runtimeOverrideFromScriptConfig(engineDefaults)
   const summaryField = prepareEffectiveRuntimeFieldFormatter(groupOverride, scenarioDefault, scriptDefault, engineDefault)
 
-  // Resolve the inherited profile through the same precedence rules as the Go
-  // controller. Most runtime sections replace as a whole; web_runtime is the sole
-  // section whose populated top-level units overlay the lower layer.
-  const inheritedDraft = materializeRuntimeSettingsForApply(
-    engineDefaults,
-    focusGroup.scriptConfig,
-    runtimeDraftFromOverride(scenarioDefault),
-  )
-  const inheritedOverride = overrideFromRuntimeDraft(inheritedDraft)
   const inheritedHttp: HTTPSettings = structuredClone(inheritedOverride?.http ?? {})
   const inheritedBrowser: BrowserSettings = structuredClone(
     inheritedOverride?.browser_config ?? inheritedOverride?.browser ?? {},
@@ -871,25 +839,6 @@ export default function RuntimeSettingsGroupEditor({
     // A host that does not know the script's actions (unset) offers the editor too.
     : focusGroup.scriptActions === undefined || scriptHasLLMActions({ actions: focusGroup.scriptActions })
 
-  // Tab set: universal tabs always show; HTTP Transport (browser device folds in here)
-  // and Web/HTTP are gated by protocol applicability and hidden when not applicable.
-  const tabs: Array<{ id: RuntimeTabId; label: string; show: boolean }> = [
-    { id: 'summary', label: 'Summary', show: true },
-    { id: 'target', label: 'Target & identity', show: true },
-    { id: 'think_time', label: 'Think Time', show: true },
-    { id: 'pacing', label: 'Iteration Pacing', show: true },
-    { id: 'run_logic', label: 'Run Logic', show: true },
-    { id: 'error_handling', label: 'Error Handling', show: true },
-    { id: 'http_transport', label: 'HTTP Transport', show: httpApplicable || browserApplicable },
-    { id: 'browser_emulation', label: 'Browser Emulation', show: browserEmulationApplicable },
-    { id: 'web_http', label: 'Web/HTTP', show: webRuntimeApplicable },
-    { id: 'soap', label: 'SOAP', show: soapApplicable },
-    { id: 'java_env', label: 'Java VUser', show: javaVuserApplicable },
-    { id: 'websocket', label: PROTOCOL_OVERRIDE_TAB_LABELS.websocket, show: fieldApplicable('websocket') },
-    ...RUNTIME_PROTOCOL_OVERRIDE_SECTIONS.map(section => ({ id: section, label: PROTOCOL_OVERRIDE_TAB_LABELS[section], show: protocolSectionApplicable(section) })),
-  ]
-  const visibleTabs = tabs.filter(tab => tab.show)
-
   // Sections this row overrides that the group's protocol never reads, such as
   // a SOAP or Kafka section left behind when the group's script changed
   // protocol. Their tabs are hidden and the script never reads them (runs
@@ -911,28 +860,6 @@ export default function RuntimeSettingsGroupEditor({
     ? staleSectionCandidates.filter(candidate => !candidate.applicable && listedPaths.some(path => pathUnder(path, candidate.root)))
     : []
   const removeStaleSections = () => resetPaths(...staleSections.map(section => section.root))
-  // Clamp the active tab to a visible one so switching focus to a group that hides the
-  // current tab (e.g. HTTP Transport on a non-HTTP group) falls back to Summary.
-  const activeTab: RuntimeTabId = visibleTabs.some(tab => tab.id === rawActiveTab) ? rawActiveTab : 'summary'
-
-  // HTTP Transport nested sub-tabs; Browser emulation only for browser groups.
-  const httpSubTabs: Array<{ id: HttpSubTabId; label: string; show: boolean }> = [
-    { id: 'request_defaults', label: 'Request Defaults', show: true },
-    { id: 'session_cache', label: 'Session & Cache', show: true },
-    { id: 'connection', label: 'Connection', show: true },
-    { id: 'timeouts', label: 'Timeouts', show: true },
-    { id: 'tls', label: 'TLS / SSL', show: true },
-    { id: 'proxy', label: 'Proxy', show: true },
-    { id: 'authentication', label: 'Authentication', show: true },
-    { id: 'browser_emulation', label: 'Browser (Playwright)', show: browserApplicable },
-  ]
-  const visibleHttpSubTabs = httpSubTabs.filter(st => st.show)
-  const httpSubTab: HttpSubTabId = visibleHttpSubTabs.some(st => st.id === rawHttpSubTab) ? rawHttpSubTab : 'request_defaults'
-
-  // Canonical 7-group rail. Each pill opens the tab (and HTTP sub-tab) holding
-  // its fields; the active pill follows the tab shown.
-  const railGroupId: CanonicalRuntimeGroupId = railPin.pinnedGroup(pinned => pinned.tab === activeTab && (activeTab !== 'http_transport' || pinned.sub === httpSubTab))
-    ?? getCanonicalGroupForSection(TAB_SECTION[activeTab], activeTab === 'http_transport' ? HTTP_SUBTAB_TRANSPORT[httpSubTab] : undefined)
   // config.base_url reads as the Author view names it for the script's
   // protocol (WebSocket URL, gRPC target); a mount spanning protocols that name
   // it differently uses the catalog's Base URL.
@@ -952,33 +879,32 @@ export default function RuntimeSettingsGroupEditor({
     ...(groupProvenance === 'scenario_default' ? {} : { scenario_default: scenarioBadgeLabel }),
     engine_default: engineBadgeLabel,
   }
+  // The canonical groups are the navigation: a pill shows every setting of its
+  // group, and a search hit or override it stands for takes focus there.
   const selectCanonicalGroup = (groupId: CanonicalRuntimeGroupId, focusPaths: string[]) => {
-    const destination = getCanonicalGroupDestinationForPaths(groupId, railProtocol, focusPaths, { webSocketSteps: fieldApplicable('websocket') })
-    const destinationTab = SECTION_TAB[destination.section]
-    const tab = destinationTab && visibleTabs.some(candidate => candidate.id === destinationTab) ? destinationTab : 'summary'
-    const sub = tab === 'http_transport' ? httpSubTabForTransport(destination.httpTransportTab) : httpSubTab
-    setRawActiveTab(tab)
-    if (tab === 'http_transport') setRawHttpSubTab(sub)
-    railPin.pinGroup(groupId, { tab, sub })
+    setView(groupId)
+    setLastGroup(groupId)
     setRailFocusPaths(focusPaths.length > 0 ? focusPaths : null)
-    setRailFocusGroup(focusPaths.length === 0 && isSharedRuntimePanel(destination) ? groupId : null)
   }
 
-  // The tab's overridden paths that no control on it shows (sub-editor fields,
-  // checkbox cards, whole v1 sections), each with its own reset action. The
-  // list is built when React renders it, after every field() call of this
-  // render, so it may sit anywhere in a tab.
-  const panelOverrides = (tab: RuntimeTabId) => (
+  // The panel's overridden paths that no control on it shows (sub-editor
+  // fields, checkbox cards, whole v1 sections), each with its own reset action.
+  // A panel shared by several groups lists only the paths of the group shown,
+  // and an HTTP panel only the paths of its own sub-sections. The list is
+  // built when React renders it, after every field() call of this render, so
+  // it may sit anywhere in a panel.
+  const panelOverrides = (tab: RuntimeTabId, groupId?: CanonicalRuntimeGroupId, httpSubTabs?: readonly HttpSubTabId[]) => (
     <AfterInlineFields>
       {() => {
         const roots = TAB_PATH_ROOTS[tab] ?? []
         const entries = listedPaths
           .filter(path => roots.some(root => pathUnder(path, root)))
           .filter(path => {
-            if (tab !== 'http_transport') return true
+            if (!httpSubTabs) return true
             const location = pathUnder(path, 'browser') ? 'browser_emulation' : httpSubTabForTransport(getRuntimeFieldLocation(path, 'http')?.httpTransportTab)
-            return location === httpSubTab
+            return httpSubTabs.includes(location)
           })
+          .filter(path => !groupId || overridePathInGroup(path, groupId))
           .filter(path => !inlinePaths.has(path))
           .map(path => ({ path, value: overrideValue(path) }))
         return <RuntimeOverridePanelList entries={entries} provenance={groupProvenance} badgeLabel={groupBadgeLabel} onReset={path => resetPaths(path)} />
@@ -990,7 +916,7 @@ export default function RuntimeSettingsGroupEditor({
     if (ownsChildren) inlinePaths.addPrefix(path)
     return field(path, label, control, wide, onReset)
   }
-  const protocolTab = (section: RuntimeProtocolSectionKey | 'websocket') => (
+  const protocolTab = (section: RuntimeProtocolSectionKey | 'websocket', groupId: CanonicalRuntimeGroupId) => (
     <>
       {renderProtocolOverrideFields({
         section,
@@ -1000,10 +926,261 @@ export default function RuntimeSettingsGroupEditor({
         overrideValue,
         edit: update => commit(update(overrides[index])),
         renderField: protocolField,
+        groupId,
       })}
-      {panelOverrides(section)}
+      {panelOverrides(section, groupId)}
     </>
   )
+
+  // The panels each canonical group shows, in order. A protocol's own settings
+  // are one sub-section per group they belong to (Kafka TLS and SASL under
+  // Security, its timeouts under Transport).
+  const httpShown = httpApplicable || browserApplicable
+  const protocolSections: Array<RuntimeProtocolSectionKey | 'websocket'> = [
+    ...(fieldApplicable('websocket') ? ['websocket' as const] : []),
+    ...RUNTIME_PROTOCOL_OVERRIDE_SECTIONS.filter(section => protocolSectionApplicable(section)),
+  ]
+  const protocolPanels = (groupId: CanonicalRuntimeGroupId): OverridePanel[] => protocolSections
+    .filter(section => protocolOverrideSectionGroups(section).includes(groupId))
+    .map(section => ({ key: section, heading: PROTOCOL_OVERRIDE_TAB_LABELS[section], render: () => protocolTab(section, groupId) }))
+  const httpPanel = (subTabs: HttpSubTabId[]): OverridePanel[] => {
+    const shown = subTabs.filter(id => id !== 'browser_emulation' || browserApplicable)
+    if (!httpShown || shown.length === 0) return []
+    return [{
+      key: 'http',
+      render: () => (
+        <HttpTransportOverrideTab
+          ctx={tabContext}
+          subTabs={shown}
+          protocol={focusGroup.protocol}
+          scriptActions={focusGroup.scriptActions}
+          scriptBaseURL={focusGroup.scriptConfig?.base_url}
+          browserApplicable={browserApplicable}
+          effectiveHttp={effectiveHttp}
+          inheritedHttp={inheritedHttp}
+          effectiveSoap={effectiveSoap}
+          inheritedSoap={inheritedSoap}
+          effectiveBrowser={effectiveBrowser}
+          inheritedBrowser={inheritedBrowser}
+          effectiveBrowserEmulation={effectiveBrowserEmulation}
+          inheritedBrowserEmulation={inheritedBrowserEmulation}
+          effectiveWebRuntime={effectiveWebRuntimeForHTTP3}
+          httpSettingsValue={httpSettingsValue}
+          httpOriginLabel={httpOriginLabel}
+          webOriginLabel={webOriginLabel}
+          layerLabel={groupBadgeLabel}
+        >
+          {panelOverrides('http_transport', undefined, shown)}
+        </HttpTransportOverrideTab>
+      ),
+    }]
+  }
+  const soapPanel = (part: 'envelope' | 'ws_security', groupId: CanonicalRuntimeGroupId): OverridePanel[] => soapApplicable ? [{
+    key: 'soap',
+    heading: 'SOAP',
+    render: () => (
+      <>
+        <SoapOverrideTab
+          effective={effectiveSoap}
+          inherited={inheritedSoap}
+          overridden={overridden}
+          overrideValue={overrideValue}
+          edit={update => commit(update(overrides[index]))}
+          renderField={protocolField}
+          scriptless={!focusGroup.scriptConfig}
+          namespacesListedWhole={listedPaths.some(path => path === 'soap' || path === 'soap.namespaces')}
+          part={part}
+        />
+        {panelOverrides('soap', groupId)}
+      </>
+    ),
+  }] : []
+  const javaSpecFields = (groupId: CanonicalRuntimeGroupId) => renderProtocolOverrideFields({
+    section: 'java_vuser',
+    paths: JAVA_ENV_SPEC_PATHS,
+    effectiveAt,
+    inheritedAt,
+    overridden,
+    overrideValue,
+    edit: update => commit(update(overrides[index])),
+    renderField: protocolField,
+    groupId,
+  })
+  const groupPanels: Record<CanonicalRuntimeGroupId, OverridePanel[]> = {
+    target_identity: [
+      {
+        key: 'target',
+        heading: 'Script target',
+        render: () => (
+          <TargetIdentityOverrideTab
+            ctx={tabContext}
+            baseURLApplicable={baseURLApplicable}
+            baseUrlLabel={baseUrlLabel}
+            inheritedBaseURL={inheritedBaseURL}
+            browserEmulationApplicable={browserEmulationApplicable}
+          >
+            {panelOverrides('target')}
+          </TargetIdentityOverrideTab>
+        ),
+      },
+      ...protocolPanels('target_identity'),
+    ],
+    run_logic_pacing: [
+      {
+        key: 'run_logic',
+        heading: 'Run logic',
+        render: () => (
+          <RunLogicOverrideTab
+            ctx={tabContext}
+            effective={effectiveRunLogic}
+            inherited={inheritedRunLogic}
+            inheritedIterations={inheritedIterations}
+            effectivePacing={effectivePacing}
+            effectiveAt={effectiveAt}
+            javaVuserApplicable={javaVuserApplicable}
+            openWorkload={pacingIsOpenWorkload}
+          >
+            {panelOverrides('run_logic')}
+          </RunLogicOverrideTab>
+        ),
+      },
+      {
+        key: 'pacing',
+        heading: 'Iteration pacing',
+        render: () => (
+          <PacingOverrideTab
+            ctx={tabContext}
+            effective={effectivePacing}
+            inherited={inheritedPacingExt}
+            openWorkload={pacingIsOpenWorkload}
+            usesLLMActions={groupUsesLLMActions}
+          >
+            {panelOverrides('pacing')}
+          </PacingOverrideTab>
+        ),
+      },
+    ],
+    think_time: [{
+      key: 'think_time',
+      heading: 'Think time',
+      render: () => (
+        <ThinkTimeOverrideTab
+          ctx={tabContext}
+          effective={effectiveThink}
+          inherited={inheritedThink}
+          draftScope={`${draftScope ?? ''}:${index}:${focusGroup.scriptId}`}
+        >
+          {panelOverrides('think_time')}
+        </ThinkTimeOverrideTab>
+      ),
+    }],
+    transport_connections: [
+      ...httpPanel(['connection', 'timeouts']),
+      ...protocolPanels('transport_connections'),
+      ...(javaVuserApplicable ? [{
+        key: 'java_env',
+        heading: 'Java VUser',
+        render: () => <>{javaSpecFields('transport_connections')}{panelOverrides('java_env', 'transport_connections')}</>,
+      }] : []),
+    ],
+    security_proxy_auth: [
+      ...httpPanel(['tls', 'proxy', 'authentication']),
+      ...soapPanel('ws_security', 'security_proxy_auth'),
+      ...protocolPanels('security_proxy_auth'),
+    ],
+    protocol_behavior_session: [
+      ...httpPanel(['request_defaults', 'session_cache', 'browser_emulation']),
+      ...(browserEmulationApplicable ? [{
+        key: 'browser_emulation',
+        heading: 'Browser emulation',
+        render: () => (
+          <BrowserEmulationOverrideTab
+            ctx={tabContext}
+            catalog={browserEmulationCatalog}
+            effective={effectiveBrowserEmulation}
+            inherited={inheritedBrowserEmulation}
+            httpSettingsValue={httpSettingsValue}
+            onClearOverride={() => clearField('browser_emulation')}
+            onOpenSessionCache={() => setRailFocusPaths(['http.cache_enabled'])}
+          >
+            {panelOverrides('browser_emulation')}
+          </BrowserEmulationOverrideTab>
+        ),
+      }] : []),
+      ...(webRuntimeApplicable ? [{
+        key: 'web_http',
+        heading: 'Web HTTP/HTML compatibility',
+        render: () => (
+          <>
+            <WebHttpTab key={`web-http-${index}`} web={draft.web_runtime} inheritedWeb={inheritedWeb} setWeb={setWebRuntime} overridden={overridden} resetPath={path => resetPaths(path)} />
+            {panelOverrides('web_http')}
+          </>
+        ),
+      }] : []),
+      ...soapPanel('envelope', 'protocol_behavior_session'),
+      ...(javaVuserApplicable ? [{
+        key: 'java_env',
+        heading: 'Java VUser',
+        render: () => (
+          <>
+            {draft.java_vuser && (
+              <div className="runtime-override-active-banner">
+                <span>Overriding the script's Java VUser settings for this group.</span>
+                <button type="button" className="link-button" onClick={() => clearField('java_vuser')}>
+                  Clear override
+                </button>
+              </div>
+            )}
+            <JavaEnvSettingsFields
+              idPrefix={`group-${index}-java-vuser`}
+              value={effectiveJava}
+              importedVMParameters={focusGroup.importedJavaVMParameters}
+              onChange={patchJavaVuser}
+              listOverrideInherits
+              dedicatedClassLoaderNote="Each Java VUser keeps its own Actions instance and child loader for its full lifecycle when enabled, and its own JVM unless the group uses shared JVMs."
+            />
+            {javaSpecFields('protocol_behavior_session')}
+            {panelOverrides('java_env', 'protocol_behavior_session')}
+          </>
+        ),
+      }] : []),
+      ...protocolPanels('protocol_behavior_session'),
+    ],
+    errors_logging_diagnostics: [
+      {
+        key: 'error_handling',
+        heading: 'Error handling and logging',
+        render: () => (
+          <ErrorsLoggingOverrideTab
+            draft={draft}
+            inheritedResults={inheritedOverride?.results}
+            showMessageDetail={fieldApplicable('results') && Boolean(exchangeCaptureApplicable)}
+            showPropertyAnalytics={fieldApplicable('results')}
+            inheritedError={inheritedError}
+            effectiveError={effectiveError}
+            inheritedLog={inheritedLog}
+            effectiveLog={effectiveLog}
+            explicitInheritedContinueOnError={explicitInheritedContinueOnError}
+            overridden={overridden}
+            overrideValue={overrideValue}
+            boolOverride={boolOverride}
+            triInherited={triInherited}
+            editSection={editSection}
+            setPath={(path, value) => commit(setOverrideField(overrides[index], path, value))}
+            resetPaths={resetPaths}
+            renderField={field}
+          >
+            {panelOverrides('error_handling')}
+          </ErrorsLoggingOverrideTab>
+        ),
+      },
+      ...protocolPanels('errors_logging_diagnostics'),
+    ],
+  }
+  const viewGroup = view === 'summary' ? null : getCanonicalRuntimeGroup(view)
+  const viewPanels = view === 'summary' ? [] : groupPanels[view]
+  const headedPanels = viewPanels.length > 1 || viewPanels.some(panel => panel.key === 'http')
+  const scopeProtocolLabel = railProtocolBadge ?? formatScriptProtocolLabel(railProtocol)
 
   const applyPanelAvailable = !hideApplyPanel && groups.length > 1
   return (
@@ -1072,38 +1249,22 @@ export default function RuntimeSettingsGroupEditor({
         mode="scenario"
         protocol={railProtocol}
         protocolBadgeLabel={railProtocolBadge}
-        currentGroupId={railGroupId}
+        currentGroupId={view === 'summary' ? lastGroup : view}
         onSelectGroup={selectCanonicalGroup}
         catalogFields={railCatalogFields}
         provenance={railProvenance}
         provenanceKinds={railProvenanceKinds}
         provenanceLabels={railProvenanceLabels}
+        leadingEntry={{ label: 'Summary', active: view === 'summary', onSelect: () => setView('summary'), testId: 'runtime-editor-summary-entry' }}
       />
 
-      <TabList className="scenario-run-settings-tabs runtime-override-tabs" role="tablist" aria-label={`${title || "Group runtime"} sections`} onKeyDown={handleTabKey}>
-        {visibleTabs.map(tab => (
-          <button
-            key={tab.id}
-            type="button"
-            role="tab"
-            id={`${tabPrefix}-runtime-tab-${tab.id}`}
-            aria-selected={activeTab === tab.id}
-            aria-controls={`${tabPrefix}-runtime-tab-panel-${tab.id}`}
-            className={`scenario-run-settings-tab ${activeTab === tab.id ? 'active' : ''}`}
-            onClick={() => setRawActiveTab(tab.id)} tabIndex={(activeTab === tab.id) ? 0 : -1}
-          >
-            {tab.label}
-          </button>
-        ))}
-      </TabList>
-
       <div
-        className="scenario-run-settings-tab-panel runtime-override-tab-panel"
-        role="tabpanel"
-        id={`${tabPrefix}-runtime-tab-panel-${activeTab}`}
-        aria-labelledby={`${tabPrefix}-runtime-tab-${activeTab}`}
+        className="scenario-run-settings-tab-panel runtime-override-tab-panel runtime-override-group-view"
+        role="region"
+        aria-label={viewGroup ? viewGroup.label : 'Summary'}
+        data-runtime-view={view}
       >
-        {activeTab === 'summary' && (
+        {view === 'summary' && (
           <table className="runtime-override-summary" data-table-pagination="off">
             <thead>
               <tr>
@@ -1152,188 +1313,21 @@ export default function RuntimeSettingsGroupEditor({
           </table>
         )}
 
-        {activeTab === 'target' && (
-          <TargetIdentityOverrideTab
-            ctx={tabContext}
-            baseURLApplicable={baseURLApplicable}
-            baseUrlLabel={baseUrlLabel}
-            inheritedBaseURL={inheritedBaseURL}
-            browserEmulationApplicable={browserEmulationApplicable}
-          >
-            {panelOverrides('target')}
-          </TargetIdentityOverrideTab>
+        {viewGroup && viewPanels.length === 0 && (
+          <p className="form-hint" role="status" data-testid="runtime-override-group-empty">
+            No {viewGroup.label.toLowerCase()} settings apply to {scopeProtocolLabel} {scopeMount ? 'groups in this scope' : 'scripts'}.
+          </p>
         )}
-
-        {activeTab === 'think_time' && (
-          <ThinkTimeOverrideTab
-            ctx={tabContext}
-            effective={effectiveThink}
-            inherited={inheritedThink}
-            draftScope={`${draftScope ?? ''}:${index}:${focusGroup.scriptId}`}
-          >
-            {panelOverrides('think_time')}
-          </ThinkTimeOverrideTab>
-        )}
-
-        {activeTab === 'pacing' && (
-          <PacingOverrideTab
-            ctx={tabContext}
-            effective={effectivePacing}
-            inherited={inheritedPacingExt}
-            openWorkload={pacingIsOpenWorkload}
-            usesLLMActions={groupUsesLLMActions}
-          >
-            {panelOverrides('pacing')}
-          </PacingOverrideTab>
-        )}
-
-        {activeTab === 'run_logic' && (
-          <RunLogicOverrideTab
-            ctx={tabContext}
-            effective={effectiveRunLogic}
-            inherited={inheritedRunLogic}
-            inheritedIterations={inheritedIterations}
-            effectivePacing={effectivePacing}
-            effectiveAt={effectiveAt}
-            javaVuserApplicable={javaVuserApplicable}
-            openWorkload={pacingIsOpenWorkload}
-          >
-            {panelOverrides('run_logic')}
-          </RunLogicOverrideTab>
-        )}
-
-        {activeTab === 'error_handling' && (
-          <ErrorsLoggingOverrideTab
-            draft={draft}
-            inheritedResults={inheritedOverride?.results}
-            showMessageDetail={fieldApplicable('results') && Boolean(exchangeCaptureApplicable)}
-            showPropertyAnalytics={fieldApplicable('results')}
-            inheritedError={inheritedError}
-            effectiveError={effectiveError}
-            inheritedLog={inheritedLog}
-            effectiveLog={effectiveLog}
-            explicitInheritedContinueOnError={explicitInheritedContinueOnError}
-            overridden={overridden}
-            overrideValue={overrideValue}
-            boolOverride={boolOverride}
-            triInherited={triInherited}
-            editSection={editSection}
-            setPath={(path, value) => commit(setOverrideField(overrides[index], path, value))}
-            resetPaths={resetPaths}
-            renderField={field}
-          >
-            {panelOverrides('error_handling')}
-          </ErrorsLoggingOverrideTab>
-        )}
-
-        {activeTab === 'http_transport' && (
-          <HttpTransportOverrideTab
-            ctx={tabContext}
-            subTab={httpSubTab}
-            subTabs={visibleHttpSubTabs}
-            onSelectSubTab={setRawHttpSubTab}
-            protocol={focusGroup.protocol}
-            scriptActions={focusGroup.scriptActions}
-            scriptBaseURL={focusGroup.scriptConfig?.base_url}
-            browserApplicable={browserApplicable}
-            effectiveHttp={effectiveHttp}
-            inheritedHttp={inheritedHttp}
-            effectiveSoap={effectiveSoap}
-            inheritedSoap={inheritedSoap}
-            effectiveBrowser={effectiveBrowser}
-            inheritedBrowser={inheritedBrowser}
-            effectiveBrowserEmulation={effectiveBrowserEmulation}
-            inheritedBrowserEmulation={inheritedBrowserEmulation}
-            effectiveWebRuntime={effectiveWebRuntimeForHTTP3}
-            httpSettingsValue={httpSettingsValue}
-            httpOriginLabel={httpOriginLabel}
-            webOriginLabel={webOriginLabel}
-            layerLabel={groupBadgeLabel}
-          >
-            {panelOverrides('http_transport')}
-          </HttpTransportOverrideTab>
-        )}
-
-        {activeTab === 'browser_emulation' && (
-          <BrowserEmulationOverrideTab
-            ctx={tabContext}
-            catalog={browserEmulationCatalog}
-            effective={effectiveBrowserEmulation}
-            inherited={inheritedBrowserEmulation}
-            httpSettingsValue={httpSettingsValue}
-            onClearOverride={() => clearField('browser_emulation')}
-            onOpenSessionCache={() => {
-              setRawActiveTab('http_transport')
-              setRawHttpSubTab('session_cache')
-            }}
-          >
-            {panelOverrides('browser_emulation')}
-          </BrowserEmulationOverrideTab>
-        )}
-
-        {activeTab === 'web_http' && (
-          <>
-            <WebHttpTab key={`web-http-${index}`} web={draft.web_runtime} inheritedWeb={inheritedWeb} setWeb={setWebRuntime} overridden={overridden} resetPath={path => resetPaths(path)} />
-            {panelOverrides('web_http')}
-          </>
-        )}
-
-        {activeTab === 'soap' && (
-          <>
-            <SoapOverrideTab
-              effective={effectiveSoap}
-              inherited={inheritedSoap}
-              overridden={overridden}
-              overrideValue={overrideValue}
-              edit={update => commit(update(overrides[index]))}
-              renderField={protocolField}
-              scriptless={!focusGroup.scriptConfig}
-              namespacesListedWhole={listedPaths.some(path => path === 'soap' || path === 'soap.namespaces')}
-            />
-            {panelOverrides('soap')}
-          </>
-        )}
-
-        {activeTab === 'java_env' && (
-          <>
-            {draft.java_vuser && (
-              <div className="runtime-override-active-banner">
-                <span>Overriding the script's Java VUser settings for this group.</span>
-                <button type="button" className="link-button" onClick={() => clearField('java_vuser')}>
-                  Clear override
-                </button>
-              </div>
-            )}
-            <JavaEnvSettingsFields
-              idPrefix={`group-${index}-java-vuser`}
-              value={effectiveJava}
-              importedVMParameters={focusGroup.importedJavaVMParameters}
-              onChange={patchJavaVuser}
-              listOverrideInherits
-              dedicatedClassLoaderNote="Each Java VUser keeps its own Actions instance and child loader for its full lifecycle when enabled, and its own JVM unless the group uses shared JVMs."
-            />
-            {renderProtocolOverrideFields({
-              section: 'java_vuser',
-              paths: JAVA_ENV_SPEC_PATHS,
-              effectiveAt,
-              inheritedAt,
-              overridden,
-              overrideValue,
-              edit: update => commit(update(overrides[index])),
-              renderField: protocolField,
-            })}
-            {panelOverrides('java_env')}
-          </>
-        )}
-
-        {activeTab === 'websocket' && protocolTab('websocket')}
-        {RUNTIME_PROTOCOL_OVERRIDE_SECTIONS.map(section => (
-          activeTab === section ? <div key={section}>{protocolTab(section)}</div> : null
+        {viewPanels.map(panel => (
+          <section key={panel.key} className="runtime-group-subsection runtime-override-subsection" data-override-panel={panel.key}>
+            {headedPanels && panel.heading && <h4 className="runtime-group-subsection-heading">{panel.heading}</h4>}
+            {panel.render()}
+          </section>
         ))}
       </div>
 
-      {/* The callback interval keeps its compact row beside the tabs (the run settings dialog edits it there); the WebSocket tab holds the whole section. */}
-      {fieldApplicable('websocket') && activeTab !== 'websocket' && <label className="runtime-apply-row"><span>{catalogLabel('websocket.callback_interval_ms')}</span><input className="settings-input" type="number" min={0} max={60000} value={draft.websocket?.callback_interval_ms ?? ''} placeholder={String(inheritedOverride?.websocket?.callback_interval_ms ?? runtimeConfigField('config.websocket.callback_interval_ms')?.default ?? '')} onChange={event => editSection('websocket', { callback_interval_ms: event.target.value === '' ? undefined : Number(event.target.value) })} /></label>}
+      {/* The callback interval keeps its compact row beside the groups (the run settings dialog edits it there); a group showing the WebSocket settings holds it. */}
+      {fieldApplicable('websocket') && !(view === WEBSOCKET_CALLBACK_GROUP && viewPanels.some(panel => panel.key === 'websocket')) && <label className="runtime-apply-row"><span>{catalogLabel('websocket.callback_interval_ms')}</span><input className="settings-input" type="number" min={0} max={60000} value={draft.websocket?.callback_interval_ms ?? ''} placeholder={String(inheritedOverride?.websocket?.callback_interval_ms ?? runtimeConfigField('config.websocket.callback_interval_ms')?.default ?? '')} onChange={event => editSection('websocket', { callback_interval_ms: event.target.value === '' ? undefined : Number(event.target.value) })} /></label>}
       {applyPanelAvailable && (
       <div className="runtime-apply-row">
         <button type="button" className="btn btn-sm btn-secondary" onClick={() => setApplyOpen(open => !open)} disabled={groups.length < 2}>

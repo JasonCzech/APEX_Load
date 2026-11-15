@@ -320,6 +320,42 @@ function findReadinessCard(root: ParentNode) {
     .find(card => card.textContent?.includes('Ready for debug?'))
 }
 
+/** The canonical group that shows each Author runtime section or HTTP panel. */
+const RUNTIME_SECTION_GROUP: Record<string, string> = {
+  'Script Configuration': 'target_identity',
+  'Imported Source Runtime Settings': 'target_identity',
+  'Run Logic': 'run_logic_pacing',
+  'Iteration Pacing': 'run_logic_pacing',
+  'Think Time': 'think_time',
+  'Error Handling': 'errors_logging_diagnostics',
+  Logging: 'errors_logging_diagnostics',
+  'HTTP Transport': 'protocol_behavior_session',
+  'Request Defaults': 'protocol_behavior_session',
+  'Session & Cache': 'protocol_behavior_session',
+  'Browser (Playwright)': 'protocol_behavior_session',
+  'Browser Emulation': 'protocol_behavior_session',
+  'Web HTTP/HTML Compatibility': 'protocol_behavior_session',
+  'SOAP Settings': 'protocol_behavior_session',
+  'Java HTTP Settings': 'protocol_behavior_session',
+  Connection: 'transport_connections',
+  Timeouts: 'transport_connections',
+  'Database Runtime': 'transport_connections',
+  'TLS / SSL': 'security_proxy_auth',
+  Proxy: 'security_proxy_auth',
+  Authentication: 'security_proxy_auth',
+}
+
+/** The rail pill that opens the canonical group holding a runtime section: the groups are the only navigation. */
+function runtimeGroupPill(root: ParentNode, label: string) {
+  const groupId = RUNTIME_SECTION_GROUP[label] ?? label
+  return root.querySelector<HTMLButtonElement>(`[data-testid="runtime-settings-canonical-group-${groupId}"]`) ?? undefined
+}
+
+/** The body text of one Author runtime section in the group shown. */
+function runtimeSectionText(root: ParentNode, section: string) {
+  return root.querySelector(`[data-runtime-section="${section}"]`)?.textContent || ''
+}
+
 function findWorkspaceTab(root: ParentNode, label: string) {
   return Array.from(root.querySelectorAll<HTMLButtonElement>('button[role="tab"]')).find(button => button.textContent?.trim() === label)
 }
@@ -1209,7 +1245,7 @@ describe('ScriptEditor', () => {
       Array.from(container.querySelectorAll('button')).find(button => button.textContent?.includes('Runtime Settings'))?.dispatchEvent(new MouseEvent('click', { bubbles: true }))
     })
     await act(async () => {
-      Array.from(container.querySelectorAll('button')).find(button => button.textContent?.includes('Web HTTP/HTML Compatibility'))?.dispatchEvent(new MouseEvent('click', { bubbles: true }))
+      runtimeGroupPill(container, 'Web HTTP/HTML Compatibility')?.dispatchEvent(new MouseEvent('click', { bubbles: true }))
     })
     // Web HTTP/HTML compatibility points to the one proxy editor, on HTTP Transport > Proxy.
     await act(async () => {
@@ -1271,7 +1307,7 @@ describe('ScriptEditor', () => {
       Array.from(container.querySelectorAll('button')).find(button => button.textContent?.includes('Runtime Settings'))?.dispatchEvent(new MouseEvent('click', { bubbles: true }))
     })
     await act(async () => {
-      Array.from(container.querySelectorAll('button')).find(button => button.textContent?.includes('Web HTTP/HTML Compatibility'))?.dispatchEvent(new MouseEvent('click', { bubbles: true }))
+      runtimeGroupPill(container, 'Web HTTP/HTML Compatibility')?.dispatchEvent(new MouseEvent('click', { bubbles: true }))
     })
     // Web HTTP/HTML compatibility points to the one proxy editor, on HTTP Transport > Proxy.
     await act(async () => {
@@ -3754,15 +3790,13 @@ describe('ScriptEditor', () => {
     await act(async () => {
       configButton.dispatchEvent(new MouseEvent('click', { bubbles: true }))
     })
-    const transportToggle = Array.from(container.querySelectorAll('.section-toggle')).find(button => button.textContent?.includes('HTTP Transport'))
+    const transportToggle = runtimeGroupPill(container, 'HTTP Transport')
     expect(transportToggle).toBeTruthy()
     if (!transportToggle) return
     await act(async () => {
       transportToggle.dispatchEvent(new MouseEvent('click', { bubbles: true }))
     })
-    const browserEmulationTab = Array.from(container.querySelectorAll('.http-transport-tabs [role="tab"]')).find(button =>
-      button.textContent?.includes('Browser (Playwright)'),
-    )
+    const browserEmulationTab = runtimeGroupPill(container, 'Browser (Playwright)')
     expect(browserEmulationTab).toBeTruthy()
     if (!browserEmulationTab) return
     await act(async () => {
@@ -5015,7 +5049,7 @@ describe('ScriptEditor', () => {
     runtimeButton.dispatchEvent(new MouseEvent('click', { bubbles: true }))
   })
 
-  const webRuntimeButton = Array.from(container.querySelectorAll('button')).find(button => button.textContent?.includes('Web HTTP/HTML Compatibility'))
+  const webRuntimeButton = runtimeGroupPill(container, 'Web HTTP/HTML Compatibility')
   expect(webRuntimeButton).toBeTruthy()
   if (!webRuntimeButton) {
     return
@@ -5060,7 +5094,7 @@ describe('ScriptEditor', () => {
   expect(container.querySelector('input[aria-label="Profile jitter"]')).toBeTruthy()
   })
 
-  it('shows runtime settings as a tabbed workspace with one selected category', async () => {
+  it('shows runtime settings by canonical group, each group holding its sections as sub-sections', async () => {
     await act(async () => {
       root.render(<ScriptEditor initialScript={initialScript} />)
     })
@@ -5073,71 +5107,44 @@ describe('ScriptEditor', () => {
       runtimeButton.dispatchEvent(new MouseEvent('click', { bubbles: true }))
     })
 
-    expect(container.querySelector('.runtime-settings-tabs')).toBeTruthy()
+    // The seven canonical groups are the only navigation: no second section list.
+    expect(container.querySelector('.runtime-settings-tabs')).toBeNull()
     expect(container.querySelector('.runtime-settings-detail')).toBeTruthy()
+    expect(Array.from(container.querySelectorAll('.runtime-canonical-group-index')).map(item => item.textContent)).toEqual(['1.', '2.', '3.', '4.', '5.', '6.', '7.'])
 
-    function runtimeTab(label: string) {
-      return Array.from(container.querySelectorAll('.runtime-settings-tab')).find(candidate =>
-        candidate.textContent?.includes(label),
-      ) as HTMLButtonElement | undefined
-    }
-
-    expect(runtimeTab('Think Time')?.querySelector('svg[data-runtime-section-icon="think"]')).toBeTruthy()
-    expect(runtimeTab('Think Time')?.textContent).not.toContain('TT')
-    expect(runtimeTab('Run Logic')?.querySelector('svg[data-runtime-section-icon="runlogic"]')).toBeTruthy()
-    expect(runtimeTab('Web HTTP/HTML Compatibility')?.querySelector('svg[data-runtime-section-icon="web_runtime"]')).toBeTruthy()
-
-    async function clickRuntimeCategory(label: string) {
-      const button = runtimeTab(label)
+    async function openGroup(label: string) {
+      const button = runtimeGroupPill(container, label)
       expect(button).toBeTruthy()
       if (!button) return
       await act(async () => {
         button.dispatchEvent(new MouseEvent('click', { bubbles: true }))
       })
     }
+    const subsections = () => Array.from(container.querySelectorAll('.runtime-group-subsection-heading')).map(heading => heading.firstChild?.textContent?.trim())
 
-    function sectionFor(label: string) {
-      return Array.from(container.querySelectorAll('.settings-section')).find(section =>
-        section.textContent?.includes(label),
-      )
-    }
-
-    await clickRuntimeCategory('Think Time')
+    await openGroup('Think Time')
     const thinkTimeEnable = container.querySelector('input[aria-label="Enable think time"]') as HTMLInputElement
     expect(thinkTimeEnable).not.toBeNull()
     expect(thinkTimeEnable.checked).toBe(true)
     expect(container.querySelector('fieldset')?.disabled).toBe(false)
 
-    await clickRuntimeCategory('Error Handling')
+    await openGroup('Error Handling')
+    expect(subsections()).toEqual(['Error handling', 'Logging'])
     const errorCheckboxList = findRuntimeCheckboxList(container, 'Continue on error')
     expect(errorCheckboxList).toBeTruthy()
     expect(errorCheckboxList?.textContent).toContain('Capture exchange snapshot on error')
     expect(errorCheckboxList?.querySelectorAll('label.checkbox-label')).toHaveLength(2)
 
-    await clickRuntimeCategory('Iteration Pacing')
-    await clickRuntimeCategory('HTTP Transport')
+    await openGroup('Iteration Pacing')
+    expect(subsections()).toEqual(['Run logic', 'Iteration pacing'])
 
-    expect(sectionFor('Think Time')?.classList.contains('open')).toBe(false)
-    expect(sectionFor('Iteration Pacing')?.classList.contains('open')).toBe(false)
-    expect(sectionFor('HTTP Transport')?.classList.contains('open')).toBe(true)
-    const httpTransportTabs = Array.from(container.querySelectorAll('.http-transport-tabs [role="tab"]')) as HTMLButtonElement[]
-    // The Playwright 'Browser Emulation' sub-tab is browser-protocol-only now;
-    // HTTP scripts get the top-level Browser Emulation section instead.
-    expect(httpTransportTabs.map(tab => tab.textContent?.trim())).toEqual([
-      'Request Defaults0',
-      'Session & Cache0',
-      'Connection',
-      'Timeouts',
-      'TLS / SSL',
-      'Proxy',
-      'Authentication',
-    ])
-    expect(httpTransportTabs.find(tab => tab.textContent?.includes('Request Defaults'))?.getAttribute('aria-selected')).toBe('true')
-    await act(async () => {
-      httpTransportTabs.find(tab => tab.textContent?.includes('Timeouts'))?.click()
-    })
-    expect(sectionFor('HTTP Transport')?.textContent).toContain('Connect timeout (s)')
-    expect(sectionFor('HTTP Transport')?.textContent).not.toContain('Maximum connections per host')
+    // Transport & connections holds the HTTP connection and timeouts sub-sections.
+    await openGroup('Timeouts')
+    expect(subsections()).toEqual(['HTTP timeouts', 'HTTP connection'])
+    expect(container.querySelector('.http-transport-tabs')).toBeNull()
+    expect(runtimeSectionText(container, 'http')).toContain('Connect timeout (s)')
+    expect(runtimeSectionText(container, 'http')).toContain('Maximum connections per host')
+    expect(runtimeSectionText(container, 'think')).toBe('')
 
     const connectTimeoutInput = findInputByLabelText(container, 'Connect timeout (s)')
     expect(connectTimeoutInput?.value).toBe('30')
@@ -5162,31 +5169,18 @@ describe('ScriptEditor', () => {
     const jsonEditor = container.querySelector('.center-tab-panel.active textarea') as HTMLTextAreaElement | null
     expect(jsonEditor?.value).toContain('"connect_timeout_ms": 60001')
 
-    await clickRuntimeCategory('HTTP Transport')
-
-    const connectionTab = httpTransportTabs.find(tab => tab.textContent?.includes('Connection'))
-    expect(connectionTab).toBeTruthy()
-    if (!connectionTab) return
-    await act(async () => {
-      connectionTab.dispatchEvent(new MouseEvent('click', { bubbles: true }))
-    })
-    expect(Array.from(container.querySelectorAll('.http-transport-tabs [role="tab"]')).find(tab => tab.textContent?.includes('Connection'))?.getAttribute('aria-selected')).toBe('true')
-    expect(sectionFor('HTTP Transport')?.textContent).toContain('Maximum connections per host')
-    expect(sectionFor('HTTP Transport')?.textContent).not.toContain('Connect timeout (s)')
-
-    const tlsTab = Array.from(container.querySelectorAll('.http-transport-tabs [role="tab"]')).find(tab =>
-      tab.textContent?.includes('TLS / SSL'),
-    ) as HTMLButtonElement | undefined
-    expect(tlsTab).toBeTruthy()
-    if (!tlsTab) return
-    await act(async () => {
-      tlsTab.dispatchEvent(new MouseEvent('click', { bubbles: true }))
-    })
+    // Security, proxy & auth holds the HTTP TLS, proxy and authentication sub-sections.
+    await openGroup('TLS / SSL')
+    expect(subsections()).toEqual(['HTTP TLS', 'HTTP proxy', 'HTTP authentication'])
     const tlsCheckboxList = findRuntimeCheckboxList(container, 'Skip server certificate verification')
     expect(tlsCheckboxList).toBeTruthy()
     expect(tlsCheckboxList?.querySelectorAll('label.checkbox-label')).toHaveLength(1)
 
-    expect(container.querySelectorAll('.runtime-settings-detail .settings-section.open')).toHaveLength(1)
+    // Protocol behavior & session: request defaults, session and cache,
+    // browser emulation and Web HTTP/HTML compatibility.
+    await openGroup('HTTP Transport')
+    expect(subsections()).toEqual(['HTTP request defaults', 'HTTP session and cache', 'Browser emulation', 'Web HTTP/HTML compatibility'])
+
     expect(container.querySelector('.runtime-settings-header-actions')).toBeNull()
     expect(findButtonByText(container, 'Save Script')).toBeDefined()
   })
@@ -5605,7 +5599,9 @@ describe('ScriptEditor', () => {
       openRunLogicSettingsButton.dispatchEvent(new MouseEvent('click', { bubbles: true }))
     })
 
-    expect(container.textContent).toContain('Preserved run order')
+    // The parity link opens the group holding run logic.
+    expect(container.querySelector('[data-active-canonical-group]')?.getAttribute('data-active-canonical-group')).toBe('run_logic_pacing')
+    expect(runtimeSectionText(container, 'runlogic')).toContain('Iterations')
 
     const openLoggingSettingsButton = Array.from(container.querySelectorAll('button')).find(button =>
       button.textContent?.trim() === 'Open Logging Settings',
@@ -5880,7 +5876,8 @@ describe('ScriptEditor', () => {
       root.render(<ScriptEditor initialScript={initialScript} initialFocusedSection="runtime" />)
     })
 
-    expect(container.textContent).toContain('Web HTTP/HTML Compatibility')
+    expect(container.querySelector('#runtime-settings-active-heading')?.textContent).toBe('Target & identity')
+    expect(container.querySelector('[data-testid="runtime-settings-canonical-groups"]')).toBeTruthy()
   })
 
   it('opens the requested runtime area when a draft opens with a runtime area focus hint', async () => {
@@ -10548,12 +10545,8 @@ describe('ScriptEditor', () => {
       runtimeToggle.dispatchEvent(new MouseEvent('click', { bubbles: true }))
     })
 
-    expect(container.textContent).toContain('Web HTTP/HTML Compatibility')
-
     async function clickRuntimeCategory(label: string) {
-      const button = Array.from(container.querySelectorAll('.runtime-settings-tab')).find(candidate =>
-        candidate.textContent?.includes(label),
-      ) as HTMLButtonElement | undefined
+      const button = runtimeGroupPill(container, label)
       expect(button).toBeTruthy()
       if (!button) return
       await act(async () => {
@@ -10561,8 +10554,8 @@ describe('ScriptEditor', () => {
       })
     }
 
-    const activeRuntimeBodyText = () =>
-      container.querySelector('.runtime-settings-detail .settings-section.open .section-body')?.textContent || ''
+    let shownSection = 'runlogic'
+    const activeRuntimeBodyText = () => runtimeSectionText(container, shownSection)
 
     await clickRuntimeCategory('Run Logic')
 
@@ -10574,6 +10567,7 @@ describe('ScriptEditor', () => {
     expect(activeRuntimeBodyText()).toContain('Open arrival-rate')
 
     await clickRuntimeCategory('Logging')
+    shownSection = 'log'
 
     expect(activeRuntimeBodyText()).toContain('Parameter substitution')
     expect(activeRuntimeBodyText()).not.toContain('Block Scheduling')
@@ -10652,9 +10646,7 @@ describe('ScriptEditor', () => {
       runtimeToggle.dispatchEvent(new MouseEvent('click', { bubbles: true }))
     })
 
-    const httpTransportButton = Array.from(container.querySelectorAll('.runtime-settings-tab')).find(button =>
-      button.textContent?.includes('HTTP Transport'),
-    ) as HTMLButtonElement | undefined
+    const httpTransportButton = runtimeGroupPill(container, 'HTTP Transport') as HTMLButtonElement | undefined
     expect(httpTransportButton).toBeTruthy()
     if (!httpTransportButton) {
       return
@@ -10664,9 +10656,7 @@ describe('ScriptEditor', () => {
       httpTransportButton.dispatchEvent(new MouseEvent('click', { bubbles: true }))
     })
 
-    const browserEmulationTab = Array.from(container.querySelectorAll('.http-transport-tabs [role="tab"]')).find(tab =>
-      tab.textContent?.includes('Browser (Playwright)'),
-    ) as HTMLButtonElement | undefined
+    const browserEmulationTab = runtimeGroupPill(container, 'Browser (Playwright)') as HTMLButtonElement | undefined
     expect(browserEmulationTab).toBeTruthy()
     if (!browserEmulationTab) {
       return
@@ -11578,9 +11568,7 @@ describe('ScriptEditor', () => {
       runtimeToggle.dispatchEvent(new MouseEvent('click', { bubbles: true }))
     })
 
-    const compatibilityToggle = Array.from(container.querySelectorAll('button')).find(button =>
-      button.textContent?.includes('Web HTTP/HTML Compatibility'),
-    )
+    const compatibilityToggle = runtimeGroupPill(container, 'Web HTTP/HTML Compatibility')
     expect(compatibilityToggle).toBeTruthy()
     if (!compatibilityToggle) {
       return
@@ -11663,9 +11651,7 @@ describe('ScriptEditor', () => {
       runtimeToggle.dispatchEvent(new MouseEvent('click', { bubbles: true }))
     })
 
-    const compatibilityToggle = Array.from(container.querySelectorAll('button')).find(button =>
-      button.textContent?.includes('Web HTTP/HTML Compatibility'),
-    )
+    const compatibilityToggle = runtimeGroupPill(container, 'Web HTTP/HTML Compatibility')
     expect(compatibilityToggle).toBeTruthy()
     if (!compatibilityToggle) {
       return
@@ -12575,7 +12561,7 @@ describe('ScriptEditor', () => {
       runtimeToggle.dispatchEvent(new MouseEvent('click', { bubbles: true }))
     })
 
-    const soapToggle = Array.from(container.querySelectorAll('button')).find(button => button.textContent?.includes('SOAP Settings'))
+    const soapToggle = runtimeGroupPill(container, 'SOAP Settings')
     expect(soapToggle).toBeTruthy()
     if (!soapToggle) {
       return
@@ -12585,11 +12571,16 @@ describe('ScriptEditor', () => {
       soapToggle.dispatchEvent(new MouseEvent('click', { bubbles: true }))
     })
 
-    expect(container.textContent).toContain('WS-Security UsernameToken')
     expect(container.textContent).toContain('Fail action on SOAP fault')
     const soapFaultCheckboxList = findRuntimeCheckboxList(container, 'Fail action on SOAP fault')
     expect(soapFaultCheckboxList).toBeTruthy()
     expect(soapFaultCheckboxList?.querySelectorAll('label.checkbox-label')).toHaveLength(1)
+
+    // WS-Security is the SOAP section's part of Security, proxy & auth.
+    await act(async () => {
+      runtimeGroupPill(container, 'TLS / SSL')?.dispatchEvent(new MouseEvent('click', { bubbles: true }))
+    })
+    expect(container.textContent).toContain('WS-Security UsernameToken')
 
     const wsSecurityCheckboxList = findRuntimeCheckboxList(container, 'Include WS-Security nonce')
     expect(wsSecurityCheckboxList).toBeTruthy()
@@ -12641,7 +12632,7 @@ describe('ScriptEditor', () => {
       runtimeToggle.dispatchEvent(new MouseEvent('click', { bubbles: true }))
     })
 
-    const databaseToggle = Array.from(container.querySelectorAll('button')).find(button => button.textContent?.includes('Database Runtime'))
+    const databaseToggle = runtimeGroupPill(container, 'Database Runtime')
     expect(databaseToggle).toBeTruthy()
     if (!databaseToggle) return
 
@@ -12650,6 +12641,10 @@ describe('ScriptEditor', () => {
     })
 
     expect(container.textContent).toContain('Query Timeout (s)')
+    expect(container.textContent).not.toContain('HTTP Transport')
+    await act(async () => {
+      runtimeGroupPill(container, 'protocol_behavior_session')?.dispatchEvent(new MouseEvent('click', { bubbles: true }))
+    })
     expect(container.textContent).toContain('Read-only session mode')
     expect(container.textContent).not.toContain('HTTP Transport')
   })
@@ -12740,7 +12735,7 @@ describe('ScriptEditor', () => {
       runtimeToggle.dispatchEvent(new MouseEvent('click', { bubbles: true }))
     })
 
-    const soapToggle = Array.from(container.querySelectorAll('button')).find(button => button.textContent?.includes('SOAP Settings'))
+    const soapToggle = runtimeGroupPill(container, 'SOAP Settings')
     expect(soapToggle).toBeTruthy()
     if (!soapToggle) {
       return
@@ -12861,7 +12856,7 @@ describe('ScriptEditor', () => {
       runtimeToggle.dispatchEvent(new MouseEvent('click', { bubbles: true }))
     })
 
-    const soapToggle = Array.from(container.querySelectorAll('button')).find(button => button.textContent?.includes('SOAP Settings'))
+    const soapToggle = runtimeGroupPill(container, 'SOAP Settings')
     expect(soapToggle).toBeTruthy()
     if (!soapToggle) {
       return
@@ -12869,6 +12864,22 @@ describe('ScriptEditor', () => {
 
     await act(async () => {
       soapToggle.dispatchEvent(new MouseEvent('click', { bubbles: true }))
+    })
+
+    // The fault policy is SOAP protocol behavior; WS-Security sits under Security, proxy & auth.
+    const failOnFaultCheckbox = Array.from(container.querySelectorAll('label.checkbox-label')).find(label =>
+      label.textContent?.includes('Fail action on SOAP fault'),
+    )?.querySelector('input') as HTMLInputElement | null
+    expect(failOnFaultCheckbox).toBeTruthy()
+    if (!failOnFaultCheckbox) {
+      return
+    }
+    await act(async () => {
+      failOnFaultCheckbox.click()
+    })
+    expect(failOnFaultCheckbox.checked).toBe(false)
+    await act(async () => {
+      runtimeGroupPill(container, 'TLS / SSL')?.dispatchEvent(new MouseEvent('click', { bubbles: true }))
     })
 
     const usernameInput = Array.from(container.querySelectorAll('input')).find(input => input.placeholder === 'service-user') as HTMLInputElement | undefined
@@ -12879,9 +12890,6 @@ describe('ScriptEditor', () => {
       && Array.from(select.options).some(option => option.value === 'digest'),
     ) as HTMLSelectElement | undefined
 
-    const failOnFaultCheckbox = Array.from(container.querySelectorAll('label.checkbox-label')).find(label =>
-      label.textContent?.includes('Fail action on SOAP fault'),
-    )?.querySelector('input') as HTMLInputElement | null
     const nonceCheckbox = Array.from(container.querySelectorAll('label.checkbox-label')).find(label =>
       label.textContent?.includes('Include WS-Security nonce'),
     )?.querySelector('input') as HTMLInputElement | null
@@ -12893,10 +12901,9 @@ describe('ScriptEditor', () => {
     expect(passwordInput).toBeTruthy()
     expect(ttlInput).toBeTruthy()
     expect(passwordTypeSelect).toBeTruthy()
-    expect(failOnFaultCheckbox).toBeTruthy()
     expect(nonceCheckbox).toBeTruthy()
     expect(createdCheckbox).toBeTruthy()
-    if (!usernameInput || !passwordInput || !ttlInput || !passwordTypeSelect || !failOnFaultCheckbox || !nonceCheckbox || !createdCheckbox) {
+    if (!usernameInput || !passwordInput || !ttlInput || !passwordTypeSelect || !nonceCheckbox || !createdCheckbox) {
       return
     }
 
@@ -12916,7 +12923,6 @@ describe('ScriptEditor', () => {
       passwordTypeSelect.dispatchEvent(new Event('input', { bubbles: true }))
       passwordTypeSelect.dispatchEvent(new Event('change', { bubbles: true }))
 
-      failOnFaultCheckbox.click()
       nonceCheckbox.click()
       createdCheckbox.click()
 
@@ -12928,7 +12934,6 @@ describe('ScriptEditor', () => {
     expect(usernameInput.value).toBe('svc-next')
     expect(passwordInput.value).toBe('svc-secret')
     expect(passwordTypeSelect.value).toBe('digest')
-    expect(failOnFaultCheckbox.checked).toBe(false)
     expect(nonceCheckbox.checked).toBe(true)
     expect(createdCheckbox.checked).toBe(true)
     expect(ttlInput.value).toBe('90')
@@ -13892,17 +13897,16 @@ describe('ScriptEditor', () => {
       runtimeToggle.dispatchEvent(new MouseEvent('click', { bubbles: true }))
     })
 
-    const javaToggle = Array.from(container.querySelectorAll('button')).find(button => button.textContent?.includes('Java HTTP Settings'))
+    const javaToggle = runtimeGroupPill(container, 'Java HTTP Settings')
     expect(javaToggle).toBeTruthy()
     if (!javaToggle) {
       return
     }
 
-    expect(javaToggle.textContent).toContain('java_serialized_object_base64 · sidecar')
-
     await act(async () => {
       javaToggle.dispatchEvent(new MouseEvent('click', { bubbles: true }))
     })
+    expect(container.querySelector('[data-runtime-section="java_http"] .section-summary')?.textContent).toContain('java_serialized_object_base64 · sidecar')
 
     expect(container.textContent).toContain('Java payload codec')
     expect(container.textContent).toContain('Response mapping')
@@ -15850,9 +15854,7 @@ describe('ScriptEditor', () => {
       })
       await flushReact()
 
-      const compatibilityToggle = Array.from(container.querySelectorAll('button')).find(button =>
-        button.textContent?.includes('Web HTTP/HTML Compatibility'),
-      )
+      const compatibilityToggle = runtimeGroupPill(container, 'Web HTTP/HTML Compatibility')
       if (compatibilityToggle) {
         await act(async () => {
           compatibilityToggle.dispatchEvent(new MouseEvent('click', { bubbles: true }))
