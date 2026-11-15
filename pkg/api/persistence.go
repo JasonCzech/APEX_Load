@@ -1376,10 +1376,20 @@ func (tr *TestRunner) restoreManagedTestRuntime(test *ManagedTest) error {
 			InitStrategy:                 group.Initialization,
 			runtimeSecretScope:           test.ID,
 			literalRuntimeIdentities:     test.ExecutionPlan != nil,
+			iterationCompletion:          test.TerminationMode == dsl.TerminationIterations,
 		})
 	}
+	// The recompile enforces project feature gates the way creation does, so
+	// it needs the project's real quota snapshot (read before the lock).
+	tr.mu.RLock()
+	projectStore := tr.projectStore
+	tr.mu.RUnlock()
+	var projectQuotas []projectQuotaSnapshot
+	if quota, ok := loadProjectQuotaEvidence(projectStore, test.ProjectID, testAssignedPoolID(test)).quotaFor(test); ok {
+		projectQuotas = []projectQuotaSnapshot{quota}
+	}
 	tr.mu.Lock()
-	groups, specs, totalVUsers, err := tr.compileManagedTestGroupsForModeWithDataSourcesLocked(entries, test.RuntimeSettings, nil, test.ScenarioMode)
+	groups, specs, totalVUsers, err := tr.compileManagedTestGroupsForModeWithDataSourcesLocked(entries, test.RuntimeSettings, nil, test.ScenarioMode, projectQuotas...)
 	tr.mu.Unlock()
 	if err != nil {
 		return fmt.Errorf("recompile legacy stored groups: %w", err)

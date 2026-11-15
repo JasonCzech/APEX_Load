@@ -585,3 +585,39 @@ func TestLibraryExportRefusesAScenarioWithUnusableRuntimeRows(t *testing.T) {
 		})
 	}
 }
+
+// A remote run (which pushes the scenario first) and a remote diff of a
+// scenario with an unusable row are refused as the library export is: 409
+// with the same message, before anything is sent to the remote.
+func TestRemoteRunAndDiffRefuseAScenarioWithUnusableRuntimeRowsAsConflict(t *testing.T) {
+	for _, kind := range unusableRuntimeRowKinds {
+		t.Run(kind.name, func(t *testing.T) {
+			server, records := newRuntimeOverrideTestServer(t)
+			loaded, _, _ := storeUnusableRuntimeRows(t, server, records, kind.root, kind.group)
+			remote := LibraryRemote{ID: "workspace", Name: "Workspace", BaseURL: "http://127.0.0.1:9", DefaultProjectID: "remote-project", ProjectMappings: map[string]string{storage.DefaultProjectID: "remote-project"}, AuthMethod: "none"}
+			server.libraryMu.Lock()
+			server.libraryRemotes[remote.ID] = &remote
+			server.libraryMu.Unlock()
+			if err := server.persistLibraryRemotes(); err != nil {
+				t.Fatal(err)
+			}
+			export := authoringAPIRequest(t, server, http.MethodPost, "/api/v1/library/export", LibraryTransferRequest{Kind: "scenario", ID: loaded.ID, IncludeDependencies: true}, "")
+			if export.Code != http.StatusConflict {
+				t.Fatalf("export = %d %s, want 409", export.Code, export.Body.String())
+			}
+			want := strings.TrimSpace(export.Body.String())
+			for _, call := range []struct {
+				name, path string
+				body       any
+			}{
+				{"remote run", "/api/v1/remotes/workspace/runs", RemoteRunCreateRequest{CreateTestRequest: CreateTestRequest{Name: "Remote", ScenarioID: loaded.ID, ProjectID: storage.DefaultProjectID}}},
+				{"remote diff", "/api/v1/library/remotes/workspace/diff", LibraryTransferRequest{Kind: "scenario", ID: loaded.ID, ProjectID: storage.DefaultProjectID}},
+			} {
+				rec := authoringAPIRequest(t, server, http.MethodPost, call.path, call.body, "")
+				if rec.Code != http.StatusConflict || strings.TrimSpace(rec.Body.String()) != want {
+					t.Errorf("%s = %d %s, want 409 with the export's message %s", call.name, rec.Code, rec.Body.String(), want)
+				}
+			}
+		})
+	}
+}

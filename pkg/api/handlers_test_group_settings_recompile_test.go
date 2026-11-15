@@ -370,3 +370,75 @@ func TestUpdateTestGroupRuntimeSettingsKeepsPlanEntryIdentitiesLiteral(t *testin
 		t.Fatalf("edited group username=%q pacing=%d, want plan-user and 2000", edited.script.Config.HTTP.Auth.Username, edited.script.Config.Pacing.DelayMs)
 	}
 }
+
+// enableSuccessfulMessageDetail turns the project's opt-in feature on (or
+// off) and stores a script that uses it.
+func enableSuccessfulMessageDetail(t *testing.T, server *Server, store storage.Store, enabled bool) *dsl.Script {
+	t.Helper()
+	projectID := normalizeProjectID("")
+	project, err := store.GetProject(projectID)
+	if err != nil || project == nil {
+		project = &storage.Project{ID: projectID, Name: "Default"}
+	}
+	project.Settings.Features.SuccessfulMessageDetail = enabled
+	if err := store.SaveProject(project); err != nil {
+		t.Fatalf("SaveProject: %v", err)
+	}
+	script := parameterizedHTTPScript("script-a", "Checkout")
+	script.Config.Results.MessageDetail = &dsl.MessageDetailConfig{Mode: "sampled", SampleRate: 0.1}
+	server.runner.StoreScript(script)
+	return script
+}
+
+// Saving a scenario and applying its runtime settings to groups compile it
+// with the project's real feature flags, as run creation does.
+func TestScenarioSaveAndApplyToGroupsHonorProjectFeatureFlags(t *testing.T) {
+	server, store := newRuntimeOverrideTestServer(t)
+	enableSuccessfulMessageDetail(t, server, store, true)
+	scenario, err := server.runner.StoreScenario(CreateScenarioRequest{
+		Name: "Detail scenario", Duration: "1m", ScenarioMode: "vuser_driven",
+		Groups: []CreateGroupEntry{
+			{Name: "A", ScriptID: "script-a", VUsers: 1, RuntimeSettings: &RuntimeSettingsOverride{Pacing: &dsl.PacingConfig{Type: "fixed_delay", DelayMs: 2000}}},
+			{Name: "B", ScriptID: "script-a", VUsers: 1},
+		},
+	})
+	if err != nil {
+		t.Fatalf("StoreScenario with the feature enabled: %v", err)
+	}
+	if _, _, err := server.runner.ApplyScenarioRuntimeToGroups(scenario.ID, ApplyRuntimeToGroupsRequest{SourceGroup: 0, TargetGroups: []int{1}, Fields: []string{"pacing"}}); err != nil {
+		t.Fatalf("ApplyScenarioRuntimeToGroups with the feature enabled: %v", err)
+	}
+
+	enableSuccessfulMessageDetail(t, server, store, false)
+	if _, err := server.runner.StoreScenario(CreateScenarioRequest{Name: "Disabled", Duration: "1m", ScenarioMode: "vuser_driven",
+		Groups: []CreateGroupEntry{{Name: "A", ScriptID: "script-a", VUsers: 1}}}); err == nil || !strings.Contains(err.Error(), "disabled for this project") {
+		t.Fatalf("StoreScenario with the feature disabled = %v, want the disabled-feature refusal", err)
+	}
+}
+
+// A legacy stored run (no compiled snapshot) is recompiled with the project's
+// feature flags and its iteration termination, as creation compiles it.
+func TestLegacyRunRestoreRecompilesWithProjectQuotaAndIterationTermination(t *testing.T) {
+	server, store := newRuntimeOverrideTestServer(t)
+	script := enableSuccessfulMessageDetail(t, server, store, true)
+	script.Config.RunLogic.Iterations = 7
+	server.runner.StoreScript(script)
+	test := &ManagedTest{
+		ID:              "legacy-run",
+		ProjectID:       normalizeProjectID(""),
+		TerminationMode: dsl.TerminationIterations,
+		TotalVUsers:     2,
+		Groups: []TestGroup{{
+			Name: "Buyers", ScriptID: script.ID, Protocol: script.Protocol, VUsers: 2, IterationOverrideKnown: true,
+		}},
+	}
+	if err := server.runner.restoreManagedTestRuntime(test); err != nil {
+		t.Fatalf("restoreManagedTestRuntime: %v", err)
+	}
+	if got := test.Groups[0].Iterations; got == nil || *got != 7 {
+		t.Fatalf("restored iterations = %v, want the script's 7", got)
+	}
+	if err := validateIterationEngineGroups(dsl.TerminationIterations, test.groupSpecs); err != nil {
+		t.Fatalf("restored iteration run is not startable: %v", err)
+	}
+}

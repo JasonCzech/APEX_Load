@@ -629234,6 +629234,8 @@ paths:
                           required:
                             - base_url
                           nullable: true
+                        script_content_revision:
+                          type: string
                         script_id:
                           type: string
                         script_name:

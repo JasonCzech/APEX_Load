@@ -166,10 +166,20 @@ Rules:
   section is not implied; list it.
 - An unknown path is refused with 400
   (`invalid override_fields: unknown runtime override field "..."`), as is a
-  row with more than 1,000 paths and any row that names
-  `browser.har_artifact_dir`, which the controller manages.
+  row with more than 1,000 paths and any new row that names
+  `browser.har_artifact_dir`, which the controller manages. Runs, debug and
+  replay sessions always write HAR files to the managed directory. A scenario
+  row stored before this rule that names the path re-saves unchanged: the save
+  (and an apply to groups) stores the row without it.
 - `soap` and the protocol sections apply only to scripts of that protocol; for
-  another protocol they are inert and the row keeps them.
+  another protocol they are inert and the row keeps them. The same holds for
+  the shared sections a protocol does not read: `browser_config` (and the
+  compact `browser` block) for every script except browser scripts;
+  `web_runtime` and `browser_emulation` for scripts outside the HTTP family
+  (`http`, `soap`, `java_http`) and browser; and `http` for messaging,
+  database, network, Appium and Java VUser scripts (WebSocket and gRPC scripts
+  read its default headers, user agent and auth). A run compiles them out of
+  that script's config.
 - Setting one half of a credential pair replaces the credential source; see
   [Protocol Credential Overrides](#protocol-credential-overrides).
 

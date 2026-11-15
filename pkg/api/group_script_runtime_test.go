@@ -208,3 +208,36 @@ func TestRunArchiveManifestCarriesTheScriptRuntimeConfigIntoTheArchiveAndItsSafe
 		t.Fatalf("safe export leaks a script credential: %s", exported)
 	}
 }
+
+// The run manifest names the exact durable script revision each group
+// compiled (the scr-v1 content revision), and the stored run keeps it.
+func TestRunManifestRecordsTheDurableScriptContentRevision(t *testing.T) {
+	server, store := newRuntimeOverrideTestServer(t)
+	server.runner.StoreScript(httpScript("revision-script", "Revision"))
+	snapshot, err := store.(storage.ScriptAuthoringStore).GetScriptAuthoringSnapshot("revision-script")
+	if err != nil || snapshot == nil || !storage.ValidScriptContentRevision(snapshot.ContentRevision) {
+		t.Fatalf("precondition: durable script revision = %+v, %v", snapshot, err)
+	}
+	test, err := server.runner.CreateTest(CreateTestRequest{Name: "Revision run", Duration: "1m",
+		Groups: []CreateGroupEntry{{Name: "Buyers", ScriptID: "revision-script", VUsers: 1}}})
+	if err != nil {
+		t.Fatalf("CreateTest: %v", err)
+	}
+	server.runner.mu.RLock()
+	scripts := manifestScriptsFromGroups(server.runner.tests[test.ID].Groups)
+	server.runner.mu.RUnlock()
+	if len(scripts) != 1 || scripts[0].ScriptContentRevision != snapshot.ContentRevision {
+		t.Fatalf("manifest script revision = %+v, want %q", scripts, snapshot.ContentRevision)
+	}
+	record, err := store.GetTest(test.ID)
+	if err != nil {
+		t.Fatalf("GetTest: %v", err)
+	}
+	stored := decodeStoredGroups(record.Groups)
+	if len(stored) != 1 || stored[0].scriptRuntime == nil || stored[0].scriptRuntime.ContentRevision != snapshot.ContentRevision {
+		t.Fatalf("stored script runtime = %+v, want revision %q", stored, snapshot.ContentRevision)
+	}
+	if payload, _ := json.Marshal(scripts[0]); !strings.Contains(string(payload), `"script_content_revision":"`+snapshot.ContentRevision+`"`) {
+		t.Fatalf("manifest script JSON = %s", payload)
+	}
+}

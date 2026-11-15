@@ -149,6 +149,9 @@ type TestRunManifestScript struct {
 	// compiled: its authored version and when that content was saved.
 	ScriptVersion string     `json:"script_version,omitempty"`
 	ScriptSavedAt *time.Time `json:"script_saved_at,omitempty"`
+	// ScriptContentRevision is the durable content revision (scr-v1) of that
+	// saved script, so the archive names the exact revision the run used.
+	ScriptContentRevision string `json:"script_content_revision,omitempty"`
 }
 
 type TestRunManifestLoadGenerators struct {
@@ -584,30 +587,33 @@ func manifestScriptsFromGroups(groups []TestGroup) []TestRunManifestScript {
 		var scriptConfig *dsl.ScriptConfig
 		var scriptVersion string
 		var scriptSavedAt *time.Time
+		var scriptContentRevision string
 		if runtime := group.scriptRuntime; runtime != nil {
 			scriptConfig = cloneScriptConfigValue(runtime.Config)
 			scriptVersion = runtime.Version
 			scriptSavedAt = cloneTimePtr(runtime.SavedAt)
+			scriptContentRevision = runtime.ContentRevision
 		}
 		scripts = append(scripts, TestRunManifestScript{
-			GroupName:       group.Name,
-			ScriptID:        group.ScriptID,
-			ScriptName:      group.ScriptName,
-			Protocol:        group.Protocol,
-			VUsers:          group.VUsers,
-			RampUp:          group.RampUp,
-			RampDown:        group.RampDown,
-			StartOffset:     group.StartOffset,
-			Stages:          append([]storage.LoadStage(nil), group.Stages...),
-			Iterations:      cloneIntPtr(group.Iterations),
-			RuntimeSettings: maskRuntimeSettings(group.RuntimeSettings),
-			Assignment:      cloneGeneratorAssignmentSettings(group.Assignment),
-			RunLogicGoals:   cloneRunLogicGoalSnapshot(group.RunLogicGoals),
-			Initialization:  group.Initialization,
-			ContinueOnError: cloneContinueOnErrorResolution(group.ContinueOnError),
-			ScriptConfig:    scriptConfig,
-			ScriptVersion:   scriptVersion,
-			ScriptSavedAt:   scriptSavedAt,
+			GroupName:             group.Name,
+			ScriptID:              group.ScriptID,
+			ScriptName:            group.ScriptName,
+			Protocol:              group.Protocol,
+			VUsers:                group.VUsers,
+			RampUp:                group.RampUp,
+			RampDown:              group.RampDown,
+			StartOffset:           group.StartOffset,
+			Stages:                append([]storage.LoadStage(nil), group.Stages...),
+			Iterations:            cloneIntPtr(group.Iterations),
+			RuntimeSettings:       maskRuntimeSettings(group.RuntimeSettings),
+			Assignment:            cloneGeneratorAssignmentSettings(group.Assignment),
+			RunLogicGoals:         cloneRunLogicGoalSnapshot(group.RunLogicGoals),
+			Initialization:        group.Initialization,
+			ContinueOnError:       cloneContinueOnErrorResolution(group.ContinueOnError),
+			ScriptConfig:          scriptConfig,
+			ScriptVersion:         scriptVersion,
+			ScriptSavedAt:         scriptSavedAt,
+			ScriptContentRevision: scriptContentRevision,
 		})
 	}
 	return scripts

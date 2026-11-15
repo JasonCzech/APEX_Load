@@ -385,13 +385,14 @@ func (tr *TestRunner) storeScenarioLockedWithSources(id string, req CreateScenar
 		}
 	}
 	keptRootRuntime, keptGroupRuntime := unreadableRuntimeRowsToKeep(req, prior)
-	strippedRoot, err := stripManagedHARArtifactDirOverride(req.RuntimeSettings)
+	heldRuntimeRows := storedScenarioRuntimeRows(prior)
+	strippedRoot, err := stripManagedHARArtifactDirOverride(req.RuntimeSettings, heldRuntimeRows)
 	if err != nil {
 		return nil, fmt.Errorf("scenario runtime_settings: %w", err)
 	}
 	req.RuntimeSettings = strippedRoot
 	for i := range req.Groups {
-		stripped, stripErr := stripManagedHARArtifactDirOverride(req.Groups[i].RuntimeSettings)
+		stripped, stripErr := stripManagedHARArtifactDirOverride(req.Groups[i].RuntimeSettings, heldRuntimeRows)
 		if stripErr != nil {
 			return nil, fmt.Errorf("group[%d] runtime_settings: %w", i, stripErr)
 		}
@@ -484,7 +485,15 @@ func (tr *TestRunner) storeScenarioLockedWithSources(id string, req CreateScenar
 		ScenarioMode:    normalizeScenarioMode(req.ScenarioMode),
 	}
 	buildSnapshot, preparedBuildRequest, buildFence := tr.managedTestBuildSnapshotLocked(buildRequest)
+	quotaScripts := make([]storage.ScenarioScript, 0, len(groups))
+	for _, group := range groups {
+		quotaScripts = append(quotaScripts, storage.ScenarioScript{ScriptID: tr.resolveRefKeyLocked(group.ScriptID)})
+	}
+	quotaProjectID, _ := tr.scenarioProjectIDFromScriptsLocked(quotaScripts)
+	quotaPoolID := generatorAssignmentPoolID(req.Assignment)
+	projectStore := tr.projectStore
 	tr.mu.Unlock()
+	projectQuotas := compileProjectQuotas(projectStore, quotaProjectID, quotaPoolID)
 	var testGroups []TestGroup
 	var engineGroups []engine.GroupConfig
 	if bind != nil {
@@ -496,6 +505,7 @@ func (tr *TestRunner) storeScenarioLockedWithSources(id string, req CreateScenar
 			preparedBuildRequest.RuntimeSettings,
 			nil,
 			preparedBuildRequest.ScenarioMode,
+			projectQuotas...,
 		)
 	}
 	tr.mu.Lock()

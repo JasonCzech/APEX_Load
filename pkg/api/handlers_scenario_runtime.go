@@ -385,7 +385,7 @@ func (tr *TestRunner) ApplyScenarioRuntimeToGroups(id string, req ApplyRuntimeTo
 		if slices.Contains(applicable, "soap") {
 			withheld = append(withheld, runtimeCopyCredentialFieldPaths(refs[target].RuntimeSettings, "soap")...)
 			sourceToken := soapUsernameTokenOf(refs[target].RuntimeSettings)
-			refs[target].RuntimeSettings = keepTargetSOAPCredentials(refs[target].RuntimeSettings, priorTargetRuntime)
+			refs[target].RuntimeSettings = keepTargetSOAPCredentials(refs[target].RuntimeSettings, priorTargetRuntime, inheritedTargets...)
 			if sourceToken != nil && (sourceToken.Username != "" || sourceToken.Password != "") {
 				targetToken := soapUsernameTokenOf(tr.effectiveGroupRuntimeLocked(stored, refs[target].ScriptID, refs[target].RuntimeSettings))
 				if targetToken == nil || (targetToken.Username == "" && targetToken.Password == "") {
@@ -396,6 +396,9 @@ func (tr *TestRunner) ApplyScenarioRuntimeToGroups(id string, req ApplyRuntimeTo
 		if len(withheld) > 0 {
 			withheldCredentials = append(withheldCredentials, ApplyRuntimeToGroupsSkip{Group: target, Protocol: proto, Fields: withheld})
 		}
+		// The copied row is stored as a scenario save stores one: without the
+		// controller-managed HAR directory a browser source's script carries.
+		refs[target].RuntimeSettings = withoutManagedHARArtifactDirOverride(refs[target].RuntimeSettings)
 		applied++
 	}
 
@@ -416,10 +419,12 @@ func (tr *TestRunner) ApplyScenarioRuntimeToGroups(id string, req ApplyRuntimeTo
 	updated.Scripts = refs
 	scriptObservation := tr.scriptMutationMu.Observe()
 	snapshot, _, buildFence := tr.managedTestBuildSnapshotLocked(createTestRequestFromScenario(CreateTestRequest{}, &updated))
+	projectStore := tr.projectStore
 	if err := contentmutation.WriteOutsideLock(&tr.mu, func() error {
+		projectQuotas := compileProjectQuotas(projectStore, updated.ProjectID, generatorAssignmentPoolID(updated.Assignment))
 		snapshot.mu.Lock()
 		defer snapshot.mu.Unlock()
-		return snapshot.validateScenarioRuntimeMutationLocked(&updated)
+		return snapshot.validateScenarioRuntimeMutationLocked(&updated, projectQuotas...)
 	}); err != nil {
 		return nil, true, fmt.Errorf("applied runtime settings are invalid: %w", err)
 	}
@@ -541,8 +546,12 @@ func soapUsernameTokenOf(o *RuntimeSettingsOverride) *dsl.SOAPUsernameTokenConfi
 // into the row, because this path does not run StoreScenario's seal pass and
 // writing it would also pin it. The row instead records override_fields that
 // cover the copied SOAP settings but leave those credential leaves out, so the
-// target keeps inheriting them from its script or the scenario root.
-func keepTargetSOAPCredentials(next, prior *RuntimeSettingsOverride) *RuntimeSettingsOverride {
+// target keeps inheriting them from its script or the scenario root. A listed
+// leaf is one the copied section sets or one a target layer (its prior row,
+// inheritedTargets: its script and the scenario root, or the engine default)
+// sets, which the copy clears; a leaf no layer sets is left out, since
+// listing it changes nothing.
+func keepTargetSOAPCredentials(next, prior *RuntimeSettingsOverride, inheritedTargets ...*RuntimeSettingsOverride) *RuntimeSettingsOverride {
 	sourceToken := soapUsernameTokenOf(next)
 	if sourceToken == nil {
 		// The copied section has no UsernameToken, so it carries no credential.
@@ -589,8 +598,57 @@ func keepTargetSOAPCredentials(next, prior *RuntimeSettingsOverride) *RuntimeSet
 			fields = append(fields, path)
 		}
 	}
-	next.OverrideFields = append(fields, overrideFieldPathsExcluding(reflect.TypeOf(dsl.SOAPConfig{}), "soap", inherited)...)
+	soapFields := overrideFieldPathsExcluding(reflect.TypeOf(dsl.SOAPConfig{}), "soap", inherited)
+	layers := []*dsl.SOAPConfig{next.SOAP}
+	for _, layer := range append([]*RuntimeSettingsOverride{prior, runtimeSettingsFromScriptConfig(dsl.DefaultScriptConfig())}, inheritedTargets...) {
+		if layer != nil && layer.SOAP != nil {
+			layers = append(layers, layer.SOAP)
+		}
+	}
+	set := make([]string, 0, len(soapFields))
+	for _, path := range soapFields {
+		for _, layer := range layers {
+			if jsonPathValueSet(reflect.ValueOf(layer), strings.TrimPrefix(path, "soap.")) {
+				set = append(set, path)
+				break
+			}
+		}
+	}
+	if len(set) == 0 && len(fields) == 0 {
+		// An empty list would read as a v1 row and replace the target's SOAP
+		// section, credentials included.
+		set = soapFields
+	}
+	next.OverrideFields = append(fields, set...)
 	return next
+}
+
+// jsonPathValueSet reports whether the value at a dotted JSON-tag path below
+// value is set (non-zero). A nil pointer on the way means unset.
+func jsonPathValueSet(value reflect.Value, path string) bool {
+	for _, segment := range strings.Split(path, ".") {
+		for value.Kind() == reflect.Pointer || value.Kind() == reflect.Interface {
+			if value.IsNil() {
+				return false
+			}
+			value = value.Elem()
+		}
+		if value.Kind() != reflect.Struct {
+			return false
+		}
+		found := false
+		for i := 0; i < value.NumField(); i++ {
+			if name, _, _ := strings.Cut(value.Type().Field(i).Tag.Get("json"), ","); name == segment {
+				value = value.Field(i)
+				found = true
+				break
+			}
+		}
+		if !found {
+			return false
+		}
+	}
+	return value.IsValid() && !value.IsZero()
 }
 
 // dropV1ShadowedRuntimeAliases removes the compact aliases a v1 row carries
@@ -745,7 +803,7 @@ func runtimeJavaVuserOverrideFromConfig(java dsl.JavaVuserConfig) *RuntimeJavaVu
 // validateScenarioRuntimeMutationLocked compiles the complete post-copy scenario
 // before persistence. Applicability filtering alone cannot catch coupled settings
 // such as open workload requiring TPS pacing or browser recorded-resource policy.
-func (tr *TestRunner) validateScenarioRuntimeMutationLocked(scenario *StoredScenario) error {
+func (tr *TestRunner) validateScenarioRuntimeMutationLocked(scenario *StoredScenario, projectQuotas ...projectQuotaSnapshot) error {
 	if scenario == nil {
 		return fmt.Errorf("scenario is required")
 	}
@@ -776,12 +834,14 @@ func (tr *TestRunner) validateScenarioRuntimeMutationLocked(scenario *StoredScen
 	}
 	for index := range groups {
 		groups[index].runtimeSecretScope = scenario.ID
+		groups[index].iterationCompletion = scenario.TerminationMode == dsl.TerminationIterations
 	}
 	testGroups, engineGroups, _, err := tr.compileManagedTestGroupsForModeWithDataSourcesLocked(
 		groups,
 		scenario.RuntimeSettings,
 		nil,
 		normalizeScenarioMode(scenario.ScenarioMode),
+		projectQuotas...,
 	)
 	if err != nil {
 		return err

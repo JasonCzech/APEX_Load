@@ -1189,6 +1189,8 @@ export interface TestRunManifestScript {
   script_version?: string
   /** When the script content the run compiled was saved. */
   script_saved_at?: string
+  /** The durable content revision (scr-v1) of the saved script the run compiled. */
+  script_content_revision?: string
 }
 
 export interface TestRunManifestContinueOnErrorConflict {

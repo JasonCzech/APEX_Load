@@ -259,9 +259,10 @@ func TestRuntimeProtocolFieldApplicability(t *testing.T) {
 }
 
 // A partial row whose only listed paths belong to another protocol's section
-// still applies the compact aliases (iterations, log_level, auto_transactions,
-// browser) and env it applies without listing them, and still leaves unlisted
-// sections alone.
+// still applies the compact aliases (iterations, log_level, auto_transactions)
+// and env it applies without listing them, and still leaves unlisted sections
+// alone. The compact browser alias is a browser setting an HTTP script does
+// not read, so it stays out of the HTTP script's config.
 func TestStaleProtocolPathsKeepCompactAliasesOnPartialRow(t *testing.T) {
 	headless := false
 	script := httpScript("alias", "Alias")
@@ -284,8 +285,8 @@ func TestStaleProtocolPathsKeepCompactAliasesOnPartialRow(t *testing.T) {
 	if cfg.RunLogic.Iterations != 5 || cfg.Log.Level != "debug" || cfg.RunLogic.AutoTransactions != "per_step" {
 		t.Errorf("compact aliases dropped: iterations=%d log=%q auto_transactions=%q", cfg.RunLogic.Iterations, cfg.Log.Level, cfg.RunLogic.AutoTransactions)
 	}
-	if cfg.Browser.Headless == nil || *cfg.Browser.Headless {
-		t.Errorf("compact browser alias dropped: headless=%v", cfg.Browser.Headless)
+	if cfg.Browser.Headless != nil {
+		t.Errorf("the compact browser alias reached an http script: headless=%v", *cfg.Browser.Headless)
 	}
 	if cfg.HTTP.PageTimeoutMs != 1000 {
 		t.Errorf("an unlisted http section applied: timeout=%d", cfg.HTTP.PageTimeoutMs)
@@ -958,5 +959,82 @@ func TestJMSCACertificateOverrideRefusalNamesTheCertificate(t *testing.T) {
 		if !strings.Contains(err.Error(), "CA certificate") || strings.Contains(err.Error(), "credential itself") {
 			t.Fatalf("%s: error %q", name, err)
 		}
+	}
+}
+
+// The HTTP transport, browser, web runtime and browser emulation sections are
+// compiled only into scripts whose protocol reads them; the stored row keeps
+// them. WebSocket and gRPC adapters read the HTTP section's headers, user
+// agent and auth; an unknown protocol keeps every section.
+func TestCompileDropsSharedSectionsTheProtocolDoesNotRead(t *testing.T) {
+	on := true
+	newOverride := func() *RuntimeSettingsOverride {
+		return &RuntimeSettingsOverride{
+			HTTP:             &dsl.HTTPConfig{RequestTimeoutMs: 4321, DefaultHeaders: map[string]string{"X-Probe": "1"}},
+			BrowserConfig:    &dsl.BrowserConfig{Locale: "fr-FR"},
+			Browser:          &RuntimeBrowserOverride{Headless: &on},
+			WebRuntime:       &dsl.WebRuntimeConfig{NetworkSimulation: dsl.NetworkSimulationConfig{Preset: "3g"}},
+			BrowserEmulation: &dsl.BrowserEmulationConfig{Language: "fr-FR"},
+			Pacing:           &dsl.PacingConfig{Type: "fixed_delay", DelayMs: 1500},
+		}
+	}
+	const (
+		httpRead = 1 << iota
+		browserRead
+		webRead
+	)
+	for protocol, reads := range map[string]int{
+		"http": httpRead | webRead, "http/2": httpRead | webRead, "soap": httpRead | webRead, "java_http": httpRead | webRead,
+		"browser":   httpRead | browserRead | webRead,
+		"websocket": httpRead, "grpc": httpRead,
+		"kafka": 0, "jms": 0, "eventhubs": 0, "database": 0, "network": 0, "appium": 0, "java_vuser": 0,
+		"custom_test_protocol": httpRead | browserRead | webRead,
+	} {
+		t.Run(protocol, func(t *testing.T) {
+			for _, partial := range []bool{false, true} {
+				override := newOverride()
+				if partial {
+					override.OverrideFields = []string{"http.request_timeout_ms", "browser.locale", "browser.headless", "web_runtime.network_simulation", "browser_emulation.language", "pacing"}
+				}
+				stored := rowJSONForApply(t, override)
+				pruned := withoutInapplicableRuntimeProtocolSections(override, protocol)
+				if rowJSONForApply(t, override) != stored {
+					t.Fatalf("partial=%v: the stored row was modified", partial)
+				}
+				if (pruned.HTTP != nil) != (reads&httpRead != 0) {
+					t.Errorf("partial=%v: http kept = %v", partial, pruned.HTTP != nil)
+				}
+				if (pruned.BrowserConfig != nil || pruned.Browser != nil) != (reads&browserRead != 0) {
+					t.Errorf("partial=%v: browser kept = %v/%v", partial, pruned.BrowserConfig != nil, pruned.Browser != nil)
+				}
+				if (pruned.WebRuntime != nil) != (reads&webRead != 0) || (pruned.BrowserEmulation != nil) != (reads&webRead != 0) {
+					t.Errorf("partial=%v: web_runtime/browser_emulation kept = %v/%v", partial, pruned.WebRuntime != nil, pruned.BrowserEmulation != nil)
+				}
+				if pruned.Pacing == nil {
+					t.Errorf("partial=%v: a universal section was dropped", partial)
+				}
+				if partial {
+					for _, path := range pruned.OverrideFields {
+						top := overrideFieldTopSection(path)
+						if (top == "http" && reads&httpRead == 0) || (top == "browser" && reads&browserRead == 0) || ((top == "web_runtime" || top == "browser_emulation") && reads&webRead == 0) {
+							t.Errorf("override_fields keep %s", path)
+						}
+					}
+					if !slices.Contains(pruned.OverrideFields, "pacing") {
+						t.Errorf("override_fields = %v, want pacing kept", pruned.OverrideFields)
+					}
+				}
+			}
+			script := &dsl.Script{Protocol: protocol}
+			if err := applyRuntimeOverrides(script, newOverride()); err != nil {
+				t.Fatal(err)
+			}
+			if got := script.Config.HTTP.RequestTimeoutMs == 4321; got != (reads&httpRead != 0) {
+				t.Errorf("compiled http timeout applied = %v", got)
+			}
+			if got := script.Config.WebRuntime.NetworkSimulation.Preset == "3g"; got != (reads&webRead != 0) {
+				t.Errorf("compiled network simulation applied = %v", got)
+			}
+		})
 	}
 }

@@ -351,6 +351,10 @@ func (s *Server) prepareReplayOrDebugExecution(
 	if !prepared {
 		return nil, false
 	}
+	// Debug and replay HAR captures go to the controller-managed directory,
+	// as a run's do: no script value may point HAR output elsewhere. The
+	// prepared script is this session's own copy.
+	script.Config.Browser.HARArtifactDir = strings.TrimSpace(s.runner.GetSystemSettings().ArchiveRetention.HARArtifactDir)
 	if opts.ExtraWarnings != nil {
 		warnings = append(warnings, opts.ExtraWarnings(script)...)
 	}

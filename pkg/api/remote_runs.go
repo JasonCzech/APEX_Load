@@ -110,7 +110,9 @@ func (s *Server) handleCreateRemoteRun(w http.ResponseWriter, r *http.Request) {
 		status := http.StatusBadRequest
 		if errors.Is(err, errServiceAccountLibraryBundleScope) {
 			status = http.StatusForbidden
-		} else if errors.Is(err, errRemoteRunScenarioPolicy) {
+		} else if errors.Is(err, errRemoteRunScenarioPolicy) || errors.Is(err, errLibraryExportUnusableRuntimeSettings) {
+			// The pushed scenario's runtime settings need repair, as for a
+			// library export.
 			status = http.StatusConflict
 		}
 		writeError(w, status, err.Error())

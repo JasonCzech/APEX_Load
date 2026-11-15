@@ -617,14 +617,16 @@ func applyRuntimeOverrides(script *dsl.Script, overrides *RuntimeSettingsOverrid
 	if script == nil || overrides == nil {
 		return nil
 	}
-	// The HAR artifact directory is controller-managed (the run path pins it
-	// from system settings; replay and debug use the script's own value). No
+	// The HAR artifact directory is controller-managed (the run, replay and
+	// debug paths pin it from system settings after the overrides). No
 	// override shape may change it: a whole-section browser_config row keeps
 	// v1 semantics for every other browser field but not this one.
 	harArtifactDir := script.Config.Browser.HARArtifactDir
-	// A section owned by another protocol (left behind when a group's script
-	// changed protocol) is inert for this script and stays out of its
-	// compiled config; the row itself keeps it until the author removes it.
+	// A section the script's protocol does not read (one owned by another
+	// protocol, left behind when a group's script changed protocol, or a
+	// shared transport section its adapter ignores) is inert for this script
+	// and stays out of its compiled config; the row itself keeps it until the
+	// author removes it.
 	overrides = withoutInapplicableRuntimeProtocolSections(overrides, script.Protocol)
 	if err := applyRuntimeOverridesLayer(script, overrides); err != nil {
 		return err
@@ -638,10 +640,42 @@ func applyRuntimeOverrides(script *dsl.Script, overrides *RuntimeSettingsOverrid
 // one script protocol reads: the native protocol sections and SOAP.
 var protocolOwnedRuntimeOverrideSections = append([]string{"soap"}, runtimeProtocolOverrideSections...)
 
+// sharedTransportRuntimeOverrideSections are the HTTP transport and browser
+// sections several protocol families read (runtimeTransportSectionRead).
+var sharedTransportRuntimeOverrideSections = []string{"http", "browser", "web_runtime", "browser_emulation"}
+
+// knownRuntimeProtocolFamily reports whether protocol names a family this
+// build's adapters implement, so what it reads is known.
+func knownRuntimeProtocolFamily(protocol string) bool {
+	if isHTTPProtocol(protocol) || protocolFamilyIsBrowser(protocol) {
+		return true
+	}
+	switch dsl.ProtocolFamily(strings.ToLower(strings.TrimSpace(protocol))) {
+	case "websocket", "grpc", "kafka", "jms", "eventhubs", "database", "network", "appium", "java_vuser":
+		return true
+	}
+	return false
+}
+
+// runtimeTransportSectionRead reports whether protocol's adapter reads a
+// shared transport section. It follows the copy applicability
+// (fieldApplicableForProtocol) except for http: the WebSocket and gRPC
+// adapters read its default headers, user agent and auth.
+func runtimeTransportSectionRead(section, protocol string) bool {
+	if section == "http" {
+		family := dsl.ProtocolFamily(strings.ToLower(strings.TrimSpace(protocol)))
+		if family == "websocket" || family == "grpc" {
+			return true
+		}
+	}
+	return fieldApplicableForProtocol(section, protocol)
+}
+
 // withoutInapplicableRuntimeProtocolSections returns overrides without the
-// protocol-owned sections (and their override_fields paths) that do not
-// apply to protocol. overrides is returned unchanged when nothing is dropped
-// or the protocol is unknown, and never modified.
+// sections (and their override_fields paths) protocol does not read: the
+// protocol-owned sections of other protocols and, for a known protocol
+// family, the shared transport sections its adapter ignores. overrides is
+// returned unchanged when nothing is dropped, and never modified.
 func withoutInapplicableRuntimeProtocolSections(overrides *RuntimeSettingsOverride, protocol string) *RuntimeSettingsOverride {
 	if overrides == nil || strings.TrimSpace(protocol) == "" {
 		return overrides
@@ -652,6 +686,13 @@ func withoutInapplicableRuntimeProtocolSections(overrides *RuntimeSettingsOverri
 			drop[section] = true
 		}
 	}
+	if knownRuntimeProtocolFamily(protocol) {
+		for _, section := range sharedTransportRuntimeOverrideSections {
+			if !runtimeTransportSectionRead(section, protocol) {
+				drop[section] = true
+			}
+		}
+	}
 	pathTop := func(raw string) string {
 		if canonical, err := normalizeOneRuntimeOverrideField(raw); err == nil {
 			return overrideFieldTopSection(canonical)
@@ -659,8 +700,17 @@ func withoutInapplicableRuntimeProtocolSections(overrides *RuntimeSettingsOverri
 		return ""
 	}
 	present := func(section string) bool {
-		if section == "soap" {
+		switch section {
+		case "soap":
 			return overrides.SOAP != nil
+		case "http":
+			return overrides.HTTP != nil
+		case "browser":
+			return overrides.BrowserConfig != nil || overrides.Browser != nil
+		case "web_runtime":
+			return overrides.WebRuntime != nil
+		case "browser_emulation":
+			return overrides.BrowserEmulation != nil
 		}
 		return runtimeProtocolSectionPresent(overrides, section)
 	}
@@ -684,11 +734,21 @@ func withoutInapplicableRuntimeProtocolSections(overrides *RuntimeSettingsOverri
 	}
 	pruned := cloneRuntimeSettings(overrides)
 	for section := range drop {
-		if section == "soap" {
+		switch section {
+		case "soap":
 			pruned.SOAP = nil
-			continue
+		case "http":
+			pruned.HTTP = nil
+		case "browser":
+			pruned.BrowserConfig = nil
+			pruned.Browser = nil
+		case "web_runtime":
+			pruned.WebRuntime = nil
+		case "browser_emulation":
+			pruned.BrowserEmulation = nil
+		default:
+			replaceRuntimeProtocolSection(pruned, &RuntimeSettingsOverride{}, section)
 		}
-		replaceRuntimeProtocolSection(pruned, &RuntimeSettingsOverride{}, section)
 	}
 	if len(overrides.OverrideFields) == 0 {
 		return pruned
@@ -733,22 +793,69 @@ func overrideFieldsNameManagedHARArtifactDir(fields []string) bool {
 }
 
 // stripManagedHARArtifactDirOverride prepares a runtime override for storage:
-// a new row may not name the managed HAR directory leaf, and a browser_config
-// section drops the value so stored rows never carry a setting runs ignore.
-// The returned override is a clone when it changes.
-func stripManagedHARArtifactDirOverride(overrides *RuntimeSettingsOverride) (*RuntimeSettingsOverride, error) {
+// a new row may not name the managed HAR directory leaf, and the leaf is
+// dropped from every row stored (withoutManagedHARArtifactDirOverride). A
+// row naming the leaf is accepted (and stored without it) only when a row
+// the saved scenario already holds names it: such a row was stored before
+// the rule, and re-saving it unchanged must keep working. held are those
+// saved rows. The returned override is a clone when it changes.
+func stripManagedHARArtifactDirOverride(overrides *RuntimeSettingsOverride, held []*RuntimeSettingsOverride) (*RuntimeSettingsOverride, error) {
 	if overrides == nil {
 		return nil, nil
 	}
-	if overrideFieldsNameManagedHARArtifactDir(overrides.OverrideFields) {
+	if overrideFieldsNameManagedHARArtifactDir(overrides.OverrideFields) && !runtimeRowsNameManagedHARArtifactDir(held) {
 		return nil, errManagedHARArtifactDirOverride
 	}
-	if overrides.BrowserConfig == nil || overrides.BrowserConfig.HARArtifactDir == "" {
-		return overrides, nil
+	return withoutManagedHARArtifactDirOverride(overrides), nil
+}
+
+func runtimeRowsNameManagedHARArtifactDir(rows []*RuntimeSettingsOverride) bool {
+	for _, row := range rows {
+		if row != nil && overrideFieldsNameManagedHARArtifactDir(row.OverrideFields) {
+			return true
+		}
+	}
+	return false
+}
+
+// withoutManagedHARArtifactDirOverride returns overrides without the
+// controller-managed HAR directory: the browser_config value and every
+// override_fields path naming the leaf. Runs pin the managed directory
+// whatever a row says, so a stored row never carries a setting runs ignore.
+// A partial row whose only listed path was the leaf stays partial (as
+// withoutInapplicableRuntimeProtocolSections keeps one). overrides is never
+// modified; the result is a clone when anything is dropped.
+func withoutManagedHARArtifactDirOverride(overrides *RuntimeSettingsOverride) *RuntimeSettingsOverride {
+	if overrides == nil {
+		return nil
+	}
+	named := overrideFieldsNameManagedHARArtifactDir(overrides.OverrideFields)
+	if !named && (overrides.BrowserConfig == nil || overrides.BrowserConfig.HARArtifactDir == "") {
+		return overrides
 	}
 	stripped := cloneRuntimeSettings(overrides)
-	stripped.BrowserConfig.HARArtifactDir = ""
-	return stripped, nil
+	if stripped.BrowserConfig != nil {
+		stripped.BrowserConfig.HARArtifactDir = ""
+	}
+	if !named {
+		return stripped
+	}
+	kept := make([]string, 0, len(stripped.OverrideFields))
+	for _, raw := range stripped.OverrideFields {
+		if !overrideFieldsNameManagedHARArtifactDir([]string{raw}) {
+			kept = append(kept, raw)
+		}
+	}
+	if len(kept) > 0 {
+		stripped.OverrideFields = kept
+		return stripped
+	}
+	stripped.OverrideFields = nil
+	if implicit := appendImplicitCompactOverrideFields(nil, stripped); len(implicit) > 0 {
+		stripped.OverrideFields = implicit
+		return stripped
+	}
+	return &RuntimeSettingsOverride{Env: stripped.Env, RedactionRules: stripped.RedactionRules}
 }
 
 // rejectManagedHARArtifactDirOverride refuses a row stored verbatim (an

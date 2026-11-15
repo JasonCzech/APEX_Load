@@ -21,6 +21,9 @@ type groupScriptRuntime struct {
 	Version string `json:"version,omitempty"`
 	// SavedAt is when the script content the run compiled was saved.
 	SavedAt *time.Time `json:"saved_at,omitempty"`
+	// ContentRevision is the durable content revision (scr-v1) of the saved
+	// script the run compiled, when the controller could read it.
+	ContentRevision string `json:"content_revision,omitempty"`
 }
 
 // newGroupScriptRuntime captures the script layer from the script a group
@@ -50,7 +53,7 @@ func cloneGroupScriptRuntime(snapshot *groupScriptRuntime) *groupScriptRuntime {
 	if snapshot == nil {
 		return nil
 	}
-	clone := &groupScriptRuntime{Config: cloneScriptConfigValue(snapshot.Config), Version: snapshot.Version, SavedAt: cloneTimePtr(snapshot.SavedAt)}
+	clone := &groupScriptRuntime{Config: cloneScriptConfigValue(snapshot.Config), Version: snapshot.Version, SavedAt: cloneTimePtr(snapshot.SavedAt), ContentRevision: snapshot.ContentRevision}
 	if snapshot.Config != nil && clone.Config == nil {
 		return nil
 	}

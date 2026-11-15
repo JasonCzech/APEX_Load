@@ -123764,6 +123764,7 @@ export interface operations {
                   "write_timeout_ms"?: number;
                 };
               }) | null;
+              "script_content_revision"?: string;
               "script_id"?: string;
               "script_name"?: string;
               "script_saved_at"?: (string) | null;

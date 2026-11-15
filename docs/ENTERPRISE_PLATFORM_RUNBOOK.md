@@ -353,7 +353,8 @@ repaired (an empty object `{}` clears it); a save that sends back a row naming
 a path this build does not know is refused with the path. In the scenario
 editor, "Discard stored runtime settings" on a row that needs repair (after a
 confirmation naming the row) makes the next save send `{}` for that row. A
-library export (and a push to a remote library) of a scenario with an
+library export (and a push to a remote library, a remote diff, and a remote
+run, which pushes the scenario first) of a scenario with an
 unusable row is refused with 409 naming the scenario and each row, because
 the bundle could carry only what this build can read; repair the scenario
 before exporting it. The runtime settings editor lists the paths it does not
@@ -375,6 +376,22 @@ of being dropped. Before this release such a row replaced the scenario's
 whole runtime settings root, so a plan entry that set only pacing ran without
 the scenario's environment values, redaction rules and other sections. Check
 plan entries that relied on that, and add the sections to clear to the entry.
+
+Release note, strict runtime settings decoding: every write of a runtime
+settings row (scenario create and save, run create, estimate and preflight,
+remote run create, the Command Center group edit and execution plan entries)
+and every debug, replay and browser replay start now decode the row strictly.
+A key no runtime setting reads is refused with 400 naming its JSON path
+(`unknown runtime settings key ...`, or `invalid runtime_overrides: ...` on a
+debug or replay start) instead of being dropped. Stored rows are still read
+leniently. Check automation that sends runtime settings for misspelled or
+retired keys before upgrading; see "Unknown keys are refused" in
+[RUNTIME_SETTINGS_PARITY.md](RUNTIME_SETTINGS_PARITY.md#unknown-keys-are-refused).
+
+Run manifests record `script_content_revision` beside `script_version` and
+`script_saved_at` for each group: the durable content revision (`scr-v1-...`)
+of the saved script the run compiled, when the controller could read it. Runs
+created before this release carry no revision.
 
 Retained replay reports: with `config.log.redact_run_evidence` off (the default),
 a replay session that finishes on this release is retained with an

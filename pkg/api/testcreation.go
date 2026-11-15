@@ -814,10 +814,34 @@ func (tr *TestRunner) buildManagedTestFromSnapshot(req CreateTestRequest, id, st
 		req.releaseContextEvidence = snapshot.loadCreateTestReleaseEvidence(req)
 	}
 	req.releaseContextEvidence = snapshot.withProjectLegacyReleaseEvidence(req, status)
+	snapshot.stampDurableScriptRevisionsForBuild()
 	snapshot.mu.Lock()
 	test, err := snapshot.buildManagedTestLocked(req, id, status)
 	snapshot.mu.Unlock()
 	return test, snapshot, revision, err
+}
+
+// stampDurableScriptRevisionsForBuild records on a private build snapshot's
+// script copies the durable content revision (scr-v1) of each script, when
+// the durable row is the content the copy holds (equal updated_at), so the
+// run's manifest can name the exact revision it compiled. The shared display
+// cache never holds a revision. It reads storage: call it only on a private
+// snapshot, with no runner lock held.
+func (tr *TestRunner) stampDurableScriptRevisionsForBuild() {
+	store, ok := tr.scriptStore.(storage.ScriptAuthoringStore)
+	if !ok {
+		return
+	}
+	for id, cached := range tr.scripts {
+		if cached == nil || cached.Script == nil {
+			continue
+		}
+		snapshot, err := store.GetScriptAuthoringSnapshot(id)
+		if err != nil || snapshot == nil || snapshot.Script == nil || !snapshot.Script.UpdatedAt.Equal(cached.Script.UpdatedAt) {
+			continue
+		}
+		cached.ContentRevision = snapshot.ContentRevision
+	}
 }
 
 func (tr *TestRunner) CreateTest(req CreateTestRequest) (*ManagedTest, error) {
@@ -2937,8 +2961,28 @@ func (tr *TestRunner) compileManagedTestGroupsWithDataSourcesLocked(groups []Cre
 	return tr.compileManagedTestGroupsForModeWithDataSourcesLocked(groups, runtimeSettings, sharedDataSources, "vuser_driven")
 }
 
-func (tr *TestRunner) compileManagedTestGroupsForModeWithDataSourcesLocked(groups []CreateGroupEntry, runtimeSettings *RuntimeSettingsOverride, sharedDataSources []dsl.DataSource, scenarioMode string) ([]TestGroup, []engine.GroupConfig, int, error) {
-	return tr.compileManagedTestGroupsForModeWithRevisionLocked(groups, runtimeSettings, sharedDataSources, scenarioMode, nil, false)
+func (tr *TestRunner) compileManagedTestGroupsForModeWithDataSourcesLocked(groups []CreateGroupEntry, runtimeSettings *RuntimeSettingsOverride, sharedDataSources []dsl.DataSource, scenarioMode string, projectQuotas ...projectQuotaSnapshot) ([]TestGroup, []engine.GroupConfig, int, error) {
+	return tr.compileManagedTestGroupsForModeWithRevisionLocked(groups, runtimeSettings, sharedDataSources, scenarioMode, nil, false, projectQuotas...)
+}
+
+// compileProjectQuotas loads the project quota snapshot a recompile enforces
+// project feature gates (sampled message detail, control_parallel) and
+// project redaction rules with, as run creation does. It reads storage, so
+// call it with tr.mu released. A snapshot that cannot be loaded leaves the
+// compile without one, which refuses every gated feature.
+func compileProjectQuotas(store projectPersistence, projectID, poolID string) []projectQuotaSnapshot {
+	projectID = normalizeProjectID(projectID)
+	if quota, ok := loadProjectQuotaEvidence(store, projectID, poolID).quotaForProject(projectID); ok {
+		return []projectQuotaSnapshot{quota}
+	}
+	return nil
+}
+
+func generatorAssignmentPoolID(assignment *GeneratorAssignmentSettings) string {
+	if assignment == nil {
+		return ""
+	}
+	return strings.TrimSpace(assignment.PoolID)
 }
 
 func (tr *TestRunner) compileManagedTestGroupsForModeWithRevisionLocked(groups []CreateGroupEntry, runtimeSettings *RuntimeSettingsOverride, sharedDataSources []dsl.DataSource, scenarioMode string, revisionSource *ManagedTest, revisionDataPoolsChanged bool, projectQuotas ...projectQuotaSnapshot) ([]TestGroup, []engine.GroupConfig, int, error) {
@@ -3022,13 +3066,18 @@ func (tr *TestRunner) compileManagedTestGroupForModeWithRevisionLocked(index int
 		}
 		clonedScript := cloneScriptForStoredGroup(runtimeScript)
 		if clonedScript != nil {
+			revisionContent := ""
+			if revisionGroup.scriptRuntime != nil {
+				revisionContent = revisionGroup.scriptRuntime.ContentRevision
+			}
 			script = &StoredScript{
-				ID:        group.ScriptID,
-				Name:      firstNonEmpty(revisionGroup.ScriptName, clonedScript.Name),
-				Protocol:  firstNonEmpty(revisionGroup.Protocol, clonedScript.Protocol),
-				Version:   clonedScript.Version,
-				ProjectID: clonedScript.ProjectID,
-				Script:    clonedScript,
+				ContentRevision: revisionContent,
+				ID:              group.ScriptID,
+				Name:            firstNonEmpty(revisionGroup.ScriptName, clonedScript.Name),
+				Protocol:        firstNonEmpty(revisionGroup.Protocol, clonedScript.Protocol),
+				Version:         clonedScript.Version,
+				ProjectID:       clonedScript.ProjectID,
+				Script:          clonedScript,
 			}
 			ok = true
 		}
@@ -3227,6 +3276,9 @@ func (tr *TestRunner) compileManagedTestGroupForModeWithRevisionLocked(index int
 		scriptRuntime = cloneGroupScriptRuntime(revisionGroup.scriptRuntime)
 	} else {
 		scriptRuntime = newGroupScriptRuntime(script.Script)
+		if scriptRuntime != nil {
+			scriptRuntime.ContentRevision = script.ContentRevision
+		}
 	}
 	scriptCopy := *script.Script
 	credentialContextBase := cloneScriptDefinition(script.Script)
