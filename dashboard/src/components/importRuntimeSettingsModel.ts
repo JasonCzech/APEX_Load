@@ -373,10 +373,16 @@ function catalogFieldAppliesTo(path: string, protocol: string): boolean | undefi
  return !protocols || protocols.includes(protocol) || (protocol.startsWith('jms') && protocols.some(candidate => candidate.startsWith('jms')))
 }
 
-/** The import POST refuses a typed literal for a catalog secret or an always-sealed value. */
-function importNeedsCredentialReference(field: { secret?: boolean; sealed?: string; type?: string }): boolean {
+/**
+ * The import POST refuses a typed literal for a catalog secret and for a
+ * proxy username (pkg/scriptdisclosure masks every <...>.proxy.username, so a
+ * changed one reads as a new typed credential). Other always-sealed identities
+ * (the browser HTTP credentials username) take a typed value at import: the
+ * catalog's sealed marker is the override lifecycle's rule, not the import's.
+ */
+function importNeedsCredentialReference(field: { path?: string; secret?: boolean; type?: string }): boolean {
  if (field.type === 'object_list' || field.type === 'key_value_map' || field.type === 'object') return false
- return Boolean(field.secret) || field.sealed === 'always'
+ return Boolean(field.secret) || /\.proxy\.username$/.test(field.path ?? '')
 }
 
 function withCanonicalMetadata(raw: {
@@ -409,8 +415,8 @@ function withCanonicalMetadata(raw: {
   protocols: raw.protocols ?? (catalog ? catalogImportProtocols(catalog.protocols) : undefined),
   triState: raw.triState ?? (catalog?.tri_state || undefined),
   secret: raw.secret ?? (catalog?.secret || undefined),
-  // A catalog secret, or a value the lifecycle always seals (the proxy
-  // usernames), takes a new value only as a Credentials reference.
+  // A catalog secret, or a proxy username the import masks, takes a new
+  // value only as a Credentials reference.
   credentialReference: raw.credentialReference ?? (catalog && importNeedsCredentialReference(catalog) ? true : undefined),
   label: importFieldLabel(raw.path, raw.label),
   category,

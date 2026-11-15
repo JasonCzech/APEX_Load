@@ -12,6 +12,7 @@ import {
   baseUrlFieldLabel,
   formatScriptProtocolLabel,
   getRuntimeProtocolCapabilities,
+  isUnrunnableLegacyHTTPProtocol,
 } from './scriptEditorRuntimeSettingsModel'
 import { type RuntimeSettingsSectionProps } from './ScriptRuntimeSettingsProtocolSections'
 
@@ -78,6 +79,12 @@ export function ScriptConfigRuntimeSection({ script, sectionIsActive, onSelectSe
                 </div>
               )}
             </label>
+            {isUnrunnableLegacyHTTPProtocol(script.protocol) && (
+              <div className="parameter-empty-state full-width" role="alert" data-testid="legacy-protocol-notice">
+                Protocol {script.protocol} is not a runnable protocol, so a run fails at start. Change it to HTTP: TLS follows the base URL&apos;s https scheme.{' '}
+                <button type="button" className="btn btn-secondary btn-sm" onClick={() => updateProtocol('http')}>Change protocol to HTTP</button>
+              </div>
+            )}
             <label>
               <span>Version</span>
               <input value={script.version} onChange={e => updateField('version', e.target.value)} placeholder="1.0.0" />

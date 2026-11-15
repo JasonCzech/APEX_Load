@@ -550,6 +550,42 @@ describe('ScriptRuntimeSettingsView canonical group rail', () => {
     expect((document.activeElement as HTMLElement | null)?.closest('[data-catalog-path]')?.getAttribute('data-catalog-path')).toBe('config.think_time.type')
   })
 
+  it('focuses the workload model, not another mode control, for the in-flight limit of a closed workload', () => {
+    act(() => {
+      root.render(<AuthorView script={baseScript} />)
+    })
+    typeRailSearch(runtimeConfigField('config.run_logic.max_in_flight')!.label!)
+    expect(visibleGroupIds()).toEqual(['run_logic_pacing'])
+    act(() => {
+      pill('run_logic_pacing')?.click()
+    })
+    expect(container.querySelector('[data-catalog-path="config.run_logic.max_in_flight"]')).toBeNull()
+    expect((document.activeElement as HTMLElement | null)?.closest('[data-catalog-path]')?.getAttribute('data-catalog-path')).toBe('config.run_logic.workload_model')
+  })
+
+  it('does not treat an unrelated mode control in the same section as the one that reveals a setting', () => {
+    expect(isGoverningRuntimeControl('run_logic.termination_mode', 'run_logic.max_in_flight')).toBe(false)
+    expect(isGoverningRuntimeControl('run_logic.termination_mode', 'run_logic.block_scheduling')).toBe(false)
+    expect(isGoverningRuntimeControl('http.html_parse_mode', 'http.proxy.url')).toBe(false)
+    expect(isGoverningRuntimeControl('http.proxy_mode', 'http.proxy.url')).toBe(true)
+    expect(isGoverningRuntimeControl('think_time.type', 'think_time.std_ms')).toBe(true)
+  })
+
+  it('does not offer the imported run order Author only shows as a notice', () => {
+    const offered = new Set(catalogFieldsForScript('http', 'author').map(field => field.path))
+    expect(offered.has('config.run_logic.block_scheduling')).toBe(false)
+    expect(offered.has('config.run_logic.action_sequence')).toBe(false)
+    // The run blocks editor, which does set execution order, is still offered.
+    expect(offered.has('config.run_logic.blocks')).toBe(true)
+    act(() => {
+      root.render(<AuthorView script={baseScript} />)
+    })
+    for (const path of ['config.run_logic.block_scheduling', 'config.run_logic.action_sequence']) {
+      typeRailSearch(runtimeConfigField(path)!.label!)
+      expect(visibleGroupIds(), path).toEqual([])
+    }
+  })
+
   it('offers an HTTP script WebSocket settings in search only once it has WebSocket steps', () => {
     act(() => {
       root.render(<AuthorView script={baseScript} />)

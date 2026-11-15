@@ -78,6 +78,17 @@ func EffectiveBrowserHARCapturePolicy(script *Script) string {
 	}
 }
 
+// BrowserHARSLAThresholdWarning is the advisory for a browser script that
+// captures HAR on SLA breach with no har_sla_threshold_ms: the runtime notes a
+// breach only for a positive threshold, so the run never keeps a HAR. Empty
+// when the policy is another mode or a threshold is set.
+func BrowserHARSLAThresholdWarning(script *Script) string {
+	if EffectiveBrowserHARCapturePolicy(script) != "on_sla_breach" || script.Config.Browser.HARSLAThresholdMs > 0 {
+		return ""
+	}
+	return "config.browser.har_capture is on_sla_breach but config.browser.har_sla_threshold_ms is not set, so no step can breach it and the run keeps no HAR; set a threshold in milliseconds or choose another HAR capture mode"
+}
+
 // BrowserHARCaptureRequested reports an explicit native HAR capture opt-in.
 func BrowserHARCaptureRequested(script *Script) bool {
 	return EffectiveBrowserHARCapturePolicy(script) != "off"

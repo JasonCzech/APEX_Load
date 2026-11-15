@@ -54,6 +54,19 @@ describe('ScriptConfigRuntimeSection', () => {
     expect(editable.onUpdateProtocol).toHaveBeenCalledWith('soap')
   })
 
+  it('offers a stored script with the unrunnable https protocol a change to HTTP', () => {
+    const handlers = mount(script('https', { base_url: 'https://api.example.test' }, { actions: [{ type: 'http_get', name: 'Home', target: '/' }] }))
+    const notice = container.querySelector('[data-testid="legacy-protocol-notice"]')!
+    expect(notice.textContent).toContain('not a runnable protocol')
+    act(() => {
+      notice.querySelector('button')!.click()
+    })
+    expect(handlers.onUpdateProtocol).toHaveBeenCalledWith('http')
+
+    mount(script('http', { base_url: 'https://api.example.test' }))
+    expect(container.querySelector('[data-testid="legacy-protocol-notice"]')).toBeNull()
+  })
+
   it('shows no base URL for a protocol that addresses its own target', () => {
     mount(script('kafka'))
     expect(container.querySelector('[data-author-field="base_url"]')).toBeNull()

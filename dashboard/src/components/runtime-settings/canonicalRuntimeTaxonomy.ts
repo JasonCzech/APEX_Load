@@ -135,7 +135,7 @@ export const CANONICAL_RUNTIME_GROUPS: readonly CanonicalRuntimeGroupDefinition[
     id: 'run_logic_pacing',
     label: runtimeConfigGroupLabel('run_logic_pacing'),
     description:
-      'VUsers iteration limits, termination mode, block scheduling, action sequences, and open or closed iteration pacing.',
+      'VUsers iteration limits, termination mode, run blocks and their order, and open or closed iteration pacing.',
     defaultSectionId: 'runlogic',
     sectionIds: ['runlogic', 'pacing'],
     configPaths: [
@@ -390,6 +390,11 @@ const PATHS_WITHOUT_PANEL: Partial<Record<RuntimeSettingsEditorMode, readonly st
     // conversion and shown only as a read-only notice when present.
     'jmeter',
     'sampler_schedules',
+    // Imported run order (block scheduling, lifecycle section sequence) is
+    // preserved metadata the Author view shows only as a notice when the
+    // script carries it; the run blocks' own modes set execution order.
+    'run_logic.block_scheduling',
+    'run_logic.action_sequence',
     // The script-level value has no effect (only an action's think time reads
     // it); a stored one shows a notice with a clear action.
     'think_time.force',

@@ -217,3 +217,31 @@ func TestApplyScenarioRuntimeToGroupsCopiesOnlyHTTPErrorsAsWarningsToBrowserGrou
 		}
 	}
 }
+
+// The scenario override editor offers exchange capture exactly where script
+// validation (and the engine, which shares dsl.MessageDetailCaptureSupported)
+// accepts sampled capture: the legacy https, web and web_http spellings, which
+// no engine protocol is registered under, are not offered it.
+func TestMessageDetailOverrideApplicabilityMatchesScriptValidation(t *testing.T) {
+	for _, protocol := range []string{"http", "http/1.1", "http/2", "http/3", "HTTP", "soap", "java_http", "https", "web", "web_http", "websocket", "grpc", "browser", "kafka", "jms-solace", "eventhubs", "database", "network", "appium", "java_vuser"} {
+		script := &dsl.Script{Protocol: protocol}
+		script.Config.Results.MessageDetail = &dsl.MessageDetailConfig{Mode: "sampled"}
+		validationAccepts := true
+		for _, issue := range dsl.ValidateScriptIssues(script) {
+			if strings.HasPrefix(issue, "config.results.message_detail.mode") && strings.Contains(issue, "requires an HTTP") {
+				validationAccepts = false
+			}
+		}
+		if got := fieldApplicableForProtocol("results.message_detail", protocol); got != validationAccepts {
+			t.Errorf("%s: override applicability %v, script validation accepts sampled capture %v", protocol, got, validationAccepts)
+		}
+		if got := fieldApplicableForProtocol("results.message_detail", protocol); got != dsl.MessageDetailCaptureSupported(protocol) {
+			t.Errorf("%s: override applicability %v differs from dsl.MessageDetailCaptureSupported", protocol, got)
+		}
+	}
+	for _, legacy := range []string{"https", "web", "web_http"} {
+		if fieldApplicableForProtocol("results.message_detail", legacy) {
+			t.Errorf("%s: offered exchange capture the engine rejects", legacy)
+		}
+	}
+}

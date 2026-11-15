@@ -33,6 +33,7 @@ import {
   summarizeRuntimeSettingsReview,
   syncSOAPEnvelopeNamespace,
   transitionScriptProtocol,
+  isUnrunnableLegacyHTTPProtocol,
   isUntouchedProtocolSeed,
   SCRIPT_PROTOCOL_OPTIONS,
 } from './scriptEditorRuntimeSettingsModel'
@@ -203,6 +204,22 @@ describe('scriptEditorRuntimeSettingsModel', () => {
       reconnect: false,
     })
     expect(script.actions).toEqual([])
+  })
+
+  it('changes a stored legacy https script to http without touching its steps or settings', () => {
+    const script: ScriptDefinition = {
+      version: '1', name: 'S', protocol: 'https',
+      config: { base_url: 'https://example.test', http: { max_redirects: 5 } },
+      actions: [{ type: 'http_get', name: 'Home', target: '/' }],
+    }
+    expect(isUnrunnableLegacyHTTPProtocol('https')).toBe(true)
+    expect(isUnrunnableLegacyHTTPProtocol('web_http')).toBe(true)
+    expect(isUnrunnableLegacyHTTPProtocol('http')).toBe(false)
+    const next = transitionScriptProtocol(script, 'http')
+    expect(next.script.protocol).toBe('http')
+    expect(next.script.actions).toEqual(script.actions)
+    expect(next.script.config).toEqual(script.config)
+    expect(next.selectedFirstAction).toBe(false)
   })
 
   it('switching to Java over HTTP seeds no extractor type and keeps a stored one for review', () => {

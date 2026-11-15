@@ -572,9 +572,10 @@ describe('GroupRuntimeSettingsDialog', () => {
     // single-target framing: no cross-group apply affordance, no focus picker.
     expect(dialog.querySelector('[data-testid="runtime-settings-canonical-groups"]')).not.toBeNull()
     expect(dialog.textContent).toContain('Run overrides')
-    // The apply row is a div; the WebSocket callback-interval label reuses its
-    // class, and the run has no script steps here, so that row is offered.
-    expect(dialog.querySelector('div.runtime-apply-row')).toBeNull()
+    // No Apply to groups affordance (the WebSocket callback-interval row
+    // reuses the apply row's layout class, so look for the action itself).
+    expect(Array.from(dialog.querySelectorAll('button')).some(button => button.textContent?.includes('Apply to groups'))).toBe(false)
+    expect(dialog.querySelector('.runtime-apply-panel')).toBeNull()
     expect(dialog.querySelector('select[aria-label="Focus group"]')).toBeNull()
 
     const saveButton = Array.from(dialog.querySelectorAll('button')).find(button => button.textContent?.includes('Save to run')) as HTMLButtonElement

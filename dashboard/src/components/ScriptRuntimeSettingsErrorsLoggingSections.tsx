@@ -8,6 +8,7 @@ import PropertyAnalyticsFields from './PropertyAnalyticsFields'
 import { RUN_EVIDENCE_REDACTION_LABEL, RUN_EVIDENCE_REDACTION_NOTE } from './runEvidenceRedactionCopy'
 import { DraftTextInput } from './RuntimeDraftTextInput'
 import { RuntimeSectionIcon } from './RuntimeSectionIcon'
+import { isExchangeCaptureApplicable } from './runtimeSettingsModel'
 import { ENGINE_RETRY_DELAY_MS, formatMillisecondsAsSecondsValue } from './runtimeTiming'
 import {
   MAX_SCRIPT_TRANSACTION_SLA_RULES,
@@ -228,7 +229,7 @@ export function ErrorHandlingRuntimeSection({ script, sectionIsActive, onSelectS
       </button>
       {runtimeSectionIsActive('errors') && (
         <div className="section-body">
-          {['http', 'http/1.1', 'http/2', 'http/3', 'soap', 'java_http'].includes(script.protocol) && <MessageDetailFields value={script.config.results?.message_detail} onChange={value => updateField('config.results', { ...script.config.results, message_detail: value })} />}
+          {isExchangeCaptureApplicable(script.protocol) && <MessageDetailFields value={script.config.results?.message_detail} onChange={value => updateField('config.results', { ...script.config.results, message_detail: value })} />}
           <PropertyAnalyticsFields value={script.config.results?.property_analytics} onChange={value => updateField('config.results', { ...script.config.results, property_analytics: value })} />
           <ResultDiagnosticsFields script={script} updateField={updateField} />
           <div className="form-grid">

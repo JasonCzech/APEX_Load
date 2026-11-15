@@ -9,6 +9,7 @@
 import { type RuntimeBrowserSettings, type RuntimeJavaVuserSettings, type RuntimeSettingsOverride, type ScenarioRuntimeSettingsDraft } from '../types'
 import { type PartialRuntimeSettingsOverride, type RuntimeProtocolOverrideSections, type RuntimeProtocolSectionKey } from '../types/runtimeSettings'
 import { type BrowserConfig, type BrowserEmulationConfig, type ErrorHandlingConfig, type HTTPConfig, type LogConfig, type PacingConfig, type RunLogicConfig, type ScriptConfig, type ScriptResultsConfig, type SOAPConfig, type ThinkTimeConfig, type WebRuntimeConfig, type WebSocketConfig } from '../types/scripts'
+import { runtimeConfigField } from '../types/generated/runtimeConfigCatalog'
 import { formatBrowserRuntimeSummary } from './browserRuntimeSummary'
 import { formatHTTPVersion } from './httpVersionModel'
 import { formatMillisecondsAsSecondsValue, formatPacingTiming } from './runtimeTiming'
@@ -239,11 +240,14 @@ function isHTTPProtocol(protocol?: string): boolean {
 
 /**
  * Exchange capture (results.message_detail) records HTTP-family exchanges; the
- * engine refuses sampled and adaptive capture for any other protocol. Mirrors
- * the backend fieldApplicableForProtocol("results.message_detail").
+ * engine refuses sampled and adaptive capture for any other protocol, the
+ * legacy https, web and web_http spellings included. Read from the catalog
+ * row's protocols, as dsl.MessageDetailCaptureSupported (which the backend
+ * fieldApplicableForProtocol("results.message_detail") and the engine call) is.
  */
 export function isExchangeCaptureApplicable(protocol?: string): boolean {
-  return isHTTPProtocol(protocol)
+  const protocols = runtimeConfigField('config.results.message_detail.mode')?.protocols ?? []
+  return protocols.includes(runtimeProtocolFamily(protocol))
 }
 
 // config.base_url's catalog protocols (pkg/dsl protoBaseURL): the adapters

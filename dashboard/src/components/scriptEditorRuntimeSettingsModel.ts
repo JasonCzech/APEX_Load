@@ -271,6 +271,16 @@ export function formatBrowserEmulationSummary(emulation?: BrowserEmulationConfig
   return emulation.platform ? `${label} · ${emulation.platform}` : label
 }
 
+/**
+ * Whether a stored script protocol is a legacy HTTP spelling (https, web,
+ * web_http) no engine protocol is registered under: the run fails at start,
+ * and the script runs once its protocol is http (TLS follows the base URL).
+ */
+export function isUnrunnableLegacyHTTPProtocol(protocol?: string): boolean {
+  const normalized = (protocol || '').trim().toLowerCase()
+  return normalized === 'https' || normalized === 'web' || normalized === 'web_http'
+}
+
 export function formatScriptProtocolLabel(protocol: string): string {
   if (protocol.trim().toLowerCase() === 'java_vuser') return 'Java VUser'
   return SCRIPT_PROTOCOL_OPTIONS.find(option => option.value === protocol)?.label || protocol.toUpperCase()

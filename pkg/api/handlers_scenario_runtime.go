@@ -1183,8 +1183,10 @@ func fieldApplicableForProtocol(field, protocol string) bool {
 		return true
 	case "results.message_detail":
 		// Exchange capture records HTTP-family exchanges; the engine refuses
-		// sampled and adaptive capture for any other protocol.
-		return isHTTPProtocol(protocol)
+		// sampled and adaptive capture for any other protocol, the legacy
+		// https, web and web_http spellings included (no engine protocol is
+		// registered under them).
+		return dsl.MessageDetailCaptureSupported(protocol)
 	case "websocket":
 		// WebSocket scripts, and HTTP scripts whose ws_* steps run on the
 		// same settings (the ws_* actions accept both protocols).
