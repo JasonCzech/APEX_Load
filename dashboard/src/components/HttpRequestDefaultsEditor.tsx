@@ -627,7 +627,7 @@ export default function HttpRequestDefaultsEditor({
 
       {headerUnitField('Default request headers', <section className="http-settings-card" aria-labelledby="default-header-heading">
         <div className="http-settings-card-heading">
-          <div><h5 id="default-header-heading">Default Request Headers</h5><p>Applied to every authored HTTP request. Action-level headers override matching names.</p></div>
+          <div><h5 id="default-header-heading">Default request headers</h5><p>Applied to every authored HTTP request. Action-level headers override matching names.</p></div>
           <div className="http-settings-heading-actions">
             <button type="button" className="btn btn-sm btn-ghost" onClick={() => {
               setBulkEditor('headers')

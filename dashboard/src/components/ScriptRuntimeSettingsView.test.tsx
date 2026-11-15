@@ -247,7 +247,7 @@ describe('ScriptRuntimeSettingsView Java Vuser settings', () => {
     expect(addVmParam).not.toBeNull()
     act(() => addVmParam!.click())
 
-    const vmRows = container.querySelectorAll<HTMLInputElement>('input[aria-label^="Additional VM Parameters entry"]')
+    const vmRows = container.querySelectorAll<HTMLInputElement>('input[aria-label^="Additional VM parameters entry"]')
     const newRow = vmRows[vmRows.length - 1]
     act(() => setInputValue(newRow, '-Dlabel=hello world'))
     act(() => newRow.dispatchEvent(new FocusEvent('focusout', { bubbles: true })))

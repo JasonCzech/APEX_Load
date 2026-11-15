@@ -155,7 +155,7 @@ export function JavaEnvSettingsFields({
 
         {wrap('additional_vm_parameters', 'Additional VM parameters', (
         <div className="settings-field-block">
-          <span className="settings-field-label">Additional VM Parameters</span>
+          <span className="settings-field-label">Additional VM parameters</span>
           {/* Listing every candidate beats a single-select picker here: a
               LoadRunner script routinely imports a dozen tokens, and the user
               needs to compare them before deciding which to carry over. */}
@@ -184,7 +184,7 @@ export function JavaEnvSettingsFields({
             </div>
           )}
           <ExactStringListRows
-            ariaLabel="Additional VM Parameters"
+            ariaLabel="Additional VM parameters"
             values={vmParameters}
             placeholder="-Xmx512m"
             addLabel="Add VM parameter"

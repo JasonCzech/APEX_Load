@@ -158,7 +158,7 @@ describe('RuntimeSettingsGroupEditor on/off settings', () => {
     // Plain Go bools omit false; the listed path keeps the explicit Disabled.
     mount({
       group: { name: 'G', scriptId: 's1', protocol: 'http', scriptConfig: configWith('error_handling.snapshot_on_error', true) },
-      initial: runtimeDraftFromOverride({ error_handling: {}, think_time: {}, override_fields: ['error_handling.snapshot_on_error', 'think_time.ignore'] } as RuntimeSettingsOverride),
+      initial: runtimeDraftFromOverride({ error_handling: {}, think_time: {}, override_fields: ['error_handling.snapshot_on_error', 'think_time.ignore'] } as unknown as RuntimeSettingsOverride),
     })
     for (const path of ['error_handling.snapshot_on_error', 'think_time.ignore']) {
       expect((fieldFor(path).querySelector('select') as HTMLSelectElement).value).toBe('false')
