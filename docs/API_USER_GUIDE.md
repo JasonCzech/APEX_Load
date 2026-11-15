@@ -458,7 +458,9 @@ check applies to `POST /api/v1/tests` (and its estimate and preflight), `POST /a
 `runtime_overrides`; keys outside the row stay tolerated. The same writes refuse a row whose
 `override_fields` lists `env.KEY` with no `env` entry for `KEY`, with 400 naming where the row is
 (for example `groups[0].runtime_settings: override_fields lists "env.REGION" but env has no "REGION"
-entry; send the value (an empty string clears it)`). A `runtime_settings` row given on
+entry; send the value (an empty string clears it)`). Library import (`POST /api/v1/library/import`,
+the archive import and remote pull) refuses a scenario item carrying such a row as a 409 conflict
+naming the row. A `runtime_settings` row given on
 `POST /api/v1/tests` replaces the scenario's row at that place for the run. The
 [runtime override rows reference](RUNTIME_SETTINGS_PARITY.md#runtime-override-rows) covers the path
 grammar, the implicit paths, layer order and credential rules.

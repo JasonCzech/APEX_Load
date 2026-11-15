@@ -38,6 +38,31 @@ func listedRuntimeEnvWithoutValue(body []byte, dst any) string {
 	return refusal
 }
 
+// scenarioRequestListedEnvWithoutValue is listedRuntimeEnvWithoutValue for a
+// decoded scenario request (a library bundle's), naming the row by its JSON
+// path.
+func scenarioRequestListedEnvWithoutValue(req CreateScenarioRequest) string {
+	check := func(row *RuntimeSettingsOverride, path string) string {
+		if row == nil {
+			return ""
+		}
+		raw, err := json.Marshal(row)
+		if err != nil {
+			return ""
+		}
+		return runtimeRowListedEnvWithoutValue(raw, path)
+	}
+	if refusal := check(req.RuntimeSettings, "runtime_settings"); refusal != "" {
+		return refusal
+	}
+	for index, group := range req.Groups {
+		if refusal := check(group.RuntimeSettings, "groups["+strconv.Itoa(index)+"].runtime_settings"); refusal != "" {
+			return refusal
+		}
+	}
+	return ""
+}
+
 // runtimeRowListedEnvWithoutValue checks one raw runtime settings row. A row
 // that does not decode or whose override_fields do not parse is left to the
 // checks that report those.

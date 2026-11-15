@@ -154,7 +154,11 @@ Rules:
   `env.Region` does not answer `env.REGION`). Every write refuses a row
   without one with 400, naming where the row is: scenario and group rows,
   run create, estimate and preflight, Command Center group edits, plan entry
-  rows, and debug and replay session starts. Other listed paths with no value
+  rows, and debug and replay session starts. Library import (and the archive
+  import and remote pull that share it) refuses such a scenario item instead
+  of writing a value for it: the import answers 409 with a conflict naming
+  the item and the row (`groups[0].runtime_settings: override_fields lists
+  ...`), and nothing is stored for that item. Other listed paths with no value
   clear to an engine default, but an env template has none, so a missing
   entry is far more often a forgotten value. Send `""` to clear it on
   purpose. A row stored before this rule still runs (the run blanks the

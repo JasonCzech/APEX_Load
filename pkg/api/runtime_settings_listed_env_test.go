@@ -1,11 +1,13 @@
 package api
 
 import (
+	"bytes"
 	"encoding/json"
 	"net/http"
 	"net/http/httptest"
 	"strings"
 	"testing"
+	"time"
 
 	"github.com/jasonczech/apexload/pkg/storage"
 )
@@ -145,5 +147,58 @@ func TestExecutionPlanEntryRowsRefuseAListedEnvKeyWithoutAValue(t *testing.T) {
 	}
 	if rec := put(`{"override_fields":["env.REGION"]}`, `{"http":{"request_timeout_ms":1000}}`); rec.Code != http.StatusOK {
 		t.Fatalf("update sending back the stored row on its own entry = %d %s, want 200", rec.Code, rec.Body.String())
+	}
+}
+
+// Library import (which the archive import and remote pull share) refuses a
+// scenario item whose root or group row lists env.KEY without a value, as
+// every other write does: the item is reported as a conflict naming the row,
+// and nothing is stored for it.
+func TestLibraryImportRefusesAListedEnvKeyWithoutAValue(t *testing.T) {
+	for _, place := range []string{"runtime_settings", "groups[0].runtime_settings"} {
+		t.Run(place, func(t *testing.T) {
+			server, _ := newRuntimeOverrideTestServer(t)
+			server.runner.StoreScript(httpScript("script-a", "Script A"))
+			source := storeRuntimeRowScenario(t, server, "Listed env source")
+			exportResp := httptest.NewRecorder()
+			server.mux.ServeHTTP(exportResp, httptest.NewRequest(http.MethodPost, "/api/v1/library/export", bytes.NewReader(marshalLibraryTestJSON(t, LibraryTransferRequest{Kind: "scenario", ID: source.ID, IncludeDependencies: true}))))
+			if exportResp.Code != http.StatusOK {
+				t.Fatalf("export = %d %s", exportResp.Code, exportResp.Body.String())
+			}
+			var bundle LibraryBundle
+			if err := json.Unmarshal(exportResp.Body.Bytes(), &bundle); err != nil {
+				t.Fatal(err)
+			}
+			listed := &RuntimeSettingsOverride{OverrideFields: []string{"env.REGION"}}
+			found := false
+			for index := range bundle.Items {
+				item := &bundle.Items[index]
+				if item.Scenario == nil {
+					continue
+				}
+				found = true
+				if place == "runtime_settings" {
+					item.Scenario.Request.RuntimeSettings = listed
+				} else {
+					item.Scenario.Request.Groups[0].RuntimeSettings = listed
+				}
+				item.ContentHash = hashCanonical(item.Scenario.Request)
+			}
+			if !found {
+				t.Fatalf("bundle has no scenario item: %s", exportResp.Body.String())
+			}
+			target, targetStore := newRuntimeOverrideTestServer(t)
+			if err := targetStore.SaveProject(&storage.Project{ID: "project-local", Name: "Local", CreatedAt: time.Now().UTC(), UpdatedAt: time.Now().UTC()}); err != nil {
+				t.Fatal(err)
+			}
+			importResp := httptest.NewRecorder()
+			target.mux.ServeHTTP(importResp, httptest.NewRequest(http.MethodPost, "/api/v1/library/import", bytes.NewReader(marshalLibraryTestJSON(t, LibraryImportRequest{Bundle: bundle, ProjectID: "project-local"}))))
+			if importResp.Code != http.StatusConflict || !strings.Contains(importResp.Body.String(), place+": "+listedEnvRefusal) {
+				t.Fatalf("import = %d %s, want 409 naming %s and the env key", importResp.Code, importResp.Body.String(), place)
+			}
+			if scenarios := target.runner.ListScenariosFiltered("project-local"); len(scenarios) != 0 {
+				t.Fatalf("refused import stored scenarios %+v", scenarios)
+			}
+		})
 	}
 }
