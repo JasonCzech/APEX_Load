@@ -28,6 +28,6 @@ export default function NativeScriptActionFields({ action, onChange }: { action:
     <label>Inputs (JSON object)<textarea rows={5} aria-invalid={inputError} value={typeof inputs === 'string' ? inputs : JSON.stringify(inputs, null, 2)} onChange={event => { let value: unknown; try { value = JSON.parse(event.target.value) } catch { value = event.target.value } update({ inputs: value }) }} /></label>
     {inputError && <p role="alert">Inputs must be a JSON object. The invalid draft is retained and cannot execute.</p>}
     <div className="form-grid"><label>Result prefix<input maxLength={128} value={String(params.result_prefix || '')} onChange={event => update({ result_prefix: event.target.value })} /></label><label>Maximum execution time (ms)<input type="number" min={100} max={120000} step={1} value={Number(params.timeout_ms ?? 5000)} onChange={event => update({ timeout_ms: Number(event.target.value) })} /></label></div>
-    <p>Limits: 128 KiB source, 64 KiB inputs and returned action output, four concurrent workers per execution process and one outstanding data call per worker. Declare aliases and operations under Runtime settings → Script configuration → Native script services. Unsupported execution hosts refuse launch.</p>
+    <p>Limits: 128 KiB source, 64 KiB inputs and returned action output, four concurrent workers per execution process and one outstanding data call per worker. Declare aliases and operations under Runtime settings › Target &amp; identity › Native script services. Unsupported execution hosts refuse launch.</p>
   </section>
 }

@@ -8,6 +8,7 @@ import {
   applyRuntimeOverrideDiff,
   effectiveRuntimeSection,
   effectiveRuntimeValue,
+  formatThinkTime,
   resolveRuntimeRowsValue,
   isFieldOverridden,
   isPartialRuntimeDraft,
@@ -24,7 +25,8 @@ import {
   upgradeRuntimeDraftToPartial,
 } from './runtimeSettingsModel'
 import { canonicalThinkTimeType } from './thinkTimeConfig'
-import { formatPacingTiming } from './runtimeTiming'
+import { formatPacingTiming, formatRuntimeUnitValue } from './runtimeTiming'
+import { runtimeConfigField } from '../types/generated/runtimeConfigCatalog'
 import { trafficProfileMappingForGroup, trafficProfileTargetAt, trafficProfileTimelineSeconds, trafficProfileTpsStatistics } from './trafficProfilePreviewModel'
 import { initialStageLevel, maxStageVUsers, stageBoundarySeconds, stageLevelAt, stageRampStepSeconds } from './workloadStages'
 import { engineLevelAtDeadline, engineRampDownLevel, engineRampDownSeconds, engineRampUpLevel, engineRampUpSeconds } from './loadPlanSteps'
@@ -240,20 +242,25 @@ export function groupOverrideCount(overrides: Record<string, GroupRunOverride>) 
  * A section partial rows set only some leaves of, over a script section this page never loads:
  * without a listed type the timing is the script's own, adjusted by the listed leaves.
  */
-function formatPartialTiming(prefix: string, section?: object | null) {
+function formatPartialTiming(prefix: string, sectionKey: 'pacing' | 'think_time', section?: object | null) {
   const leaves = Object.entries(section || {})
     .filter(([, value]) => value !== undefined && value !== null && value !== '')
-    .map(([key, value]) => `${key.replace(/_/g, ' ')} ${String(value)}`)
+    .map(([key, value]) => {
+      // Each leaf by its catalog label and in its catalog unit, as the editors name it.
+      const field = runtimeConfigField(`${sectionKey}.${key}`)
+      const label = field?.short_label || field?.label || key.replace(/_/g, ' ')
+      return `${label} ${typeof value === 'number' ? formatRuntimeUnitValue(value, field?.unit) : String(value)}`
+    })
   return leaves.length ? `${prefix} · ${leaves.join(', ')}` : prefix
 }
 
 function formatRuntimePacingConfig(pacing?: RuntimeSettingsOverride['pacing'] | null, partial = false) {
-  if (partial && !pacing?.type) return formatPartialTiming('Script pacing', pacing)
+  if (partial && !pacing?.type) return formatPartialTiming('Script pacing', 'pacing', pacing)
   return formatPacingTiming(pacing) || 'Script value'
 }
 
 function formatRuntimePacingTableValue(pacing?: RuntimeSettingsOverride['pacing'] | null, partial = false) {
-  if (partial && !pacing?.type) return formatPartialTiming('Script timing', pacing)
+  if (partial && !pacing?.type) return formatPartialTiming('Script timing', 'pacing', pacing)
   if (!pacing?.type) return 'Script timing'
   return formatRuntimePacingConfig(pacing)
 }
@@ -261,9 +268,8 @@ function formatRuntimePacingTableValue(pacing?: RuntimeSettingsOverride['pacing'
 function formatRuntimeThinkTimeConfig(thinkTime?: RuntimeSettingsOverride['think_time'] | null, partial = false) {
   if (!thinkTime) return 'Script value'
   if (thinkTime.ignore) return 'Disabled'
-  if (partial && !thinkTime.type) return formatPartialTiming('Script think time', thinkTime)
-  if (thinkTime.type === 'recorded') return 'Replay recorded think time'
-  return `${thinkTime.type || 'fixed'} · ${thinkTime.mean_ms || 0}ms`
+  if (partial && !thinkTime.type) return formatPartialTiming('Script think time', 'think_time', thinkTime)
+  return formatThinkTime(thinkTime) ?? 'Script value'
 }
 
 function formatRuntimeThinkTimeTableValue(thinkTime?: RuntimeSettingsOverride['think_time'] | null, partial = false) {

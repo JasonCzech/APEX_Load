@@ -1988,7 +1988,7 @@ describe('TestHub', () => {
 
     expect(apiMock.getScript).toHaveBeenCalledWith('script-1')
     expect(container.textContent).toContain("Checkout Flow captures no page timings or Web Vitals")
-    expect(container.textContent).toContain("Turn them on in the script's Runtime Settings › Browser.")
+    expect(container.textContent).toContain("Turn them on in the script's Runtime settings › Errors, logging & diagnostics.")
   })
 
   it('shows the configured duration and script-group values on review', async () => {

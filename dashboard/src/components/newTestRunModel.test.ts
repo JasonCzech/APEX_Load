@@ -1216,7 +1216,7 @@ describe('run-launch overlays on partial (override_fields) rows', () => {
       const table = buildGroupRuntimeTableValues(group, scenario, runDefaults)
       expect(table.pacing).toBe(buildGroupRuntimeTableValues(wholeGroup, scenario, runDefaults).pacing)
       expect(table.pacing).not.toBe('Script timing')
-      expect(table.thinkTime).toBe('random · 800ms')
+      expect(table.thinkTime).toBe('Random · 800 ms')
 
       const draft = buildGroupEditDraft(group, scenario, runDefaults)
       expect(draft.pacingType).toBe('fixed_delay')
@@ -1235,7 +1235,7 @@ describe('run-launch overlays on partial (override_fields) rows', () => {
         runtime_settings: buildPartialGroupRunRuntimeOverride(group.runtime_settings, undefined, [{ path: 'log.level', value: 'debug' }]),
       }
       const table = buildGroupRuntimeTableValues(group, scenario, runDefaults, override)
-      expect(table.thinkTime).toBe('random · 800ms')
+      expect(table.thinkTime).toBe('Random · 800 ms')
       expect(table.logLevel).not.toBe('Standard')
       expect(buildGroupEditDraft(group, scenario, runDefaults, override).pacingType).toBe('fixed_delay')
     })
@@ -1245,7 +1245,22 @@ describe('run-launch overlays on partial (override_fields) rows', () => {
       const group = { ...scenario.scripts[0], runtime_settings: { think_time: { mean_ms: 800 } } as RuntimeSettingsOverride }
       scenario.scripts = [group]
       const runDefaults = buildEmptyRunDefaultOverrides()
-      expect(buildGroupRuntimeTableValues(group, scenario, runDefaults).thinkTime).toBe('fixed · 800ms')
+      expect(buildGroupRuntimeTableValues(group, scenario, runDefaults).thinkTime).toBe('Fixed · 800 ms')
+    })
+
+    it('writes group pacing and think time in one unit format, with option labels and a readable hint', () => {
+      const scenario = typedTimingScenario()
+      const group = { ...scenario.scripts[0], runtime_settings: { pacing: { type: 'fixed_delay', delay_ms: 5000 }, think_time: { type: 'random', mean_ms: 3000 } } as RuntimeSettingsOverride }
+      scenario.scripts = [group]
+      const table = buildGroupRuntimeTableValues(group, scenario, buildEmptyRunDefaultOverrides())
+      expect(table.pacing).toBe('Fixed delay · 5000 ms (5 s)')
+      expect(table.thinkTime).toBe('Random · 3000 ms (3 s)')
+
+      const partial = { ...group, runtime_settings: { think_time: { mean_ms: 3000 }, override_fields: ['think_time.mean_ms'] } as PartialRow as RuntimeSettingsOverride }
+      scenario.scripts = [partial]
+      scenario.runtime_settings = {}
+      expect(groupHiddenPartialTiming('think_time', partial, scenario, buildEmptyRunDefaultOverrides())?.summary)
+        .toBe('Script think time · Mean delay 3000 ms (3 s)')
     })
 
     it('reads only the listed leaves of a partial scenario row on the run-default cards', () => {
@@ -1263,9 +1278,9 @@ describe('run-launch overlays on partial (override_fields) rows', () => {
       const cards = buildRunDefaultCards(scenario, runDefaults)
       const pacing = cards.find(card => card.key === 'pacing')
       const thinkTime = cards.find(card => card.key === 'think_time')
-      expect(pacing?.value).toBe('Script pacing · delay ms 500')
-      expect(pacing?.scenarioValue).toBe('Script pacing · delay ms 500')
-      expect(thinkTime?.value).toBe('Script think time · mean ms 800')
+      expect(pacing?.value).toBe('Script pacing · Delay 500 ms')
+      expect(pacing?.scenarioValue).toBe('Script pacing · Delay 500 ms')
+      expect(thinkTime?.value).toBe('Script think time · Mean delay 800 ms')
       expect(thinkTime?.value).not.toContain('random')
       expect(buildRunDefaultEditDraft('pacing', scenario, runDefaults).pacingType).toBe('')
     })
@@ -1277,7 +1292,7 @@ describe('run-launch overlays on partial (override_fields) rows', () => {
       runDefaults.runtime_settings.pacing = { type: 'fixed_interval', interval_ms: 2000 }
       const cards = buildRunDefaultCards(scenario, runDefaults)
       expect(getEffectiveRuntimeDefaults(scenario, runDefaults).pacing).toEqual({ type: 'fixed_interval', interval_ms: 2000 })
-      expect(cards.find(card => card.key === 'pacing')?.scenarioValue).toBe('Script pacing · delay ms 500')
+      expect(cards.find(card => card.key === 'pacing')?.scenarioValue).toBe('Script pacing · Delay 500 ms')
     })
   })
 
@@ -1327,8 +1342,8 @@ describe('groupHiddenPartialTiming', () => {
       runtime_settings: { think_time: { mean_ms: 800 }, pacing: { delay_ms: 500 }, override_fields: ['think_time.mean_ms', 'pacing.delay_ms'] } as unknown as RuntimeSettingsOverride,
     }
     const runDefaults = { runtime_settings: {} }
-    expect(groupHiddenPartialTiming('think_time', group, scenario, runDefaults)).toEqual({ summary: 'Script think time · mean ms 800', groupOwned: true })
-    expect(groupHiddenPartialTiming('pacing', group, scenario, runDefaults)).toEqual({ summary: 'Script timing · delay ms 500', groupOwned: true })
+    expect(groupHiddenPartialTiming('think_time', group, scenario, runDefaults)).toEqual({ summary: 'Script think time · Mean delay 800 ms', groupOwned: true })
+    expect(groupHiddenPartialTiming('pacing', group, scenario, runDefaults)).toEqual({ summary: 'Script timing · Delay 500 ms', groupOwned: true })
     // Resetting the section path at the group drops the listed leaves.
     const reset = buildPartialGroupRunRuntimeOverride(group.runtime_settings, undefined, [{ path: 'think_time', value: undefined }]) as RuntimeSettingsOverride & { override_fields?: string[] }
     expect(reset.override_fields).toEqual(['pacing.delay_ms'])

@@ -1081,7 +1081,7 @@ export default function SampleScriptImport({ initialFiles, projectId, folderId, 
       <div className="sample-import-card">
         <div className="sample-import-section-header">
           <div>
-            <h3>1. Input Format</h3>
+            <h3>1. Input format</h3>
             <p>{getFormatHelp(preset, format)}</p>
           </div>
           <div className="sample-import-format-controls">
@@ -1206,7 +1206,7 @@ export default function SampleScriptImport({ initialFiles, projectId, folderId, 
       <div className="sample-import-card">
         <div className="sample-import-section-header">
           <div>
-            <h3>2. Script Details</h3>
+            <h3>2. Script details</h3>
             <p>Capture the runtime and protocol details that usually need to be set before a script is usable.</p>
           </div>
         </div>

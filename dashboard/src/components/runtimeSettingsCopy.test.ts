@@ -1,4 +1,5 @@
 import { describe, expect, it } from 'vitest'
+import { RUNTIME_CONFIG_GROUPS } from '../types/generated/runtimeConfigCatalog'
 
 // Runtime settings surfaces name their tabs and sections in sentence case and
 // in the user's words, so one tab reads the same in every editor that points
@@ -31,10 +32,32 @@ const runtimeSurfaces = import.meta.glob<string>(
 // The Command Center opens the runtime settings of a group by name.
 const entryPoints = import.meta.glob<string>(['./CommandCenterPrototype.tsx'], { query: '?raw', import: 'default', eager: true })
 
-// String literals and JSX text on one line.
-const SHOWN_TEXT = /'(?:[^'\\\n]|\\.)*'|"(?:[^"\\\n]|\\.)*"|`(?:[^`\\\n]|\\.)*`|>[^<>{}\n]+</g
+// Every component that points the user to a runtime setting from elsewhere
+// (readiness notes, empty states, assists). The import coverage reports name
+// the source tool's own sections and are not runtime settings surfaces.
+const allComponents = import.meta.glob<string>(
+  [
+    './**/*.ts',
+    './**/*.tsx',
+    '!./**/*.test.ts',
+    '!./**/*.test.tsx',
+    '!./EnterpriseArchiveImport.tsx',
+    '!./ScriptImportReviewView.tsx',
+  ],
+  { query: '?raw', import: 'default', eager: true },
+)
 
-const TITLE_CASE_NAMES = /HTTP Transport|Session &(?:amp;)? ?Cache|Request Defaults|Browser Emulation|Runtime Settings|Session Variables|Primary Sample|Sample Response|Import Assets|Java Vuser/
+// The old Title Case names of the runtime settings tab, its sections and the
+// think time assists. JMeter's own element is "HTTP Request Defaults".
+const OLD_REFERENCE_NAMES = /Runtime Settings|Script Configuration|(?<!HTTP )Request Defaults|Think Time (?:After|Defaults)|Normalize Think Time/
+
+// A path into the runtime settings tab, as in "Runtime settings › Think time".
+const RUNTIME_SETTINGS_PATH = /Runtime settings\s*[›→]\s*([^.'"`<;(]+)/g
+
+// String literals and JSX text on one line (up to the next tag or expression).
+const SHOWN_TEXT = /'(?:[^'\\\n]|\\.)*'|"(?:[^"\\\n]|\\.)*"|`(?:[^`\\\n]|\\.)*`|>[^<>{}\n]+[<{]/g
+
+const TITLE_CASE_NAMES = /HTTP Transport|Session &(?:amp;)? ?Cache|Request Defaults|Browser Emulation|Runtime Settings|Session Variables|Primary Sample|Sample Response|Import Assets|Input Format|Script Details|Java Vuser/
 const STORAGE_JARGON = /\bcanonical\s+[a-z]|lower layer|run snapshot/i
 
 function offenders(sources: Record<string, string>, pattern: RegExp): string[] {
@@ -54,6 +77,22 @@ function offenders(sources: Record<string, string>, pattern: RegExp): string[] {
 describe('runtime settings copy', () => {
   it('names tabs, sections and fields in sentence case on every runtime surface and entry point', () => {
     expect(offenders({ ...runtimeSurfaces, ...entryPoints }, TITLE_CASE_NAMES)).toEqual([])
+  })
+
+  it('points to the runtime settings tab by the names it shows, from every component', () => {
+    expect(offenders(allComponents, OLD_REFERENCE_NAMES)).toEqual([])
+  })
+
+  it('names a canonical group first in every path into the runtime settings tab', () => {
+    const groups = RUNTIME_CONFIG_GROUPS.map(group => group.label as string)
+    const wrong: string[] = []
+    for (const [path, source] of Object.entries(allComponents)) {
+      for (const match of source.replace(/&amp;/g, '&').matchAll(RUNTIME_SETTINGS_PATH)) {
+        const target = match[1].trim()
+        if (!groups.some(group => target.startsWith(group))) wrong.push(`${path}: ${match[0]}`)
+      }
+    }
+    expect(wrong).toEqual([])
   })
 
   it('never shows storage terms (canonical groups, lower layers, run snapshots) on a runtime surface', () => {

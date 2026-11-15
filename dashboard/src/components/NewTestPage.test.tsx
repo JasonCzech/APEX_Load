@@ -2883,7 +2883,7 @@ describe('NewTestPage', () => {
     expect(modal).toBeTruthy()
     if (!modal) return
     const note = modal.querySelector('[data-testid="group-hidden-think-time"]')
-    expect(note?.textContent).toContain('Script think time · mean ms 800 (group override)')
+    expect(note?.textContent).toContain('Script think time · Mean delay 800 ms (group override)')
     const reset = Array.from(note?.querySelectorAll('button') ?? []).find(button => button.textContent === 'Reset to script think time') as HTMLButtonElement | undefined
     expect(reset).toBeTruthy()
     await act(async () => {

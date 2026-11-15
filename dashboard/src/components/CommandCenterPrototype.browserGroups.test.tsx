@@ -74,7 +74,7 @@ describe('CommandCenterPrototype browser groups', () => {
     expect(panel.querySelector('table')?.textContent).not.toContain('API')
     expect(panel.textContent).toContain('the run’s Requests/s includes them and shows their share')
     expect(panel.textContent).toContain('No page timings yet.')
-    expect(panel.textContent).toContain('Runtime Settings › Browser')
+    expect(panel.textContent).toContain('Runtime settings › Errors, logging & diagnostics')
 
     const groupLoad = container.querySelector('[aria-label="Group load and health"]')!
     const shopLoad = Array.from(groupLoad.querySelectorAll('[role="row"]')).find(row => row.textContent?.includes('Shop'))!
@@ -108,7 +108,7 @@ describe('CommandCenterPrototype browser groups', () => {
 
     const panel = container.querySelector('[aria-label="Browser groups"]')!
     expect(panel.textContent).toContain('Page timings are captured, but no page load has been measured yet. Some page evidence was dropped.')
-    expect(panel.textContent).not.toContain('Runtime Settings')
+    expect(panel.textContent).not.toContain('Runtime settings')
   })
 
   // Client metrics stand in until a page load is measured, without asking

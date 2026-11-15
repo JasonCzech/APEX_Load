@@ -41,7 +41,7 @@ export function RuntimeContextSummary({ script, debug, children }: { script: Scr
       <p>Stop at the first applicable limit: {runtimeStopConditions(script.config).join(' · ')}.</p>
       <p>No scenario or run is selected here. Their runtime editors show resolved overrides. Values below edit the script defaults.</p>
     </>}
-    <p>Think time applies after actions with Think Time After enabled; pacing schedules iterations. Action-local think-time settings may override script timing{(isDebug && debug.ignoreThinkTime) ? ', but Debug currently skips all think-time delays' : ''}.</p>
+    <p>Think time applies after actions with &ldquo;Apply think time after this action&rdquo; turned on; pacing schedules iterations. Action-local think-time settings may override script timing{(isDebug && debug.ignoreThinkTime) ? ', but Debug currently skips all think-time delays' : ''}.</p>
     {overrides.length > 0 && <details><summary>{overrides.length} action timing overrides</summary><ul>{overrides.map(item => <li key={item.path}><code>{item.path}</code>: {(isDebug && debug.ignoreThinkTime) ? 'Skipped for Debug' : item.label}</li>)}</ul></details>}
     </details>
   </div>
