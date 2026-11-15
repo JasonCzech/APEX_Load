@@ -126,7 +126,7 @@ func TestBrowserSourceSteadyPhasePrecedesZeroRampVUserExecution(t *testing.T) {
 	if err != nil {
 		t.Fatal(err)
 	}
-	protocol.Register("bRoWsEr", func() protocol.Protocol {
+	registerTestProtocol("bRoWsEr", func() protocol.Protocol {
 		return &zeroRampOrderProtocol{mu: &mu, journal: j, events: &events}
 	})
 	yes := true

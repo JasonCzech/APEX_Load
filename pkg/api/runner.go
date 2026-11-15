@@ -6,6 +6,7 @@ import (
 	"context"
 	cryptorand "crypto/rand"
 	"database/sql"
+	"encoding/json"
 	"errors"
 	pb "github.com/jasonczech/apexload/api/proto"
 	"github.com/jasonczech/apexload/pkg/runcontract"
@@ -228,7 +229,10 @@ type TestRunner struct {
 	evidenceAcknowledgements sync.WaitGroup
 	// acknowledgedEvidence remembers which published evidence generators
 	// confirmed, so later commits of a run do not acknowledge it again.
-	acknowledgedEvidence  acknowledgedEvidenceSet
+	acknowledgedEvidence acknowledgedEvidenceSet
+	// storedRuntimeIssueLog logs each unusable stored scenario runtime row
+	// once per change of that row, not on every library reload.
+	storedRuntimeIssueLog storedRuntimeIssueLog
 	elasticPrepare        func(context.Context, storage.MonitorSource, *storage.ExpandedElasticConnectionSnapshot) error
 	prometheusPrepare     func(context.Context, storage.MonitorSource, *storage.PrometheusConnectionSnapshot, []analysis.MonitorRule) error
 	dynatracePrepare      func(context.Context, storage.MonitorSource, *storage.DynatraceConnectionSnapshot) error
@@ -241,6 +245,10 @@ type TestRunner struct {
 	deletingProjects      map[string]struct{}
 	projectDeletionGates  projectMutationCoordinator
 	projectDeletionUnlock map[string]func()
+	// retiredRuntimeSecrets remembers the governed runtime credentials this
+	// controller retired recently, so a run compiled from a cached scenario
+	// version that still references one is refused instead of stored.
+	retiredRuntimeSecrets retiredRuntimeSecretLog
 	// secretReferenceMutations is shared with Server so every durable script
 	// mutation path fences the usage snapshots used by secret create/rotation.
 	secretReferenceMutations *projectMutationCoordinator
@@ -604,6 +612,10 @@ type ManagedTest struct {
 	MonitorBindings *storage.MonitorBindings `json:"monitor_bindings,omitempty"`
 	TraceContext    *RunTraceContextSettings `json:"trace_context,omitempty"`
 	MonitorWarnings []string                 `json:"monitor_warnings,omitempty"`
+	// IgnoredRuntimeFields is set only on a create response: the paths of
+	// values the request's partial runtime rows held that their
+	// override_fields do not list. Those values do not apply to the run.
+	IgnoredRuntimeFields []string `json:"ignored_runtime_fields,omitempty" openapi:"readonly"`
 	// ScriptSourcedRedactionDroppedGroups names the groups whose
 	// config.log.redact_run_evidence is on but whose script credential values
 	// exceed the redaction matcher limit, so they are not redacted from this
@@ -759,13 +771,18 @@ type ManagedTest struct {
 	validatedScriptShakeoutTerm  executionLeaseTerm
 	// shakeoutAdmissionReservation belongs to one active start operation. Its
 	// context retires the private handoff reservation on leadership loss.
-	shakeoutAdmissionReservation  *shakeoutAdmissionReservation
-	durationAdjustmentPrevious    time.Duration
-	scaleAdjustmentPrevious       map[string]int
-	cancel                        context.CancelFunc
-	groupSpecs                    []engine.GroupConfig
-	pinnedSecrets                 *runPinnedSecretState
-	runtimeHydrationError         string
+	shakeoutAdmissionReservation *shakeoutAdmissionReservation
+	durationAdjustmentPrevious   time.Duration
+	scaleAdjustmentPrevious      map[string]int
+	cancel                       context.CancelFunc
+	groupSpecs                   []engine.GroupConfig
+	pinnedSecrets                *runPinnedSecretState
+	runtimeHydrationError        string
+	// storedRuntimeSettingsError and unreadableRuntimeSettings record a root
+	// runtime settings row that could not be decoded on load: the run cannot
+	// be restored for execution, and a rewrite keeps the row as stored.
+	storedRuntimeSettingsError    string
+	unreadableRuntimeSettings     json.RawMessage
 	runtimeSnapshotRepairRequired bool
 	creationAdopted               bool
 	// Expected parent revisions are create-boundary CAS evidence. Storage locks
@@ -1858,6 +1875,21 @@ type StoredScenario struct {
 	// the body (equal updated_at).
 	ContentRevision     string                       `json:"content_revision,omitempty"`
 	AuthoringProjection *ScenarioAuthoringProjection `json:"authoring_projection,omitempty"`
+	// RuntimeSettingsIssues lists the stored runtime settings rows of this
+	// scenario this controller cannot use: a row it cannot decode, or
+	// override_fields naming a path it does not know (written by a newer
+	// build, or a field a later release renamed). The scenario still loads,
+	// but it cannot run until its runtime settings are saved again.
+	RuntimeSettingsIssues []string `json:"runtime_settings_issues,omitempty" openapi:"readonly"`
+	// IgnoredRuntimeFields is set only on a create or save response: the
+	// paths of values the request's partial runtime rows held that their
+	// override_fields do not list. Those values were not stored.
+	IgnoredRuntimeFields []string `json:"ignored_runtime_fields,omitempty" openapi:"readonly"`
+	// unreadableRuntimeSettings is the root row as stored when this build
+	// cannot use it (RuntimeSettingsIssues: it could not be decoded, or it
+	// names an override path this build does not know), kept so a rewrite of
+	// the scenario for another reason stores it again unchanged.
+	unreadableRuntimeSettings json.RawMessage
 }
 
 type ScenarioScriptRef struct {
@@ -1877,6 +1909,9 @@ type ScenarioScriptRef struct {
 	RuntimeSettings              *RuntimeSettingsOverride     `json:"runtime_settings,omitempty"`
 	Assignment                   *GeneratorAssignmentSettings `json:"assignment,omitempty"`
 	TransactionResponseTimeSLAMs *float64                     `json:"transaction_response_time_sla_ms,omitempty"`
+	// unreadableRuntimeSettings is the group row as stored when this build
+	// cannot use it (see StoredScenario.unreadableRuntimeSettings).
+	unreadableRuntimeSettings json.RawMessage
 }
 
 const (
@@ -2629,6 +2664,9 @@ type CreateScenarioRequest struct {
 	// sealed leaf aside). Apply to groups and library import build their
 	// rows from stored content and leave it unset.
 	clientAuthoredRuntime bool
+	// unreadableRuntimeSettings carries the stored root row this build
+	// cannot use (see CreateGroupEntry.unreadableRuntimeSettings).
+	unreadableRuntimeSettings json.RawMessage
 }
 
 type GoalConfig = runcontract.GoalConfig
@@ -2667,8 +2705,8 @@ type ActiveLoadLevel struct {
 
 type TransactionSLARule = runcontract.TransactionSLARule
 
-// RuntimeSettingsOverride allows overriding script-level runtime settings at test time,
-// mirroring LoadRunner Controller's override capability.
+// RuntimeBrowserOverride is the legacy compact browser block of a runtime
+// override: only the fields it sets apply, and BrowserConfig wins over it.
 type RuntimeBrowserOverride struct {
 	Headless      *bool  `json:"headless,omitempty"`
 	DeviceProfile string `json:"device_profile,omitempty"`
@@ -2706,6 +2744,11 @@ type RuntimeJavaVuserOverride struct {
 	ParamRightBrace  string `json:"param_right_brace,omitempty"`
 }
 
+// RuntimeSettingsOverride is one runtime override row: the script config
+// sections a scenario, group, run, plan entry or debug session changes at
+// test time, mirroring LoadRunner Controller's override capability. The row
+// has two shapes, chosen by OverrideFields; docs/RUNTIME_SETTINGS_PARITY.md
+// (Runtime Override Rows) is the reference.
 type RuntimeSettingsOverride struct {
 	Results       *dsl.ResultsConfig        `json:"results,omitempty"`
 	WebSocket     *dsl.WebSocketConfig      `json:"websocket,omitempty"`
@@ -2746,7 +2789,13 @@ type RuntimeSettingsOverride struct {
 	BaseURL          string                 `json:"base_url,omitempty"`
 	Env              map[string]string      `json:"env,omitempty"`
 	RedactionRules   []engine.RedactionRule `json:"redaction_rules,omitempty"`
-	OverrideFields   []string               `json:"override_fields,omitempty"`
+	// OverrideFields selects the row's shape. Empty is a v1 row: each section
+	// it gives replaces the lower layer's section whole (web_runtime,
+	// java_vuser, the compact Browser block and Env merge instead). Non-empty
+	// is a partial row: only the listed paths (normalizeOneRuntimeOverrideField)
+	// apply, a listed path without a value clears it, and an unlisted value is
+	// ignored. Stored v1 rows keep v1 semantics.
+	OverrideFields []string `json:"override_fields,omitempty"`
 }
 
 type CreateGroupEntry struct {
@@ -2785,6 +2834,10 @@ type CreateGroupEntry struct {
 	// literalRuntimeIdentities protects the run's root runtime settings as an
 	// execution plan entry's row (CreateTestRequest.planEntryRuntimeSettings).
 	literalRuntimeIdentities bool
+	// unreadableRuntimeSettings carries a stored group row this build cannot
+	// use into a scenario write built from the stored scenario (a library
+	// import rollback), so the write stores it again as it was.
+	unreadableRuntimeSettings json.RawMessage
 }
 
 type StartTestOptions struct {

@@ -1,4 +1,4 @@
-import { describe, expect, it } from 'vitest'
+import { describe, expect, it, vi } from 'vitest'
 
 import {
   isBaseURLApplicable,
@@ -35,6 +35,7 @@ import {
   partialRuntimeOverrideFromDraft,
   resetOverrideField,
   resolveRuntimeFieldSource,
+  prepareRuntimeRows,
   resolveRuntimeRowsValue,
   runtimeBrowserSettings,
   resolveRuntimeOverrideFields,
@@ -1137,5 +1138,53 @@ describe('formatReviewErrorHandling', () => {
     expect(formatReviewErrorHandling([{ error_handling: { retry_delay_ms: 500 }, override_fields: ['error_handling.retry_delay_ms'] } as never])).toBe('Retry delay 500 ms')
     expect(formatReviewErrorHandling([undefined])).toBe('inherits script')
     expect(formatReviewErrorHandling([{ error_handling: {} } as never])).toBe('overridden, with the engine defaults')
+  })
+})
+
+describe('work on large override rows', () => {
+  // A partial row listing n paths, half default headers and half env keys: the two map sections
+  // that grow with a row.
+  function largeRow(n: number) {
+    let draft = upgradeRuntimeDraftToPartial(undefined)
+    for (let index = 0; index < n / 2; index++) {
+      draft = setOverrideField(draft, `http.default_headers.X-H${index}`, 'v')
+      draft = setOverrideField(draft, `env.K_${index}`, 'v')
+    }
+    return draft
+  }
+
+  // structuredClone calls for one edit, one read of every path through prepared rows, and one
+  // effective-section read over two layers.
+  function clonesFor(n: number) {
+    const row = largeRow(n)
+    const paths = runtimeOverrideFieldPaths(row)
+    expect(paths).toHaveLength(n)
+    const spy = vi.spyOn(globalThis, 'structuredClone')
+    try {
+      setOverrideField(row, 'pacing.delay_ms', 5)
+      const edit = spy.mock.calls.length
+      spy.mockClear()
+      const prepared = prepareRuntimeRows([row, row])
+      for (const path of paths) resolveRuntimeRowsValue(path, prepared)
+      const readAll = spy.mock.calls.length
+      spy.mockClear()
+      effectiveRuntimeSection('http', [row, row])
+      return { edit, readAll, section: spy.mock.calls.length }
+    } finally {
+      spy.mockRestore()
+    }
+  }
+
+  it('bounds the clones an edit and a full read do for a 400-path row and keeps them linear', () => {
+    const at400 = clonesFor(400)
+    // About one clone per two paths for an edit and one per path for each full read today;
+    // a per-keystroke pass that doubles them, or a read that clones per path per path, fails.
+    expect(at400.edit).toBeLessThanOrEqual(300)
+    expect(at400.readAll).toBeLessThanOrEqual(600)
+    expect(at400.section).toBeLessThanOrEqual(600)
+    const at200 = clonesFor(200)
+    expect(at400.edit).toBeLessThanOrEqual(2.2 * at200.edit)
+    expect(at400.readAll).toBeLessThanOrEqual(2.2 * at200.readAll)
+    expect(at400.section).toBeLessThanOrEqual(2.2 * at200.section)
   })
 })

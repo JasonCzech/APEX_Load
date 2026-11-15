@@ -89,7 +89,7 @@ func TestValidateExecutionPlanJVMArguments(t *testing.T) {
 		if status != http.StatusBadRequest || !strings.Contains(message, "java_vuser.additional_vm_parameters.1 cannot hold a credential") {
 			t.Fatalf("validate %q = (%d, %q), want the JVM credential refusal", parameter, status, message)
 		}
-		if strings.Contains(message, "must be {{secret.NAME}} references") || strings.Contains(message, "hunter2") {
+		if strings.Contains(message, "must be {{secret.NAME}} references") || strings.Contains(message, "must be a {{secret.NAME}} reference") || strings.Contains(message, "hunter2") {
 			t.Fatalf("validate %q = %q, want no reference advice and no echoed value", parameter, message)
 		}
 	}

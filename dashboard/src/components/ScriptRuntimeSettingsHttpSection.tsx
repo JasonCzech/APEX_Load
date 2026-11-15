@@ -261,17 +261,17 @@ export function HttpTransportRuntimeSection({ script, sectionIsActive, onSelectS
                   <option value="1.0">TLS 1.0</option><option value="1.1">TLS 1.1</option>
                   <option value="1.2">TLS 1.2</option><option value="1.3">TLS 1.3</option>
                 </select></label>
-              <label><span>Client certificate file</span>
+              <label data-catalog-path="config.http.tls.client_cert_file"><span>Client certificate file</span>
                 <input type="text" value={script.config.http?.tls?.client_cert_file || ''} placeholder="/etc/apexload/certs/client.pem"
                   onChange={e => updateField('config.http', { ...script.config.http, tls: { ...script.config.http?.tls, client_cert_file: e.target.value || undefined } })} /></label>
-              <label><span>{runtimeConfigFieldDisplayLabel('config.http.tls.client_key_file')}</span>
+              <label data-catalog-path="config.http.tls.client_key_file"><span>{runtimeConfigFieldDisplayLabel('config.http.tls.client_key_file')}</span>
                 <input type="text" value={script.config.http?.tls?.client_key_file || ''} placeholder="/etc/apexload/certs/client.key"
                   onChange={e => updateField('config.http', { ...script.config.http, tls: { ...script.config.http?.tls, client_key_file: e.target.value || undefined } })} /></label>
-              <label><span>{runtimeConfigFieldDisplayLabel('config.http.tls.ca_cert_file')}</span>
+              <label data-catalog-path="config.http.tls.ca_cert_file"><span>{runtimeConfigFieldDisplayLabel('config.http.tls.ca_cert_file')}</span>
                 <input type="text" value={script.config.http?.tls?.ca_cert_file || ''} placeholder="/etc/apexload/certs/ca.pem"
                   onChange={e => updateField('config.http', { ...script.config.http, tls: { ...script.config.http?.tls, ca_cert_file: e.target.value || undefined } })} /></label>
               <div className="runtime-checkbox-list">
-                <label className="checkbox-label">
+                <label className="checkbox-label" data-catalog-path="config.http.tls.insecure_skip_verify">
                   <input type="checkbox" checked={script.config.http?.tls?.insecure_skip_verify || false}
                     onChange={e => updateField('config.http', { ...script.config.http, tls: { ...script.config.http?.tls, insecure_skip_verify: e.target.checked } })} />
                   <span>{runtimeConfigFieldDisplayLabel('config.http.tls.insecure_skip_verify')}</span>

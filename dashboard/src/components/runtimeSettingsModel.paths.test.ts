@@ -7,6 +7,7 @@ import {
   runtimeOverrideFieldPaths,
   runtimeOverrideRowFromDraft,
   setOverrideField,
+  unrecognizedRuntimeOverrideFields,
 } from './runtimeSettingsModel'
 import { type ScenarioRuntimeSettingsDraft } from '../types'
 import { type PartialRuntimeSettingsOverride } from '../types/runtimeSettings'
@@ -99,5 +100,24 @@ describe('environment variables edited name by name', () => {
     const group: PartialRuntimeSettingsOverride = { env: { Region: 'east' }, override_fields: ['env.Region', 'env.Tier'] }
     expect(effectiveRuntimeValue('env', { scenario })).toEqual({ value: { Region: 'west', Tier: 'gold' }, provenance: 'scenario_default' })
     expect(effectiveRuntimeValue('env', { group, scenario })).toEqual({ value: { Region: 'east', Tier: '' }, provenance: 'group_override' })
+  })
+})
+
+describe('override paths this version cannot parse', () => {
+  const stored = {
+    http: { request_timeout_ms: 5000, gone_field: 7 },
+    override_fields: ['http.gone_field', 'http.request_timeout_ms'],
+  } as unknown as ScenarioRuntimeSettingsDraft
+
+  it('lists the unparseable entries as stored', () => {
+    expect(unrecognizedRuntimeOverrideFields(stored)).toEqual(['http.gone_field'])
+  })
+
+  it('removes an unparseable entry and its value by its raw text', () => {
+    const next = resetOverrideField(stored, 'http.gone_field')
+    expect(next.override_fields).toEqual(['http.request_timeout_ms'])
+    expect((next.http as Record<string, unknown> | undefined)?.gone_field).toBeUndefined()
+    expect(next.http?.request_timeout_ms).toBe(5000)
+    expect(unrecognizedRuntimeOverrideFields(next)).toEqual([])
   })
 })

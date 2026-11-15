@@ -15,7 +15,6 @@ import {
   getCanonicalGroupForSection,
   getCanonicalGroupPanelPointers,
   getCanonicalGroupPanels,
-  getCanonicalGroupsForProtocol,
   getCanonicalRuntimeGroupsForProtocol,
   getNativeTransportSectionForProtocol,
   getRuntimeFieldLocation,
@@ -24,7 +23,6 @@ import {
   isSharedRuntimePanel,
   isLocationInCanonicalGroup,
   isTlsMaxVersionIncompatibleWithHttp3,
-  mapLegacySectionToCanonicalGroup,
   RUNTIME_PANEL_ORDER,
   RUNTIME_PANEL_SUB_GROUPS,
   BROWSER_TAB_SUB_GROUPS,
@@ -199,11 +197,6 @@ describe('canonicalRuntimeTaxonomy path resolution', () => {
     // A catalog ancestor entry must not capture a sibling that only shares its text prefix.
     expect(getCanonicalGroupForPath('config.http.tls_timeout_ms', [{ path: 'config.http.tls', group: 'security_proxy_auth' }])).toBe('transport_connections')
     expect(getCanonicalGroupForPath('config.http.proxy_mode', [{ path: 'config.http.proxy', group: 'transport_connections' }])).toBe('security_proxy_auth')
-  })
-
-  it('exports the plan 6.2 primitive names', () => {
-    expect(getCanonicalGroupsForProtocol).toBe(getCanonicalRuntimeGroupsForProtocol)
-    expect(mapLegacySectionToCanonicalGroup('soap')).toBe(getCanonicalGroupForSection('soap'))
   })
 })
 

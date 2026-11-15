@@ -1,13 +1,16 @@
 package api
 
 import (
+	"encoding/base64"
 	"encoding/json"
 	"reflect"
 	"slices"
 	"strings"
 	"testing"
 
+	"github.com/jasonczech/apexload/pkg/distributed/generatorrpc"
 	"github.com/jasonczech/apexload/pkg/dsl"
+	"github.com/jasonczech/apexload/pkg/engine"
 	"github.com/jasonczech/apexload/pkg/scrub"
 )
 
@@ -47,8 +50,8 @@ func TestRuntimeProtocolSectionsAreWiredEverywhere(t *testing.T) {
 	if runtimeSettingsOverrideEmpty(&RuntimeSettingsOverride{Kafka: &dsl.KafkaConfig{}}) {
 		t.Error("an override carrying only an empty kafka section is not empty (v1 clears the section)")
 	}
-	if projectRuntimeFields(o, []string{"database"}).Database == nil || projectRuntimeFields(o, []string{"database"}).Kafka != nil {
-		t.Error("projectRuntimeFields must keep only the requested section")
+	if copied := replaceRuntimeFields(nil, o, []string{"database"}); copied == nil || copied.Database == nil || copied.Kafka != nil {
+		t.Error("replaceRuntimeFields must copy only the requested section")
 	}
 }
 
@@ -453,7 +456,7 @@ func TestRuntimeProtocolSecretsReconcileMaskedEcho(t *testing.T) {
 	if len(reordered.Kafka.Brokers) != 1 || reordered.Kafka.Brokers[0] != scrub.Redacted {
 		t.Errorf("broker sentinel restored across a length change: %v", reordered.Kafka.Brokers)
 	}
-	if _, _, _, err := protectLegacyRuntimeOverrideSecrets("scope", 0, nil, reordered); err == nil || !strings.Contains(err.Error(), "re-enter the credential brokers") {
+	if _, _, _, err := protectLegacyRuntimeOverrideSecrets("scope", 0, nil, reordered); err == nil || !strings.Contains(err.Error(), "kafka.brokers.") || !strings.Contains(err.Error(), "the broker list changed") {
 		t.Errorf("unmatched broker sentinel saved: %v", err)
 	}
 }
@@ -592,6 +595,175 @@ func TestProtectedProtocolOverridesStillValidate(t *testing.T) {
 			payload, _ := json.Marshal(script)
 			if strings.Contains(string(payload), protocolSecret) {
 				t.Fatalf("executed script holds the credential: %s", payload)
+			}
+		})
+	}
+}
+
+// A credential typed into a protocol-section override is sealed, and the
+// sealed reference then travels the whole run path: the executed and the
+// distributed script hold no plaintext, the distributed secret bundle carries
+// every sealed value, and the redaction set built from that bundle (plus the
+// protocol auth composites a generator derives) masks the raw value and the
+// spellings a protocol error or trace would print.
+func TestSealedProtocolSectionOverrideCredentialsReachBundleAndRedaction(t *testing.T) {
+	b64 := func(s string) string { return base64.StdEncoding.EncodeToString([]byte(s)) }
+	kafkaScript := func(kafka dsl.KafkaConfig) *dsl.Script {
+		kafka.Mock, kafka.Topic = true, "orders"
+		return &dsl.Script{ID: "k", Name: "k", Protocol: "kafka", Version: "1.0", Config: dsl.ScriptConfig{Kafka: kafka}, Actions: []dsl.Action{{Name: "produce", Type: "kafka_produce", Body: "{}"}}}
+	}
+	databaseScript := &dsl.Script{ID: "d", Name: "d", Protocol: "database", Version: "1.0", Config: dsl.ScriptConfig{Database: dsl.DatabaseConfig{Driver: "postgres", DSNSecret: "orders_dsn"}}, Actions: []dsl.Action{{Name: "ping", Type: "db_query", Target: "SELECT 1"}}}
+	for _, tc := range []struct {
+		name      string
+		script    *dsl.Script
+		overrides *RuntimeSettingsOverride
+		plaintext []string
+		probes    []string
+	}{
+		{
+			name:   "kafka sasl and schema registry, whole section",
+			script: kafkaScript(dsl.KafkaConfig{}),
+			overrides: &RuntimeSettingsOverride{Kafka: &dsl.KafkaConfig{Mock: true, Topic: "orders", SecurityProtocol: "sasl_ssl", SASLMechanism: "plain", SASLUsername: "kafka-user", SASLPassword: "KafkaPw9xAbCd",
+				SchemaRegistryURL: "https://sr-user:SrPw9xAbCdEf@sr.example.test"}},
+			plaintext: []string{"KafkaPw9xAbCd", "SrPw9xAbCdEf"},
+			probes: []string{
+				"auth failed for password KafkaPw9xAbCd",
+				"401 for SrPw9xAbCdEf",
+				"Authorization: Basic " + b64("sr-user:SrPw9xAbCdEf"),
+				"GET https://sr-user:SrPw9xAbCdEf@sr.example.test/subjects",
+			},
+		},
+		{
+			name:      "kafka sasl password, partial row",
+			script:    kafkaScript(dsl.KafkaConfig{SecurityProtocol: "sasl_ssl", SASLMechanism: "plain", SASLUsername: "script-user", SASLPasswordSecret: "KAFKA_PW"}),
+			overrides: &RuntimeSettingsOverride{OverrideFields: []string{"kafka.sasl_password"}, Kafka: &dsl.KafkaConfig{SASLPassword: "KafkaPartPw9xAb"}},
+			plaintext: []string{"KafkaPartPw9xAb"},
+			probes:    []string{"pw=KafkaPartPw9xAb"},
+		},
+		{
+			name:   "kafka oauth client secret",
+			script: kafkaScript(dsl.KafkaConfig{}),
+			overrides: &RuntimeSettingsOverride{Kafka: &dsl.KafkaConfig{Mock: true, Topic: "orders", SecurityProtocol: "sasl_ssl", SASLMechanism: "oauthbearer",
+				OAuth: &dsl.KafkaOAuthConfig{Mode: "client_credentials", TokenURL: "https://idp.example.test/token", ClientID: "cid", ClientSecret: "OauthSecret9xAb", AuthenticationMethod: "client_secret_basic"}}},
+			plaintext: []string{"OauthSecret9xAb"},
+			probes:    []string{"client_secret=OauthSecret9xAb", "Basic " + b64("cid:OauthSecret9xAb")},
+		},
+		{
+			name:      "database dsn url, whole section",
+			script:    databaseScript,
+			overrides: &RuntimeSettingsOverride{Database: &dsl.DatabaseConfig{Driver: "postgres", DSN: "postgres://app:DbPw%409xAbCd@db.example.test/app?sslmode=require"}},
+			plaintext: []string{"DbPw%409xAbCd", "DbPw@9xAbCd"},
+			probes: []string{
+				"open postgres://app:DbPw%409xAbCd@db.example.test/app?sslmode=require failed",
+				`pq: password "DbPw@9xAbCd" rejected`,
+				"host=db.example.test user=app password=DbPw@9xAbCd",
+			},
+		},
+		{
+			name:      "database keyword dsn, partial row over a secret name",
+			script:    databaseScript,
+			overrides: &RuntimeSettingsOverride{OverrideFields: []string{"database.dsn"}, Database: &dsl.DatabaseConfig{DSN: "host=db.example.test user=app password=DbKwPw9xAbCd dbname=app"}},
+			plaintext: []string{"DbKwPw9xAbCd"},
+			probes:    []string{"password authentication failed (DbKwPw9xAbCd)"},
+		},
+		{
+			name:      "jms password and broker url",
+			script:    &dsl.Script{ID: "j", Name: "j", Protocol: "jms-solace", Version: "1.0", Config: dsl.ScriptConfig{JMS: dsl.JMSConfig{Provider: "solace", Mock: true, Destination: "orders", DestinationType: "queue"}}, Actions: []dsl.Action{{Name: "publish", Type: "jms_publish", Body: "{}"}}},
+			overrides: &RuntimeSettingsOverride{JMS: &dsl.JMSConfig{Provider: "solace", Mock: true, Destination: "orders", DestinationType: "queue", Username: "jms-user", Password: "JmsPw9xAbCdEf", BrokerURL: "amqps://url-user:JmsUrlPw9xAbCd@broker.example.test:5671"}},
+			plaintext: []string{"JmsPw9xAbCdEf", "JmsUrlPw9xAbCd"},
+			probes:    []string{"SASL failed JmsPw9xAbCdEf", "dial amqps://url-user:JmsUrlPw9xAbCd@broker.example.test:5671", "bad credentials JmsUrlPw9xAbCd"},
+		},
+		{
+			name:      "event hubs connection string",
+			script:    &dsl.Script{ID: "e", Name: "e", Protocol: "eventhubs", Version: "1.0", Config: dsl.ScriptConfig{EventHubs: dsl.EventHubsConfig{Mock: true, EventHub: "orders"}}, Actions: []dsl.Action{{Name: "send", Type: "eventhubs_produce", Body: "{}"}}},
+			overrides: &RuntimeSettingsOverride{EventHubs: &dsl.EventHubsConfig{Mock: true, EventHub: "orders", ConnectionString: "Endpoint=sb://ns.servicebus.windows.net/;SharedAccessKeyName=send;SharedAccessKey=EhKey9xAbCdEfGh=="}},
+			plaintext: []string{"EhKey9xAbCdEfGh=="},
+			probes:    []string{"Endpoint=sb://ns.servicebus.windows.net/;SharedAccessKeyName=send;SharedAccessKey=EhKey9xAbCdEfGh==", "invalid key EhKey9xAbCdEfGh=="},
+		},
+		{
+			name:      "grpc metadata",
+			script:    &dsl.Script{ID: "g", Name: "g", Protocol: "grpc", Version: "1.0", Config: dsl.ScriptConfig{BaseURL: "dns:///grpc.example.test:443", GRPC: dsl.GRPCConfig{UseReflection: true}}, Actions: []dsl.Action{{Name: "call", Type: "grpc_unary", Target: "/payments.Service/Authorize", Body: "{}"}}},
+			overrides: &RuntimeSettingsOverride{GRPC: &dsl.GRPCConfig{UseReflection: true, Metadata: map[string]string{"authorization": "Bearer GrpcTok9xAbCdEf", "x-tenant": "east"}}},
+			plaintext: []string{"GrpcTok9xAbCdEf"},
+			probes:    []string{"authorization: Bearer GrpcTok9xAbCdEf", `{"error":"token GrpcTok9xAbCdEf expired"}`},
+		},
+		{
+			name:      "appium capability and server url",
+			script:    &dsl.Script{ID: "a", Name: "a", Protocol: "appium", Version: "1.0", Config: dsl.ScriptConfig{Appium: dsl.AppiumConfig{ServerURL: "http://127.0.0.1:4723", Capabilities: map[string]any{"platformName": "iOS"}}}, Actions: []dsl.Action{{Name: "tap", Type: "appium_tap", Target: "~login"}}},
+			overrides: &RuntimeSettingsOverride{Appium: &dsl.AppiumConfig{ServerURL: "https://cloud-user:AppUrlKey9xAbCd@hub.example.test/wd/hub", Capabilities: map[string]any{"platformName": "iOS", "sauce:options": map[string]any{"accessKey": "CapKey9xAbCdEf", "build": "nightly"}}}},
+			plaintext: []string{"AppUrlKey9xAbCd", "CapKey9xAbCdEf"},
+			probes:    []string{`{"accessKey":"CapKey9xAbCdEf"}`, "401 AppUrlKey9xAbCd", "Basic " + b64("cloud-user:AppUrlKey9xAbCd")},
+		},
+		{
+			name:      "network smtp password",
+			script:    &dsl.Script{ID: "n", Name: "n", Protocol: "network", Version: "1.0", Config: dsl.ScriptConfig{Network: dsl.NetworkConfig{Subprotocol: "smtp", Host: "mail.example.test", Port: 587}}, Actions: []dsl.Action{{Name: "send", Type: "smtp_send", Body: "hi"}}},
+			overrides: &RuntimeSettingsOverride{Network: &dsl.NetworkConfig{Subprotocol: "smtp", Host: "mail.example.test", Port: 587, Username: "mail-user", Password: "MailPw9xAbCdEf", From: "a@example.test", To: []string{"b@example.test"}}},
+			plaintext: []string{"MailPw9xAbCdEf"},
+			probes:    []string{"535 MailPw9xAbCdEf", "AUTH PLAIN " + b64("\x00mail-user\x00MailPw9xAbCdEf")},
+		},
+	} {
+		t.Run(tc.name, func(t *testing.T) {
+			if issues := validateStoredExecutionScript(tc.script); len(issues) != 0 {
+				t.Fatalf("fixture invalid: %v", issues)
+			}
+			protected, values, err := protectRuntimeOverrideSecrets("scenario-1", 0, tc.script, tc.overrides, true)
+			if err != nil || len(values) == 0 {
+				t.Fatalf("protect: values=%d err=%v", len(values), err)
+			}
+			script := cloneScriptDefinition(tc.script)
+			if err := applyRuntimeOverrides(script, protected); err != nil {
+				t.Fatalf("apply: %v", err)
+			}
+			if issues := validateStoredExecutionScript(script); len(issues) != 0 {
+				t.Fatalf("sealed override invalidates the script: %v", issues)
+			}
+			payload, _ := json.Marshal(script)
+			staged, _, _, err := generatorrpc.PrepareDistributedScript(script)
+			if err != nil {
+				t.Fatalf("PrepareDistributedScript: %v", err)
+			}
+			for _, plain := range tc.plaintext {
+				if strings.Contains(string(payload), plain) || strings.Contains(string(staged), plain) {
+					t.Fatalf("executed or distributed script holds %q", plain)
+				}
+			}
+			referenced, err := filterReferencedRuntimeSecretValues(script, values)
+			if err != nil {
+				t.Fatal(err)
+			}
+			if !reflect.DeepEqual(referenced, values) {
+				t.Fatalf("the executed script references %d of %d sealed values", len(referenced), len(values))
+			}
+			bundle, err := resolveDistributedSecretBundle(script, overlayRuntimeSecretResolver(referenced, nil))
+			if err != nil {
+				t.Fatalf("resolveDistributedSecretBundle: %v", err)
+			}
+			for name, value := range values {
+				if bundle[name] != value {
+					t.Fatalf("distributed bundle is missing sealed %s", name)
+				}
+			}
+			// What a generator registers: the bundle values (short sealed
+			// identities aside) plus the derived protocol auth composites.
+			bundleResolver := engine.SecretResolverFunc(func(name string) (string, bool) {
+				value, ok := bundle[name]
+				return value, ok
+			})
+			redactValues := append(runtimeSecretValueList(engine.WithoutShortIdentityOverrideSecrets(script, bundle)), engine.RuntimeProtocolAuthCompositeValues(script, bundleResolver)...)
+			matcher, err := engine.WithSecretValueRedactionChecked(nil, redactValues)
+			if err != nil {
+				t.Fatal(err)
+			}
+			for _, probe := range tc.probes {
+				scrubbed := matcher.ScrubText(probe)
+				if scrubbed == probe {
+					t.Errorf("run evidence %q is not masked", probe)
+				}
+				for _, plain := range tc.plaintext {
+					if strings.Contains(scrubbed, plain) {
+						t.Errorf("run evidence %q still shows %q after masking: %q", probe, plain, scrubbed)
+					}
+				}
 			}
 		})
 	}

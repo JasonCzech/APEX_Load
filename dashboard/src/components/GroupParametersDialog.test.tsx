@@ -212,6 +212,55 @@ describe('GroupParametersDialog', () => {
     expect(valuesInput.value).toBe('client-value')
   })
 
+  it('reports a run that started during the edit instead of a revision conflict', async () => {
+    let getCount = 0
+    vi.spyOn(globalThis, 'fetch').mockImplementation(async (input, init) => {
+      const url = requestUrl(input)
+      if (url.includes('/parameters') && init?.method === 'PUT') {
+        return new Response(JSON.stringify({ error: 'test is RUNNING; group settings are editable only before the run starts', code: 'not_editable' }), {
+          status: 409,
+          headers: { 'Content-Type': 'application/json' },
+        })
+      }
+      if (url.includes('/parameters')) {
+        getCount++
+        return jsonResponse({ ...editableView, status: getCount === 1 ? editableView.status : 'RUNNING', editable: getCount === 1 })
+      }
+      return jsonResponse({})
+    })
+    await act(async () => {
+      root.render(
+        <GroupParametersDialog testId="queued-1" groupName="Buyers" onClose={() => {}} onSaved={() => {}} />,
+      )
+    })
+    await flush()
+
+    const dialog = document.querySelector('.group-run-settings-dialog') as HTMLElement
+    const listButtons = Array.from(dialog.querySelectorAll('.group-parameters-list button'))
+    await act(async () => {
+      (listButtons[1] as HTMLButtonElement).click()
+    })
+    const valuesInput = Array.from(dialog.querySelectorAll('label'))
+      .find(label => label.textContent?.includes('Inline Values'))
+      ?.querySelector('textarea') as HTMLTextAreaElement
+    await act(async () => {
+      const setter = Object.getOwnPropertyDescriptor(HTMLTextAreaElement.prototype, 'value')?.set
+      setter?.call(valuesInput, 'client-value')
+      valuesInput.dispatchEvent(new Event('input', { bubbles: true }))
+      valuesInput.dispatchEvent(new Event('change', { bubbles: true }))
+    })
+    const saveButton = Array.from(dialog.querySelectorAll('button'))
+      .find(button => button.textContent?.includes('Save to run')) as HTMLButtonElement
+    await act(async () => {
+      saveButton.click()
+    })
+    await flush()
+
+    expect(dialog.textContent).toContain('This run has started, so its parameters can no longer be edited.')
+    expect(dialog.textContent).not.toContain('Parameters changed in another session')
+    expect(getCount).toBe(2)
+  })
+
   it('keeps a stale revision fenced until the user explicitly reloads', async () => {
     let getCount = 0
     const putBodies: Array<{ expected_revision?: string }> = []

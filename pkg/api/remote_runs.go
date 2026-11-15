@@ -86,7 +86,9 @@ type RemoteRunProxyResponse struct {
 
 func (s *Server) handleCreateRemoteRun(w http.ResponseWriter, r *http.Request) {
 	var req RemoteRunCreateRequest
-	if !decodeJSONBody(w, r, &req) {
+	// The runtime settings are forwarded as decoded, so a key this controller
+	// does not know would reach the remote already dropped.
+	if !decodeJSONBodyRefusingUnknownRuntimeSettings(w, r, &req) {
 		return
 	}
 	remote, ok, releaseCreateFence, err := s.reserveRemoteRunCreateConfig(r.PathValue("id"))

@@ -36,7 +36,7 @@ import {
   EMPTY_NETWORK_ACTION,
   EMPTY_SOAP_ACTION,
   EMPTY_WEBSOCKET_ACTION,
-} from './scriptEditorUtils'
+} from './scriptActionTemplates'
 
 export const SCRIPT_PROTOCOL_OPTIONS = [
   { value: 'http', label: 'HTTP API' },

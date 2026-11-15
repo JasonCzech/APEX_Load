@@ -2,7 +2,9 @@ package api
 
 import (
 	"encoding/base64"
+	"encoding/json"
 	"net/http"
+	"net/http/httptest"
 	"strings"
 	"testing"
 
@@ -11,17 +13,24 @@ import (
 	"github.com/jasonczech/apexload/pkg/protocol"
 )
 
+// A sealed override credential of any size or shape runs, and it reaches no
+// surface: not the classic replay response, the stored debug session report or
+// the debug HAR, although the target echoes the Authorization header it got
+// into a response body the HAR keeps.
 func TestReplayAndDebugRunWithSealedOverrideOfAnySizeOrShape(t *testing.T) {
-	protocolName := registerReplayAPIProtocol(t, func(action *protocol.Action) (*protocol.Result, error) {
-		return &protocol.Result{StatusCode: 200, Success: true}, nil
-	})
+	target := httptest.NewServer(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
+		w.Header().Set("Content-Type", "application/json")
+		raw, _ := json.Marshal(map[string]string{"echo": r.Header.Get("Authorization")})
+		_, _ = w.Write(raw)
+	}))
+	defer target.Close()
 	server := NewServer(ServerConfig{})
 	stored := server.runner.StoreScript(&dsl.Script{
 		Name:     "sealed override " + t.Name(),
 		Version:  "1.0.0",
-		Protocol: protocolName,
-		Config:   dsl.ScriptConfig{BaseURL: "https://stored.example.test"},
-		Actions:  []dsl.Action{{Name: "fetch", Type: "GET", Method: "GET", Target: "/v1/items"}},
+		Protocol: "http",
+		Config:   dsl.ScriptConfig{BaseURL: target.URL},
+		Actions:  []dsl.Action{{Name: "fetch", Type: "request", Method: "GET", Target: "/v1/items"}},
 	})
 	if stored == nil {
 		t.Fatal("StoreScript returned nil")
@@ -36,6 +45,12 @@ func TestReplayAndDebugRunWithSealedOverrideOfAnySizeOrShape(t *testing.T) {
 		{"whitespace-only token", "   ", "b2200000-0000-4000-8000-000000000013"},
 	} {
 		t.Run(tc.name, func(t *testing.T) {
+			hidden := func(label, surface string) {
+				t.Helper()
+				if strings.TrimSpace(tc.token) != "" && strings.Contains(surface, tc.token) {
+					t.Fatalf("%s carries the sealed token", label)
+				}
+			}
 			override := &RuntimeSettingsOverride{
 				HTTP:           &dsl.HTTPConfig{Auth: dsl.AuthConfig{Type: "bearer", Token: tc.token}},
 				OverrideFields: []string{"http.auth.type", "http.auth.token"},
@@ -44,14 +59,28 @@ func TestReplayAndDebugRunWithSealedOverrideOfAnySizeOrShape(t *testing.T) {
 			if resp.Code != http.StatusOK {
 				t.Fatalf("classic replay status = %d, body = %.400s", resp.Code, resp.Body.String())
 			}
-			if strings.TrimSpace(tc.token) != "" && strings.Contains(resp.Body.String(), tc.token) {
-				t.Fatal("classic replay response carries the sealed token")
-			}
-			resp = postReplayAPIJSON(t, server, debugPath, ScriptDebugStartRequest{ReplaySessionID: tc.session, RuntimeOverrides: override})
+			hidden("classic replay response", resp.Body.String())
+			resp = postReplayAPIJSON(t, server, debugPath, ScriptDebugStartRequest{
+				ReplaySessionID:  tc.session,
+				RuntimeOverrides: override,
+				RuntimeProfile:   &engine.ReplayRuntimeProfile{HAROptions: &protocol.ReplayHAROptions{Bodies: "both"}},
+			})
 			if resp.Code != http.StatusOK {
 				t.Fatalf("debug start status = %d, body = %.400s", resp.Code, resp.Body.String())
 			}
 			waitForScriptDebugStatus(t, server.scriptDebug, tc.session, ScriptDebugCompleted)
+			report := httptest.NewRecorder()
+			server.mux.ServeHTTP(report, httptest.NewRequest(http.MethodGet, "/api/v1/replay/sessions/"+tc.session, nil))
+			if report.Code != http.StatusOK || !strings.Contains(report.Body.String(), "/v1/items") {
+				t.Fatalf("stored debug report status = %d, body = %.400s", report.Code, report.Body.String())
+			}
+			hidden("stored debug report", report.Body.String())
+			har := httptest.NewRecorder()
+			server.mux.ServeHTTP(har, httptest.NewRequest(http.MethodGet, "/api/v1/replay/sessions/"+tc.session+"/export?format=har", nil))
+			if har.Code != http.StatusOK || !strings.Contains(har.Body.String(), `\"echo\"`) {
+				t.Fatalf("debug HAR status = %d, want the echoed response body; body = %.400s", har.Code, har.Body.String())
+			}
+			hidden("debug HAR", har.Body.String())
 		})
 	}
 }

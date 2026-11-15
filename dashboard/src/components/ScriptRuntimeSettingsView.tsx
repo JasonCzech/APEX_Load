@@ -2,7 +2,6 @@ import { useState, type ReactNode } from 'react'
 
 import type { ScriptConfig, ScriptDefinition } from '../types/scripts'
 import { type HTTPRuntimeActionType } from './HttpRequestDefaultsEditor'
-import { formatScriptHTTPVersion } from './httpVersionModel'
 import { KafkaRuntimeSection } from './KafkaRuntimeSection'
 import { RuntimeContextSummary, type DebugRuntimeContext } from './RuntimeContextSummary'
 import { RuntimeFieldEvidence } from './RuntimeFieldEvidence'
@@ -26,7 +25,6 @@ import {
   HTTP_TRANSPORT_PANEL_HEADINGS,
   HTTP_TRANSPORT_TAB_OPTIONS,
   buildScriptRuntimeSummary,
-  formatRuntimeSettingStatusLabel,
   formatScriptProtocolLabel,
   getRuntimeProtocolCapabilities,
   httpTransportTabIsAvailable,
@@ -94,68 +92,9 @@ const RUNTIME_SUBSECTION_HEADINGS: Readonly<Record<RuntimeSettingsSectionId, str
   web_runtime: 'Web HTTP/HTML compatibility',
 }
 
-interface RuntimeParityEntry {
-  area: string
-  id: string
-  status: string
-}
-
-interface ScriptRuntimeSettingsSidebarProps {
-  parityEntries: RuntimeParityEntry[]
-  paritySummary?: string
-  readiness: ReactNode
-  script: Pick<ScriptDefinition, 'config'> & Partial<Pick<ScriptDefinition, 'protocol'>>
-  /** Opens the Imported Source Runtime Settings section for the full per-key list. */
-  onOpenImportedSource?: () => void
-}
-
-export function ScriptRuntimeSettingsSidebar({
-  parityEntries,
-  paritySummary,
-  readiness,
-  script,
-  onOpenImportedSource,
-}: ScriptRuntimeSettingsSidebarProps) {
-  const { httpProxySummary, logLevelLabel, runLogicLabel, thinkTimeLabel } = buildScriptRuntimeSummary(script)
-  const httpVersionSummary = formatScriptHTTPVersion(script.protocol, script.config.http?.version)
-  return (
-    <>
-      <div className="utility-card">
-        <div className="utility-card-header">
-          <strong>Runtime summary</strong>
-          <span>{runLogicLabel}</span>
-        </div>
-        <ul className="utility-list">
-          <li className="utility-list-item">Think time: {thinkTimeLabel}</li>
-          <li className="utility-list-item">Log level: {logLevelLabel}</li>
-          <li className="utility-list-item">HTTP version: {httpVersionSummary}</li>
-          <li className="utility-list-item">Proxy: {httpProxySummary}</li>
-        </ul>
-      </div>
-      {readiness}
-      {parityEntries.length > 0 && (
-        <div className="utility-card">
-          <div className="utility-card-header">
-            <strong>Runtime parity</strong>
-            <span>{paritySummary || 'No parity issues'}</span>
-          </div>
-          <ul className="utility-list">
-            {parityEntries.slice(0, 6).map(entry => (
-              <li key={`${entry.id}:runtime-sidebar`} className="utility-list-item">
-                {formatRuntimeSettingStatusLabel(entry.status)}: {entry.area}
-              </li>
-            ))}
-          </ul>
-          {onOpenImportedSource && (
-            <button type="button" className="btn btn-sm btn-secondary" onClick={onOpenImportedSource}>
-              {parityEntries.length > 6 ? `View all ${parityEntries.length} in imported source settings` : 'View imported source settings'}
-            </button>
-          )}
-        </div>
-      )}
-    </>
-  )
-}
+// The editor's right-sidebar summary lives in its own module so the editor can
+// load this view on demand while the sidebar stays in its own chunk.
+export { ScriptRuntimeSettingsSidebar } from './ScriptRuntimeSettingsSidebar'
 
 export interface ScriptRuntimeSettingsViewProps {
   debugContext?: DebugRuntimeContext

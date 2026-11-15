@@ -179,16 +179,6 @@ func presentRuntimeProtocolSections(o *RuntimeSettingsOverride) []string {
 	return keys
 }
 
-// clearUnrequestedRuntimeProtocolSections drops every section not requested
-// (projectRuntimeFields).
-func clearUnrequestedRuntimeProtocolSections(o *RuntimeSettingsOverride, requested map[string]bool) {
-	for _, key := range runtimeProtocolOverrideSections {
-		if !requested[key] {
-			runtimeProtocolOverrideField(o, key).Set(reflect.Zero(runtimeProtocolOverrideField(o, key).Type()))
-		}
-	}
-}
-
 // runtimeProtocolFieldApplies reports whether a native protocol section key
 // applies to a group running protocol; ok is false for other keys.
 func runtimeProtocolFieldApplies(field, protocol string) (applies, ok bool) {
@@ -720,7 +710,7 @@ func protectRuntimeProtocolSecrets(o *RuntimeSettingsOverride, rule runtimeCrede
 			continue
 		}
 		if leaf.fieldPath == "kafka.brokers" && maskedRuntimeBroker(value) {
-			return fmt.Errorf("runtime override %s is a masked credential broker that no longer matches a saved broker because the broker list changed; re-enter the credential brokers", leaf.path)
+			return fmt.Errorf("runtime override %s: the broker list changed, so the saved broker credentials can no longer be matched; re-enter the broker addresses that include credentials", leaf.path)
 		}
 		sensitive := runtimeCredentialLeafSecretBearingUnder(rule, leaf)
 		if leaf.kind == runtimeCredentialIdentity && literalIdentities {
@@ -742,7 +732,7 @@ func protectRuntimeProtocolSecrets(o *RuntimeSettingsOverride, rule runtimeCrede
 			// by once the list is edited, so a typed credential there is
 			// refused. An exact {{secret.NAME}} reference in a list is kept
 			// and resolved by the engine.
-			return fmt.Errorf("runtime override %s holds a credential inside a list; move it to a named capability", leaf.path)
+			return fmt.Errorf("runtime override %s: a typed credential is not supported inside a list; use an exact {{secret.NAME}} reference to a project credential", leaf.path)
 		}
 		if sensitive && leaf.path == "kafka.oauth.token_url" && rule == runtimeCredentialRuleCurrent {
 			// Sealing the whole endpoint would leave a value the token

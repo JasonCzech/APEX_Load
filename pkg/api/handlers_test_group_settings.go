@@ -6,10 +6,14 @@ package api
 // exposes each group's effective runtime settings and script parameters for
 // inspection, and accepts targeted edits that are applied to the run in place:
 // the group is recompiled from its immutable base script through the same
-// revision machinery the queued-run editor uses, so every creation-time gate
-// (secret protection, runtime-settings review, Java Vuser approval, launch
-// conflicts) re-applies. Once a run has started the views stay readable but the
-// mutation endpoints refuse.
+// revision machinery the queued-run editor uses, so the per-group creation
+// gates (secret protection, project feature gates, runtime-settings review,
+// iteration-termination validation, Java Vuser approval, launch conflicts)
+// re-apply. Run-level creation gates (joint evidence categories, the start
+// offset bound against the run deadline) are not re-run: an edit changes only
+// runtime fields, never their inputs, and the recompile carries every other
+// group field unchanged. Once a run has started the views stay readable but
+// the mutation endpoints refuse.
 //
 // Env and redaction rules are deliberately not editable here — secrets and PII
 // policy stay in the scenario editor, mirroring apply-to-groups. Every applied
@@ -25,6 +29,7 @@ import (
 	"errors"
 	"fmt"
 	"io"
+	"log/slog"
 	"net/http"
 	"reflect"
 	"slices"
@@ -49,9 +54,12 @@ const (
 )
 
 var (
-	errTestGroupSettingsTestNotFound     = errors.New("test not found")
-	errTestGroupSettingsGroupNotFound    = errors.New("group not found")
-	errTestGroupSettingsPersist          = errors.New("failed to persist updated run settings")
+	errTestGroupSettingsTestNotFound  = errors.New("test not found")
+	errTestGroupSettingsGroupNotFound = errors.New("group not found")
+	errTestGroupSettingsPersist       = errors.New("failed to persist updated run settings")
+	// errTestGroupSettingsInternal is a failure no request could fix (an
+	// unexpected projection failure); it answers 500.
+	errTestGroupSettingsInternal         = errors.New("group settings could not be prepared")
 	errTestGroupSettingsRevisionRequired = errors.New("expected_revision is required")
 )
 
@@ -90,11 +98,16 @@ func testGroupSettingsEditableReason(status string) string {
 	if testGroupSettingsEditableStatus(status) {
 		return ""
 	}
+	if status == "SHAKEOUT_REVIEW" {
+		// The shakeout already ran these settings; the operator either
+		// continues the full load with them or cancels and changes them.
+		return "run is SHAKEOUT_REVIEW; settings were locked when the shakeout started; cancel the run and change them in the scenario editor, or continue the full load with these settings"
+	}
 	return fmt.Sprintf("run is %s; settings were locked when the run left the pre-start queue", status)
 }
 
 // commandCenterRuntimeFieldKeys is the field set the Command Center group
-// dialog may replace. It is the apply-to-groups vocabulary plus java_vuser
+// dialog may replace: the apply-to-groups vocabulary, java_vuser included
 // (safe here because the recompile re-runs the Java Env validation and the
 // authoring-approval executable-surface gate). Env and redaction rules remain
 // excluded: credentials and PII policy are never editable from the run view.
@@ -710,6 +723,9 @@ func (tr *TestRunner) UpdateTestGroupRuntimeSettings(id string, groupName string
 		TransactionResponseTimeSLAMs: cloneFloat64Ptr(oldGroup.TransactionResponseTimeSLAMs),
 		runtimeSecretScope:           test.ID,
 		iterationCompletion:          test.TerminationMode == dsl.TerminationIterations,
+		// A plan entry run keeps its root row's plain usernames literal, as
+		// creation and restore compile it.
+		literalRuntimeIdentities: test.ExecutionPlan != nil,
 	}
 	projectQuota, quotaOK := projectQuotaEvidence.quotaFor(test)
 	if !quotaOK && test.Status != "DRAFT" {
@@ -825,9 +841,13 @@ func (tr *TestRunner) UpdateTestGroupRuntimeSettings(id string, groupName string
 	if review != nil {
 		reviewStatus = review.Status
 	}
+	// The edit has committed, so a revision that cannot be computed is
+	// omitted rather than reported as a failed save; the editor reloads
+	// before its next save.
 	newRevision, err := testGroupEditableSettingsRevision(newGroup.RuntimeSettings, newGroup.script)
 	if err != nil {
-		return nil, err
+		slog.Warn("group runtime settings saved, but the new revision could not be computed", "test", test.ID, "group", newGroup.Name, "error", err)
+		newRevision = ""
 	}
 	return &TestGroupRuntimeSettingsUpdateResult{
 		TestID:          test.ID,
@@ -1095,11 +1115,15 @@ func (tr *TestRunner) UpdateTestGroupParameters(id string, groupName string, exp
 		// Projection is expected to be infallible for a script that was just
 		// validated and persisted, but fail closed rather than returning the raw
 		// execution parameters if an unexpected value defeats JSON projection.
-		return nil, fmt.Errorf("project updated group parameters: %w", err)
+		return nil, fmt.Errorf("%w: project updated group parameters: %v", errTestGroupSettingsInternal, err)
 	}
+	// The edit has committed, so a revision that cannot be computed is
+	// omitted rather than reported as a failed save; the editor reloads
+	// before its next save.
 	newRevision, err := testGroupEditableSettingsRevision(group.RuntimeSettings, newScript)
 	if err != nil {
-		return nil, err
+		slog.Warn("group parameters saved, but the new revision could not be computed", "test", test.ID, "group", group.Name, "error", err)
+		newRevision = ""
 	}
 	return &TestGroupParametersUpdateResult{
 		TestID:     test.ID,
@@ -1748,6 +1772,13 @@ func sortStrings(values []string) {
 	sort.Strings(values)
 }
 
+// Codes of the two group settings 409s, so an editor can tell a run that
+// has started from a stale revision.
+const (
+	testGroupSettingsCodeNotEditable      = "not_editable"
+	testGroupSettingsCodeRevisionConflict = "revision_conflict"
+)
+
 func writeTestGroupSettingsError(w http.ResponseWriter, err error) {
 	var notEditable *testGroupSettingsNotEditableError
 	var revisionConflict *testGroupSettingsRevisionConflictError
@@ -1757,16 +1788,50 @@ func writeTestGroupSettingsError(w http.ResponseWriter, err error) {
 	case errors.Is(err, errTestGroupSettingsGroupNotFound):
 		writeError(w, http.StatusNotFound, "group not found")
 	case errors.As(err, &notEditable):
-		writeError(w, http.StatusConflict, err.Error())
+		writeJSON(w, http.StatusConflict, map[string]string{"error": scrubClientErrorMessage(err.Error()), "code": testGroupSettingsCodeNotEditable})
 	case errors.As(err, &revisionConflict):
-		writeError(w, http.StatusConflict, err.Error())
+		writeJSON(w, http.StatusConflict, map[string]string{"error": scrubClientErrorMessage(err.Error()), "code": testGroupSettingsCodeRevisionConflict})
 	case errors.Is(err, errNotExecutionLeader):
 		writeError(w, http.StatusServiceUnavailable, err.Error())
-	case errors.Is(err, errTestGroupSettingsPersist):
+	case errors.Is(err, errTestGroupSettingsPersist), errors.Is(err, errTestGroupSettingsInternal):
 		writeError(w, http.StatusInternalServerError, err.Error())
 	default:
 		writeError(w, http.StatusBadRequest, err.Error())
 	}
+}
+
+// testGroupSettingsFailureReason is the bounded, value-free reason a failed
+// group settings audit row records: the class writeTestGroupSettingsError
+// answers with, never the error text, which can quote requested values.
+func testGroupSettingsFailureReason(err error) string {
+	var notEditable *testGroupSettingsNotEditableError
+	var revisionConflict *testGroupSettingsRevisionConflictError
+	switch {
+	case errors.Is(err, errTestGroupSettingsTestNotFound), errors.Is(err, errTestGroupSettingsGroupNotFound):
+		return "not_found"
+	case errors.As(err, &notEditable):
+		return testGroupSettingsCodeNotEditable
+	case errors.As(err, &revisionConflict):
+		return testGroupSettingsCodeRevisionConflict
+	case errors.Is(err, errNotExecutionLeader):
+		return "not_execution_leader"
+	case errors.Is(err, errTestGroupSettingsPersist):
+		return "persist_failed"
+	case errors.Is(err, errTestGroupSettingsInternal):
+		return "internal_error"
+	default:
+		return "invalid_request"
+	}
+}
+
+// testGroupSettingsFailureAuditDetails is details plus the failure reason.
+func testGroupSettingsFailureAuditDetails(details map[string]any, err error) map[string]any {
+	out := make(map[string]any, len(details)+1)
+	for key, value := range details {
+		out[key] = value
+	}
+	out["reason"] = testGroupSettingsFailureReason(err)
+	return out
 }
 
 // OpenAPI-Responses: 404, 500
@@ -1789,7 +1854,7 @@ func (s *Server) handleUpdateTestGroupRuntimeSettings(w http.ResponseWriter, r *
 		Fields           []string                 `json:"fields"`
 		ExpectedRevision string                   `json:"expected_revision"`
 	}
-	if !decodeJSONBody(w, r, &req) {
+	if !decodeJSONBodyRefusingUnknownRuntimeSettings(w, r, &req) {
 		return
 	}
 	if strings.TrimSpace(req.ExpectedRevision) == "" {
@@ -1839,7 +1904,7 @@ func (s *Server) handleUpdateTestGroupRuntimeSettings(w http.ResponseWriter, r *
 			"test",
 			auditView.TestID,
 			auditView.ProjectID,
-			auditDetails,
+			testGroupSettingsFailureAuditDetails(auditDetails, err),
 		); auditErr != nil {
 			writeError(w, http.StatusServiceUnavailable, "runtime settings audit outcome could not be persisted")
 			return
@@ -1932,7 +1997,7 @@ func (s *Server) handleUpdateTestGroupParameters(w http.ResponseWriter, r *http.
 			"test",
 			auditView.TestID,
 			auditView.ProjectID,
-			auditDetails,
+			testGroupSettingsFailureAuditDetails(auditDetails, err),
 		); auditErr != nil {
 			writeError(w, http.StatusServiceUnavailable, "parameter audit outcome could not be persisted")
 			return

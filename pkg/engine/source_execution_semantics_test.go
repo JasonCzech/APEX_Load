@@ -1253,7 +1253,7 @@ func TestReplaySourceTransactionAutoTracksMetadataLessAndHandledFailures(t *test
 
 func TestReplayFailedStreamingChildFailsAggregateAndSourceTransaction(t *testing.T) {
 	protocolName := "replay-" + strings.ReplaceAll(strings.ToLower(t.Name()), "/", "-")
-	protocol.Register(protocolName, func() protocol.Protocol {
+	registerTestProtocol(protocolName, func() protocol.Protocol {
 		return &sourceOutcomeStreamingProtocol{}
 	})
 	report, err := ReplayScript(context.Background(), &dsl.Script{

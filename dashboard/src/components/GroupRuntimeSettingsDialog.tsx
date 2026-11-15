@@ -501,8 +501,10 @@ export default function GroupRuntimeSettingsDialog({ testId, groupName, onClose,
   const handleSave = useCallback(() => {
     if (!view || !draft) return
     const payload = { ...(buildRuntimeSettingsPayload(draft) || {}) }
+    // runtime-row-v1-write-begin: the run view never sends env or redaction rules (edited in the scenario editor)
     delete payload.env
     delete payload.redaction_rules
+    // runtime-row-v1-write-end
     // Round-trip the untouched baseline through the same draft -> payload
     // transform as the edited state so materialization artifacts (e.g. the
     // error-handling section splaying absent flags to explicit false) cancel
@@ -536,6 +538,14 @@ export default function GroupRuntimeSettingsDialog({ testId, groupName, onClose,
         onSaved(result)
       })
       .catch((saveError: unknown) => {
+        // A run that started while the dialog was open answers 409
+        // not_editable: show that and refresh the lifecycle state rather
+        // than calling it a revision conflict.
+        if (saveError instanceof ApiError && saveError.code === 'not_editable') {
+          setError('This run has started, so its runtime settings can no longer be edited.')
+          void loadView({ preserveDraft: true })
+          return
+        }
         if (saveError instanceof ApiError && saveError.status === 409) {
           setConflict(true)
           setError(CONFLICT_MESSAGE)

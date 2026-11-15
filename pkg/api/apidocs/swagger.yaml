@@ -21619,7 +21619,7 @@ paths:
                       nullable: true
                     override_fields:
                       type: array
-                      description: 'Paths this override sets, such as http.version or config.kafka.timeout_ms (the config. prefix is optional). Empty or omitted keeps v1 semantics: every section present in the override replaces that whole section. Non-empty applies only the listed paths over the lower layers; a listed path with no value clears what a lower layer sets.'
+                      description: 'Paths this override sets, such as http.version or config.kafka.timeout_ms (the config. prefix is optional). Empty or omitted keeps v1 semantics: every section present in the override replaces that whole section, except web_runtime, java_vuser, the compact browser block and env, which merge the values given. Non-empty applies only the listed paths over the lower layers; a listed path with no value clears what a lower layer sets. A value at a path the list does not name is ignored and not stored; scenario saves and run creates name such paths in ignored_runtime_fields. GET /api/v1/dsl/config-catalog lists the valid paths; docs/RUNTIME_SETTINGS_PARITY.md#runtime-override-rows has the path grammar, implicit paths and layer order.'
                       items:
                         type: string
                     pacing:
@@ -22531,7 +22531,7 @@ paths:
                                 nullable: true
                               override_fields:
                                 type: array
-                                description: 'Paths this override sets, such as http.version or config.kafka.timeout_ms (the config. prefix is optional). Empty or omitted keeps v1 semantics: every section present in the override replaces that whole section. Non-empty applies only the listed paths over the lower layers; a listed path with no value clears what a lower layer sets.'
+                                description: 'Paths this override sets, such as http.version or config.kafka.timeout_ms (the config. prefix is optional). Empty or omitted keeps v1 semantics: every section present in the override replaces that whole section, except web_runtime, java_vuser, the compact browser block and env, which merge the values given. Non-empty applies only the listed paths over the lower layers; a listed path with no value clears what a lower layer sets. A value at a path the list does not name is ignored and not stored; scenario saves and run creates name such paths in ignored_runtime_fields. GET /api/v1/dsl/config-catalog lists the valid paths; docs/RUNTIME_SETTINGS_PARITY.md#runtime-override-rows has the path grammar, implicit paths and layer order.'
                                 items:
                                   type: string
                               pacing:
@@ -23263,7 +23263,7 @@ paths:
                           nullable: true
                         override_fields:
                           type: array
-                          description: 'Paths this override sets, such as http.version or config.kafka.timeout_ms (the config. prefix is optional). Empty or omitted keeps v1 semantics: every section present in the override replaces that whole section. Non-empty applies only the listed paths over the lower layers; a listed path with no value clears what a lower layer sets.'
+                          description: 'Paths this override sets, such as http.version or config.kafka.timeout_ms (the config. prefix is optional). Empty or omitted keeps v1 semantics: every section present in the override replaces that whole section, except web_runtime, java_vuser, the compact browser block and env, which merge the values given. Non-empty applies only the listed paths over the lower layers; a listed path with no value clears what a lower layer sets. A value at a path the list does not name is ignored and not stored; scenario saves and run creates name such paths in ignored_runtime_fields. GET /api/v1/dsl/config-catalog lists the valid paths; docs/RUNTIME_SETTINGS_PARITY.md#runtime-override-rows has the path grammar, implicit paths and layer order.'
                           items:
                             type: string
                         pacing:
@@ -66918,6 +66918,10 @@ paths:
               schema:
                 type: object
                 properties:
+                  capabilities:
+                    type: array
+                    items:
+                      type: string
                   fields:
                     type: array
                     items:
@@ -67001,6 +67005,7 @@ paths:
                   scope:
                     type: string
                 required:
+                  - capabilities
                   - fields
                   - groups
         "400":
@@ -75146,6 +75151,11 @@ paths:
                                     nullable: true
                                 id:
                                   type: string
+                                ignored_runtime_fields:
+                                  type: array
+                                  readOnly: true
+                                  items:
+                                    type: string
                                 joint_evidence:
                                   type: object
                                   additionalProperties: true
@@ -75670,6 +75680,12 @@ paths:
                 $ref: '#/components/schemas/ErrorResponse'
               example:
                 error: Insufficient permissions for this operation.
+        "409":
+          description: Conflict
+          content:
+            application/json:
+              schema:
+                $ref: '#/components/schemas/ErrorResponse'
         "413":
           description: Request Entity Too Large
           content:
@@ -77029,6 +77045,12 @@ paths:
                 error: Insufficient permissions for this operation.
         "404":
           description: Not Found
+          content:
+            application/json:
+              schema:
+                $ref: '#/components/schemas/ErrorResponse'
+        "409":
+          description: Conflict
           content:
             application/json:
               schema:
@@ -104296,7 +104318,7 @@ paths:
                             nullable: true
                           override_fields:
                             type: array
-                            description: 'Paths this override sets, such as http.version or config.kafka.timeout_ms (the config. prefix is optional). Empty or omitted keeps v1 semantics: every section present in the override replaces that whole section. Non-empty applies only the listed paths over the lower layers; a listed path with no value clears what a lower layer sets.'
+                            description: 'Paths this override sets, such as http.version or config.kafka.timeout_ms (the config. prefix is optional). Empty or omitted keeps v1 semantics: every section present in the override replaces that whole section, except web_runtime, java_vuser, the compact browser block and env, which merge the values given. Non-empty applies only the listed paths over the lower layers; a listed path with no value clears what a lower layer sets. A value at a path the list does not name is ignored and not stored; scenario saves and run creates name such paths in ignored_runtime_fields. GET /api/v1/dsl/config-catalog lists the valid paths; docs/RUNTIME_SETTINGS_PARITY.md#runtime-override-rows has the path grammar, implicit paths and layer order.'
                             items:
                               type: string
                           pacing:
@@ -105050,7 +105072,7 @@ paths:
                       nullable: true
                     override_fields:
                       type: array
-                      description: 'Paths this override sets, such as http.version or config.kafka.timeout_ms (the config. prefix is optional). Empty or omitted keeps v1 semantics: every section present in the override replaces that whole section. Non-empty applies only the listed paths over the lower layers; a listed path with no value clears what a lower layer sets.'
+                      description: 'Paths this override sets, such as http.version or config.kafka.timeout_ms (the config. prefix is optional). Empty or omitted keeps v1 semantics: every section present in the override replaces that whole section, except web_runtime, java_vuser, the compact browser block and env, which merge the values given. Non-empty applies only the listed paths over the lower layers; a listed path with no value clears what a lower layer sets. A value at a path the list does not name is ignored and not stored; scenario saves and run creates name such paths in ignored_runtime_fields. GET /api/v1/dsl/config-catalog lists the valid paths; docs/RUNTIME_SETTINGS_PARITY.md#runtime-override-rows has the path grammar, implicit paths and layer order.'
                       items:
                         type: string
                     pacing:
@@ -105883,7 +105905,7 @@ paths:
                                 nullable: true
                               override_fields:
                                 type: array
-                                description: 'Paths this override sets, such as http.version or config.kafka.timeout_ms (the config. prefix is optional). Empty or omitted keeps v1 semantics: every section present in the override replaces that whole section. Non-empty applies only the listed paths over the lower layers; a listed path with no value clears what a lower layer sets.'
+                                description: 'Paths this override sets, such as http.version or config.kafka.timeout_ms (the config. prefix is optional). Empty or omitted keeps v1 semantics: every section present in the override replaces that whole section, except web_runtime, java_vuser, the compact browser block and env, which merge the values given. Non-empty applies only the listed paths over the lower layers; a listed path with no value clears what a lower layer sets. A value at a path the list does not name is ignored and not stored; scenario saves and run creates name such paths in ignored_runtime_fields. GET /api/v1/dsl/config-catalog lists the valid paths; docs/RUNTIME_SETTINGS_PARITY.md#runtime-override-rows has the path grammar, implicit paths and layer order.'
                                 items:
                                   type: string
                               pacing:
@@ -106635,7 +106657,7 @@ paths:
                           nullable: true
                         override_fields:
                           type: array
-                          description: 'Paths this override sets, such as http.version or config.kafka.timeout_ms (the config. prefix is optional). Empty or omitted keeps v1 semantics: every section present in the override replaces that whole section. Non-empty applies only the listed paths over the lower layers; a listed path with no value clears what a lower layer sets.'
+                          description: 'Paths this override sets, such as http.version or config.kafka.timeout_ms (the config. prefix is optional). Empty or omitted keeps v1 semantics: every section present in the override replaces that whole section, except web_runtime, java_vuser, the compact browser block and env, which merge the values given. Non-empty applies only the listed paths over the lower layers; a listed path with no value clears what a lower layer sets. A value at a path the list does not name is ignored and not stored; scenario saves and run creates name such paths in ignored_runtime_fields. GET /api/v1/dsl/config-catalog lists the valid paths; docs/RUNTIME_SETTINGS_PARITY.md#runtime-override-rows has the path grammar, implicit paths and layer order.'
                           items:
                             type: string
                         pacing:
@@ -109001,7 +109023,7 @@ paths:
                                   nullable: true
                                 override_fields:
                                   type: array
-                                  description: 'Paths this override sets, such as http.version or config.kafka.timeout_ms (the config. prefix is optional). Empty or omitted keeps v1 semantics: every section present in the override replaces that whole section. Non-empty applies only the listed paths over the lower layers; a listed path with no value clears what a lower layer sets.'
+                                  description: 'Paths this override sets, such as http.version or config.kafka.timeout_ms (the config. prefix is optional). Empty or omitted keeps v1 semantics: every section present in the override replaces that whole section, except web_runtime, java_vuser, the compact browser block and env, which merge the values given. Non-empty applies only the listed paths over the lower layers; a listed path with no value clears what a lower layer sets. A value at a path the list does not name is ignored and not stored; scenario saves and run creates name such paths in ignored_runtime_fields. GET /api/v1/dsl/config-catalog lists the valid paths; docs/RUNTIME_SETTINGS_PARITY.md#runtime-override-rows has the path grammar, implicit paths and layer order.'
                                   items:
                                     type: string
                                 pacing:
@@ -111348,6 +111370,11 @@ paths:
                           nullable: true
                       id:
                         type: string
+                      ignored_runtime_fields:
+                        type: array
+                        readOnly: true
+                        items:
+                          type: string
                       joint_evidence:
                         type: object
                         properties:
@@ -115372,7 +115399,7 @@ paths:
                             nullable: true
                           override_fields:
                             type: array
-                            description: 'Paths this override sets, such as http.version or config.kafka.timeout_ms (the config. prefix is optional). Empty or omitted keeps v1 semantics: every section present in the override replaces that whole section. Non-empty applies only the listed paths over the lower layers; a listed path with no value clears what a lower layer sets.'
+                            description: 'Paths this override sets, such as http.version or config.kafka.timeout_ms (the config. prefix is optional). Empty or omitted keeps v1 semantics: every section present in the override replaces that whole section, except web_runtime, java_vuser, the compact browser block and env, which merge the values given. Non-empty applies only the listed paths over the lower layers; a listed path with no value clears what a lower layer sets. A value at a path the list does not name is ignored and not stored; scenario saves and run creates name such paths in ignored_runtime_fields. GET /api/v1/dsl/config-catalog lists the valid paths; docs/RUNTIME_SETTINGS_PARITY.md#runtime-override-rows has the path grammar, implicit paths and layer order.'
                             items:
                               type: string
                           pacing:
@@ -118065,7 +118092,7 @@ paths:
                                   nullable: true
                                 override_fields:
                                   type: array
-                                  description: 'Paths this override sets, such as http.version or config.kafka.timeout_ms (the config. prefix is optional). Empty or omitted keeps v1 semantics: every section present in the override replaces that whole section. Non-empty applies only the listed paths over the lower layers; a listed path with no value clears what a lower layer sets.'
+                                  description: 'Paths this override sets, such as http.version or config.kafka.timeout_ms (the config. prefix is optional). Empty or omitted keeps v1 semantics: every section present in the override replaces that whole section, except web_runtime, java_vuser, the compact browser block and env, which merge the values given. Non-empty applies only the listed paths over the lower layers; a listed path with no value clears what a lower layer sets. A value at a path the list does not name is ignored and not stored; scenario saves and run creates name such paths in ignored_runtime_fields. GET /api/v1/dsl/config-catalog lists the valid paths; docs/RUNTIME_SETTINGS_PARITY.md#runtime-override-rows has the path grammar, implicit paths and layer order.'
                                   items:
                                     type: string
                                 pacing:
@@ -120412,6 +120439,11 @@ paths:
                           nullable: true
                       id:
                         type: string
+                      ignored_runtime_fields:
+                        type: array
+                        readOnly: true
+                        items:
+                          type: string
                       joint_evidence:
                         type: object
                         properties:
@@ -124436,7 +124468,7 @@ paths:
                             nullable: true
                           override_fields:
                             type: array
-                            description: 'Paths this override sets, such as http.version or config.kafka.timeout_ms (the config. prefix is optional). Empty or omitted keeps v1 semantics: every section present in the override replaces that whole section. Non-empty applies only the listed paths over the lower layers; a listed path with no value clears what a lower layer sets.'
+                            description: 'Paths this override sets, such as http.version or config.kafka.timeout_ms (the config. prefix is optional). Empty or omitted keeps v1 semantics: every section present in the override replaces that whole section, except web_runtime, java_vuser, the compact browser block and env, which merge the values given. Non-empty applies only the listed paths over the lower layers; a listed path with no value clears what a lower layer sets. A value at a path the list does not name is ignored and not stored; scenario saves and run creates name such paths in ignored_runtime_fields. GET /api/v1/dsl/config-catalog lists the valid paths; docs/RUNTIME_SETTINGS_PARITY.md#runtime-override-rows has the path grammar, implicit paths and layer order.'
                             items:
                               type: string
                           pacing:
@@ -127124,7 +127156,7 @@ paths:
                                   nullable: true
                                 override_fields:
                                   type: array
-                                  description: 'Paths this override sets, such as http.version or config.kafka.timeout_ms (the config. prefix is optional). Empty or omitted keeps v1 semantics: every section present in the override replaces that whole section. Non-empty applies only the listed paths over the lower layers; a listed path with no value clears what a lower layer sets.'
+                                  description: 'Paths this override sets, such as http.version or config.kafka.timeout_ms (the config. prefix is optional). Empty or omitted keeps v1 semantics: every section present in the override replaces that whole section, except web_runtime, java_vuser, the compact browser block and env, which merge the values given. Non-empty applies only the listed paths over the lower layers; a listed path with no value clears what a lower layer sets. A value at a path the list does not name is ignored and not stored; scenario saves and run creates name such paths in ignored_runtime_fields. GET /api/v1/dsl/config-catalog lists the valid paths; docs/RUNTIME_SETTINGS_PARITY.md#runtime-override-rows has the path grammar, implicit paths and layer order.'
                                   items:
                                     type: string
                                 pacing:
@@ -129471,6 +129503,11 @@ paths:
                           nullable: true
                       id:
                         type: string
+                      ignored_runtime_fields:
+                        type: array
+                        readOnly: true
+                        items:
+                          type: string
                       joint_evidence:
                         type: object
                         properties:
@@ -133495,7 +133532,7 @@ paths:
                             nullable: true
                           override_fields:
                             type: array
-                            description: 'Paths this override sets, such as http.version or config.kafka.timeout_ms (the config. prefix is optional). Empty or omitted keeps v1 semantics: every section present in the override replaces that whole section. Non-empty applies only the listed paths over the lower layers; a listed path with no value clears what a lower layer sets.'
+                            description: 'Paths this override sets, such as http.version or config.kafka.timeout_ms (the config. prefix is optional). Empty or omitted keeps v1 semantics: every section present in the override replaces that whole section, except web_runtime, java_vuser, the compact browser block and env, which merge the values given. Non-empty applies only the listed paths over the lower layers; a listed path with no value clears what a lower layer sets. A value at a path the list does not name is ignored and not stored; scenario saves and run creates name such paths in ignored_runtime_fields. GET /api/v1/dsl/config-catalog lists the valid paths; docs/RUNTIME_SETTINGS_PARITY.md#runtime-override-rows has the path grammar, implicit paths and layer order.'
                             items:
                               type: string
                           pacing:
@@ -136195,7 +136232,7 @@ paths:
                                   nullable: true
                                 override_fields:
                                   type: array
-                                  description: 'Paths this override sets, such as http.version or config.kafka.timeout_ms (the config. prefix is optional). Empty or omitted keeps v1 semantics: every section present in the override replaces that whole section. Non-empty applies only the listed paths over the lower layers; a listed path with no value clears what a lower layer sets.'
+                                  description: 'Paths this override sets, such as http.version or config.kafka.timeout_ms (the config. prefix is optional). Empty or omitted keeps v1 semantics: every section present in the override replaces that whole section, except web_runtime, java_vuser, the compact browser block and env, which merge the values given. Non-empty applies only the listed paths over the lower layers; a listed path with no value clears what a lower layer sets. A value at a path the list does not name is ignored and not stored; scenario saves and run creates name such paths in ignored_runtime_fields. GET /api/v1/dsl/config-catalog lists the valid paths; docs/RUNTIME_SETTINGS_PARITY.md#runtime-override-rows has the path grammar, implicit paths and layer order.'
                                   items:
                                     type: string
                                 pacing:
@@ -138542,6 +138579,11 @@ paths:
                           nullable: true
                       id:
                         type: string
+                      ignored_runtime_fields:
+                        type: array
+                        readOnly: true
+                        items:
+                          type: string
                       joint_evidence:
                         type: object
                         properties:
@@ -142566,7 +142608,7 @@ paths:
                             nullable: true
                           override_fields:
                             type: array
-                            description: 'Paths this override sets, such as http.version or config.kafka.timeout_ms (the config. prefix is optional). Empty or omitted keeps v1 semantics: every section present in the override replaces that whole section. Non-empty applies only the listed paths over the lower layers; a listed path with no value clears what a lower layer sets.'
+                            description: 'Paths this override sets, such as http.version or config.kafka.timeout_ms (the config. prefix is optional). Empty or omitted keeps v1 semantics: every section present in the override replaces that whole section, except web_runtime, java_vuser, the compact browser block and env, which merge the values given. Non-empty applies only the listed paths over the lower layers; a listed path with no value clears what a lower layer sets. A value at a path the list does not name is ignored and not stored; scenario saves and run creates name such paths in ignored_runtime_fields. GET /api/v1/dsl/config-catalog lists the valid paths; docs/RUNTIME_SETTINGS_PARITY.md#runtime-override-rows has the path grammar, implicit paths and layer order.'
                             items:
                               type: string
                           pacing:
@@ -145266,7 +145308,7 @@ paths:
                                   nullable: true
                                 override_fields:
                                   type: array
-                                  description: 'Paths this override sets, such as http.version or config.kafka.timeout_ms (the config. prefix is optional). Empty or omitted keeps v1 semantics: every section present in the override replaces that whole section. Non-empty applies only the listed paths over the lower layers; a listed path with no value clears what a lower layer sets.'
+                                  description: 'Paths this override sets, such as http.version or config.kafka.timeout_ms (the config. prefix is optional). Empty or omitted keeps v1 semantics: every section present in the override replaces that whole section, except web_runtime, java_vuser, the compact browser block and env, which merge the values given. Non-empty applies only the listed paths over the lower layers; a listed path with no value clears what a lower layer sets. A value at a path the list does not name is ignored and not stored; scenario saves and run creates name such paths in ignored_runtime_fields. GET /api/v1/dsl/config-catalog lists the valid paths; docs/RUNTIME_SETTINGS_PARITY.md#runtime-override-rows has the path grammar, implicit paths and layer order.'
                                   items:
                                     type: string
                                 pacing:
@@ -147613,6 +147655,11 @@ paths:
                           nullable: true
                       id:
                         type: string
+                      ignored_runtime_fields:
+                        type: array
+                        readOnly: true
+                        items:
+                          type: string
                       joint_evidence:
                         type: object
                         properties:
@@ -151637,7 +151684,7 @@ paths:
                             nullable: true
                           override_fields:
                             type: array
-                            description: 'Paths this override sets, such as http.version or config.kafka.timeout_ms (the config. prefix is optional). Empty or omitted keeps v1 semantics: every section present in the override replaces that whole section. Non-empty applies only the listed paths over the lower layers; a listed path with no value clears what a lower layer sets.'
+                            description: 'Paths this override sets, such as http.version or config.kafka.timeout_ms (the config. prefix is optional). Empty or omitted keeps v1 semantics: every section present in the override replaces that whole section, except web_runtime, java_vuser, the compact browser block and env, which merge the values given. Non-empty applies only the listed paths over the lower layers; a listed path with no value clears what a lower layer sets. A value at a path the list does not name is ignored and not stored; scenario saves and run creates name such paths in ignored_runtime_fields. GET /api/v1/dsl/config-catalog lists the valid paths; docs/RUNTIME_SETTINGS_PARITY.md#runtime-override-rows has the path grammar, implicit paths and layer order.'
                             items:
                               type: string
                           pacing:
@@ -154337,7 +154384,7 @@ paths:
                                   nullable: true
                                 override_fields:
                                   type: array
-                                  description: 'Paths this override sets, such as http.version or config.kafka.timeout_ms (the config. prefix is optional). Empty or omitted keeps v1 semantics: every section present in the override replaces that whole section. Non-empty applies only the listed paths over the lower layers; a listed path with no value clears what a lower layer sets.'
+                                  description: 'Paths this override sets, such as http.version or config.kafka.timeout_ms (the config. prefix is optional). Empty or omitted keeps v1 semantics: every section present in the override replaces that whole section, except web_runtime, java_vuser, the compact browser block and env, which merge the values given. Non-empty applies only the listed paths over the lower layers; a listed path with no value clears what a lower layer sets. A value at a path the list does not name is ignored and not stored; scenario saves and run creates name such paths in ignored_runtime_fields. GET /api/v1/dsl/config-catalog lists the valid paths; docs/RUNTIME_SETTINGS_PARITY.md#runtime-override-rows has the path grammar, implicit paths and layer order.'
                                   items:
                                     type: string
                                 pacing:
@@ -156684,6 +156731,11 @@ paths:
                           nullable: true
                       id:
                         type: string
+                      ignored_runtime_fields:
+                        type: array
+                        readOnly: true
+                        items:
+                          type: string
                       joint_evidence:
                         type: object
                         properties:
@@ -160708,7 +160760,7 @@ paths:
                             nullable: true
                           override_fields:
                             type: array
-                            description: 'Paths this override sets, such as http.version or config.kafka.timeout_ms (the config. prefix is optional). Empty or omitted keeps v1 semantics: every section present in the override replaces that whole section. Non-empty applies only the listed paths over the lower layers; a listed path with no value clears what a lower layer sets.'
+                            description: 'Paths this override sets, such as http.version or config.kafka.timeout_ms (the config. prefix is optional). Empty or omitted keeps v1 semantics: every section present in the override replaces that whole section, except web_runtime, java_vuser, the compact browser block and env, which merge the values given. Non-empty applies only the listed paths over the lower layers; a listed path with no value clears what a lower layer sets. A value at a path the list does not name is ignored and not stored; scenario saves and run creates name such paths in ignored_runtime_fields. GET /api/v1/dsl/config-catalog lists the valid paths; docs/RUNTIME_SETTINGS_PARITY.md#runtime-override-rows has the path grammar, implicit paths and layer order.'
                             items:
                               type: string
                           pacing:
@@ -163408,7 +163460,7 @@ paths:
                                   nullable: true
                                 override_fields:
                                   type: array
-                                  description: 'Paths this override sets, such as http.version or config.kafka.timeout_ms (the config. prefix is optional). Empty or omitted keeps v1 semantics: every section present in the override replaces that whole section. Non-empty applies only the listed paths over the lower layers; a listed path with no value clears what a lower layer sets.'
+                                  description: 'Paths this override sets, such as http.version or config.kafka.timeout_ms (the config. prefix is optional). Empty or omitted keeps v1 semantics: every section present in the override replaces that whole section, except web_runtime, java_vuser, the compact browser block and env, which merge the values given. Non-empty applies only the listed paths over the lower layers; a listed path with no value clears what a lower layer sets. A value at a path the list does not name is ignored and not stored; scenario saves and run creates name such paths in ignored_runtime_fields. GET /api/v1/dsl/config-catalog lists the valid paths; docs/RUNTIME_SETTINGS_PARITY.md#runtime-override-rows has the path grammar, implicit paths and layer order.'
                                   items:
                                     type: string
                                 pacing:
@@ -165755,6 +165807,11 @@ paths:
                           nullable: true
                       id:
                         type: string
+                      ignored_runtime_fields:
+                        type: array
+                        readOnly: true
+                        items:
+                          type: string
                       joint_evidence:
                         type: object
                         properties:
@@ -169779,7 +169836,7 @@ paths:
                             nullable: true
                           override_fields:
                             type: array
-                            description: 'Paths this override sets, such as http.version or config.kafka.timeout_ms (the config. prefix is optional). Empty or omitted keeps v1 semantics: every section present in the override replaces that whole section. Non-empty applies only the listed paths over the lower layers; a listed path with no value clears what a lower layer sets.'
+                            description: 'Paths this override sets, such as http.version or config.kafka.timeout_ms (the config. prefix is optional). Empty or omitted keeps v1 semantics: every section present in the override replaces that whole section, except web_runtime, java_vuser, the compact browser block and env, which merge the values given. Non-empty applies only the listed paths over the lower layers; a listed path with no value clears what a lower layer sets. A value at a path the list does not name is ignored and not stored; scenario saves and run creates name such paths in ignored_runtime_fields. GET /api/v1/dsl/config-catalog lists the valid paths; docs/RUNTIME_SETTINGS_PARITY.md#runtime-override-rows has the path grammar, implicit paths and layer order.'
                             items:
                               type: string
                           pacing:
@@ -188775,7 +188832,7 @@ paths:
                               nullable: true
                             override_fields:
                               type: array
-                              description: 'Paths this override sets, such as http.version or config.kafka.timeout_ms (the config. prefix is optional). Empty or omitted keeps v1 semantics: every section present in the override replaces that whole section. Non-empty applies only the listed paths over the lower layers; a listed path with no value clears what a lower layer sets.'
+                              description: 'Paths this override sets, such as http.version or config.kafka.timeout_ms (the config. prefix is optional). Empty or omitted keeps v1 semantics: every section present in the override replaces that whole section, except web_runtime, java_vuser, the compact browser block and env, which merge the values given. Non-empty applies only the listed paths over the lower layers; a listed path with no value clears what a lower layer sets. A value at a path the list does not name is ignored and not stored; scenario saves and run creates name such paths in ignored_runtime_fields. GET /api/v1/dsl/config-catalog lists the valid paths; docs/RUNTIME_SETTINGS_PARITY.md#runtime-override-rows has the path grammar, implicit paths and layer order.'
                               items:
                                 type: string
                             pacing:
@@ -190401,7 +190458,7 @@ paths:
                             nullable: true
                           override_fields:
                             type: array
-                            description: 'Paths this override sets, such as http.version or config.kafka.timeout_ms (the config. prefix is optional). Empty or omitted keeps v1 semantics: every section present in the override replaces that whole section. Non-empty applies only the listed paths over the lower layers; a listed path with no value clears what a lower layer sets.'
+                            description: 'Paths this override sets, such as http.version or config.kafka.timeout_ms (the config. prefix is optional). Empty or omitted keeps v1 semantics: every section present in the override replaces that whole section, except web_runtime, java_vuser, the compact browser block and env, which merge the values given. Non-empty applies only the listed paths over the lower layers; a listed path with no value clears what a lower layer sets. A value at a path the list does not name is ignored and not stored; scenario saves and run creates name such paths in ignored_runtime_fields. GET /api/v1/dsl/config-catalog lists the valid paths; docs/RUNTIME_SETTINGS_PARITY.md#runtime-override-rows has the path grammar, implicit paths and layer order.'
                             items:
                               type: string
                           pacing:
@@ -191548,7 +191605,7 @@ paths:
                       nullable: true
                     override_fields:
                       type: array
-                      description: 'Paths this override sets, such as http.version or config.kafka.timeout_ms (the config. prefix is optional). Empty or omitted keeps v1 semantics: every section present in the override replaces that whole section. Non-empty applies only the listed paths over the lower layers; a listed path with no value clears what a lower layer sets.'
+                      description: 'Paths this override sets, such as http.version or config.kafka.timeout_ms (the config. prefix is optional). Empty or omitted keeps v1 semantics: every section present in the override replaces that whole section, except web_runtime, java_vuser, the compact browser block and env, which merge the values given. Non-empty applies only the listed paths over the lower layers; a listed path with no value clears what a lower layer sets. A value at a path the list does not name is ignored and not stored; scenario saves and run creates name such paths in ignored_runtime_fields. GET /api/v1/dsl/config-catalog lists the valid paths; docs/RUNTIME_SETTINGS_PARITY.md#runtime-override-rows has the path grammar, implicit paths and layer order.'
                       items:
                         type: string
                     pacing:
@@ -192827,7 +192884,7 @@ paths:
                                     nullable: true
                                   override_fields:
                                     type: array
-                                    description: 'Paths this override sets, such as http.version or config.kafka.timeout_ms (the config. prefix is optional). Empty or omitted keeps v1 semantics: every section present in the override replaces that whole section. Non-empty applies only the listed paths over the lower layers; a listed path with no value clears what a lower layer sets.'
+                                    description: 'Paths this override sets, such as http.version or config.kafka.timeout_ms (the config. prefix is optional). Empty or omitted keeps v1 semantics: every section present in the override replaces that whole section, except web_runtime, java_vuser, the compact browser block and env, which merge the values given. Non-empty applies only the listed paths over the lower layers; a listed path with no value clears what a lower layer sets. A value at a path the list does not name is ignored and not stored; scenario saves and run creates name such paths in ignored_runtime_fields. GET /api/v1/dsl/config-catalog lists the valid paths; docs/RUNTIME_SETTINGS_PARITY.md#runtime-override-rows has the path grammar, implicit paths and layer order.'
                                     items:
                                       type: string
                                   pacing:
@@ -192864,6 +192921,11 @@ paths:
                                     additionalProperties: true
                                     nullable: true
                                 nullable: true
+                              runtime_settings_issues:
+                                type: array
+                                readOnly: true
+                                items:
+                                  type: string
                               scenario_mode:
                                 type: string
                               script_shakeout:
@@ -193367,6 +193429,11 @@ paths:
                         nullable: true
                       id:
                         type: string
+                      ignored_runtime_fields:
+                        type: array
+                        readOnly: true
+                        items:
+                          type: string
                       joint_evidence:
                         type: object
                         properties:
@@ -194310,7 +194377,7 @@ paths:
                             nullable: true
                           override_fields:
                             type: array
-                            description: 'Paths this override sets, such as http.version or config.kafka.timeout_ms (the config. prefix is optional). Empty or omitted keeps v1 semantics: every section present in the override replaces that whole section. Non-empty applies only the listed paths over the lower layers; a listed path with no value clears what a lower layer sets.'
+                            description: 'Paths this override sets, such as http.version or config.kafka.timeout_ms (the config. prefix is optional). Empty or omitted keeps v1 semantics: every section present in the override replaces that whole section, except web_runtime, java_vuser, the compact browser block and env, which merge the values given. Non-empty applies only the listed paths over the lower layers; a listed path with no value clears what a lower layer sets. A value at a path the list does not name is ignored and not stored; scenario saves and run creates name such paths in ignored_runtime_fields. GET /api/v1/dsl/config-catalog lists the valid paths; docs/RUNTIME_SETTINGS_PARITY.md#runtime-override-rows has the path grammar, implicit paths and layer order.'
                             items:
                               type: string
                           pacing:
@@ -194725,6 +194792,11 @@ paths:
                                 format: int64
                             nullable: true
                         nullable: true
+                      runtime_settings_issues:
+                        type: array
+                        readOnly: true
+                        items:
+                          type: string
                       scenario_mode:
                         type: string
                       schedules:
@@ -195725,7 +195797,7 @@ paths:
                                   nullable: true
                                 override_fields:
                                   type: array
-                                  description: 'Paths this override sets, such as http.version or config.kafka.timeout_ms (the config. prefix is optional). Empty or omitted keeps v1 semantics: every section present in the override replaces that whole section. Non-empty applies only the listed paths over the lower layers; a listed path with no value clears what a lower layer sets.'
+                                  description: 'Paths this override sets, such as http.version or config.kafka.timeout_ms (the config. prefix is optional). Empty or omitted keeps v1 semantics: every section present in the override replaces that whole section, except web_runtime, java_vuser, the compact browser block and env, which merge the values given. Non-empty applies only the listed paths over the lower layers; a listed path with no value clears what a lower layer sets. A value at a path the list does not name is ignored and not stored; scenario saves and run creates name such paths in ignored_runtime_fields. GET /api/v1/dsl/config-catalog lists the valid paths; docs/RUNTIME_SETTINGS_PARITY.md#runtime-override-rows has the path grammar, implicit paths and layer order.'
                                   items:
                                     type: string
                                 pacing:
@@ -197196,7 +197268,7 @@ paths:
                                     nullable: true
                                   override_fields:
                                     type: array
-                                    description: 'Paths this override sets, such as http.version or config.kafka.timeout_ms (the config. prefix is optional). Empty or omitted keeps v1 semantics: every section present in the override replaces that whole section. Non-empty applies only the listed paths over the lower layers; a listed path with no value clears what a lower layer sets.'
+                                    description: 'Paths this override sets, such as http.version or config.kafka.timeout_ms (the config. prefix is optional). Empty or omitted keeps v1 semantics: every section present in the override replaces that whole section, except web_runtime, java_vuser, the compact browser block and env, which merge the values given. Non-empty applies only the listed paths over the lower layers; a listed path with no value clears what a lower layer sets. A value at a path the list does not name is ignored and not stored; scenario saves and run creates name such paths in ignored_runtime_fields. GET /api/v1/dsl/config-catalog lists the valid paths; docs/RUNTIME_SETTINGS_PARITY.md#runtime-override-rows has the path grammar, implicit paths and layer order.'
                                     items:
                                       type: string
                                   pacing:
@@ -197233,6 +197305,11 @@ paths:
                                     additionalProperties: true
                                     nullable: true
                                 nullable: true
+                              runtime_settings_issues:
+                                type: array
+                                readOnly: true
+                                items:
+                                  type: string
                               scenario_mode:
                                 type: string
                               script_shakeout:
@@ -197736,6 +197813,11 @@ paths:
                         nullable: true
                       id:
                         type: string
+                      ignored_runtime_fields:
+                        type: array
+                        readOnly: true
+                        items:
+                          type: string
                       joint_evidence:
                         type: object
                         properties:
@@ -198679,7 +198761,7 @@ paths:
                             nullable: true
                           override_fields:
                             type: array
-                            description: 'Paths this override sets, such as http.version or config.kafka.timeout_ms (the config. prefix is optional). Empty or omitted keeps v1 semantics: every section present in the override replaces that whole section. Non-empty applies only the listed paths over the lower layers; a listed path with no value clears what a lower layer sets.'
+                            description: 'Paths this override sets, such as http.version or config.kafka.timeout_ms (the config. prefix is optional). Empty or omitted keeps v1 semantics: every section present in the override replaces that whole section, except web_runtime, java_vuser, the compact browser block and env, which merge the values given. Non-empty applies only the listed paths over the lower layers; a listed path with no value clears what a lower layer sets. A value at a path the list does not name is ignored and not stored; scenario saves and run creates name such paths in ignored_runtime_fields. GET /api/v1/dsl/config-catalog lists the valid paths; docs/RUNTIME_SETTINGS_PARITY.md#runtime-override-rows has the path grammar, implicit paths and layer order.'
                             items:
                               type: string
                           pacing:
@@ -199094,6 +199176,11 @@ paths:
                                 format: int64
                             nullable: true
                         nullable: true
+                      runtime_settings_issues:
+                        type: array
+                        readOnly: true
+                        items:
+                          type: string
                       scenario_mode:
                         type: string
                       schedules:
@@ -200094,7 +200181,7 @@ paths:
                                   nullable: true
                                 override_fields:
                                   type: array
-                                  description: 'Paths this override sets, such as http.version or config.kafka.timeout_ms (the config. prefix is optional). Empty or omitted keeps v1 semantics: every section present in the override replaces that whole section. Non-empty applies only the listed paths over the lower layers; a listed path with no value clears what a lower layer sets.'
+                                  description: 'Paths this override sets, such as http.version or config.kafka.timeout_ms (the config. prefix is optional). Empty or omitted keeps v1 semantics: every section present in the override replaces that whole section, except web_runtime, java_vuser, the compact browser block and env, which merge the values given. Non-empty applies only the listed paths over the lower layers; a listed path with no value clears what a lower layer sets. A value at a path the list does not name is ignored and not stored; scenario saves and run creates name such paths in ignored_runtime_fields. GET /api/v1/dsl/config-catalog lists the valid paths; docs/RUNTIME_SETTINGS_PARITY.md#runtime-override-rows has the path grammar, implicit paths and layer order.'
                                   items:
                                     type: string
                                 pacing:
@@ -201265,7 +201352,7 @@ paths:
                                       nullable: true
                                     override_fields:
                                       type: array
-                                      description: 'Paths this override sets, such as http.version or config.kafka.timeout_ms (the config. prefix is optional). Empty or omitted keeps v1 semantics: every section present in the override replaces that whole section. Non-empty applies only the listed paths over the lower layers; a listed path with no value clears what a lower layer sets.'
+                                      description: 'Paths this override sets, such as http.version or config.kafka.timeout_ms (the config. prefix is optional). Empty or omitted keeps v1 semantics: every section present in the override replaces that whole section, except web_runtime, java_vuser, the compact browser block and env, which merge the values given. Non-empty applies only the listed paths over the lower layers; a listed path with no value clears what a lower layer sets. A value at a path the list does not name is ignored and not stored; scenario saves and run creates name such paths in ignored_runtime_fields. GET /api/v1/dsl/config-catalog lists the valid paths; docs/RUNTIME_SETTINGS_PARITY.md#runtime-override-rows has the path grammar, implicit paths and layer order.'
                                       items:
                                         type: string
                                     pacing:
@@ -202008,7 +202095,7 @@ paths:
                                 nullable: true
                               override_fields:
                                 type: array
-                                description: 'Paths this override sets, such as http.version or config.kafka.timeout_ms (the config. prefix is optional). Empty or omitted keeps v1 semantics: every section present in the override replaces that whole section. Non-empty applies only the listed paths over the lower layers; a listed path with no value clears what a lower layer sets.'
+                                description: 'Paths this override sets, such as http.version or config.kafka.timeout_ms (the config. prefix is optional). Empty or omitted keeps v1 semantics: every section present in the override replaces that whole section, except web_runtime, java_vuser, the compact browser block and env, which merge the values given. Non-empty applies only the listed paths over the lower layers; a listed path with no value clears what a lower layer sets. A value at a path the list does not name is ignored and not stored; scenario saves and run creates name such paths in ignored_runtime_fields. GET /api/v1/dsl/config-catalog lists the valid paths; docs/RUNTIME_SETTINGS_PARITY.md#runtime-override-rows has the path grammar, implicit paths and layer order.'
                                 items:
                                   type: string
                               pacing:
@@ -202248,6 +202335,11 @@ paths:
                                     format: int64
                                 nullable: true
                             nullable: true
+                          runtime_settings_issues:
+                            type: array
+                            readOnly: true
+                            items:
+                              type: string
                           scenario_mode:
                             type: string
                           script_shakeout:
@@ -203693,7 +203785,7 @@ paths:
                             nullable: true
                           override_fields:
                             type: array
-                            description: 'Paths this override sets, such as http.version or config.kafka.timeout_ms (the config. prefix is optional). Empty or omitted keeps v1 semantics: every section present in the override replaces that whole section. Non-empty applies only the listed paths over the lower layers; a listed path with no value clears what a lower layer sets.'
+                            description: 'Paths this override sets, such as http.version or config.kafka.timeout_ms (the config. prefix is optional). Empty or omitted keeps v1 semantics: every section present in the override replaces that whole section, except web_runtime, java_vuser, the compact browser block and env, which merge the values given. Non-empty applies only the listed paths over the lower layers; a listed path with no value clears what a lower layer sets. A value at a path the list does not name is ignored and not stored; scenario saves and run creates name such paths in ignored_runtime_fields. GET /api/v1/dsl/config-catalog lists the valid paths; docs/RUNTIME_SETTINGS_PARITY.md#runtime-override-rows has the path grammar, implicit paths and layer order.'
                             items:
                               type: string
                           pacing:
@@ -204840,7 +204932,7 @@ paths:
                       nullable: true
                     override_fields:
                       type: array
-                      description: 'Paths this override sets, such as http.version or config.kafka.timeout_ms (the config. prefix is optional). Empty or omitted keeps v1 semantics: every section present in the override replaces that whole section. Non-empty applies only the listed paths over the lower layers; a listed path with no value clears what a lower layer sets.'
+                      description: 'Paths this override sets, such as http.version or config.kafka.timeout_ms (the config. prefix is optional). Empty or omitted keeps v1 semantics: every section present in the override replaces that whole section, except web_runtime, java_vuser, the compact browser block and env, which merge the values given. Non-empty applies only the listed paths over the lower layers; a listed path with no value clears what a lower layer sets. A value at a path the list does not name is ignored and not stored; scenario saves and run creates name such paths in ignored_runtime_fields. GET /api/v1/dsl/config-catalog lists the valid paths; docs/RUNTIME_SETTINGS_PARITY.md#runtime-override-rows has the path grammar, implicit paths and layer order.'
                       items:
                         type: string
                     pacing:
@@ -206118,7 +206210,7 @@ paths:
                                 nullable: true
                               override_fields:
                                 type: array
-                                description: 'Paths this override sets, such as http.version or config.kafka.timeout_ms (the config. prefix is optional). Empty or omitted keeps v1 semantics: every section present in the override replaces that whole section. Non-empty applies only the listed paths over the lower layers; a listed path with no value clears what a lower layer sets.'
+                                description: 'Paths this override sets, such as http.version or config.kafka.timeout_ms (the config. prefix is optional). Empty or omitted keeps v1 semantics: every section present in the override replaces that whole section, except web_runtime, java_vuser, the compact browser block and env, which merge the values given. Non-empty applies only the listed paths over the lower layers; a listed path with no value clears what a lower layer sets. A value at a path the list does not name is ignored and not stored; scenario saves and run creates name such paths in ignored_runtime_fields. GET /api/v1/dsl/config-catalog lists the valid paths; docs/RUNTIME_SETTINGS_PARITY.md#runtime-override-rows has the path grammar, implicit paths and layer order.'
                                 items:
                                   type: string
                               pacing:
@@ -206155,6 +206247,11 @@ paths:
                                 additionalProperties: true
                                 nullable: true
                             nullable: true
+                          runtime_settings_issues:
+                            type: array
+                            readOnly: true
+                            items:
+                              type: string
                           scenario_mode:
                             type: string
                           script_shakeout:
@@ -206658,6 +206755,11 @@ paths:
                     nullable: true
                   id:
                     type: string
+                  ignored_runtime_fields:
+                    type: array
+                    readOnly: true
+                    items:
+                      type: string
                   joint_evidence:
                     type: object
                     properties:
@@ -207601,7 +207703,7 @@ paths:
                         nullable: true
                       override_fields:
                         type: array
-                        description: 'Paths this override sets, such as http.version or config.kafka.timeout_ms (the config. prefix is optional). Empty or omitted keeps v1 semantics: every section present in the override replaces that whole section. Non-empty applies only the listed paths over the lower layers; a listed path with no value clears what a lower layer sets.'
+                        description: 'Paths this override sets, such as http.version or config.kafka.timeout_ms (the config. prefix is optional). Empty or omitted keeps v1 semantics: every section present in the override replaces that whole section, except web_runtime, java_vuser, the compact browser block and env, which merge the values given. Non-empty applies only the listed paths over the lower layers; a listed path with no value clears what a lower layer sets. A value at a path the list does not name is ignored and not stored; scenario saves and run creates name such paths in ignored_runtime_fields. GET /api/v1/dsl/config-catalog lists the valid paths; docs/RUNTIME_SETTINGS_PARITY.md#runtime-override-rows has the path grammar, implicit paths and layer order.'
                         items:
                           type: string
                       pacing:
@@ -208016,6 +208118,11 @@ paths:
                             format: int64
                         nullable: true
                     nullable: true
+                  runtime_settings_issues:
+                    type: array
+                    readOnly: true
+                    items:
+                      type: string
                   scenario_mode:
                     type: string
                   schedules:
@@ -209016,7 +209123,7 @@ paths:
                               nullable: true
                             override_fields:
                               type: array
-                              description: 'Paths this override sets, such as http.version or config.kafka.timeout_ms (the config. prefix is optional). Empty or omitted keeps v1 semantics: every section present in the override replaces that whole section. Non-empty applies only the listed paths over the lower layers; a listed path with no value clears what a lower layer sets.'
+                              description: 'Paths this override sets, such as http.version or config.kafka.timeout_ms (the config. prefix is optional). Empty or omitted keeps v1 semantics: every section present in the override replaces that whole section, except web_runtime, java_vuser, the compact browser block and env, which merge the values given. Non-empty applies only the listed paths over the lower layers; a listed path with no value clears what a lower layer sets. A value at a path the list does not name is ignored and not stored; scenario saves and run creates name such paths in ignored_runtime_fields. GET /api/v1/dsl/config-catalog lists the valid paths; docs/RUNTIME_SETTINGS_PARITY.md#runtime-override-rows has the path grammar, implicit paths and layer order.'
                               items:
                                 type: string
                             pacing:
@@ -210362,7 +210469,7 @@ paths:
                                 nullable: true
                               override_fields:
                                 type: array
-                                description: 'Paths this override sets, such as http.version or config.kafka.timeout_ms (the config. prefix is optional). Empty or omitted keeps v1 semantics: every section present in the override replaces that whole section. Non-empty applies only the listed paths over the lower layers; a listed path with no value clears what a lower layer sets.'
+                                description: 'Paths this override sets, such as http.version or config.kafka.timeout_ms (the config. prefix is optional). Empty or omitted keeps v1 semantics: every section present in the override replaces that whole section, except web_runtime, java_vuser, the compact browser block and env, which merge the values given. Non-empty applies only the listed paths over the lower layers; a listed path with no value clears what a lower layer sets. A value at a path the list does not name is ignored and not stored; scenario saves and run creates name such paths in ignored_runtime_fields. GET /api/v1/dsl/config-catalog lists the valid paths; docs/RUNTIME_SETTINGS_PARITY.md#runtime-override-rows has the path grammar, implicit paths and layer order.'
                                 items:
                                   type: string
                               pacing:
@@ -210399,6 +210506,11 @@ paths:
                                 additionalProperties: true
                                 nullable: true
                             nullable: true
+                          runtime_settings_issues:
+                            type: array
+                            readOnly: true
+                            items:
+                              type: string
                           scenario_mode:
                             type: string
                           script_shakeout:
@@ -210902,6 +211014,11 @@ paths:
                     nullable: true
                   id:
                     type: string
+                  ignored_runtime_fields:
+                    type: array
+                    readOnly: true
+                    items:
+                      type: string
                   joint_evidence:
                     type: object
                     properties:
@@ -211845,7 +211962,7 @@ paths:
                         nullable: true
                       override_fields:
                         type: array
-                        description: 'Paths this override sets, such as http.version or config.kafka.timeout_ms (the config. prefix is optional). Empty or omitted keeps v1 semantics: every section present in the override replaces that whole section. Non-empty applies only the listed paths over the lower layers; a listed path with no value clears what a lower layer sets.'
+                        description: 'Paths this override sets, such as http.version or config.kafka.timeout_ms (the config. prefix is optional). Empty or omitted keeps v1 semantics: every section present in the override replaces that whole section, except web_runtime, java_vuser, the compact browser block and env, which merge the values given. Non-empty applies only the listed paths over the lower layers; a listed path with no value clears what a lower layer sets. A value at a path the list does not name is ignored and not stored; scenario saves and run creates name such paths in ignored_runtime_fields. GET /api/v1/dsl/config-catalog lists the valid paths; docs/RUNTIME_SETTINGS_PARITY.md#runtime-override-rows has the path grammar, implicit paths and layer order.'
                         items:
                           type: string
                       pacing:
@@ -212260,6 +212377,11 @@ paths:
                             format: int64
                         nullable: true
                     nullable: true
+                  runtime_settings_issues:
+                    type: array
+                    readOnly: true
+                    items:
+                      type: string
                   scenario_mode:
                     type: string
                   schedules:
@@ -213260,7 +213382,7 @@ paths:
                               nullable: true
                             override_fields:
                               type: array
-                              description: 'Paths this override sets, such as http.version or config.kafka.timeout_ms (the config. prefix is optional). Empty or omitted keeps v1 semantics: every section present in the override replaces that whole section. Non-empty applies only the listed paths over the lower layers; a listed path with no value clears what a lower layer sets.'
+                              description: 'Paths this override sets, such as http.version or config.kafka.timeout_ms (the config. prefix is optional). Empty or omitted keeps v1 semantics: every section present in the override replaces that whole section, except web_runtime, java_vuser, the compact browser block and env, which merge the values given. Non-empty applies only the listed paths over the lower layers; a listed path with no value clears what a lower layer sets. A value at a path the list does not name is ignored and not stored; scenario saves and run creates name such paths in ignored_runtime_fields. GET /api/v1/dsl/config-catalog lists the valid paths; docs/RUNTIME_SETTINGS_PARITY.md#runtime-override-rows has the path grammar, implicit paths and layer order.'
                               items:
                                 type: string
                             pacing:
@@ -215498,7 +215620,7 @@ paths:
                                 nullable: true
                               override_fields:
                                 type: array
-                                description: 'Paths this override sets, such as http.version or config.kafka.timeout_ms (the config. prefix is optional). Empty or omitted keeps v1 semantics: every section present in the override replaces that whole section. Non-empty applies only the listed paths over the lower layers; a listed path with no value clears what a lower layer sets.'
+                                description: 'Paths this override sets, such as http.version or config.kafka.timeout_ms (the config. prefix is optional). Empty or omitted keeps v1 semantics: every section present in the override replaces that whole section, except web_runtime, java_vuser, the compact browser block and env, which merge the values given. Non-empty applies only the listed paths over the lower layers; a listed path with no value clears what a lower layer sets. A value at a path the list does not name is ignored and not stored; scenario saves and run creates name such paths in ignored_runtime_fields. GET /api/v1/dsl/config-catalog lists the valid paths; docs/RUNTIME_SETTINGS_PARITY.md#runtime-override-rows has the path grammar, implicit paths and layer order.'
                                 items:
                                   type: string
                               pacing:
@@ -215535,6 +215657,11 @@ paths:
                                 additionalProperties: true
                                 nullable: true
                             nullable: true
+                          runtime_settings_issues:
+                            type: array
+                            readOnly: true
+                            items:
+                              type: string
                           scenario_mode:
                             type: string
                           script_shakeout:
@@ -216038,6 +216165,11 @@ paths:
                     nullable: true
                   id:
                     type: string
+                  ignored_runtime_fields:
+                    type: array
+                    readOnly: true
+                    items:
+                      type: string
                   joint_evidence:
                     type: object
                     properties:
@@ -216981,7 +217113,7 @@ paths:
                         nullable: true
                       override_fields:
                         type: array
-                        description: 'Paths this override sets, such as http.version or config.kafka.timeout_ms (the config. prefix is optional). Empty or omitted keeps v1 semantics: every section present in the override replaces that whole section. Non-empty applies only the listed paths over the lower layers; a listed path with no value clears what a lower layer sets.'
+                        description: 'Paths this override sets, such as http.version or config.kafka.timeout_ms (the config. prefix is optional). Empty or omitted keeps v1 semantics: every section present in the override replaces that whole section, except web_runtime, java_vuser, the compact browser block and env, which merge the values given. Non-empty applies only the listed paths over the lower layers; a listed path with no value clears what a lower layer sets. A value at a path the list does not name is ignored and not stored; scenario saves and run creates name such paths in ignored_runtime_fields. GET /api/v1/dsl/config-catalog lists the valid paths; docs/RUNTIME_SETTINGS_PARITY.md#runtime-override-rows has the path grammar, implicit paths and layer order.'
                         items:
                           type: string
                       pacing:
@@ -217396,6 +217528,11 @@ paths:
                             format: int64
                         nullable: true
                     nullable: true
+                  runtime_settings_issues:
+                    type: array
+                    readOnly: true
+                    items:
+                      type: string
                   scenario_mode:
                     type: string
                   schedules:
@@ -218396,7 +218533,7 @@ paths:
                               nullable: true
                             override_fields:
                               type: array
-                              description: 'Paths this override sets, such as http.version or config.kafka.timeout_ms (the config. prefix is optional). Empty or omitted keeps v1 semantics: every section present in the override replaces that whole section. Non-empty applies only the listed paths over the lower layers; a listed path with no value clears what a lower layer sets.'
+                              description: 'Paths this override sets, such as http.version or config.kafka.timeout_ms (the config. prefix is optional). Empty or omitted keeps v1 semantics: every section present in the override replaces that whole section, except web_runtime, java_vuser, the compact browser block and env, which merge the values given. Non-empty applies only the listed paths over the lower layers; a listed path with no value clears what a lower layer sets. A value at a path the list does not name is ignored and not stored; scenario saves and run creates name such paths in ignored_runtime_fields. GET /api/v1/dsl/config-catalog lists the valid paths; docs/RUNTIME_SETTINGS_PARITY.md#runtime-override-rows has the path grammar, implicit paths and layer order.'
                               items:
                                 type: string
                             pacing:
@@ -219521,6 +219658,11 @@ paths:
                                 type: object
                                 additionalProperties: true
                                 nullable: true
+                              runtime_settings_issues:
+                                type: array
+                                readOnly: true
+                                items:
+                                  type: string
                               scenario_mode:
                                 type: string
                               script_shakeout:
@@ -219903,6 +220045,11 @@ paths:
                         nullable: true
                       id:
                         type: string
+                      ignored_runtime_fields:
+                        type: array
+                        readOnly: true
+                        items:
+                          type: string
                       joint_evidence:
                         type: object
                         properties:
@@ -220641,7 +220788,7 @@ paths:
                             nullable: true
                           override_fields:
                             type: array
-                            description: 'Paths this override sets, such as http.version or config.kafka.timeout_ms (the config. prefix is optional). Empty or omitted keeps v1 semantics: every section present in the override replaces that whole section. Non-empty applies only the listed paths over the lower layers; a listed path with no value clears what a lower layer sets.'
+                            description: 'Paths this override sets, such as http.version or config.kafka.timeout_ms (the config. prefix is optional). Empty or omitted keeps v1 semantics: every section present in the override replaces that whole section, except web_runtime, java_vuser, the compact browser block and env, which merge the values given. Non-empty applies only the listed paths over the lower layers; a listed path with no value clears what a lower layer sets. A value at a path the list does not name is ignored and not stored; scenario saves and run creates name such paths in ignored_runtime_fields. GET /api/v1/dsl/config-catalog lists the valid paths; docs/RUNTIME_SETTINGS_PARITY.md#runtime-override-rows has the path grammar, implicit paths and layer order.'
                             items:
                               type: string
                           pacing:
@@ -220881,6 +221028,11 @@ paths:
                                 format: int64
                             nullable: true
                         nullable: true
+                      runtime_settings_issues:
+                        type: array
+                        readOnly: true
+                        items:
+                          type: string
                       scenario_mode:
                         type: string
                       schedules:
@@ -221196,7 +221348,7 @@ paths:
                                   nullable: true
                                 override_fields:
                                   type: array
-                                  description: 'Paths this override sets, such as http.version or config.kafka.timeout_ms (the config. prefix is optional). Empty or omitted keeps v1 semantics: every section present in the override replaces that whole section. Non-empty applies only the listed paths over the lower layers; a listed path with no value clears what a lower layer sets.'
+                                  description: 'Paths this override sets, such as http.version or config.kafka.timeout_ms (the config. prefix is optional). Empty or omitted keeps v1 semantics: every section present in the override replaces that whole section, except web_runtime, java_vuser, the compact browser block and env, which merge the values given. Non-empty applies only the listed paths over the lower layers; a listed path with no value clears what a lower layer sets. A value at a path the list does not name is ignored and not stored; scenario saves and run creates name such paths in ignored_runtime_fields. GET /api/v1/dsl/config-catalog lists the valid paths; docs/RUNTIME_SETTINGS_PARITY.md#runtime-override-rows has the path grammar, implicit paths and layer order.'
                                   items:
                                     type: string
                                 pacing:
@@ -224199,7 +224351,7 @@ paths:
                                 nullable: true
                               override_fields:
                                 type: array
-                                description: 'Paths this override sets, such as http.version or config.kafka.timeout_ms (the config. prefix is optional). Empty or omitted keeps v1 semantics: every section present in the override replaces that whole section. Non-empty applies only the listed paths over the lower layers; a listed path with no value clears what a lower layer sets.'
+                                description: 'Paths this override sets, such as http.version or config.kafka.timeout_ms (the config. prefix is optional). Empty or omitted keeps v1 semantics: every section present in the override replaces that whole section, except web_runtime, java_vuser, the compact browser block and env, which merge the values given. Non-empty applies only the listed paths over the lower layers; a listed path with no value clears what a lower layer sets. A value at a path the list does not name is ignored and not stored; scenario saves and run creates name such paths in ignored_runtime_fields. GET /api/v1/dsl/config-catalog lists the valid paths; docs/RUNTIME_SETTINGS_PARITY.md#runtime-override-rows has the path grammar, implicit paths and layer order.'
                                 items:
                                   type: string
                               pacing:
@@ -224931,7 +225083,7 @@ paths:
                           nullable: true
                         override_fields:
                           type: array
-                          description: 'Paths this override sets, such as http.version or config.kafka.timeout_ms (the config. prefix is optional). Empty or omitted keeps v1 semantics: every section present in the override replaces that whole section. Non-empty applies only the listed paths over the lower layers; a listed path with no value clears what a lower layer sets.'
+                          description: 'Paths this override sets, such as http.version or config.kafka.timeout_ms (the config. prefix is optional). Empty or omitted keeps v1 semantics: every section present in the override replaces that whole section, except web_runtime, java_vuser, the compact browser block and env, which merge the values given. Non-empty applies only the listed paths over the lower layers; a listed path with no value clears what a lower layer sets. A value at a path the list does not name is ignored and not stored; scenario saves and run creates name such paths in ignored_runtime_fields. GET /api/v1/dsl/config-catalog lists the valid paths; docs/RUNTIME_SETTINGS_PARITY.md#runtime-override-rows has the path grammar, implicit paths and layer order.'
                           items:
                             type: string
                         pacing:
@@ -226648,7 +226800,7 @@ paths:
                                   nullable: true
                                 override_fields:
                                   type: array
-                                  description: 'Paths this override sets, such as http.version or config.kafka.timeout_ms (the config. prefix is optional). Empty or omitted keeps v1 semantics: every section present in the override replaces that whole section. Non-empty applies only the listed paths over the lower layers; a listed path with no value clears what a lower layer sets.'
+                                  description: 'Paths this override sets, such as http.version or config.kafka.timeout_ms (the config. prefix is optional). Empty or omitted keeps v1 semantics: every section present in the override replaces that whole section, except web_runtime, java_vuser, the compact browser block and env, which merge the values given. Non-empty applies only the listed paths over the lower layers; a listed path with no value clears what a lower layer sets. A value at a path the list does not name is ignored and not stored; scenario saves and run creates name such paths in ignored_runtime_fields. GET /api/v1/dsl/config-catalog lists the valid paths; docs/RUNTIME_SETTINGS_PARITY.md#runtime-override-rows has the path grammar, implicit paths and layer order.'
                                   items:
                                     type: string
                                 pacing:
@@ -227387,7 +227539,7 @@ paths:
                             nullable: true
                           override_fields:
                             type: array
-                            description: 'Paths this override sets, such as http.version or config.kafka.timeout_ms (the config. prefix is optional). Empty or omitted keeps v1 semantics: every section present in the override replaces that whole section. Non-empty applies only the listed paths over the lower layers; a listed path with no value clears what a lower layer sets.'
+                            description: 'Paths this override sets, such as http.version or config.kafka.timeout_ms (the config. prefix is optional). Empty or omitted keeps v1 semantics: every section present in the override replaces that whole section, except web_runtime, java_vuser, the compact browser block and env, which merge the values given. Non-empty applies only the listed paths over the lower layers; a listed path with no value clears what a lower layer sets. A value at a path the list does not name is ignored and not stored; scenario saves and run creates name such paths in ignored_runtime_fields. GET /api/v1/dsl/config-catalog lists the valid paths; docs/RUNTIME_SETTINGS_PARITY.md#runtime-override-rows has the path grammar, implicit paths and layer order.'
                             items:
                               type: string
                           pacing:
@@ -229313,7 +229465,7 @@ paths:
                                   nullable: true
                                 override_fields:
                                   type: array
-                                  description: 'Paths this override sets, such as http.version or config.kafka.timeout_ms (the config. prefix is optional). Empty or omitted keeps v1 semantics: every section present in the override replaces that whole section. Non-empty applies only the listed paths over the lower layers; a listed path with no value clears what a lower layer sets.'
+                                  description: 'Paths this override sets, such as http.version or config.kafka.timeout_ms (the config. prefix is optional). Empty or omitted keeps v1 semantics: every section present in the override replaces that whole section, except web_runtime, java_vuser, the compact browser block and env, which merge the values given. Non-empty applies only the listed paths over the lower layers; a listed path with no value clears what a lower layer sets. A value at a path the list does not name is ignored and not stored; scenario saves and run creates name such paths in ignored_runtime_fields. GET /api/v1/dsl/config-catalog lists the valid paths; docs/RUNTIME_SETTINGS_PARITY.md#runtime-override-rows has the path grammar, implicit paths and layer order.'
                                   items:
                                     type: string
                                 pacing:
@@ -230052,7 +230204,7 @@ paths:
                             nullable: true
                           override_fields:
                             type: array
-                            description: 'Paths this override sets, such as http.version or config.kafka.timeout_ms (the config. prefix is optional). Empty or omitted keeps v1 semantics: every section present in the override replaces that whole section. Non-empty applies only the listed paths over the lower layers; a listed path with no value clears what a lower layer sets.'
+                            description: 'Paths this override sets, such as http.version or config.kafka.timeout_ms (the config. prefix is optional). Empty or omitted keeps v1 semantics: every section present in the override replaces that whole section, except web_runtime, java_vuser, the compact browser block and env, which merge the values given. Non-empty applies only the listed paths over the lower layers; a listed path with no value clears what a lower layer sets. A value at a path the list does not name is ignored and not stored; scenario saves and run creates name such paths in ignored_runtime_fields. GET /api/v1/dsl/config-catalog lists the valid paths; docs/RUNTIME_SETTINGS_PARITY.md#runtime-override-rows has the path grammar, implicit paths and layer order.'
                             items:
                               type: string
                           pacing:
@@ -231540,7 +231692,7 @@ paths:
                                 nullable: true
                               override_fields:
                                 type: array
-                                description: 'Paths this override sets, such as http.version or config.kafka.timeout_ms (the config. prefix is optional). Empty or omitted keeps v1 semantics: every section present in the override replaces that whole section. Non-empty applies only the listed paths over the lower layers; a listed path with no value clears what a lower layer sets.'
+                                description: 'Paths this override sets, such as http.version or config.kafka.timeout_ms (the config. prefix is optional). Empty or omitted keeps v1 semantics: every section present in the override replaces that whole section, except web_runtime, java_vuser, the compact browser block and env, which merge the values given. Non-empty applies only the listed paths over the lower layers; a listed path with no value clears what a lower layer sets. A value at a path the list does not name is ignored and not stored; scenario saves and run creates name such paths in ignored_runtime_fields. GET /api/v1/dsl/config-catalog lists the valid paths; docs/RUNTIME_SETTINGS_PARITY.md#runtime-override-rows has the path grammar, implicit paths and layer order.'
                                 items:
                                   type: string
                               pacing:
@@ -232272,7 +232424,7 @@ paths:
                           nullable: true
                         override_fields:
                           type: array
-                          description: 'Paths this override sets, such as http.version or config.kafka.timeout_ms (the config. prefix is optional). Empty or omitted keeps v1 semantics: every section present in the override replaces that whole section. Non-empty applies only the listed paths over the lower layers; a listed path with no value clears what a lower layer sets.'
+                          description: 'Paths this override sets, such as http.version or config.kafka.timeout_ms (the config. prefix is optional). Empty or omitted keeps v1 semantics: every section present in the override replaces that whole section, except web_runtime, java_vuser, the compact browser block and env, which merge the values given. Non-empty applies only the listed paths over the lower layers; a listed path with no value clears what a lower layer sets. A value at a path the list does not name is ignored and not stored; scenario saves and run creates name such paths in ignored_runtime_fields. GET /api/v1/dsl/config-catalog lists the valid paths; docs/RUNTIME_SETTINGS_PARITY.md#runtime-override-rows has the path grammar, implicit paths and layer order.'
                           items:
                             type: string
                         pacing:
@@ -233989,7 +234141,7 @@ paths:
                                   nullable: true
                                 override_fields:
                                   type: array
-                                  description: 'Paths this override sets, such as http.version or config.kafka.timeout_ms (the config. prefix is optional). Empty or omitted keeps v1 semantics: every section present in the override replaces that whole section. Non-empty applies only the listed paths over the lower layers; a listed path with no value clears what a lower layer sets.'
+                                  description: 'Paths this override sets, such as http.version or config.kafka.timeout_ms (the config. prefix is optional). Empty or omitted keeps v1 semantics: every section present in the override replaces that whole section, except web_runtime, java_vuser, the compact browser block and env, which merge the values given. Non-empty applies only the listed paths over the lower layers; a listed path with no value clears what a lower layer sets. A value at a path the list does not name is ignored and not stored; scenario saves and run creates name such paths in ignored_runtime_fields. GET /api/v1/dsl/config-catalog lists the valid paths; docs/RUNTIME_SETTINGS_PARITY.md#runtime-override-rows has the path grammar, implicit paths and layer order.'
                                   items:
                                     type: string
                                 pacing:
@@ -234728,7 +234880,7 @@ paths:
                             nullable: true
                           override_fields:
                             type: array
-                            description: 'Paths this override sets, such as http.version or config.kafka.timeout_ms (the config. prefix is optional). Empty or omitted keeps v1 semantics: every section present in the override replaces that whole section. Non-empty applies only the listed paths over the lower layers; a listed path with no value clears what a lower layer sets.'
+                            description: 'Paths this override sets, such as http.version or config.kafka.timeout_ms (the config. prefix is optional). Empty or omitted keeps v1 semantics: every section present in the override replaces that whole section, except web_runtime, java_vuser, the compact browser block and env, which merge the values given. Non-empty applies only the listed paths over the lower layers; a listed path with no value clears what a lower layer sets. A value at a path the list does not name is ignored and not stored; scenario saves and run creates name such paths in ignored_runtime_fields. GET /api/v1/dsl/config-catalog lists the valid paths; docs/RUNTIME_SETTINGS_PARITY.md#runtime-override-rows has the path grammar, implicit paths and layer order.'
                             items:
                               type: string
                           pacing:
@@ -236776,7 +236928,7 @@ paths:
                             nullable: true
                           override_fields:
                             type: array
-                            description: 'Paths this override sets, such as http.version or config.kafka.timeout_ms (the config. prefix is optional). Empty or omitted keeps v1 semantics: every section present in the override replaces that whole section. Non-empty applies only the listed paths over the lower layers; a listed path with no value clears what a lower layer sets.'
+                            description: 'Paths this override sets, such as http.version or config.kafka.timeout_ms (the config. prefix is optional). Empty or omitted keeps v1 semantics: every section present in the override replaces that whole section, except web_runtime, java_vuser, the compact browser block and env, which merge the values given. Non-empty applies only the listed paths over the lower layers; a listed path with no value clears what a lower layer sets. A value at a path the list does not name is ignored and not stored; scenario saves and run creates name such paths in ignored_runtime_fields. GET /api/v1/dsl/config-catalog lists the valid paths; docs/RUNTIME_SETTINGS_PARITY.md#runtime-override-rows has the path grammar, implicit paths and layer order.'
                             items:
                               type: string
                           pacing:
@@ -237923,7 +238075,7 @@ paths:
                       nullable: true
                     override_fields:
                       type: array
-                      description: 'Paths this override sets, such as http.version or config.kafka.timeout_ms (the config. prefix is optional). Empty or omitted keeps v1 semantics: every section present in the override replaces that whole section. Non-empty applies only the listed paths over the lower layers; a listed path with no value clears what a lower layer sets.'
+                      description: 'Paths this override sets, such as http.version or config.kafka.timeout_ms (the config. prefix is optional). Empty or omitted keeps v1 semantics: every section present in the override replaces that whole section, except web_runtime, java_vuser, the compact browser block and env, which merge the values given. Non-empty applies only the listed paths over the lower layers; a listed path with no value clears what a lower layer sets. A value at a path the list does not name is ignored and not stored; scenario saves and run creates name such paths in ignored_runtime_fields. GET /api/v1/dsl/config-catalog lists the valid paths; docs/RUNTIME_SETTINGS_PARITY.md#runtime-override-rows has the path grammar, implicit paths and layer order.'
                       items:
                         type: string
                     pacing:
@@ -279622,7 +279774,7 @@ paths:
                       nullable: true
                     override_fields:
                       type: array
-                      description: 'Paths this override sets, such as http.version or config.kafka.timeout_ms (the config. prefix is optional). Empty or omitted keeps v1 semantics: every section present in the override replaces that whole section. Non-empty applies only the listed paths over the lower layers; a listed path with no value clears what a lower layer sets.'
+                      description: 'Paths this override sets, such as http.version or config.kafka.timeout_ms (the config. prefix is optional). Empty or omitted keeps v1 semantics: every section present in the override replaces that whole section, except web_runtime, java_vuser, the compact browser block and env, which merge the values given. Non-empty applies only the listed paths over the lower layers; a listed path with no value clears what a lower layer sets. A value at a path the list does not name is ignored and not stored; scenario saves and run creates name such paths in ignored_runtime_fields. GET /api/v1/dsl/config-catalog lists the valid paths; docs/RUNTIME_SETTINGS_PARITY.md#runtime-override-rows has the path grammar, implicit paths and layer order.'
                       items:
                         type: string
                     pacing:
@@ -285629,7 +285781,7 @@ paths:
                       nullable: true
                     override_fields:
                       type: array
-                      description: 'Paths this override sets, such as http.version or config.kafka.timeout_ms (the config. prefix is optional). Empty or omitted keeps v1 semantics: every section present in the override replaces that whole section. Non-empty applies only the listed paths over the lower layers; a listed path with no value clears what a lower layer sets.'
+                      description: 'Paths this override sets, such as http.version or config.kafka.timeout_ms (the config. prefix is optional). Empty or omitted keeps v1 semantics: every section present in the override replaces that whole section, except web_runtime, java_vuser, the compact browser block and env, which merge the values given. Non-empty applies only the listed paths over the lower layers; a listed path with no value clears what a lower layer sets. A value at a path the list does not name is ignored and not stored; scenario saves and run creates name such paths in ignored_runtime_fields. GET /api/v1/dsl/config-catalog lists the valid paths; docs/RUNTIME_SETTINGS_PARITY.md#runtime-override-rows has the path grammar, implicit paths and layer order.'
                       items:
                         type: string
                     pacing:
@@ -303980,7 +304132,7 @@ paths:
                       nullable: true
                     override_fields:
                       type: array
-                      description: 'Paths this override sets, such as http.version or config.kafka.timeout_ms (the config. prefix is optional). Empty or omitted keeps v1 semantics: every section present in the override replaces that whole section. Non-empty applies only the listed paths over the lower layers; a listed path with no value clears what a lower layer sets.'
+                      description: 'Paths this override sets, such as http.version or config.kafka.timeout_ms (the config. prefix is optional). Empty or omitted keeps v1 semantics: every section present in the override replaces that whole section, except web_runtime, java_vuser, the compact browser block and env, which merge the values given. Non-empty applies only the listed paths over the lower layers; a listed path with no value clears what a lower layer sets. A value at a path the list does not name is ignored and not stored; scenario saves and run creates name such paths in ignored_runtime_fields. GET /api/v1/dsl/config-catalog lists the valid paths; docs/RUNTIME_SETTINGS_PARITY.md#runtime-override-rows has the path grammar, implicit paths and layer order.'
                       items:
                         type: string
                     pacing:
@@ -307526,7 +307678,7 @@ paths:
                       nullable: true
                     override_fields:
                       type: array
-                      description: 'Paths this override sets, such as http.version or config.kafka.timeout_ms (the config. prefix is optional). Empty or omitted keeps v1 semantics: every section present in the override replaces that whole section. Non-empty applies only the listed paths over the lower layers; a listed path with no value clears what a lower layer sets.'
+                      description: 'Paths this override sets, such as http.version or config.kafka.timeout_ms (the config. prefix is optional). Empty or omitted keeps v1 semantics: every section present in the override replaces that whole section, except web_runtime, java_vuser, the compact browser block and env, which merge the values given. Non-empty applies only the listed paths over the lower layers; a listed path with no value clears what a lower layer sets. A value at a path the list does not name is ignored and not stored; scenario saves and run creates name such paths in ignored_runtime_fields. GET /api/v1/dsl/config-catalog lists the valid paths; docs/RUNTIME_SETTINGS_PARITY.md#runtime-override-rows has the path grammar, implicit paths and layer order.'
                       items:
                         type: string
                     pacing:
@@ -333198,7 +333350,7 @@ paths:
                       nullable: true
                     override_fields:
                       type: array
-                      description: 'Paths this override sets, such as http.version or config.kafka.timeout_ms (the config. prefix is optional). Empty or omitted keeps v1 semantics: every section present in the override replaces that whole section. Non-empty applies only the listed paths over the lower layers; a listed path with no value clears what a lower layer sets.'
+                      description: 'Paths this override sets, such as http.version or config.kafka.timeout_ms (the config. prefix is optional). Empty or omitted keeps v1 semantics: every section present in the override replaces that whole section, except web_runtime, java_vuser, the compact browser block and env, which merge the values given. Non-empty applies only the listed paths over the lower layers; a listed path with no value clears what a lower layer sets. A value at a path the list does not name is ignored and not stored; scenario saves and run creates name such paths in ignored_runtime_fields. GET /api/v1/dsl/config-catalog lists the valid paths; docs/RUNTIME_SETTINGS_PARITY.md#runtime-override-rows has the path grammar, implicit paths and layer order.'
                       items:
                         type: string
                     pacing:
@@ -345593,7 +345745,7 @@ paths:
                       nullable: true
                     override_fields:
                       type: array
-                      description: 'Paths this override sets, such as http.version or config.kafka.timeout_ms (the config. prefix is optional). Empty or omitted keeps v1 semantics: every section present in the override replaces that whole section. Non-empty applies only the listed paths over the lower layers; a listed path with no value clears what a lower layer sets.'
+                      description: 'Paths this override sets, such as http.version or config.kafka.timeout_ms (the config. prefix is optional). Empty or omitted keeps v1 semantics: every section present in the override replaces that whole section, except web_runtime, java_vuser, the compact browser block and env, which merge the values given. Non-empty applies only the listed paths over the lower layers; a listed path with no value clears what a lower layer sets. A value at a path the list does not name is ignored and not stored; scenario saves and run creates name such paths in ignored_runtime_fields. GET /api/v1/dsl/config-catalog lists the valid paths; docs/RUNTIME_SETTINGS_PARITY.md#runtime-override-rows has the path grammar, implicit paths and layer order.'
                       items:
                         type: string
                     pacing:
@@ -403279,7 +403431,7 @@ paths:
                       nullable: true
                     override_fields:
                       type: array
-                      description: 'Paths this override sets, such as http.version or config.kafka.timeout_ms (the config. prefix is optional). Empty or omitted keeps v1 semantics: every section present in the override replaces that whole section. Non-empty applies only the listed paths over the lower layers; a listed path with no value clears what a lower layer sets.'
+                      description: 'Paths this override sets, such as http.version or config.kafka.timeout_ms (the config. prefix is optional). Empty or omitted keeps v1 semantics: every section present in the override replaces that whole section, except web_runtime, java_vuser, the compact browser block and env, which merge the values given. Non-empty applies only the listed paths over the lower layers; a listed path with no value clears what a lower layer sets. A value at a path the list does not name is ignored and not stored; scenario saves and run creates name such paths in ignored_runtime_fields. GET /api/v1/dsl/config-catalog lists the valid paths; docs/RUNTIME_SETTINGS_PARITY.md#runtime-override-rows has the path grammar, implicit paths and layer order.'
                       items:
                         type: string
                     pacing:
@@ -406820,7 +406972,7 @@ paths:
                       nullable: true
                     override_fields:
                       type: array
-                      description: 'Paths this override sets, such as http.version or config.kafka.timeout_ms (the config. prefix is optional). Empty or omitted keeps v1 semantics: every section present in the override replaces that whole section. Non-empty applies only the listed paths over the lower layers; a listed path with no value clears what a lower layer sets.'
+                      description: 'Paths this override sets, such as http.version or config.kafka.timeout_ms (the config. prefix is optional). Empty or omitted keeps v1 semantics: every section present in the override replaces that whole section, except web_runtime, java_vuser, the compact browser block and env, which merge the values given. Non-empty applies only the listed paths over the lower layers; a listed path with no value clears what a lower layer sets. A value at a path the list does not name is ignored and not stored; scenario saves and run creates name such paths in ignored_runtime_fields. GET /api/v1/dsl/config-catalog lists the valid paths; docs/RUNTIME_SETTINGS_PARITY.md#runtime-override-rows has the path grammar, implicit paths and layer order.'
                       items:
                         type: string
                     pacing:
@@ -435819,7 +435971,7 @@ paths:
                             nullable: true
                           override_fields:
                             type: array
-                            description: 'Paths this override sets, such as http.version or config.kafka.timeout_ms (the config. prefix is optional). Empty or omitted keeps v1 semantics: every section present in the override replaces that whole section. Non-empty applies only the listed paths over the lower layers; a listed path with no value clears what a lower layer sets.'
+                            description: 'Paths this override sets, such as http.version or config.kafka.timeout_ms (the config. prefix is optional). Empty or omitted keeps v1 semantics: every section present in the override replaces that whole section, except web_runtime, java_vuser, the compact browser block and env, which merge the values given. Non-empty applies only the listed paths over the lower layers; a listed path with no value clears what a lower layer sets. A value at a path the list does not name is ignored and not stored; scenario saves and run creates name such paths in ignored_runtime_fields. GET /api/v1/dsl/config-catalog lists the valid paths; docs/RUNTIME_SETTINGS_PARITY.md#runtime-override-rows has the path grammar, implicit paths and layer order.'
                             items:
                               type: string
                           pacing:
@@ -436986,7 +437138,7 @@ paths:
                       nullable: true
                     override_fields:
                       type: array
-                      description: 'Paths this override sets, such as http.version or config.kafka.timeout_ms (the config. prefix is optional). Empty or omitted keeps v1 semantics: every section present in the override replaces that whole section. Non-empty applies only the listed paths over the lower layers; a listed path with no value clears what a lower layer sets.'
+                      description: 'Paths this override sets, such as http.version or config.kafka.timeout_ms (the config. prefix is optional). Empty or omitted keeps v1 semantics: every section present in the override replaces that whole section, except web_runtime, java_vuser, the compact browser block and env, which merge the values given. Non-empty applies only the listed paths over the lower layers; a listed path with no value clears what a lower layer sets. A value at a path the list does not name is ignored and not stored; scenario saves and run creates name such paths in ignored_runtime_fields. GET /api/v1/dsl/config-catalog lists the valid paths; docs/RUNTIME_SETTINGS_PARITY.md#runtime-override-rows has the path grammar, implicit paths and layer order.'
                       items:
                         type: string
                     pacing:
@@ -442473,7 +442625,7 @@ paths:
                               nullable: true
                             override_fields:
                               type: array
-                              description: 'Paths this override sets, such as http.version or config.kafka.timeout_ms (the config. prefix is optional). Empty or omitted keeps v1 semantics: every section present in the override replaces that whole section. Non-empty applies only the listed paths over the lower layers; a listed path with no value clears what a lower layer sets.'
+                              description: 'Paths this override sets, such as http.version or config.kafka.timeout_ms (the config. prefix is optional). Empty or omitted keeps v1 semantics: every section present in the override replaces that whole section, except web_runtime, java_vuser, the compact browser block and env, which merge the values given. Non-empty applies only the listed paths over the lower layers; a listed path with no value clears what a lower layer sets. A value at a path the list does not name is ignored and not stored; scenario saves and run creates name such paths in ignored_runtime_fields. GET /api/v1/dsl/config-catalog lists the valid paths; docs/RUNTIME_SETTINGS_PARITY.md#runtime-override-rows has the path grammar, implicit paths and layer order.'
                               items:
                                 type: string
                             pacing:
@@ -446722,6 +446874,11 @@ paths:
                       nullable: true
                   id:
                     type: string
+                  ignored_runtime_fields:
+                    type: array
+                    readOnly: true
+                    items:
+                      type: string
                   joint_evidence:
                     type: object
                     properties:
@@ -459848,7 +460005,7 @@ paths:
                         nullable: true
                       override_fields:
                         type: array
-                        description: 'Paths this override sets, such as http.version or config.kafka.timeout_ms (the config. prefix is optional). Empty or omitted keeps v1 semantics: every section present in the override replaces that whole section. Non-empty applies only the listed paths over the lower layers; a listed path with no value clears what a lower layer sets.'
+                        description: 'Paths this override sets, such as http.version or config.kafka.timeout_ms (the config. prefix is optional). Empty or omitted keeps v1 semantics: every section present in the override replaces that whole section, except web_runtime, java_vuser, the compact browser block and env, which merge the values given. Non-empty applies only the listed paths over the lower layers; a listed path with no value clears what a lower layer sets. A value at a path the list does not name is ignored and not stored; scenario saves and run creates name such paths in ignored_runtime_fields. GET /api/v1/dsl/config-catalog lists the valid paths; docs/RUNTIME_SETTINGS_PARITY.md#runtime-override-rows has the path grammar, implicit paths and layer order.'
                         items:
                           type: string
                       pacing:
@@ -466000,7 +466157,7 @@ paths:
                               nullable: true
                             override_fields:
                               type: array
-                              description: 'Paths this override sets, such as http.version or config.kafka.timeout_ms (the config. prefix is optional). Empty or omitted keeps v1 semantics: every section present in the override replaces that whole section. Non-empty applies only the listed paths over the lower layers; a listed path with no value clears what a lower layer sets.'
+                              description: 'Paths this override sets, such as http.version or config.kafka.timeout_ms (the config. prefix is optional). Empty or omitted keeps v1 semantics: every section present in the override replaces that whole section, except web_runtime, java_vuser, the compact browser block and env, which merge the values given. Non-empty applies only the listed paths over the lower layers; a listed path with no value clears what a lower layer sets. A value at a path the list does not name is ignored and not stored; scenario saves and run creates name such paths in ignored_runtime_fields. GET /api/v1/dsl/config-catalog lists the valid paths; docs/RUNTIME_SETTINGS_PARITY.md#runtime-override-rows has the path grammar, implicit paths and layer order.'
                               items:
                                 type: string
                             pacing:
@@ -470249,6 +470406,11 @@ paths:
                       nullable: true
                   id:
                     type: string
+                  ignored_runtime_fields:
+                    type: array
+                    readOnly: true
+                    items:
+                      type: string
                   joint_evidence:
                     type: object
                     properties:
@@ -483375,7 +483537,7 @@ paths:
                         nullable: true
                       override_fields:
                         type: array
-                        description: 'Paths this override sets, such as http.version or config.kafka.timeout_ms (the config. prefix is optional). Empty or omitted keeps v1 semantics: every section present in the override replaces that whole section. Non-empty applies only the listed paths over the lower layers; a listed path with no value clears what a lower layer sets.'
+                        description: 'Paths this override sets, such as http.version or config.kafka.timeout_ms (the config. prefix is optional). Empty or omitted keeps v1 semantics: every section present in the override replaces that whole section, except web_runtime, java_vuser, the compact browser block and env, which merge the values given. Non-empty applies only the listed paths over the lower layers; a listed path with no value clears what a lower layer sets. A value at a path the list does not name is ignored and not stored; scenario saves and run creates name such paths in ignored_runtime_fields. GET /api/v1/dsl/config-catalog lists the valid paths; docs/RUNTIME_SETTINGS_PARITY.md#runtime-override-rows has the path grammar, implicit paths and layer order.'
                         items:
                           type: string
                       pacing:
@@ -491978,7 +492140,7 @@ paths:
                                   nullable: true
                                 override_fields:
                                   type: array
-                                  description: 'Paths this override sets, such as http.version or config.kafka.timeout_ms (the config. prefix is optional). Empty or omitted keeps v1 semantics: every section present in the override replaces that whole section. Non-empty applies only the listed paths over the lower layers; a listed path with no value clears what a lower layer sets.'
+                                  description: 'Paths this override sets, such as http.version or config.kafka.timeout_ms (the config. prefix is optional). Empty or omitted keeps v1 semantics: every section present in the override replaces that whole section, except web_runtime, java_vuser, the compact browser block and env, which merge the values given. Non-empty applies only the listed paths over the lower layers; a listed path with no value clears what a lower layer sets. A value at a path the list does not name is ignored and not stored; scenario saves and run creates name such paths in ignored_runtime_fields. GET /api/v1/dsl/config-catalog lists the valid paths; docs/RUNTIME_SETTINGS_PARITY.md#runtime-override-rows has the path grammar, implicit paths and layer order.'
                                   items:
                                     type: string
                                 pacing:
@@ -493042,7 +493204,7 @@ paths:
                             nullable: true
                           override_fields:
                             type: array
-                            description: 'Paths this override sets, such as http.version or config.kafka.timeout_ms (the config. prefix is optional). Empty or omitted keeps v1 semantics: every section present in the override replaces that whole section. Non-empty applies only the listed paths over the lower layers; a listed path with no value clears what a lower layer sets.'
+                            description: 'Paths this override sets, such as http.version or config.kafka.timeout_ms (the config. prefix is optional). Empty or omitted keeps v1 semantics: every section present in the override replaces that whole section, except web_runtime, java_vuser, the compact browser block and env, which merge the values given. Non-empty applies only the listed paths over the lower layers; a listed path with no value clears what a lower layer sets. A value at a path the list does not name is ignored and not stored; scenario saves and run creates name such paths in ignored_runtime_fields. GET /api/v1/dsl/config-catalog lists the valid paths; docs/RUNTIME_SETTINGS_PARITY.md#runtime-override-rows has the path grammar, implicit paths and layer order.'
                             items:
                               type: string
                           pacing:
@@ -495544,7 +495706,7 @@ paths:
                                   nullable: true
                                 override_fields:
                                   type: array
-                                  description: 'Paths this override sets, such as http.version or config.kafka.timeout_ms (the config. prefix is optional). Empty or omitted keeps v1 semantics: every section present in the override replaces that whole section. Non-empty applies only the listed paths over the lower layers; a listed path with no value clears what a lower layer sets.'
+                                  description: 'Paths this override sets, such as http.version or config.kafka.timeout_ms (the config. prefix is optional). Empty or omitted keeps v1 semantics: every section present in the override replaces that whole section, except web_runtime, java_vuser, the compact browser block and env, which merge the values given. Non-empty applies only the listed paths over the lower layers; a listed path with no value clears what a lower layer sets. A value at a path the list does not name is ignored and not stored; scenario saves and run creates name such paths in ignored_runtime_fields. GET /api/v1/dsl/config-catalog lists the valid paths; docs/RUNTIME_SETTINGS_PARITY.md#runtime-override-rows has the path grammar, implicit paths and layer order.'
                                   items:
                                     type: string
                                 pacing:
@@ -496608,7 +496770,7 @@ paths:
                             nullable: true
                           override_fields:
                             type: array
-                            description: 'Paths this override sets, such as http.version or config.kafka.timeout_ms (the config. prefix is optional). Empty or omitted keeps v1 semantics: every section present in the override replaces that whole section. Non-empty applies only the listed paths over the lower layers; a listed path with no value clears what a lower layer sets.'
+                            description: 'Paths this override sets, such as http.version or config.kafka.timeout_ms (the config. prefix is optional). Empty or omitted keeps v1 semantics: every section present in the override replaces that whole section, except web_runtime, java_vuser, the compact browser block and env, which merge the values given. Non-empty applies only the listed paths over the lower layers; a listed path with no value clears what a lower layer sets. A value at a path the list does not name is ignored and not stored; scenario saves and run creates name such paths in ignored_runtime_fields. GET /api/v1/dsl/config-catalog lists the valid paths; docs/RUNTIME_SETTINGS_PARITY.md#runtime-override-rows has the path grammar, implicit paths and layer order.'
                             items:
                               type: string
                           pacing:
@@ -519079,7 +519241,7 @@ paths:
                                 nullable: true
                               override_fields:
                                 type: array
-                                description: 'Paths this override sets, such as http.version or config.kafka.timeout_ms (the config. prefix is optional). Empty or omitted keeps v1 semantics: every section present in the override replaces that whole section. Non-empty applies only the listed paths over the lower layers; a listed path with no value clears what a lower layer sets.'
+                                description: 'Paths this override sets, such as http.version or config.kafka.timeout_ms (the config. prefix is optional). Empty or omitted keeps v1 semantics: every section present in the override replaces that whole section, except web_runtime, java_vuser, the compact browser block and env, which merge the values given. Non-empty applies only the listed paths over the lower layers; a listed path with no value clears what a lower layer sets. A value at a path the list does not name is ignored and not stored; scenario saves and run creates name such paths in ignored_runtime_fields. GET /api/v1/dsl/config-catalog lists the valid paths; docs/RUNTIME_SETTINGS_PARITY.md#runtime-override-rows has the path grammar, implicit paths and layer order.'
                                 items:
                                   type: string
                               pacing:
@@ -520815,7 +520977,7 @@ paths:
                                 nullable: true
                               override_fields:
                                 type: array
-                                description: 'Paths this override sets, such as http.version or config.kafka.timeout_ms (the config. prefix is optional). Empty or omitted keeps v1 semantics: every section present in the override replaces that whole section. Non-empty applies only the listed paths over the lower layers; a listed path with no value clears what a lower layer sets.'
+                                description: 'Paths this override sets, such as http.version or config.kafka.timeout_ms (the config. prefix is optional). Empty or omitted keeps v1 semantics: every section present in the override replaces that whole section, except web_runtime, java_vuser, the compact browser block and env, which merge the values given. Non-empty applies only the listed paths over the lower layers; a listed path with no value clears what a lower layer sets. A value at a path the list does not name is ignored and not stored; scenario saves and run creates name such paths in ignored_runtime_fields. GET /api/v1/dsl/config-catalog lists the valid paths; docs/RUNTIME_SETTINGS_PARITY.md#runtime-override-rows has the path grammar, implicit paths and layer order.'
                                 items:
                                   type: string
                               pacing:
@@ -547666,7 +547828,7 @@ paths:
                               nullable: true
                             override_fields:
                               type: array
-                              description: 'Paths this override sets, such as http.version or config.kafka.timeout_ms (the config. prefix is optional). Empty or omitted keeps v1 semantics: every section present in the override replaces that whole section. Non-empty applies only the listed paths over the lower layers; a listed path with no value clears what a lower layer sets.'
+                              description: 'Paths this override sets, such as http.version or config.kafka.timeout_ms (the config. prefix is optional). Empty or omitted keeps v1 semantics: every section present in the override replaces that whole section, except web_runtime, java_vuser, the compact browser block and env, which merge the values given. Non-empty applies only the listed paths over the lower layers; a listed path with no value clears what a lower layer sets. A value at a path the list does not name is ignored and not stored; scenario saves and run creates name such paths in ignored_runtime_fields. GET /api/v1/dsl/config-catalog lists the valid paths; docs/RUNTIME_SETTINGS_PARITY.md#runtime-override-rows has the path grammar, implicit paths and layer order.'
                               items:
                                 type: string
                             pacing:
@@ -551915,6 +552077,11 @@ paths:
                       nullable: true
                   id:
                     type: string
+                  ignored_runtime_fields:
+                    type: array
+                    readOnly: true
+                    items:
+                      type: string
                   joint_evidence:
                     type: object
                     properties:
@@ -565041,7 +565208,7 @@ paths:
                         nullable: true
                       override_fields:
                         type: array
-                        description: 'Paths this override sets, such as http.version or config.kafka.timeout_ms (the config. prefix is optional). Empty or omitted keeps v1 semantics: every section present in the override replaces that whole section. Non-empty applies only the listed paths over the lower layers; a listed path with no value clears what a lower layer sets.'
+                        description: 'Paths this override sets, such as http.version or config.kafka.timeout_ms (the config. prefix is optional). Empty or omitted keeps v1 semantics: every section present in the override replaces that whole section, except web_runtime, java_vuser, the compact browser block and env, which merge the values given. Non-empty applies only the listed paths over the lower layers; a listed path with no value clears what a lower layer sets. A value at a path the list does not name is ignored and not stored; scenario saves and run creates name such paths in ignored_runtime_fields. GET /api/v1/dsl/config-catalog lists the valid paths; docs/RUNTIME_SETTINGS_PARITY.md#runtime-override-rows has the path grammar, implicit paths and layer order.'
                         items:
                           type: string
                       pacing:
@@ -571026,7 +571193,7 @@ paths:
                               nullable: true
                             override_fields:
                               type: array
-                              description: 'Paths this override sets, such as http.version or config.kafka.timeout_ms (the config. prefix is optional). Empty or omitted keeps v1 semantics: every section present in the override replaces that whole section. Non-empty applies only the listed paths over the lower layers; a listed path with no value clears what a lower layer sets.'
+                              description: 'Paths this override sets, such as http.version or config.kafka.timeout_ms (the config. prefix is optional). Empty or omitted keeps v1 semantics: every section present in the override replaces that whole section, except web_runtime, java_vuser, the compact browser block and env, which merge the values given. Non-empty applies only the listed paths over the lower layers; a listed path with no value clears what a lower layer sets. A value at a path the list does not name is ignored and not stored; scenario saves and run creates name such paths in ignored_runtime_fields. GET /api/v1/dsl/config-catalog lists the valid paths; docs/RUNTIME_SETTINGS_PARITY.md#runtime-override-rows has the path grammar, implicit paths and layer order.'
                               items:
                                 type: string
                             pacing:
@@ -575275,6 +575442,11 @@ paths:
                       nullable: true
                   id:
                     type: string
+                  ignored_runtime_fields:
+                    type: array
+                    readOnly: true
+                    items:
+                      type: string
                   joint_evidence:
                     type: object
                     properties:
@@ -588401,7 +588573,7 @@ paths:
                         nullable: true
                       override_fields:
                         type: array
-                        description: 'Paths this override sets, such as http.version or config.kafka.timeout_ms (the config. prefix is optional). Empty or omitted keeps v1 semantics: every section present in the override replaces that whole section. Non-empty applies only the listed paths over the lower layers; a listed path with no value clears what a lower layer sets.'
+                        description: 'Paths this override sets, such as http.version or config.kafka.timeout_ms (the config. prefix is optional). Empty or omitted keeps v1 semantics: every section present in the override replaces that whole section, except web_runtime, java_vuser, the compact browser block and env, which merge the values given. Non-empty applies only the listed paths over the lower layers; a listed path with no value clears what a lower layer sets. A value at a path the list does not name is ignored and not stored; scenario saves and run creates name such paths in ignored_runtime_fields. GET /api/v1/dsl/config-catalog lists the valid paths; docs/RUNTIME_SETTINGS_PARITY.md#runtime-override-rows has the path grammar, implicit paths and layer order.'
                         items:
                           type: string
                       pacing:
@@ -591425,7 +591597,7 @@ paths:
                         nullable: true
                       override_fields:
                         type: array
-                        description: 'Paths this override sets, such as http.version or config.kafka.timeout_ms (the config. prefix is optional). Empty or omitted keeps v1 semantics: every section present in the override replaces that whole section. Non-empty applies only the listed paths over the lower layers; a listed path with no value clears what a lower layer sets.'
+                        description: 'Paths this override sets, such as http.version or config.kafka.timeout_ms (the config. prefix is optional). Empty or omitted keeps v1 semantics: every section present in the override replaces that whole section, except web_runtime, java_vuser, the compact browser block and env, which merge the values given. Non-empty applies only the listed paths over the lower layers; a listed path with no value clears what a lower layer sets. A value at a path the list does not name is ignored and not stored; scenario saves and run creates name such paths in ignored_runtime_fields. GET /api/v1/dsl/config-catalog lists the valid paths; docs/RUNTIME_SETTINGS_PARITY.md#runtime-override-rows has the path grammar, implicit paths and layer order.'
                         items:
                           type: string
                       pacing:
@@ -592754,7 +592926,7 @@ paths:
                         nullable: true
                       override_fields:
                         type: array
-                        description: 'Paths this override sets, such as http.version or config.kafka.timeout_ms (the config. prefix is optional). Empty or omitted keeps v1 semantics: every section present in the override replaces that whole section. Non-empty applies only the listed paths over the lower layers; a listed path with no value clears what a lower layer sets.'
+                        description: 'Paths this override sets, such as http.version or config.kafka.timeout_ms (the config. prefix is optional). Empty or omitted keeps v1 semantics: every section present in the override replaces that whole section, except web_runtime, java_vuser, the compact browser block and env, which merge the values given. Non-empty applies only the listed paths over the lower layers; a listed path with no value clears what a lower layer sets. A value at a path the list does not name is ignored and not stored; scenario saves and run creates name such paths in ignored_runtime_fields. GET /api/v1/dsl/config-catalog lists the valid paths; docs/RUNTIME_SETTINGS_PARITY.md#runtime-override-rows has the path grammar, implicit paths and layer order.'
                         items:
                           type: string
                       pacing:
@@ -594041,7 +594213,7 @@ paths:
                         nullable: true
                       override_fields:
                         type: array
-                        description: 'Paths this override sets, such as http.version or config.kafka.timeout_ms (the config. prefix is optional). Empty or omitted keeps v1 semantics: every section present in the override replaces that whole section. Non-empty applies only the listed paths over the lower layers; a listed path with no value clears what a lower layer sets.'
+                        description: 'Paths this override sets, such as http.version or config.kafka.timeout_ms (the config. prefix is optional). Empty or omitted keeps v1 semantics: every section present in the override replaces that whole section, except web_runtime, java_vuser, the compact browser block and env, which merge the values given. Non-empty applies only the listed paths over the lower layers; a listed path with no value clears what a lower layer sets. A value at a path the list does not name is ignored and not stored; scenario saves and run creates name such paths in ignored_runtime_fields. GET /api/v1/dsl/config-catalog lists the valid paths; docs/RUNTIME_SETTINGS_PARITY.md#runtime-override-rows has the path grammar, implicit paths and layer order.'
                         items:
                           type: string
                       pacing:
@@ -595328,7 +595500,7 @@ paths:
                         nullable: true
                       override_fields:
                         type: array
-                        description: 'Paths this override sets, such as http.version or config.kafka.timeout_ms (the config. prefix is optional). Empty or omitted keeps v1 semantics: every section present in the override replaces that whole section. Non-empty applies only the listed paths over the lower layers; a listed path with no value clears what a lower layer sets.'
+                        description: 'Paths this override sets, such as http.version or config.kafka.timeout_ms (the config. prefix is optional). Empty or omitted keeps v1 semantics: every section present in the override replaces that whole section, except web_runtime, java_vuser, the compact browser block and env, which merge the values given. Non-empty applies only the listed paths over the lower layers; a listed path with no value clears what a lower layer sets. A value at a path the list does not name is ignored and not stored; scenario saves and run creates name such paths in ignored_runtime_fields. GET /api/v1/dsl/config-catalog lists the valid paths; docs/RUNTIME_SETTINGS_PARITY.md#runtime-override-rows has the path grammar, implicit paths and layer order.'
                         items:
                           type: string
                       pacing:
@@ -596690,7 +596862,7 @@ paths:
                       nullable: true
                     override_fields:
                       type: array
-                      description: 'Paths this override sets, such as http.version or config.kafka.timeout_ms (the config. prefix is optional). Empty or omitted keeps v1 semantics: every section present in the override replaces that whole section. Non-empty applies only the listed paths over the lower layers; a listed path with no value clears what a lower layer sets.'
+                      description: 'Paths this override sets, such as http.version or config.kafka.timeout_ms (the config. prefix is optional). Empty or omitted keeps v1 semantics: every section present in the override replaces that whole section, except web_runtime, java_vuser, the compact browser block and env, which merge the values given. Non-empty applies only the listed paths over the lower layers; a listed path with no value clears what a lower layer sets. A value at a path the list does not name is ignored and not stored; scenario saves and run creates name such paths in ignored_runtime_fields. GET /api/v1/dsl/config-catalog lists the valid paths; docs/RUNTIME_SETTINGS_PARITY.md#runtime-override-rows has the path grammar, implicit paths and layer order.'
                       items:
                         type: string
                     pacing:
@@ -597974,7 +598146,7 @@ paths:
                         nullable: true
                       override_fields:
                         type: array
-                        description: 'Paths this override sets, such as http.version or config.kafka.timeout_ms (the config. prefix is optional). Empty or omitted keeps v1 semantics: every section present in the override replaces that whole section. Non-empty applies only the listed paths over the lower layers; a listed path with no value clears what a lower layer sets.'
+                        description: 'Paths this override sets, such as http.version or config.kafka.timeout_ms (the config. prefix is optional). Empty or omitted keeps v1 semantics: every section present in the override replaces that whole section, except web_runtime, java_vuser, the compact browser block and env, which merge the values given. Non-empty applies only the listed paths over the lower layers; a listed path with no value clears what a lower layer sets. A value at a path the list does not name is ignored and not stored; scenario saves and run creates name such paths in ignored_runtime_fields. GET /api/v1/dsl/config-catalog lists the valid paths; docs/RUNTIME_SETTINGS_PARITY.md#runtime-override-rows has the path grammar, implicit paths and layer order.'
                         items:
                           type: string
                       pacing:
@@ -603300,7 +603472,7 @@ paths:
                               nullable: true
                             override_fields:
                               type: array
-                              description: 'Paths this override sets, such as http.version or config.kafka.timeout_ms (the config. prefix is optional). Empty or omitted keeps v1 semantics: every section present in the override replaces that whole section. Non-empty applies only the listed paths over the lower layers; a listed path with no value clears what a lower layer sets.'
+                              description: 'Paths this override sets, such as http.version or config.kafka.timeout_ms (the config. prefix is optional). Empty or omitted keeps v1 semantics: every section present in the override replaces that whole section, except web_runtime, java_vuser, the compact browser block and env, which merge the values given. Non-empty applies only the listed paths over the lower layers; a listed path with no value clears what a lower layer sets. A value at a path the list does not name is ignored and not stored; scenario saves and run creates name such paths in ignored_runtime_fields. GET /api/v1/dsl/config-catalog lists the valid paths; docs/RUNTIME_SETTINGS_PARITY.md#runtime-override-rows has the path grammar, implicit paths and layer order.'
                               items:
                                 type: string
                             pacing:
@@ -607549,6 +607721,11 @@ paths:
                       nullable: true
                   id:
                     type: string
+                  ignored_runtime_fields:
+                    type: array
+                    readOnly: true
+                    items:
+                      type: string
                   joint_evidence:
                     type: object
                     properties:
@@ -620675,7 +620852,7 @@ paths:
                         nullable: true
                       override_fields:
                         type: array
-                        description: 'Paths this override sets, such as http.version or config.kafka.timeout_ms (the config. prefix is optional). Empty or omitted keeps v1 semantics: every section present in the override replaces that whole section. Non-empty applies only the listed paths over the lower layers; a listed path with no value clears what a lower layer sets.'
+                        description: 'Paths this override sets, such as http.version or config.kafka.timeout_ms (the config. prefix is optional). Empty or omitted keeps v1 semantics: every section present in the override replaces that whole section, except web_runtime, java_vuser, the compact browser block and env, which merge the values given. Non-empty applies only the listed paths over the lower layers; a listed path with no value clears what a lower layer sets. A value at a path the list does not name is ignored and not stored; scenario saves and run creates name such paths in ignored_runtime_fields. GET /api/v1/dsl/config-catalog lists the valid paths; docs/RUNTIME_SETTINGS_PARITY.md#runtime-override-rows has the path grammar, implicit paths and layer order.'
                         items:
                           type: string
                       pacing:
@@ -623116,7 +623293,7 @@ paths:
                                   nullable: true
                                 override_fields:
                                   type: array
-                                  description: 'Paths this override sets, such as http.version or config.kafka.timeout_ms (the config. prefix is optional). Empty or omitted keeps v1 semantics: every section present in the override replaces that whole section. Non-empty applies only the listed paths over the lower layers; a listed path with no value clears what a lower layer sets.'
+                                  description: 'Paths this override sets, such as http.version or config.kafka.timeout_ms (the config. prefix is optional). Empty or omitted keeps v1 semantics: every section present in the override replaces that whole section, except web_runtime, java_vuser, the compact browser block and env, which merge the values given. Non-empty applies only the listed paths over the lower layers; a listed path with no value clears what a lower layer sets. A value at a path the list does not name is ignored and not stored; scenario saves and run creates name such paths in ignored_runtime_fields. GET /api/v1/dsl/config-catalog lists the valid paths; docs/RUNTIME_SETTINGS_PARITY.md#runtime-override-rows has the path grammar, implicit paths and layer order.'
                                   items:
                                     type: string
                                 pacing:
@@ -623846,7 +624023,7 @@ paths:
                             nullable: true
                           override_fields:
                             type: array
-                            description: 'Paths this override sets, such as http.version or config.kafka.timeout_ms (the config. prefix is optional). Empty or omitted keeps v1 semantics: every section present in the override replaces that whole section. Non-empty applies only the listed paths over the lower layers; a listed path with no value clears what a lower layer sets.'
+                            description: 'Paths this override sets, such as http.version or config.kafka.timeout_ms (the config. prefix is optional). Empty or omitted keeps v1 semantics: every section present in the override replaces that whole section, except web_runtime, java_vuser, the compact browser block and env, which merge the values given. Non-empty applies only the listed paths over the lower layers; a listed path with no value clears what a lower layer sets. A value at a path the list does not name is ignored and not stored; scenario saves and run creates name such paths in ignored_runtime_fields. GET /api/v1/dsl/config-catalog lists the valid paths; docs/RUNTIME_SETTINGS_PARITY.md#runtime-override-rows has the path grammar, implicit paths and layer order.'
                             items:
                               type: string
                           pacing:
@@ -625101,7 +625278,7 @@ paths:
                                   nullable: true
                                 override_fields:
                                   type: array
-                                  description: 'Paths this override sets, such as http.version or config.kafka.timeout_ms (the config. prefix is optional). Empty or omitted keeps v1 semantics: every section present in the override replaces that whole section. Non-empty applies only the listed paths over the lower layers; a listed path with no value clears what a lower layer sets.'
+                                  description: 'Paths this override sets, such as http.version or config.kafka.timeout_ms (the config. prefix is optional). Empty or omitted keeps v1 semantics: every section present in the override replaces that whole section, except web_runtime, java_vuser, the compact browser block and env, which merge the values given. Non-empty applies only the listed paths over the lower layers; a listed path with no value clears what a lower layer sets. A value at a path the list does not name is ignored and not stored; scenario saves and run creates name such paths in ignored_runtime_fields. GET /api/v1/dsl/config-catalog lists the valid paths; docs/RUNTIME_SETTINGS_PARITY.md#runtime-override-rows has the path grammar, implicit paths and layer order.'
                                   items:
                                     type: string
                                 pacing:
@@ -625831,7 +626008,7 @@ paths:
                             nullable: true
                           override_fields:
                             type: array
-                            description: 'Paths this override sets, such as http.version or config.kafka.timeout_ms (the config. prefix is optional). Empty or omitted keeps v1 semantics: every section present in the override replaces that whole section. Non-empty applies only the listed paths over the lower layers; a listed path with no value clears what a lower layer sets.'
+                            description: 'Paths this override sets, such as http.version or config.kafka.timeout_ms (the config. prefix is optional). Empty or omitted keeps v1 semantics: every section present in the override replaces that whole section, except web_runtime, java_vuser, the compact browser block and env, which merge the values given. Non-empty applies only the listed paths over the lower layers; a listed path with no value clears what a lower layer sets. A value at a path the list does not name is ignored and not stored; scenario saves and run creates name such paths in ignored_runtime_fields. GET /api/v1/dsl/config-catalog lists the valid paths; docs/RUNTIME_SETTINGS_PARITY.md#runtime-override-rows has the path grammar, implicit paths and layer order.'
                             items:
                               type: string
                           pacing:
@@ -627815,7 +627992,7 @@ paths:
                               nullable: true
                             override_fields:
                               type: array
-                              description: 'Paths this override sets, such as http.version or config.kafka.timeout_ms (the config. prefix is optional). Empty or omitted keeps v1 semantics: every section present in the override replaces that whole section. Non-empty applies only the listed paths over the lower layers; a listed path with no value clears what a lower layer sets.'
+                              description: 'Paths this override sets, such as http.version or config.kafka.timeout_ms (the config. prefix is optional). Empty or omitted keeps v1 semantics: every section present in the override replaces that whole section, except web_runtime, java_vuser, the compact browser block and env, which merge the values given. Non-empty applies only the listed paths over the lower layers; a listed path with no value clears what a lower layer sets. A value at a path the list does not name is ignored and not stored; scenario saves and run creates name such paths in ignored_runtime_fields. GET /api/v1/dsl/config-catalog lists the valid paths; docs/RUNTIME_SETTINGS_PARITY.md#runtime-override-rows has the path grammar, implicit paths and layer order.'
                               items:
                                 type: string
                             pacing:
@@ -655110,7 +655287,7 @@ paths:
                             nullable: true
                           override_fields:
                             type: array
-                            description: 'Paths this override sets, such as http.version or config.kafka.timeout_ms (the config. prefix is optional). Empty or omitted keeps v1 semantics: every section present in the override replaces that whole section. Non-empty applies only the listed paths over the lower layers; a listed path with no value clears what a lower layer sets.'
+                            description: 'Paths this override sets, such as http.version or config.kafka.timeout_ms (the config. prefix is optional). Empty or omitted keeps v1 semantics: every section present in the override replaces that whole section, except web_runtime, java_vuser, the compact browser block and env, which merge the values given. Non-empty applies only the listed paths over the lower layers; a listed path with no value clears what a lower layer sets. A value at a path the list does not name is ignored and not stored; scenario saves and run creates name such paths in ignored_runtime_fields. GET /api/v1/dsl/config-catalog lists the valid paths; docs/RUNTIME_SETTINGS_PARITY.md#runtime-override-rows has the path grammar, implicit paths and layer order.'
                             items:
                               type: string
                           pacing:
@@ -656277,7 +656454,7 @@ paths:
                       nullable: true
                     override_fields:
                       type: array
-                      description: 'Paths this override sets, such as http.version or config.kafka.timeout_ms (the config. prefix is optional). Empty or omitted keeps v1 semantics: every section present in the override replaces that whole section. Non-empty applies only the listed paths over the lower layers; a listed path with no value clears what a lower layer sets.'
+                      description: 'Paths this override sets, such as http.version or config.kafka.timeout_ms (the config. prefix is optional). Empty or omitted keeps v1 semantics: every section present in the override replaces that whole section, except web_runtime, java_vuser, the compact browser block and env, which merge the values given. Non-empty applies only the listed paths over the lower layers; a listed path with no value clears what a lower layer sets. A value at a path the list does not name is ignored and not stored; scenario saves and run creates name such paths in ignored_runtime_fields. GET /api/v1/dsl/config-catalog lists the valid paths; docs/RUNTIME_SETTINGS_PARITY.md#runtime-override-rows has the path grammar, implicit paths and layer order.'
                       items:
                         type: string
                     pacing:
@@ -658103,7 +658280,7 @@ paths:
                               nullable: true
                             override_fields:
                               type: array
-                              description: 'Paths this override sets, such as http.version or config.kafka.timeout_ms (the config. prefix is optional). Empty or omitted keeps v1 semantics: every section present in the override replaces that whole section. Non-empty applies only the listed paths over the lower layers; a listed path with no value clears what a lower layer sets.'
+                              description: 'Paths this override sets, such as http.version or config.kafka.timeout_ms (the config. prefix is optional). Empty or omitted keeps v1 semantics: every section present in the override replaces that whole section, except web_runtime, java_vuser, the compact browser block and env, which merge the values given. Non-empty applies only the listed paths over the lower layers; a listed path with no value clears what a lower layer sets. A value at a path the list does not name is ignored and not stored; scenario saves and run creates name such paths in ignored_runtime_fields. GET /api/v1/dsl/config-catalog lists the valid paths; docs/RUNTIME_SETTINGS_PARITY.md#runtime-override-rows has the path grammar, implicit paths and layer order.'
                               items:
                                 type: string
                             pacing:
@@ -659381,7 +659558,7 @@ paths:
                             nullable: true
                           override_fields:
                             type: array
-                            description: 'Paths this override sets, such as http.version or config.kafka.timeout_ms (the config. prefix is optional). Empty or omitted keeps v1 semantics: every section present in the override replaces that whole section. Non-empty applies only the listed paths over the lower layers; a listed path with no value clears what a lower layer sets.'
+                            description: 'Paths this override sets, such as http.version or config.kafka.timeout_ms (the config. prefix is optional). Empty or omitted keeps v1 semantics: every section present in the override replaces that whole section, except web_runtime, java_vuser, the compact browser block and env, which merge the values given. Non-empty applies only the listed paths over the lower layers; a listed path with no value clears what a lower layer sets. A value at a path the list does not name is ignored and not stored; scenario saves and run creates name such paths in ignored_runtime_fields. GET /api/v1/dsl/config-catalog lists the valid paths; docs/RUNTIME_SETTINGS_PARITY.md#runtime-override-rows has the path grammar, implicit paths and layer order.'
                             items:
                               type: string
                           pacing:
@@ -660135,7 +660312,7 @@ paths:
                       nullable: true
                     override_fields:
                       type: array
-                      description: 'Paths this override sets, such as http.version or config.kafka.timeout_ms (the config. prefix is optional). Empty or omitted keeps v1 semantics: every section present in the override replaces that whole section. Non-empty applies only the listed paths over the lower layers; a listed path with no value clears what a lower layer sets.'
+                      description: 'Paths this override sets, such as http.version or config.kafka.timeout_ms (the config. prefix is optional). Empty or omitted keeps v1 semantics: every section present in the override replaces that whole section, except web_runtime, java_vuser, the compact browser block and env, which merge the values given. Non-empty applies only the listed paths over the lower layers; a listed path with no value clears what a lower layer sets. A value at a path the list does not name is ignored and not stored; scenario saves and run creates name such paths in ignored_runtime_fields. GET /api/v1/dsl/config-catalog lists the valid paths; docs/RUNTIME_SETTINGS_PARITY.md#runtime-override-rows has the path grammar, implicit paths and layer order.'
                       items:
                         type: string
                     pacing:

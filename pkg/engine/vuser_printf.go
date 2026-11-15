@@ -72,6 +72,14 @@ func errorMessageArgs(params map[string]any) []any {
 }
 
 func renderPrintfLikeMessage(format string, args []any) string {
+	return renderPrintfLikeSegments(format, args, nil)
+}
+
+// renderPrintfLikeSegments formats args into format. The specs come from the
+// format text as given; literal, when set, transforms each run of literal
+// format text (between specs) before it is written, so a value it produces
+// is never read as a spec and formatted arguments are never transformed.
+func renderPrintfLikeSegments(format string, args []any, literal func(string) string) string {
 	if format == "" {
 		parts := make([]string, 0, len(args))
 		for _, arg := range args {
@@ -80,33 +88,46 @@ func renderPrintfLikeMessage(format string, args []any) string {
 		return strings.Join(parts, " ")
 	}
 
-	var out strings.Builder
+	var out, pending strings.Builder
+	flush := func() {
+		if pending.Len() == 0 {
+			return
+		}
+		text := pending.String()
+		pending.Reset()
+		if literal != nil {
+			text = literal(text)
+		}
+		out.WriteString(text)
+	}
 	argIndex := 0
 	for i := 0; i < len(format); i++ {
 		ch := format[i]
 		if ch != '%' || i == len(format)-1 {
-			out.WriteByte(ch)
+			pending.WriteByte(ch)
 			continue
 		}
 		next := format[i+1]
 		if next == '%' {
-			out.WriteByte('%')
+			pending.WriteByte('%')
 			i++
 			continue
 		}
 		specEnd := printfSpecEnd(format, i+1)
 		if specEnd < 0 {
-			out.WriteByte(ch)
+			pending.WriteByte(ch)
 			continue
 		}
 		if argIndex < len(args) {
+			flush()
 			out.WriteString(formatPrintfArg(format[i:specEnd+1], args[argIndex]))
 			argIndex++
 			i = specEnd
 			continue
 		}
-		out.WriteByte(ch)
+		pending.WriteByte(ch)
 	}
+	flush()
 	if argIndex < len(args) {
 		for _, arg := range args[argIndex:] {
 			if out.Len() > 0 {

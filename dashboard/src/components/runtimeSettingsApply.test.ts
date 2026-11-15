@@ -1,7 +1,7 @@
 import { describe, expect, it, vi } from 'vitest'
 
 import { type ScenarioRuntimeSettingsDraft, type StoredScript } from '../types'
-import { applyEffectiveRuntimeSettingsToGroups, applyEffectiveRuntimeSettingsToGroupsWithReport, copyRuntimeSettingsForProtocol, materializeRuntimeSettingsForApply } from './runtimeSettingsApply'
+import { applyEffectiveRuntimeSettingsToGroupsWithReport, copyRuntimeSettingsForProtocol, materializeRuntimeSettingsForApply } from './runtimeSettingsApply'
 import { resetOverrideField, runtimeDraftFromOverride, setOverrideField } from './runtimeSettingsModel'
 
 describe('materializeRuntimeSettingsForApply', () => {
@@ -220,10 +220,10 @@ describe('materializeRuntimeSettingsForApply', () => {
     let target = setOverrideField(undefined, 'env.BAR', 'x')
     target = setOverrideField(target, 'env.FOO', undefined)
     expect(target.override_fields).toEqual(expect.arrayContaining(['env.FOO', 'env.BAR']))
-    const row = applyEffectiveRuntimeSettingsToGroups(
+    const row = applyEffectiveRuntimeSettingsToGroupsWithReport(
       [{ script_id: 'src' }, { script_id: 'tgt', runtimeSettings: target }],
       scripts, undefined, scenario, 0, [1],
-    )[1].runtimeSettings
+    ).groups[1].runtimeSettings
     expect(row?.override_fields).toEqual(expect.arrayContaining(['env.FOO', 'env.BAR']))
     expect(row?.override_fields).not.toContain('env')
     expect(row?.env?.BAR).toBe('x')
@@ -249,10 +249,10 @@ describe('materializeRuntimeSettingsForApply', () => {
       { id: 'tgt', protocol: 'soap', script: { config: targetScript } },
     ] as unknown as StoredScript[]
     const apply = (target?: ScenarioRuntimeSettingsDraft, source?: ScenarioRuntimeSettingsDraft) =>
-      applyEffectiveRuntimeSettingsToGroups(
+      applyEffectiveRuntimeSettingsToGroupsWithReport(
         [{ script_id: 'src', runtimeSettings: source }, { script_id: 'tgt', runtimeSettings: target }],
         scripts, undefined, undefined, 0, [1],
-      )[1].runtimeSettings
+      ).groups[1].runtimeSettings
     const effectiveToken = (row?: ScenarioRuntimeSettingsDraft) =>
       materializeRuntimeSettingsForApply(undefined, targetScript, undefined, row)?.soap?.ws_security?.username_token
 
@@ -299,7 +299,7 @@ describe('materializeRuntimeSettingsForApply', () => {
         expect(next[1]).toBe(groups[1])
         // A target that has credentials of its own is still applied.
         expect(next[2].runtimeSettings?.soap?.version).toBe('1.2')
-        expect(applyEffectiveRuntimeSettingsToGroups(groups, bareScripts, undefined, undefined, 0, [1])[1]).toBe(groups[1])
+        expect(applyEffectiveRuntimeSettingsToGroupsWithReport(groups, bareScripts, undefined, undefined, 0, [1]).groups[1]).toBe(groups[1])
       })
 
       it('is applied when the scenario root supplies the credentials', () => {
@@ -404,7 +404,7 @@ describe('native protocol sections (Phase 4)', () => {
     it('copies the section without the source credentials, keeping the target own ones', () => {
       const target = setOverrideField(undefined, 'kafka.sasl_password', '[REDACTED]')
       const groups = [{ script_id: 'src' }, { script_id: 'tgt', runtimeSettings: target }, { script_id: 'tgt' }]
-      const next = applyEffectiveRuntimeSettingsToGroups(groups, scripts, undefined, undefined, 0, [1, 2])
+      const next = applyEffectiveRuntimeSettingsToGroupsWithReport(groups, scripts, undefined, undefined, 0, [1, 2]).groups
       const own = next[1].runtimeSettings!
       expect(own.kafka?.topic).toBe('orders')
       expect(own.kafka?.sasl_mechanism).toBe('plain')
@@ -427,7 +427,7 @@ describe('native protocol sections (Phase 4)', () => {
         { id: 'tgt', protocol: 'kafka', script: { config: { base_url: '', kafka: { properties: { 'client.rack': 'r1' } } } } },
       ] as unknown as StoredScript[]
       const prior = setOverrideField(undefined, 'kafka.properties.prior.key', 'p')
-      const next = applyEffectiveRuntimeSettingsToGroups([{ script_id: 'src' }, { script_id: 'tgt', runtimeSettings: prior }], mapScripts, undefined, undefined, 0, [1])
+      const next = applyEffectiveRuntimeSettingsToGroupsWithReport([{ script_id: 'src' }, { script_id: 'tgt', runtimeSettings: prior }], mapScripts, undefined, undefined, 0, [1]).groups
       const row = next[1].runtimeSettings!
       const fields = row.override_fields ?? []
       expect(fields).toEqual(expect.arrayContaining(['kafka.properties.linger.extra', 'kafka.properties.client.rack', 'kafka.properties.prior.key']))
@@ -437,7 +437,7 @@ describe('native protocol sections (Phase 4)', () => {
     })
 
     it('leaves out the section for a target that runs another protocol', () => {
-      const next = applyEffectiveRuntimeSettingsToGroups([{ script_id: 'src' }, { script_id: 'jms' }], scripts, undefined, undefined, 0, [1])
+      const next = applyEffectiveRuntimeSettingsToGroupsWithReport([{ script_id: 'src' }, { script_id: 'jms' }], scripts, undefined, undefined, 0, [1]).groups
       expect(next[1].runtimeSettings?.kafka).toBeUndefined()
     })
 
@@ -641,36 +641,36 @@ describe('Apply to groups base URL and source handling', () => {
   ] as unknown as StoredScript[]
 
   it('does not write the source script base URL into a target group', () => {
-    const groups = applyEffectiveRuntimeSettingsToGroups([{ script_id: 'a' }, { script_id: 'b' }], scripts, undefined, undefined, 0, [1])
+    const groups = applyEffectiveRuntimeSettingsToGroupsWithReport([{ script_id: 'a' }, { script_id: 'b' }], scripts, undefined, undefined, 0, [1]).groups
     expect(groups[1].runtimeSettings?.http?.request_timeout_ms).toBe(9000)
     expect(groups[1].runtimeSettings?.base_url).toBeUndefined()
   })
 
   it('keeps a target group\'s own base URL override', () => {
-    const groups = applyEffectiveRuntimeSettingsToGroups(
+    const groups = applyEffectiveRuntimeSettingsToGroupsWithReport(
       [{ script_id: 'a' }, { script_id: 'b', runtimeSettings: { log_level: '', auto_transactions: '', base_url: 'https://b-override.example.test' } }],
       scripts, undefined, undefined, 0, [1],
-    )
+    ).groups
     expect(groups[1].runtimeSettings?.base_url).toBe('https://b-override.example.test')
   })
 
   it('keeps a partial target\'s own base URL override', () => {
     const target = setOverrideField(undefined, 'base_url', 'https://b-partial.example.test')
-    const groups = applyEffectiveRuntimeSettingsToGroups([{ script_id: 'a' }, { script_id: 'b', runtimeSettings: target }], scripts, undefined, undefined, 0, [1])
+    const groups = applyEffectiveRuntimeSettingsToGroupsWithReport([{ script_id: 'a' }, { script_id: 'b', runtimeSettings: target }], scripts, undefined, undefined, 0, [1]).groups
     expect(groups[1].runtimeSettings?.base_url).toBe('https://b-partial.example.test')
   })
 
   it('copies a base URL the source group row overrides', () => {
-    const groups = applyEffectiveRuntimeSettingsToGroups(
+    const groups = applyEffectiveRuntimeSettingsToGroupsWithReport(
       [{ script_id: 'a', runtimeSettings: { log_level: '', auto_transactions: '', base_url: 'https://shared.example.test' } }, { script_id: 'b' }],
       scripts, undefined, undefined, 0, [1],
-    )
+    ).groups
     expect(groups[1].runtimeSettings?.base_url).toBe('https://shared.example.test')
   })
 
   it('never applies a group onto itself', () => {
     const input = [{ script_id: 'a' }, { script_id: 'b', iterations: 3 }, { script_id: 'c' }]
-    const groups = applyEffectiveRuntimeSettingsToGroups(input, scripts, undefined, undefined, 1, [1, 2])
+    const groups = applyEffectiveRuntimeSettingsToGroupsWithReport(input, scripts, undefined, undefined, 1, [1, 2]).groups
     expect(groups[1]).toBe(input[1])
     expect(groups[2].runtimeSettings?.iterations ?? groups[2].runtimeSettings?.run_logic?.iterations).toBe(3)
   })

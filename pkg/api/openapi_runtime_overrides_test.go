@@ -28,7 +28,7 @@ func TestOpenAPIDocumentsRuntimeOverrideFieldsSemantics(t *testing.T) {
 	if found == 0 {
 		t.Fatal("swagger lists no override_fields property")
 	}
-	for _, phrase := range []string{"v1", "whole section", "only the listed paths", "config. prefix is optional"} {
+	for _, phrase := range []string{"v1", "whole section", "only the listed paths", "config. prefix is optional", "does not name is ignored", "ignored_runtime_fields"} {
 		if !strings.Contains(runtimeOverrideFieldsDescription, phrase) {
 			t.Errorf("description must mention %q", phrase)
 		}

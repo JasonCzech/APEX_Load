@@ -7,7 +7,7 @@ import type { ScriptSaveOptions, StoredScript } from '../types/storedContent'
 import { act, Suspense, useState, type ComponentProps, type ReactNode } from 'react'
 import { flushSync } from 'react-dom'
 import { createRoot, Root } from 'react-dom/client'
-import { afterEach, beforeEach, describe, expect, it, vi } from 'vitest'
+import { afterEach, beforeAll, beforeEach, describe, expect, it, vi } from 'vitest'
 
 import type { ScriptDefinition } from '../types/scripts'
 import { ApiError } from '../hooks/apiClient'
@@ -575,6 +575,13 @@ function heldDebugSession(revision = '10', value = 'held-value') {
       variables: [{ name: 'ordinary', value_state: 'assigned', value }], parameters: [], rows: [], frames: [], omissions: { variables: 0, parameters: 0, rows: 0, frames: 0, values: 0 },
     } } }
 }
+
+// The editor loads the Runtime Settings document on demand. Load the module up
+// front so a test that opens the tab sees the document after one act, whatever
+// test runs first.
+beforeAll(async () => {
+  await import('./ScriptRuntimeSettingsView')
+})
 
 describe('ScriptEditor', () => {
   let container: HTMLDivElement
@@ -2873,6 +2880,15 @@ describe('ScriptEditor', () => {
     const review = document.body.querySelector<HTMLElement>('[aria-label="Review Matching Occurrences"]')!
     expect(review).not.toBeNull()
     expect(review.textContent).toContain('12345')
+  })
+
+  it('labels the Runtime Settings tab as the Author editor, not a debug session', async () => {
+    await act(async () => { root.render(<ScriptEditor initialScript={initialScript} />) })
+    await act(async () => { findCenterTab(container, 'Runtime Settings')!.click() })
+    await flushReact()
+    const editor = container.querySelector('[data-runtime-editor-mode]')
+    expect(editor?.getAttribute('data-runtime-editor-mode')).toBe('author')
+    expect(container.querySelector('[data-testid="runtime-editor-mode-badge"]')?.textContent).toBe('Author VUsers runtime settings')
   })
 
   it('keeps the open tab when a step is picked in the outline', async () => {

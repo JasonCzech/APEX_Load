@@ -179,7 +179,7 @@ func TestKafkaBrokerSentinelsRefusedAfterListEdit(t *testing.T) {
 	} {
 		incoming := &RuntimeSettingsOverride{Kafka: &dsl.KafkaConfig{Brokers: brokers}}
 		_, _, _, err := protectLegacyRuntimeOverrideSecrets("scn-2", 0, nil, reconcileGroupRuntimeSecrets(incoming, stored))
-		if err == nil || !strings.Contains(err.Error(), "re-enter the credential brokers") {
+		if err == nil || !strings.Contains(err.Error(), "kafka.brokers.") || !strings.Contains(err.Error(), "the broker list changed") {
 			t.Errorf("%s: save accepted an unmatched broker sentinel (err %v)", name, err)
 		}
 	}

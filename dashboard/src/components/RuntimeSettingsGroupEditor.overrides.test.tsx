@@ -326,9 +326,10 @@ describe('RuntimeSettingsGroupEditor override fields', () => {
     const passwordType = control<HTMLSelectElement>('Password type', 'select')
     setSelect(passwordType, 'digest')
     setSelect(control<HTMLSelectElement>('Include nonce', 'select'), 'true')
+    setSelect(control<HTMLSelectElement>('Include created timestamp', 'select'), 'false')
     setInput(control<HTMLInputElement>('Timestamp TTL (seconds)', 'input'), '300')
     expect(payload()?.soap?.ws_security).toEqual({
-      username_token: { password_type: 'digest', nonce: true },
+      username_token: { password_type: 'digest', nonce: true, created: false },
       timestamp: { ttl_seconds: 300 },
     })
     expect(payload()?.override_fields).toEqual([
@@ -337,6 +338,7 @@ describe('RuntimeSettingsGroupEditor override fields', () => {
       'soap.fault_handling.fail_on_fault',
       'soap.ws_security.username_token.password_type',
       'soap.ws_security.username_token.nonce',
+      'soap.ws_security.username_token.created',
       'soap.ws_security.timestamp.ttl_seconds',
     ])
     // The script's username keeps applying.
@@ -656,6 +658,27 @@ describe('RuntimeSettingsGroupEditor two-state HTTP controls', () => {
     return Array.from(container.querySelectorAll('label')).map(label => (label.querySelector('strong, :scope > span')?.textContent || '').trim())
   }
 
+  it('writes and resets the clear cookies override and disables it under new-user-each-iteration', () => {
+    mount({ group: HTTP_GROUP })
+    clickTab('HTTP Transport')
+    clickTab('Session & Cache')
+    const clearCookies = control<HTMLSelectElement>('Clear cookies each iteration', 'select')
+    expect(clearCookies.disabled).toBe(false)
+    setSelect(clearCookies, 'true')
+    expect(payload()).toEqual({ http: { clear_cookies_per_iteration: true }, override_fields: ['http.clear_cookies_per_iteration'] })
+    click(resetButton('http.clear_cookies_per_iteration')!)
+    expect(payload()?.override_fields ?? []).not.toContain('http.clear_cookies_per_iteration')
+    expect(payload()?.http?.clear_cookies_per_iteration).toBeUndefined()
+
+    act(() => root.unmount())
+    root = createRoot(container)
+    // A new user each iteration starts with an empty jar anyway, so the control is disabled.
+    mount({ group: HTTP_GROUP, scenarioDefault: { browser_emulation: { cache: { new_user_each_iteration: true } } } as RuntimeSettingsOverride })
+    clickTab('HTTP Transport')
+    clickTab('Session & Cache')
+    expect(control<HTMLSelectElement>('Clear cookies each iteration', 'select').disabled).toBe(true)
+  })
+
   it('shows only the three-state cookie, cache and trace context controls in override mode', () => {
     mount({ group: HTTP_GROUP })
     clickTab('HTTP transport')
@@ -827,6 +850,21 @@ describe('RuntimeSettingsGroupEditor pacing and run logic', () => {
     mount({ group: { ...HTTP_GROUP, scriptActions: [] } })
     clickTab('Iteration pacing')
     expect(container.querySelector('[data-testid="pacing-quota-editor"]')).toBeNull()
+  })
+
+  it('writes the AIMD toggle and clamps the headroom ratio to 1', () => {
+    mount({ group: { ...HTTP_GROUP, scriptActions: [{ name: 'chat', type: 'llm_request' } as NonNullable<RuntimeEditorGroup['scriptActions']>[number]] } })
+    clickTab('Iteration Pacing')
+    const aimd = container.querySelector<HTMLSelectElement>('[data-testid="pacing-quota-editor"] select[aria-label*="AIMD"]')!
+    expect(aimd).toBeTruthy()
+    setSelect(aimd, 'true')
+    setInput(control<HTMLInputElement>('Headroom ratio', 'input'), '2')
+    expect(payload()).toEqual({
+      pacing: { quota: { adaptive_aimd: true, headroom_ratio: 1 } },
+      override_fields: ['pacing.quota.adaptive_aimd', 'pacing.quota.headroom_ratio'],
+    })
+    setSelect(aimd, '')
+    expect(payload()).toEqual({ pacing: { quota: { headroom_ratio: 1 } }, override_fields: ['pacing.quota.headroom_ratio'] })
   })
 
   it('offers the LLM quota editor when the host does not know the script actions', () => {

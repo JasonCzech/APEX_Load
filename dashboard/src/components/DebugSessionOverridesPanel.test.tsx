@@ -201,6 +201,25 @@ describe('DebugSessionOverridesPanel', () => {
     expect(latest?.override_fields).toEqual(['http.proxy.password'])
   })
 
+  it('never shows the script HTTP auth password and sends a typed one as an override', async () => {
+    const script: ScriptDefinition = {
+      ...SCRIPT,
+      config: { ...SCRIPT.config, http: { auth: { type: 'basic', username: 'script-user', password: 'script-auth-secret' } } },
+    }
+    await render(<Harness script={script} />)
+    await selectGroup('security_proxy_auth')
+    for (const path of ['http.tls.max_version', 'http.tls.insecure_skip_verify', 'http.auth.type', 'http.auth.username', 'http.auth.token', 'http.auth.domain']) {
+      expect(field(path), path).toBeTruthy()
+    }
+    const password = field('http.auth.password')?.querySelector<HTMLInputElement>('input[type="password"]')
+    expect(password).toBeTruthy()
+    expect(password!.value).toBe('')
+    expect(container.innerHTML).not.toContain('script-auth-secret')
+    await typeInto(password!, 'session-auth-secret')
+    expect(latest?.http?.auth?.password).toBe('session-auth-secret')
+    expect(latest?.override_fields).toEqual(['http.auth.password'])
+  })
+
   it('leaves the Debug-option-owned settings to Debug options', async () => {
     await render(<Harness />)
     await selectGroup('errors_logging_diagnostics')

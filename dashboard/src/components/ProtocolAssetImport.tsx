@@ -40,6 +40,7 @@ import {
   activeProtectedImportSessionId,
   credentialPreservingImportDraftRequiresSave,
 	  earliestImportDraftExpiry,
+  renewedImportDraftExpiry,
   importDraftExpiryStatus,
   invalidateProtectedImportCandidate,
   mergeProtectedParameterizationSelectionIds,
@@ -2369,11 +2370,12 @@ export default function ProtocolAssetImport({ kind, initialFile, initialComparis
     }
     advanceReviewGeneration()
     const scripts = generatedScripts.length ? generatedScripts.map((entry, index) => index === selectedScriptIndex ? updated : entry) : [updated]
+    const renewedExpiry = renewedImportDraftExpiry(result.import_draft_expires_at, importDraftExpiresAt, scripts.length)
     const nextResult = {
       ...result,
       script: scripts[0],
       scripts,
-      ...(importDraftExpiresAt ? { import_draft_expires_at: importDraftExpiresAt } : {}),
+      ...(renewedExpiry ? { import_draft_expires_at: renewedExpiry } : {}),
     } as ProtocolImportResult
     const notice = 'HTTP version choices applied. Run replay validation again before saving normally.'
     // The server moved a credential-free draft's protected candidate to a new
@@ -2392,7 +2394,7 @@ export default function ProtocolAssetImport({ kind, initialFile, initialComparis
       )
       return
     }
-    commitReviewMutation(nextResult, notice, { mutatedScriptIndexes: [selectedScriptIndex] })
+    commitReviewMutation(nextResult, notice, { preserveDraftExpiry: true, mutatedScriptIndexes: [selectedScriptIndex] })
   }
 
   const handleParameterizationApplied = (
@@ -2434,7 +2436,7 @@ export default function ProtocolAssetImport({ kind, initialFile, initialComparis
     commitReviewMutation(
       nextResult,
       'Parameterization updated the draft. Run replay validation again before saving normally.',
-      { preserveProtectedCandidate, mutatedScriptIndexes: [selectedScriptIndex] },
+      { preserveProtectedCandidate, preserveDraftExpiry: true, mutatedScriptIndexes: [selectedScriptIndex] },
     )
   }
 
@@ -3062,7 +3064,7 @@ export default function ProtocolAssetImport({ kind, initialFile, initialComparis
               // The apply re-evaluates the draft: a single-script review shows
               // the result-level preflight first, so it takes the refreshed one.
               const refreshedPreflight = updated.script.metadata?.import?.preserved?.replay_preflight as OpenAPIImportResult['preflight'] | undefined
-              const nextResult = { ...result, ...(refreshedPreflight && scripts.length <= 1 ? { preflight: refreshedPreflight } : {}), script: scripts[0], scripts, secret_binding_requirements: replaceSecretBindingRequirementsForScript(result.secret_binding_requirements, selectedScriptIndex, updated.script, (updated.secret_binding_requirements || []).map(requirement => ({ ...requirement, script_index: selectedScriptIndex }))), import_draft_expires_at: updated.import_draft_expires_at } as ProtocolImportResult
+              const nextResult = { ...result, ...(refreshedPreflight && scripts.length <= 1 ? { preflight: refreshedPreflight } : {}), script: scripts[0], scripts, secret_binding_requirements: replaceSecretBindingRequirementsForScript(result.secret_binding_requirements, selectedScriptIndex, updated.script, (updated.secret_binding_requirements || []).map(requirement => ({ ...requirement, script_index: selectedScriptIndex }))), import_draft_expires_at: renewedImportDraftExpiry(result.import_draft_expires_at, updated.import_draft_expires_at, scripts.length) } as ProtocolImportResult
               const replacedSession = settingsImportSessionId && updated.import_session_id ? updated.import_session_id : ''
               if (replacedSession) {
                 // The server moved the protected candidate to a new session;
@@ -3074,7 +3076,9 @@ export default function ProtocolAssetImport({ kind, initialFile, initialComparis
                 commitReviewMutation(withReplacedProtectedImportSessions(nextResult, new Map([[selectedScriptIndex, replacedSession]]), updated.expires_at), 'Settings applied. Run replay validation again before saving normally.', { preserveProtectedCandidate: true })
                 return
               }
-              commitReviewMutation(nextResult, 'Settings applied. Run replay validation again before saving normally.', { mutatedScriptIndexes: [selectedScriptIndex] })
+              // The apply rotated the draft attestation; its new expiry keeps driving the countdown
+              // and the expired-draft save block.
+              commitReviewMutation(nextResult, 'Settings applied. Run replay validation again before saving normally.', { preserveDraftExpiry: true, mutatedScriptIndexes: [selectedScriptIndex] })
             }}
             settingsDisabled={asyncAPISelectedScriptSaved || Boolean(savedResult && !asyncAPIMultiScript)}
             sharedValues={asyncAPISelectedScriptSaved ? undefined : result.shared_values}

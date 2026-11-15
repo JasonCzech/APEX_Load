@@ -8,7 +8,7 @@ import { afterEach, beforeEach, describe, expect, it, vi } from 'vitest'
 import { TopbarContributionProvider } from '../hooks/TopbarContributionRoot'
 import { type LoadModelTemplate, type StoredScript, type StoredScenario } from '../types'
 import TestHub from './TestHub'
-import { runtimePanelButton } from './runtimeTabs/groupEditorTestNavigation'
+import { runtimePanelButton, shownRuntimeView } from './runtimeTabs/groupEditorTestNavigation'
 import { withScenarioAuthoring } from '../test/scenarioAuthoringFixtures'
 import { ApiError } from '../hooks/apiClient'
 import { duplicateScenarioGroupNameIndexes, scenarioGroupNameAfterScriptSelection } from './scenarioGroupUtils'
@@ -20,7 +20,7 @@ import {
   runtimeSettingsFromForm,
   scenarioFormStateFromStoredScenario,
 } from './scenarioFormModel'
-import { applyEffectiveRuntimeSettingsToGroups, copyRuntimeSettingsForProtocol } from './runtimeSettingsApply'
+import { applyEffectiveRuntimeSettingsToGroupsWithReport, copyRuntimeSettingsForProtocol } from './runtimeSettingsApply'
 import { scenarioAuthoringDraftFromScripts } from './scenarioAuthoringDraft'
 
 ;(globalThis as typeof globalThis & { IS_REACT_ACT_ENVIRONMENT?: boolean }).IS_REACT_ACT_ENVIRONMENT = true
@@ -694,7 +694,7 @@ describe('TestHub', () => {
       },
     ]
 
-    const result = applyEffectiveRuntimeSettingsToGroups(
+    const result = applyEffectiveRuntimeSettingsToGroupsWithReport(
       groups,
       scripts,
       {
@@ -716,7 +716,7 @@ describe('TestHub', () => {
       },
       0,
       [1],
-    )
+    ).groups
 
     expect(result[0].runtimeSettings).toBeUndefined()
     expect(result[1].runtimeSettings).toMatchObject({
@@ -740,7 +740,7 @@ describe('TestHub', () => {
     expect(result[1].runtimeSettings?.base_url).toBeUndefined()
     expect(result[1].iterations).toBeUndefined()
 
-    const emptyProtected = applyEffectiveRuntimeSettingsToGroups(
+    const emptyProtected = applyEffectiveRuntimeSettingsToGroupsWithReport(
       [groups[0], {
         ...groups[1],
         runtimeSettings: { http: { request_timeout_ms: 777 }, log_level: '', auto_transactions: '', env: {}, redaction_rules: [] },
@@ -750,11 +750,11 @@ describe('TestHub', () => {
       undefined,
       0,
       [1],
-    )
+    ).groups
     expect(emptyProtected[1].runtimeSettings?.env).toEqual({})
     expect(emptyProtected[1].runtimeSettings?.redaction_rules).toEqual([])
 
-    const absentProtected = applyEffectiveRuntimeSettingsToGroups(
+    const absentProtected = applyEffectiveRuntimeSettingsToGroupsWithReport(
       [groups[0], {
         ...groups[1],
         runtimeSettings: { http: { request_timeout_ms: 777 }, log_level: '', auto_transactions: '' },
@@ -764,7 +764,7 @@ describe('TestHub', () => {
       undefined,
       0,
       [1],
-    )
+    ).groups
     expect(absentProtected[1].runtimeSettings?.env).toBeUndefined()
     expect(absentProtected[1].runtimeSettings?.redaction_rules).toBeUndefined()
   })
@@ -2575,6 +2575,41 @@ describe('TestHub', () => {
     expect((remainingGroup?.querySelector('input[placeholder="Group 1"]') as HTMLInputElement | null)?.value).toBe('Checkout Flow (#2)')
     await chooseLibraryScriptForGroup()
     expect(container.querySelector('.scenario-script-group-card strong')?.textContent).toBe('Checkout Flow')
+  })
+
+  it('keeps the group and scenario-defaults runtime editors apart across a scope round trip', async () => {
+    await act(async () => {
+      root.render(<TestHub testStatuses={{}} onSelectTest={vi.fn()} />)
+    })
+    await flushPromises()
+    await clickWizardStep('Start')
+    const nameInput = Array.from(container.querySelectorAll('input')).find(input => input.placeholder === 'Scenario name')!
+    await act(async () => { setInputValue(nameInput, 'Scope Round Trip') })
+    await chooseLibraryScriptForGroup()
+    await clickWizardStep('Run settings')
+    await clickRunSettingsTab('Runtime settings')
+    const scope = () => findControlByLabel<HTMLSelectElement>(container, 'Runtime scope', 'select')!
+    const activeEditorTab = () => shownRuntimeView(container)
+    const meanDelay = () => findControlByLabel<HTMLInputElement>(container, 'Mean delay (ms)', 'input')!
+
+    // A group override, edited in the group editor's Think time group.
+    await act(async () => setSelectValue(scope(), '0'))
+    const groupStartTab = activeEditorTab()
+    await clickRunSettingsTab('Think time')
+    await act(async () => setInputValue(meanDelay(), '250'))
+    expect(activeEditorTab()).toBe('think_time')
+
+    // The defaults editor is its own mount: it opens on its own first view and holds no group value.
+    await act(async () => setSelectValue(scope(), 'defaults'))
+    expect(activeEditorTab()).not.toBe('think_time')
+    await clickRunSettingsTab('Think time')
+    expect(meanDelay().value).toBe('')
+
+    // Back on the group, the editor is mounted fresh and the group's value is still there.
+    await act(async () => setSelectValue(scope(), '0'))
+    expect(activeEditorTab()).toBe(groupStartTab)
+    await clickRunSettingsTab('Think time')
+    expect(meanDelay().value).toBe('250')
   })
 
   it('persists script runtime settings from the Runtime settings tab', async () => {

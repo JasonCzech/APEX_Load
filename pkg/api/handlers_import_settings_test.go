@@ -402,12 +402,6 @@ func TestImportSettingsSelectsTLSRequiresAnExplicitTLSValue(t *testing.T) {
 	}
 }
 
-func init() {
-	const viewerGolden = "auth=false global=viewer,editor,project_admin,system_admin project= domain= repo= projectLookup=false domainLookup=false repoLookup=false maxBody=0 featureID="
-	accessRequirementGolden["GET /api/v1/dsl/config-catalog"] = viewerGolden
-	accessRequirementGolden["GET /api/v1/scripts/import/settings/fields"] = viewerGolden
-}
-
 func TestConfigCatalogEndpointAndImportSettingsFields(t *testing.T) {
 	server := NewServer(ServerConfig{})
 
@@ -707,5 +701,104 @@ func TestImportSettingsServedCategoriesForJavaHTTPAndObservability(t *testing.T)
 	// A Diagnostics edit still cannot reach another family's settings.
 	if _, errs := applyImportSettings(kafka, "Diagnostics", []ImportSettingsChange{settingChange("config.kafka.topic", `"orders"`)}); len(errs) == 0 {
 		t.Fatal("a Kafka setting applied under Diagnostics")
+	}
+}
+
+// Every import-scope field of the WebSocket, Database, Network and Appium
+// families applies under the category the settings list serves it with (the
+// one the dashboard sends back) and under its canonical group, and lands at
+// its own path. A served field without a sample here fails, so a new field is
+// covered the day it is added.
+func TestImportSettingsApplyEveryNativeFamilyFieldUnderItsServedCategory(t *testing.T) {
+	samples := map[string]string{
+		"config.websocket.callback_interval_ms": "250",
+		"config.websocket.read_timeout_ms":      "45000",
+		"config.websocket.write_timeout_ms":     "4000",
+		"config.websocket.max_message_size":     "2097152",
+		"config.websocket.subprotocol":          `"graphql-transport-ws"`,
+		"config.websocket.origin":               `"https://app.example.test"`,
+		"config.websocket.compression":          "true",
+		"config.websocket.reconnect":            "false",
+		"config.database.driver":                `"postgres"`,
+		"config.database.dsn":                   `"{{secret.ORDERS_DSN}}"`, // a typed DSN is refused like any credential
+		"config.database.dsn_secret":            `"ORDERS_DSN"`,
+		"config.database.max_open_conns":        "8",
+		"config.database.max_idle_conns":        "4",
+		"config.database.conn_max_lifetime_ms":  "60000",
+		"config.database.query_timeout_ms":      "20000",
+		"config.database.max_rows":              "500",
+		"config.database.read_only":             "true",
+		"config.database.rollback_on_teardown":  "true",
+		"config.network.subprotocol":            `"smtp"`,
+		"config.network.host":                   `"mail.example.test"`,
+		"config.network.port":                   "2525",
+		"config.network.address":                `"127.0.0.1:2525"`,
+		"config.network.timeout_ms":             "3000",
+		"config.network.tls":                    "true",
+		"config.network.username":               `"bind"`,
+		"config.network.password":               `"{{secret.SMTP_PASSWORD}}"`,
+		"config.network.from":                   `"load@example.test"`,
+		"config.network.to":                     `["ops@example.test"]`,
+		"config.network.base_dn":                `"dc=example,dc=test"`,
+		"config.appium.server_url":              `"http://127.0.0.1:4723"`,
+		"config.appium.capabilities":            `{"platformName":"iOS"}`,
+		"config.appium.session_timeout_ms":      "120000",
+		"config.appium.element_timeout_ms":      "20000",
+	}
+	readPath := func(t *testing.T, script *dsl.Script, path string) any {
+		t.Helper()
+		raw, err := json.Marshal(script.Config)
+		if err != nil {
+			t.Fatal(err)
+		}
+		var node any
+		if err := json.Unmarshal(raw, &node); err != nil {
+			t.Fatal(err)
+		}
+		for _, segment := range strings.Split(strings.TrimPrefix(path, "config."), ".") {
+			object, ok := node.(map[string]any)
+			if !ok {
+				return nil
+			}
+			node = object[segment]
+		}
+		return node
+	}
+	for _, protocol := range []string{"websocket", "database", "network", "appium"} {
+		served := 0
+		for _, field := range widenedImportSettingFields(protocol) {
+			if !strings.HasPrefix(field.Path, "config."+protocol+".") {
+				continue
+			}
+			served++
+			sample, ok := samples[field.Path]
+			if !ok {
+				t.Errorf("%s is served for import but has no sample in this test", field.Path)
+				continue
+			}
+			var want any
+			if err := json.Unmarshal([]byte(sample), &want); err != nil {
+				t.Fatal(err)
+			}
+			categories := []string{field.Category}
+			if field.Group != "" && field.Group != field.Category {
+				categories = append(categories, field.Group)
+			}
+			for _, category := range categories {
+				script := settingsTestScript()
+				script.Protocol = protocol
+				updated, errs := applyImportSettings(script, category, []ImportSettingsChange{settingChange(field.Path, sample)})
+				if len(errs) != 0 || updated == nil {
+					t.Errorf("%s under %q: errs=%v", field.Path, category, errs)
+					continue
+				}
+				if got := readPath(t, updated, field.Path); !reflect.DeepEqual(got, want) {
+					t.Errorf("%s under %q landed as %v, want %v", field.Path, category, got, want)
+				}
+			}
+		}
+		if served == 0 {
+			t.Errorf("no %s fields are served for import", protocol)
+		}
 	}
 }

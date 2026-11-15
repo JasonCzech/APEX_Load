@@ -180,7 +180,34 @@ func protectStoredRuntimeOverrideSecrets(scope string, groupIndex int, script *d
 // Deferred [REDACTED] sentinels keep the scenario-scoped name, which is where
 // a previously stored value lives.
 func protectScenarioUpdateRuntimeOverrideSecrets(scope, sealScope string, groupIndex int, overrides *RuntimeSettingsOverride) (*RuntimeSettingsOverride, map[string]string, bool, error) {
+	// A scenario save's rows are the rows its client sent.
+	if err := validateRuntimeOverrideFieldCount(overrides); err != nil {
+		return nil, nil, false, err
+	}
 	return protectRuntimeOverrideSecretsSealing(scope, sealScope, groupIndex, nil, overrides, false, true, false)
+}
+
+// runtimeOverrideFieldsError is an override_fields list the protect step
+// cannot read (an unknown or empty path). It is a request error about the
+// path list, so callers report it as one (runtimeProtectError) rather than
+// as a credential-protection failure.
+type runtimeOverrideFieldsError struct{ err error }
+
+func (e *runtimeOverrideFieldsError) Error() string {
+	return "invalid override_fields: " + e.err.Error()
+}
+
+func (e *runtimeOverrideFieldsError) Unwrap() error { return e.err }
+
+// runtimeProtectError wraps a protect-step failure of one row: an
+// override_fields error is prefixed with the row's place (place), any other
+// failure with the credential context the caller names.
+func runtimeProtectError(place, credentialContext string, err error) error {
+	var fieldsErr *runtimeOverrideFieldsError
+	if errors.As(err, &fieldsErr) {
+		return fmt.Errorf("%s: %w", place, fieldsErr)
+	}
+	return fmt.Errorf("%s: %w", credentialContext, err)
 }
 
 func protectRuntimeOverrideSecretsWithOptions(scope string, groupIndex int, script *dsl.Script, overrides *RuntimeSettingsOverride, rejectExistingRefs, deferRedacted, storedKeyRule bool) (*RuntimeSettingsOverride, map[string]string, bool, error) {
@@ -195,20 +222,18 @@ func protectRuntimeOverrideSecretsSealing(scope, sealScope string, groupIndex in
 // protectRuntimeOverrideSecretsSealing; literalIdentities keeps plain
 // usernames literal (protectPlanEntryRuntimeOverrideSecrets).
 func protectRuntimeOverrideSecretsSealingIdentities(scope, sealScope string, groupIndex int, script *dsl.Script, overrides *RuntimeSettingsOverride, rejectExistingRefs, deferRedacted, storedKeyRule, literalIdentities bool) (*RuntimeSettingsOverride, map[string]string, bool, error) {
-	// Request rows are bounded before any work; a stored row is repaired
-	// whatever its size.
-	if !storedKeyRule {
-		if err := validateRuntimeOverrideFieldCount(overrides); err != nil {
-			return nil, nil, false, err
-		}
-	}
+	// The override_fields bound applies where a client sends a row
+	// (validateRuntimeOverrideFieldCount), not here: this also protects rows
+	// the controller merged itself (a scenario root under a plan entry row, a
+	// stored group row under a Command Center edit), whose combined lists may
+	// exceed the bound without any client having sent that many paths.
 	protected := cloneRuntimeSettings(overrides)
 	if protected == nil {
 		return nil, nil, false, nil
 	}
 	if len(protected.OverrideFields) > 0 {
 		if _, err := normalizeRuntimeOverrideFields(protected.OverrideFields); err != nil {
-			return nil, nil, false, err
+			return nil, nil, false, &runtimeOverrideFieldsError{err: err}
 		}
 		protected = mergeRuntimeSettingsPartial(nil, protected)
 	}
@@ -779,10 +804,9 @@ func applyRuntimeOverridesLayer(script *dsl.Script, overrides *RuntimeSettingsOv
 		script.Config.SOAP = *cloneViaJSON(overrides.SOAP)
 	}
 	if overrides.JavaVuser != nil {
-		// Scenario overrides are authored at execution time and are not covered
-		// by a source-import attestation. Keep strict credential rejection here
-		// even when the durable base script legitimately preserves imported
-		// credential-bearing JVM arguments.
+		// Override JVM arguments get the same structural and process-control
+		// checks as the durable script's (validateJavaVMParameterDisclosureSafety);
+		// a literal credential-like value is accepted like any script value.
 		overrideProbe := &dsl.Script{}
 		overrideProbe.Config.JavaVuser.AdditionalVMParameters =
 			append([]string(nil), overrides.JavaVuser.AdditionalVMParameters...)
@@ -931,10 +955,6 @@ func cloneRuntimeSettings(overrides *RuntimeSettingsOverride) *RuntimeSettingsOv
 		clone.OverrideFields = append([]string(nil), overrides.OverrideFields...)
 	}
 	return &clone
-}
-
-func cloneRuntimeSettingsOverride(overrides *RuntimeSettingsOverride) *RuntimeSettingsOverride {
-	return cloneRuntimeSettings(overrides)
 }
 
 // mergeWebRuntime overlays the non-zero fields of override onto a deep copy of
@@ -1421,12 +1441,29 @@ const maxRuntimeOverrideFields = 1000
 
 // validateRuntimeOverrideFieldCount refuses a request row whose
 // override_fields exceeds maxRuntimeOverrideFields. It is enforced where a
-// client sends a row, never when a stored row is read back.
+// client sends a row (scenario saves, run creation, plan writes, replay and
+// debug starts, Command Center edits), never on a row the controller merged
+// from several layers or read back from storage.
 func validateRuntimeOverrideFieldCount(o *RuntimeSettingsOverride) error {
 	if o == nil || len(o.OverrideFields) <= maxRuntimeOverrideFields {
 		return nil
 	}
 	return fmt.Errorf("override_fields lists %d paths; at most %d are allowed per row", len(o.OverrideFields), maxRuntimeOverrideFields)
+}
+
+// validateCreateTestRuntimeOverrideFieldCounts bounds the run root and group
+// rows a run creation request carries, before they are layered over the
+// scenario's rows.
+func validateCreateTestRuntimeOverrideFieldCounts(req CreateTestRequest) error {
+	if err := validateRuntimeOverrideFieldCount(req.RuntimeSettings); err != nil {
+		return fmt.Errorf("run runtime_settings: %w", err)
+	}
+	for index, group := range req.Groups {
+		if err := validateRuntimeOverrideFieldCount(group.RuntimeSettings); err != nil {
+			return fmt.Errorf("group[%d] runtime_settings: %w", index, err)
+		}
+	}
+	return nil
 }
 
 func normalizeRuntimeOverrideFields(fields []string) ([]string, error) {

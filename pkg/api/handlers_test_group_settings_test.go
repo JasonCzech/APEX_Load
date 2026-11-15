@@ -466,6 +466,60 @@ func TestUpdateTestGroupRuntimeSettingsAppliesPreStart(t *testing.T) {
 	}
 }
 
+// The Command Center dialog sends an Exchange capture edit as a partial row
+// (results.message_detail only). The stored row stays partial and the
+// compiled run keeps the script's own Results siblings.
+func TestUpdateTestGroupRuntimeSettingsPartialResultsRowKeepsScriptSiblings(t *testing.T) {
+	server, _ := newRuntimeOverrideTestServer(t)
+	script := httpScript("script-results", "Results")
+	script.Actions[0].Name = "orders"
+	script.Config.Results = dsl.ResultsConfig{
+		CSVExports:        []dsl.CSVExport{{ID: "calls", FileName: "calls.csv", ActionName: "orders", Columns: []dsl.CSVExportColumn{{Name: "latency", Metric: "latency_ms"}}}},
+		PropertyAnalytics: []dsl.PropertyAnalytics{{Name: "category", Extraction: "category", Values: []string{"one"}}},
+	}
+	server.runner.StoreScript(script)
+	test, err := server.runner.CreateTest(CreateTestRequest{
+		Name:     "Partial results run",
+		Duration: "1m",
+		Groups:   []CreateGroupEntry{{Name: "orders", ScriptID: "script-results", VUsers: 1}},
+	})
+	if err != nil {
+		t.Fatalf("CreateTest: %v", err)
+	}
+	includeResources := false
+	if _, err := server.runner.UpdateTestGroupRuntimeSettings(test.ID, "orders", mustGroupSettingsRevision(t, server.runner, test.ID, "orders"), &RuntimeSettingsOverride{
+		Results:        &dsl.ResultsConfig{MessageDetail: &dsl.MessageDetailConfig{Mode: "off", IncludeResources: &includeResources}},
+		OverrideFields: []string{"results.message_detail"},
+	}, []string{"results"}); err != nil {
+		t.Fatalf("UpdateTestGroupRuntimeSettings: %v", err)
+	}
+
+	view, err := server.runner.GetTestGroupRuntimeSettingsView(test.ID, "orders")
+	if err != nil {
+		t.Fatalf("GetTestGroupRuntimeSettingsView: %v", err)
+	}
+	stored := view.RuntimeSettings
+	if stored == nil || stored.Results == nil || stored.Results.MessageDetail == nil || stored.Results.MessageDetail.Mode != "off" {
+		t.Fatalf("stored group row = %#v, want results.message_detail mode off", stored)
+	}
+	if len(stored.Results.CSVExports) != 0 || len(stored.Results.PropertyAnalytics) != 0 {
+		t.Fatalf("stored group row copied script Results siblings: %#v", stored.Results)
+	}
+	if !reflect.DeepEqual(stored.OverrideFields, []string{"results.message_detail"}) {
+		t.Fatalf("stored override_fields = %v, want [results.message_detail]", stored.OverrideFields)
+	}
+	effective := view.EffectiveSettings
+	if effective == nil || effective.Results == nil {
+		t.Fatalf("effective settings = %#v, want Results", effective)
+	}
+	if !reflect.DeepEqual(effective.Results.CSVExports, script.Config.Results.CSVExports) || !reflect.DeepEqual(effective.Results.PropertyAnalytics, script.Config.Results.PropertyAnalytics) {
+		t.Fatalf("effective Results lost script siblings: %#v", effective.Results)
+	}
+	if detail := effective.Results.MessageDetail; detail == nil || detail.Mode != "off" || detail.IncludeResources == nil || *detail.IncludeResources {
+		t.Fatalf("effective message_detail = %#v, want mode off without resources", detail)
+	}
+}
+
 func TestExecutableGroupEditsInvalidateShakeoutPassAndOverride(t *testing.T) {
 	seedShakeoutEvidence := func(runner *TestRunner, testID string) {
 		runner.mu.Lock()
@@ -1659,6 +1713,17 @@ func TestGroupSettingsEndpointsOverHTTP(t *testing.T) {
 	if conflictRec.Code != http.StatusConflict {
 		t.Fatalf("PATCH on running test status = %d, want 409", conflictRec.Code)
 	}
+	if code := groupSettingsErrorCode(t, conflictRec); code != "not_editable" {
+		t.Fatalf("PATCH on running test code = %q, want not_editable; body=%s", code, conflictRec.Body.String())
+	}
+	// The failed audit row says why, without the error text.
+	failed, err := store.ListAuditEvents(storage.AuditEventFilter{ResourceType: "test", ResourceID: test.ID, Action: "test.runtime_settings.update", Status: "failed", Limit: 10})
+	if err != nil || len(failed) != 1 {
+		t.Fatalf("failed audit events = %d (%v), want 1", len(failed), err)
+	}
+	if failed[0].Details["reason"] != "not_editable" {
+		t.Fatalf("failed audit reason = %#v", failed[0].Details)
+	}
 
 	missing := httptest.NewRequest(http.MethodGet, "/api/v1/tests/"+test.ID+"/groups/Nope/runtime-settings", nil)
 	missingRec := httptest.NewRecorder()
@@ -1766,4 +1831,19 @@ func TestUpdateTestGroupParametersStaleHTTPClientGetsConflict(t *testing.T) {
 	if secondRec.Code != http.StatusConflict {
 		t.Fatalf("stale update = %d, want 409 body=%s", secondRec.Code, secondRec.Body.String())
 	}
+	if code := groupSettingsErrorCode(t, secondRec); code != "revision_conflict" {
+		t.Fatalf("stale update code = %q, want revision_conflict; body=%s", code, secondRec.Body.String())
+	}
+}
+
+func groupSettingsErrorCode(t *testing.T, rec *httptest.ResponseRecorder) string {
+	t.Helper()
+	var body struct {
+		Error string `json:"error"`
+		Code  string `json:"code"`
+	}
+	if err := json.Unmarshal(rec.Body.Bytes(), &body); err != nil || body.Error == "" {
+		t.Fatalf("error body = %s (%v)", rec.Body.String(), err)
+	}
+	return body.Code
 }

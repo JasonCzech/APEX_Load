@@ -44,17 +44,17 @@ export function EventHubsRuntimeSection({ script, sectionIsActive, onSelectSecti
           {/* Laid out in the canonical groups the catalog assigns each field. */}
           <CanonicalSubGroup group="target_identity" heading="Target & identity">
             <div className="form-grid">
-              <label className="full-width"><span>{runtimeConfigFieldDisplayLabel('config.eventhubs.namespace')}</span>
+              <label className="full-width" data-catalog-path="config.eventhubs.namespace"><span>{runtimeConfigFieldDisplayLabel('config.eventhubs.namespace')}</span>
                 <input value={script.config.eventhubs?.namespace || ''} placeholder="contoso.servicebus.windows.net"
                   onChange={e => updateField('config.eventhubs', { ...script.config.eventhubs, namespace: e.target.value })} /></label>
-              <label><span>{runtimeConfigFieldDisplayLabel('config.eventhubs.event_hub')}</span>
+              <label data-catalog-path="config.eventhubs.event_hub"><span>{runtimeConfigFieldDisplayLabel('config.eventhubs.event_hub')}</span>
                 <input value={script.config.eventhubs?.event_hub || ''} placeholder="orders"
                   onChange={e => updateField('config.eventhubs', { ...script.config.eventhubs, event_hub: e.target.value })} /></label>
             </div>
           </CanonicalSubGroup>
           <CanonicalSubGroup group="transport_connections" heading="Transport & connections">
             <div className="form-grid">
-              <label><span>Timeout (ms)</span>
+              <label data-catalog-path="config.eventhubs.timeout_ms"><span>Timeout (ms)</span>
                 <MillisecondsInput valueMs={script.config.eventhubs?.timeout_ms} fallbackMs={5000}
                   onChangeMs={value => updateField('config.eventhubs', { ...script.config.eventhubs, timeout_ms: value ?? 0 })} /></label>
               {(script.config.eventhubs?.consumer_mode === 'processor' || script.config.eventhubs?.processor_max_partitions !== undefined) && (
@@ -67,7 +67,7 @@ export function EventHubsRuntimeSection({ script, sectionIsActive, onSelectSecti
             <div className="form-grid">
               <SelectField label="Authentication" path="config.eventhubs.auth_type" value={script.config.eventhubs?.auth_type} defaultValue="connection_string"
                 onChange={value => updateField('config.eventhubs', { ...script.config.eventhubs, auth_type: value })} />
-              <label><span>{runtimeConfigFieldDisplayLabel('config.eventhubs.connection_string_secret')}</span>
+              <label data-catalog-path="config.eventhubs.connection_string_secret"><span>{runtimeConfigFieldDisplayLabel('config.eventhubs.connection_string_secret')}</span>
                 <input value={script.config.eventhubs?.connection_string_secret || ''} placeholder="eventhubs-primary"
                   onChange={e => updateField('config.eventhubs', { ...script.config.eventhubs, connection_string_secret: e.target.value })} /></label>
               <CredentialField label="Connection string" path="config.eventhubs.connection_string" value={script.config.eventhubs?.connection_string}
@@ -76,18 +76,18 @@ export function EventHubsRuntimeSection({ script, sectionIsActive, onSelectSecti
           </CanonicalSubGroup>
           <CanonicalSubGroup group="protocol_behavior_session" heading="Protocol behavior & session">
             <div className="form-grid">
-              <label className="checkbox-label">
+              <label className="checkbox-label" data-catalog-path="config.eventhubs.mock">
                 <input type="checkbox" checked={script.config.eventhubs?.mock ?? false}
                   onChange={e => updateField('config.eventhubs', { ...script.config.eventhubs, mock: e.target.checked })} />
                 <span>{runtimeConfigFieldDisplayLabel('config.eventhubs.mock')}</span>
               </label>
-              <label><span>{runtimeConfigFieldDisplayLabel('config.eventhubs.partition_key')}</span>
+              <label data-catalog-path="config.eventhubs.partition_key"><span>{runtimeConfigFieldDisplayLabel('config.eventhubs.partition_key')}</span>
                 <input value={script.config.eventhubs?.partition_key || ''} placeholder="{{customer_id}}"
                   onChange={e => updateField('config.eventhubs', { ...script.config.eventhubs, partition_key: e.target.value })} /></label>
-              <label><span>{runtimeConfigFieldDisplayLabel('config.eventhubs.partition_id')}</span>
+              <label data-catalog-path="config.eventhubs.partition_id"><span>{runtimeConfigFieldDisplayLabel('config.eventhubs.partition_id')}</span>
                 <input value={script.config.eventhubs?.partition_id || ''} placeholder="0"
                   onChange={e => updateField('config.eventhubs', { ...script.config.eventhubs, partition_id: e.target.value })} /></label>
-              <label><span>{runtimeConfigFieldDisplayLabel('config.eventhubs.consumer_group')}</span>
+              <label data-catalog-path="config.eventhubs.consumer_group"><span>{runtimeConfigFieldDisplayLabel('config.eventhubs.consumer_group')}</span>
                 <input value={script.config.eventhubs?.consumer_group || ''} placeholder="$Default"
                   onChange={e => updateField('config.eventhubs', { ...script.config.eventhubs, consumer_group: e.target.value })} /></label>
               <SelectField label="Observer start position" path="config.eventhubs.start_position" value={script.config.eventhubs?.start_position} defaultValue="latest"
@@ -212,24 +212,24 @@ export function GrpcRuntimeSection({ script, sectionIsActive, onSelectSection, o
           {/* Laid out in the canonical groups the catalog assigns each field. */}
           <CanonicalSubGroup group="target_identity" heading="Target & identity">
             <div className="form-grid">
-              <label><span>{runtimeConfigFieldDisplayLabel('config.grpc.authority')}</span>
+              <label data-catalog-path="config.grpc.authority"><span>{runtimeConfigFieldDisplayLabel('config.grpc.authority')}</span>
                 <input value={script.config.grpc?.authority || ''}
                   onChange={e => updateField('config.grpc', { ...script.config.grpc, authority: e.target.value })} placeholder="api.example.com" /></label>
             </div>
           </CanonicalSubGroup>
           <CanonicalSubGroup group="transport_connections" heading="Transport & connections">
             <div className="form-grid">
-              <label><span>Timeout (ms)</span>
+              <label data-catalog-path="config.grpc.timeout_ms"><span>Timeout (ms)</span>
                 <MillisecondsInput valueMs={script.config.grpc?.timeout_ms} fallbackMs={30000}
                   onChangeMs={value => updateField('config.grpc', { ...script.config.grpc, timeout_ms: value ?? 0 })} /></label>
-              <label><span>{runtimeConfigFieldDisplayLabel('config.grpc.max_recv_msg_size')}</span>
+              <label data-catalog-path="config.grpc.max_recv_msg_size"><span>{runtimeConfigFieldDisplayLabel('config.grpc.max_recv_msg_size')}</span>
                 <input type="number" value={script.config.grpc?.max_recv_msg_size || 4194304}
                   onChange={e => updateField('config.grpc', { ...script.config.grpc, max_recv_msg_size: Number(e.target.value) })} /></label>
             </div>
           </CanonicalSubGroup>
           <CanonicalSubGroup group="security_proxy_auth" heading="Security, proxy & auth">
             <div className="form-grid">
-              <label className="checkbox-label">
+              <label className="checkbox-label" data-catalog-path="config.grpc.plain_text">
                 <input type="checkbox" checked={script.config.grpc?.plain_text ?? false}
                   onChange={e => updateField('config.grpc', { ...script.config.grpc, plain_text: e.target.checked })} />
                 <span>{runtimeConfigFieldDisplayLabel('config.grpc.plain_text')}</span>
@@ -238,13 +238,13 @@ export function GrpcRuntimeSection({ script, sectionIsActive, onSelectSection, o
           </CanonicalSubGroup>
           <CanonicalSubGroup group="protocol_behavior_session" heading="Protocol behavior & session">
             <div className="form-grid">
-              <label className="checkbox-label">
+              <label className="checkbox-label" data-catalog-path="config.grpc.use_reflection">
                 {/* The gRPC adapter enables reflection only when use_reflection is true. */}
                 <input type="checkbox" checked={script.config.grpc?.use_reflection ?? false}
                   onChange={e => updateField('config.grpc', { ...script.config.grpc, use_reflection: e.target.checked })} />
                 <span>{runtimeConfigFieldDisplayLabel('config.grpc.use_reflection')}</span>
               </label>
-              <label className="full-width"><span>Proto files</span>
+              <label className="full-width" data-catalog-path="config.grpc.proto_files"><span>Proto files</span>
                 <input value={(script.config.grpc?.proto_files || []).join(', ')}
                   onChange={e => updateField('config.grpc', { ...script.config.grpc, proto_files: e.target.value.split(',').map(value => value.trim()).filter(Boolean) })}
                   placeholder="contracts/orders.proto, contracts/common.proto" /></label>

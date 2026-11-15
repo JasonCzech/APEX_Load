@@ -3,9 +3,11 @@ package engine
 import (
 	"bytes"
 	"context"
+	"fmt"
 	"log/slog"
 	"strings"
 	"testing"
+	"time"
 
 	"github.com/jasonczech/apexload/pkg/dsl"
 )
@@ -16,10 +18,13 @@ import (
 func TestWarnStrayControlFlowDedupes(t *testing.T) {
 	var buf bytes.Buffer
 	logger := slog.New(slog.NewTextHandler(&buf, nil))
+	// The dedupe set is process-wide, so each run (-count above 1) needs its
+	// own probe name.
+	probe := fmt.Sprintf("StrayDedupeProbe%d", time.Now().UnixNano())
 	for i := 0; i < 5; i++ {
-		warnStrayControlFlow(logger, "StrayDedupeProbe", "actions")
+		warnStrayControlFlow(logger, probe, "actions")
 	}
-	if got := strings.Count(buf.String(), "StrayDedupeProbe"); got != 1 {
+	if got := strings.Count(buf.String(), probe); got != 1 {
 		t.Fatalf("stray-control-flow warning emitted %d times, want 1 (deduped)", got)
 	}
 }

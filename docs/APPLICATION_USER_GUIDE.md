@@ -552,9 +552,12 @@ A group or scenario log override that does not set `log.redact_run_evidence` kee
 script's (or scenario's) choice; only an explicit off turns it off. The setting never fails
 a run: when a script carries more credential values than the redaction matcher holds (about
 100,000 values or 16 MB of them), the run proceeds without redacting those script values,
-secret-store values stay redacted, and the run says so: Command Center shows a note naming
-the affected groups while the run is live, the run report lists a redaction warning for them
-(local and distributed runs), and a replay or a pre-run shakeout returns the same warning.
+secret-store values stay redacted, and the run says so. Once the run starts an affected
+group, Command Center shows a note on the run that names the groups ("Run-evidence redaction
+of script values was not applied for ...") and says secret-store values remain redacted. The
+note stays on the run after it ends, on the controller that ran it, until that controller
+restarts. The run report lists a redaction warning for those groups (local and distributed
+runs), and a replay or a pre-run shakeout returns the same warning.
 
 A credential typed into a group, scenario, run or debug override is stored as a run secret
 and is hidden like a project secret. Because a screenshot or a raw browser HAR cannot be
@@ -1067,7 +1070,9 @@ A scenario brings together:
   its Playwright locale, timezone, storage state, HTTP credentials, proxy, HAR capture
   and diagnostics there too; its geolocation, client certificates and observer
   sessions, like every script's run blocks, are edited on the script. A queued run's
-  settings dialog changes neither environment variables nor redaction rules.
+  settings dialog changes neither environment variables nor redaction rules. Run logic
+  blocks show here read-only; edit them in the script's Run logic
+  (see [scope decisions](RUNTIME_SETTINGS_PARITY.md#run-logic-blocks-are-edited-in-the-script)).
 - **Placement** — which generators, regions, or load zones run each group, including
   weighted distribution across zones.
 - **Application and release** — the scenario is assigned to the workspace's application
@@ -1137,6 +1142,9 @@ scenario).
    unless the scenario is assigned to other releases of that application; then you
    choose, with the assigned ones marked.
 3. Apply any run-time overrides (base URL, environment values, data-pool selections).
+   Global run settings has quick-edit cards for the run defaults; every other runtime
+   setting is under **All runtime settings** in a group's **Edit settings** (see
+   [scope decisions](RUNTIME_SETTINGS_PARITY.md#new-test-run-defaults-are-quick-edit-cards)).
    Monitor bindings, criteria, Elastic and Dynatrace capture and trace context are
    under **Monitoring for this run**, folded unless one needs attention.
 4. Choose to start now or schedule a start time. If something blocks the launch, each
@@ -1151,6 +1159,15 @@ scenario).
    under [Project limits & quotas](#/settings?setting=limits) or to approve it as an
    execution plan run.
 5. Start.
+
+A queued run's page shows **Effective runtime settings**: the settings each group will run
+with, in the runtime settings editor's groups, each marked with where its value comes from
+(**Group override**, **Scenario default**, **Script value** or **Engine default**). A project
+secret reference shows the secret's name, and other credentials stay masked. Where the
+script values are not known, as in a finished run's report, manifest and archive, the block
+reads **Runtime overrides** and lists what the run's overrides set. How overrides from
+the scenario, its groups, a run and a plan entry combine is described in the
+[runtime override rows reference](RUNTIME_SETTINGS_PARITY.md#runtime-override-rows).
 
 Three things can happen between "start" and "running":
 
@@ -1373,8 +1390,9 @@ coordinated unit. A typical release-qualification plan runs one after another:
 Each plan's card lists its entries in run order with what each does if it fails.
 **Run** starts the plan; **More** holds Edit, Schedules, Approvals and Delete. In the
 editor each entry is one row: its scenario, what happens if it fails (stop the plan, or
-continue with the next) and whether it is enabled. Two scenarios with the same name
-show their reference keys.
+continue with the next), whether it is enabled, and a **Runtime settings** action that
+opens the entry's runtime overrides. Two scenarios with the same name show their
+reference keys.
 
 ### When A Plan Is Over The VUser Limit
 
@@ -1412,6 +1430,17 @@ overrides replaces each whole section it carries (for example all of pacing) and
 scenario's other sections. An
 entry with no runtime settings, or an empty `runtime_overrides` object, runs with the
 scenario's defaults unchanged.
+
+**Runtime settings** on an entry's row opens **Entry runtime overrides**, the same runtime
+settings editor the scenario uses, with the scenario's runtime defaults as what each field
+inherits. Set only the fields this entry should change, then **Apply to entry** and save the plan. A group's
+own runtime settings still win for that group where they set a value. Credentials in an
+entry must be project secret references (`{{secret.NAME}}`), because a plan stores and
+shows its entries as written: a typed password, token or URL credential is refused when
+the plan is saved. An entry saved before this rule can show masked credential values;
+replace each with a reference or clear it before saving. The
+[runtime override rows reference](RUNTIME_SETTINGS_PARITY.md#runtime-override-rows) has
+the full rules.
 
 An entry's data pool overrides replace the scenario's binding for the same alias; the
 scenario's other bindings, its live tables included, stay as the scenario sets them.

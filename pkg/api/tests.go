@@ -1601,11 +1601,9 @@ func (tr *TestRunner) DeleteTestDurable(id string) (bool, error) {
 	deleted, removed, err := tr.deleteTestDurable(id)
 	if deleted && len(removed.names) > 0 {
 		// Retire the governed runtime credentials only this run referenced,
-		// serialized with run creation in the project so a run created from
-		// the same scenario cannot persist a reference in between.
-		releaseProjectMutation := tr.acquireProjectTestMutation(removed.projectID)
-		tr.retireRuntimeOverrideSecrets(removed.projectID, removed.names, "test", removed.id, systemTestCreationActor("controller:test-delete"), "test_deleted", nil)
-		releaseProjectMutation()
+		// holding the project's gate exclusively so a run created from the
+		// same scenario cannot persist a reference in between.
+		tr.retireRuntimeOverrideSecretsFenced(removed.projectID, removed.names, "test", removed.id, systemTestCreationActor("controller:test-delete"), "test_deleted", nil)
 	}
 	return deleted, err
 }

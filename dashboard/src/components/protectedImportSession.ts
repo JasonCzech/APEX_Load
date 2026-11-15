@@ -153,6 +153,16 @@ export function earliestImportDraftExpiry(values: readonly (string | null)[] | u
 		.sort((left, right) => Date.parse(left) - Date.parse(right))[0]
 }
 
+/**
+ * The review's draft expiry after a mutation of one script renewed that script's draft: the
+ * returned expiry for a single-script review, else the earlier of the review's and the returned
+ * one, since the other scripts' drafts were not renewed.
+ */
+export function renewedImportDraftExpiry(current: string | undefined, returned: string | undefined, scriptCount: number): string | undefined {
+  if (scriptCount <= 1) return returned || undefined
+  return earliestImportDraftExpiry([current ?? null, returned ?? null])
+}
+
 export function importDraftExpiryStatus(
   raw: string | undefined,
   now = Date.now(),

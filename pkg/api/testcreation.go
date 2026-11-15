@@ -1015,6 +1015,11 @@ func (tr *TestRunner) createTestWithIDAndTermAttempt(req CreateTestRequest, broa
 	// by leaseTerm below; a stale creator never installs after losing that term.
 	releaseProjectMutation := tr.acquireProjectTestMutation(test.ProjectID)
 	defer releaseProjectMutation()
+	// The run was compiled before it took the gate: a retirement that ran in
+	// between may have removed a governed credential its rows reference.
+	if err := tr.rejectRetiredRuntimeSecretReferences(test); err != nil {
+		return nil, err
+	}
 	// First fence the immutable build before reserving a reference sequence. No
 	// provider or test-store mutation occurs until the same lease/content identity
 	// has won twice around that off-lock sequence reservation.
@@ -1324,6 +1329,9 @@ func (tr *TestRunner) revisionSourceTestLocked(req *CreateTestRequest) (*Managed
 }
 
 func (tr *TestRunner) buildManagedTestLocked(req CreateTestRequest, id string, status string) (*ManagedTest, error) {
+	if err := validateCreateTestRuntimeOverrideFieldCounts(req); err != nil {
+		return nil, err
+	}
 	dataPoolsExplicit := req.DataPools != nil
 	revisionSource, err := tr.revisionSourceTestLocked(&req)
 	if err != nil {
@@ -1348,6 +1356,9 @@ func (tr *TestRunner) buildManagedTestLocked(req CreateTestRequest, id string, s
 		scenario, ok := tr.scenarios[req.ScenarioID]
 		if !ok {
 			return nil, fmt.Errorf("scenario not found: %s", req.ScenarioID)
+		}
+		if err := storedScenarioRuntimeSettingsUsable(scenario); err != nil {
+			return nil, err
 		}
 		scenarioProjectID = normalizeProjectID(scenario.ProjectID)
 		req = createTestRequestFromScenarioRevision(req, scenario, revisionSource)
@@ -1631,7 +1642,7 @@ func (tr *TestRunner) buildManagedTestLocked(req CreateTestRequest, id string, s
 	}
 	protectedRuntimeSettings, _, err := protectRootRuntime(id, -1, nil, effectiveRuntimeSettings, false)
 	if err != nil {
-		return nil, fmt.Errorf("protect test runtime credentials: %w", err)
+		return nil, runtimeProtectError("run runtime_settings", "protect test runtime credentials", err)
 	}
 
 	applicationID, releaseID, err := resolveCreateTestReleaseContextWithEvidence(projectID, req.ApplicationID, req.ReleaseID, status, req.releaseContextEvidence)
@@ -3242,11 +3253,11 @@ func (tr *TestRunner) compileManagedTestGroupForModeWithRevisionLocked(index int
 	}
 	protectedRootSettings, rootRuntimeSecretValues, err := protectRootRuntime(runtimeScope, -1, &scriptCopy, runtimeSettings, true)
 	if err != nil {
-		return TestGroup{}, engine.GroupConfig{}, fmt.Errorf("group[%d]: protect root runtime credentials: %w", index, err)
+		return TestGroup{}, engine.GroupConfig{}, runtimeProtectError(fmt.Sprintf("group[%d]: root runtime_settings", index), fmt.Sprintf("group[%d]: protect root runtime credentials", index), err)
 	}
 	protectedGroupSettings, groupRuntimeSecretValues, err := protectRuntimeOverrideSecrets(runtimeScope, index, &scriptCopy, group.RuntimeSettings, true)
 	if err != nil {
-		return TestGroup{}, engine.GroupConfig{}, fmt.Errorf("group[%d]: protect group runtime credentials: %w", index, err)
+		return TestGroup{}, engine.GroupConfig{}, runtimeProtectError(fmt.Sprintf("group[%d] runtime_settings", index), fmt.Sprintf("group[%d]: protect group runtime credentials", index), err)
 	}
 	executionRuntimeSettings := mergeRuntimeSettings(protectedRootSettings, protectedGroupSettings)
 	if effectiveIterations != nil {

@@ -77,7 +77,7 @@ test('HTTP/3 authoring: QUIC settings, field validation, capability note and the
     const runtime = await openConnectionSettings(page)
 
     // Exact HTTP/3: the capability note follows what this controller reports.
-    await runtime.locator('label').filter({ has: page.locator('span', { hasText: /^HTTP Version$/ }) }).locator('select').selectOption('3')
+    await runtime.locator('label').filter({ has: page.locator('span', { hasText: /^HTTP version$/ }) }).locator('select').selectOption('3')
     await expect(runtime.locator('.http3-execution-note')).toContainText(capabilities.http_runtime.http3.exact ? 'enabled on this controller' : 'not enabled on this installation')
     const quic = runtime.getByRole('group', { name: 'QUIC (HTTP/3)' })
     await expect(quic).toBeVisible()
@@ -118,8 +118,8 @@ test('HTTP/3 authoring: QUIC settings, field validation, capability note and the
     // A custom proxy keeps requests on TCP: the panel is disabled with the
     // reason, and exact HTTP/3 is refused at the version field.
     await runtime.getByRole('tab', { name: /^Proxy/ }).click()
-    await runtime.locator('label').filter({ has: page.locator('span', { hasText: /^Proxy Mode$/ }) }).locator('select').selectOption('custom')
-    await runtime.locator('label').filter({ has: page.locator('span', { hasText: /^Proxy URL$/ }) }).locator('input').fill('http://proxy.example:3128')
+    await runtime.locator('label').filter({ has: page.locator('span', { hasText: /^Proxy mode$/ }) }).locator('select').selectOption('custom')
+    await runtime.locator('label').filter({ has: page.locator('span', { hasText: /^Proxy server URL$/ }) }).locator('input').fill('http://proxy.example:3128')
     await runtime.getByRole('tab', { name: /^Connection/ }).click()
     // A disabled fieldset disables every control in it.
     await expect(quic).toHaveAttribute('disabled', '')

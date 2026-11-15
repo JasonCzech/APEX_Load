@@ -886,11 +886,6 @@ func wrapSOAPOperation(body, operation string) string {
 	return fmt.Sprintf("<%s>%s</%s>", operation, body, operation)
 }
 
-func buildSecurityHeaderXML(security soapSecurityConfig, now time.Time, nonceGenerator func() ([]byte, error)) (string, error) {
-	wire, _, err := buildSecurityHeaders(security, now, nonceGenerator)
-	return wire, err
-}
-
 // buildSecurityHeaders returns the wire header and its evidence copy, built
 // from the same Nonce/Created values (a secret-store PasswordDigest's Nonce is
 // withheld in the evidence copy).
@@ -1136,16 +1131,6 @@ func (s *SOAP) applyDefaults(action *protocol.Action) {
 		if s.defaultCharset != "" {
 			charset = s.defaultCharset
 		}
-	}
-	applySOAPDefaultsWithDefaultHeaders(action, version, charset, defaultHeaders, defaultHeaderList)
-}
-
-func applySOAPDefaults(action *protocol.Action, version, charset string) {
-	var defaultHeaders map[string]string
-	var defaultHeaderList protocol.HeaderList
-	if action != nil && action.ResolvedDefaultHeaders {
-		defaultHeaders = action.DefaultHeaders
-		defaultHeaderList = action.DefaultHeaderList
 	}
 	applySOAPDefaultsWithDefaultHeaders(action, version, charset, defaultHeaders, defaultHeaderList)
 }

@@ -132,7 +132,7 @@ func TestImportSettingsEveryServedFieldIsAccepted(t *testing.T) {
 				script.Protocol = protocol
 				draft, errs := applyImportSettings(script, f.Category, []ImportSettingsChange{{Path: f.Path, Value: raw}})
 				for key, message := range errs {
-					if message == "This field is not editable in this category" || strings.HasPrefix(message, "Enter a valid") || message == "One or more settings have an invalid type" {
+					if message == "This field is not editable in this category" || message == "This setting cannot be changed during import" || message == "Unknown setting path" || strings.HasPrefix(message, "Enter a valid") || message == "One or more settings have an invalid type" || message == "This setting has an invalid type" {
 						t.Fatalf("%s=%s under %q refused: %s: %s", f.Path, raw, f.Category, key, message)
 					}
 				}

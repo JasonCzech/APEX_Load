@@ -22650,6 +22650,7 @@ export interface operations {
                   "ref_key"?: string;
                   "resource_baseline"?: boolean;
                   "runtime_settings"?: (Record<string, unknown>) | null;
+                  "runtime_settings_issues"?: Array<string>;
                   "scenario_mode"?: string;
                   "script_shakeout"?: boolean;
                   "start_delay"?: string;
@@ -22776,6 +22777,7 @@ export interface operations {
                 }) | null;
               }) | null;
               "id": string;
+              "ignored_runtime_fields"?: Array<string>;
               "joint_evidence"?: ({
                 "dimensions": Array<string>;
                 "population": string;
@@ -23140,6 +23142,7 @@ export interface operations {
                   "write_timeout_ms"?: number;
                 }) | null;
               }) | null;
+              "runtime_settings_issues"?: Array<string>;
               "scenario_mode"?: string;
               "schedules"?: Array<({
                 "analysis_policy_selections"?: unknown;
@@ -27175,6 +27178,7 @@ export interface operations {
                   "web_runtime"?: (Record<string, unknown>) | null;
                   "websocket"?: (Record<string, unknown>) | null;
                 }) | null;
+                "runtime_settings_issues"?: Array<string>;
                 "scenario_mode"?: string;
                 "script_shakeout"?: boolean;
                 "start_delay"?: string;
@@ -27337,6 +27341,7 @@ export interface operations {
               }) | null;
             }) | null;
             "id": string;
+            "ignored_runtime_fields"?: Array<string>;
             "joint_evidence"?: ({
               "dimensions": Array<string>;
               "population": string;
@@ -27866,6 +27871,7 @@ export interface operations {
                 "write_timeout_ms"?: number;
               }) | null;
             }) | null;
+            "runtime_settings_issues"?: Array<string>;
             "scenario_mode"?: string;
             "schedules"?: Array<({
               "analysis_policy_selections"?: unknown;
@@ -28700,6 +28706,7 @@ export interface operations {
                   "web_runtime"?: (Record<string, unknown>) | null;
                   "websocket"?: (Record<string, unknown>) | null;
                 }) | null;
+                "runtime_settings_issues"?: Array<string>;
                 "scenario_mode"?: string;
                 "script_shakeout"?: boolean;
                 "start_delay"?: string;
@@ -28862,6 +28869,7 @@ export interface operations {
               }) | null;
             }) | null;
             "id": string;
+            "ignored_runtime_fields"?: Array<string>;
             "joint_evidence"?: ({
               "dimensions": Array<string>;
               "population": string;
@@ -29391,6 +29399,7 @@ export interface operations {
                 "write_timeout_ms"?: number;
               }) | null;
             }) | null;
+            "runtime_settings_issues"?: Array<string>;
             "scenario_mode"?: string;
             "schedules"?: Array<({
               "analysis_policy_selections"?: unknown;
@@ -36655,6 +36664,7 @@ export interface operations {
       "200": {
         content: {
           "application/json": {
+            "capabilities": Array<string>;
             "fields": Array<{
               "clear_only"?: boolean;
               "default"?: unknown;
@@ -47006,6 +47016,7 @@ export interface operations {
                 "transactions"?: Record<string, (Record<string, unknown>) | null>;
               }) | null>;
               "id": string;
+              "ignored_runtime_fields"?: Array<string>;
               "joint_evidence"?: ({
                 "dimensions": Array<string>;
                 "population": string;
@@ -50465,6 +50476,7 @@ export interface operations {
                   "web_runtime"?: (Record<string, unknown>) | null;
                   "websocket"?: (Record<string, unknown>) | null;
                 }) | null;
+                "runtime_settings_issues"?: Array<string>;
                 "scenario_mode"?: string;
                 "script_shakeout"?: boolean;
                 "start_delay"?: string;
@@ -50627,6 +50639,7 @@ export interface operations {
               }) | null;
             }) | null;
             "id": string;
+            "ignored_runtime_fields"?: Array<string>;
             "joint_evidence"?: ({
               "dimensions": Array<string>;
               "population": string;
@@ -51156,6 +51169,7 @@ export interface operations {
                 "write_timeout_ms"?: number;
               }) | null;
             }) | null;
+            "runtime_settings_issues"?: Array<string>;
             "scenario_mode"?: string;
             "schedules"?: Array<({
               "analysis_policy_selections"?: unknown;
@@ -58187,6 +58201,7 @@ export interface operations {
               }) | null>;
             }) | null>;
             "id": string;
+            "ignored_runtime_fields"?: Array<string>;
             "joint_evidence"?: ({
               "dimensions": Array<string>;
               "population": string;
@@ -91000,6 +91015,7 @@ export interface operations {
                 "transactions"?: Record<string, (Record<string, unknown>) | null>;
               }) | null>;
               "id": string;
+              "ignored_runtime_fields"?: Array<string>;
               "joint_evidence"?: ({
                 "dimensions": Array<string>;
                 "population": string;
@@ -105945,6 +105961,7 @@ export interface operations {
                   "web_runtime"?: (Record<string, unknown>) | null;
                   "websocket"?: (Record<string, unknown>) | null;
                 }) | null;
+                "runtime_settings_issues"?: Array<string>;
                 "scenario_mode"?: string;
                 "script_shakeout"?: boolean;
                 "start_delay"?: string;
@@ -106107,6 +106124,7 @@ export interface operations {
               }) | null;
             }) | null;
             "id": string;
+            "ignored_runtime_fields"?: Array<string>;
             "joint_evidence"?: ({
               "dimensions": Array<string>;
               "population": string;
@@ -106636,6 +106654,7 @@ export interface operations {
                 "write_timeout_ms"?: number;
               }) | null;
             }) | null;
+            "runtime_settings_issues"?: Array<string>;
             "scenario_mode"?: string;
             "schedules"?: Array<({
               "analysis_policy_selections"?: unknown;
@@ -107755,6 +107774,7 @@ export interface operations {
                   "write_timeout_ms"?: number;
                 }) | null;
               }) | null;
+              "runtime_settings_issues"?: Array<string>;
               "scenario_mode"?: string;
               "script_shakeout"?: boolean;
               "start_delay"?: string;
@@ -114807,6 +114827,7 @@ export interface operations {
               }) | null>;
             }) | null>;
             "id": string;
+            "ignored_runtime_fields"?: Array<string>;
             "joint_evidence"?: ({
               "dimensions": Array<string>;
               "population": string;
@@ -128328,6 +128349,7 @@ export interface operations {
                   "groups": Array<Record<string, unknown>>;
                   "history"?: Array<(Record<string, unknown>) | null>;
                   "id": string;
+                  "ignored_runtime_fields"?: Array<string>;
                   "joint_evidence"?: (Record<string, unknown>) | null;
                   "live_metrics"?: (Record<string, unknown>) | null;
                   "monitor_bindings"?: (Record<string, unknown>) | null;
@@ -128486,6 +128508,11 @@ export interface operations {
         };
       };
       "403": {
+        content: {
+          "application/json": components["schemas"]["ErrorResponse"];
+        };
+      };
+      "409": {
         content: {
           "application/json": components["schemas"]["ErrorResponse"];
         };
@@ -129003,6 +129030,11 @@ export interface operations {
         };
       };
       "404": {
+        content: {
+          "application/json": components["schemas"]["ErrorResponse"];
+        };
+      };
+      "409": {
         content: {
           "application/json": components["schemas"]["ErrorResponse"];
         };
@@ -143500,6 +143532,7 @@ export interface operations {
               }) | null>;
             }) | null>;
             "id": string;
+            "ignored_runtime_fields"?: Array<string>;
             "joint_evidence"?: ({
               "dimensions": Array<string>;
               "population": string;
@@ -164472,6 +164505,7 @@ export interface operations {
                 "transactions"?: Record<string, (Record<string, unknown>) | null>;
               }) | null>;
               "id": string;
+              "ignored_runtime_fields"?: Array<string>;
               "joint_evidence"?: ({
                 "dimensions": Array<string>;
                 "population": string;
@@ -167363,6 +167397,7 @@ export interface operations {
                 "transactions"?: Record<string, (Record<string, unknown>) | null>;
               }) | null>;
               "id": string;
+              "ignored_runtime_fields"?: Array<string>;
               "joint_evidence"?: ({
                 "dimensions": Array<string>;
                 "population": string;
@@ -170254,6 +170289,7 @@ export interface operations {
                 "transactions"?: Record<string, (Record<string, unknown>) | null>;
               }) | null>;
               "id": string;
+              "ignored_runtime_fields"?: Array<string>;
               "joint_evidence"?: ({
                 "dimensions": Array<string>;
                 "population": string;
@@ -173145,6 +173181,7 @@ export interface operations {
                 "transactions"?: Record<string, (Record<string, unknown>) | null>;
               }) | null>;
               "id": string;
+              "ignored_runtime_fields"?: Array<string>;
               "joint_evidence"?: ({
                 "dimensions": Array<string>;
                 "population": string;
@@ -176036,6 +176073,7 @@ export interface operations {
                 "transactions"?: Record<string, (Record<string, unknown>) | null>;
               }) | null>;
               "id": string;
+              "ignored_runtime_fields"?: Array<string>;
               "joint_evidence"?: ({
                 "dimensions": Array<string>;
                 "population": string;
@@ -183372,6 +183410,7 @@ export interface operations {
               }) | null>;
             }) | null>;
             "id": string;
+            "ignored_runtime_fields"?: Array<string>;
             "joint_evidence"?: ({
               "dimensions": Array<string>;
               "population": string;
@@ -217450,6 +217489,7 @@ export interface operations {
               }) | null>;
             }) | null>;
             "id": string;
+            "ignored_runtime_fields"?: Array<string>;
             "joint_evidence"?: ({
               "dimensions": Array<string>;
               "population": string;
@@ -228122,6 +228162,7 @@ export interface operations {
                   "web_runtime"?: (Record<string, unknown>) | null;
                   "websocket"?: (Record<string, unknown>) | null;
                 }) | null;
+                "runtime_settings_issues"?: Array<string>;
                 "scenario_mode"?: string;
                 "script_shakeout"?: boolean;
                 "start_delay"?: string;
@@ -228284,6 +228325,7 @@ export interface operations {
               }) | null;
             }) | null;
             "id": string;
+            "ignored_runtime_fields"?: Array<string>;
             "joint_evidence"?: ({
               "dimensions": Array<string>;
               "population": string;
@@ -228813,6 +228855,7 @@ export interface operations {
                 "write_timeout_ms"?: number;
               }) | null;
             }) | null;
+            "runtime_settings_issues"?: Array<string>;
             "scenario_mode"?: string;
             "schedules"?: Array<({
               "analysis_policy_selections"?: unknown;

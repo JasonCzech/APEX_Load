@@ -362,33 +362,33 @@ export function JmsRuntimeSection({ script, sectionIsActive, onSelectSection, on
           {/* Laid out in the canonical groups the catalog assigns each field. */}
           <CanonicalSubGroup group="target_identity" heading="Target & identity">
             <div className="form-grid">
-              <label className="full-width"><span>{runtimeConfigFieldDisplayLabel('config.jms.broker_url')}</span>
+              <label className="full-width" data-catalog-path="config.jms.broker_url"><span>{runtimeConfigFieldDisplayLabel('config.jms.broker_url')}</span>
                 <input value={script.config.jms?.broker_url || ''} placeholder="tcps://broker.example.com:55443"
                   onChange={e => patchJms({ broker_url: e.target.value })} /></label>
-              <label><span>{runtimeConfigFieldDisplayLabel('config.jms.client_id')}</span>
+              <label data-catalog-path="config.jms.client_id"><span>{runtimeConfigFieldDisplayLabel('config.jms.client_id')}</span>
                 <input value={script.config.jms?.client_id || ''} placeholder="apexload-{{fn.uuid()}}"
                   onChange={e => patchJms({ client_id: e.target.value })} /></label>
               {jmsProvider === 'solace' && (
-                <label><span>{runtimeConfigFieldDisplayLabel('config.jms.message_vpn')}</span>
+                <label data-catalog-path="config.jms.message_vpn"><span>{runtimeConfigFieldDisplayLabel('config.jms.message_vpn')}</span>
                   <input value={script.config.jms?.message_vpn || ''} placeholder="default"
                     onChange={e => patchJms({ message_vpn: e.target.value })} />
                   <small className="form-hint">{JMS_MESSAGE_VPN_HELP}</small></label>
               )}
-              <label><span>{runtimeConfigFieldDisplayLabel('config.jms.destination')}</span>
+              <label data-catalog-path="config.jms.destination"><span>{runtimeConfigFieldDisplayLabel('config.jms.destination')}</span>
                 <input value={script.config.jms?.destination || ''} placeholder="orders.in"
                   onChange={e => patchJms({ destination: e.target.value })} /></label>
             </div>
           </CanonicalSubGroup>
           <CanonicalSubGroup group="transport_connections" heading="Transport & connections">
             <div className="form-grid">
-              <label><span>{runtimeConfigFieldDisplayLabel('config.jms.timeout_ms', { short: true })}</span>
+              <label data-catalog-path="config.jms.timeout_ms"><span>{runtimeConfigFieldDisplayLabel('config.jms.timeout_ms', { short: true })}</span>
                 <MillisecondsInput valueMs={script.config.jms?.timeout_ms} fallbackMs={5000}
                   onChangeMs={value => patchJms({ timeout_ms: value ?? 0 })} /></label>
             </div>
           </CanonicalSubGroup>
           <CanonicalSubGroup group="security_proxy_auth" heading="Security, proxy & auth">
             <div className="form-grid">
-              <label><span>{runtimeConfigFieldDisplayLabel('config.jms.username')}</span>
+              <label data-catalog-path="config.jms.username"><span>{runtimeConfigFieldDisplayLabel('config.jms.username')}</span>
                 <input value={script.config.jms?.username || ''}
                   onChange={e => patchJms({ username: e.target.value })} /></label>
               <CredentialField label="Password" path="config.jms.password" value={script.config.jms?.password}
@@ -396,13 +396,13 @@ export function JmsRuntimeSection({ script, sectionIsActive, onSelectSection, on
             </div>
             <h5>Broker TLS</h5>
             <div className="form-grid">
-              <label><span>{runtimeConfigFieldDisplayLabel('config.jms.tls.ca_cert_secret')}</span>
+              <label data-catalog-path="config.jms.tls.ca_cert_secret"><span>{runtimeConfigFieldDisplayLabel('config.jms.tls.ca_cert_secret')}</span>
                 <input autoComplete="off" spellCheck={false} value={script.config.jms?.tls?.ca_cert_secret || ''} placeholder="jms-broker-ca"
                   onChange={e => patchJms({ tls: { ...script.config.jms?.tls, ca_cert_secret: e.target.value } })} /></label>
-              <label><span>{runtimeConfigFieldDisplayLabel('config.jms.tls.trust_store_ref')}</span>
+              <label data-catalog-path="config.jms.tls.trust_store_ref"><span>{runtimeConfigFieldDisplayLabel('config.jms.tls.trust_store_ref')}</span>
                 <input value={script.config.jms?.tls?.trust_store_ref || ''} placeholder="truststore.jks"
                   onChange={e => patchJms({ tls: { ...script.config.jms?.tls, trust_store_ref: e.target.value } })} /></label>
-              <label className="checkbox-label">
+              <label className="checkbox-label" data-catalog-path="config.jms.tls.insecure_skip_verify">
                 <input type="checkbox" checked={script.config.jms?.tls?.insecure_skip_verify ?? false}
                   onChange={e => patchJms({ tls: { ...script.config.jms?.tls, insecure_skip_verify: e.target.checked } })} />
                 <span>{runtimeConfigFieldDisplayLabel('config.jms.tls.insecure_skip_verify')}</span>
@@ -411,7 +411,7 @@ export function JmsRuntimeSection({ script, sectionIsActive, onSelectSection, on
           </CanonicalSubGroup>
           <CanonicalSubGroup group="protocol_behavior_session" heading="Protocol behavior & session">
             <div className="form-grid">
-              <label className="checkbox-label">
+              <label className="checkbox-label" data-catalog-path="config.jms.mock">
                 {/* The JMS adapter treats an unset mock as off (real broker). */}
                 <input type="checkbox" checked={script.config.jms?.mock ?? false}
                   onChange={e => patchJms({ mock: e.target.checked })} />
@@ -419,11 +419,11 @@ export function JmsRuntimeSection({ script, sectionIsActive, onSelectSection, on
               </label>
               <SelectField label="Destination type" path="config.jms.destination_type" value={script.config.jms?.destination_type} defaultValue="queue"
                 onChange={value => patchJms({ destination_type: value })} />
-              <label><span>{runtimeConfigFieldDisplayLabel('config.jms.reply_to')}</span>
+              <label data-catalog-path="config.jms.reply_to"><span>{runtimeConfigFieldDisplayLabel('config.jms.reply_to')}</span>
                 <input value={script.config.jms?.reply_to || ''} placeholder="orders.reply"
                   onChange={e => patchJms({ reply_to: e.target.value })} /></label>
               {jmsProvider === 'servicebus' && (
-                <label><span>{runtimeConfigFieldDisplayLabel('config.jms.subscription')}</span>
+                <label data-catalog-path="config.jms.subscription"><span>{runtimeConfigFieldDisplayLabel('config.jms.subscription')}</span>
                   <input value={script.config.jms?.subscription || ''} placeholder="orders-workers"
                     onChange={e => patchJms({ subscription: e.target.value })} /></label>
               )}

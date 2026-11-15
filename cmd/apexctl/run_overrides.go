@@ -2,6 +2,7 @@ package main
 
 import (
 	"bytes"
+	"encoding"
 	"encoding/json"
 	"errors"
 	"fmt"
@@ -12,8 +13,9 @@ import (
 	"reflect"
 	"regexp"
 	"slices"
+	"sort"
+	"strconv"
 	"strings"
-	"sync/atomic"
 	"unicode"
 
 	"github.com/jasonczech/apexload/pkg/credential"
@@ -140,10 +142,10 @@ func parseEnvAssignment(raw string) (string, string, bool) {
 
 // cliRuntimeSettingsOverride mirrors the controller's RuntimeSettingsOverride
 // (pkg/api/runner.go), which the CLI cannot import. It is used to check the
-// JSON's types and to find the credentials it carries; the controller receives
-// the operator's JSON object as written, so a field this copy lacks still
-// reaches it. TestCLIRuntimeSettingsOverrideMirrorsControllerFields keeps the
-// field sets equal.
+// JSON's types and field names and to find the credentials it carries; the
+// controller receives the operator's JSON object as written.
+// TestCLIRuntimeSettingsOverrideMirrorsControllerFields keeps the field sets
+// equal.
 type cliRuntimeSettingsOverride struct {
 	Results          *dsl.ResultsConfig           `json:"results,omitempty"`
 	WebSocket        *dsl.WebSocketConfig         `json:"websocket,omitempty"`
@@ -207,53 +209,124 @@ type cliRuntimeOverrides struct {
 	// controller as the created run's runtime_settings.
 	raw    json.RawMessage
 	parsed cliRuntimeSettingsOverride
-	// unknownField names a field this apexctl does not know. The controller
-	// ignores fields it does not know, as it does for every API client, so
-	// the run still starts; runTest warns about it.
-	unknownField string
+	// unknownFields are the paths of the fields this apexctl does not know,
+	// kept only under --allow-unknown-runtime-overrides (otherwise they are
+	// refused). A controller that does not know a field refuses the create
+	// (an older one ignores it), so runTest warns about each one.
+	unknownFields []string
+	// unvaluedFields are the override_fields entries the object gives no
+	// value: the controller copies that absence, so the run clears the
+	// script's value there, and runTest says so.
+	unvaluedFields []string
 	// credentials are the credential values the overrides carry; the
 	// controller stores them as platform secrets, and the CLI keeps them out
 	// of everything it prints.
 	credentials []string
 }
 
+// runtimeOverrideSource is what the run flags gave for the overrides. A flag
+// counts as given when it is on the command line, whatever its value, so a
+// blank value is refused instead of read as "no overrides".
+type runtimeOverrideSource struct {
+	inline       string
+	inlineGiven  bool
+	path         string
+	pathGiven    bool
+	allowUnknown bool
+}
+
 const runtimeOverrideReservedSecretPrefix = "APEX_RUNTIME_OVERRIDE_"
+
+// maxRuntimeOverridesBytes bounds a --runtime-overrides(-file) value; a
+// runtime settings object is a few kilobytes.
+const maxRuntimeOverridesBytes = 4 << 20
+
+// runtimeOverridesStdin is where --runtime-overrides-file - reads from.
+var runtimeOverridesStdin io.Reader = os.Stdin
 
 var cliRuntimeOverrideSecretReferencePattern = regexp.MustCompile(`\{\{\s*secret\.\s*(` + engine.LogicalSecretNameInputPattern + `)\s*\}\}`)
 var cliRuntimeOverrideExactSecretPattern = regexp.MustCompile(`^\{\{\s*secret\.(` + engine.LogicalSecretNameInputPattern + `)\s*\}\}$`)
-var cliUnknownJSONFieldPattern = regexp.MustCompile(`json: unknown field "([^"]*)"`)
 
-// loadRuntimeOverrides reads --runtime-overrides or --runtime-overrides-file.
-// It returns nil when neither flag was given.
-func loadRuntimeOverrides(inline, path string) (*cliRuntimeOverrides, error) {
-	inlineSet := strings.TrimSpace(inline) != ""
-	pathSet := strings.TrimSpace(path) != ""
-	if inlineSet && pathSet {
+// loadRuntimeOverrides reads --runtime-overrides or --runtime-overrides-file
+// (a path of - reads standard input). It returns nil when neither flag was
+// given.
+func loadRuntimeOverrides(source runtimeOverrideSource) (*cliRuntimeOverrides, error) {
+	if source.inlineGiven && source.pathGiven {
 		return nil, fmt.Errorf("use --runtime-overrides or --runtime-overrides-file, not both")
 	}
 	flagName := "--runtime-overrides"
-	data := []byte(inline)
-	if pathSet {
+	var data []byte
+	switch {
+	case source.pathGiven:
 		flagName = "--runtime-overrides-file"
+		path := strings.TrimSpace(source.path)
+		if path == "" {
+			return nil, fmt.Errorf("--runtime-overrides-file needs a path (- reads standard input); omit the flag for no overrides")
+		}
 		var err error
-		data, err = os.ReadFile(strings.TrimSpace(path))
-		if err != nil {
+		if data, err = readRuntimeOverridesInput(path); err != nil {
 			return nil, fmt.Errorf("read %s: %w", flagName, err)
 		}
-	} else if !inlineSet {
+	case source.inlineGiven:
+		if strings.TrimSpace(source.inline) == "" {
+			return nil, fmt.Errorf("--runtime-overrides is empty; give a JSON object ({} for no overrides) or omit the flag")
+		}
+		if len(source.inline) > maxRuntimeOverridesBytes {
+			return nil, fmt.Errorf("--runtime-overrides exceeds %d bytes", maxRuntimeOverridesBytes)
+		}
+		data = []byte(source.inline)
+	default:
 		return nil, nil
 	}
-	overrides, err := parseRuntimeOverridesJSON(data)
+	overrides, err := parseRuntimeOverridesJSONWithOptions(data, source.allowUnknown)
 	if err != nil {
 		return nil, fmt.Errorf("invalid %s: %w", flagName, err)
 	}
 	return overrides, nil
 }
 
-// parseRuntimeOverridesJSON decodes a runtime settings override object as
-// the controller decodes a run's runtime_settings (fields it does not know
-// are ignored), and refuses what the controller would refuse for a new run.
+// readRuntimeOverridesInput reads an overrides file, or standard input for
+// -, up to maxRuntimeOverridesBytes.
+func readRuntimeOverridesInput(path string) ([]byte, error) {
+	var reader io.Reader
+	if path == "-" {
+		reader = runtimeOverridesStdin
+	} else {
+		file, err := os.Open(path)
+		if err != nil {
+			return nil, err
+		}
+		defer file.Close()
+		reader = file
+	}
+	data, err := io.ReadAll(io.LimitReader(reader, maxRuntimeOverridesBytes+1))
+	if err != nil {
+		return nil, err
+	}
+	if len(data) > maxRuntimeOverridesBytes {
+		return nil, fmt.Errorf("the runtime overrides exceed %d bytes", maxRuntimeOverridesBytes)
+	}
+	return data, nil
+}
+
+// parseRuntimeOverridesJSON is parseRuntimeOverridesJSONWithOptions refusing
+// fields this apexctl does not know.
 func parseRuntimeOverridesJSON(data []byte) (*cliRuntimeOverrides, error) {
+	return parseRuntimeOverridesJSONWithOptions(data, false)
+}
+
+// parseRuntimeOverridesJSONWithOptions decodes a runtime settings override
+// object and refuses what the controller would refuse for a new run. A field
+// this apexctl does not know is refused, with every such path listed, before
+// anything is uploaded: a controller that does not know it either refuses the
+// create (400 naming the path) or, before it checked keys, ignores it and
+// starts the run without it. allowUnknown keeps them (for a newer controller)
+// and records them for a warning.
+func parseRuntimeOverridesJSONWithOptions(data []byte, allowUnknown bool) (*cliRuntimeOverrides, error) {
+	if bytes.HasPrefix(data, []byte{0xFF, 0xFE}) || bytes.HasPrefix(data, []byte{0xFE, 0xFF}) {
+		return nil, fmt.Errorf("the runtime overrides are UTF-16 encoded; save them as UTF-8")
+	}
+	data = bytes.TrimPrefix(data, []byte{0xEF, 0xBB, 0xBF})
 	trimmed := bytes.TrimSpace(data)
 	if len(trimmed) == 0 || trimmed[0] != '{' {
 		return nil, fmt.Errorf("runtime overrides must be a JSON object")
@@ -261,25 +334,16 @@ func parseRuntimeOverridesJSON(data []byte) (*cliRuntimeOverrides, error) {
 	var parsed cliRuntimeSettingsOverride
 	decoder := json.NewDecoder(bytes.NewReader(trimmed))
 	if err := decoder.Decode(&parsed); err != nil {
-		return nil, err
+		return nil, cliRuntimeOverridesDecodeError(err)
 	}
 	if _, err := decoder.Token(); !errors.Is(err, io.EOF) {
 		return nil, fmt.Errorf("runtime overrides must be a single JSON object")
 	}
 	var compacted bytes.Buffer
 	if err := json.Compact(&compacted, trimmed); err != nil {
-		return nil, err
+		return nil, cliRuntimeOverridesDecodeError(err)
 	}
 	overrides := &cliRuntimeOverrides{raw: json.RawMessage(compacted.Bytes()), parsed: parsed}
-
-	strict := json.NewDecoder(bytes.NewReader(trimmed))
-	strict.DisallowUnknownFields()
-	var probe cliRuntimeSettingsOverride
-	if err := strict.Decode(&probe); err != nil {
-		if match := cliUnknownJSONFieldPattern.FindStringSubmatch(err.Error()); len(match) == 2 {
-			overrides.unknownField = match[1]
-		}
-	}
 
 	for _, field := range parsed.OverrideFields {
 		if strings.TrimSpace(field) == "" {
@@ -289,20 +353,239 @@ func parseRuntimeOverridesJSON(data []byte) (*cliRuntimeOverrides, error) {
 	// The controller owns the APEX_RUNTIME_OVERRIDE_* secret names it gives
 	// credentials typed into runtime settings; naming one would point this
 	// run at another run's credential. Both the decoded settings (what the
-	// controller inspects) and the JSON as written are checked.
+	// controller inspects) and the JSON as written (unknown fields included)
+	// are checked.
 	reEncoded, err := json.Marshal(parsed)
 	if err != nil {
-		return nil, fmt.Errorf("inspect runtime secret references")
+		return nil, fmt.Errorf("inspect runtime secret references: %w", err)
 	}
 	if reservedRuntimeOverrideSecretReference(reEncoded) || reservedRuntimeOverrideSecretReference(trimmed) {
 		return nil, fmt.Errorf("runtime overrides cannot name reserved internal secret references; use a configured project secret with a non-reserved name")
 	}
+	var document map[string]any
+	if err := json.Unmarshal(trimmed, &document); err != nil {
+		return nil, cliRuntimeOverridesDecodeError(err)
+	}
+	if unknown := cliUnknownRuntimeOverrideFields(document); len(unknown) > 0 {
+		if !allowUnknown {
+			return nil, fmt.Errorf("runtime overrides have fields this apexctl does not know: %s; check their spelling, or pass --allow-unknown-runtime-overrides to send them to a newer controller", strings.Join(unknown, ", "))
+		}
+		overrides.unknownFields = unknown
+	}
+	overrides.unvaluedFields = cliUnvaluedOverrideFields(&parsed, document)
 	credentials, err := runtimeOverrideCredentials(&parsed)
 	if err != nil {
 		return nil, err
 	}
 	overrides.credentials = credentials
 	return overrides, nil
+}
+
+// cliRuntimeOverridesDecodeError words a JSON decode error by the field path
+// and the JSON kinds, without the Go types of this copy of the controller's
+// settings. Other errors (a dsl type's own message) are returned as they are.
+func cliRuntimeOverridesDecodeError(err error) error {
+	var typeErr *json.UnmarshalTypeError
+	if errors.As(err, &typeErr) {
+		field := strings.TrimSpace(typeErr.Field)
+		if field == "" {
+			field = "the value"
+		}
+		return fmt.Errorf("%s must be %s (got %s)", field, cliJSONKindName(typeErr.Type), typeErr.Value)
+	}
+	var syntaxErr *json.SyntaxError
+	if errors.As(err, &syntaxErr) {
+		return fmt.Errorf("not valid JSON at byte %d: %s", syntaxErr.Offset, strings.TrimPrefix(syntaxErr.Error(), "json: "))
+	}
+	if errors.Is(err, io.ErrUnexpectedEOF) {
+		return fmt.Errorf("not valid JSON: the object is incomplete")
+	}
+	return err
+}
+
+// cliJSONKindName names the JSON kind a Go type is decoded from.
+func cliJSONKindName(t reflect.Type) string {
+	if t == nil {
+		return "another kind of value"
+	}
+	for t.Kind() == reflect.Pointer {
+		t = t.Elem()
+	}
+	switch t.Kind() {
+	case reflect.Bool:
+		return "true or false"
+	case reflect.Int, reflect.Int8, reflect.Int16, reflect.Int32, reflect.Int64:
+		return "a whole number"
+	case reflect.Uint, reflect.Uint8, reflect.Uint16, reflect.Uint32, reflect.Uint64:
+		return "a whole number of zero or more"
+	case reflect.Float32, reflect.Float64:
+		return "a number"
+	case reflect.String:
+		return "a string"
+	case reflect.Slice, reflect.Array:
+		return "a list"
+	case reflect.Map, reflect.Struct:
+		return "an object"
+	}
+	return "another kind of value"
+}
+
+var (
+	cliJSONUnmarshalerType = reflect.TypeOf((*json.Unmarshaler)(nil)).Elem()
+	cliTextUnmarshalerType = reflect.TypeOf((*encoding.TextUnmarshaler)(nil)).Elem()
+)
+
+// cliUnknownRuntimeOverrideFields lists, sorted, the paths of the object's
+// fields that cliRuntimeSettingsOverride does not define, at any depth
+// (http.request_timeout, think_time.typ). Keys match a field's JSON name as
+// encoding/json matches them (case-insensitively); map keys are free, and a
+// type that decodes itself is not looked into.
+func cliUnknownRuntimeOverrideFields(document map[string]any) []string {
+	var unknown []string
+	cliCollectUnknownJSONFields(reflect.TypeOf(cliRuntimeSettingsOverride{}), document, "", &unknown)
+	sort.Strings(unknown)
+	return unknown
+}
+
+func cliCollectUnknownJSONFields(t reflect.Type, value any, path string, unknown *[]string) {
+	for t.Kind() == reflect.Pointer {
+		t = t.Elem()
+	}
+	if t.Kind() == reflect.Interface || reflect.PointerTo(t).Implements(cliJSONUnmarshalerType) || reflect.PointerTo(t).Implements(cliTextUnmarshalerType) {
+		return
+	}
+	join := func(key string) string {
+		if path == "" {
+			return key
+		}
+		return path + "." + key
+	}
+	switch t.Kind() {
+	case reflect.Struct:
+		object, ok := value.(map[string]any)
+		if !ok {
+			return
+		}
+		for key, child := range object {
+			field, ok := cliJSONStructField(t, key)
+			if !ok {
+				*unknown = append(*unknown, join(key))
+				continue
+			}
+			cliCollectUnknownJSONFields(field.Type, child, join(key), unknown)
+		}
+	case reflect.Map:
+		object, ok := value.(map[string]any)
+		if !ok {
+			return
+		}
+		for key, child := range object {
+			cliCollectUnknownJSONFields(t.Elem(), child, join(key), unknown)
+		}
+	case reflect.Slice, reflect.Array:
+		list, ok := value.([]any)
+		if !ok {
+			return
+		}
+		for index, child := range list {
+			cliCollectUnknownJSONFields(t.Elem(), child, join(strconv.Itoa(index)), unknown)
+		}
+	}
+}
+
+// cliJSONStructField finds the field encoding/json decodes key into: an exact
+// JSON name first, then one equal under case folding, looking into embedded
+// structs without a JSON name as encoding/json does.
+func cliJSONStructField(t reflect.Type, key string) (reflect.StructField, bool) {
+	var folded *reflect.StructField
+	var visit func(reflect.Type) (reflect.StructField, bool)
+	visit = func(structType reflect.Type) (reflect.StructField, bool) {
+		for index := 0; index < structType.NumField(); index++ {
+			field := structType.Field(index)
+			tag := field.Tag.Get("json")
+			if tag == "-" {
+				continue
+			}
+			name, _, _ := strings.Cut(tag, ",")
+			if field.Anonymous && name == "" {
+				embedded := field.Type
+				for embedded.Kind() == reflect.Pointer {
+					embedded = embedded.Elem()
+				}
+				if embedded.Kind() == reflect.Struct {
+					if found, ok := visit(embedded); ok {
+						return found, true
+					}
+					continue
+				}
+			}
+			if field.PkgPath != "" {
+				continue
+			}
+			if name == "" {
+				name = field.Name
+			}
+			if name == key {
+				return field, true
+			}
+			if folded == nil && strings.EqualFold(name, key) {
+				match := field
+				folded = &match
+			}
+		}
+		return reflect.StructField{}, false
+	}
+	if found, ok := visit(t); ok {
+		return found, true
+	}
+	if folded != nil {
+		return *folded, true
+	}
+	return reflect.StructField{}, false
+}
+
+// cliUnvaluedOverrideFields lists the override_fields entries the object
+// gives no value at or under. The controller copies such an absence into the
+// run (applyConfigOverrideField), clearing the script's value; that is how a
+// field is cleared, so it is reported, not refused. A listed whole env with no
+// env entries applies nothing and is not listed.
+func cliUnvaluedOverrideFields(o *cliRuntimeSettingsOverride, document map[string]any) []string {
+	if o == nil || len(o.OverrideFields) == 0 {
+		return nil
+	}
+	var given []string
+	var walk func(path string, node any)
+	walk = func(path string, node any) {
+		given = append(given, cliCanonicalOverrideField(path))
+		if object, ok := node.(map[string]any); ok {
+			for key, child := range object {
+				walk(path+"."+key, child)
+			}
+		}
+	}
+	for key, value := range document {
+		if key != "override_fields" {
+			walk(key, value)
+		}
+	}
+	var unvalued []string
+	for _, raw := range o.OverrideFields {
+		field := cliCanonicalOverrideField(raw)
+		if field == "env" || slices.Contains(unvalued, field) {
+			continue
+		}
+		valued := false
+		for _, path := range given {
+			if path == field || (!cliOverrideFieldIsMapKey(field) && strings.HasPrefix(path, field+".")) {
+				valued = true
+				break
+			}
+		}
+		if !valued {
+			unvalued = append(unvalued, field)
+		}
+	}
+	return unvalued
 }
 
 func reservedRuntimeOverrideSecretReference(payload []byte) bool {
@@ -1215,7 +1498,9 @@ func validateRuntimeOverridesWithFlags(overrides *cliRuntimeOverrides, args runA
 // runtimeOverrideServiceAccountWarning warns, when apexctl authenticates with
 // an API key (a service account on the controller) and the overrides carry a
 // credential literal, that the controller refuses to create platform secrets
-// for a service account, so the create fails after the script upload.
+// for a service account, so the create fails after the script upload (the
+// uploaded script is then deleted). It is a warning, not a refusal: in an
+// auth-bypass development controller a key may not resolve to a service account.
 // A bearer token can belong to a person, so it is not warned about.
 func runtimeOverrideServiceAccountWarning(args runArgs) string {
 	if args.runtimeOverrides == nil || len(args.runtimeOverrides.credentials) == 0 || strings.TrimSpace(args.apiKey) == "" {
@@ -1226,131 +1511,144 @@ func runtimeOverrideServiceAccountWarning(args runArgs) string {
 
 // withRuntimeOverrideCredentialRedaction keeps the overrides' credentials out
 // of CLI output. They become platform secrets on the controller, so they are
-// registered as platform-managed values, not script-sourced ones.
-func withRuntimeOverrideCredentialRedaction(rc *engine.RedactionConfig, overrides *cliRuntimeOverrides) *engine.RedactionConfig {
+// registered as platform-managed values, not script-sourced ones. A
+// credential that cannot be registered (the redaction value limits) is an
+// error: apexctl would otherwise print it.
+func withRuntimeOverrideCredentialRedaction(rc *engine.RedactionConfig, overrides *cliRuntimeOverrides) (*engine.RedactionConfig, error) {
 	if overrides == nil || len(overrides.credentials) == 0 {
-		return rc
+		return rc, nil
 	}
-	if rc == nil {
-		var err error
-		if rc, err = engine.NewRedactionConfig(nil); err != nil {
-			return nil
+	withCredentials, err := engine.WithSecretValueRedactionChecked(rc, overrides.credentials)
+	if err != nil {
+		return nil, fmt.Errorf("the runtime overrides' credentials cannot be kept out of apexctl output: %w; reference project secrets with {{secret.NAME}} instead", err)
+	}
+	return withCredentials, nil
+}
+
+// runtimeOverridesNeedPartialContract reports overrides the controller must
+// apply field by field: a non-empty override_fields list.
+func runtimeOverridesNeedPartialContract(settings json.RawMessage) bool {
+	var sent struct {
+		OverrideFields []string `json:"override_fields"`
+	}
+	return json.Unmarshal(settings, &sent) == nil && len(sent.OverrideFields) > 0
+}
+
+// cliRuntimeOverrideSectionAliases are the sections a controller may report
+// a given top-level key under (a legacy alias and its section).
+var cliRuntimeOverrideSectionAliases = map[string][]string{
+	"iterations":        {"run_logic"},
+	"auto_transactions": {"run_logic"},
+	"log_level":         {"log"},
+	"browser":           {"browser_config"},
+	"browser_config":    {"browser"},
+}
+
+// runtimeOverridesEchoProblem checks the runtime_settings a create-test
+// response reports against the overrides sent, by presence only: values come
+// back masked, sealed or canonicalized. With override_fields the response
+// must carry override_fields (a controller without it applies every section
+// given whole, and refuses a listed field it does not know). Without them,
+// every section apexctl knows and gave a value must come back (a controller
+// without a section drops it). It returns "" when the response confirms the
+// overrides.
+func runtimeOverridesEchoProblem(settings json.RawMessage, echoed map[string]json.RawMessage) string {
+	var sent map[string]json.RawMessage
+	if err := json.Unmarshal(settings, &sent); err != nil {
+		return ""
+	}
+	if runtimeOverridesNeedPartialContract(settings) {
+		var fields []string
+		if raw, ok := echoed["override_fields"]; ok {
+			_ = json.Unmarshal(raw, &fields)
+		}
+		if len(fields) == 0 {
+			return "it reported no override_fields, so it would replace each section given whole instead of only the listed fields"
+		}
+		return ""
+	}
+	known := reflect.TypeOf(cliRuntimeSettingsOverride{})
+	var dropped []string
+	for key, raw := range sent {
+		if key == "override_fields" || !cliJSONValueGiven(raw) {
+			continue
+		}
+		if _, ok := cliJSONStructField(known, key); !ok {
+			continue
+		}
+		present := false
+		for _, name := range append([]string{key}, cliRuntimeOverrideSectionAliases[key]...) {
+			if _, ok := echoed[name]; ok {
+				present = true
+				break
+			}
+		}
+		if !present {
+			dropped = append(dropped, key)
 		}
 	}
-	if withCredentials, err := engine.WithSecretValueRedactionChecked(rc, overrides.credentials); err == nil {
-		return withCredentials
+	if len(dropped) == 0 {
+		return ""
 	}
-	return rc
+	sort.Strings(dropped)
+	return "it did not report " + strings.Join(dropped, ", ") + " in the run's runtime settings, so the run would start without them"
 }
 
-// attachRuntimeOverridesToClient makes the client's create-test request
-// carry the overrides as the run's runtime_settings.
-func attachRuntimeOverridesToClient(client *ApiClient, overrides *cliRuntimeOverrides) error {
-	if client == nil || overrides == nil {
-		return nil
-	}
-	base, err := url.Parse(client.BaseURL)
-	if err != nil {
-		return fmt.Errorf("parse controller URL: %w", err)
-	}
-	httpClient := http.Client{}
-	if client.Client != nil {
-		httpClient = *client.Client
-	}
-	transport := httpClient.Transport
-	if transport == nil {
-		transport = http.DefaultTransport
-	}
-	httpClient.Transport = &runtimeSettingsTransport{
-		base:       transport,
-		createPath: strings.TrimRight(base.Path, "/") + "/api/v1/tests",
-		settings:   overrides.raw,
-	}
-	client.Client = &httpClient
-	return nil
-}
-
-// runtimeSettingsTransport adds runtime_settings to the create-test request
-// body (POST {controller}/api/v1/tests, including a same-origin 307/308
-// replay of it). Every other request passes through unchanged.
-type runtimeSettingsTransport struct {
-	base       http.RoundTripper
-	createPath string
-	settings   json.RawMessage
-	// refusedStatus is the status of a create-test response that refused the
-	// request carrying the overrides (400 or 403), 0 otherwise.
-	refusedStatus atomic.Int32
-}
-
-func (t *runtimeSettingsTransport) RoundTrip(req *http.Request) (*http.Response, error) {
-	if !t.isCreateTest(req) {
-		return t.base.RoundTrip(req)
-	}
-	var body []byte
-	if req.Body != nil {
-		var err error
-		body, err = io.ReadAll(req.Body)
-		req.Body.Close()
-		if err != nil {
-			return nil, fmt.Errorf("attach runtime overrides: read create-test request: %w", err)
-		}
-	}
-	var fields map[string]json.RawMessage
-	if err := json.Unmarshal(body, &fields); err != nil || fields == nil {
-		return nil, fmt.Errorf("attach runtime overrides: create-test request is not a JSON object")
-	}
-	if _, exists := fields["runtime_settings"]; exists {
-		return nil, fmt.Errorf("attach runtime overrides: create-test request already has runtime_settings")
-	}
-	fields["runtime_settings"] = t.settings
-	rewritten, err := json.Marshal(fields)
-	if err != nil {
-		return nil, fmt.Errorf("attach runtime overrides: %w", err)
-	}
-	out := req.Clone(req.Context())
-	out.Body = io.NopCloser(bytes.NewReader(rewritten))
-	out.ContentLength = int64(len(rewritten))
-	out.GetBody = func() (io.ReadCloser, error) { return io.NopCloser(bytes.NewReader(rewritten)), nil }
-	resp, err := t.base.RoundTrip(out)
-	if err == nil && resp != nil && (resp.StatusCode == http.StatusBadRequest || resp.StatusCode == http.StatusForbidden) {
-		t.refusedStatus.Store(int32(resp.StatusCode))
-	}
-	return resp, err
-}
-
-// classifyRuntimeOverrideCreateRefusal makes a run error from a controller
-// that refused (400 or 403) the create-test request carrying the runtime
-// overrides a configuration error (exit 2): the controller refuses what the
-// operator asked for, such as an unknown override_fields path, a value mixing
-// a literal with a secret reference, or a service account's typed credential,
-// and retrying will not help. Other errors keep their classification.
-func classifyRuntimeOverrideCreateRefusal(client *ApiClient, err error) error {
-	if err == nil || client == nil || client.Client == nil {
-		return err
-	}
-	transport, ok := client.Client.Transport.(*runtimeSettingsTransport)
-	if !ok || transport.refusedStatus.Load() == 0 {
-		return err
-	}
-	var configurationErr *cliConfigurationError
-	if errors.As(err, &configurationErr) {
-		return err
-	}
-	return &cliConfigurationError{cause: err}
-}
-
-func (t *runtimeSettingsTransport) isCreateTest(req *http.Request) bool {
-	if req == nil || req.Method != http.MethodPost {
+// cliJSONValueGiven reports a JSON value other than null, false, zero, an
+// empty string, an empty list or an empty object.
+func cliJSONValueGiven(raw json.RawMessage) bool {
+	switch strings.TrimSpace(string(raw)) {
+	case "", "null", "false", "0", `""`, "[]", "{}":
 		return false
 	}
-	for current := req; current != nil; {
-		if current.Method == http.MethodPost && current.URL != nil && strings.TrimRight(current.URL.Path, "/") == t.createPath {
+	var object map[string]json.RawMessage
+	if json.Unmarshal(raw, &object) == nil {
+		return len(object) > 0
+	}
+	var list []json.RawMessage
+	if json.Unmarshal(raw, &list) == nil {
+		return len(list) > 0
+	}
+	return true
+}
+
+// runtimeOverrideCreateRefusal reports a create-test refusal (400 or 403)
+// that refuses the runtime overrides themselves: an unknown override_fields
+// path, a literal mixed with a secret reference, a redaction marker, a
+// reserved secret name, a service account's (or an unattributed actor's)
+// typed credential, or a value the script with the overrides applied fails
+// validation on (group[0]: config.pacing.type must be ..., config.base_url
+// is empty, config.http.quic.KEY is not a script setting, build redaction
+// config: redaction rule[0] pattern is required). Retrying will not help, so
+// it exits 2; any other refusal (a quota retry, a missing permission) keeps
+// its usual classification.
+func runtimeOverrideCreateRefusal(status int, body string) bool {
+	if status != http.StatusBadRequest && status != http.StatusForbidden {
+		return false
+	}
+	lower := strings.ToLower(body)
+	for _, marker := range []string{
+		"runtime override",
+		"runtime_settings",
+		"runtime settings",
+		"override_fields",
+		"cannot create project secrets from runtime credentials",
+		"runtime credentials cannot create project secrets",
+		// Script validation of the effective configuration names the field
+		// (config.FIELD) after the group ("group[0]: config.base_url ...").
+		": config.",
+		"build redaction config",
+	} {
+		if strings.Contains(lower, marker) {
 			return true
 		}
-		if current.Response == nil {
-			return false
-		}
-		current = current.Response.Request
 	}
 	return false
 }
+
+// runtimeOverridesRefusedError is a create-test refusal of the runtime
+// overrides (a configuration error, exit 2), after which the script uploaded
+// for the run is deleted.
+type runtimeOverridesRefusedError struct{ message string }
+
+func (e *runtimeOverridesRefusedError) Error() string { return e.message }

@@ -1041,13 +1041,14 @@ function formatPartialEffectiveRuntimeField(
 // ---------------------------------------------------------------------------
 
 /**
- * Field structure of the override sections, generated from docs/dsl.schema.json
- * (which is generated from dsl.ScriptConfig). Each entry lists a struct's JSON
+ * Field structure of the override sections. It mirrors docs/dsl.schema.json
+ * (which is generated from dsl.ScriptConfig) and is kept in step by a test,
+ * not generated. Each entry lists a struct's JSON
  * fields; `name:Struct` recurses, `name:*` is a map (a whole leaf whose keys may
  * be addressed as `path.KEY`), and a bare name is a leaf (scalars and lists).
  * runtimeSettingsModel.test.ts ('keeps the override-section structure in step
- * with docs/dsl.schema.json') regenerates it from the schema, so a DSL change
- * that is not mirrored here fails that test.
+ * with docs/dsl.schema.json') rebuilds it from the schema and compares, so a
+ * DSL change that is not mirrored here fails that test.
  */
 export const RUNTIME_OVERRIDE_SCHEMA: Readonly<Record<string, string>> = {
   ScriptConfig: 'base_url results:ResultsConfig websocket:WebSocketConfig pacing:PacingConfig think_time:ThinkTimeConfig error_handling:ErrorHandlingConfig log:LogConfig run_logic:RunLogicConfig http:HTTPConfig web_runtime:WebRuntimeConfig soap:SOAPConfig browser:BrowserConfig browser_emulation:BrowserEmulationConfig kafka:KafkaConfig jms:JMSConfig eventhubs:EventHubsConfig grpc:GRPCConfig database:DatabaseConfig network:NetworkConfig appium:AppiumConfig java_http:JavaHTTPConfig',
@@ -1974,7 +1975,10 @@ function partialRuntimeState(draft?: ScenarioRuntimeSettingsDraft | PartialRunti
       fields: resolvePartialOverrideFields(draft as PartialRuntimeSettingsOverride, draft.override_fields),
     }
   }
-  const legacy = legacyRuntimeRow(draft as ScenarioRuntimeSettingsDraft)
+  // The row a v1 draft (or stored v1 row) applies is its v1 request body, which keeps every
+  // non-nil section the backend (effectiveLegacyOverrideFields) applies whole, `{}` included,
+  // matching resolveRuntimeRowsValue. A null section is the run-only tombstone.
+  const legacy = legacyRuntimeOverridePayload(draft as ScenarioRuntimeSettingsDraft)
   return { wire: canonicalLegacyOverride(legacy), fields: legacyRuntimeOverrideFields(legacy) }
 }
 
@@ -2015,16 +2019,6 @@ function stateOverridesPath(state: PartialRuntimeState, path: string): boolean {
 }
 
 /**
- * The row a v1 draft (or stored v1 row) applies: its v1 request body, which keeps
- * every non-nil section the backend (effectiveLegacyOverrideFields) applies whole,
- * `{}` included, matching resolveRuntimeRowsValue. A null section is the run-only
- * tombstone.
- */
-function legacyRuntimeRow(draft: ScenarioRuntimeSettingsDraft): PartialRuntimeSettingsOverride | undefined {
-  return legacyRuntimeOverridePayload(draft)
-}
-
-/**
  * runtimeOverrideRowFromDraft is the stored row a draft describes, in the wire shape
  * the backend applies: a partial draft's listed paths (override_fields), or a v1
  * draft's v1 row with every whole section it carries (an untyped pacing, `{}`
@@ -2035,7 +2029,7 @@ function legacyRuntimeRow(draft: ScenarioRuntimeSettingsDraft): PartialRuntimeSe
 export function runtimeOverrideRowFromDraft(draft?: ScenarioRuntimeSettingsDraft): PartialRuntimeSettingsOverride | undefined {
   if (!draft) return undefined
   if (isPartialRuntimeDraft(draft)) return partialRuntimeOverrideFromDraft(draft)
-  return legacyRuntimeRow(draft)
+  return legacyRuntimeOverridePayload(draft)
 }
 
 /**
@@ -2158,12 +2152,46 @@ export function resetOverrideField(
 ): ScenarioRuntimeSettingsDraft {
   const canonical = normalizeRuntimeOverrideFieldPath(path)
   if (!canonical) {
+    // A stored entry this version cannot parse (a row from a newer build, or
+    // a field a later release renamed) is removed by its raw text, so the
+    // layer can be saved again.
+    if (draft && unrecognizedRuntimeOverrideFields(draft).includes(path.trim())) {
+      return withoutUnrecognizedOverrideField(draft, path.trim())
+    }
     warnRejectedOverridePath(path)
     return draft ?? { ...EMPTY_RUNTIME_DRAFT }
   }
   const state = partialRuntimeState(draft)
   resetStateField(state, canonical, options?.lowerMapKeys)
   return draftFromPartialState(state)
+}
+
+/**
+ * The override_fields entries of a draft or stored row this version cannot
+ * parse, as stored. The API refuses to save or run a row that lists one, so
+ * the editor offers to remove them (resetOverrideField).
+ */
+export function unrecognizedRuntimeOverrideFields(draft?: ScenarioRuntimeSettingsDraft | PartialRuntimeSettingsOverride): string[] {
+  const out: string[] = []
+  for (const raw of draft?.override_fields ?? []) {
+    const trimmed = (raw ?? '').trim()
+    if (trimmed && !normalizeRuntimeOverrideFieldPath(trimmed) && !out.includes(trimmed)) out.push(trimmed)
+  }
+  return out
+}
+
+/** Drops an unparseable override_fields entry and any value stored at its dotted path. */
+function withoutUnrecognizedOverrideField(draft: ScenarioRuntimeSettingsDraft, raw: string): ScenarioRuntimeSettingsDraft {
+  const next = cloneRuntimeValue(draft) as ScenarioRuntimeSettingsDraft
+  next.override_fields = (draft.override_fields ?? []).filter(field => (field ?? '').trim() !== raw)
+  const segments = raw.split('.')
+  let node: unknown = next
+  for (let i = 0; i < segments.length - 1; i++) {
+    if (!isPlainObject(node)) return next
+    node = (node as Record<string, unknown>)[segments[i]]
+  }
+  if (isPlainObject(node)) delete (node as Record<string, unknown>)[segments[segments.length - 1]]
+  return next
 }
 
 /** The paths a draft or stored row effectively overrides. */

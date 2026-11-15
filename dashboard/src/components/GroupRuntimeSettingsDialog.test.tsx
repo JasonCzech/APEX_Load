@@ -947,6 +947,69 @@ describe('GroupRuntimeSettingsDialog', () => {
     expect(value).not.toContain('[object Object]')
   })
 
+  it('reports a run that started during the edit instead of a revision conflict', async () => {
+    let getCount = 0
+    vi.spyOn(globalThis, 'fetch').mockImplementation(async (input, init) => {
+      const url = requestUrl(input)
+      if (url.includes('/runtime-settings') && init?.method === 'PATCH') {
+        return new Response(JSON.stringify({ error: 'test is RUNNING; group settings are editable only before the run starts', code: 'not_editable' }), {
+          status: 409,
+          headers: { 'Content-Type': 'application/json' },
+        })
+      }
+      if (url.includes('/runtime-settings')) {
+        getCount++
+        return jsonResponse({
+          test_id: 'started-during-edit',
+          group: 'Buyers',
+          group_index: 0,
+          protocol: 'http',
+          status: getCount === 1 ? 'QUEUED' : 'RUNNING',
+          editable: getCount === 1,
+          revision: 'sha256:same',
+          editable_fields: ['pacing'],
+          runtime_settings: { pacing: { type: 'fixed_delay', delay_ms: 500 } },
+          effective_settings: { pacing: { type: 'fixed_delay', delay_ms: 500 } },
+        })
+      }
+      if (url.includes('/dsl/config-defaults')) return jsonResponse({ config: {} })
+      return jsonResponse({})
+    })
+    await act(async () => {
+      root.render(
+        <GroupRuntimeSettingsDialog testId="started-during-edit" groupName="Buyers" onClose={() => {}} onSaved={() => {}} />,
+      )
+    })
+    await flush()
+
+    const dialog = document.querySelector('.group-run-settings-dialog') as HTMLElement
+    const pacingTab = Array.from(dialog.querySelectorAll('button'))
+      .find(button => button.textContent?.trim() === 'Iteration Pacing') as HTMLButtonElement
+    await act(async () => {
+      pacingTab.click()
+    })
+    const delayInput = Array.from(dialog.querySelectorAll('label'))
+      .find(label => label.textContent?.includes('Post-iteration delay (seconds)'))
+      ?.querySelector('input') as HTMLInputElement
+    await act(async () => {
+      const setter = Object.getOwnPropertyDescriptor(HTMLInputElement.prototype, 'value')?.set
+      setter?.call(delayInput, '9')
+      delayInput.dispatchEvent(new Event('input', { bubbles: true }))
+      delayInput.dispatchEvent(new Event('change', { bubbles: true }))
+    })
+    const saveButton = Array.from(dialog.querySelectorAll('button'))
+      .find(button => button.textContent?.includes('Save to run')) as HTMLButtonElement
+    await act(async () => {
+      saveButton.click()
+    })
+    await flush()
+
+    expect(dialog.textContent).toContain('This run has started, so its runtime settings can no longer be edited.')
+    expect(dialog.textContent).not.toContain('Runtime settings changed in another session')
+    // The lifecycle state is refreshed so the dialog turns read-only.
+    expect(getCount).toBe(2)
+  })
+
   it('renders the read-only summary with layer sources once a run has started', async () => {
     const fetchMock = vi.spyOn(globalThis, 'fetch').mockImplementation(async (input) => {
       const url = requestUrl(input)

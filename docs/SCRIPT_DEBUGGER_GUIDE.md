@@ -30,13 +30,25 @@ Debug normally starts from the **Debug** menu at the head of the session bar (th
 
 None of these depends on the **Step through (start paused)** option in Debug options; **Break on failure** applies to all of them. `F5` starts one iteration that honors breakpoints and **Step through (start paused)**, or continues a paused session. While the script has replay blockers, the button reads **Resolve N blockers** and opens them instead. While only the saved copy is blocked and your unsaved changes would clear it, the button reads **Save and debug**: it saves, then starts one iteration as `F5` does, honoring breakpoints and **Step through (start paused)**. The **Debug** menu returns once the saved script is ready.
 
-**Debug options** shows temporary session overrides and their count. Review logging, think-time handling, start-paused behavior, break-on-failure behavior, and seed variables before starting a replay. **After a failure** decides whether the session continues to the next action or stops the iteration; by default it does what a test run of the script would (continue, unless the script stops on error). **Break on failure** pauses at the failed action first. **Run identity** is the value of `{{run.id}}` in the session; left blank, each session uses its own `debug-<session id>`, so a script that tags requests with its run can be debugged as it runs in a test. Reset restores debugger defaults; these options do not modify saved Runtime Settings.
+**Debug options** shows the temporary debug settings and session runtime overrides, with their count. Review logging, think-time handling, start-paused behavior, break-on-failure behavior, and seed variables before starting a replay. **After a failure** decides whether the session continues to the next action or stops the iteration; by default it does what a test run of the script would (continue, unless the script stops on error). **Break on failure** pauses at the failed action first. **Run identity** is the value of `{{run.id}}` in the session; left blank, each session uses its own `debug-<session id>`, so a script that tags requests with its run can be debugged as it runs in a test. Reset restores debugger defaults; these options do not modify saved runtime settings.
 
 With **Follow execution** on, a paused session selects and scrolls to the action about to run and shows its **Next request** with the values the session holds now; a reference with no value yet stays as written, and secrets stay hidden. Select an executed action to see its evidence. **Checks & readiness** sits next to **Debug options** in the session bar and distinguishes static checks from runtime prerequisites and recorded replay evidence.
 
 Debug evidence shows runtime values as the protocol sent and received them (URLs, headers, bodies, typed values and variables), so you can see what each step did while keeping secret-store values out of session output. Values resolved from the project's secret store (`{{secret.*}}`) show as `[REDACTED]` across session events, variables, logs, the final report, and exports. Credentials written in the script are not secrets and the debugger shows them as the script holds them, whatever `config.log.redact_run_evidence` says; that setting governs test-run evidence only. A session whose script references a project secret keeps no screenshots, which could show the value on the page. The same holds for a credential typed into a debug or run override (a password, token, user name or credential-shaped header or environment value): the controller stores it as a run secret, so a browser session or browser group that uses it keeps no screenshots and records no browser HAR. The step evidence says so ("Screenshots were not kept", "No HAR was recorded"); a credential written in the script keeps both.
 
 Selecting a parameter in Debug keeps its authored definition separate from runtime receipts. **Current paused state** shows whether the engine has prepared or actually resolved the parameter, its update policy, and its last actual-use receipt. Each-occurrence values describe the last resolution; they do not predict the next value or prove request acceptance. A seed or extracted variable with the same unqualified name is not parameter evidence. Historical values require an explicit history selection, and evidence from a different draft is labeled separately.
+
+## Session runtime overrides
+
+**Debug options** also holds **Session runtime overrides**: temporary runtime settings for the next debug run only, in the same editor the script's runtime settings use. They cover the base URL, HTTP, SOAP, think time, error handling and logging settings, including default headers to add or replace (a header an action sets itself still wins). Each field shows where its value comes from, and the count on **Debug options** includes them. Overrides never change the script.
+
+- **Precedence.** Debug options win over session runtime overrides, which win over the script's runtime settings, which win over engine defaults. **After a failure** and **Ignore think time** therefore override the error handling and think time set here, and the **Log level** Debug option filters only the debugger log, while **Log level** here sets the script's VUser logging. Pacing is skipped in single-VUser debug replay.
+- **Saved script or editor copy.** When the script is saved, has no unsaved edits and its saved revision is loaded, the run sends no script: the controller applies the overrides to the saved script, so imported credentials and a Java VUser approval stay valid. Otherwise the run sends the editor's copy and the overrides apply on top of it. On an approved Java VUser script, overrides that change the classpath, JDK, VM parameters or actions, or move it into thread mode, are refused; make those changes in the script and re-approve it.
+- **Browser replay.** Native browser replay applies the overrides too, over the browser settings the session mirrors from the script.
+- **Credentials.** A credential typed here is treated as a secret for that session: it is hidden in session output, and a browser session that uses it keeps no screenshots and records no browser HAR.
+- **Promote session overrides to script** writes the values into the script's runtime settings as an unsaved edit and clears them here. Save the script to keep them; the next debug run then sends the editor's copy.
+
+The API takes the same overrides as `runtime_overrides` on the replay and debug start routes; the [runtime override rows reference](RUNTIME_SETTINGS_PARITY.md#runtime-override-rows) describes the row.
 
 ## Investigating a run
 
@@ -52,7 +64,7 @@ A pause request while an action is executing remains unavailable until the engin
 
 ## Capture and run profiles
 
-**Evidence capture** is separate from log verbosity. Diagnostic capture requests successful HTTP/SOAP/Java HTTP message detail, bounded to 100 messages, 64 KiB per message and 4 MiB total; backend redaction and retention limits still apply. Browser diagnostic capture uses per-action screenshots. Other protocols use their native evidence support. **Failures only** reduces capture; **Use saved runtime settings (custom)** leaves the script's capture settings intact. These session overrides do not change the saved script.
+**Evidence capture** is separate from log verbosity. Diagnostic capture requests successful HTTP/SOAP/Java HTTP message detail, bounded to 100 messages, 64 KiB per message and 4 MiB total; backend redaction and retention limits still apply. Browser diagnostic capture uses per-action screenshots. Other protocols use their native evidence support. **Failures only** reduces capture; **Use saved runtime settings (custom)** leaves the script's capture settings intact. These capture choices do not change the saved script.
 
 The **Run configuration** tab in the right rail presents **Effective run configuration** in a table identifying the target, draft/saved status, capture, network trace, iteration count and failure policy, plus parameter selection controls. Named run profiles store only execution controls in the browser: they exclude seed-variable values, credentials, target URLs, and captured evidence.
 
@@ -299,6 +311,7 @@ mirrors. Existing scripts are unchanged; re-import to a new draft to obtain new
 mappings. Diagnostic policies can be edited in the script's Runtime settings ›
 Errors, logging & diagnostics, in the import review, or in a scenario's or
 group's Runtime settings › Errors, logging & diagnostics. A scenario `results`
-override that lists `override_fields` replaces only those fields; one without
-`override_fields` replaces the whole section; omission inherits the existing
-policy.
+override without `override_fields` replaces the whole section; one with
+`override_fields` (what the dashboard editors save) changes only the listed fields,
+and the rest inherit. Omission inherits the existing policy. See the
+[runtime override rows reference](RUNTIME_SETTINGS_PARITY.md#runtime-override-rows).

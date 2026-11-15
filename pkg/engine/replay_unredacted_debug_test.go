@@ -214,7 +214,7 @@ func (*replayExtractionFailureStreamProtocol) ExecuteStream(_ context.Context, a
 
 func TestUnredactedDebugRetainsStreamedChildFailure(t *testing.T) {
 	const name = "replay-debug-failing-stream"
-	protocol.Register(name, func() protocol.Protocol { return &replayFailingStreamProtocol{} })
+	registerTestProtocol(name, func() protocol.Protocol { return &replayFailingStreamProtocol{} })
 	script := &dsl.Script{Name: "stream", Protocol: name, Actions: []dsl.Action{{Name: "parent", Type: "streaming_run"}}}
 	for _, debug := range []bool{false, true} {
 		report, err := ReplayScript(context.Background(), script, ReplayOptions{UnredactedDebug: debug, IgnoreThinkTime: true, DebugController: replayDebugControllerFunc(func(context.Context, ReplayDebugAction) error { return nil }), RedactionRules: []RedactionRule{{Pattern: "secret"}}})
@@ -360,7 +360,7 @@ func TestUnredactedDebugConcurrentExtractions(t *testing.T) {
 func TestUnredactedDebugConcurrentFallbackProtocolEvidence(t *testing.T) {
 	const secret = "concurrent-evidence-private-123"
 	const name = "concurrent-fallback-debug"
-	protocol.Register(name, func() protocol.Protocol {
+	registerTestProtocol(name, func() protocol.Protocol {
 		return &concurrentReplayTestProtocol{replayTestProtocol{execute: func(action *protocol.Action) (*protocol.Result, error) {
 			return &protocol.Result{Success: true, DependencyType: "database", DependencyTarget: "db/" + secret, ResponseBody: `{"rows":[{"name":"` + secret + `"}]}`}, nil
 		}}}
@@ -392,7 +392,7 @@ func (*failingReplayIterationProtocol) BeginIteration(context.Context) error {
 func TestUnredactedDebugIterationFailureAndFinalization(t *testing.T) {
 	const secret = "iteration-private-123"
 	const name = "replay-iteration-debug-secret"
-	protocol.Register(name, func() protocol.Protocol {
+	registerTestProtocol(name, func() protocol.Protocol {
 		return &failingReplayIterationProtocol{replayTestProtocol{execute: func(*protocol.Action) (*protocol.Result, error) { return &protocol.Result{Success: true}, nil }}}
 	})
 	script := &dsl.Script{Name: "iteration", Protocol: name, Actions: []dsl.Action{{Name: "a", Type: "GET"}}}
@@ -428,7 +428,7 @@ func (*concurrentReplayTestProtocol) ValidateSharedSessionAction(*protocol.Actio
 
 func TestUnredactedDebugConcurrentDuplicateOutputsPreserved(t *testing.T) {
 	const name = "concurrent-duplicate-debug"
-	protocol.Register(name, func() protocol.Protocol {
+	registerTestProtocol(name, func() protocol.Protocol {
 		return &concurrentReplayTestProtocol{replayTestProtocol{execute: func(action *protocol.Action) (*protocol.Result, error) {
 			return &protocol.Result{Success: true, Extractions: map[string]string{"session_token": "duplicate-secret/" + action.Name}}, nil
 		}}}
@@ -504,7 +504,7 @@ func TestUnredactedConcurrentOmissionReceiptReachesReplayEvent(t *testing.T) {
 	const name = "concurrent-omission-receipt-debug"
 	const extractionName = "large_value"
 	large := strings.Repeat("a", 12<<10)
-	protocol.Register(name, func() protocol.Protocol {
+	registerTestProtocol(name, func() protocol.Protocol {
 		return &concurrentReplayTestProtocol{replayTestProtocol{execute: func(action *protocol.Action) (*protocol.Result, error) {
 			if action.Name == "first" {
 				return &protocol.Result{Success: true, Extractions: map[string]string{extractionName: large}}, nil
@@ -574,7 +574,7 @@ func TestReplayFailedAdapterAndClassificationPreserveDebugEvidence(t *testing.T)
 			for _, debug := range []bool{false, true} {
 				t.Run(fmt.Sprintf("concurrent=%t/error=%t/debug=%t", concurrent, adapterError, debug), func(t *testing.T) {
 					name := "test-diagnostic-" + strings.NewReplacer("/", "-", "=", "-").Replace(t.Name())
-					protocol.Register(name, func() protocol.Protocol {
+					registerTestProtocol(name, func() protocol.Protocol {
 						return &concurrentReplayTestProtocol{replayTestProtocol{execute: func(*protocol.Action) (*protocol.Result, error) {
 							result := &protocol.Result{Success: false, StatusCode: 503, ExtractionsIncomplete: !adapterError, Extractions: map[string]string{"session_token": secret}, Snapshot: &protocol.ErrorSnapshot{ResponseBody: secret, ResponseBodyState: "captured"}, ProtocolEvidence: map[string]any{"detail": secret}}
 							if adapterError {
@@ -718,7 +718,7 @@ func TestReplayStreamedChildrenPreserveAppliedAndRejectedOutputs(t *testing.T) {
 	for _, terminalError := range []bool{false, true} {
 		t.Run(fmt.Sprintf("terminalError=%t", terminalError), func(t *testing.T) {
 			name := fmt.Sprintf("stream-diagnostics-%t", terminalError)
-			protocol.Register(name, func() protocol.Protocol { return &replayMultiChildDiagnosticProtocol{terminalError: terminalError} })
+			registerTestProtocol(name, func() protocol.Protocol { return &replayMultiChildDiagnosticProtocol{terminalError: terminalError} })
 			var progress *ReplayActionEvent
 			report, err := ReplayScript(context.Background(), &dsl.Script{Name: "stream", Protocol: name, Actions: []dsl.Action{{Name: "parent", Type: "streaming_run"}}}, ReplayOptions{UnredactedDebug: true, IgnoreThinkTime: true, DebugController: replayDebugControllerFunc(func(context.Context, ReplayDebugAction) error { return nil }), OnProgress: func(p ReplayProgressEvent) {
 				if p.Type == ReplayProgressEventRun {

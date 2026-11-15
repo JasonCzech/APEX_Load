@@ -48,7 +48,7 @@ const STORED_CREDENTIAL_STAND_IN = '{{secret.REDACTED}}'
  */
 export function rowWithoutRedactionMasks(row: Record<string, unknown>): Record<string, unknown> {
   const stripped = withoutRedactionMasks(row)
-  const auth = record(row.http) && record(row.http.auth) ? row.http.auth : undefined
+  const auth = record(row.http) && record(row.http.auth) ? row.http.auth : undefined // runtime-row-v1-write: every carried auth leaf is classified, listed or not
   const strippedAuth = record(stripped.http) && record(stripped.http.auth) ? stripped.http.auth : undefined
   if (!auth || !strippedAuth) return stripped
   for (const key of ['password', 'token']) {

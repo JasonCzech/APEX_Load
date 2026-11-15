@@ -264,6 +264,27 @@ describe('session override fields', () => {
     expect(debugOverrideFieldsFor('security_proxy_auth', 'soap').map(field => field.path)).toContain('soap.ws_security.username_token.password')
   })
 
+  it('offers HTTP scripts every TLS, proxy and HTTP auth session override, credentials as secret inputs', () => {
+    const fields = debugOverrideFieldsFor('security_proxy_auth', 'http')
+    const kinds = Object.fromEntries(fields.map(field => [field.path, field.kind]))
+    expect(kinds).toMatchObject({
+      'http.tls.min_version': 'select',
+      'http.tls.max_version': 'select',
+      'http.tls.insecure_skip_verify': 'tri',
+      'http.proxy_mode': 'select',
+      'http.proxy.url': 'text',
+      'http.proxy.pac_url': 'url',
+      'http.proxy.username': 'username',
+      'http.proxy.password': 'secret',
+      'http.auth.type': 'select',
+      'http.auth.username': 'username',
+      'http.auth.password': 'secret',
+      'http.auth.token': 'secret',
+      'http.auth.domain': 'text',
+    })
+    expect(fields.find(field => field.path === 'http.tls.max_version')?.options?.map(option => option.value)).toContain('1.3')
+  })
+
   it('offers the VUser log level with the catalog levels', () => {
     const level = debugOverrideFieldsFor('errors_logging_diagnostics', 'http').find(field => field.path === 'log.level')
     expect(level?.options?.map(option => option.value)).toEqual(['disabled', 'standard', 'extended'])

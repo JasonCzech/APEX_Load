@@ -772,12 +772,18 @@ test('queued group dialogs retain inherited Results siblings and WebSocket zero 
   await httpDialog.getByRole('button', { name: 'Save to run', exact: true }).click()
   const httpResponse = await httpSaved
   expect(httpResponse.ok(), await httpResponse.text()).toBeTruthy()
-  expect(httpResponse.request().postDataJSON().runtime_settings.results).toEqual({ ...results, message_detail: { mode: 'off', include_resources: false, max_items: 0 } })
+  // A partial row: only the edited path is sent and listed; the script's
+  // csv_exports and property_analytics stay inherited.
+  const httpBody = httpResponse.request().postDataJSON()
+  expect(httpBody.runtime_settings.results).toEqual({ message_detail: { mode: 'off', include_resources: false, max_items: 0 } })
+  expect(httpBody.runtime_settings.override_fields).toEqual(['results.message_detail'])
   await expect(httpDialog).toBeHidden()
-  const httpView = await json(await request.get(`/api/v1/tests/${run}/groups/orders/runtime-settings`))
-  expect(httpView.runtime_settings).toMatchObject({ results: { ...results, message_detail: { mode: 'off', include_resources: false } } })
+  const httpView = await json(await request.get(`/api/v1/tests/${run}/groups/orders/runtime-settings`)) as { runtime_settings: { results?: unknown; override_fields?: string[] }; effective_settings: { results?: unknown } }
+  expect(httpView.runtime_settings.results).toEqual({ message_detail: { mode: 'off', include_resources: false } })
+  expect(httpView.runtime_settings.override_fields).toEqual(['results.message_detail'])
+  expect(httpView.effective_settings.results).toMatchObject({ ...results, message_detail: { mode: 'off', include_resources: false } })
   const wsDialog = await open('WS')
-  const callback = wsDialog.getByLabel('WebSocket callback interval (ms)', { exact: true })
+  const callback = wsDialog.getByLabel('Callback dispatch interval (ms)', { exact: true })
   await expect(callback).toHaveValue('500')
   await callback.fill('0')
   const wsSaved = page.waitForResponse(response => response.request().method() === 'PATCH' && new URL(response.url()).pathname === `/api/v1/tests/${run}/groups/WS/runtime-settings`)
@@ -797,8 +803,8 @@ test('queued group dialogs retain inherited Results siblings and WebSocket zero 
   await expect(clearDialog).toBeHidden()
   await page.reload()
   const inherited = await open('WS')
-  await expect(inherited.getByLabel('WebSocket callback interval (ms)', { exact: true })).toHaveAttribute('placeholder', '250')
-  await expect(inherited.getByLabel('WebSocket callback interval (ms)', { exact: true })).toHaveValue('')
+  await expect(inherited.getByLabel('Callback dispatch interval (ms)', { exact: true })).toHaveAttribute('placeholder', '250')
+  await expect(inherited.getByLabel('Callback dispatch interval (ms)', { exact: true })).toHaveValue('')
   expect(await json(await request.get(`/api/v1/scripts/${http}`))).toEqual(originalHTTP)
   expect(await json(await request.get(`/api/v1/scripts/${websocket}`))).toEqual(originalWS)
   expect(target.count()).toBe(0)

@@ -418,6 +418,35 @@ describe('Java Vuser parameter delimiters', () => {
   })
 })
 
+describe('HTTP mutual TLS fields', () => {
+  it('writes the client certificate, key and CA paths and clears an emptied one', () => {
+    const tls = { min_version: '1.2' }
+    const onUpdateField = render(script('http', { http: { tls } }), 'http', 'tls')
+    type(field('config.http.tls.client_cert_file'), '/certs/client.pem')
+    expect(onUpdateField).toHaveBeenLastCalledWith('config.http', { tls: { ...tls, client_cert_file: '/certs/client.pem' } })
+    type(field('config.http.tls.client_key_file'), '/certs/client.key')
+    expect(onUpdateField).toHaveBeenLastCalledWith('config.http', { tls: { ...tls, client_key_file: '/certs/client.key' } })
+    type(field('config.http.tls.ca_cert_file'), '/certs/ca.pem')
+    expect(onUpdateField).toHaveBeenLastCalledWith('config.http', { tls: { ...tls, ca_cert_file: '/certs/ca.pem' } })
+
+    render(script('http', { http: { tls: { client_cert_file: '/certs/client.pem' } } }), 'http', 'tls', onUpdateField)
+    expect(field('config.http.tls.client_cert_file').value).toBe('/certs/client.pem')
+    type(field('config.http.tls.client_cert_file'), '')
+    expect(onUpdateField).toHaveBeenLastCalledWith('config.http', { tls: { client_cert_file: undefined } })
+  })
+
+  it('toggles certificate verification off and back on', () => {
+    const onUpdateField = render(script('http', { http: { tls: { client_cert_file: '/certs/client.pem' } } }), 'http', 'tls')
+    expect(field('config.http.tls.insecure_skip_verify').checked).toBe(false)
+    click(field('config.http.tls.insecure_skip_verify'))
+    expect(onUpdateField).toHaveBeenLastCalledWith('config.http', { tls: { client_cert_file: '/certs/client.pem', insecure_skip_verify: true } })
+    render(script('http', { http: { tls: { insecure_skip_verify: true } } }), 'http', 'tls', onUpdateField)
+    expect(field('config.http.tls.insecure_skip_verify').checked).toBe(true)
+    click(field('config.http.tls.insecure_skip_verify'))
+    expect(onUpdateField).toHaveBeenLastCalledWith('config.http', { tls: { insecure_skip_verify: false } })
+  })
+})
+
 describe('Browser access fields', () => {
   it('writes the browser proxy and credentials to config.browser only', () => {
     const onUpdateField = render(script('browser', { browser: { engine: 'chromium' }, http: { proxy_mode: 'custom', proxy: { url: 'http://http-proxy:8080' } } }), 'http', 'browser')
@@ -531,4 +560,94 @@ describe('native protocol Author sections render catalog fields in their catalog
       .filter(path => path.startsWith(prefix) && !rendered.has(path) && !targetFields.includes(path))
     expect(missing).toEqual([])
   })
+})
+
+describe('native protocol sections cover their catalog fields', () => {
+  // Each Author native protocol section renders every author-scoped catalog path of its prefix,
+  // across the sections that hold them, except the listed ones (with the reason).
+  const COVERAGE: ReadonlyArray<{ prefix: string; value: ScriptDefinition; sections: RuntimeSettingsSectionId[]; notRendered: Record<string, string> }> = [
+    { prefix: 'config.jms.', value: script('jms-solace', { jms: { provider: 'solace' } }), sections: ['script_config', 'jms'], notRendered: {
+      'config.jms.provider': 'derived from the script protocol, never edited',
+      'config.jms.subscription': 'Service Bus JMS only',
+    } },
+    { prefix: 'config.eventhubs.', value: script('eventhubs', { eventhubs: { consumer_mode: 'processor' } }), sections: ['eventhubs'], notRendered: {
+      'config.eventhubs.owner_level': 'exclusive consumer mode only',
+    } },
+    { prefix: 'config.grpc.', value: script('grpc', {}), sections: ['grpc'], notRendered: {} },
+    { prefix: 'config.websocket.', value: script('websocket', {}), sections: ['websocket'], notRendered: {} },
+    { prefix: 'config.database.', value: script('database', { database: {} }), sections: ['script_config', 'database'], notRendered: {} },
+    { prefix: 'config.network.', value: script('network', { network: { subprotocol: 'smtp' } }), sections: ['script_config', 'network'], notRendered: {} },
+    { prefix: 'config.appium.', value: script('appium', {}), sections: ['appium'], notRendered: {} },
+  ]
+
+  for (const { prefix, value, sections, notRendered } of COVERAGE) {
+    it(`renders every author ${prefix}* catalog path`, () => {
+      const rendered = new Set<string>()
+      for (const section of sections) {
+        render(value, section)
+        // A section lays its fields out across the canonical groups: walk each one.
+        for (const groupId of CANONICAL_RUNTIME_GROUP_IDS) {
+          if (!container.querySelector(`[data-testid="runtime-settings-canonical-group-${groupId}"]`)) continue
+          openGroup(groupId)
+          container.querySelectorAll('[data-catalog-path]').forEach(node => rendered.add(node.getAttribute('data-catalog-path')!))
+        }
+      }
+      const catalog = RUNTIME_CONFIG_FIELDS.filter(entry => entry.path.startsWith(prefix) && entry.scopes.includes('author')).map(entry => entry.path)
+      expect(catalog.length).toBeGreaterThan(0)
+      expect(catalog.filter(path => !rendered.has(path)).sort()).toEqual(Object.keys(notRendered).sort())
+    })
+  }
+})
+
+describe('native protocol section write paths', () => {
+  type Edit = { kind: 'text' | 'number' | 'milliseconds'; input: string } | { kind: 'checkbox' }
+  // One row per control the other tests do not edit: the protocol block it writes and what lands there.
+  const CASES: ReadonlyArray<{ value: ScriptDefinition; section: RuntimeSettingsSectionId; path: string; edit: Edit; call: [string, unknown] }> = [
+    { value: script('jms-solace', { jms: { provider: 'solace' } }), section: 'jms', path: 'config.jms.client_id', edit: { kind: 'text', input: 'perf-client' }, call: ['config.jms', { provider: 'solace', client_id: 'perf-client' }] },
+    { value: script('jms-solace', { jms: { provider: 'solace' } }), section: 'jms', path: 'config.jms.message_vpn', edit: { kind: 'text', input: 'perf' }, call: ['config.jms', { provider: 'solace', message_vpn: 'perf' }] },
+    { value: script('jms-solace', { jms: { provider: 'solace' } }), section: 'jms', path: 'config.jms.destination', edit: { kind: 'text', input: 'orders.in' }, call: ['config.jms', { provider: 'solace', destination: 'orders.in' }] },
+    { value: script('jms-solace', { jms: { provider: 'solace' } }), section: 'jms', path: 'config.jms.reply_to', edit: { kind: 'text', input: 'orders.reply' }, call: ['config.jms', { provider: 'solace', reply_to: 'orders.reply' }] },
+    { value: script('jms-solace', { jms: { provider: 'solace' } }), section: 'jms', path: 'config.jms.timeout_ms', edit: { kind: 'milliseconds', input: '7000' }, call: ['config.jms', { provider: 'solace', timeout_ms: 7000 }] },
+    { value: script('jms-solace', { jms: { provider: 'solace' } }), section: 'jms', path: 'config.jms.tls.ca_cert_secret', edit: { kind: 'text', input: 'broker-ca' }, call: ['config.jms', { provider: 'solace', tls: { ca_cert_secret: 'broker-ca' } }] },
+    { value: script('jms-solace', { jms: { provider: 'solace' } }), section: 'jms', path: 'config.jms.tls.trust_store_ref', edit: { kind: 'text', input: 'trust.jks' }, call: ['config.jms', { provider: 'solace', tls: { trust_store_ref: 'trust.jks' } }] },
+    { value: script('jms-solace', { jms: { provider: 'solace' } }), section: 'jms', path: 'config.jms.tls.insecure_skip_verify', edit: { kind: 'checkbox' }, call: ['config.jms', { provider: 'solace', tls: { insecure_skip_verify: true } }] },
+    { value: script('eventhubs', { eventhubs: {} }), section: 'eventhubs', path: 'config.eventhubs.partition_key', edit: { kind: 'text', input: '{{customer_id}}' }, call: ['config.eventhubs', { partition_key: '{{customer_id}}' }] },
+    { value: script('eventhubs', { eventhubs: {} }), section: 'eventhubs', path: 'config.eventhubs.partition_id', edit: { kind: 'text', input: '3' }, call: ['config.eventhubs', { partition_id: '3' }] },
+    { value: script('eventhubs', { eventhubs: {} }), section: 'eventhubs', path: 'config.eventhubs.consumer_group', edit: { kind: 'text', input: 'perf' }, call: ['config.eventhubs', { consumer_group: 'perf' }] },
+    { value: script('eventhubs', { eventhubs: {} }), section: 'eventhubs', path: 'config.eventhubs.timeout_ms', edit: { kind: 'milliseconds', input: '9000' }, call: ['config.eventhubs', { timeout_ms: 9000 }] },
+    { value: script('grpc', { grpc: {} }), section: 'grpc', path: 'config.grpc.timeout_ms', edit: { kind: 'milliseconds', input: '12000' }, call: ['config.grpc', { timeout_ms: 12000 }] },
+    { value: script('grpc', { grpc: {} }), section: 'grpc', path: 'config.grpc.max_recv_msg_size', edit: { kind: 'number', input: '8388608' }, call: ['config.grpc', { max_recv_msg_size: 8388608 }] },
+    { value: script('grpc', { grpc: {} }), section: 'grpc', path: 'config.grpc.authority', edit: { kind: 'text', input: 'api.example.test' }, call: ['config.grpc', { authority: 'api.example.test' }] },
+    { value: script('grpc', { grpc: {} }), section: 'grpc', path: 'config.grpc.proto_files', edit: { kind: 'text', input: 'a.proto, b.proto' }, call: ['config.grpc', { proto_files: ['a.proto', 'b.proto'] }] },
+    { value: script('grpc', { grpc: {} }), section: 'grpc', path: 'config.grpc.plain_text', edit: { kind: 'checkbox' }, call: ['config.grpc', { plain_text: true }] },
+    { value: script('websocket', { websocket: {} }), section: 'websocket', path: 'config.websocket.callback_interval_ms', edit: { kind: 'number', input: '250' }, call: ['config.websocket', { callback_interval_ms: 250 }] },
+    { value: script('websocket', { websocket: {} }), section: 'websocket', path: 'config.websocket.read_timeout_ms', edit: { kind: 'milliseconds', input: '45000' }, call: ['config.websocket', { read_timeout_ms: 45000 }] },
+    { value: script('websocket', { websocket: {} }), section: 'websocket', path: 'config.websocket.write_timeout_ms', edit: { kind: 'milliseconds', input: '4000' }, call: ['config.websocket', { write_timeout_ms: 4000 }] },
+    { value: script('websocket', { websocket: {} }), section: 'websocket', path: 'config.websocket.max_message_size', edit: { kind: 'number', input: '2097152' }, call: ['config.websocket', { max_message_size: 2097152 }] },
+    { value: script('websocket', { websocket: {} }), section: 'websocket', path: 'config.websocket.subprotocol', edit: { kind: 'text', input: 'graphql-transport-ws' }, call: ['config.websocket', { subprotocol: 'graphql-transport-ws' }] },
+    { value: script('websocket', { websocket: {} }), section: 'websocket', path: 'config.websocket.origin', edit: { kind: 'text', input: 'https://app.example.test' }, call: ['config.websocket', { origin: 'https://app.example.test' }] },
+    { value: script('websocket', { websocket: {} }), section: 'websocket', path: 'config.websocket.compression', edit: { kind: 'checkbox' }, call: ['config.websocket', { compression: true }] },
+    { value: script('database', { database: { driver: 'sqlite' } }), section: 'database', path: 'config.database.query_timeout_ms', edit: { kind: 'milliseconds', input: '20000' }, call: ['config.database', { driver: 'sqlite', query_timeout_ms: 20000 }] },
+    { value: script('database', { database: { driver: 'sqlite' } }), section: 'database', path: 'config.database.max_rows', edit: { kind: 'number', input: '500' }, call: ['config.database', { driver: 'sqlite', max_rows: 500 }] },
+    { value: script('database', { database: { driver: 'sqlite' } }), section: 'database', path: 'config.database.max_open_conns', edit: { kind: 'number', input: '8' }, call: ['config.database', { driver: 'sqlite', max_open_conns: 8 }] },
+    { value: script('database', { database: { driver: 'sqlite' } }), section: 'database', path: 'config.database.max_idle_conns', edit: { kind: 'number', input: '4' }, call: ['config.database', { driver: 'sqlite', max_idle_conns: 4 }] },
+    { value: script('network', { network: { subprotocol: 'tcp' } }), section: 'script_config', path: 'config.network.host', edit: { kind: 'text', input: 'mail.example.test' }, call: ['config.network.host', 'mail.example.test'] },
+    { value: script('network', { network: { subprotocol: 'tcp' } }), section: 'script_config', path: 'config.network.port', edit: { kind: 'number', input: '2525' }, call: ['config.network.port', 2525] },
+    { value: script('network', { network: { subprotocol: 'tcp' } }), section: 'network', path: 'config.network.address', edit: { kind: 'text', input: '127.0.0.1:2525' }, call: ['config.network', { subprotocol: 'tcp', address: '127.0.0.1:2525' }] },
+    { value: script('network', { network: { subprotocol: 'tcp' } }), section: 'network', path: 'config.network.timeout_ms', edit: { kind: 'milliseconds', input: '3000' }, call: ['config.network', { subprotocol: 'tcp', timeout_ms: 3000 }] },
+    { value: script('network', { network: { subprotocol: 'tcp' } }), section: 'network', path: 'config.network.tls', edit: { kind: 'checkbox' }, call: ['config.network', { subprotocol: 'tcp', tls: true }] },
+    { value: script('network', { network: { subprotocol: 'tcp' } }), section: 'network', path: 'config.network.username', edit: { kind: 'text', input: 'bind' }, call: ['config.network', { subprotocol: 'tcp', username: 'bind' }] },
+    { value: script('network', { network: { subprotocol: 'tcp' } }), section: 'network', path: 'config.network.base_dn', edit: { kind: 'text', input: 'dc=example,dc=test' }, call: ['config.network', { subprotocol: 'tcp', base_dn: 'dc=example,dc=test' }] },
+    { value: script('appium', { appium: { server_url: 'http://127.0.0.1:4723' } }), section: 'appium', path: 'config.appium.session_timeout_ms', edit: { kind: 'milliseconds', input: '120000' }, call: ['config.appium', { server_url: 'http://127.0.0.1:4723', session_timeout_ms: 120000 }] },
+    { value: script('appium', { appium: { server_url: 'http://127.0.0.1:4723' } }), section: 'appium', path: 'config.appium.element_timeout_ms', edit: { kind: 'milliseconds', input: '20000' }, call: ['config.appium', { server_url: 'http://127.0.0.1:4723', element_timeout_ms: 20000 }] },
+  ]
+
+  for (const { value, section, path, edit, call } of CASES) {
+    it(`writes ${path}`, () => {
+      const onUpdateField = render(value, section)
+      if (edit.kind === 'checkbox') click(field(path))
+      else type(field(path), edit.input)
+      expect(onUpdateField).toHaveBeenLastCalledWith(...call)
+    })
+  }
 })

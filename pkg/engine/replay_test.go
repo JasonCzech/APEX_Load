@@ -8,6 +8,8 @@ import (
 	"reflect"
 	"slices"
 	"strings"
+	"sync"
+	"sync/atomic"
 	"testing"
 	"time"
 
@@ -38,9 +40,69 @@ func (p *replayTestProtocol) Execute(ctx context.Context, action *protocol.Actio
 func (p *replayTestProtocol) Teardown(_ context.Context) error    { return nil }
 func (p *replayTestProtocol) HealthCheck(_ context.Context) error { return nil }
 
+// replayProtocolSeq makes each registered replay protocol name unique in the
+// process: the protocol registry is global and refuses a repeated name, so a
+// name from t.Name() alone would panic on the second run of a test under
+// -count above 1.
+var replayProtocolSeq atomic.Int64
+
+// testProtocolFactories holds, per fixed test protocol name, the factory the
+// current run of its test registered (registerTestProtocol).
+var testProtocolFactories sync.Map
+
+// registerTestProtocol registers a test protocol under a fixed name. The
+// registry is global and refuses a repeated name, so a later run of the same
+// test (-count above 1) swaps its own factory in behind the name registered
+// the first time instead of registering again.
+func registerTestProtocol(name string, factory protocol.Factory) {
+	slot, loaded := testProtocolFactories.LoadOrStore(name, &atomic.Pointer[protocol.Factory]{})
+	current := slot.(*atomic.Pointer[protocol.Factory])
+	current.Store(&factory)
+	if !loaded {
+		protocol.Register(name, func() protocol.Protocol { return (*current.Load())() })
+	}
+}
+
+// replayProtocolName is a registry name for one replay test protocol.
+func replayProtocolName(t *testing.T) string {
+	return fmt.Sprintf("replay-%s-%d", strings.ReplaceAll(strings.ToLower(t.Name()), "/", "-"), replayProtocolSeq.Add(1))
+}
+
+func TestReplayProtocolHelpersRegisterDistinctNamesOnRepeat(t *testing.T) {
+	ok := func(*protocol.Action) (*protocol.Result, error) { return &protocol.Result{Success: true}, nil }
+	first, second := registerReplayProtocol(t, ok), registerReplayProtocol(t, ok)
+	if first == second {
+		t.Fatalf("two registrations from one test share the name %q", first)
+	}
+	for _, name := range []string{first, second} {
+		if _, err := protocol.Get(name); err != nil {
+			t.Fatalf("protocol %q not registered: %v", name, err)
+		}
+	}
+}
+
+func TestRegisterTestProtocolServesTheLatestFactoryOnRepeat(t *testing.T) {
+	name := "register-test-protocol-repeat"
+	for _, want := range []string{"first", "second"} {
+		registerTestProtocol(name, func() protocol.Protocol {
+			return &replayTestProtocol{execute: func(*protocol.Action) (*protocol.Result, error) {
+				return &protocol.Result{Success: true, ActionName: want}, nil
+			}}
+		})
+		p, err := protocol.Get(name)
+		if err != nil {
+			t.Fatal(err)
+		}
+		result, _ := p.Execute(context.Background(), &protocol.Action{})
+		if result.ActionName != want {
+			t.Fatalf("registered factory served %q, want %q", result.ActionName, want)
+		}
+	}
+}
+
 func registerReplayProtocol(t *testing.T, execute func(action *protocol.Action) (*protocol.Result, error)) string {
 	t.Helper()
-	name := "replay-" + strings.ReplaceAll(strings.ToLower(t.Name()), "/", "-")
+	name := replayProtocolName(t)
 	protocol.Register(name, func() protocol.Protocol {
 		return &replayTestProtocol{execute: execute}
 	})
@@ -49,7 +111,7 @@ func registerReplayProtocol(t *testing.T, execute func(action *protocol.Action) 
 
 func registerReplayProtocolWithContext(t *testing.T, execute func(ctx context.Context, action *protocol.Action) (*protocol.Result, error)) string {
 	t.Helper()
-	name := "replay-" + strings.ReplaceAll(strings.ToLower(t.Name()), "/", "-")
+	name := replayProtocolName(t)
 	protocol.Register(name, func() protocol.Protocol {
 		return &replayTestProtocol{executeCtx: execute}
 	})
@@ -58,7 +120,7 @@ func registerReplayProtocolWithContext(t *testing.T, execute func(ctx context.Co
 
 func registerReplayProtocolWithInitError(t *testing.T, initErr error) string {
 	t.Helper()
-	name := "replay-" + strings.ReplaceAll(strings.ToLower(t.Name()), "/", "-")
+	name := replayProtocolName(t)
 	protocol.Register(name, func() protocol.Protocol {
 		return &replayTestProtocol{initErr: initErr}
 	})
@@ -332,7 +394,7 @@ func TestReplayGenericCorrelationEvidenceOversizeUsesUnavailableMarker(t *testin
 func TestReplayEnablesCorrelationCaptureOnlyForPrivateObserver(t *testing.T) {
 	var captureFlags []bool
 	protocolName := "replay-" + strings.ReplaceAll(strings.ToLower(t.Name()), "/", "-")
-	protocol.Register(protocolName, func() protocol.Protocol {
+	registerTestProtocol(protocolName, func() protocol.Protocol {
 		return &replayTestProtocol{
 			initConfig: func(config map[string]any) {
 				value, _ := config[protocol.CorrelationEvidenceCaptureConfigKey].(bool)

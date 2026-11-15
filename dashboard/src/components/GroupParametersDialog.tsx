@@ -154,6 +154,14 @@ export default function GroupParametersDialog({ testId, groupName, onClose, onSa
         onSaved(result)
       })
       .catch((saveError: unknown) => {
+        // A run that started while the dialog was open answers 409
+        // not_editable: show that and refresh the lifecycle state rather
+        // than calling it a revision conflict.
+        if (saveError instanceof ApiError && saveError.code === 'not_editable') {
+          setError('This run has started, so its parameters can no longer be edited.')
+          void loadView({ preserveDraft: true })
+          return
+        }
         if (saveError instanceof ApiError && saveError.status === 409) {
           setConflict(true)
           setError('Parameters changed in another session. Reload parameters and re-apply your edits.')

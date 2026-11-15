@@ -73,7 +73,7 @@ function groupRuntimePatch(group: ScenarioDraftGroup, next: ScenarioRuntimeSetti
   // Only a compact value of its own (top level or typed) is adopted: one displayed from the row
   // (source 'runtime') that the row no longer lists was just reset and must not come back.
   if (runtimeSettings && isPartialRuntimeDraft(runtimeSettings) && group.iterations !== undefined
-    && group.iterationPayloadSource !== 'runtime' && runtimeSettings.run_logic !== undefined && !isFieldOverridden(runtimeSettings, 'run_logic.iterations')) {
+    && group.iterationPayloadSource !== 'runtime' && runtimeSettings.run_logic !== undefined && !isFieldOverridden(runtimeSettings, 'run_logic.iterations')) { // runtime-row-v1-write: presence of the listed section, paired with isFieldOverridden
     runtimeSettings = setOverrideField(runtimeSettings, 'run_logic.iterations', group.iterations)
   }
   if (runtimeSettings && runtimeDraftOwnsIterations(runtimeSettings)) {
@@ -91,7 +91,7 @@ function groupRuntimePatch(group: ScenarioDraftGroup, next: ScenarioRuntimeSetti
 function rowIterations(runtimeSettings: ScenarioRuntimeSettingsDraft): number | undefined {
   const value = isPartialRuntimeDraft(runtimeSettings)
     ? overrideFieldValue(runtimeSettings, 'run_logic.iterations')
-    : runtimeSettings.run_logic !== undefined ? runtimeSettings.run_logic.iterations : runtimeSettings.iterations
+    : runtimeSettings.run_logic !== undefined ? runtimeSettings.run_logic.iterations : runtimeSettings.iterations // runtime-row-v1-write: a v1 row applies its run_logic whole
   return typeof value === 'number' ? value : undefined
 }
 

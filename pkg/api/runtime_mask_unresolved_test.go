@@ -588,16 +588,33 @@ func TestReconcileReportsAnUnmatchedMaskedJavaArgument(t *testing.T) {
 	}
 }
 
-func TestLibraryImportKeepsWholeSectionResetsAroundADroppedCredential(t *testing.T) {
+// A whole-section (v1) row with an unrestorable credential becomes a partial
+// row listing only the settings it sets, not every path of the section: the
+// stored row stays readable, the script's own credentials apply, and the
+// settings the row left empty come from the script.
+func TestLibraryImportListsOnlyTheSettingsAWholeSectionRowSets(t *testing.T) {
 	row := basicAuthRuntime(scrub.Redacted, scrub.Redacted)
+	row.HTTP.RequestTimeoutMs = 4500
+	row.HTTP.CacheExcludedMIMETypes = []string{"video/mp4"}
+	row.HTTP.KeepAlive = dsl.BoolPtr(false)
+	row.Kafka = &dsl.KafkaConfig{Topic: "orders", SASLUsername: scrub.Redacted, SASLPassword: scrub.Redacted}
+	row.ThinkTime = &dsl.ThinkTimeConfig{}
 	req := CreateScenarioRequest{Groups: []CreateGroupEntry{{Name: "A", ScriptID: "s", RuntimeSettings: row}}}
-	dropUnresolvedRuntimeSentinels(&req, nil)
+	notes := dropUnresolvedRuntimeSentinels(&req, nil)
+	if len(notes) != 1 || !strings.Contains(notes[0], "the ones it left empty now come from the script") {
+		t.Fatalf("notes = %q, want the conversion named", notes)
+	}
 	got := req.Groups[0].RuntimeSettings
 	if _, err := normalizeRuntimeOverrideFields(got.OverrideFields); err != nil {
 		t.Fatalf("override_fields %v: %v", got.OverrideFields, err)
 	}
+	want := []string{"http.auth.type", "http.request_timeout_ms", "http.cache_excluded_mime_types", "http.keep_alive", "kafka.topic", "think_time"}
+	if !slices.Equal(sortedStringsCopy(got.OverrideFields), sortedStringsCopy(want)) {
+		t.Fatalf("override_fields = %v, want only the settings the row sets %v (and a section it gave no value in, whole)", got.OverrideFields, want)
+	}
 	script := &dsl.Script{Protocol: "http", Config: dsl.ScriptConfig{
-		HTTP: dsl.HTTPConfig{Auth: dsl.AuthConfig{Type: "basic", Username: "own-user", Password: "own-pw"}, MaxMetaRefresh: 7},
+		HTTP:      dsl.HTTPConfig{Auth: dsl.AuthConfig{Type: "basic", Username: "own-user", Password: "own-pw"}, MaxMetaRefresh: 7, KeepAlive: dsl.BoolPtr(true)},
+		ThinkTime: dsl.ThinkTimeConfig{Type: "fixed"},
 	}}
 	if err := applyRuntimeOverrides(script, got); err != nil {
 		t.Fatalf("apply: %v", err)
@@ -605,9 +622,21 @@ func TestLibraryImportKeepsWholeSectionResetsAroundADroppedCredential(t *testing
 	if script.Config.HTTP.Auth.Username != "own-user" || script.Config.HTTP.Auth.Password != "own-pw" {
 		t.Fatalf("auth = %+v, want the script's own credentials", script.Config.HTTP.Auth)
 	}
-	if script.Config.HTTP.MaxMetaRefresh != 0 {
-		t.Fatalf("max_meta_refresh = %d, want the whole-section row's reset kept", script.Config.HTTP.MaxMetaRefresh)
+	if script.Config.HTTP.RequestTimeoutMs != 4500 || !slices.Equal(script.Config.HTTP.CacheExcludedMIMETypes, []string{"video/mp4"}) || script.Config.HTTP.KeepAlive == nil || *script.Config.HTTP.KeepAlive {
+		t.Fatalf("http = %+v, want the row's settings applied", script.Config.HTTP)
 	}
+	if script.Config.HTTP.MaxMetaRefresh != 7 {
+		t.Fatalf("max_meta_refresh = %d, want the script's own value for a setting the row left empty", script.Config.HTTP.MaxMetaRefresh)
+	}
+	if script.Config.ThinkTime.Type != "" {
+		t.Fatalf("think_time = %+v, want the empty section the row gave still reset", script.Config.ThinkTime)
+	}
+}
+
+func sortedStringsCopy(values []string) []string {
+	out := slices.Clone(values)
+	slices.Sort(out)
+	return out
 }
 
 func TestLibraryImportNamesTheWholeListDroppedWithAMaskedEntry(t *testing.T) {

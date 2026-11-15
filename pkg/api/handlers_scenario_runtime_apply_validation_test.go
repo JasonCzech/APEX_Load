@@ -3,10 +3,13 @@ package api
 import (
 	"bytes"
 	"encoding/json"
+	"errors"
 	"net/http"
 	"net/http/httptest"
 	"slices"
+	"strings"
 	"testing"
+	"time"
 
 	"github.com/jasonczech/apexload/pkg/dsl"
 	"github.com/jasonczech/apexload/pkg/storage"
@@ -203,5 +206,50 @@ func TestApplyRuntimeOverridesSkipsSectionsOwnedByAnotherProtocol(t *testing.T) 
 	}
 	if kafka.Config.Kafka.Topic != "orders" {
 		t.Fatalf("kafka script topic = %q, want the override", kafka.Config.Kafka.Topic)
+	}
+}
+
+// scenarioApplyStoreFailure fails every scenario content write.
+type scenarioApplyStoreFailure struct {
+	SQLiteStore *storage.SQLiteStore
+}
+
+func (*scenarioApplyStoreFailure) SaveScenario(*storage.Scenario, []storage.ScenarioScript) error {
+	return errors.New("disk I/O error")
+}
+
+func (*scenarioApplyStoreFailure) UpdateScenarioWithDataPoolBindingsIfUnchanged(*storage.Scenario, []storage.ScenarioScript, []storage.ScenarioDataPoolBinding, time.Time) (bool, error) {
+	return false, errors.New("disk I/O error")
+}
+
+func (*scenarioApplyStoreFailure) UpdateScenarioWithDataPoolBindingsGuarded(*storage.Scenario, []storage.ScenarioScript, []storage.ScenarioDataPoolBinding, time.Time, storage.ScenarioWriterGuard) (bool, string, error) {
+	return false, "", errors.New("disk I/O error")
+}
+
+// A store failure while apply-to-groups persists is a server failure, not a
+// bad request, and its detail stays in the server log.
+func TestApplyScenarioRuntimeToGroupsStoreFailureIsAServerError(t *testing.T) {
+	server, store := newRuntimeOverrideTestServer(t)
+	scenario := storeTwoGroupApplyScenario(t, server, false)
+	sqlite, ok := store.(*storage.SQLiteStore)
+	if !ok {
+		t.Fatalf("store is %T, want *storage.SQLiteStore", store)
+	}
+	server.runner.scenarioStore = sqliteOverlay(&scenarioApplyStoreFailure{SQLiteStore: sqlite})
+	body, _ := json.Marshal(ApplyRuntimeToGroupsRequest{SourceGroup: 0, TargetGroups: []int{1}, Fields: []string{"pacing"}})
+	req := httptest.NewRequest(http.MethodPost, "/api/v1/scenarios/"+scenario.ID+"/runtime/apply-to-groups", bytes.NewReader(body))
+	req.Header.Set("Content-Type", "application/json")
+	rec := httptest.NewRecorder()
+	server.mux.ServeHTTP(rec, req)
+	server.runner.scenarioStore = sqlite
+	if rec.Code != http.StatusInternalServerError {
+		t.Fatalf("apply with a failing store = %d, want 500; body=%s", rec.Code, rec.Body.String())
+	}
+	if strings.Contains(rec.Body.String(), "disk I/O") {
+		t.Fatalf("500 body leaks the store error: %s", rec.Body.String())
+	}
+	events, err := sqlite.ListAuditEvents(storage.AuditEventFilter{ResourceType: "scenario", ResourceID: scenario.ID, Action: "scenario.runtime.apply_to_groups", Status: "failed", Limit: 10})
+	if err != nil || len(events) != 1 || events[0].Details["reason"] != "store_failure" {
+		t.Fatalf("failed audit = %#v (%v), want one store_failure row", events, err)
 	}
 }

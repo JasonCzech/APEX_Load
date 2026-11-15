@@ -87,6 +87,11 @@ func (s *Server) handleLibraryExport(w http.ResponseWriter, r *http.Request) {
 	}
 	bundle, err := s.buildLibraryBundle(req.Kind, req.ID, projectID, req.IncludeDependencies)
 	if err != nil {
+		if errors.Is(err, errLibraryExportUnusableRuntimeSettings) {
+			// The scenario's runtime settings need repair before export.
+			writeError(w, http.StatusConflict, err.Error())
+			return
+		}
 		writeError(w, http.StatusBadRequest, err.Error())
 		return
 	}
@@ -787,6 +792,11 @@ func (s *Server) handleLibraryRemotePush(w http.ResponseWriter, r *http.Request)
 	}
 	bundle, err := s.buildLibraryBundle(req.Kind, req.ID, localProjectID, req.IncludeDependencies)
 	if err != nil {
+		if errors.Is(err, errLibraryExportUnusableRuntimeSettings) {
+			// The scenario's runtime settings need repair before export.
+			writeError(w, http.StatusConflict, err.Error())
+			return
+		}
 		writeError(w, http.StatusBadRequest, err.Error())
 		return
 	}

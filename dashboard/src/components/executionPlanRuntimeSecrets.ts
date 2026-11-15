@@ -189,13 +189,14 @@ export const PLAN_ENTRY_SERVER_CREDENTIAL_REASON = 'The server refused this valu
 /**
  * The entry and fields a plan save's 400 names when the server refuses typed
  * credentials ("entry 2 (Checkout): runtime_overrides http.auth.username, env.BUILD_SHA
- * must be {{secret.NAME}} references ..."; validateExecutionPlanRuntimeOverrideSecrets),
+ * must be {{secret.NAME}} references ...", or "... http.auth.username must be a
+ * {{secret.NAME}} reference ..." for one field; validateExecutionPlanRuntimeOverrideSecrets),
  * or null for any other error. The server also refuses shapes the dashboard
  * does not mirror (a JWT, a high-entropy token), so its paths are mapped back
  * to the fields.
  */
 export function planEntryServerCredentialRefusal(message: string): { entryIndex: number, paths: string[] } | null {
-  const match = /^entry (\d+) \(.*\): runtime_overrides (.+?) must be \{\{secret\.NAME\}\} references/s.exec(message)
+  const match = /^entry (\d+) \(.*\): runtime_overrides (.+?) must be (?:a )?\{\{secret\.NAME\}\} reference/s.exec(message)
   if (!match) return null
   const paths = match[2].split(', ').map(path => path.trim()).filter(Boolean)
   return paths.length > 0 ? { entryIndex: Number(match[1]) - 1, paths } : null
@@ -266,15 +267,21 @@ function namesSchema1Setting(field: string): boolean {
  * added (prepareExecutionPlanEntryRuntimeOverrides in
  * pkg/api/execution_plan_runtime_secrets.go). Saving the plan again stamps
  * the current schema, and the run then applies them. A partial row (one with
- * override_fields) applies only the fields it names, so it ignores nothing
- * here; one naming such a setting is refused (planEntryLegacyRefusedFields).
+ * override_fields) applies only the fields it names, and one naming such a
+ * setting is refused (planEntryLegacyRefusedFields), so it ignores only the
+ * newer java_vuser fields, and only when it names the whole java_vuser section.
  */
 export function planEntryLegacyIgnoredPaths(row: unknown, schema: number | undefined): string[] {
   if ((schema ?? 0) > 0 || !row || typeof row !== 'object' || Array.isArray(row)) return []
-  if (legacyOverrideFields(row).length > 0) return []
+  const fields = legacyOverrideFields(row)
+  const partial = fields.length > 0
+  const listsJavaSection = fields.some(field => /^(config\.)?java_vuser$/i.test(field.trim()))
+  if (partial && !listsJavaSection) return []
   const paths: string[] = []
-  for (const [key, value] of Object.entries(row as Record<string, unknown>)) {
-    if (PROTOCOL_SECTIONS.has(key) && value !== null && value !== undefined) paths.push(key)
+  if (!partial) {
+    for (const [key, value] of Object.entries(row as Record<string, unknown>)) {
+      if (PROTOCOL_SECTIONS.has(key) && value !== null && value !== undefined) paths.push(key)
+    }
   }
   const java = (row as Record<string, unknown>).java_vuser
   if (java && typeof java === 'object' && !Array.isArray(java)) {

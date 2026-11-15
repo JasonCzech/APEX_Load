@@ -252,6 +252,14 @@ curl -X POST http://localhost:8080/api/v1/scripts/replay/sessions \
   }'
 ```
 
+The optional `runtime_overrides` object is a session runtime override row (the dashboard's **Session runtime overrides**), accepted on every replay, debug and browser replay start route. It applies to an execution-only copy of the script for that session and never changes the script. Without `override_fields` it is a v1 row whose sections replace the script's; with a non-empty `override_fields` only the listed paths apply. The [runtime override rows reference](RUNTIME_SETTINGS_PARITY.md#runtime-override-rows) has the path grammar and rules, and `GET /api/v1/dsl/config-catalog?scope=debug` lists the paths a session row may set.
+
+- The explicit start fields win over it: `iterations`, `ignore_think_time` and `continue_on_error` override what the row sets for those settings. `log_level` on the start body filters the session's own log; the row's `log.level` sets the script's VUser logging. Pacing is skipped in single-VUser debug replay.
+- A credential typed into it is resolved as a secret for that session only; a reserved `{{secret.APEX_RUNTIME_OVERRIDE_*}}` reference is refused.
+- On a stored-script start without a `script` body, the controller applies the row to the saved script, so imported credentials and a Java VUser approval stay valid. For an approved Java VUser script, a row that changes the classpath, JDK, VM parameters or actions, or moves it into thread mode, is refused with 400; apply those changes in the script and re-approve it.
+- `expected_content_revision`, on a stored-script start without a `script` body, is the stored revision the client shows. If the stored script has changed since, the start answers 409 `debug_script_revision_changed` instead of running content the client never saw.
+- The row is decoded strictly: an unknown or misplaced key inside it is refused with 400 `invalid runtime_overrides: ...` instead of being dropped, because a listed path whose value was dropped would clear the script's setting. The rest of the start body stays tolerant of unknown keys. A row may list at most 1,000 `override_fields` paths.
+
 Stored scripts use `POST /api/v1/scripts/{id}/replay/sessions` with the same payload minus `script` unless overriding the draft definition. The response includes `preflight` readiness checks and a `session` object with `mode`, `runtime_profile`, lifecycle state, logs, events, and final report. `POST /api/v1/scripts/debug/sessions` (and `POST /api/v1/scripts/{id}/debug/sessions`) are also registered and behave as compatibility wrappers over the same session engine; prefer the `replay/sessions` start routes. Browser replay start routes (`/api/v1/scripts/browser-replay/sessions`) remain for browser replay canary sessions. Replay sessions are protocol-agnostic; browser scripts include screenshots, DOM, console, network, Core Web Vitals, and HTML evidence when captured.
 
 Replay control endpoints (`/api/v1/replay/sessions/...` is canonical; the identical `/api/v1/script-debug/sessions/...` routes are registered but marked deprecated in `swagger.yaml`):
@@ -433,6 +441,25 @@ Useful scenario endpoints:
 - `DELETE /api/v1/projects/{id}/scenario-drafts/{draftID}` — Delete a draft; `?revision=` deletes
   it only at that revision, keeping later work
 
+A scenario's or run's `runtime_settings` row (the root and each group's) has two shapes. Without
+`override_fields` it is a v1 row: every section it gives replaces that whole section, except
+`web_runtime`, `java_vuser`, the compact `browser` block and `env`, which merge the values given.
+With a non-empty `override_fields` only the listed paths apply, and a value the row holds at a path the
+list does not name is ignored and not stored. The write still succeeds; scenario create and save
+responses and run create responses name those paths in `ignored_runtime_fields` (for example
+`runtime_settings.base_url` or `groups[0].runtime_settings.think_time.type`), so add a path to
+`override_fields` when its value should apply. An unknown `override_fields` path is refused with
+400 `... invalid override_fields: unknown runtime override field "..."`, and a key inside the row that no
+runtime setting reads, at any depth, is refused with 400 naming its JSON path (for example
+`unknown runtime settings key groups[0].runtime_settings.kafka.sasl`) instead of being dropped. The same
+check applies to `POST /api/v1/tests` (and its estimate and preflight), `POST /api/v1/remotes/{id}/runs`
+(refused before anything reaches the remote controller), the Command Center group edit
+(`PATCH /api/v1/tests/{id}/groups/{group}/runtime-settings`) and execution plan entry
+`runtime_overrides`; keys outside the row stay tolerated. A `runtime_settings` row given on
+`POST /api/v1/tests` replaces the scenario's row at that place for the run. The
+[runtime override rows reference](RUNTIME_SETTINGS_PARITY.md#runtime-override-rows) covers the path
+grammar, the implicit paths, layer order and credential rules.
+
 #### IP Spoofing (Source-IP Pool)
 
 Set a pool of local source IP addresses and APEX Load binds each virtual user to one of them
@@ -453,7 +480,7 @@ In the dashboard this is the **Source IPs (IP spoofing)** field (one IP per line
 
 - **HTTP-family protocols (`http`, `soap`, and `java_http`).** Binding applies across HTTP/1.1, HTTP/2, HTTP/3 (per-VUser QUIC UDP sockets bind the assigned source IP), `soap`, and `java_http`; non-HTTP protocols ignore the pool.
 - **Generators must own the addresses.** Each generator host must already have these IPs configured on its network interfaces, or the connection fails at dial time (`bind: cannot assign requested address`). In distributed runs every generator uses the full pool — IPs are not partitioned per host.
-- **Validated on create.** Each entry must parse as an IPv4/IPv6 address; an invalid value is rejected when the scenario or run is validated, rather than failing silently at runtime. The runtime override merges field-by-field, so supplying `source_ips` does not clear other `web_runtime` settings (e.g. `network_simulation`).
+- **Validated on create.** Each entry must parse as an IPv4/IPv6 address; an invalid value is rejected when the scenario or run is validated, rather than failing silently at runtime. A `web_runtime` override merges setting by setting even without `override_fields`, so supplying `source_ips` does not clear other `web_runtime` settings (e.g. `network_simulation`); most other sections of a v1 override replace the script's whole section.
 - The LoadRunner `lr_enable_ip_spoofing` / `lr_disable_ip_spoofing` calls are accepted for import compatibility but are no-ops — binding is governed entirely by the `source_ips` pool.
 
 ### 5. Run And Control Tests
@@ -609,7 +636,15 @@ Secret writes are intentionally unavailable to service accounts even when the ac
 
 ### 12. Orchestrate Execution Plans, Reservations, And CI Runs
 
-Execution plans group ordered scenario entries with per-entry runtime/data-pool overrides. In an entry's `runtime_overrides`, a non-empty `override_fields` list means only the listed fields are overridden; without it, each section the override gives replaces that whole section (stored rows from before `override_fields` keep this behavior). Credentials in `runtime_overrides` must be exact `{{secret.NAME}}` references to project secrets: a create or update carrying a typed password, token, or URL credential is refused with 400, and a masked `[REDACTED]` value read back from the plan must be replaced with a reference or cleared before saving. `run_mode` accepts `parallel` or `sequential`. Sequential execution is dependency-gated: each enabled entry starts only after the previous run reaches a terminal state. The entry failure policy determines whether a failure halts the sequence or skips onward. Parallel plans create their enabled entries eagerly. Persisted plan-run state supports recovery after controller restart or HA takeover.
+Execution plans group ordered scenario entries with per-entry runtime/data-pool overrides. An entry's `runtime_overrides` row is merged onto the scenario's runtime defaults for that entry's run: in it, a non-empty `override_fields` list means only the listed fields are overridden; without it, each section the override gives replaces that whole section and the sections it does not give keep the scenario's (stored rows from before `override_fields` keep this behavior). An empty object means no override. See the [runtime override rows reference](RUNTIME_SETTINGS_PARITY.md#runtime-override-rows). A create or update is refused with 400 when an entry's `runtime_overrides`:
+
+- holds a typed password, token, URL credential or credential-shaped username: credentials must be exact `{{secret.NAME}}` references to project secrets;
+- holds the `[REDACTED]` placeholder a masked read of an older entry returns: replace it with a reference or clear it;
+- repeats a key in one object, including setting and header names that differ only in letter case (env names and other map keys are case-sensitive, so `API_TOKEN` and `api_token` are two variables);
+- holds a credential in `java_vuser.additional_vm_parameters`, which neither a typed value nor a reference can carry;
+- names an unknown `override_fields` path or `browser.har_artifact_dir`.
+
+`run_mode` accepts `parallel` or `sequential`. Sequential execution is dependency-gated: each enabled entry starts only after the previous run reaches a terminal state. The entry failure policy determines whether a failure halts the sequence or skips onward. Parallel plans create their enabled entries eagerly. Persisted plan-run state supports recovery after controller restart or HA takeover.
 
 - `POST /api/v1/execution-plans` — Create a plan
 - `PUT /api/v1/execution-plans/{id}` — Update a plan

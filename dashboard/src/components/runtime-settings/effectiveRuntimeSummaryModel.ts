@@ -13,6 +13,7 @@ import {
   prepareRuntimeRows,
   resolveRuntimeOverrideFields,
   resolveRuntimeRowsValue,
+  runtimeProtocolFamily,
   type PreparedRuntimeRows,
 } from '../runtimeSettingsModel'
 import {
@@ -123,8 +124,6 @@ export interface EffectiveRuntimeCategory {
 
 export interface EffectiveRuntimeSummary {
   categories: EffectiveRuntimeCategory[]
-  /** Entries an override layer (group or scenario) supplies. */
-  overrideCount: number
   /** Whether script values were known when the summary was resolved. */
   scriptKnown: boolean
 }
@@ -148,6 +147,27 @@ export const SCRIPT_KEY_PATHS = [
   'error_handling.continue_on_error',
   'log.level',
 ] as const
+
+/**
+ * Per protocol family, the further paths a summary shows from the script (the
+ * endpoint and the main timeout), so a native-protocol group shows its own
+ * settings rather than HTTP ones only. Never a credential path.
+ */
+export const PROTOCOL_SCRIPT_KEY_PATHS: Readonly<Record<string, readonly string[]>> = {
+  kafka: ['kafka.brokers', 'kafka.topic', 'kafka.client_id', 'kafka.acks'],
+  jms: ['jms.provider', 'jms.broker_url', 'jms.destination', 'jms.timeout_ms'],
+  eventhubs: ['eventhubs.namespace', 'eventhubs.event_hub', 'eventhubs.consumer_group', 'eventhubs.timeout_ms'],
+  grpc: ['grpc.authority', 'grpc.plain_text', 'grpc.timeout_ms'],
+  database: ['database.driver', 'database.query_timeout_ms', 'database.max_rows'],
+  network: ['network.host', 'network.port', 'network.timeout_ms'],
+  appium: ['appium.server_url', 'appium.element_timeout_ms', 'appium.session_timeout_ms'],
+  java_http: ['java_http.codec', 'java_http.content_type'],
+}
+
+/** The script key paths a summary shows for a group running protocol. */
+export function scriptKeyPathsForProtocol(protocol?: string): readonly string[] {
+  return [...SCRIPT_KEY_PATHS, ...(PROTOCOL_SCRIPT_KEY_PATHS[runtimeProtocolFamily(protocol)] ?? [])]
+}
 
 // Catalog fields take their label (and unit) from pkg/dsl/config_catalog.go
 // through the generated catalog, so the debugger, the scenario views and the
@@ -638,6 +658,8 @@ export function buildEffectiveRuntimeSummary(group: EffectiveRuntimeGroupSource,
     }
     const resolved = resolveLayers(ITERATIONS_PATH)
     if (resolved?.provenance !== 'script' || scheduleKeepsScriptCap()) return resolved
+    // A script cap of 0 sets no cap, so there is nothing for the schedule to override.
+    if (Number(resolved.value) === 0) return undefined
     return { value: resolved.value, provenance: 'script', text: `Script cap ${formatOverrideValue(resolved.value)} (overridden by the schedule)` }
   }
 
@@ -682,7 +704,7 @@ export function buildEffectiveRuntimeSummary(group: EffectiveRuntimeGroupSource,
     }
   })
   if (group.scriptConfig) {
-    for (const path of SCRIPT_KEY_PATHS) add(path)
+    for (const path of scriptKeyPathsForProtocol(group.protocol)) add(path)
   } else {
     add(ITERATIONS_PATH)
     add(CONTINUE_ON_ERROR_PATH)
@@ -708,8 +730,7 @@ export function buildEffectiveRuntimeSummary(group: EffectiveRuntimeGroupSource,
   ]
     .map(category => ({ ...category, entries: byCategory.get(category.id) ?? [] }))
     .filter(category => category.entries.length > 0)
-  const overrideCount = [...entries.values()].filter(entry => entry.provenance === 'group_override' || entry.provenance === 'scenario_default').length
-  return { categories, overrideCount, scriptKnown: Boolean(group.scriptConfig) }
+  return { categories, scriptKnown: Boolean(group.scriptConfig) }
 }
 
 const NO_OBJECT = {}
@@ -739,6 +760,8 @@ export function effectiveRuntimeSummaryFor(group: EffectiveRuntimeGroupSource, s
     group.iterationOverrideKnown ?? null,
     group.continueOnError ?? null,
     group.scheduleTerminationMode ?? null,
+    // The script key paths a summary shows depend on the protocol.
+    group.protocol ?? null,
   ])
   const byScenario = cacheLevel(summaryCache, group.row ?? NO_OBJECT, () => new WeakMap())
   const byScript = cacheLevel(byScenario, scenarioRow ?? NO_OBJECT, () => new WeakMap())

@@ -315,8 +315,10 @@ import {
   summarizeParameterSourceMerge,
 } from './scriptEditorParameterDataModel'
 import { useEditorDialogRef } from './useEditorDialogRef'
-import { ScriptRuntimeSettingsSidebar, ScriptRuntimeSettingsView } from './ScriptRuntimeSettingsView'
+import { ScriptRuntimeSettingsSidebar } from './ScriptRuntimeSettingsSidebar'
 import { withScriptFieldValue } from './scriptFieldPath'
+import LazyLoadBoundary from './LazyLoadBoundary'
+import LoadingState from './ux/LoadingState'
 import type { HTTPRuntimeActionType } from './HttpRequestDefaultsEditor'
 import {
   transitionScriptProtocol,
@@ -331,6 +333,21 @@ export type { ActionEditorSelectionState } from './scriptEditorJsonModel'
 // The Recording diff panel and its correlation diagnosis model load on first
 // use, keeping them off the initial ScriptEditor chunk.
 const RecordingDiffPanel = lazy(() => import('./RecordingDiffPanel'))
+// The Runtime Settings document (every protocol's section editors) also loads
+// on demand; the editor preloads it on mount so the tab normally opens at once.
+const ScriptRuntimeSettingsView = lazy(() => import('./ScriptRuntimeSettingsView'))
+
+// Focuses what locate finds, waiting up to `frames` animation frames for it to
+// render: a field in the on-demand Runtime Settings document can appear a few
+// frames after its tab opens for the first time.
+function focusOnceRendered(locate: () => HTMLElement | null | undefined, frames = 120) {
+  const element = locate()
+  if (element) {
+    element.focus()
+    return
+  }
+  if (frames > 0) requestAnimationFrame(() => focusOnceRendered(locate, frames - 1))
+}
 
 // focusOutlineRow's stand-in for "the outline's selected row".
 const SELECTED_OUTLINE_ROW = '\u0000selected'
@@ -7001,7 +7018,7 @@ export default function ScriptEditor({ scriptId, initialScript, initialAuthoring
         onSelect: issue.id === 'script:base_url' ? () => {
           openCenterTab('runtime-settings')
           selectRuntimeSettingsSection('script_config')
-          requestAnimationFrame(() => editorElementRef.current?.querySelector<HTMLElement>('[data-author-field="base_url"]')?.focus())
+          requestAnimationFrame(() => focusOnceRendered(() => editorElementRef.current?.querySelector<HTMLElement>('[data-author-field="base_url"]')))
         } : undefined,
       })),
       ...actionProblemRows.map(({ issue, row }) => ({
@@ -7067,7 +7084,7 @@ export default function ScriptEditor({ scriptId, initialScript, initialAuthoring
     const openScriptConfiguration = (baseUrl: boolean) => {
       openCenterTab('runtime-settings')
       selectRuntimeSettingsSection('script_config')
-      if (baseUrl) requestAnimationFrame(() => editorElementRef.current?.querySelector<HTMLElement>('[data-author-field="base_url"]')?.focus())
+      if (baseUrl) requestAnimationFrame(() => focusOnceRendered(() => editorElementRef.current?.querySelector<HTMLElement>('[data-author-field="base_url"]')))
     }
     // An unsaved draft's project secrets are configured once it is saved, and
     // saving is the author's choice: its secret row (which "Resolve", F5 and a
@@ -8624,6 +8641,7 @@ export default function ScriptEditor({ scriptId, initialScript, initialAuthoring
   // debug Summary's Recording diff, for non-browser scripts with a run.
   useEffect(() => {
     void import('./RecordingDiffPanel').catch(() => {})
+    void import('./ScriptRuntimeSettingsView').catch(() => {})
   }, [])
   const recordingDiff = !isBrowserScript && replayReport ? (
     <Suspense fallback={null}>
@@ -10201,8 +10219,12 @@ export default function ScriptEditor({ scriptId, initialScript, initialAuthoring
           {centerTabMountTarget('runtime-settings') && createPortal(
             renderStructuredCenterDocument('Runtime settings', (<>
               {importMetadata && <ImportedRuntimeParityReview controller={importReviewController} onOpenRuntimeSettings={openImportedRuntimeSettings} />}
+              <LazyLoadBoundary title="Runtime settings could not be loaded.">
+              <Suspense fallback={<LoadingState what="runtime settings" />}>
               <ScriptRuntimeSettingsView
                 hideSave
+                // The Author editor: the replay options only inform its debug hints.
+                editorMode="author"
                 debugContext={replayOptions}
                 {...(() => { const parsed = parseScriptJsonDraft(baselineJsonRef.current); return parsed.ok ? { baselineConfig: parsed.script.config, baselineGoalConfig: parsed.script.goal_config } : {} })()}
                 activeHTTPTransportTab={activeHTTPTransportTab}
@@ -10220,6 +10242,8 @@ export default function ScriptEditor({ scriptId, initialScript, initialAuthoring
                 saving={saving}
                 script={script}
               />
+              </Suspense>
+              </LazyLoadBoundary>
             </>)), centerTabMountTarget('runtime-settings')!)}
 
           {/* Actions List + Detail */}

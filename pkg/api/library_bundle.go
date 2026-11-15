@@ -424,10 +424,19 @@ func (s *Server) libraryScriptBundleItem(id string) (LibraryBundleItem, error) {
 	}, nil
 }
 
+// errLibraryExportUnusableRuntimeSettings refuses to export a scenario with a
+// stored runtime settings row this controller cannot use: the bundle would
+// carry no runtime settings for an undecodable row and drop the values of an
+// unknown override path, so the destination would get a different scenario.
+var errLibraryExportUnusableRuntimeSettings = errors.New("scenario runtime settings need repair before export")
+
 func (s *Server) libraryScenarioBundleItem(id string) (LibraryBundleItem, error) {
 	scenario, ok := s.runner.GetScenario(id)
 	if !ok || scenario == nil {
 		return LibraryBundleItem{}, fmt.Errorf("scenario not found")
+	}
+	if len(scenario.RuntimeSettingsIssues) > 0 {
+		return LibraryBundleItem{}, fmt.Errorf("%w: scenario %q (%s) cannot be exported: %s; repair its runtime settings first (save the row again, or discard the stored row in the scenario editor), then export it", errLibraryExportUnusableRuntimeSettings, scenario.Name, scenario.ID, strings.Join(scenario.RuntimeSettingsIssues, "; "))
 	}
 	// Project-secret references travel (they are names, and the destination
 	// binds the same secrets); sealed values and literals stay masked.
@@ -1811,6 +1820,7 @@ func createScenarioRequestFromStored(scenario *StoredScenario) CreateScenarioReq
 		TelemetryAcceptancePolicyID: scenario.TelemetryAcceptancePolicyID,
 		TelemetryBudgetPolicyID:     scenario.TelemetryBudgetPolicyID,
 		DataPools:                   scenario.DataPools,
+		unreadableRuntimeSettings:   scenario.unreadableRuntimeSettings,
 	}
 	shapeID := strings.TrimSpace(scenario.WorkloadShapeID)
 	req.WorkloadShapeID = &shapeID
@@ -1829,6 +1839,7 @@ func createScenarioRequestFromStored(scenario *StoredScenario) CreateScenarioReq
 			Assignment:                   script.Assignment,
 			InitStrategy:                 script.Initialization,
 			TransactionResponseTimeSLAMs: script.TransactionResponseTimeSLAMs,
+			unreadableRuntimeSettings:    script.unreadableRuntimeSettings,
 		})
 	}
 	return req

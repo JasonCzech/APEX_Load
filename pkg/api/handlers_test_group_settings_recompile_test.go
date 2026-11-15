@@ -1,10 +1,14 @@
 package api
 
 import (
+	"errors"
+	"reflect"
+	"sort"
 	"strings"
 	"testing"
 
 	"github.com/jasonczech/apexload/pkg/dsl"
+	"github.com/jasonczech/apexload/pkg/engine"
 	"github.com/jasonczech/apexload/pkg/storage"
 )
 
@@ -143,5 +147,226 @@ func TestUpdateTestGroupRuntimeSettingsHonorsProjectFeatureFlags(t *testing.T) {
 	}, []string{"pacing"})
 	if err == nil || !strings.Contains(err.Error(), "disabled for this project") {
 		t.Fatalf("edit with the feature disabled = %v, want the disabled-feature refusal", err)
+	}
+}
+
+// changedExportedFields names the exported top-level fields whose values
+// differ between two values of one struct type.
+func changedExportedFields(before, after any) []string {
+	bv, av := reflect.ValueOf(before), reflect.ValueOf(after)
+	var changed []string
+	for i := 0; i < bv.NumField(); i++ {
+		if bv.Type().Field(i).IsExported() && !reflect.DeepEqual(bv.Field(i).Interface(), av.Field(i).Interface()) {
+			changed = append(changed, bv.Type().Field(i).Name)
+		}
+	}
+	sort.Strings(changed)
+	return changed
+}
+
+// A Command Center edit replaces only the named runtime fields: every other
+// field of the group and of its engine spec (schedule, start offset, stages,
+// iteration termination, project feature use, assignment, role) is what the
+// run was created with.
+func TestUpdateTestGroupRuntimeSettingsLeavesNonRuntimeGroupFieldsUnchanged(t *testing.T) {
+	for _, tc := range []struct {
+		name    string
+		prepare func(t *testing.T, server *Server, store storage.Store) CreateTestRequest
+	}{
+		{"start offset", func(t *testing.T, server *Server, _ storage.Store) CreateTestRequest {
+			server.runner.StoreScript(parameterizedHTTPScript("script-a", "Checkout"))
+			return CreateTestRequest{Name: "Offset", Duration: "5m", Groups: []CreateGroupEntry{{Name: "Buyers", ScriptID: "script-a", VUsers: 2, StartOffset: "1m", RampUp: "30s", Role: GroupRoleLoad}}}
+		}},
+		{"stages", func(t *testing.T, server *Server, _ storage.Store) CreateTestRequest {
+			server.runner.StoreScript(parameterizedHTTPScript("script-a", "Checkout"))
+			return CreateTestRequest{Name: "Stages", Duration: "3m", Groups: []CreateGroupEntry{{Name: "Buyers", ScriptID: "script-a", VUsers: 4, Stages: []storage.LoadStage{
+				{Name: "Warmup", Type: "ramp_up", Duration: "1m", TargetVUsers: 4}, {Name: "Steady", Type: "hold", Duration: "2m", TargetVUsers: 4},
+			}}}}
+		}},
+		{"iteration termination", func(t *testing.T, server *Server, _ storage.Store) CreateTestRequest {
+			script := parameterizedHTTPScript("script-a", "Checkout")
+			script.Config.RunLogic.Iterations = 7
+			server.runner.StoreScript(script)
+			return CreateTestRequest{Name: "Iterations", TerminationMode: dsl.TerminationIterations, Groups: []CreateGroupEntry{{Name: "Buyers", ScriptID: "script-a", VUsers: 2}}}
+		}},
+		{"feature-gated script", func(t *testing.T, server *Server, store storage.Store) CreateTestRequest {
+			projectID := normalizeProjectID("")
+			project, err := store.GetProject(projectID)
+			if err != nil || project == nil {
+				project = &storage.Project{ID: projectID, Name: "Default"}
+			}
+			project.Settings.Features.SuccessfulMessageDetail = true
+			if err := store.SaveProject(project); err != nil {
+				t.Fatalf("SaveProject: %v", err)
+			}
+			script := parameterizedHTTPScript("script-a", "Checkout")
+			script.Config.Results.MessageDetail = &dsl.MessageDetailConfig{Mode: "sampled", SampleRate: 0.1}
+			server.runner.StoreScript(script)
+			return CreateTestRequest{Name: "Detail", Duration: "5m", Groups: []CreateGroupEntry{{Name: "Buyers", ScriptID: "script-a", VUsers: 2}}}
+		}},
+	} {
+		t.Run(tc.name, func(t *testing.T) {
+			server, store := newRuntimeOverrideTestServer(t)
+			test, err := server.runner.CreateTest(tc.prepare(t, server, store))
+			if err != nil {
+				t.Fatalf("CreateTest: %v", err)
+			}
+			snapshot := func() (TestGroup, string, engine.GroupConfig) {
+				server.runner.mu.RLock()
+				defer server.runner.mu.RUnlock()
+				managed := server.runner.tests[test.ID]
+				return managed.Groups[0], managed.TerminationMode, managed.groupSpecs[0]
+			}
+			beforeGroup, beforeMode, beforeSpec := snapshot()
+			if err := pacingOnlyGroupPatch(t, server.runner, test.ID, "Buyers"); err != nil {
+				t.Fatalf("UpdateTestGroupRuntimeSettings: %v", err)
+			}
+			afterGroup, afterMode, afterSpec := snapshot()
+			if afterGroup.script == nil || afterGroup.script.Config.Pacing.DelayMs != 2000 {
+				t.Fatalf("pacing edit not applied")
+			}
+			if beforeMode != afterMode {
+				t.Fatalf("termination mode %q -> %q", beforeMode, afterMode)
+			}
+			// The fields the recompile owns: the group's runtime row and the
+			// script compiled from it; the engine spec's script, redaction and
+			// secret resolver. Everything else, unexported state included,
+			// must be what the run was created with.
+			for _, name := range changedExportedFields(beforeGroup, afterGroup) {
+				if name != "RuntimeSettings" {
+					t.Errorf("TestGroup.%s changed on a pacing-only edit", name)
+				}
+			}
+			beforeScript, afterScript := cloneScriptDefinition(beforeGroup.script), cloneScriptDefinition(afterGroup.script)
+			beforeGroup.RuntimeSettings, afterGroup.RuntimeSettings = nil, nil
+			beforeGroup.script, afterGroup.script = nil, nil
+			if !reflect.DeepEqual(beforeGroup, afterGroup) {
+				t.Errorf("TestGroup state outside the runtime fields changed on a pacing-only edit")
+			}
+			for _, name := range changedExportedFields(beforeSpec, afterSpec) {
+				if name != "Script" && name != "RedactionConfig" && name != "SecretResolver" {
+					t.Errorf("engine.GroupConfig.%s changed on a pacing-only edit", name)
+				}
+			}
+			beforeSpec.Script, afterSpec.Script = nil, nil
+			beforeSpec.RedactionConfig, afterSpec.RedactionConfig = nil, nil
+			beforeSpec.SecretResolver, afterSpec.SecretResolver = nil, nil
+			if !reflect.DeepEqual(beforeSpec, afterSpec) {
+				t.Errorf("engine.GroupConfig state outside the compiled script changed on a pacing-only edit")
+			}
+			// The compiled script differs from the original only in pacing.
+			beforeScript.Config.Pacing, afterScript.Config.Pacing = dsl.PacingConfig{}, dsl.PacingConfig{}
+			for _, name := range changedExportedFields(beforeScript.Config, afterScript.Config) {
+				t.Errorf("compiled script config.%s changed on a pacing-only edit", name)
+			}
+		})
+	}
+}
+
+// Every CreateGroupEntry field is either carried into the Command Center
+// recompile entry or deliberately left out. A new field fails this test until
+// UpdateTestGroupRuntimeSettings sets it (or it is exempted here with the
+// reason), so a group property cannot be silently reset by a settings edit.
+func TestCommandCenterRecompileAccountsForEveryCreateGroupEntryField(t *testing.T) {
+	carried := map[string]bool{
+		"Name": true, "ScriptID": true, "Role": true, "VUsers": true, "RampUp": true, "RampDown": true,
+		"StartOffset": true, "Stages": true, "Iterations": true, "RuntimeSettings": true, "Assignment": true,
+		"InitStrategy": true, "TransactionResponseTimeSLAMs": true,
+		"runtimeSecretScope": true, "iterationCompletion": true, "literalRuntimeIdentities": true,
+	}
+	exempt := map[string]string{
+		"RevisionSourceGroupIndex":  "the recompile passes the prior group itself, not a revision request index",
+		"RevisionNewGroup":          "the edited group always exists in the run",
+		"preserveJMeterDraft":       "set only while saving a scenario, never for run compilation",
+		"unreadableRuntimeSettings": "a run whose stored group row cannot be read is refused before it starts and cannot be restored for execution, so a started group never carries one into a recompile",
+	}
+	entryType := reflect.TypeOf(CreateGroupEntry{})
+	for i := 0; i < entryType.NumField(); i++ {
+		name := entryType.Field(i).Name
+		if !carried[name] && exempt[name] == "" {
+			t.Errorf("CreateGroupEntry.%s is neither carried by the Command Center recompile nor exempted", name)
+		}
+		delete(carried, name)
+		delete(exempt, name)
+	}
+	for name := range carried {
+		t.Errorf("carried field %s no longer exists on CreateGroupEntry", name)
+	}
+	for name := range exempt {
+		t.Errorf("exempt field %s no longer exists on CreateGroupEntry", name)
+	}
+}
+
+// Every status outside the pre-start queue refuses an edit and gives the read
+// view a reason; a shakeout under review names what the operator can do.
+func TestUpdateTestGroupRuntimeSettingsRefusesEveryStartedStatus(t *testing.T) {
+	server, _ := newRuntimeOverrideTestServer(t)
+	test := createQueuedGroupSettingsTest(t, server)
+	revision := mustGroupSettingsRevision(t, server.runner, test.ID, "Buyers")
+	for _, status := range []string{"SHAKEOUT", "SHAKEOUT_REVIEW", "RUNNING", "PAUSED", "COMPLETED", "FAILED", "ABORTED", "CANCELLED"} {
+		t.Run(status, func(t *testing.T) {
+			server.runner.mu.Lock()
+			server.runner.tests[test.ID].Status = status
+			server.runner.mu.Unlock()
+			_, err := server.runner.UpdateTestGroupRuntimeSettings(test.ID, "Buyers", revision, &RuntimeSettingsOverride{
+				Pacing: &dsl.PacingConfig{Type: "fixed_delay", DelayMs: 2000},
+			}, []string{"pacing"})
+			var notEditable *testGroupSettingsNotEditableError
+			if !errors.As(err, &notEditable) || notEditable.status != status {
+				t.Fatalf("UpdateTestGroupRuntimeSettings = %v, want the not-editable error for %s", err, status)
+			}
+			view, err := server.runner.GetTestGroupRuntimeSettingsView(test.ID, "Buyers")
+			if err != nil {
+				t.Fatalf("GetTestGroupRuntimeSettingsView: %v", err)
+			}
+			if view.Editable || view.EditableReason == "" {
+				t.Fatalf("view editable=%v reason=%q, want read-only with a reason", view.Editable, view.EditableReason)
+			}
+			if status == "SHAKEOUT_REVIEW" && !strings.Contains(view.EditableReason, "scenario editor") {
+				t.Fatalf("shakeout review reason %q does not say where the settings can still be changed", view.EditableReason)
+			}
+		})
+	}
+}
+
+// A run created from an execution plan entry keeps the plan row's plain
+// usernames literal (the plan stores and shows them as typed). A Command
+// Center edit of another field recompiles the group under the same rule, so
+// it neither seals the username nor refuses the edit as new credential
+// material.
+func TestUpdateTestGroupRuntimeSettingsKeepsPlanEntryIdentitiesLiteral(t *testing.T) {
+	server, _ := newRuntimeOverrideTestServer(t)
+	server.runner.StoreScript(parameterizedHTTPScript("script-a", "Checkout"))
+	req := CreateTestRequest{
+		Name:          "Plan entry run",
+		Duration:      "5m",
+		ExecutionPlan: &TestExecutionPlanLink{PlanID: "plan-1", PlanRunID: "plan-run-1", EntryOrder: 1},
+		Groups:        []CreateGroupEntry{{Name: "Buyers", ScriptID: "script-a", VUsers: 2}},
+		RuntimeSettings: &RuntimeSettingsOverride{
+			HTTP:           &dsl.HTTPConfig{Auth: dsl.AuthConfig{Type: "basic", Username: "plan-user", Password: "{{secret.PLAN_PW}}"}},
+			OverrideFields: []string{"http.auth.type", "http.auth.username", "http.auth.password"},
+		},
+	}
+	req.planEntryRuntimeSettings = true
+	test, err := server.runner.CreateTest(req)
+	if err != nil {
+		t.Fatalf("CreateTest: %v", err)
+	}
+	server.runner.mu.RLock()
+	created := server.runner.tests[test.ID]
+	createdUser := created.Groups[0].script.Config.HTTP.Auth.Username
+	hasPlan := created.ExecutionPlan != nil
+	server.runner.mu.RUnlock()
+	if createdUser != "plan-user" || !hasPlan {
+		t.Fatalf("precondition: compiled username %q (want the literal plan-user), plan link %v", createdUser, hasPlan)
+	}
+	if err := pacingOnlyGroupPatch(t, server.runner, test.ID, "Buyers"); err != nil {
+		t.Fatalf("UpdateTestGroupRuntimeSettings on a plan entry run: %v", err)
+	}
+	server.runner.mu.RLock()
+	edited := server.runner.tests[test.ID].Groups[0]
+	server.runner.mu.RUnlock()
+	if edited.script.Config.HTTP.Auth.Username != "plan-user" || edited.script.Config.Pacing.DelayMs != 2000 {
+		t.Fatalf("edited group username=%q pacing=%d, want plan-user and 2000", edited.script.Config.HTTP.Auth.Username, edited.script.Config.Pacing.DelayMs)
 	}
 }

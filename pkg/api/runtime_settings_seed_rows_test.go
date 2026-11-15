@@ -49,7 +49,7 @@ func TestFlagOnlyErrorHandlingSeedsKeepScriptRetryPolicy(t *testing.T) {
 				t.Fatalf("flags-only error_handling seeded as a whole-section row: %+v", row.ErrorHandling)
 			}
 			partial := seedRowScript()
-			if err := applyRuntimeOverrides(partial, cloneRuntimeSettingsOverride(row)); err != nil {
+			if err := applyRuntimeOverrides(partial, cloneRuntimeSettings(row)); err != nil {
 				t.Fatalf("apply partial row: %v", err)
 			}
 			got := partial.Config.ErrorHandling
@@ -63,7 +63,7 @@ func TestFlagOnlyErrorHandlingSeedsKeepScriptRetryPolicy(t *testing.T) {
 				t.Fatalf("continue_on_error = %v, want %v", got.ContinueOnError, *row.ErrorHandling.ContinueOnError)
 			}
 
-			whole := cloneRuntimeSettingsOverride(row)
+			whole := cloneRuntimeSettings(row)
 			whole.OverrideFields = nil
 			legacy := seedRowScript()
 			if err := applyRuntimeOverrides(legacy, whole); err != nil {

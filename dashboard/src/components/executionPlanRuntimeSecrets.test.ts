@@ -253,6 +253,15 @@ describe('planEntryLegacyIgnoredPaths', () => {
     expect(planEntryLegacyIgnoredPaths(undefined, 0)).toEqual([])
   })
 
+  // Listing the whole java_vuser section applied it without the fields schema
+  // 1 added, so a legacy partial row that does so ignores those fields.
+  it('lists the newer java_vuser fields of a legacy partial row that names the whole java_vuser section', () => {
+    const row = { java_vuser: { startup_timeout_ms: 5000, param_left_brace: '<<' }, kafka: { client_id: 'apex' }, override_fields: ['config.java_vuser'] }
+    expect(planEntryLegacyIgnoredPaths(row, 0)).toEqual(['java_vuser.param_left_brace', 'java_vuser.startup_timeout_ms'])
+    expect(planEntryLegacyIgnoredPaths({ ...row, override_fields: ['java_vuser.classpath'] }, 0)).toEqual([])
+    expect(planEntryLegacyIgnoredPaths(row, 1)).toEqual([])
+  })
+
   it('names the settings and how to apply them', () => {
     expect(planEntryLegacyIgnoredMessage(['kafka'])).toBe('This entry was saved before plan runs applied kafka, so its runs ignore that setting. Save the plan to apply it.')
   })

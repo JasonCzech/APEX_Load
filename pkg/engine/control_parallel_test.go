@@ -3,12 +3,18 @@ package engine
 import (
 	"context"
 	"errors"
+	"io"
+	"net/http"
+	"net/http/httptest"
+	"strings"
+	"sync"
 	"sync/atomic"
 	"testing"
 	"time"
 
 	"github.com/jasonczech/apexload/pkg/dsl"
 	"github.com/jasonczech/apexload/pkg/protocol"
+	_ "github.com/jasonczech/apexload/pkg/protocol/soap"
 )
 
 const parallelTestProtocolName = "control-parallel-test"
@@ -147,5 +153,54 @@ func TestParallelBranchesInheritSourceIterationValue(t *testing.T) {
 	value, ok := state.next("plan", script.Parameters[0])
 	if !ok || value != "2" {
 		t.Fatalf("branches advanced shared counter: %q", value)
+	}
+}
+
+// SOAP actions run as parallel branches: each branch sends its own SOAPAction
+// and envelope, and a SOAP Fault in one branch fails the container when the
+// script fails on faults.
+func TestParallelSOAPBranchesSendTheirActionsAndFailOnAFault(t *testing.T) {
+	var mu sync.Mutex
+	received := map[string]string{}
+	server := httptest.NewServer(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
+		body, _ := io.ReadAll(r.Body)
+		action := strings.Trim(r.Header.Get("SOAPAction"), `"`)
+		mu.Lock()
+		received[action] = string(body)
+		mu.Unlock()
+		w.Header().Set("Content-Type", "text/xml; charset=utf-8")
+		if action == "urn:orders#Cancel" {
+			_, _ = io.WriteString(w, `<soapenv:Envelope xmlns:soapenv="http://schemas.xmlsoap.org/soap/envelope/"><soapenv:Body><soapenv:Fault><faultcode>soapenv:Client</faultcode><faultstring>not cancellable</faultstring></soapenv:Fault></soapenv:Body></soapenv:Envelope>`)
+			return
+		}
+		_, _ = io.WriteString(w, `<soapenv:Envelope xmlns:soapenv="http://schemas.xmlsoap.org/soap/envelope/"><soapenv:Body><ok/></soapenv:Body></soapenv:Envelope>`)
+	}))
+	defer server.Close()
+	branch := func(name, soapAction, operation string) dsl.ParallelBranch {
+		return dsl.ParallelBranch{Name: name, Steps: []dsl.Action{{
+			Name: name, Type: "POST", Target: "/orders",
+			Body: `<soapenv:Envelope xmlns:soapenv="http://schemas.xmlsoap.org/soap/envelope/"><soapenv:Body><` + operation + `/></soapenv:Body></soapenv:Envelope>`,
+			SOAP: &dsl.SOAPActionConfig{Action: soapAction, Operation: operation, BodyMode: "raw_xml"},
+		}}}
+	}
+	script := &dsl.Script{
+		Name: "parallel soap", Protocol: "soap",
+		Config: dsl.ScriptConfig{BaseURL: server.URL, SOAP: dsl.SOAPConfig{Version: "1.1", FaultHandling: dsl.SOAPFaultHandlingConfig{FailOnFault: dsl.BoolPtr(true)}}},
+		Actions: []dsl.Action{{Name: "fan-out", Type: "control_parallel", Control: &dsl.ControlFlow{Concurrency: 2, Branches: []dsl.ParallelBranch{
+			branch("submit", "urn:orders#Submit", "SubmitOrder"),
+			branch("cancel", "urn:orders#Cancel", "CancelOrder"),
+		}}}},
+	}
+	report, err := ReplayScript(context.Background(), script, ReplayOptions{})
+	if err != nil {
+		t.Fatalf("ReplayScript: %v", err)
+	}
+	mu.Lock()
+	defer mu.Unlock()
+	if !strings.Contains(received["urn:orders#Submit"], "<SubmitOrder/>") || !strings.Contains(received["urn:orders#Cancel"], "<CancelOrder/>") {
+		t.Fatalf("branches did not each send their SOAPAction and envelope: %v", received)
+	}
+	if report.Success {
+		t.Fatalf("a SOAP Fault in a parallel branch did not fail the replay: %+v", report)
 	}
 }

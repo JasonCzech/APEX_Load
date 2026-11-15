@@ -18,10 +18,11 @@ const (
 
 func (s *Server) handleCreateScenario(w http.ResponseWriter, r *http.Request) {
 	var req CreateScenarioRequest
-	if !decodeJSONBody(w, r, &req) {
+	if !decodeJSONBodyRefusingUnknownRuntimeSettings(w, r, &req) {
 		return
 	}
 	req.clientAuthoredRuntime = true
+	ignoredRuntimeFields := ignoredRuntimeFieldsForRequest(req.RuntimeSettings, req.Groups)
 	actorType, actorSubject, actorDisplayName := s.resolveAuditActor(r)
 	req.creationActor = testCreationActor{Type: actorType, Subject: actorSubject, DisplayName: actorDisplayName}
 	projectID, projectErr := s.scenarioRequestProjectID(req)
@@ -39,7 +40,7 @@ func (s *Server) handleCreateScenario(w http.ResponseWriter, r *http.Request) {
 	case authoringCreateHandled:
 		return
 	case authoringCreateReplay:
-		s.replayScenarioCreate(w, r, receipt)
+		s.replayScenarioCreate(w, r, receipt, ignoredRuntimeFields)
 		return
 	}
 	if receipt != nil {
@@ -73,7 +74,7 @@ func (s *Server) handleCreateScenario(w http.ResponseWriter, r *http.Request) {
 			return
 		}
 		if exists {
-			s.replayScenarioCreate(w, r, receipt)
+			s.replayScenarioCreate(w, r, receipt, ignoredRuntimeFields)
 			return
 		}
 	}
@@ -98,7 +99,7 @@ func (s *Server) handleCreateScenario(w http.ResponseWriter, r *http.Request) {
 				return
 			}
 			if exists {
-				s.replayScenarioCreate(w, r, receipt)
+				s.replayScenarioCreate(w, r, receipt, ignoredRuntimeFields)
 				return
 			}
 		}
@@ -145,6 +146,7 @@ func (s *Server) handleCreateScenario(w http.ResponseWriter, r *http.Request) {
 	s.recordAuditEvent(r, "scenario.create", "success", "scenario", scenario.ID, scenario.ProjectID, map[string]any{"name": scenario.Name, "duration": scenario.Duration})
 	markAuthoringReceiptVersion(w, receipt)
 	response := maskStoredScenarioForEditor(scenario)
+	response.IgnoredRuntimeFields = ignoredRuntimeFields
 	// The created baseline and its strong tag let an editor save next without
 	// a separate authoring read. Both come from the snapshot read inside the
 	// create transaction, so a later writer cannot pair this body with its tag.
@@ -222,10 +224,11 @@ func (s *Server) handleGetScenario(w http.ResponseWriter, r *http.Request) {
 
 func (s *Server) handleUpdateScenario(w http.ResponseWriter, r *http.Request) {
 	var req CreateScenarioRequest
-	if !decodeJSONBody(w, r, &req) {
+	if !decodeJSONBodyRefusingUnknownRuntimeSettings(w, r, &req) {
 		return
 	}
 	req.clientAuthoredRuntime = true
+	ignoredRuntimeFields := ignoredRuntimeFieldsForRequest(req.RuntimeSettings, req.Groups)
 	actorType, actorSubject, actorDisplayName := s.resolveAuditActor(r)
 	req.creationActor = testCreationActor{Type: actorType, Subject: actorSubject, DisplayName: actorDisplayName}
 	existing, ok := s.runner.getScenarioForMutation(r.PathValue("id"))
@@ -352,6 +355,7 @@ func (s *Server) handleUpdateScenario(w http.ResponseWriter, r *http.Request) {
 		return
 	}
 	response := maskStoredScenarioForEditor(scenario)
+	response.IgnoredRuntimeFields = ignoredRuntimeFields
 	if committed != nil {
 		// The committed snapshot was read in the write transaction, so the new
 		// baseline and its tag describe exactly what this save persisted.
