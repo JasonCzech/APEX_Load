@@ -264,6 +264,14 @@ export function ErrorHandlingRuntimeSection({ script, sectionIsActive, onSelectS
                   <option value="false">Stop</option>
                 </select>
               </label>
+              {/* Older New Script drafts stamped an explicit false the author never chose. */}
+              {script.config.error_handling?.continue_on_error === false && (
+                <p className="form-hint full-width" role="note" data-testid="continue-on-error-explicit-stop-notice">
+                  This script sets continue on error to Stop, so its runs stop at the first error. Scripts saved from older
+                  editor drafts can carry this value without the author choosing it: choose Default to clear it and use the
+                  default (continue on error).
+                </p>
+              )}
               <label data-catalog-path="config.error_handling.snapshot_on_error" className="checkbox-label">
                 <input type="checkbox" checked={script.config.error_handling?.snapshot_on_error || false}
                   onChange={e => updateField('config.error_handling', { ...script.config.error_handling, snapshot_on_error: e.target.checked })} />

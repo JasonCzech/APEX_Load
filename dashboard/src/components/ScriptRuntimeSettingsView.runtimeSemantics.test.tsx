@@ -104,6 +104,25 @@ describe('ScriptRuntimeSettingsView runtime semantics', () => {
     expect(latest?.config.soap?.ws_security?.username_token?.password).toBe('{{secret.SOAP_WSSE_PASSWORD}}')
   })
 
+  it('flags an explicit stop on error and clears it back to the continue-on-error default', () => {
+    render(httpScript({ error_handling: { continue_on_error: false } }), 'errors')
+    const notice = () => container.querySelector('[data-testid="continue-on-error-explicit-stop-notice"]')
+    expect(notice()?.textContent).toContain('stop at the first error')
+    expect(notice()?.textContent).toContain('default (continue on error)')
+    chooseOption(container.querySelector<HTMLSelectElement>('select[aria-label="Continue on error"]')!, '')
+    expect(latest?.config.error_handling?.continue_on_error).toBeUndefined()
+    expect(notice()).toBeNull()
+  })
+
+  it('shows no stop-on-error notice when continue on error is unset or on', () => {
+    render(httpScript({ error_handling: { continue_on_error: true } }), 'errors')
+    expect(container.querySelector('[data-testid="continue-on-error-explicit-stop-notice"]')).toBeNull()
+    act(() => root.unmount())
+    root = createRoot(container)
+    render(httpScript({}), 'errors')
+    expect(container.querySelector('[data-testid="continue-on-error-explicit-stop-notice"]')).toBeNull()
+  })
+
   it('keeps a typed comma in Retry on conditions so a second condition can be typed', () => {
     render(httpScript({}), 'errors')
     const input = container.querySelector<HTMLInputElement>('input[aria-label="Retry on conditions"]')!
