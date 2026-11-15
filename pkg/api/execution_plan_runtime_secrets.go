@@ -227,13 +227,16 @@ func validateExecutionPlanJavaVMParameters(overrides *RuntimeSettingsOverride) e
 	if len(credentials) > 0 {
 		return fmt.Errorf("runtime_overrides %s cannot hold a credential: JVM arguments are passed to the Java process as written, so neither a typed value nor a {{secret.NAME}} reference can run there; remove the argument or set the credential through the script", strings.Join(credentials, ", "))
 	}
-	for _, issue := range javarunner.ValidateVMParametersForExecution(parameters) {
-		if issue.Index < 0 {
-			return fmt.Errorf("runtime_overrides java_vuser.additional_vm_parameters is invalid (%s); correct or remove the argument list", issue.Category)
-		}
-		return fmt.Errorf("runtime_overrides java_vuser.additional_vm_parameters.%d is invalid (%s); correct or remove the argument", issue.Index, issue.Category)
+	// The first issue is reported; correcting it re-runs the check.
+	issues := javarunner.ValidateVMParametersForExecution(parameters)
+	if len(issues) == 0 {
+		return nil
 	}
-	return nil
+	issue := issues[0]
+	if issue.Index < 0 {
+		return fmt.Errorf("runtime_overrides java_vuser.additional_vm_parameters is invalid (%s); correct or remove the argument list", issue.Category)
+	}
+	return fmt.Errorf("runtime_overrides java_vuser.additional_vm_parameters.%d is invalid (%s); correct or remove the argument", issue.Index, issue.Category)
 }
 
 // httpAuthUsernameIsSoleCredential reports an active http.auth block whose
