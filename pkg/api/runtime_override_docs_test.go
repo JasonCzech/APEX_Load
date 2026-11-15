@@ -141,6 +141,8 @@ func TestRuntimeOverrideReferenceStatesListedEnvKeyAndV1PairMergeRules(t *testin
 		"Every write refuses a row without one with 400",
 		"Send `\"\"` to clear it on purpose",
 		"A row stored before this rule still runs",
+		// A refused import item aborts the whole import (abort rolls back the journal).
+		"the whole import is rolled back, so nothing in the bundle",
 	} {
 		if !strings.Contains(flat, phrase) {
 			t.Errorf("runtime override reference does not say %q", phrase)
@@ -169,6 +171,8 @@ func TestRuntimeOverrideReferenceStatesEchoedMaskKeepsSavedCredential(t *testing
 	for _, phrase := range []string{
 		"keeps the credential saved at that place",
 		"refuses it when nothing is saved there",
+		// A copy create restores masked credentials from its source (scenarioCopySourceLocked).
+		"`source_scenario_id` restores each echoed `[REDACTED]` value from the source's row of the same group",
 		"Execution plan entry rows and runs apexctl creates refuse",
 		"Every write refuses a reserved `{{secret.APEX_RUNTIME_OVERRIDE_*}}` reference",
 	} {
