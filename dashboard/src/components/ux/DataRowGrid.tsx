@@ -745,7 +745,7 @@ export default function DataRowGrid({
           </tr>
         </thead>
         <tbody>
-          {virtualized && topSpacer > 0 && <tr aria-hidden="true" className="data-grid-spacer"><td colSpan={columnCount} style={{ height: topSpacer }} /></tr>}
+          {virtualized && topSpacer > 0 && <tr aria-hidden="true" className="data-grid-spacer"><td aria-hidden="true" colSpan={columnCount} style={{ height: topSpacer }} /></tr>}
           {rows.length === 0 && noRowsMessage && <tr className="data-grid-empty-row-tr">
             <td colSpan={columnCount} className="data-grid-empty-cell">{noRowsMessage}</td>
           </tr>}
@@ -823,7 +823,7 @@ export default function DataRowGrid({
               {showActions && <td className="data-grid-actions">{rowActions?.(row, number)}</td>}
             </tr>
           })}
-          {virtualized && bottomSpacer > 0 && <tr aria-hidden="true" className="data-grid-spacer"><td colSpan={columnCount} style={{ height: bottomSpacer }} /></tr>}
+          {virtualized && bottomSpacer > 0 && <tr aria-hidden="true" className="data-grid-spacer"><td aria-hidden="true" colSpan={columnCount} style={{ height: bottomSpacer }} /></tr>}
           {canAddRows && <tr className="data-grid-new-row">
             <th scope="row" className="data-grid-number"><span className="sr-only">New row</span>+</th>
             {columns.map((column, columnIndex) => {

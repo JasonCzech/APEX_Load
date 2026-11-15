@@ -54,11 +54,11 @@ type ParameterPatchIssue struct {
 }
 
 const (
-	ParameterPatchUnknownParameter   = "unknown_parameter"
+	ParameterPatchUnknownParameter    = "unknown_parameter"
 	ParameterPatchFieldNotOverridable = "field_not_overridable"
-	ParameterPatchUnknownField       = "unknown_field"
-	ParameterPatchFieldNotApplicable = "field_not_applicable_to_type"
-	ParameterPatchDuplicateParameter = "duplicate_parameter"
+	ParameterPatchUnknownField        = "unknown_field"
+	ParameterPatchFieldNotApplicable  = "field_not_applicable_to_type"
+	ParameterPatchDuplicateParameter  = "duplicate_parameter"
 )
 
 type ParameterPatchLayer struct {
@@ -417,7 +417,7 @@ func applyParameterPatchesSingleLayer(
 
 			dstField := paramElem.FieldByName(info.goName)
 			switch dstField.Kind() {
-			case reflect.Ptr:
+			case reflect.Pointer:
 				dstField.Set(cloneReflectPtr(srcField))
 			case reflect.Slice:
 				elem := srcField.Elem()

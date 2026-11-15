@@ -21,24 +21,24 @@ import (
 )
 
 const (
-	maxManifestInputsParameters   = 256
-	maxManifestInputsDataNeeds    = 64
-	maxManifestParameterValues    = 20
-	maxManifestInlinePreviewLen   = 256
-	effectiveInputsIssueScript    = "script_unavailable"
-	effectiveInputsIssueGroup     = "unknown_group"
-	effectiveInputsIssueInvalid   = "invalid_value"
-	effectiveInputsIssueCred      = "credential_shaped"
-	effectiveInputsIssueJavaVuser = "java_vuser_approval"
-	effectiveInputsIssueFileSrc   = "binding_replaces_file_source"
-	effectiveInputsIssueMissCol   = "binding_missing_column"
+	maxManifestInputsParameters     = 256
+	maxManifestInputsDataNeeds      = 64
+	maxManifestParameterValues      = 20
+	maxManifestInlinePreviewLen     = 256
+	effectiveInputsIssueScript      = "script_unavailable"
+	effectiveInputsIssueGroup       = "unknown_group"
+	effectiveInputsIssueInvalid     = "invalid_value"
+	effectiveInputsIssueCred        = "credential_shaped"
+	effectiveInputsIssueJavaVuser   = "java_vuser_approval"
+	effectiveInputsIssueFileSrc     = "binding_replaces_file_source"
+	effectiveInputsIssueMissCol     = "binding_missing_column"
 	effectiveInputsIssueLiveParam   = "live_binding_file_parameter"
 	effectiveInputsIssueLiveForEach = "live_binding_for_each"
 	effectiveInputsSeverityError    = "error"
 	effectiveInputsSeverityWarning  = "warning"
-	parameterPatchLayerScenario    = "scenario"
-	parameterPatchLayerPlanEntry   = "plan_entry"
-	parameterPatchLayerRun         = "run"
+	parameterPatchLayerScenario     = "scenario"
+	parameterPatchLayerPlanEntry    = "plan_entry"
+	parameterPatchLayerRun          = "run"
 )
 
 // EffectiveInputsRequest evaluates merged data needs, parameter overrides, and
@@ -47,8 +47,8 @@ const (
 // array replaces scenario bindings wholesale), plan_entry.data_pools and
 // run.data_pools overlay base bindings by alias for preview convenience.
 type EffectiveInputsRequest struct {
-	ProjectID  string `json:"project_id,omitempty"`
-	ScenarioID string `json:"scenario_id,omitempty"`
+	ProjectID  string                        `json:"project_id,omitempty"`
+	ScenarioID string                        `json:"scenario_id,omitempty"`
 	Groups     []EffectiveInputsGroupRequest `json:"groups,omitempty"`
 	// DataPools overrides base bindings wholesale when scenario_id is set
 	// (including [] to evaluate with no base bindings), or supplies draft base
@@ -73,7 +73,7 @@ type EffectiveInputsGroupRequest struct {
 // EffectiveInputsLayer carries data-pool bindings and parameter overrides for
 // one execution layer (plan_entry or run).
 type EffectiveInputsLayer struct {
-	DataPools          []storage.ScenarioDataPoolBinding     `json:"data_pools,omitempty"`
+	DataPools          []storage.ScenarioDataPoolBinding        `json:"data_pools,omitempty"`
 	ParameterOverrides map[string]map[string]dsl.ParameterPatch `json:"parameter_overrides,omitempty"`
 }
 
@@ -823,9 +823,8 @@ func evaluateBindingDataNeeds(
 					m.known = len(m.cols) > 0
 				}
 			}
-			if !allowMissingPool && validatePoolRefs && strings.TrimSpace(b.PoolID) != "" {
-				// Emit only when missing-pool errors are explicitly requested; leave cols unknown.
-			}
+			// A missing pool leaves its columns unknown; missing-pool errors are
+			// reported only where they are explicitly requested.
 			return m
 		}
 		if projectID != "" && normalizeProjectID(pool.ProjectID) != normalizeProjectID(projectID) {

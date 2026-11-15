@@ -21,8 +21,8 @@ type ScriptValidationResponse struct {
 	// ParameterFieldIssues lists fields set on a parameter whose type ignores
 	// them. Advisory: not counted in Issues, Warnings, Valid or AuthoringHealth.
 	ParameterFieldIssues []dsl.ParameterFieldIssue `json:"parameter_field_issues,omitempty"`
-	AIGuardrails                *AIGuardrailReport                                  `json:"ai_guardrails,omitempty"`
-	AuthoringHealth             AuthoringHealth                                     `json:"authoring_health"`
+	AIGuardrails         *AIGuardrailReport        `json:"ai_guardrails,omitempty"`
+	AuthoringHealth      AuthoringHealth           `json:"authoring_health"`
 	// ValidatedFingerprint echoes the draft fingerprint the client sent, so a
 	// result binds to exactly the document it describes.
 	ValidatedFingerprint string `json:"validated_fingerprint,omitempty"`

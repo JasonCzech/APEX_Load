@@ -220,11 +220,11 @@ func TestEvaluateEffectiveInputsDataNeedsAndIssues(t *testing.T) {
 				Column:     "event_id",
 			},
 			{
-				Name:       "token_param",
-				Type:       "list",
-				Values:     []string{"Bearer supersecret-token-value-123456"},
-				Selection:  "sequential",
-				Update:     "once",
+				Name:      "token_param",
+				Type:      "list",
+				Values:    []string{"Bearer supersecret-token-value-123456"},
+				Selection: "sequential",
+				Update:    "once",
 			},
 		},
 		Actions: []dsl.Action{{

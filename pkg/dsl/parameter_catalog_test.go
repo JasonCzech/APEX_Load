@@ -120,7 +120,7 @@ func TestParameterCatalogReflectionCoverageAndInvariants(t *testing.T) {
 			if entry.Kind != ParameterFieldKindStringList {
 				t.Errorf("[]string field %q has kind %q", entry.Name, entry.Kind)
 			}
-		case goType.Kind() == reflect.Ptr && goType.Elem().Kind() == reflect.Int64:
+		case goType.Kind() == reflect.Pointer && goType.Elem().Kind() == reflect.Int64:
 			if entry.Kind != ParameterFieldKindOptionalInt64 {
 				t.Errorf("*int64 field %q has kind %q", entry.Name, entry.Kind)
 			}

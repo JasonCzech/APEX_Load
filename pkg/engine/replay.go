@@ -947,7 +947,9 @@ func (vu *VUser) replayDataOverrides(variables map[string]string) map[string]str
 			if raw[i] != '.' || i == 0 || i == len(raw)-1 {
 				continue
 			}
-			if strings.ToLower(raw[:i]) == strings.ToLower(candidate) {
+			// Lower-casing, not EqualFold: EqualFold also folds ſ (long s) to s,
+			// which replay data matching must not do.
+			if strings.ToLower(raw[:i]) == strings.ToLower(candidate) { //nolint:staticcheck // SA6005: see above
 				return raw[i+1:], true
 			}
 		}
