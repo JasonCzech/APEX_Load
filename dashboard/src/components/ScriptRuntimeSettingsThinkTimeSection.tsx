@@ -7,8 +7,10 @@ import ThinkTimePercentageInputs from './ThinkTimePercentageInputs'
 import { EXPONENTIAL_THINK_TIME_CAP_FACTOR, effectiveThinkTimeLabel, exponentialThinkTimeStopMs } from './runtimeWorkspaceModel'
 import {
   canonicalThinkTimeType,
+  effectiveThinkTimeMode,
   thinkTimeConfigForType,
-  thinkTimeUsesBounds,
+  thinkTimeMaxBoundLabel,
+  thinkTimeShowsBounds,
   thinkTimeUsesMean,
   thinkTimeUsesStdDeviation,
 } from './thinkTimeConfig'
@@ -81,10 +83,10 @@ export function ThinkTimeRuntimeSection({ script, sectionIsActive, onSelectSecti
   const selectRuntimeSettingsSection = onSelectSection
   const updateField = onUpdateField
   const rawThinkTime = script.config.think_time as ExtendedThinkTimeConfig | undefined
-  const thinkTimeType =
-    rawThinkTime?.type === 'exponential' || rawThinkTime?.distribution === 'exponential'
-      ? 'exponential'
-      : canonicalThinkTimeType(rawThinkTime?.type || 'fixed')
+  // The engine samples exponentially whenever the distribution is exponential, whatever the type.
+  const thinkTimeType = effectiveThinkTimeMode(rawThinkTime) === 'exponential'
+    ? 'exponential'
+    : canonicalThinkTimeType(rawThinkTime?.type || 'fixed')
   const updateThinkTime = (patch: Partial<ExtendedThinkTimeConfig>) => {
     updateField('config.think_time', buildThinkTimeConfigForType({
       ...rawThinkTime,
@@ -136,7 +138,7 @@ export function ThinkTimeRuntimeSection({ script, sectionIsActive, onSelectSecti
                   onChangeMs={value => updateThinkTime({ std_ms: value ?? 0 })} />
               </label>
             )}
-            {(thinkTimeUsesBounds(thinkTimeType) || thinkTimeType === 'exponential') && (
+            {thinkTimeShowsBounds(thinkTimeType) && (
               <>
                 <label>
                   <span>Min (s)</span>
@@ -144,7 +146,7 @@ export function ThinkTimeRuntimeSection({ script, sectionIsActive, onSelectSecti
                     onChangeMs={value => updateThinkTime({ min_ms: value ?? 0 })} />
                 </label>
                 <label>
-                  <span>{thinkTimeType === 'exponential' ? 'Cap base (s)' : 'Max (s)'}</span>
+                  <span>{thinkTimeMaxBoundLabel(thinkTimeType, 's')}</span>
                   <SecondsFromMillisecondsInput valueMs={script.config.think_time?.max_ms}
                     onChangeMs={value => updateThinkTime({ max_ms: value ?? 0 })} />
                   {thinkTimeType === 'exponential' && (

@@ -29,6 +29,7 @@ import {
   type ImportedRuntimeSettingDisposition,
   type RuntimeSettingsSectionId,
 } from './scriptEditorRuntimeSettingsModel'
+import SoapInactiveBadge, { SoapNamespacesBodyModeBadge } from './runtime-settings/SoapInactiveBadge'
 
 /**
  * Protocol-scoped Runtime Settings sections, split out of ScriptRuntimeSettingsView
@@ -130,9 +131,7 @@ export function SoapRuntimeSection({ script, sectionIsActive, onSelectSection, o
           <div className="settings-sub-group">
             <div className="sub-header">
               <h4>Namespaces</h4>
-              <span className="repository-status-pill" data-testid="soap-namespaces-body-mode-badge">
-                Applies when action.soap.body_mode is generated
-              </span>
+              <SoapNamespacesBodyModeBadge />
             </div>
             {Object.entries(script.config.soap?.namespaces || {}).map(([key, value]) => (
               <div key={key} className="kv-row">
@@ -508,9 +507,7 @@ export function WebRuntimeCompatibilitySection({ script, sectionIsActive, onSele
             <div className="sub-header">
               <h5>Download filters</h5>
               {isSoapScript && (
-                <span className="repository-status-pill" data-testid="soap-inactive-web-resource-badge">
-                  Inactive for POST XML SOAP requests (GET/HTML resource filter only)
-                </span>
+                <SoapInactiveBadge block="download_filters" />
               )}
             </div>
             <div className="form-grid">

@@ -40,6 +40,7 @@ import {
 import { scriptHTTPSettingsWriters } from './scriptHttpSettingsWriters'
 import { scriptInactiveProxyCredentialNotes } from './scriptSecretReferenceModel'
 import { type RuntimeSettingsSectionProps } from './ScriptRuntimeSettingsProtocolSections'
+import SoapInactiveBadge from './runtime-settings/SoapInactiveBadge'
 
 const WEBKIT_INSTALL_ADVISORY = 'WebKit execution requires Playwright WebKit assets installed on the controller host. Run go run github.com/playwright-community/playwright-go/cmd/playwright@v0.5700.1 install webkit before running browser tests or replay sessions.'
 
@@ -142,9 +143,7 @@ export function HttpTransportRuntimeSection({ script, sectionIsActive, onSelectS
             </h4>
             {isSoapScript && (
               <div className="sub-header" style={{ marginBottom: 8 }}>
-                <span className="repository-status-pill" data-testid="soap-inactive-cache-resource-badge">
-                  Inactive for POST XML SOAP requests (GET/HTML cache &amp; resource policies do not apply)
-                </span>
+                <SoapInactiveBadge block="http_cache" />
               </div>
             )}
             <HttpRequestDefaultsEditor

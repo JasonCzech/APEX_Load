@@ -319,6 +319,15 @@ describe('importRuntimeSettingsModel', () => {
   expect(resolveRuntimeSubgroup('config.http.max_redirects', 'HTTP')).toBe('Protocol & connection pool')
  })
 
+ it('says GET/HTML cache and resource settings are inactive on a SOAP import, and only there', () => {
+  const noteFor = (protocol: string, path: string) => Object.values(runtimeSettingRows(makeScript(protocol))).flat().find(row => row.path === path)?.note
+  for (const path of ['config.browser_emulation.cache.simulate_cache', 'config.browser_emulation.cache.download_non_html_resources', 'config.http.cache_enabled', 'config.web_runtime.download_filters.mode']) {
+   expect(noteFor('soap', path), path).toContain('Inactive for POST XML SOAP requests')
+   expect(noteFor('http', path) ?? '', path).not.toContain('Inactive for POST XML SOAP requests')
+  }
+  expect(noteFor('soap', 'config.http.request_timeout_ms') ?? '').not.toContain('Inactive for POST XML SOAP requests')
+ })
+
  it('shows all 7 canonical groups for non-LoadRunner HTTP and SOAP imports and scopes SOAP fields to protocol === soap', () => {
   const httpRows = runtimeSettingRows(makeScript('http'))['Additional APEX settings']
   const httpGroups = new Set(httpRows.map(row => row.group))

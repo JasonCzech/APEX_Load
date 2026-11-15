@@ -6,6 +6,7 @@ import {
   type WebRuntimeConfig,
 } from '../../types/scripts'
 import NetworkProfileRows from './NetworkProfileRows'
+import SoapInactiveBadge from '../runtime-settings/SoapInactiveBadge'
 import { TriStateOverrideSelect } from '../runtime-settings/ScenarioOverrideFields'
 import { ScriptValueInheritText } from '../runtime-settings/inheritedScriptValue'
 import { useInheritedScriptValueAt, useInheritsUnknownScriptValue } from '../runtime-settings/inheritedScriptValueState'
@@ -56,6 +57,8 @@ export interface WebHttpTabProps {
   resetPath?: (path: string) => void
   /** Wraps each control with its provenance badge and reset action (paths under web_runtime.). */
   renderField?: (path: string, label: string, control: ReactNode, wide?: boolean) => ReactNode
+  /** Every protocol of the mount is SOAP: the download filter does not act on its POST XML requests. */
+  soapOnly?: boolean
 }
 
 /**
@@ -158,7 +161,7 @@ function looksLikeIp(value: string): boolean {
  * edits into the section and collapses an emptied section back to undefined so
  * an all-cleared tab does not emit a spurious override.
  */
-export default function WebHttpTab({ web, inheritedWeb, setWeb, overridden, resetPath, renderField }: WebHttpTabProps) {
+export default function WebHttpTab({ web, inheritedWeb, setWeb, overridden, resetPath, renderField, soapOnly }: WebHttpTabProps) {
   const wrap = (path: string, label: string, control: ReactNode, wide?: boolean): ReactNode =>
     (renderField ? renderField(`web_runtime.${path}`, label, control, wide) : control)
   // On a mount with no single script, an inheriting field resolves to each script's value.
@@ -272,7 +275,7 @@ export default function WebHttpTab({ web, inheritedWeb, setWeb, overridden, rese
       </div>
 
       <div className="scenario-assignment-header">
-        <div><h4>Download filters</h4></div>
+        <div><h4>Download filters</h4>{soapOnly && <SoapInactiveBadge block="download_filters" />}</div>
       </div>
       <div className="scenario-browser-grid">
         {wrap('download_filters.mode', 'Filter mode', <label key="download_filters.mode" data-inherit-path="web_runtime.download_filters.mode">

@@ -1,4 +1,4 @@
-import { type ReactNode } from 'react'
+import { useId, type ReactNode } from 'react'
 
 import { type RuntimeSettingsOverride, type ScenarioRuntimeSettingsDraft } from '../../types'
 import { inheritLabel, inheritedPlaceholder as inh, parseIntegerInput } from '../runtimeFieldParsers'
@@ -88,6 +88,7 @@ export default function ErrorsLoggingOverrideTab({
   renderField,
   children,
 }: ErrorsLoggingOverrideTabProps) {
+  const loggingHeadingId = useId()
   const patchLog = (next: Partial<LogSettings>) => editSection('log', next)
   const patchErrorHandling = (next: Partial<ErrorHandlingSettings>) => editSection('error_handling', next)
   const toggleLogOption = (option: string, on: boolean) => {
@@ -150,15 +151,6 @@ export default function ErrorsLoggingOverrideTab({
         {boolField('error_handling.snapshot_on_error', 'Capture diagnostics when a step fails.', Boolean(inheritedError.snapshot_on_error), Boolean(effectiveError.snapshot_on_error), next => patchErrorHandling({ snapshot_on_error: next }))}
       </div>
       <div className="scenario-browser-grid">
-        {renderField('log.level', catalogLabel('log.level'), (
-          <label>
-            <span>{catalogLabel('log.level')}</span>
-            <select className="settings-input" value={draft.log?.level ?? draft.log_level ?? ''} onChange={event => patchLog({ level: event.target.value || undefined })}>
-              <option value="">{inheritLabel(inheritedLog.level, LOG_LEVEL_OPTIONS)}</option>
-              {LOG_LEVEL_OPTIONS.map(option => <option key={option.value} value={option.value}>{option.label}</option>)}
-            </select>
-          </label>
-        ))}
         {renderField('error_handling.max_retries', catalogLabel('error_handling.max_retries'), (
           <label>
             <span>{catalogLabel('error_handling.max_retries')}</span>
@@ -254,56 +246,68 @@ export default function ErrorsLoggingOverrideTab({
             </p>
           </fieldset>
         ), true)}
-        {renderField('log.max_response_bytes', catalogLabel('log.max_response_bytes'), (
-          <label>
-            <span>{catalogLabel('log.max_response_bytes')}</span>
-            <input
-              className="settings-input"
-              type="number"
-              min={0}
-              max={LOG_MAX_RESPONSE_BYTES}
-              value={overridden('log.max_response_bytes') ? String(overrideValue('log.max_response_bytes') ?? '') : ''}
-              onChange={event => patchLog({ max_response_bytes: event.target.value === '' ? undefined : Math.min(LOG_MAX_RESPONSE_BYTES, Math.max(0, Math.trunc(Number(event.target.value) || 0))) })}
-              placeholder={inh(inheritedLog.max_response_bytes, inheritLabel(runtimeFieldEffectiveDefault('log.max_response_bytes')))}
-            />
-          </label>
-        ))}
       </div>
-      <div className="scenario-browser-grid">
-        {renderField('log.error_buffer_bytes', catalogLabel('log.error_buffer_bytes'), (
-          <label>
-            <span>{catalogLabel('log.error_buffer_bytes')}</span>
-            {/* This layer's own value; the inherited one is the placeholder, so
-                erasing it inherits again instead of refilling the field. */}
-            <input
-              className="settings-input"
-              type="number"
-              min={0}
-              max={LOG_ERROR_BUFFER_MAX_BYTES}
-              value={overridden('log.error_buffer_bytes') ? String(overrideValue('log.error_buffer_bytes') ?? '') : ''}
-              onChange={event => patchLog({ error_buffer_bytes: parseIntegerInput(event.target.value, 0, LOG_ERROR_BUFFER_MAX_BYTES) })}
-              placeholder={inh(inheritedLog.error_buffer_bytes, `Inherit (${LOG_ERROR_BUFFER_DEFAULT_BYTES})`)}
-            />
-          </label>
-        ))}
-        {boolField('log.on_error_only', 'Use extended logging only when a step fails.', Boolean(inheritedLog.on_error_only), Boolean(effectiveLog.on_error_only), next => patchLog({ on_error_only: next }))}
-        {/* Defaults off. Governs run output only: the script keeps its literal
-            credential values either way. */}
-        {boolField('log.redact_run_evidence', RUN_EVIDENCE_REDACTION_NOTE, Boolean(inheritedLog.redact_run_evidence), Boolean(effectiveLog.redact_run_evidence), next => patchLog({ redact_run_evidence: next }), RUN_EVIDENCE_REDACTION_LABEL)}
-        {/* The three options are one list leaf: a toggle writes the whole effective list. */}
-        {renderField('log.extended_options', catalogLabel('log.extended_options'), (
-          <fieldset className="runtime-override-checkbox-row" aria-label={catalogLabel('log.extended_options')}>
-            <legend>{catalogLabel('log.extended_options')}</legend>
-            {EXTENDED_LOG_TOGGLES.map(option => (
-              <label key={option.value} title={option.hint}>
-                <input type="checkbox" checked={Boolean(effectiveLog.extended_options?.includes(option.value))} onChange={event => toggleLogOption(option.value, event.target.checked)} />
-                <span>{option.label}</span>
-              </label>
-            ))}
-            <p className="form-hint">{EXTENDED_LOG_TOGGLES.map(option => `${option.label}: ${option.hint}`).join(' ')}</p>
-          </fieldset>
-        ), true)}
-      </div>
+      <section aria-labelledby={loggingHeadingId} data-testid="error-handling-logging">
+        <h5 id={loggingHeadingId}>Logging</h5>
+        <div className="scenario-browser-grid">
+          {renderField('log.level', catalogLabel('log.level'), (
+            <label>
+              <span>{catalogLabel('log.level')}</span>
+              <select className="settings-input" value={draft.log?.level ?? draft.log_level ?? ''} onChange={event => patchLog({ level: event.target.value || undefined })}>
+                <option value="">{inheritLabel(inheritedLog.level, LOG_LEVEL_OPTIONS)}</option>
+                {LOG_LEVEL_OPTIONS.map(option => <option key={option.value} value={option.value}>{option.label}</option>)}
+              </select>
+            </label>
+          ))}
+          {renderField('log.max_response_bytes', catalogLabel('log.max_response_bytes'), (
+            <label>
+              <span>{catalogLabel('log.max_response_bytes')}</span>
+              <input
+                className="settings-input"
+                type="number"
+                min={0}
+                max={LOG_MAX_RESPONSE_BYTES}
+                value={overridden('log.max_response_bytes') ? String(overrideValue('log.max_response_bytes') ?? '') : ''}
+                onChange={event => patchLog({ max_response_bytes: event.target.value === '' ? undefined : Math.min(LOG_MAX_RESPONSE_BYTES, Math.max(0, Math.trunc(Number(event.target.value) || 0))) })}
+                placeholder={inh(inheritedLog.max_response_bytes, inheritLabel(runtimeFieldEffectiveDefault('log.max_response_bytes')))}
+              />
+            </label>
+          ))}
+          {renderField('log.error_buffer_bytes', catalogLabel('log.error_buffer_bytes'), (
+            <label>
+              <span>{catalogLabel('log.error_buffer_bytes')}</span>
+              {/* This layer's own value; the inherited one is the placeholder, so
+                  erasing it inherits again instead of refilling the field. */}
+              <input
+                className="settings-input"
+                type="number"
+                min={0}
+                max={LOG_ERROR_BUFFER_MAX_BYTES}
+                value={overridden('log.error_buffer_bytes') ? String(overrideValue('log.error_buffer_bytes') ?? '') : ''}
+                onChange={event => patchLog({ error_buffer_bytes: parseIntegerInput(event.target.value, 0, LOG_ERROR_BUFFER_MAX_BYTES) })}
+                placeholder={inh(inheritedLog.error_buffer_bytes, `Inherit (${LOG_ERROR_BUFFER_DEFAULT_BYTES})`)}
+              />
+            </label>
+          ))}
+          {boolField('log.on_error_only', 'Use extended logging only when a step fails.', Boolean(inheritedLog.on_error_only), Boolean(effectiveLog.on_error_only), next => patchLog({ on_error_only: next }))}
+          {/* Defaults off. Governs run output only: the script keeps its literal
+              credential values either way. */}
+          {boolField('log.redact_run_evidence', RUN_EVIDENCE_REDACTION_NOTE, Boolean(inheritedLog.redact_run_evidence), Boolean(effectiveLog.redact_run_evidence), next => patchLog({ redact_run_evidence: next }), RUN_EVIDENCE_REDACTION_LABEL)}
+          {/* The three options are one list leaf: a toggle writes the whole effective list. */}
+          {renderField('log.extended_options', catalogLabel('log.extended_options'), (
+            <fieldset className="runtime-override-checkbox-row" aria-label={catalogLabel('log.extended_options')}>
+              <legend>{catalogLabel('log.extended_options')}</legend>
+              {EXTENDED_LOG_TOGGLES.map(option => (
+                <label key={option.value} title={option.hint}>
+                  <input type="checkbox" checked={Boolean(effectiveLog.extended_options?.includes(option.value))} onChange={event => toggleLogOption(option.value, event.target.checked)} />
+                  <span>{option.label}</span>
+                </label>
+              ))}
+              <p className="form-hint">{EXTENDED_LOG_TOGGLES.map(option => `${option.label}: ${option.hint}`).join(' ')}</p>
+            </fieldset>
+          ), true)}
+        </div>
+      </section>
       {children}
     </>
   )

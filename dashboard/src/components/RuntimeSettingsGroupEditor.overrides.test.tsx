@@ -242,6 +242,24 @@ describe('RuntimeSettingsGroupEditor override fields', () => {
     expect(container.querySelector('[data-soap-part="ws_security"]')).toBeTruthy()
   })
 
+  it('says SOAP namespaces apply to generated envelopes and GET/HTML cache settings do not act on a SOAP group', () => {
+    mount({ group: SOAP_GROUP })
+    clickTab('SOAP')
+    expect(container.querySelector('[data-testid="soap-namespaces-body-mode-badge"]')?.textContent).toContain('body_mode is generated')
+    for (const testId of ['soap-inactive-cache-resource-badge', 'soap-inactive-browser-emulation-cache-badge', 'soap-inactive-web-resource-badge']) {
+      expect(container.querySelector(`[data-testid="${testId}"]`)?.textContent, testId).toContain('Inactive for POST XML SOAP requests')
+    }
+  })
+
+  it('shows no SOAP inactive note on an HTTP group or a mixed scope', () => {
+    mount({ group: HTTP_GROUP })
+    clickTab('Session & Cache')
+    expect(container.querySelector('[data-testid^="soap-inactive-"]')).toBeNull()
+    mount({ group: { name: 'Scenario defaults', scriptId: 'defaults' }, applicableProtocols: ['http', 'soap'] })
+    clickTab('SOAP')
+    expect(container.querySelector('[data-testid^="soap-inactive-"]')).toBeNull()
+  })
+
   it('edits SOAP version, fault handling, namespaces and WS-Security as listed paths', () => {
     mount({ group: SOAP_GROUP })
     clickTab('SOAP')
@@ -769,13 +787,32 @@ describe('RuntimeSettingsGroupEditor pacing and run logic', () => {
     })
   })
 
-  it('offers exponential think time and the random distribution', () => {
+  it('offers exponential think time through the one think time mode control', () => {
     mount({ group: HTTP_GROUP })
     clickTab('Think Time')
     setSelect(control<HTMLSelectElement>('Think time mode', 'select'), 'exponential')
     expect(payload()?.think_time).toMatchObject({ type: 'exponential', distribution: 'exponential' })
-    setSelect(control<HTMLSelectElement>('Random distribution', 'select'), 'uniform')
-    expect(payload()?.think_time).toMatchObject({ type: 'exponential', distribution: 'uniform' })
+    // The distribution has no select of its own, so no path can pair another type with it.
+    expect(container.querySelector('.runtime-override-field[data-override-path="think_time.distribution"]')).toBeNull()
+    expect(() => control<HTMLSelectElement>('Random distribution', 'select')).toThrow()
+    // The pair is one control: no separate distribution row in the panel list.
+    expect(container.querySelectorAll('[data-override-path="think_time.distribution"]')).toHaveLength(0)
+  })
+
+  it('shows the floor and cap base for exponential think time over inherited gaussian bounds', () => {
+    mount({ group: { ...HTTP_GROUP, scriptConfig: { base_url: '', think_time: { type: 'gaussian', mean_ms: 1000, std_ms: 200, min_ms: 500, max_ms: 3000 } } } })
+    clickTab('Think Time')
+    setSelect(control<HTMLSelectElement>('Think time mode', 'select'), 'exponential')
+    expect(container.querySelector('.runtime-override-field[data-override-path="think_time.std_ms"]')).toBeNull()
+    const min = fieldFor('think_time.min_ms').querySelector('input')!
+    const capBase = control<HTMLInputElement>('Cap base (ms)', 'input')
+    expect(min.placeholder).toBe('Inherit (500)')
+    expect(capBase.placeholder).toBe('Inherit (3000)')
+    expect(fieldFor('think_time.max_ms').querySelector('[data-testid="think-time-exponential-cap-help"]')?.textContent).toContain('12000 ms')
+    setInput(capBase, '2500')
+    expect(payload()?.think_time).toMatchObject({ type: 'exponential', max_ms: 2500 })
+    expect(payload()?.override_fields).toContain('think_time.max_ms')
+    expect(payload()?.override_fields).not.toContain('think_time.min_ms')
   })
 })
 
@@ -997,7 +1034,7 @@ describe('RuntimeSettingsGroupEditor think time Inherit', () => {
     expect(payload()).toEqual({ think_time: { multiplier: 2 }, override_fields: ['think_time.multiplier'] })
   })
 
-  it('Distribution Inherit keeps a random distribution the user chose and the field reset matches', () => {
+  it('Think time mode Inherit returns the random distribution it owns, and the field reset matches', () => {
     mount({
       group: HTTP_GROUP,
       initial: runtimeDraftFromOverride({
@@ -1008,8 +1045,8 @@ describe('RuntimeSettingsGroupEditor think time Inherit', () => {
     clickTab('Think Time')
     click(resetButton('think_time.type')!)
     expect(payload()).toEqual({
-      think_time: { distribution: 'uniform', limit_ms: 5000 },
-      override_fields: ['think_time.distribution', 'think_time.limit_ms'],
+      think_time: { limit_ms: 5000 },
+      override_fields: ['think_time.limit_ms'],
     })
   })
 
@@ -1418,7 +1455,7 @@ describe('RuntimeSettingsGroupEditor inherited values with no single script', ()
     clickTab('Run Logic')
     expect(fieldFor('run_logic.termination_mode').querySelector('select')!.options[0].textContent).toBe(INHERIT_SCRIPT_VALUE)
     clickTab('Think Time')
-    expect(fieldFor('think_time.distribution').querySelector('select')!.options[0].textContent).toBe(INHERIT_SCRIPT_VALUE)
+    expect(fieldFor('think_time.type').querySelector('select')!.options[0].textContent).toBe(INHERIT_SCRIPT_VALUE)
     expect(container.textContent).not.toContain('Inherit (SOAP 1.1)')
   })
 

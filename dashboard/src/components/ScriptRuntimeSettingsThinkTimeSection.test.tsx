@@ -61,6 +61,14 @@ describe('ThinkTimeRuntimeSection', () => {
     expect(next).not.toHaveProperty('distribution')
   })
 
+  it('reads a stored exponential distribution in any case as exponential think time with its cap base', () => {
+    mount(script('http', { think_time: { type: 'gaussian', distribution: 'Exponential', mean_ms: 1000, min_ms: 200, max_ms: 3000 } }))
+    expect(selectWithOption('exponential').value).toBe('exponential')
+    const labels = Array.from(container.querySelectorAll('label > span')).map(span => span.textContent)
+    expect(labels).toContain('Cap base (s)')
+    expect(labels).not.toContain('Std Dev (s)')
+  })
+
   it('disables the settings while think time is ignored', () => {
     mount(script('http', { think_time: { type: 'fixed', ignore: true } }))
     expect(container.querySelector<HTMLInputElement>('input[aria-label="Enable think time"]')!.checked).toBe(false)

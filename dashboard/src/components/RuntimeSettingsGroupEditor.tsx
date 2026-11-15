@@ -87,6 +87,7 @@ import { INHERIT_SCRIPT_VALUE } from './runtime-settings/inheritedScriptValueSta
 import { inheritLabel, parseIntegerInput } from './runtimeFieldParsers'
 import { AfterInlineFields } from './runtime-settings/AfterInlineFields'
 import { createInlineOverridePaths } from './runtime-settings/inlineOverridePaths'
+import { protocolsAreAllSoap } from './runtime-settings/soapInactiveSettings'
 import { editorRuntimeFieldLabel as catalogLabel } from './runtime-settings/effectiveRuntimeSummaryModel'
 
 export interface RuntimeEditorGroup {
@@ -643,6 +644,8 @@ export default function RuntimeSettingsGroupEditor({
   const javaVuserApplicable = fieldApplicable('java_vuser')
   const soapApplicable = (applicableProtocols && applicableProtocols.length > 0 ? applicableProtocols : [focusGroup.protocol])
     .some(protocol => normalizeRuntimeProtocol(protocol) === 'soap')
+  // Every protocol here is SOAP (POST XML): the GET/HTML cache and resource settings say they do not apply.
+  const soapOnly = protocolsAreAllSoap(applicableProtocols && applicableProtocols.length > 0 ? applicableProtocols : [focusGroup.protocol])
   // The Browser Emulation tab is the HTTP replay identity; a browser group
   // edits the new-user cache toggle under HTTP Transport.
   const browserEmulationApplicable = fieldApplicable('browser_emulation')
@@ -760,9 +763,11 @@ export default function RuntimeSettingsGroupEditor({
   // rest of its overridden fields, so every override has a reset action.
   const inlinePaths = createInlineOverridePaths()
   /** `alsoPaths` are further override paths the control writes: the field reads
-   *  as overridden (with this layer's provenance) when any of them is listed. */
+   *  as overridden (with this layer's provenance) when any of them is listed,
+   *  and the panel list does not show them again. */
   const field = (path: string, label: string, control: ReactNode, wide?: boolean, onReset?: () => void, alsoPaths: string[] = []) => {
     inlinePaths.add(path)
+    for (const also of alsoPaths) inlinePaths.add(also)
     const overriddenPath = [path, ...alsoPaths].find(candidate => overridden(candidate))
     const provenance = fieldSource(overriddenPath ?? path)
     return (
@@ -1127,6 +1132,7 @@ export default function RuntimeSettingsGroupEditor({
           httpOriginLabel={httpOriginLabel}
           webOriginLabel={webOriginLabel}
           originLabelFor={originLabelFor}
+          soapOnly={soapOnly}
         >
           {panelOverrides('http_transport', undefined, shown)}
         </HttpTransportOverrideTab>
@@ -1385,6 +1391,7 @@ export default function RuntimeSettingsGroupEditor({
             httpSettingsValue={httpSettingsValue}
             onClearOverride={() => clearField('browser_emulation')}
             onOpenSessionCache={() => setRailFocusPaths(['http.cache_enabled'])}
+            soapOnly={soapOnly}
           >
             {panelOverrides('browser_emulation')}
           </BrowserEmulationOverrideTab>
@@ -1395,7 +1402,7 @@ export default function RuntimeSettingsGroupEditor({
         heading: 'Web HTTP/HTML compatibility',
         render: () => (
           <>
-            <WebHttpTab key={`web-http-${index}`} web={draft.web_runtime} inheritedWeb={inheritedWeb} setWeb={setWebRuntime} overridden={overridden} resetPath={path => resetPaths(path)}
+            <WebHttpTab key={`web-http-${index}`} web={draft.web_runtime} inheritedWeb={inheritedWeb} setWeb={setWebRuntime} overridden={overridden} resetPath={path => resetPaths(path)} soapOnly={soapOnly}
               // A list or map is one override unit: the field owns the paths under it.
               renderField={(path, label, control, wide) => protocolField(path, label, control, wide, undefined, true)} />
             {panelOverrides('web_http')}

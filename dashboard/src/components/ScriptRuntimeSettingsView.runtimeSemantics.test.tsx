@@ -211,7 +211,8 @@ describe('ScriptRuntimeSettingsView runtime semantics', () => {
     render(llmScript, 'pacing')
     const modeSelect = Array.from(container.querySelectorAll<HTMLSelectElement>('select'))
       .find(sel => sel.closest('label')?.textContent?.includes('Pacing Mode'))!
-    expect(Array.from(modeSelect.options).map(opt => opt.value)).not.toContain('quota')
+    // The quota-only mode is offered where the LLM quota applies, but editing the quota does not pick it.
+    expect(Array.from(modeSelect.options).map(opt => opt.value)).toContain('quota')
     typeInto(container.querySelector<HTMLInputElement>('input[aria-label="Quota TPM"]')!, '60000')
     // Editing the quota no longer switches pacing to the unpaced quota mode.
     expect(latest?.config.pacing).toEqual({ type: 'none', quota: { tpm: 60000 } })
@@ -232,6 +233,9 @@ describe('ScriptRuntimeSettingsView runtime semantics', () => {
   it('hides the quota editor on a plain HTTP script without a quota', () => {
     render(httpScript({ pacing: { type: 'none' } }), 'pacing')
     expect(container.querySelector('[data-testid="pacing-quota-editor"]')).toBeNull()
+    const modeSelect = Array.from(container.querySelectorAll<HTMLSelectElement>('select'))
+      .find(sel => sel.closest('label')?.textContent?.includes('Pacing Mode'))!
+    expect(Array.from(modeSelect.options).map(opt => opt.value)).not.toContain('quota')
   })
 
   it('explains the legacy quota mode as unpaced', () => {

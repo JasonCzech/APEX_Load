@@ -83,7 +83,8 @@ export function PacingRuntimeSection({ script, sectionIsActive, onSelectSection,
                 <option value="fixed_interval">Fixed interval from iteration start</option>
                 <option value="random_interval">Random interval from iteration start</option>
                 <option value="tps">Target iteration rate (TPS)</option>
-                {pacingType === 'quota' && <option value="quota">Quota only (no iteration pacing)</option>}
+                {/* Quota only paces nothing but the LLM request quota: offered where that quota applies. */}
+                {showQuotaEditor && <option value="quota">Quota only (no iteration pacing)</option>}
               </select>
             </label>
             {pacingType === 'quota' && (

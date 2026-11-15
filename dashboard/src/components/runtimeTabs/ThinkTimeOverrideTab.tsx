@@ -2,17 +2,21 @@ import type { ReactNode } from 'react'
 
 import type { RuntimeSettingsOverride } from '../../types'
 import { TriStateOverrideSelect } from '../runtime-settings/ScenarioOverrideFields'
-import { THINK_TIME_DISTRIBUTION_OPTIONS, THINK_TIME_TYPE_OPTIONS } from '../runtime-settings/scenarioOverrideOptions'
+import { THINK_TIME_TYPE_OPTIONS } from '../runtime-settings/scenarioOverrideOptions'
 import { editorRuntimeFieldLabel as catalogLabel } from '../runtime-settings/effectiveRuntimeSummaryModel'
 import { inheritLabel, inheritedPlaceholder as inh } from '../runtimeFieldParsers'
 import { applyRuntimeOverrideEdit, resetOverrideField, setOverrideField } from '../runtimeSettingsModel'
 import ThinkTimeMultiplierInput from '../ThinkTimeMultiplierInput'
 import ThinkTimePercentageInputs from '../ThinkTimePercentageInputs'
+import { formatMillisecondsAsSecondsValue } from '../runtimeTiming'
+import { EXPONENTIAL_THINK_TIME_CAP_FACTOR, exponentialThinkTimeStopMs } from '../runtimeWorkspaceModel'
 import {
   canonicalThinkTimeType,
+  effectiveThinkTimeMode,
   normalizeThinkTimeMultiplier,
   thinkTimeConfigForType,
-  thinkTimeUsesBounds,
+  thinkTimeMaxBoundLabel,
+  thinkTimeShowsBounds,
   thinkTimeUsesMean,
   thinkTimeUsesStdDeviation,
 } from '../thinkTimeConfig'
@@ -21,11 +25,12 @@ import { hasRuntimeOverrideValue as hasValue, type RuntimeOverrideTabContext } f
 type ThinkTimeSettings = NonNullable<RuntimeSettingsOverride['think_time']>
 
 /**
- * The leaves that belong to the think time type, which Distribution: Inherit
- * returns to inherited. The multiplier, limit and ignore leaves apply to every
- * type and keep their own reset actions; the random distribution is reset only
- * where the type change forced it (see thinkTimeTypeResetPaths).
+ * The leaves that belong to the think time type, which Think time mode:
+ * Inherit returns to inherited, with the random distribution this control also
+ * owns. The multiplier, limit and ignore leaves apply to every type and keep
+ * their own reset actions.
  */
+const THINK_TIME_DISTRIBUTION_PATH = 'think_time.distribution'
 const THINK_TIME_TYPE_PATHS = [
   'think_time.type',
   'think_time.mean_ms',
@@ -87,82 +92,103 @@ export default function ThinkTimeOverrideTab({ ctx, effective, inherited, draftS
     commit(updated)
   }
 
-  // Distribution: Inherit resets the type leaves. A type change forced the
-  // random distribution when it cleared it (an explicit empty) or paired it with
-  // the exponential type; a distribution the user chose on its own is kept.
-  const thinkTimeTypeResetPaths = (): string[] => {
-    const paths: string[] = [...THINK_TIME_TYPE_PATHS]
-    if (overridden('think_time.distribution')) {
-      const distribution = String(overrideValue('think_time.distribution') ?? '').trim().toLowerCase()
-      const type = canonicalThinkTimeType(String(overrideValue('think_time.type') ?? ''))
-      if (distribution === '' || (distribution === 'exponential' && type === 'exponential')) paths.push('think_time.distribution')
-    }
-    return paths
-  }
+  // Think time mode is the one control for the sampled mode: the engine
+  // samples exponentially whenever the random distribution is exponential,
+  // whatever the type, so the distribution has no select of its own (two
+  // selects could contradict each other). Inherit returns both.
+  const thinkTimeTypeResetPaths = (): string[] => (
+    overridden(THINK_TIME_DISTRIBUTION_PATH) ? [...THINK_TIME_TYPE_PATHS, THINK_TIME_DISTRIBUTION_PATH] : [...THINK_TIME_TYPE_PATHS]
+  )
+  const effectiveMode = effectiveThinkTimeMode(effectiveThink)
+  // The fields follow that mode; where no layer names a type (a scope-wide
+  // mount, each script decides) the mean stays editable on its own.
+  const fieldMode = effectiveThink.type || (effectiveThink as { distribution?: string }).distribution ? effectiveMode : ''
+  const inheritedMode = effectiveThinkTimeMode(inheritedThink)
+  const ownType = overridden('think_time.type') ? canonicalThinkTimeType(String(overrideValue('think_time.type') ?? '')) : ''
+  const ownDistribution = overridden(THINK_TIME_DISTRIBUTION_PATH) ? String(overrideValue(THINK_TIME_DISTRIBUTION_PATH) ?? '').trim().toLowerCase() : ''
+  // The select names the mode this layer runs with whenever this layer picks it.
+  const layerPicksMode = ownType !== '' || ownDistribution === 'exponential'
+  const selectedMode = effectiveThink.ignore || !layerPicksMode ? '' : effectiveMode
+  const optionLabel = (mode: string) => THINK_TIME_TYPE_OPTIONS.find(option => option.value === mode)?.label ?? mode
+  // A stored type the distribution overrides (a lower layer's exponential
+  // distribution, or an older row), and a stored distribution the type ignores.
+  const distributionOverridesType = !effectiveThink.ignore && effectiveMode === 'exponential' && ownType !== '' && ownType !== 'exponential'
+  const leftoverDistribution = ownDistribution !== '' && ownDistribution !== 'exponential' && !(ownDistribution === 'uniform' && effectiveMode === 'uniform')
+  const minLabel = catalogLabel('think_time.min_ms')
+  // Exponential reads max_ms as the cap base (the field keeps its catalog name).
+  const maxLabel = effectiveMode === 'exponential' ? thinkTimeMaxBoundLabel('exponential', 'ms') : catalogLabel('think_time.max_ms')
+  const exponentialStopMs = exponentialThinkTimeStopMs(effectiveThink)
   return (
     <>
       <div className="scenario-browser-grid">
         {field('think_time.type', catalogLabel('think_time.type'), (
-          <label>
-            <span>{catalogLabel('think_time.type')}</span>
-            <select
-              className="settings-input"
-              value={effectiveThink.ignore ? '' : canonicalThinkTimeType(draft.think_time?.type)}
-              disabled={Boolean(effectiveThink.ignore)}
-              onChange={event => {
-                const type = event.target.value
-                if (!type) {
-                  resetPaths(...thinkTimeTypeResetPaths())
-                  return
-                }
-                // Exponential think time samples from the exponential distribution.
-                patchThinkTime(type === 'exponential' ? { type, distribution: 'exponential' } as Partial<ThinkTimeSettings> : { type })
-              }}
-            >
-              <option value="">{inheritLabel(inheritedThink.type, THINK_TIME_TYPE_OPTIONS)}</option>
-              {THINK_TIME_TYPE_OPTIONS.map(option => <option key={option.value} value={option.value}>{option.label}</option>)}
-            </select>
-          </label>
-        ), false, () => resetPaths(...thinkTimeTypeResetPaths()))}
-        {field('think_time.distribution', catalogLabel('think_time.distribution'), (
-          <label>
-            <span>{catalogLabel('think_time.distribution')}</span>
-            <select
-              className="settings-input"
-              value={overridden('think_time.distribution') ? String(overrideValue('think_time.distribution') ?? '') : ''}
-              disabled={Boolean(effectiveThink.ignore)}
-              onChange={event => (event.target.value ? patchThinkTime({ distribution: event.target.value } as Partial<ThinkTimeSettings>) : resetPaths('think_time.distribution'))}
-            >
-              <option value="">Inherit ({THINK_TIME_DISTRIBUTION_OPTIONS.find(option => option.value === ((inheritedThink as { distribution?: string }).distribution || 'uniform'))?.label ?? (inheritedThink as { distribution?: string }).distribution})</option>
-              {THINK_TIME_DISTRIBUTION_OPTIONS.map(option => <option key={option.value} value={option.value}>{option.label}</option>)}
-            </select>
-          </label>
-        ))}
-        {effectiveThink.type === 'random_percentage' && <ThinkTimePercentageInputs value={draft.think_time} inherited={inheritedThink} disabled={Boolean(effectiveThink.ignore)} onChange={patchThinkTime} renderField={field} />}
-        {thinkTimeUsesMean(effectiveThink.type) && field('think_time.mean_ms', catalogLabel('think_time.mean_ms'), (
+          <>
+            <label>
+              <span>{catalogLabel('think_time.type')}</span>
+              <select
+                className="settings-input"
+                value={selectedMode}
+                disabled={Boolean(effectiveThink.ignore)}
+                onChange={event => {
+                  const type = event.target.value
+                  if (!type) {
+                    resetPaths(...thinkTimeTypeResetPaths())
+                    return
+                  }
+                  // Exponential think time samples from the exponential distribution.
+                  patchThinkTime(type === 'exponential' ? { type, distribution: 'exponential' } as Partial<ThinkTimeSettings> : { type })
+                }}
+              >
+                <option value="">{inheritLabel(inheritedThink.type || (inheritedThink as { distribution?: string }).distribution ? inheritedMode : undefined, THINK_TIME_TYPE_OPTIONS)}</option>
+                {THINK_TIME_TYPE_OPTIONS.map(option => <option key={option.value} value={option.value}>{option.label}</option>)}
+              </select>
+            </label>
+            {distributionOverridesType && (
+              <small className="form-hint" role="note" data-testid="think-time-distribution-conflict">
+                The random distribution {ownDistribution === 'exponential' ? 'this layer stores' : 'inherited from below'} is exponential, so VUsers sample exponential think time, not {optionLabel(ownType)}.{' '}
+                <button type="button" className="link-button" onClick={() => patchThinkTime({ type: ownType })}>Use {optionLabel(ownType)}</button>
+              </small>
+            )}
+            {leftoverDistribution && (
+              <small className="form-hint" role="note" data-testid="think-time-distribution-leftover">
+                This layer also stores the random distribution &quot;{ownDistribution}&quot;, which has no effect: only an exponential distribution changes how think time is sampled.{' '}
+                <button type="button" className="link-button" onClick={() => resetPaths(THINK_TIME_DISTRIBUTION_PATH)}>Reset random distribution</button>
+              </small>
+            )}
+          </>
+        ), false, () => resetPaths(...thinkTimeTypeResetPaths()), [THINK_TIME_DISTRIBUTION_PATH])}
+        {fieldMode === 'random_percentage' && <ThinkTimePercentageInputs value={draft.think_time} inherited={inheritedThink} disabled={Boolean(effectiveThink.ignore)} onChange={patchThinkTime} renderField={field} />}
+        {thinkTimeUsesMean(fieldMode) && field('think_time.mean_ms', catalogLabel('think_time.mean_ms'), (
           <label>
             <span>{catalogLabel('think_time.mean_ms')}</span>
             <input className="settings-input" type="number" min={0} value={draft.think_time?.mean_ms ?? ''} disabled={Boolean(effectiveThink.ignore)} onChange={event => patchThinkTime({ mean_ms: event.target.value === '' ? undefined : Number(event.target.value) })} placeholder={inh(inheritedThink.mean_ms)} />
           </label>
         ))}
-        {thinkTimeUsesStdDeviation(effectiveThink.type) && field('think_time.std_ms', catalogLabel('think_time.std_ms'), (
+        {thinkTimeUsesStdDeviation(fieldMode) && field('think_time.std_ms', catalogLabel('think_time.std_ms'), (
           <label>
             <span>{catalogLabel('think_time.std_ms')}</span>
             <input className="settings-input" type="number" min={0} value={draft.think_time?.std_ms ?? ''} onChange={event => patchThinkTime({ std_ms: event.target.value === '' ? undefined : Number(event.target.value) })} placeholder={inh(inheritedThink.std_ms)} />
           </label>
         ))}
-        {thinkTimeUsesBounds(effectiveThink.type) && (
+        {thinkTimeShowsBounds(fieldMode) && (
           <>
             {field('think_time.min_ms', catalogLabel('think_time.min_ms'), (
               <label>
-                <span>{catalogLabel('think_time.min_ms')}</span>
+                <span>{minLabel}</span>
                 <input className="settings-input" type="number" min={0} value={draft.think_time?.min_ms ?? ''} onChange={event => patchThinkTime({ min_ms: event.target.value === '' ? undefined : Number(event.target.value) })} placeholder={inh(inheritedThink.min_ms)} />
               </label>
             ))}
             {field('think_time.max_ms', catalogLabel('think_time.max_ms'), (
               <label>
-                <span>{catalogLabel('think_time.max_ms')}</span>
+                <span>{maxLabel}</span>
                 <input className="settings-input" type="number" min={0} value={draft.think_time?.max_ms ?? ''} onChange={event => patchThinkTime({ max_ms: event.target.value === '' ? undefined : Number(event.target.value) })} placeholder={inh(inheritedThink.max_ms)} />
+                {effectiveMode === 'exponential' && (
+                  // Mirrors engine computeThinkTime: the draw is capped at max_ms × 4, then the multiplier applies, then the cap.
+                  <small className="form-hint" data-testid="think-time-exponential-cap-help">
+                    Exponential draws stop at {EXPONENTIAL_THINK_TIME_CAP_FACTOR} × this value, then the multiplier applies
+                    {exponentialStopMs > 0 ? ` (${exponentialStopMs} ms (${formatMillisecondsAsSecondsValue(exponentialStopMs)} s))` : ''}. {minLabel} must not exceed this value; use {catalogLabel('think_time.limit_ms')} for a hard maximum.
+                  </small>
+                )}
               </label>
             ))}
           </>

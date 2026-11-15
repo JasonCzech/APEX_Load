@@ -2,6 +2,7 @@ import type { ScriptConfig } from '../types/scripts'
 import type { RuntimeSettingsSectionId } from './scriptEditorRuntimeSettingsModel'
 import { getCanonicalGroupForSection, type CanonicalRuntimeGroupId } from './runtime-settings/canonicalRuntimeTaxonomy'
 import { runtimeConfigGroupLabel } from '../types/generated/runtimeConfigCatalog'
+import { effectiveThinkTimeMode } from './thinkTimeConfig'
 
 /** The engine caps an exponential think-time draw at this multiple of max_ms. */
 export const EXPONENTIAL_THINK_TIME_CAP_FACTOR = 4
@@ -132,22 +133,22 @@ export function runtimeTimingIssues(config: ScriptConfig): string[] {
   const burstiness = pacing?.burstiness
   if (arrivalProcess === 'gamma' && !(typeof burstiness === 'number' && Number.isFinite(burstiness) && burstiness > 0 && burstiness <= 1000)) issues.push('Gamma arrivals need a burstiness above 0 and at most 1000.')
   const think = config.think_time
-  const thinkDist = think?.distribution
-  const thinkIsExponential = think?.type === 'exponential' || thinkDist === 'exponential'
+  const thinkMode = effectiveThinkTimeMode(think)
+  const thinkIsExponential = thinkMode === 'exponential'
   // DSL validation (validate.go validateThinkTime) rejects min_ms > max_ms for
   // every type whenever max_ms > 0, exponential included. The engine's 4 ×
   // max_ms exponential cap is explained as help text only.
-  if (!think?.ignore && (['uniform', 'gaussian', 'normal'].includes(think?.type || '') || thinkIsExponential) && (think?.max_ms ?? 0) > 0 && (think?.max_ms ?? 0) < (think?.min_ms ?? 0)) issues.push(thinkIsExponential ? 'Cap base must be at least the minimum think time.' : 'Maximum think time must be at least the minimum think time.')
-  if (think?.type === 'random_percentage' && ((think.min_percent ?? 0) < 0 || (think.max_percent ?? 0) > 10000 || (think.max_percent ?? 0) < (think.min_percent ?? 0))) issues.push('Think-time percentages must satisfy 0 ≤ minimum ≤ maximum ≤ 10000.')
+  if (!think?.ignore && (think?.max_ms ?? 0) > 0 && (think?.max_ms ?? 0) < (think?.min_ms ?? 0)) issues.push(thinkIsExponential ? 'Cap base must be at least the minimum think time.' : 'Maximum think time must be at least the minimum think time.')
+  if (thinkMode === 'random_percentage' && think && ((think.min_percent ?? 0) < 0 || (think.max_percent ?? 0) > 10000 || (think.max_percent ?? 0) < (think.min_percent ?? 0))) issues.push('Think-time percentages must satisfy 0 ≤ minimum ≤ maximum ≤ 10000.')
   return issues
 }
 
 export function effectiveThinkTimeLabel(config: ScriptConfig): string {
   const think = config.think_time
-  if (!think || think.ignore || think.type === 'none') return 'No think-time delay'
-  const thinkDist = think.distribution
-  const effectiveType = think.type === 'exponential' || thinkDist === 'exponential' ? 'exponential' : think.type
-  const base = effectiveType === 'random_percentage' ? `${think.min_percent ?? 0}–${think.max_percent ?? 0}% of recorded action delays` : effectiveType === 'recorded' ? 'Recorded action delays' : effectiveType === 'uniform' ? `${(think.min_ms ?? 0) / 1000}–${(think.max_ms ?? 0) / 1000} seconds` : `${effectiveType || 'fixed'} ${((think?.mean_ms ?? 0) / 1000)} seconds`
+  // The mode the engine samples: an empty, none or unknown type runs no delay.
+  const effectiveType = effectiveThinkTimeMode(think)
+  if (!think || think.ignore || effectiveType === 'none') return 'No think-time delay'
+  const base = effectiveType === 'random_percentage' ? `${think.min_percent ?? 0}–${think.max_percent ?? 0}% of recorded action delays` : effectiveType === 'recorded' ? 'Recorded action delays' : effectiveType === 'uniform' ? `${(think.min_ms ?? 0) / 1000}–${(think.max_ms ?? 0) / 1000} seconds` : `${effectiveType} ${((think?.mean_ms ?? 0) / 1000)} seconds`
   return `${base} × ${think?.multiplier || 1}${think?.limit_ms ? `, capped at ${think.limit_ms / 1000} seconds` : ''}`
 }
 

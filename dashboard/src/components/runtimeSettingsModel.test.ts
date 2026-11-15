@@ -262,6 +262,15 @@ describe('runtimeSettingsModel', () => {
     expect(formatThinkTime({ type: 'fixed', mean_ms: 500 })).toBe('fixed · 500ms')
     expect(formatThinkTime({ type: 'recorded', mean_ms: 0, multiplier: 1 })).toBe('Replay recorded think time')
     expect(formatThinkTime({ type: 'fixed', mean_ms: 500, ignore: true })).toBe('Disabled')
+  })
+
+  it('formats think time as the engine samples it: the uniform range, an exponential distribution, no delay for an empty type', () => {
+    expect(formatThinkTime({ type: 'uniform', min_ms: 2000, max_ms: 5000 })).toBe('uniform · 2000–5000ms')
+    expect(formatThinkTime({ type: 'gaussian', distribution: 'exponential', mean_ms: 3000 })).toBe('exponential · 3000ms')
+    // The engine derives an exponential mean from the bounds when none is set.
+    expect(formatThinkTime({ type: 'exponential', min_ms: 1000, max_ms: 3000 })).toBe('exponential · 2000ms')
+    expect(formatThinkTime({ type: 'normal', mean_ms: 800 })).toBe('gaussian · 800ms')
+    expect(formatThinkTime({ type: '', mean_ms: 3000 })).toBe('None')
     expect(formatAutoTransactions('per_action')).toBe('per action')
     expect(formatErrorHandling({ continue_on_error: true, snapshot_on_error: false })).toBe('Continue on error · No snapshot')
     expect(formatErrorHandling(undefined)).toBeNull()

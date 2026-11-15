@@ -84,6 +84,9 @@ export function PacingOverrideTab({ ctx, effective, inherited, openWorkload, use
   const patchPacing = (next: Partial<PacingSettings>) => editSection('pacing', next)
   const pacingType = draft.pacing?.type || ''
   const effectivePacingType = canonicalPacingType(effectivePacing.type)
+  // The delay, interval and TPS inputs follow the type this layer runs with, so
+  // a group that inherits fixed_delay can override only its delay.
+  const shownPacingType = pacingType ? canonicalPacingType(pacingType) : effectivePacingType
   const effectiveArrivalProcess = (effectivePacing.arrival_process ?? '').trim().toLowerCase()
   const inheritedArrivalProcess = (inheritedPacingExt.arrival_process ?? '').trim().toLowerCase()
   const closedWorkloadHasOpenArrivalSettings = Boolean(
@@ -130,19 +133,20 @@ export function PacingOverrideTab({ ctx, effective, inherited, openWorkload, use
               }}
             >
               <option value="">Inherit ({PACING_TYPE_OPTIONS.find(option => option.value === canonicalPacingType(inheritedPacing.type))?.label ?? inheritedPacing.type})</option>
-              {PACING_TYPE_OPTIONS.filter(option => option.value !== 'quota' || effectivePacingType === 'quota').map(option => (
+              {/* Quota only paces nothing but the LLM request quota: offered where that quota applies. */}
+              {PACING_TYPE_OPTIONS.filter(option => option.value !== 'quota' || showQuotaEditor).map(option => (
                 <option key={option.value} value={option.value}>{option.label}</option>
               ))}
             </select>
           </label>
         ), false, () => resetPaths(...PACING_TYPE_PATHS))}
-        {pacingType === 'fixed_delay' && field('pacing.delay_ms', catalogLabel('pacing.delay_ms', 'seconds'), (
+        {shownPacingType === 'fixed_delay' && field('pacing.delay_ms', catalogLabel('pacing.delay_ms', 'seconds'), (
           <label>
             <span>{catalogLabel('pacing.delay_ms', 'seconds')}</span>
             <SecondsFromMillisecondsInput className="settings-input" valueMs={draft.pacing?.delay_ms} emptyWhenUndefined onChangeMs={delayMs => patchPacing({ delay_ms: delayMs })} placeholder={inh(formatMillisecondsAsSecondsValue(inheritedPacing.delay_ms, 0, true))} />
           </label>
         ))}
-        {pacingType === 'random_delay' && (
+        {shownPacingType === 'random_delay' && (
           <>
             {field('pacing.min_delay_ms', catalogLabel('pacing.min_delay_ms', 'seconds'), (
               <label>
@@ -158,13 +162,13 @@ export function PacingOverrideTab({ ctx, effective, inherited, openWorkload, use
             ))}
           </>
         )}
-        {pacingType === 'fixed_interval' && field('pacing.interval_ms', catalogLabel('pacing.interval_ms', 'seconds'), (
+        {shownPacingType === 'fixed_interval' && field('pacing.interval_ms', catalogLabel('pacing.interval_ms', 'seconds'), (
           <label>
             <span>{catalogLabel('pacing.interval_ms', 'seconds')}</span>
             <SecondsFromMillisecondsInput className="settings-input" valueMs={draft.pacing?.interval_ms} emptyWhenUndefined onChangeMs={intervalMs => patchPacing({ interval_ms: intervalMs })} placeholder={inh(formatMillisecondsAsSecondsValue(inheritedPacing.interval_ms, 0, true))} />
           </label>
         ))}
-        {pacingType === 'random_interval' && (
+        {shownPacingType === 'random_interval' && (
           <>
             {field('pacing.min_interval_ms', catalogLabel('pacing.min_interval_ms', 'seconds'), (
               <label>
@@ -180,7 +184,7 @@ export function PacingOverrideTab({ ctx, effective, inherited, openWorkload, use
             ))}
           </>
         )}
-        {(pacingType === 'tps' || (!pacingType && effectivePacingType === 'tps')) && field('pacing.tps', catalogLabel('pacing.tps'), (
+        {shownPacingType === 'tps' && field('pacing.tps', catalogLabel('pacing.tps'), (
           <label>
             <span>{catalogLabel('pacing.tps')}</span>
             <input className="settings-input" type="number" min={0} value={draft.pacing?.tps ?? ''} onChange={event => patchPacing({ tps: event.target.value === '' ? undefined : Number(event.target.value) })} placeholder={inh(inheritedPacing.tps, '0')} />

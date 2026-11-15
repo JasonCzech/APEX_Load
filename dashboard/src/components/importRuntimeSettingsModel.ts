@@ -13,6 +13,7 @@ import type { ScriptDefinition } from '../types/scripts'
 import { getImportSummary } from './scriptEditorImportModel'
 import { readImportedRuntimeFiles, readImportedRuntimeSettingDispositions } from './scriptEditorRuntimeSettingsModel'
 import { draftRuntimeSettingNote, runtimeSettingEffects } from './importRuntimeSettingNotes'
+import { protocolsAreAllSoap, soapInactiveNote } from './runtime-settings/soapInactiveSettings'
 import { getCanonicalGroupForPath } from './runtime-settings/canonicalRuntimeTaxonomy'
 import { canonicalPacingType } from './runtimeWorkspaceModel'
 import { isExchangeCaptureApplicable, isWebSocketSettingsProtocol, scriptUsesWebSocketSteps } from './runtimeSettingsModel'
@@ -1272,9 +1273,13 @@ export function runtimeSettingRows(
   note: f.readOnly ? `${draftRuntimeSettingNote(f.path, f.label)} Listed for review only: edit it in Author after import.` : draftRuntimeSettingNote(f.path, f.label),
   field: f,
  }))
+ const soapScript = protocolsAreAllSoap([script.protocol])
  for (const rows of Object.values(groups)) for (const row of rows) {
   const override = row.path ? browserEmulationOverrideNote(script, row.path) : undefined
   if (override) row.note = `${row.note}\n${override}`
+  // SOAP requests are POST XML: GET/HTML cache and resource settings do not act on them.
+  const soapInactive = soapScript && row.path ? soapInactiveNote(row.path) : undefined
+  if (soapInactive) row.note = `${row.note}\n${soapInactive}.`
  }
  return groups
 }

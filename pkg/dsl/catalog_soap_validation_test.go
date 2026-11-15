@@ -98,3 +98,19 @@ func TestSOAPNamespacePrefixesMustBeXMLNames(t *testing.T) {
 		t.Fatalf("namespace issues:\n%s\nwant:\n%s", strings.Join(got, "\n"), strings.Join(want, "\n"))
 	}
 }
+
+// Namespaces are declared only on engine-generated envelopes (soap.go
+// shapeSOAPBody); extractors take their own namespaces, so the catalog must
+// not send readers to XPath extraction.
+func TestSOAPNamespacesCatalogDescriptionNamesGeneratedEnvelopes(t *testing.T) {
+	field, ok := ConfigFieldForPath("config.soap.namespaces")
+	if !ok {
+		t.Fatal("config.soap.namespaces missing from the catalog")
+	}
+	if strings.Contains(strings.ToLower(field.Description), "xpath") {
+		t.Errorf("description mentions XPath extraction: %q", field.Description)
+	}
+	if !strings.Contains(field.Description, "generated") {
+		t.Errorf("description does not say namespaces apply to generated envelopes: %q", field.Description)
+	}
+}

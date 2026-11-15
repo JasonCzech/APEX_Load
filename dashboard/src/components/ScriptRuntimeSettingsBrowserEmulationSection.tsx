@@ -3,6 +3,7 @@ import { RuntimeSectionIcon } from './RuntimeSectionIcon'
 import { formatBrowserEmulationSummary, getRuntimeProtocolCapabilities, type HTTPTransportTabId } from './scriptEditorRuntimeSettingsModel'
 import { scriptHTTPSettingsWriters } from './scriptHttpSettingsWriters'
 import { type RuntimeSettingsSectionProps } from './ScriptRuntimeSettingsProtocolSections'
+import SoapInactiveBadge from './runtime-settings/SoapInactiveBadge'
 
 export interface BrowserEmulationRuntimeSectionProps extends RuntimeSettingsSectionProps {
   /** Opens an HTTP Transport sub-tab (the cache settings link). */
@@ -145,9 +146,7 @@ export function BrowserEmulationRuntimeSection({ script, sectionIsActive, onSele
             <div className="sub-header">
               <h5>Browser Cache</h5>
               {isSoapScript && (
-                <span className="repository-status-pill" data-testid="soap-inactive-browser-emulation-cache-badge">
-                  Inactive for POST XML SOAP requests (GET/HTML cache &amp; non-HTML resources only)
-                </span>
+                <SoapInactiveBadge block="browser_emulation_cache" />
               )}
             </div>
             <div className="http-cache-canonical-note" role="note">

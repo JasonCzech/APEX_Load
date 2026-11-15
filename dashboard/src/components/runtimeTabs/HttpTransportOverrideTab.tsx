@@ -33,6 +33,7 @@ import { applyRuntimeOverrideEdit, resetOverrideField, setOverrideField } from '
 import { BROWSER_OPTION_CARDS, SCENARIO_BROWSER_GRID_PATHS, browserSettingGroup } from './scenarioBrowserControls'
 import { HttpSoapSpecOverrideFields, type HttpSoapSpecOverrideContext } from './HttpSoapSpecOverrideFields'
 import { HTTP_CACHE_PATHS, type RuntimeOverrideTabContext } from './runtimeOverrideTabContext'
+import SoapInactiveBadge from '../runtime-settings/SoapInactiveBadge'
 
 type HTTPSettings = NonNullable<ScenarioRuntimeSettingsDraft['http']>
 type SOAPSettings = NonNullable<ScenarioRuntimeSettingsDraft['soap']>
@@ -123,6 +124,8 @@ export interface HttpTransportOverrideTabProps {
   webOriginLabel: string
   /** The layer the effective value of these override paths comes from, in this mount's words. */
   originLabelFor: (...paths: string[]) => string
+  /** Every protocol of the mount is SOAP: the GET/HTML cache settings do not act on its POST XML requests. */
+  soapOnly?: boolean
   /** The panel list of this tab's other overrides. */
   children?: ReactNode
 }
@@ -132,7 +135,7 @@ export interface HttpTransportOverrideTabProps {
  * defaults, session and cache, connection, timeouts, TLS, proxy,
  * authentication and (for browser groups) the Playwright browser.
  */
-export default function HttpTransportOverrideTab({ ctx, subTabs, protocol, scriptActions, scriptBaseURL, browserApplicable, clearCacheForNewUserShown, browserGroup, effectiveHttp, inheritedHttp, effectiveSoap, inheritedSoap, effectiveBrowser, inheritedBrowser, effectiveBrowserEmulation, inheritedBrowserEmulation, effectiveWebRuntime, httpSettingsValue, httpOriginLabel, webOriginLabel, originLabelFor, children }: HttpTransportOverrideTabProps) {
+export default function HttpTransportOverrideTab({ ctx, subTabs, protocol, scriptActions, scriptBaseURL, browserApplicable, clearCacheForNewUserShown, browserGroup, effectiveHttp, inheritedHttp, effectiveSoap, inheritedSoap, effectiveBrowser, inheritedBrowser, effectiveBrowserEmulation, inheritedBrowserEmulation, effectiveWebRuntime, httpSettingsValue, httpOriginLabel, webOriginLabel, originLabelFor, soapOnly, children }: HttpTransportOverrideTabProps) {
   const { row, draft, commit, editSection, resetPaths, overridden, overrideValue, boolOverride, stringOverride, triInherited, field } = ctx
   const show = (id: HttpSubTabId) => subTabs.includes(id) && (id !== 'browser_emulation' || browserApplicable)
   const subHeading = (id: HttpSubTabId) => (
@@ -276,6 +279,7 @@ export default function HttpTransportOverrideTab({ ctx, subTabs, protocol, scrip
         {show('session_cache') && (
           <section className="http-transport-subsection" data-http-subtab-panel="session_cache">
             {subHeading('session_cache')}
+            {soapOnly && <div className="sub-header"><SoapInactiveBadge block="http_cache" /></div>}
             <>
             <HttpRequestDefaultsEditor
               actions={scriptActions}

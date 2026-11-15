@@ -53,6 +53,18 @@ function checkbox(label: string): HTMLInputElement {
 }
 
 describe('ErrorsLoggingOverrideTab', () => {
+  it('groups every log control under a Logging heading and none outside it', () => {
+    mount()
+    const logging = container.querySelector<HTMLElement>('[data-testid="error-handling-logging"]')!
+    expect(logging.querySelector('h5')?.textContent).toBe('Logging')
+    const logPaths = Array.from(container.querySelectorAll('[data-override-path^="log."]')).map(node => node.getAttribute('data-override-path'))
+    expect(logPaths).toEqual(expect.arrayContaining(['log.level', 'log.max_response_bytes', 'log.error_buffer_bytes', 'log.on_error_only', 'log.extended_options']))
+    for (const node of Array.from(container.querySelectorAll('[data-override-path^="log."]'))) {
+      expect(logging.contains(node), node.getAttribute('data-override-path') ?? '').toBe(true)
+    }
+    expect(logging.querySelector('[data-override-path^="error_handling."]')).toBeNull()
+  })
+
   it('reads continue on error as on inside a scenario unless a layer disables it', () => {
     mount()
     const select = container.querySelector<HTMLSelectElement>('[data-override-path="error_handling.continue_on_error"] select')!

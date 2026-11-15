@@ -7,6 +7,7 @@ import { TriStateOverrideSelect } from '../runtime-settings/ScenarioOverrideFiel
 import { BROWSER_EMULATION_MODE_OPTIONS } from '../runtime-settings/scenarioOverrideOptions'
 import { runtimeFieldEffectiveDefault } from '../runtime-settings/runtimeEffectiveDefaults'
 import { inheritLabel, inheritedPlaceholder as inh } from '../runtimeFieldParsers'
+import SoapInactiveBadge from '../runtime-settings/SoapInactiveBadge'
 import type { RuntimeOverrideTabContext } from './runtimeOverrideTabContext'
 
 type HTTPSettings = NonNullable<ScenarioRuntimeSettingsDraft['http']>
@@ -38,6 +39,8 @@ export interface BrowserEmulationOverrideTabProps {
   onClearOverride: () => void
   /** Opens HTTP Transport → Session & Cache, where the cache switch lives. */
   onOpenSessionCache: () => void
+  /** Every protocol of the mount is SOAP: the browser cache simulation does not act on its POST XML requests. */
+  soapOnly?: boolean
   /** The panel list of this tab's other overrides. */
   children?: ReactNode
 }
@@ -46,7 +49,7 @@ export interface BrowserEmulationOverrideTabProps {
  * The scenario editor's Browser Emulation tab (the HTTP replay identity):
  * browser selection, User-Agent, language, and the browser cache simulation.
  */
-export default function BrowserEmulationOverrideTab({ ctx, catalog, effective, inherited, httpSettingsValue, onClearOverride, onOpenSessionCache, children }: BrowserEmulationOverrideTabProps) {
+export default function BrowserEmulationOverrideTab({ ctx, catalog, effective, inherited, httpSettingsValue, onClearOverride, onOpenSessionCache, soapOnly, children }: BrowserEmulationOverrideTabProps) {
   const { draft, editSection, resetPaths, overridden, boolOverride, triInherited, field } = ctx
   const browserEmulationCatalog = catalog
   const effectiveBrowserEmulation = effective
@@ -288,6 +291,7 @@ export default function BrowserEmulationOverrideTab({ ctx, catalog, effective, i
         Cache enablement and per-iteration cleanup are configured in HTTP Transport → Session &amp; Cache.
         <button type="button" className="link-button" onClick={onOpenSessionCache}>Open Session &amp; Cache</button>
       </div>
+      {soapOnly && <div className="sub-header"><SoapInactiveBadge block="browser_emulation_cache" /></div>}
       <div className="scenario-browser-grid" aria-label="Browser cache simulation">
         {BROWSER_CACHE_SWITCHES.map(option => {
           const path = `browser_emulation.cache.${option.key}`

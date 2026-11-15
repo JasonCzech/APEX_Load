@@ -6,6 +6,7 @@ import { runtimeConfigFieldDisplayLabel } from '../../types/generated/runtimeCon
 import { inheritedPlaceholder as inh } from '../runtimeFieldParsers'
 import { resetOverrideField, setOverrideField } from '../runtimeSettingsModel'
 import { defaultSOAPEnvelopeNamespace, syncSOAPEnvelopeNamespace } from '../scriptEditorRuntimeSettingsModel'
+import { SoapNamespacesBodyModeBadge } from '../runtime-settings/SoapInactiveBadge'
 import { MaskedTextOverrideInput, SecretOverrideInput, TriStateOverrideSelect } from '../runtime-settings/ScenarioOverrideFields'
 import { isCredentialShapedValue } from '../runtime-settings/protocolCredentialLeaves'
 import { requireHttpSoapOverrideFieldSpec } from '../runtime-settings/httpSoapOverrideFieldSpecs'
@@ -244,7 +245,10 @@ export default function SoapOverrideTab({ effective, inherited, overridden, over
         ))}
       </div>
 
-      <h5>Namespaces</h5>
+      <div className="sub-header">
+        <h5>Namespaces</h5>
+        <SoapNamespacesBodyModeBadge />
+      </div>
       {renderField(NAMESPACES, 'Namespaces', (
         <div className="runtime-override-kv-table" role="group" aria-label="SOAP namespaces">
           {perKey && (

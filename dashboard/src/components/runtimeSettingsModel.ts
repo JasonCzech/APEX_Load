@@ -13,6 +13,7 @@ import { formatBrowserRuntimeSummary } from './browserRuntimeSummary'
 import { formatHTTPVersion } from './httpVersionModel'
 import { formatMillisecondsAsSecondsValue, formatPacingTiming } from './runtimeTiming'
 import { RETRY_BACKOFF_OPTIONS } from './runtime-settings/scenarioOverrideOptions'
+import { effectiveThinkTimeMode } from './thinkTimeConfig'
 import { RUNTIME_VALUE_PROVENANCE_LABELS } from './runtime-settings/runtimeValueProvenance'
 import RUNTIME_OVERRIDE_BLOCK_ZERO_LEAVES from './runtimeOverrideBlockZeroLeaves.json'
 import RUNTIME_OVERRIDE_ZERO_LEAVES from './runtimeOverrideZeroLeaves.json'
@@ -92,10 +93,17 @@ export function formatPacing(pacing?: RuntimeSettingsOverride['pacing']): string
 export function formatThinkTime(thinkTime?: RuntimeSettingsOverride['think_time']): string | null {
   if (!thinkTime) return null
   if (thinkTime.ignore) return 'Disabled'
-  if (thinkTime.type === 'none' || (!thinkTime.type && !thinkTime.mean_ms)) return 'None'
-  if (thinkTime.type === 'random_percentage') return `${thinkTime.min_percent ?? 0}–${thinkTime.max_percent ?? 0}% of recorded think time`
-  if (thinkTime.type === 'recorded') return 'Replay recorded think time'
-  return `${thinkTime.type || 'fixed'} · ${thinkTime.mean_ms || 0}ms`
+  // The mode the engine samples: an exponential distribution wins over the type.
+  const mode = effectiveThinkTimeMode(thinkTime)
+  if (mode === 'none') return 'None'
+  if (mode === 'random_percentage') return `${thinkTime.min_percent ?? 0}–${thinkTime.max_percent ?? 0}% of recorded think time`
+  if (mode === 'recorded') return 'Replay recorded think time'
+  if (mode === 'uniform') return `uniform · ${thinkTime.min_ms ?? 0}–${thinkTime.max_ms ?? 0}ms`
+  // An exponential draw with no mean takes the midpoint of its bounds (computeThinkTime).
+  const mean = mode === 'exponential' && !(thinkTime.mean_ms && thinkTime.mean_ms > 0) && ((thinkTime.min_ms ?? 0) > 0 || (thinkTime.max_ms ?? 0) > 0)
+    ? ((thinkTime.min_ms ?? 0) + (thinkTime.max_ms ?? 0)) / 2
+    : thinkTime.mean_ms || 0
+  return `${mode} · ${mean}ms`
 }
 
 export function formatLogLevel(level?: string): string | null {
