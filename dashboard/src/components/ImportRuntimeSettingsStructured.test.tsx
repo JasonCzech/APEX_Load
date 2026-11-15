@@ -35,7 +35,7 @@ const draft = (protocol: string, config: Record<string, unknown>): ScriptDefinit
 const render = (script: ScriptDefinition) => act(async () => root.render(<ImportSettingsProvider script={script} disabled={false} onApplied={vi.fn()} onBusyChange={vi.fn()}><ImportRuntimeSettingsTable script={script} /></ImportSettingsProvider>))
 const button = (text: string) => Array.from(container.querySelectorAll<HTMLButtonElement>('button')).find(item => item.textContent === text)
 const click = (text: string) => act(async () => button(text)!.click())
-const showCategory = (name: string) => act(async () => Array.from(container.querySelectorAll<HTMLButtonElement>('.import-category-nav button')).find(item => item.textContent?.startsWith(name))!.click())
+const showGroup = (name: string) => act(async () => Array.from(container.querySelectorAll<HTMLButtonElement>('.import-canonical-group-nav button')).find(item => item.textContent?.startsWith(name))!.click())
 const rowFor = (path: string) => Array.from(container.querySelectorAll('tr')).find(row => row.querySelector('code')?.textContent === path.replace(/^config\./, ''))
 const type = (element: HTMLInputElement | HTMLTextAreaElement, value: string) => act(async () => {
  const prototype = element instanceof HTMLTextAreaElement ? HTMLTextAreaElement.prototype : HTMLInputElement.prototype
@@ -65,27 +65,31 @@ describe('import review map, list and object settings', () => {
 
  it('shows review-only lists as a summary without an edit action', async () => {
   await render(draft('http', { base_url: 'https://example.test', run_logic: { blocks: [{ name: 'Browse' }, { name: 'Checkout' }] } }))
-  await showCategory('Run logic')
+  await showGroup('Run logic & pacing')
   const blocks = rowFor('config.run_logic.blocks')!
   expect(blocks.textContent).toContain('2 entries: Browse, Checkout')
-  expect(button('Edit Run logic')).toBeUndefined()
+  // The group's other settings are editable; the review-only list offers no control.
+  await click('Edit Run logic & pacing')
+  expect(rowFor('config.run_logic.blocks')!.querySelector('input, textarea, select')).toBeNull()
+  expect(rowFor('config.run_logic.blocks')!.textContent).toContain('2 entries: Browse, Checkout')
  })
 
  it('edits SOAP namespaces as a key/value table and posts the map', async () => {
   await render(draft('soap', { base_url: 'https://soap.example.test', soap: { namespaces: { tns: 'urn:billing' } } }))
-  await showCategory('SOAP')
+  await showGroup('Protocol behavior & session')
   expect(rowFor('config.soap.namespaces')?.textContent).toContain('1 entry: tns=urn:billing')
-  await click('Edit SOAP')
+  await click('Edit Protocol behavior & session')
   await type(container.querySelector<HTMLInputElement>('[aria-label="New SOAP: XML namespace declarations key"]')!, 'ns2')
   await type(container.querySelector<HTMLInputElement>('[aria-label="New SOAP: XML namespace declarations value"]')!, 'urn:orders')
   await click('Add entry')
-  await click('Apply SOAP')
+  await click('Apply Protocol behavior & session')
   expect(lastPost()?.changes).toEqual([{ path: 'config.soap.namespaces', value: { tns: 'urn:billing', ns2: 'urn:orders' } }])
  })
 
  it('edits Appium capabilities as JSON and never queues text that is not an object', async () => {
   await render(draft('appium', { appium: { server_url: 'http://127.0.0.1:4723', capabilities: { 'appium:deviceName': 'Pixel' } } }))
-  await click('Edit Appium')
+  await showGroup('Protocol behavior & session')
+  await click('Edit Protocol behavior & session')
   const editor = container.querySelector<HTMLTextAreaElement>('textarea[aria-label="Appium: Desired device capabilities"]')!
   await type(editor, '{"platformName": ')
   expect(editor.getAttribute('aria-invalid')).toBe('true')
@@ -94,7 +98,7 @@ describe('import review map, list and object settings', () => {
   expect(editor.getAttribute('aria-invalid')).toBe('true')
   await type(editor, '{"platformName": "Android", "appium:deviceName": "Pixel"}')
   expect(editor.getAttribute('aria-invalid')).toBe('false')
-  await click('Apply Appium')
+  await click('Apply Protocol behavior & session')
   expect(lastPost()?.changes).toEqual([{ path: 'config.appium.capabilities', value: { platformName: 'Android', 'appium:deviceName': 'Pixel' } }])
  })
 
@@ -103,13 +107,14 @@ describe('import review map, list and object settings', () => {
   expect(jms.find(row => row.path === 'config.jms.properties')?.field).toMatchObject({ type: 'key_value_map', category: 'JMS' })
 
   await render(draft('kafka', { kafka: { brokers: ['broker:9092'], properties: { 'linger.ms': '5' } } }))
-  await click('Edit Kafka')
+  await showGroup('Protocol behavior & session')
+  await click('Edit Protocol behavior & session')
   expect(container.querySelector('[aria-label="New Kafka: Additional Kafka client properties key"]')).toBeNull()
   expect(container.textContent).toContain('Raw Kafka client properties are not executable')
   expect(container.textContent).toContain('Use the typed Kafka settings instead.')
   expect(container.textContent).not.toContain('java_http')
   await click('Remove value')
-  await click('Apply Kafka')
+  await click('Apply Protocol behavior & session')
   expect(lastPost()?.changes).toEqual([{ path: 'config.kafka.properties', value: null }])
  })
 

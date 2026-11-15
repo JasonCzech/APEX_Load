@@ -29,11 +29,14 @@ it('explains each editable runtime setting instead of reusing a generic note', (
  expect(rows.every(row => row.note.includes('source mapping') && row.note.includes('Compare it with the source configuration'))).toBe(true)
 })
 
-it('starts with configured runtime values and reveals the unset inventory on request', async () => {
+it('opens on the canonical group with the most configured values and reveals the unset inventory on request', async () => {
  const draft = script()
  const container = document.createElement('div'); const root = createRoot(container)
  try {
   await act(async () => root.render(<ImportSettingsProvider script={draft} disabled={false} onApplied={vi.fn()} onBusyChange={vi.fn()}><ImportRuntimeSettingsTable script={draft} /></ImportSettingsProvider>))
+  // The seven canonical groups are the navigation: the review opens on the group holding most configured settings.
+  expect(container.querySelector('.import-category-nav')).toBeNull()
+  expect(container.querySelector('.import-canonical-group-nav button[aria-pressed="true"]')?.textContent).toMatch(/^Transport & connections/)
   expect(container.querySelector('.import-runtime-content')?.textContent).toContain('Request timeout (ms)')
   expect(container.querySelector('.import-runtime-content')?.textContent).not.toContain('HTTP version')
   const reveal = Array.from(container.querySelectorAll<HTMLInputElement>('input[type="checkbox"]')).find(input => input.parentElement?.textContent?.includes('unconfigured APEX settings'))!
@@ -60,7 +63,7 @@ it('explains parity and source-only fallbacks while retaining importer-provided 
  expect(groups['Not applicable'][0].note).toContain('Replaced by a newer setting.')
 })
 
-it('opens runtime settings on what needs a decision, across every category', () => {
+it('opens runtime settings on the canonical group that needs a decision, with only decisions shown', () => {
  const draft = script()
  draft.metadata = { import: { preserved: {
   runtime_files: { 'default.cfg': { WEB: { ReceiveTimeout: '3', UnmappedLimit: '4', Superseded: '5' } } },
@@ -77,7 +80,11 @@ it('opens runtime settings on what needs a decision, across every category', () 
   const checked = [...container.querySelectorAll<HTMLInputElement>('.import-runtime-summary input')].filter(input => input.checked).map(input => input.getAttribute('aria-label'))
   expect(checked).toEqual(['Requires decision'])
   expect([...container.querySelectorAll('.import-runtime-content > section')].map(section => section.getAttribute('aria-label'))).toEqual(['Requires decision'])
-  expect(container.querySelector('.import-category-nav button[aria-pressed="true"]')?.textContent).toMatch(/^All categories/)
+  // The seven canonical groups are the only navigation, and the review opens on one of them.
+  expect(container.querySelector('.import-category-nav')).toBeNull()
+  const pressed = container.querySelector('.import-canonical-group-nav button[aria-pressed="true"]')?.textContent ?? ''
+  expect(pressed).not.toMatch(/^All sections/)
+  expect(container.querySelector('section[aria-label="Requires decision"]')?.textContent).toContain('UnmappedLimit')
  } finally { act(() => root.unmount()) }
 })
 
@@ -150,7 +157,7 @@ it('shows category explanations alongside visible rows and edit actions', async 
   await act(async () => root.render(<ImportSettingsProvider script={script()} disabled={false} onApplied={vi.fn()} onBusyChange={vi.fn()}><ImportRuntimeSettingsTable script={script()} /></ImportSettingsProvider>))
   expect(container.querySelector('[aria-label="HTTP details"]')).toBeNull()
   expect(container.querySelector('.import-category small')?.textContent).toContain('Draft settings without a reported source mapping')
-  const edit = [...container.querySelectorAll('button')].find(b => b.textContent === 'Edit HTTP')!
+  const edit = [...container.querySelectorAll('button')].find(b => b.textContent === 'Edit Transport & connections')!
   expect(edit.closest('[hidden]')).toBeNull()
   await act(async () => edit.click())
   const input = container.querySelector('[aria-label="HTTP: Request timeout (ms)"]')!
@@ -175,20 +182,20 @@ it('retains invalid category edits, applies one atomic request, and supports can
  try {
   await act(async () => root.render(<ImportSettingsProvider script={draft} disabled={false} onApplied={onApplied} onBusyChange={onBusyChange}><ImportRuntimeSettingsTable script={draft} /></ImportSettingsProvider>))
   expect(container.textContent).toContain('3000 ms (3 s)')
-  await act(async () => button('Edit HTTP').click())
+  await act(async () => button('Edit Transport & connections').click())
   await act(async () => inputValue('HTTP: Request timeout (ms)', '2000'))
   expect(container.querySelector<HTMLInputElement>('[aria-label="HTTP: Request timeout (ms)"]')?.parentElement?.querySelector('[data-unit-hint]')?.textContent).toBe('2 s')
   mocks.request.mockRejectedValueOnce(new ApiError('Invalid setting', 422, { field_errors: { 'config.http.request_timeout_ms': 'Timeout is invalid' } }))
-  await act(async () => button('Apply HTTP').click())
+  await act(async () => button('Apply Transport & connections').click())
   expect(container.textContent).toContain('Timeout is invalid')
   expect(container.querySelector<HTMLInputElement>('[aria-label="HTTP: Request timeout (ms)"]')?.value).toBe('2000')
   expect(onApplied).not.toHaveBeenCalled()
   mocks.request.mockResolvedValueOnce({ script: { ...draft, config: { http: { request_timeout_ms: 2000 } } }, findings: [], readiness: {}, secret_binding_requirements: [] })
-  await act(async () => button('Apply HTTP').click())
+  await act(async () => button('Apply Transport & connections').click())
   expect(onApplied).toHaveBeenCalledOnce()
   expect(JSON.parse(settingsCalls()[settingsCalls().length - 1][1].body).changes).toEqual([{ path: 'config.http.request_timeout_ms', value: 2000 }])
   expect(onBusyChange).toHaveBeenLastCalledWith(false)
-  await act(async () => button('Edit HTTP').click())
+  await act(async () => button('Edit Transport & connections').click())
   await act(async () => button('Cancel').click())
   expect(settingsCalls()).toHaveLength(2)
  } finally { await act(async () => root.unmount()); container.remove(); mocks.request.mockReset() }
@@ -336,7 +343,7 @@ it('initializes percentage controls and clears obsolete milliseconds when changi
  const container = document.createElement('div'); const root = createRoot(container)
  try {
   await act(async () => root.render(<ImportSettingsProvider script={draft} disabled={false} onApplied={vi.fn()} onBusyChange={vi.fn()}><ImportRuntimeSettingsTable script={draft} /></ImportSettingsProvider>))
-  await act(async () => [...container.querySelectorAll<HTMLButtonElement>('.import-category-nav button')].find(b => b.textContent?.startsWith('Think time'))!.click())
+  await act(async () => [...container.querySelectorAll<HTMLButtonElement>('.import-canonical-group-nav button')].find(b => b.textContent?.startsWith('Think time'))!.click())
   await act(async () => [...container.querySelectorAll('button')].find(b => b.textContent === 'Edit Think time')!.click())
   await act(async () => {
    const select = container.querySelector<HTMLSelectElement>('[aria-label="Think time: Mode"]')!
@@ -353,7 +360,7 @@ it('initializes percentage controls and clears obsolete milliseconds when changi
  } finally { await act(async () => root.unmount()); mocks.request.mockReset() }
 })
 
-it('includes source-only categories in navigation and filters every status consistently', () => {
+it('files source-only sections under the canonical groups and filters every status consistently', () => {
  const draft = script()
  draft.metadata = { import: { preserved: {
   runtime_files: { 'default.cfg': { Legacy: { Setting: 'original', Retained: 'legacy-value' }, HTTP: { Other: 'http-value' } } },
@@ -371,25 +378,25 @@ it('includes source-only categories in navigation and filters every status consi
   const overall = summary.textContent
   expect(overall).toContain('Preserved only2')
   expect(overall).toContain('Not applicable1')
-  const legacy = [...container.querySelectorAll<HTMLButtonElement>('.import-category-nav button')].find(button => button.textContent === 'Legacy2')!
-  expect(legacy).toBeDefined()
-  act(() => legacy.click())
+  // A source section is no navigation of its own: All sections lists every group's rows.
+  expect([...container.querySelectorAll('.import-canonical-group-nav button')].some(button => button.textContent?.startsWith('Legacy'))).toBe(false)
+  const allSections = () => [...container.querySelectorAll<HTMLButtonElement>('.import-canonical-group-nav button')].find(button => button.textContent?.startsWith('All sections'))!
+  act(() => allSections().click())
   const inactive = container.querySelector('section[aria-label="Not applicable"]')!
   expect(inactive.querySelector('h3')?.textContent).toBe('Not applicable (1)')
   expect(inactive.querySelector('table')?.textContent).toContain('original (default.cfg)')
   expect(inactive.querySelector('table')?.textContent).toContain('Does not apply to this protocol.')
   expect(container.querySelector('section[aria-label="Preserved only"]')?.textContent).toContain('legacy-value')
-  expect(container.querySelector('section[aria-label="Preserved only"]')?.textContent).not.toContain('http-value')
   act(() => {
    for (const toggle of container.querySelectorAll<HTMLInputElement>('.import-runtime-summary input')) if (toggle.getAttribute('aria-label') !== 'Preserved only') toggle.click()
-   ;[...container.querySelectorAll<HTMLButtonElement>('.import-category-nav button')].find(button => button.textContent?.startsWith('All categories'))!.click()
+   allSections().click()
   })
   expect(container.querySelectorAll('.import-runtime-content > section')).toHaveLength(1)
-  const navCounts = () => [...container.querySelectorAll('.import-category-nav button')].map(button => button.textContent)
-  expect(navCounts()).toEqual(expect.arrayContaining(['All categories2', 'HTTP1', 'Legacy1']))
+  const allSectionsCount = () => allSections().querySelector('small')?.textContent
+  expect(allSectionsCount()).toBe('2')
   expect(summary.textContent).toBe(overall)
   act(() => container.querySelector<HTMLInputElement>('.import-runtime-summary input[aria-label="Not applicable"]')!.click())
-  expect(navCounts()).toEqual(expect.arrayContaining(['All categories3', 'HTTP1', 'Legacy2']))
+  expect(allSectionsCount()).toBe('3')
   act(() => container.querySelector<HTMLInputElement>('.import-runtime-summary input[aria-label="Not applicable"]')!.click())
   expect(container.querySelector('section[aria-label="Preserved only"]')?.textContent).toContain('http-value')
   expect(container.querySelector('section[aria-label="Preserved only"]')?.textContent).toContain('legacy-value')
@@ -419,9 +426,9 @@ it('combines the run-logic family without losing section evidence or duplicate s
  const container = document.createElement('div'); const root = createRoot(container)
  try {
   act(() => root.render(<ImportRuntimeSettingsTable script={draft} />))
-  const categories = [...container.querySelectorAll<HTMLButtonElement>('.import-category-nav button')]
-  expect(categories.some(button => sections.some(section => button.textContent?.startsWith(section)))).toBe(false)
-  const runLogic = categories.filter(button => button.textContent?.startsWith('Run logic'))
+  const groups = [...container.querySelectorAll<HTMLButtonElement>('.import-canonical-group-nav button')]
+  expect(groups.some(button => sections.some(section => button.textContent?.startsWith(section)))).toBe(false)
+  const runLogic = groups.filter(button => button.textContent?.startsWith('Run logic'))
   expect(runLogic).toHaveLength(1)
   act(() => runLogic[0].click())
   expect(container.querySelector('section[aria-label="Additional APEX settings"]')?.textContent).toContain('Iterations per VUser')
@@ -438,23 +445,24 @@ it('combines the run-logic family without losing section evidence or duplicate s
  } finally { act(() => root.unmount()) }
 })
 
-it('filters runtime categories without losing pending edits and searches immutable evidence across categories', async () => {
+it('filters runtime groups without losing pending edits and searches immutable evidence across groups', async () => {
  const draft = script()
  draft.config.think_time = { type: 'fixed', mean_ms: 0 }
  const container = document.createElement('div'); const root = createRoot(container)
  const click = async (label: string) => act(async () => [...container.querySelectorAll('button')].find(button => button.textContent === label)!.click())
  try {
   await act(async () => root.render(<ImportSettingsProvider script={draft} disabled={false} onApplied={vi.fn()} onBusyChange={vi.fn()}><ImportRuntimeSettingsTable script={draft} /></ImportSettingsProvider>))
+  await act(async () => [...container.querySelectorAll<HTMLButtonElement>('.import-canonical-group-nav button')].find(button => button.textContent?.startsWith('Transport & connections'))!.click())
   expect(container.textContent).not.toContain('Mean delay (ms)')
-  await click('Edit HTTP')
+  await click('Edit Transport & connections')
   await act(async () => {
    const input = container.querySelector<HTMLInputElement>('[aria-label="HTTP: Request timeout (ms)"]')!
    Object.getOwnPropertyDescriptor(HTMLInputElement.prototype, 'value')!.set!.call(input, '8750')
    input.dispatchEvent(new Event('input', { bubbles: true }))
   })
-  await act(async () => [...container.querySelectorAll<HTMLButtonElement>('.import-category-nav button')].find(button => button.textContent?.startsWith('Think time'))!.click())
+  await act(async () => [...container.querySelectorAll<HTMLButtonElement>('.import-canonical-group-nav button')].find(button => button.textContent?.startsWith('Think time'))!.click())
   expect(container.querySelector('[aria-label="HTTP: Request timeout (ms)"]')).toBeNull()
-  expect(container.textContent).toContain('Apply HTTP')
+  expect(container.textContent).toContain('Apply Transport & connections')
   await act(async () => {
    const input = container.querySelector<HTMLInputElement>('input[type="search"]')!
    Object.getOwnPropertyDescriptor(HTMLInputElement.prototype, 'value')!.set!.call(input, 'Request timeout')
@@ -605,10 +613,10 @@ it('resets filters for a replacement draft while retaining them during its own a
   await act(async () => render(draft))
   await fill('.lr-parameter-inventory input[type="search"]', 'region')
   await fill('.import-runtime-workspace input[type="search"]', 'Request timeout')
-  await act(async () => [...container.querySelectorAll('button')].find(b => b.textContent === 'Edit HTTP')!.click())
+  await act(async () => [...container.querySelectorAll('button')].find(b => b.textContent === 'Edit Transport & connections')!.click())
   await fill('[aria-label="HTTP: Request timeout (ms)"]', '4000')
   mocks.request.mockResolvedValueOnce({ script: { ...draft, config: { http: { request_timeout_ms: 4000 } } } })
-  await act(async () => [...container.querySelectorAll('button')].find(b => b.textContent === 'Apply HTTP')!.click())
+  await act(async () => [...container.querySelectorAll('button')].find(b => b.textContent === 'Apply Transport & connections')!.click())
   expect(container.querySelector<HTMLInputElement>('.lr-parameter-inventory input[type="search"]')?.value).toBe('region')
   expect(container.querySelector<HTMLInputElement>('.import-runtime-workspace input[type="search"]')?.value).toBe('Request timeout')
   const replacement = script(); replacement.parameters = [{ name: 'new-parameter', type: 'list', values: ['new-value'] }]
@@ -624,16 +632,16 @@ it('shows edit actions only for categories in the selected runtime status', asyn
  try {
   await act(async () => root.render(<ImportSettingsProvider script={draft} disabled={false} onApplied={vi.fn()} onBusyChange={vi.fn()}><ImportRuntimeSettingsTable script={draft} /></ImportSettingsProvider>))
   await act(async () => container.querySelector<HTMLInputElement>('.import-runtime-summary input')!.click())
-  expect([...container.querySelectorAll('button')].some(button => button.textContent === 'Edit HTTP')).toBe(false)
+  expect([...container.querySelectorAll('button')].some(button => button.textContent === 'Edit Transport & connections')).toBe(false)
   expect(container.querySelectorAll('.import-runtime-content > section')).toHaveLength(0)
   expect(container.querySelector('.import-review-empty[role="status"]')?.textContent).toContain('Enable a mapping status')
-  for (const count of container.querySelectorAll('.import-category-nav small')) expect(count.textContent).toBe('0')
+  expect([...container.querySelectorAll('.import-canonical-group-nav button')].find(button => button.textContent?.startsWith('All sections'))?.querySelector('small')?.textContent).toBe('0')
   await act(async () => container.querySelector<HTMLInputElement>('.import-runtime-summary input')!.click())
-  const edit = [...container.querySelectorAll('button')].find(button => button.textContent === 'Edit HTTP')!
+  const edit = [...container.querySelectorAll('button')].find(button => button.textContent === 'Edit Transport & connections')!
   expect(edit).toBeDefined()
   await act(async () => edit.click())
   await act(async () => container.querySelector<HTMLInputElement>('.import-runtime-summary input')!.click())
-  const review = [...container.querySelectorAll('button')].find(button => button.textContent === 'Review HTTP edits')!
+  const review = [...container.querySelectorAll('button')].find(button => button.textContent === 'Review Transport & connections edits')!
   expect(review).toBeDefined()
   await act(async () => review.click())
   expect(container.querySelector<HTMLInputElement>('.import-runtime-summary input')?.checked).toBe(true)
@@ -678,13 +686,15 @@ it('routes unresolved TLS migration to guided repair and re-enables settings aft
  const click = async (name: string) => act(async () => Array.from(container.querySelectorAll('button')).find(button => button.textContent === name)!.click())
  try {
   await act(async () => render(onReview))
-  await click('Edit HTTP')
+  // TLS is filed under Security, proxy & auth.
+  await act(async () => Array.from(container.querySelectorAll<HTMLButtonElement>('.import-canonical-group-nav button')).find(button => button.textContent?.startsWith('Security, proxy & auth'))!.click())
+  await click('Edit Security, proxy & auth')
   expect(container.querySelector('[aria-label="HTTP: Minimum TLS version"]')).toBeNull()
   await click('Review TLS migration')
   expect(onReview).toHaveBeenCalledOnce()
   const count = container.querySelector<HTMLInputElement>('.import-runtime-summary input')!
   const description = container.querySelector(`[id="${count.getAttribute('aria-describedby')}"]`)
-  expect(description?.textContent).toContain('settings across all categories')
+  expect(description?.textContent).toContain('settings across all sections')
   await act(async () => render())
   expect(container.querySelector('[aria-label="HTTP: Minimum TLS version"]')).not.toBeNull()
   expect(container.textContent).not.toContain('Review TLS migration')
@@ -763,7 +773,7 @@ it('navigates all 7 canonical groups and edits SOAP and HTTP/3 runtime settings 
   await selectCanonicalGroup('Protocol behavior & session')
   expect(container.querySelector('.import-runtime-content')?.textContent).toContain('SOAP protocol version')
   expect(container.querySelector('.import-runtime-content')?.textContent).toContain('Fail action on SOAP fault')
-  const editSoap = Array.from(container.querySelectorAll<HTMLButtonElement>('button')).find(button => button.textContent === 'Edit SOAP')!
+  const editSoap = Array.from(container.querySelectorAll<HTMLButtonElement>('button')).find(button => button.textContent === 'Edit Protocol behavior & session')!
   await act(async () => editSoap.click())
   const soapFaultSelect = container.querySelector<HTMLSelectElement>('[aria-label="SOAP: Fail action on SOAP fault"]')!
   expect(soapFaultSelect).not.toBeNull()
@@ -771,7 +781,7 @@ it('navigates all 7 canonical groups and edits SOAP and HTTP/3 runtime settings 
   expect(Array.from(soapFaultSelect.options).map(option => option.textContent)).toEqual(['Default (Disabled)', 'Enabled', 'Disabled'])
 
   await selectCanonicalGroup('Transport & connections')
-  const editHttp = Array.from(container.querySelectorAll<HTMLButtonElement>('button')).find(button => button.textContent === 'Edit HTTP')!
+  const editHttp = Array.from(container.querySelectorAll<HTMLButtonElement>('button')).find(button => button.textContent === 'Edit Transport & connections')!
   await act(async () => editHttp.click())
   const httpVersionSelect = container.querySelector<HTMLSelectElement>('[aria-label="HTTP: HTTP version"]')!
   expect(Array.from(httpVersionSelect.options).map(option => option.value)).toEqual(['', '1.1', '2', 'auto+h3', '3'])

@@ -6,6 +6,9 @@ import type { ScriptDefinition } from '../types/scripts'
 import ImportRuntimeSettingsTable from './ImportRuntimeSettingsTable'
 import { ImportSettingsProvider } from './ImportSettingsContext'
 
+// Opens a canonical group of the import review's runtime table.
+const openGroup = (container: HTMLElement, name: string) => act(async () => Array.from(container.querySelectorAll<HTMLButtonElement>('.import-canonical-group-nav button')).find(item => item.textContent?.startsWith(name))!.click())
+
 const mocks = vi.hoisted(() => ({ request: vi.fn() }))
 vi.mock('../hooks/apiClient', async importOriginal => ({
   ...await importOriginal<typeof import('../hooks/apiClient')>(),
@@ -35,8 +38,9 @@ describe('ImportSettingsContext out-of-catalog (imported) select handling', () =
           </ImportSettingsProvider>,
         )
       })
+      await openGroup(container, 'Target & identity')
       const editButton = Array.from(container.querySelectorAll<HTMLButtonElement>('button'))
-        .find(button => button.textContent === 'Edit Database')!
+        .find(button => button.textContent === 'Edit Target & identity')!
       expect(editButton).toBeTruthy()
       await act(async () => editButton.click())
       const driverSelect = container.querySelector<HTMLSelectElement>('select[aria-label="Database: Database driver"]')!
@@ -78,8 +82,9 @@ describe('ImportSettingsContext out-of-catalog (imported) select handling', () =
         )
       })
 
+      await openGroup(container, 'Transport & connections')
       const editHttpButton = Array.from(container.querySelectorAll<HTMLButtonElement>('button'))
-        .find(button => button.textContent === 'Edit HTTP')!
+        .find(button => button.textContent === 'Edit Transport & connections')!
       await act(async () => editHttpButton.click())
 
       const versionSelect = container.querySelector<HTMLSelectElement>('select[aria-label="HTTP: HTTP version"]')!
@@ -123,7 +128,7 @@ describe('ImportSettingsContext out-of-catalog (imported) select handling', () =
       })
 
       const applyHttpButton = Array.from(container.querySelectorAll<HTMLButtonElement>('button'))
-        .find(button => button.textContent === 'Apply HTTP')!
+        .find(button => button.textContent === 'Apply Transport & connections')!
       await act(async () => applyHttpButton.click())
 
       expect(postCalls()).toHaveLength(1)
@@ -270,13 +275,14 @@ describe('ImportSettingsContext list (lines) settings', () => {
     })
     const apply = async () => {
       mocks.request.mockResolvedValueOnce({ script: draft, findings: [], readiness: { replay_ready: true, promotion_ready: true }, secret_binding_requirements: [] })
-      const applyButton = Array.from(container.querySelectorAll<HTMLButtonElement>('button')).find(button => button.textContent === 'Apply Kafka')!
+      const applyButton = Array.from(container.querySelectorAll<HTMLButtonElement>('button')).find(button => button.textContent === 'Apply Target & identity')!
       await act(async () => applyButton.click())
       const calls = postCalls()
       return (JSON.parse(calls[calls.length - 1][1].body as string) as { changes: Array<{ path: string; value: unknown }> }).changes
     }
     const openEditor = async () => {
-      const editButton = Array.from(container.querySelectorAll<HTMLButtonElement>('button')).find(button => button.textContent === 'Edit Kafka')!
+      await openGroup(container, 'Target & identity')
+      const editButton = Array.from(container.querySelectorAll<HTMLButtonElement>('button')).find(button => button.textContent === 'Edit Target & identity')!
       await act(async () => editButton.click())
       const textarea = container.querySelector<HTMLTextAreaElement>('textarea[aria-label="Kafka: Brokers (one per line)"]')!
       expect(textarea).toBeTruthy()
@@ -328,9 +334,8 @@ describe('ImportSettingsContext clear-only settings', () => {
           </ImportSettingsProvider>,
         )
       })
-      const categoryButton = Array.from(container.querySelectorAll<HTMLButtonElement>('button')).find(button => button.textContent?.startsWith('Java HTTP'))!
-      await act(async () => categoryButton.click())
-      const editButton = Array.from(container.querySelectorAll<HTMLButtonElement>('button')).find(button => button.textContent === 'Edit Java HTTP')!
+      await openGroup(container, 'Protocol behavior & session')
+      const editButton = Array.from(container.querySelectorAll<HTMLButtonElement>('button')).find(button => button.textContent === 'Edit Protocol behavior & session')!
       await act(async () => editButton.click())
       const label = 'Java HTTP: Java object class or schema'
       expect(container.querySelector(`input[aria-label="${label}"], textarea[aria-label="${label}"], select[aria-label="${label}"]`)).toBeNull()
@@ -341,7 +346,7 @@ describe('ImportSettingsContext clear-only settings', () => {
       // Removed, the field still offers no entry to type a value back.
       expect(container.querySelector(`input[aria-label="${label}"], textarea[aria-label="${label}"]`)).toBeNull()
       mocks.request.mockResolvedValueOnce({ script: draft, findings: [], readiness: { replay_ready: true, promotion_ready: true }, secret_binding_requirements: [] })
-      const applyButton = Array.from(container.querySelectorAll<HTMLButtonElement>('button')).find(button => button.textContent === 'Apply Java HTTP')!
+      const applyButton = Array.from(container.querySelectorAll<HTMLButtonElement>('button')).find(button => button.textContent === 'Apply Protocol behavior & session')!
       await act(async () => applyButton.click())
       const calls = postCalls()
       expect((JSON.parse(calls[calls.length - 1][1].body as string) as { changes: unknown[] }).changes).toEqual([{ path: 'config.java_http.object_schema', value: null }])

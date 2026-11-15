@@ -114,6 +114,12 @@ type ConfigFieldMeta struct {
 	// (client certificates, session identities, header lists) stay unmarked:
 	// the lifecycle seals their credential leaves, not the whole list.
 	Sealed string `json:"sealed,omitempty"`
+	// ImportReference marks a value that is not a Secret but that the import's
+	// masking projection hides (every proxy username): import settings refuse
+	// a new typed literal for it and ask for a {{secret.*}} reference, as they
+	// do for a Secret. Other always-sealed identities still take a typed value
+	// at import.
+	ImportReference bool `json:"import_reference,omitempty"`
 	// ClearOnly marks a setting validation refuses whenever it holds a value:
 	// editors show a stored value with a remove action and offer no entry.
 	ClearOnly bool     `json:"clear_only,omitempty"`
@@ -1392,15 +1398,16 @@ var canonicalConfigCatalog = withReflectedValueMetadata(withOverrideScopePolicy(
 		Scopes:      allScopes,
 	},
 	{
-		Path:        "config.http.proxy.username",
-		Group:       ConfigGroupSecurityProxyAuth,
-		Subgroup:    "Proxy",
-		Label:       "Proxy username",
-		Description: "Username for outbound proxy authentication.",
-		Type:        ConfigFieldTypeString,
-		Sealed:      ConfigSealedAlways,
-		Protocols:   protoHTTPFamily,
-		Scopes:      allScopes,
+		Path:            "config.http.proxy.username",
+		Group:           ConfigGroupSecurityProxyAuth,
+		Subgroup:        "Proxy",
+		Label:           "Proxy username",
+		Description:     "Username for outbound proxy authentication.",
+		Type:            ConfigFieldTypeString,
+		Sealed:          ConfigSealedAlways,
+		ImportReference: true,
+		Protocols:       protoHTTPFamily,
+		Scopes:          allScopes,
 	},
 	{
 		Path:        "config.http.proxy.password",
@@ -3293,15 +3300,16 @@ var canonicalConfigCatalog = withReflectedValueMetadata(withOverrideScopePolicy(
 		Scopes:      allScopes,
 	},
 	{
-		Path:        "config.browser.proxy.username",
-		Group:       ConfigGroupSecurityProxyAuth,
-		Subgroup:    "Browser proxy",
-		Label:       "Browser proxy username",
-		Description: "Username for browser proxy authentication.",
-		Type:        ConfigFieldTypeString,
-		Sealed:      ConfigSealedAlways,
-		Protocols:   protoBrowser,
-		Scopes:      allScopes,
+		Path:            "config.browser.proxy.username",
+		Group:           ConfigGroupSecurityProxyAuth,
+		Subgroup:        "Browser proxy",
+		Label:           "Browser proxy username",
+		Description:     "Username for browser proxy authentication.",
+		Type:            ConfigFieldTypeString,
+		Sealed:          ConfigSealedAlways,
+		ImportReference: true,
+		Protocols:       protoBrowser,
+		Scopes:          allScopes,
 	},
 	{
 		Path:        "config.browser.proxy.password",

@@ -35,6 +35,11 @@ afterEach(async () => {
 })
 
 const button = (text: string) => Array.from(container.querySelectorAll<HTMLButtonElement>('button')).find(item => item.textContent === text)!
+// Opens a canonical group of the runtime table and starts editing it.
+const editGroup = async (name: string) => {
+ await act(async () => Array.from(container.querySelectorAll<HTMLButtonElement>('.import-canonical-group-nav button')).find(item => item.textContent?.startsWith(name))!.click())
+ await act(async () => button(`Edit ${name}`).click())
+}
 const byLabel = <T extends Element>(label: string) => container.querySelector<T>(`[aria-label="${label}"]`)
 const allSettings = () => Array.from(container.querySelectorAll<HTMLButtonElement>('.import-provenance-filter-bar button')).find(item => item.textContent?.startsWith('All settings'))!
 const provenanceCount = (option: string) => Number(Array.from(container.querySelectorAll('.import-provenance-filter-bar button')).find(item => item.textContent?.startsWith(option))?.textContent?.match(/\((\d+)\)/)?.[1])
@@ -135,14 +140,14 @@ describe('review-open baseline across rotations', () => {
  it('starts a new baseline when the host switches to another script with the same name', async () => {
   mocks.request.mockImplementation((endpoint: string) => endpoint === '/scripts/import/settings' ? Promise.resolve(applied(draftWith({ http: { request_timeout_ms: 4500 } }, 'tok-2'))) : Promise.reject(new Error('offline')))
   await act(async () => root.render(<Host initial={draftWith({ http: { request_timeout_ms: 3000 } })} initialIdentity="item-1:0" />))
-  await act(async () => button('Edit HTTP').click())
+  await editGroup('Transport & connections')
   await act(async () => setInput('HTTP: Request timeout (ms)', '4500'))
-  await act(async () => button('Apply HTTP').click())
+  await act(async () => button('Apply Transport & connections').click())
   expect(provenanceCount('Modified')).toBe(1)
   // Script B shares the name, project, protocol and source, and its timeout equals A's draft.
   await act(async () => rotate(() => draftWith({ http: { request_timeout_ms: 4500 } }, 'tok-b'), 'item-1:1'))
   expect(provenanceCount('Modified')).toBe(0)
-  await act(async () => button('Edit HTTP').click())
+  await editGroup('Transport & connections')
   expect(byLabel('Reset HTTP: Request timeout (ms) to imported value')).toBeNull()
  })
 
@@ -150,28 +155,28 @@ describe('review-open baseline across rotations', () => {
   const draft = draftWith({ http: { request_timeout_ms: 3000 } })
   mocks.request.mockImplementation((endpoint: string) => endpoint === '/scripts/import/settings' ? Promise.resolve(applied(draftWith({ http: { request_timeout_ms: 4500 } }, 'tok-2'))) : Promise.reject(new Error('offline')))
   await act(async () => root.render(<Host initial={draft} />))
-  await act(async () => button('Edit HTTP').click())
+  await editGroup('Transport & connections')
   await act(async () => setInput('HTTP: Request timeout (ms)', '4500'))
-  await act(async () => button('Apply HTTP').click())
+  await act(async () => button('Apply Transport & connections').click())
   expect(provenanceCount('Modified')).toBe(1)
 
   // A transport apply changes keep-alive and rotates the attestation token.
   await act(async () => rotate(current => withToken({ ...current, config: { ...current.config, http: { ...current.config.http, keep_alive: false } } }, 'tok-3')))
   // The timeout edit still counts; the rotation's own keep-alive value is the new baseline.
   expect(provenanceCount('Modified')).toBe(1)
-  await act(async () => button('Edit HTTP').click())
+  await editGroup('Transport & connections')
   expect(byLabel('Reset HTTP: Keep connections alive to imported value')).toBeNull()
   await act(async () => byLabel<HTMLButtonElement>('Reset HTTP: Request timeout (ms) to imported value')!.click())
-  await act(async () => button('Apply HTTP').click())
+  await act(async () => button('Apply Transport & connections').click())
   expect(postedChanges(1)).toEqual([{ path: 'config.http.request_timeout_ms', value: 3000 }])
  })
 
  it('starts a new baseline when the import itself is replaced', async () => {
   mocks.request.mockImplementation((endpoint: string) => endpoint === '/scripts/import/settings' ? Promise.resolve(applied(draftWith({ http: { request_timeout_ms: 4500 } }, 'tok-2'))) : Promise.reject(new Error('offline')))
   await act(async () => root.render(<Host initial={draftWith({ http: { request_timeout_ms: 3000 } })} />))
-  await act(async () => button('Edit HTTP').click())
+  await editGroup('Transport & connections')
   await act(async () => setInput('HTTP: Request timeout (ms)', '4500'))
-  await act(async () => button('Apply HTTP').click())
+  await act(async () => button('Apply Transport & connections').click())
   expect(provenanceCount('Modified')).toBe(1)
   await act(async () => rotate(() => ({ ...draftWith({ http: { request_timeout_ms: 4500 } }, 'tok-9'), name: 'Another script' })))
   expect(provenanceCount('Modified')).toBe(0)
@@ -192,15 +197,15 @@ describe('reset to an unsupported imported value', () => {
  it('offers no reset to an imported legacy TLS version and says why', async () => {
   mocks.request.mockImplementation((endpoint: string) => endpoint === '/scripts/import/settings' ? Promise.resolve(applied(draftWith({ http: { tls: { min_version: '1.2' } } }, 'tok-2'))) : Promise.reject(new Error('offline')))
   await act(async () => root.render(<Host initial={draftWith({ http: { tls: { min_version: '1.0' } } })} />))
-  await act(async () => button('Edit HTTP').click())
+  await editGroup('Security, proxy & auth')
   // While the draft still holds 1.0, choosing it again simply drops the edit.
   await act(async () => setSelect('HTTP: Minimum TLS version', '1.3'))
   expect(byLabel('Reset HTTP: Minimum TLS version to imported value')).not.toBeNull()
   await act(async () => setSelect('HTTP: Minimum TLS version', '1.2'))
-  await act(async () => button('Apply HTTP').click())
+  await act(async () => button('Apply Security, proxy & auth').click())
   expect(postedChanges(0)).toEqual([{ path: 'config.http.tls.min_version', value: '1.2' }])
 
-  await act(async () => button('Edit HTTP').click())
+  await editGroup('Security, proxy & auth')
   expect(byLabel('Reset HTTP: Minimum TLS version to imported value')).toBeNull()
   expect(byLabel('Reset HTTP: Minimum TLS version to default')).not.toBeNull()
   expect(byLabel('HTTP: Minimum TLS version')!.closest('label')!.textContent).toContain('The imported value 1.0 is not a supported option, so it cannot be restored. Legacy TLS versions stay migrated.')

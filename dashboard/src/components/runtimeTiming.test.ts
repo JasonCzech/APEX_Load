@@ -5,7 +5,6 @@ import {
   formatRuntimeUnitValue,
   formatMillisecondsAsSecondsDuration,
   formatMillisecondsAsSecondsValue,
-  formatMillisecondsRangeAsSecondsDuration,
   formatMillisecondsReadable,
   formatMillisecondsWithHint,
   formatPacingTiming,
@@ -22,7 +21,6 @@ describe('runtimeTiming', () => {
     expect(formatMillisecondsAsSecondsValue(undefined, 0, true)).toBe('')
     expect(formatMillisecondsAsSecondsDuration(1000)).toBe('1 second')
     expect(formatMillisecondsAsSecondsDuration(5000)).toBe('5 seconds')
-    expect(formatMillisecondsRangeAsSecondsDuration(2500, 7500)).toBe('2.5–7.5 seconds')
   })
 
   it('converts decimal second input back to integer milliseconds', () => {

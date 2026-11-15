@@ -1,8 +1,4 @@
 import type {
-  RuntimeSettingsFinding,
-  RuntimeSettingsReview,
-} from '../types/runtimeSettings'
-import type {
   TransactionSLARule,
 } from '../types/goals'
 import type {
@@ -12,7 +8,6 @@ import type {
   RunLogicBlock,
   RunLogicChild,
   ScriptActionDefinition,
-  ScriptConfig,
   ScriptDefinition,
   SOAPConfig,
 } from '../types/scripts'
@@ -145,14 +140,6 @@ export interface ScriptRuntimeSummary {
   logLevelLabel: string
   runLogicLabel: string
   thinkTimeLabel: string
-}
-
-export interface RuntimeReviewSummary {
-  blocking: RuntimeSettingsFinding[]
-  findings: RuntimeSettingsFinding[]
-  status: string
-  summary: string
-  warnings: string[]
 }
 
 export function getRuntimeProtocolCapabilities(protocol: string, context: RuntimeProtocolContext = {}): RuntimeProtocolCapabilities {
@@ -592,39 +579,9 @@ export function summarizeImportedRuntimeDispositions(dispositions: ImportedRunti
   return summary
 }
 
-export function summarizeRuntimeSettingsReview(review?: RuntimeSettingsReview | null): RuntimeReviewSummary {
-  const findings = review?.findings ? review.findings.map(finding => ({ ...finding })) : []
-  const blocking = review?.blocking_findings
-    ? review.blocking_findings.map(finding => ({ ...finding }))
-    : findings.filter(finding => finding.severity === 'error' || finding.status === 'blocked')
-  return {
-    blocking,
-    findings,
-    status: review?.status || (blocking.length > 0 ? 'blocked' : findings.length > 0 ? 'review_required' : 'ready'),
-    summary: review?.summary || (blocking.length > 0
-      ? `${blocking.length} blocking runtime finding${blocking.length === 1 ? '' : 's'}`
-      : findings.length > 0
-        ? `${findings.length} runtime finding${findings.length === 1 ? '' : 's'} to review`
-        : 'Runtime settings are ready'),
-    warnings: [...(review?.warnings || [])],
-  }
-}
-
 // One projection for ScriptConfig → RuntimeSettingsOverride across every
 // surface (it also carries java_vuser, which an older local copy here missed).
 export { runtimeOverrideFromScriptConfig } from './runtimeSettingsModel'
-
-export function cloneScriptRuntimeConfig(config: ScriptConfig): ScriptConfig {
-  return structuredClone(config)
-}
-
-export function resetScriptRuntimeConfig(baseline: ScriptConfig): ScriptConfig {
-  return cloneScriptRuntimeConfig(baseline)
-}
-
-export function scriptRuntimeConfigIsDirty(current: ScriptConfig, baseline: ScriptConfig): boolean {
-  return JSON.stringify(current) !== JSON.stringify(baseline)
-}
 
 type SOAPWSSecurity = NonNullable<SOAPConfig['ws_security']>
 type SOAPUsernameToken = NonNullable<SOAPWSSecurity['username_token']>

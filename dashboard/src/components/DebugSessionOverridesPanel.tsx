@@ -41,7 +41,7 @@ import {
   type DebugOverrideFieldSpec,
 } from './debugSessionOverrideFields'
 import { ENGINE_DEFAULTS_FALLBACK } from './debugEngineDefaults'
-import { DurationHint } from './MillisecondsInput'
+import { RuntimeUnitHint } from './MillisecondsInput'
 
 // The debugger's session runtime overrides, in the shared runtime settings
 // editor (debug mode): temporary values for the next debug run only. Edits stay
@@ -254,7 +254,7 @@ export default function DebugSessionOverridesPanel({
                 set(spec.path, typed)
               }}
             />
-            {spec.path.endsWith('_ms') && <DurationHint valueMs={overridden && typeof value === 'number' ? value : undefined} />}
+            <RuntimeUnitHint path={spec.path} value={overridden ? value : undefined} />
           </label>
         )
       default:

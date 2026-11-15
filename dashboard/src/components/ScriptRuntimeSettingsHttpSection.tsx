@@ -22,7 +22,7 @@ import { HTTP_VERSION_OPTIONS, inheritedHTTPActionVersion, scriptHTTPVersionSett
 import { RuntimeSectionIcon } from './RuntimeSectionIcon'
 import { BrowserDiagnosticsFields, BrowserGeolocationFields, BrowserSessionSummary } from './ScriptBrowserRuntimeExtras'
 import { getTlsMaxVersionHttp3Warning } from './runtime-settings'
-import { AUTH_TYPE_OPTIONS, MAX_HTTP_CONNS_PER_HOST, MAX_HTTP_REDIRECTS, PROXY_MODE_OPTIONS } from './runtime-settings/scenarioOverrideOptions'
+import { AUTH_TYPE_OPTIONS, BROWSER_DOWNLOAD_RESOURCES_OPTIONS, BROWSER_QUIC_OPTIONS, MAX_HTTP_CONNS_PER_HOST, MAX_HTTP_REDIRECTS, PROXY_MODE_OPTIONS } from './runtime-settings/scenarioOverrideOptions'
 import { IntegerField, TriStateField } from './RuntimeConfigFieldControls'
 import { catalogDefaultPlaceholder } from './protocolRuntimeOptions'
 import MillisecondsInput from './MillisecondsInput'
@@ -456,8 +456,7 @@ export function HttpTransportRuntimeSection({ script, sectionIsActive, onSelectS
                 <span>{runtimeConfigFieldDisplayLabel('config.browser.quic')}</span>
                 <select value={script.config.browser?.quic || 'auto'}
                   onChange={e => updateField('config.browser', { ...script.config.browser, quic: e.target.value === 'off' ? 'off' : undefined })}>
-                  <option value="auto">Browser default (uses HTTP/3 when a site offers it)</option>
-                  <option value="off" disabled={selectedBrowserEngine === 'webkit' && script.config.browser?.quic !== 'off'}>Off (launch with QUIC disabled)</option>
+                  {BROWSER_QUIC_OPTIONS.map(option => <option key={option.value} value={option.value} disabled={option.value === 'off' && selectedBrowserEngine === 'webkit' && script.config.browser?.quic !== 'off'}>{option.label}</option>)}
                 </select>
               </label>
               {selectedBrowserEngine === 'webkit' && script.config.browser?.quic === 'off' && (
@@ -504,9 +503,7 @@ export function HttpTransportRuntimeSection({ script, sectionIsActive, onSelectS
                 <select value={script.config.browser?.download_resources || ''}
                   onChange={e => updateField('config.browser', { ...script.config.browser, download_resources: e.target.value || undefined })}>
                   <option value="">Default (all non-HTML resources)</option>
-                  <option value="none">HTML only</option>
-                  <option value="recorded">Recorded resources</option>
-                  <option value="all">All non-HTML resources</option>
+                  {BROWSER_DOWNLOAD_RESOURCES_OPTIONS.map(option => <option key={option.value} value={option.value}>{option.label}</option>)}
                 </select>
               </label>
               {/* Unset browser cache switches use the engine default (on). */}

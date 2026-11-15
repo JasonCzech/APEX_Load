@@ -9,7 +9,8 @@ import { RUN_EVIDENCE_REDACTION_LABEL, RUN_EVIDENCE_REDACTION_NOTE } from './run
 import { DraftTextInput } from './RuntimeDraftTextInput'
 import { RuntimeSectionIcon } from './RuntimeSectionIcon'
 import { defaultValueLabel } from './runtime-settings/runtimeEffectiveDefaults'
-import { DurationHint } from './MillisecondsInput'
+import { DurationHint, RuntimeUnitHint } from './MillisecondsInput'
+import { LOG_LEVEL_OPTIONS, RETRY_BACKOFF_OPTIONS } from './runtime-settings/scenarioOverrideOptions'
 import { isExchangeCaptureApplicable } from './runtimeSettingsModel'
 import { ENGINE_RETRY_DELAY_MS, formatMillisecondsAsSecondsValue } from './runtimeTiming'
 import {
@@ -263,6 +264,14 @@ export function ErrorHandlingRuntimeSection({ script, sectionIsActive, onSelectS
                   <option value="false">Stop</option>
                 </select>
               </label>
+              {/* Older New Script drafts stamped an explicit false the author never chose. */}
+              {script.config.error_handling?.continue_on_error === false && (
+                <p className="form-hint full-width" role="note" data-testid="continue-on-error-explicit-stop-notice">
+                  This script sets continue on error to Stop, so its runs stop at the first error. Scripts saved from older
+                  editor drafts can carry this value without the author choosing it: choose Default to clear it and use the
+                  default (continue on error).
+                </p>
+              )}
               <label data-catalog-path="config.error_handling.snapshot_on_error" className="checkbox-label">
                 <input type="checkbox" checked={script.config.error_handling?.snapshot_on_error || false}
                   onChange={e => updateField('config.error_handling', { ...script.config.error_handling, snapshot_on_error: e.target.checked })} />
@@ -350,9 +359,7 @@ export function ErrorHandlingRuntimeSection({ script, sectionIsActive, onSelectS
                   <span>{runtimeConfigFieldDisplayLabel('config.error_handling.retry_backoff')}</span>
                   <select value={script.config.error_handling?.retry_backoff || 'fixed'}
                     onChange={e => updateField('config.error_handling', { ...script.config.error_handling, retry_backoff: e.target.value })}>
-                    <option value="fixed">Fixed</option>
-                    <option value="exponential">Exponential</option>
-                    <option value="retry_after">Retry-After</option>
+                    {RETRY_BACKOFF_OPTIONS.map(option => <option key={option.value} value={option.value}>{option.label}</option>)}
                   </select>
                 </label>
               </>
@@ -504,13 +511,11 @@ export function LoggingRuntimeSection({ script, sectionIsActive, onSelectSection
               <span>{runtimeConfigFieldDisplayLabel('config.log.level')}</span>
               <select value={script.config.log?.level || 'standard'}
                 onChange={e => updateField('config.log', { ...script.config.log, level: e.target.value })}>
-                <option value="disabled">Disabled</option>
-                <option value="standard">Standard</option>
-                <option value="extended">Extended (verbose)</option>
+                {LOG_LEVEL_OPTIONS.map(option => <option key={option.value} value={option.value}>{option.label}</option>)}
               </select>
             </label>
-            <label data-catalog-path="config.log.error_buffer_bytes"><span>{runtimeConfigFieldDisplayLabel('config.log.error_buffer_bytes')}</span><input type="number" min={0} max={1048576} value={script.config.log?.error_buffer_bytes ?? ''} placeholder="102400 by default" onChange={e => updateField('config.log', { ...script.config.log, error_buffer_bytes: e.target.value === '' ? undefined : Number(e.target.value) })} /></label>
-            <label data-catalog-path="config.log.max_response_bytes"><span>{runtimeConfigFieldDisplayLabel('config.log.max_response_bytes')}</span><input type="number" min={0} max={1048576} aria-label={runtimeConfigFieldDisplayLabel('config.log.max_response_bytes')} value={script.config.log?.max_response_bytes ?? ''} placeholder="Engine bound (4 MiB)" onChange={e => updateField('config.log', { ...script.config.log, max_response_bytes: e.target.value === '' ? undefined : Math.min(1048576, Math.max(0, Number(e.target.value) || 0)) })} /><small>Empty or 0 keeps the engine&apos;s 4 MiB response-evidence bound; a value up to 1 MiB lowers it.</small></label>
+            <label data-catalog-path="config.log.error_buffer_bytes"><span>{runtimeConfigFieldDisplayLabel('config.log.error_buffer_bytes')}</span><input type="number" min={0} max={1048576} value={script.config.log?.error_buffer_bytes ?? ''} placeholder="102400 by default" onChange={e => updateField('config.log', { ...script.config.log, error_buffer_bytes: e.target.value === '' ? undefined : Number(e.target.value) })} /><RuntimeUnitHint path="config.log.error_buffer_bytes" value={script.config.log?.error_buffer_bytes} /></label>
+            <label data-catalog-path="config.log.max_response_bytes"><span>{runtimeConfigFieldDisplayLabel('config.log.max_response_bytes')}</span><input type="number" min={0} max={1048576} aria-label={runtimeConfigFieldDisplayLabel('config.log.max_response_bytes')} value={script.config.log?.max_response_bytes ?? ''} placeholder="Engine bound (4 MiB)" onChange={e => updateField('config.log', { ...script.config.log, max_response_bytes: e.target.value === '' ? undefined : Math.min(1048576, Math.max(0, Number(e.target.value) || 0)) })} /><RuntimeUnitHint path="config.log.max_response_bytes" value={script.config.log?.max_response_bytes} /><small>Empty or 0 keeps the engine&apos;s 4 MiB response-evidence bound; a value up to 1 MiB lowers it.</small></label>
             <div className="logging-checkbox-group runtime-checkbox-list">
               <label data-catalog-path="config.log.on_error_only" className="checkbox-label">
                 <input type="checkbox" checked={script.config.log?.on_error_only || false}

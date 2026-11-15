@@ -422,6 +422,10 @@ attempt against your own staging environment.
 (0–10), `retry_delay_ms`, `retry_backoff` (`fixed` or `exponential`), and
 `snapshot_on_error` to capture the request and response for the report. Use retries
 deliberately — a retry that hides a real 500 turns a failed run into a slow one.
+`continue_on_error` defaults to on; a script that sets it explicitly to `false` stops at
+the first error (scripts saved from older editor drafts may carry that value without the
+author choosing it, and the Author errors section says so), so clear the setting to use
+the default.
 
 ## Parameterizing And Data
 

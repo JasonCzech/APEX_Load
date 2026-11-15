@@ -10600,7 +10600,8 @@ describe('ScriptEditor', () => {
     expect(activeRuntimeBodyText()).toContain('Shared iteration quota')
     expect(activeRuntimeBodyText()).toContain('Shared transaction limit')
     expect(activeRuntimeBodyText()).toContain('Workload arrival model')
-    expect(activeRuntimeBodyText()).toContain('Open arrival-rate')
+    // The shared option label (runtimeSelectOptionLabel), as every other surface names it.
+    expect(activeRuntimeBodyText()).toContain('Workload arrival modelClosedOpen')
 
     await clickRuntimeCategory('Logging')
     shownSection = 'log'

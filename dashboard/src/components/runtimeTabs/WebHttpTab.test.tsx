@@ -58,6 +58,23 @@ describe('WebHttpTab', () => {
     expect(setWeb).toHaveBeenCalledWith(expect.objectContaining({ additional_attributes: { env: 'prod', region: 'us' } }))
   })
 
+  it('edits the streaming buffer as whole seconds within the catalog bounds, under the catalog label', () => {
+    const setWeb = vi.fn()
+    render(undefined, setWeb)
+    const input = fieldControl<HTMLInputElement>('Streaming buffer duration (s)', 'input')
+    expect(input.step).toBe('1')
+    expect(input.min).toBe('0')
+    expect(input.max).toBe('3600')
+    const type = (value: string) => act(() => {
+      Object.getOwnPropertyDescriptor(HTMLInputElement.prototype, 'value')?.set?.call(input, value)
+      input.dispatchEvent(new Event('input', { bubbles: true }))
+    })
+    type('2.5')
+    expect(setWeb).toHaveBeenLastCalledWith(expect.objectContaining({ streaming: expect.objectContaining({ buffer_size_seconds: 2 }) }))
+    type('99999')
+    expect(setWeb).toHaveBeenLastCalledWith(expect.objectContaining({ streaming: expect.objectContaining({ buffer_size_seconds: 3600 }) }))
+  })
+
   it('adds and removes a content check', () => {
     const setWeb = vi.fn()
     render(undefined, setWeb)

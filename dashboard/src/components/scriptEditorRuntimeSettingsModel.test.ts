@@ -6,7 +6,6 @@ import {
   patchSOAPWSSecurity,
   setSOAPTimestampEnabled,
   setSOAPTimestampTTL,
-  cloneScriptRuntimeConfig,
   formatBrowserEmulationSummary,
   formatDFEChain,
   formatKeyValueLines,
@@ -24,13 +23,10 @@ import {
   parseExactLineList,
   parseKeyValueLines,
   rebuildRunBlockChildren,
-  resetScriptRuntimeConfig,
   runtimeOverrideFromScriptConfig,
   runBlockActionsWeightsSurviveParsing,
   runtimeSettingsSectionIsAvailable,
   scriptHasLLMActions,
-  scriptRuntimeConfigIsDirty,
-  summarizeRuntimeSettingsReview,
   syncSOAPEnvelopeNamespace,
   transitionScriptProtocol,
   isUnrunnableLegacyHTTPProtocol,
@@ -422,40 +418,7 @@ describe('scriptEditorRuntimeSettingsModel', () => {
     expect(setSOAPTimestampTTL({ timestamp: { ttl_seconds: 120 } }, 0)).toEqual({ timestamp: {} })
   })
 
-  it('clones, detects dirty runtime edits, and resets to an isolated baseline', () => {
-    const baseline = runtimeConfig()
-    const working = cloneScriptRuntimeConfig(baseline)
-    expect(scriptRuntimeConfigIsDirty(working, baseline)).toBe(false)
-
-    working.http = { ...working.http, keep_alive: true }
-    expect(scriptRuntimeConfigIsDirty(working, baseline)).toBe(true)
-
-    const reset = resetScriptRuntimeConfig(baseline)
-    expect(reset).toEqual(baseline)
-    expect(reset).not.toBe(baseline)
-    reset.error_handling!.continue_on_error = true
-    expect(baseline.error_handling?.continue_on_error).toBe(false)
-
-    const serialized = JSON.parse(JSON.stringify(reset)) as ScriptConfig
-    expect(serialized.error_handling?.continue_on_error).toBe(true)
-    expect(serialized.error_handling?.snapshot_on_error).toBe(false)
-    expect(serialized.run_logic?.iterations).toBe(0)
-  })
-
-  it('normalizes validation findings and import-review presentation', () => {
-    const summary = summarizeRuntimeSettingsReview({
-      status: 'review_required',
-      findings: [
-        { id: 'http', scope: 'script', status: 'partial', severity: 'warning', summary: 'Proxy needs review' },
-        { id: 'jms', scope: 'script', status: 'blocked', severity: 'error', summary: 'Broker unavailable' },
-      ],
-      warnings: ['Imported timeout was clamped'],
-    })
-    expect(summary.status).toBe('review_required')
-    expect(summary.blocking.map(finding => finding.id)).toEqual(['jms'])
-    expect(summary.summary).toBe('1 blocking runtime finding')
-    expect(summary.warnings).toEqual(['Imported timeout was clamped'])
-
+  it('maps imported runtime categories to their Author destinations', () => {
     expect(getImportedRuntimeSectionId('Java over HTTP')).toBe('java_http')
     expect(getImportedRuntimeSectionId('Java VM')).toBe('java_vuser')
     expect(getImportedRuntimeSectionId('Java Environment Settings')).toBe('java_vuser')

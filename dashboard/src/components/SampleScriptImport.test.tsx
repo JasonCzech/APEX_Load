@@ -881,7 +881,8 @@ describe('SampleScriptImport', () => {
     if (!uploadInput) return
     const runtimeTab = container.querySelector<HTMLButtonElement>('[role="tab"][id$="-runtime"]') || Array.from(container.querySelectorAll<HTMLButtonElement>('[role="tab"]')).find(tab => tab.textContent?.includes('Runtime settings'))!
     await act(async () => runtimeTab.click())
-    await act(async () => Array.from(container.querySelectorAll<HTMLButtonElement>('button')).find(button => button.textContent === 'Edit HTTP')!.click())
+    await act(async () => Array.from(container.querySelectorAll<HTMLButtonElement>('.import-canonical-group-nav button')).find(item => item.textContent?.startsWith('Transport & connections'))!.click())
+    await act(async () => Array.from(container.querySelectorAll<HTMLButtonElement>('button')).find(button => button.textContent === 'Edit Transport & connections')!.click())
     expect(uploadInput.disabled).toBe(true)
     await act(async () => Array.from(container.querySelectorAll<HTMLButtonElement>('button')).find(button => button.textContent === 'Cancel')!.click())
     expect(uploadInput.disabled).toBe(false)
@@ -928,13 +929,14 @@ describe('SampleScriptImport', () => {
       expect(container.textContent).not.toContain('Project secret SAMPLE_TOKEN is not configured.')
       const runtimeTab = container.querySelector<HTMLButtonElement>('[role="tab"][id$="-runtime"]') || Array.from(container.querySelectorAll<HTMLButtonElement>('[role="tab"]')).find(tab => tab.textContent?.includes('Runtime settings'))!
       await act(async () => runtimeTab.click())
-      await act(async () => Array.from(container.querySelectorAll<HTMLButtonElement>('button')).find(button => button.textContent === 'Edit HTTP')!.click())
+      await act(async () => Array.from(container.querySelectorAll<HTMLButtonElement>('.import-canonical-group-nav button')).find(item => item.textContent?.startsWith('Transport & connections'))!.click())
+    await act(async () => Array.from(container.querySelectorAll<HTMLButtonElement>('button')).find(button => button.textContent === 'Edit Transport & connections')!.click())
       const timeout = container.querySelector<HTMLInputElement>('[aria-label="HTTP: Request timeout (ms)"]')!
       await act(async () => {
         Object.getOwnPropertyDescriptor(HTMLInputElement.prototype, 'value')!.set!.call(timeout, '4500')
         timeout.dispatchEvent(new Event('input', { bubbles: true }))
       })
-      await act(async () => Array.from(container.querySelectorAll<HTMLButtonElement>('button')).find(button => button.textContent === 'Apply HTTP')!.click())
+      await act(async () => Array.from(container.querySelectorAll<HTMLButtonElement>('button')).find(button => button.textContent === 'Apply Transport & connections')!.click())
       await flushPromises()
       expect(container.textContent).toContain('Project secret SAMPLE_TOKEN is not configured.')
     } finally {

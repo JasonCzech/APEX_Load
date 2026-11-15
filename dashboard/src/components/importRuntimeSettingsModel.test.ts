@@ -10,7 +10,6 @@ import {
  importRuntimeFields,
  importSettingIsPreservedOnly,
  mergeImportRuntimeFields,
- preferredRuntimeCategory,
  readSetting,
  resetImportRuntimeFieldRequests,
  resolveCanonicalRuntimeGroup,
@@ -604,16 +603,6 @@ describe('remaining protocol families', () => {
   const rows = runtimeSettingRows(draft('java_vuser', { http: { connect_timeout_ms: 120000 }, java_vuser: { classpath: ['lib/a.jar'] } } as ScriptDefinition['config']))['Additional APEX settings']
   expect(rows.find(row => row.path === 'config.http.connect_timeout_ms')?.field).toBeDefined()
   expect(rows.find(row => row.path === 'config.java_vuser.classpath')).toMatchObject({ category: 'Java VUser', field: { type: 'lines' } })
- })
-
- it('opens a review on the protocol family category', () => {
-  expect(preferredRuntimeCategory('jms-ibmmq')).toBe('JMS')
-  expect(preferredRuntimeCategory('eventhubs')).toBe('Event Hubs')
-  expect(preferredRuntimeCategory('java_vuser')).toBe('Java VUser')
-  expect(preferredRuntimeCategory('grpc')).toBe('gRPC')
-  expect(preferredRuntimeCategory('java_http')).toBe('HTTP')
-  expect(preferredRuntimeCategory('http')).toBe('HTTP')
-  expect(preferredRuntimeCategory(undefined)).toBe('HTTP')
  })
 })
 

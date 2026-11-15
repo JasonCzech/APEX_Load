@@ -27,7 +27,7 @@ import {
   type ProtocolOverrideFieldSpec,
   type ProtocolOverrideSpecSection,
 } from '../runtime-settings/protocolOverrideFieldSpecs'
-import { DurationHint } from '../MillisecondsInput'
+import { RuntimeUnitHint } from '../MillisecondsInput'
 
 type Draft = ScenarioRuntimeSettingsDraft | undefined
 
@@ -338,7 +338,7 @@ export function renderProtocolOverrideFields({ section, effectiveAt, inheritedAt
               placeholder={placeholderFor(spec)}
               onChange={event => setPaired(path, event.target.value === '' ? undefined : Math.max(0, Math.trunc(Number(event.target.value)) || 0))}
             />
-            {path.endsWith('_ms') && <DurationHint valueMs={Number(overridden(path) ? overrideValue(path) : inheritedAt(path)) || undefined} />}
+            <RuntimeUnitHint path={path} value={Number(overridden(path) ? overrideValue(path) : inheritedAt(path)) || undefined} />
             {issue && <span className="form-error" role="alert">{issue}</span>}
           </label>
         )

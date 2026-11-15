@@ -375,15 +375,15 @@ function catalogFieldAppliesTo(path: string, protocol: string): boolean | undefi
 }
 
 /**
- * The import POST refuses a typed literal for a catalog secret and for a
- * proxy username (pkg/scriptdisclosure masks every <...>.proxy.username, so a
- * changed one reads as a new typed credential). Other always-sealed identities
- * (the browser HTTP credentials username) take a typed value at import: the
- * catalog's sealed marker is the override lifecycle's rule, not the import's.
+ * The import POST refuses a typed literal for a catalog secret and for a row
+ * the catalog marks import_reference (a value the import's masking hides, such
+ * as a proxy username). Other always-sealed identities (the browser HTTP
+ * credentials username) take a typed value at import: the catalog's sealed
+ * marker is the override lifecycle's rule, not the import's.
  */
 function importNeedsCredentialReference(field: { path?: string; secret?: boolean; type?: string }): boolean {
  if (field.type === 'object_list' || field.type === 'key_value_map' || field.type === 'object') return false
- return Boolean(field.secret) || /\.proxy\.username$/.test(field.path ?? '')
+ return Boolean(field.secret) || Boolean(field.path && runtimeConfigField(field.path)?.import_reference)
 }
 
 function withCanonicalMetadata(raw: {
@@ -416,8 +416,8 @@ function withCanonicalMetadata(raw: {
   protocols: raw.protocols ?? (catalog ? catalogImportProtocols(catalog.protocols) : undefined),
   triState: raw.triState ?? (catalog?.tri_state || undefined),
   secret: raw.secret ?? (catalog?.secret || undefined),
-  // A catalog secret, or a proxy username the import masks, takes a new
-  // value only as a Credentials reference.
+  // A catalog secret, or a row the catalog marks import_reference, takes a
+  // new value only as a Credentials reference.
   credentialReference: raw.credentialReference ?? (catalog && importNeedsCredentialReference(catalog) ? true : undefined),
   label: importFieldLabel(raw.path, raw.label),
   category,
@@ -1359,11 +1359,6 @@ const PROTOCOL_CATEGORIES: Record<string, string> = {
  browser: 'Browser',
 }
 
-/** The runtime category a review of this protocol opens on when nothing needs a decision. */
-export function preferredRuntimeCategory(protocol?: string): string {
- if (protocol?.startsWith('jms')) return 'JMS'
- return (protocol && protocol !== 'java_http' && PROTOCOL_CATEGORIES[protocol]) || 'HTTP'
-}
 
 // Protocol-specific sections an unconfigured setting is offered for. A
 // configured value is always shown, whatever the protocol.

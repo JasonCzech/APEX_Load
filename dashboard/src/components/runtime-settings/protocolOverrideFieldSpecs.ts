@@ -58,16 +58,18 @@ export interface ProtocolOverrideFieldSpec {
   /**
    * A map the engine refuses entries in (Kafka generic properties are not
    * executable: pkg/protocol/kafka/kafka.go), so the editor only removes or
-   * resets keys the layers below supply and never adds or edits one.
+   * resets keys the layers below supply and never adds or edits one. Set from
+   * the catalog's clear_only marker, never by hand.
    */
   removeOnly?: boolean
   /** The note a removeOnly map shows in place of the generic-properties one. */
   removeOnlyNote?: string
   /**
-   * The validator refuses any value here (pkg/dsl/catalog_java_http_validation.go
-   * rejects these for embedded java_http), so the editor offers only Inherit and
-   * the explicit none for a scalar, and removal for a map: a stored value can be
-   * cleared but nothing new can be written.
+   * The validator refuses any value here (the catalog's clear_only marker, as
+   * pkg/dsl/catalog_java_http_validation.go does for embedded java_http), so the
+   * editor offers only Inherit and the explicit none for a scalar, and removal
+   * for a map: a stored value can be cleared but nothing new can be written.
+   * Set from the catalog, never by hand.
    */
   unsupported?: boolean
   /**
@@ -177,7 +179,7 @@ export function protocolOverrideNumberIssue(path: string, value: unknown): strin
   return undefined
 }
 
-export const PROTOCOL_OVERRIDE_FIELD_SPECS: Readonly<Record<ProtocolOverrideSpecSection, readonly ProtocolOverrideFieldSpec[]>> = {
+const PROTOCOL_OVERRIDE_FIELD_ROWS: Readonly<Record<ProtocolOverrideSpecSection, readonly ProtocolOverrideFieldSpec[]>> = {
   kafka: [
     { path: 'kafka.brokers', label: 'Bootstrap broker addresses', kind: 'brokers', group: 'Kafka' },
     { path: 'kafka.profile', label: 'Kafka broker profile', kind: 'select', group: 'Kafka', options: ['', 'eventhubs'] },
@@ -227,7 +229,7 @@ export const PROTOCOL_OVERRIDE_FIELD_SPECS: Readonly<Record<ProtocolOverrideSpec
     { path: 'kafka.subject', label: 'Schema Registry subject', kind: 'text', group: 'Kafka schema registry' },
     { path: 'kafka.schema', label: 'Inline schema definition', kind: 'textarea', group: 'Kafka schema registry' },
     { path: 'kafka.schema_id', label: 'Static schema ID', kind: 'number', group: 'Kafka schema registry' },
-    { path: 'kafka.properties', label: 'Additional Kafka client properties', kind: 'map', group: 'Kafka', removeOnly: true, credentialKeys: 'setting' },
+    { path: 'kafka.properties', label: 'Additional Kafka client properties', kind: 'map', group: 'Kafka', credentialKeys: 'setting' },
     { path: 'kafka.mock', label: 'Use in-memory mock Kafka broker', kind: 'bool', group: 'Kafka' },
   ],
   jms: [
@@ -315,18 +317,16 @@ export const PROTOCOL_OVERRIDE_FIELD_SPECS: Readonly<Record<ProtocolOverrideSpec
     { path: 'java_http.content_type', label: 'Default Content-Type header', kind: 'text', group: 'Java over HTTP', defaultValue: 'application/x-java-serialized-object' },
     { path: 'java_http.accept', label: 'Default Accept header', kind: 'text', group: 'Java over HTTP' },
     { path: 'java_http.body_encoding', label: 'Request body encoding', kind: 'select', group: 'Java over HTTP', options: ['base64'], defaultValue: 'base64' },
-    { path: 'java_http.object_schema', label: 'Java object class or schema', kind: 'select', group: 'Java over HTTP', options: [''], unsupported: true },
+    { path: 'java_http.object_schema', label: 'Java object class or schema', kind: 'select', group: 'Java over HTTP', options: [''] },
     {
       path: 'java_http.request_mapping',
       label: 'Request field mapping',
       kind: 'map',
       group: 'Java over HTTP',
-      removeOnly: true,
-      unsupported: true,
       removeOnlyNote: 'Embedded Java over HTTP does not support request mapping, so no entry can be added or edited here. You can remove an entry the script or a scenario default supplies.',
     },
     { path: 'java_http.response_mapping', label: 'Response field mapping', kind: 'map', group: 'Java over HTTP' },
-    { path: 'java_http.extractor_type', label: 'Default response extractor type', kind: 'select', group: 'Java over HTTP', options: [''], unsupported: true },
+    { path: 'java_http.extractor_type', label: 'Default response extractor type', kind: 'select', group: 'Java over HTTP', options: [''] },
     { path: 'java_http.preserve_binary_result', label: 'Preserve binary response payload', kind: 'bool', group: 'Java over HTTP' },
   ],
   websocket: [
@@ -366,6 +366,24 @@ export const PROTOCOL_OVERRIDE_FIELD_SPECS: Readonly<Record<ProtocolOverrideSpec
     { path: 'browser.har_sla_threshold_ms', label: 'HAR SLA breach threshold', kind: 'number', group: 'Browser diagnostics' },
   ],
 }
+
+/**
+ * A catalog clear_only setting (validation refuses any value it holds) is
+ * unsupported, and as a map remove-only: the flags come from the catalog so a
+ * new clear_only row needs no hand-written flag here.
+ */
+function withCatalogClearOnly(spec: ProtocolOverrideFieldSpec): ProtocolOverrideFieldSpec {
+  if (!runtimeConfigField(spec.path)?.clear_only) return spec
+  return { ...spec, unsupported: true, ...(spec.kind === 'map' ? { removeOnly: true } : {}) }
+}
+
+function withCatalogFlags(rows: Readonly<Record<ProtocolOverrideSpecSection, readonly ProtocolOverrideFieldSpec[]>>): Record<ProtocolOverrideSpecSection, readonly ProtocolOverrideFieldSpec[]> {
+  const specs = {} as Record<ProtocolOverrideSpecSection, readonly ProtocolOverrideFieldSpec[]>
+  for (const section of Object.keys(rows) as ProtocolOverrideSpecSection[]) specs[section] = rows[section].map(withCatalogClearOnly)
+  return specs
+}
+
+export const PROTOCOL_OVERRIDE_FIELD_SPECS: Readonly<Record<ProtocolOverrideSpecSection, readonly ProtocolOverrideFieldSpec[]>> = withCatalogFlags(PROTOCOL_OVERRIDE_FIELD_ROWS)
 
 /**
  * Scenario-scoped browser settings the scenario editor leaves to the script,

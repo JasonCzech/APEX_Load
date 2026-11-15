@@ -5602,109 +5602,10 @@ details.replay-code-block > summary,
 .runtime-settings .form-grid {
   align-items: end;
 }
-.runtime-settings-toolbar {
-  display: flex;
-  align-items: end;
-  gap: 12px;
-  padding: 12px 20px;
-  border-bottom: 1px solid var(--border);
-  background: var(--bg-secondary);
-}
-.runtime-settings-search {
-  display: grid;
-  gap: 6px;
-  flex: 1 1 280px;
-  max-width: 420px;
-  color: var(--text-secondary);
-  font-size: 12px;
-  font-weight: 600;
-}
-.runtime-settings-search input[type="search"] {
-  box-sizing: border-box;
-  width: 100%;
-  min-height: 34px;
-  padding: 7px 10px;
-  border: 1px solid var(--border);
-  border-radius: 6px;
-  background: var(--bg-input);
-  color: var(--text-primary);
-  font: inherit;
-}
 .runtime-settings-modified-toggle {
   min-height: 34px;
   white-space: nowrap;
 }
-.runtime-settings-tabs {
-  display: flex;
-  flex-direction: column;
-  align-items: stretch;
-  gap: 0;
-  min-height: 0;
-  overflow: hidden;
-  padding: 10px;
-  border-right: 1px solid var(--border);
-  background: var(--bg-secondary);
-}
-.runtime-settings-tabs .runtime-settings-tab-list {
-  min-width: 0;
-  flex: 1;
-  display: flex;
-  flex-direction: column;
-  gap: 4px;
-  overflow-y: auto;
-  overflow-x: hidden;
-  padding: 0 2px;
-  scrollbar-width: thin;
-}
-.runtime-settings-tabs .runtime-settings-tab {
-  display: flex;
-  align-items: center;
-  width: 100%;
-  flex: 0 0 auto;
-  gap: 6px;
-  margin: 0;
-  min-height: 38px;
-  padding: 7px 8px;
-  border: 1px solid var(--border);
-  border-radius: 6px;
-  background: var(--bg-secondary);
-  color: var(--text-secondary);
-  cursor: pointer;
-  font: inherit;
-  font-size: 12px;
-  font-weight: 600;
-  text-align: left;
-  white-space: nowrap;
-}
-.runtime-settings-tabs .runtime-settings-tab:hover {
-  border-color: var(--accent-border);
-  background: color-mix(in srgb, var(--accent-soft) 55%, var(--bg-secondary));
-  color: var(--text-primary);
-}
-.runtime-settings-tabs .runtime-settings-tab:focus-visible {
-  outline: 2px solid var(--focus-ring);
-  outline-offset: 2px;
-}
-.runtime-settings-tabs .runtime-settings-tab.active {
-  border-color: var(--accent-border);
-  background: var(--accent-soft);
-  color: var(--text-primary);
-}
-.runtime-settings-tab .runtime-section-icon {
-  width: 20px;
-  height: 20px;
-  color: var(--text-muted);
-}
-.runtime-settings-tab.active .runtime-section-icon {
-  color: var(--accent-text);
-}
-.runtime-settings-tab-label {
-  color: var(--text-primary);
-  font-size: 12px;
-  font-weight: 700;
-  line-height: 1.2;
-}
-.runtime-settings-tab-summary { display: none; }
 .runtime-settings-empty {
   margin: 0;
   color: var(--text-secondary);
@@ -5715,64 +5616,6 @@ details.replay-code-block > summary,
   align-items: center;
   gap: 8px;
   flex-shrink: 0;
-}
-.runtime-settings-nav {
-  min-height: 0;
-  overflow: auto;
-  padding: 10px;
-  border-right: 1px solid var(--border);
-  background: var(--bg-secondary);
-  display: flex;
-  flex-direction: column;
-  gap: 6px;
-}
-.runtime-settings-nav-button {
-  width: 100%;
-  border: 1px solid transparent;
-  border-radius: 8px;
-  background: transparent;
-  color: var(--text-primary);
-  cursor: pointer;
-  display: grid;
-  grid-template-columns: 34px minmax(0, 1fr);
-  gap: 2px 8px;
-  align-items: center;
-  padding: 9px 10px;
-  text-align: left;
-  min-height: 52px;
-}
-.runtime-settings-nav-button:hover,
-.runtime-settings-nav-button:focus-visible {
-  background: var(--bg-hover);
-  border-color: var(--border);
-}
-.runtime-settings-nav-button.active {
-  background: color-mix(in srgb, var(--accent) 12%, transparent);
-  border-color: color-mix(in srgb, var(--accent) 38%, transparent);
-  box-shadow: inset 3px 0 0 var(--accent);
-}
-.runtime-settings-nav-button .section-icon {
-  grid-row: 1 / span 2;
-}
-.runtime-settings-nav-button .runtime-section-icon {
-  width: 30px;
-  height: 30px;
-  border-radius: 8px;
-  background: rgba(148, 163, 184, 0.12);
-  color: var(--text-secondary);
-}
-.runtime-settings-nav-button:hover .runtime-section-icon,
-.runtime-settings-nav-button:focus-visible .runtime-section-icon {
-  background: rgba(148, 163, 184, 0.18);
-  color: var(--text-primary);
-}
-.runtime-settings-nav-button.active .runtime-section-icon {
-  background: color-mix(in srgb, var(--accent) 18%, transparent);
-  color: var(--accent-text);
-}
-.runtime-settings-nav-button .section-summary {
-  text-align: left;
-  font-size: 11px;
 }
 .runtime-settings-detail {
   min-width: 0;
@@ -6565,12 +6408,6 @@ details.replay-code-block > summary,
   .runtime-settings-grid.runtime-settings-grid-grouped {
     grid-template-rows: auto;
   }
-  .runtime-settings-tabs,
-  .runtime-settings-nav {
-    max-height: 220px;
-    border-right: 0;
-    border-bottom: 1px solid var(--border);
-  }
   .runtime-settings-detail {
     padding: 14px;
   }
@@ -6639,9 +6476,6 @@ details.replay-code-block > summary,
     padding: 0 12px 12px;
   }
   .runtime-settings-grid { grid-template-columns: 1fr; }
-  .runtime-settings-toolbar { align-items: stretch; flex-direction: column; padding: 12px; }
-  .runtime-settings-search { max-width: none; }
-  .runtime-settings-tabs { padding: 10px; }
   .runtime-settings .form-grid { grid-template-columns: 1fr; }
   .browser-emulation-checkbox-list { grid-template-columns: 1fr; }
   .utility-json-grid { grid-template-columns: 1fr; }
@@ -8081,9 +7915,6 @@ button.debugger-problem-row:hover {
   .runtime-settings-detail .runtime-active-heading { margin-bottom: 8px; font-size: 15px; }
 }
 .runtime-effective-summary p { margin: 6px 0; color: var(--text-secondary); }
-.runtime-settings-nav h4 { margin: 16px 0 6px; font-size: 12px; color: var(--text-secondary); }
-.runtime-settings-nav > label { display: grid; gap: 6px; margin-bottom: 10px; }
-.runtime-settings-nav > label.checkbox-label { display: flex; }
 .runtime-settings-detail .form-grid small { color: var(--text-secondary); line-height: 1.5; }
 .parameter-value-preview { padding: 16px; margin-bottom: 20px; border: 1px solid var(--border); border-radius: 8px; background: var(--bg-secondary); }
 .parameter-value-preview h4 { margin: 0; }
@@ -8158,8 +7989,6 @@ button.debugger-problem-row:hover {
 .runtime-context-toolbar > strong { font-size: 12px; white-space: nowrap; }
 .runtime-context-toolbar > label { display: flex; align-items: center; gap: 6px; font-size: 12px; margin: 0; white-space: nowrap; }
 .runtime-context-toolbar select { margin-left: 0; width: auto; max-width: 200px; }
-.runtime-context-toolbar .runtime-settings-search { flex: 1 1 220px; max-width: 340px; }
-.runtime-context-toolbar .runtime-settings-search input { min-width: 100px; }
 .runtime-context-details { margin-top: 8px; font-size: 12px; }
 .runtime-context-toolbar > .runtime-context-details { margin-top: 0; }
 .runtime-context-toolbar > .runtime-context-details[open] { flex: 1 0 100%; }
@@ -8201,7 +8030,7 @@ button.debugger-problem-row:hover {
 /* Match the surrounding editor controls and retain usable targets at narrow widths. */
 .parameter-workspace-actions label, .runtime-effective-summary > label { display: grid; gap: 6px; font-size: 13px; }
 .parameter-workspace-nav input, .parameter-workspace-actions input, .parameter-workspace-actions select,
-.runtime-settings-nav input[type="search"], .parameter-grid-action-buttons input, .runtime-effective-summary select {
+.parameter-grid-action-buttons input, .runtime-effective-summary select {
   box-sizing: border-box; min-height: 34px; padding: 7px 10px; border: 1px solid var(--border);
   border-radius: 6px; background: var(--bg-input); color: var(--text-primary); font: inherit;
 }
@@ -8800,7 +8629,6 @@ button.debugger-problem-row:hover {
 
 .author-insert-dialog input, .author-insert-dialog select, .author-body-toolbar select { background: var(--bg-input); border: 1px solid var(--border); border-radius: 6px; color: var(--text-primary); padding: 8px 10px; font: inherit; width: 100%; }
 .author-insert-dialog input:focus-visible, .author-insert-dialog select:focus-visible { outline: 2px solid var(--focus-ring); outline-offset: 2px; }
-
 
 /* A column toolbar must not retain a desktop-sized vertical flex basis. */
 @media (max-width: 520px) {

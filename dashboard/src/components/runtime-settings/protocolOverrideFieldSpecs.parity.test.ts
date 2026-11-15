@@ -177,6 +177,30 @@ describe('protocol override field specs parity with pkg/dsl/config_catalog.go', 
     expect(PROTOCOL_OVERRIDE_FIELD_SPECS.java_http.find(spec => spec.path === 'java_http.helper_mode')?.options).not.toContain('sidecar')
   })
 
+  it('takes clear-only and remove-only from the catalog clear_only marker', () => {
+    const problems: string[] = []
+    for (const spec of Object.values(PROTOCOL_OVERRIDE_FIELD_SPECS).flat()) {
+      const clearOnly = Boolean(runtimeConfigField(spec.path)?.clear_only)
+      if (Boolean(spec.unsupported) !== clearOnly) problems.push(`${spec.path}: unsupported ${String(spec.unsupported)}, catalog clear_only ${String(clearOnly)}`)
+      if (Boolean(spec.removeOnly) !== (clearOnly && spec.kind === 'map')) problems.push(`${spec.path}: removeOnly ${String(spec.removeOnly)}, catalog clear_only ${String(clearOnly)}`)
+    }
+    expect(problems).toEqual([])
+    expect(PROTOCOL_OVERRIDE_FIELD_SPECS.kafka.find(spec => spec.path === 'kafka.properties')?.removeOnly).toBe(true)
+  })
+
+  it('keeps the validator-only Event Hubs tail poll minimum the catalog does not carry', async () => {
+    // @ts-expect-error Vitest runs in Node, while the dashboard app intentionally omits Node types.
+    const { readFileSync } = await import('node:fs')
+    const validation = readRepoFile('pkg/dsl/catalog_eventhubs_validation.go', readFileSync)
+    const match = validation.match(/TailPollIntervalMs < (\d+) \|\| eh\.TailPollIntervalMs > (\d+)/)
+    expect(match).toBeTruthy()
+    const field = runtimeConfigField('eventhubs.tail_poll_interval_ms')
+    // 0 stays the explicit engine default, so the catalog minimum stays 0 and the validator states the real one.
+    expect(field?.min).toBe(0)
+    expect(PROTOCOL_OVERRIDE_NUMBER_BOUNDS['eventhubs.tail_poll_interval_ms']).toEqual({ min: Number(match?.[1]), max: Number(match?.[2]) })
+    expect(field?.max).toBe(Number(match?.[2]))
+  })
+
   it('shows exactly the catalog Default as the inherited value of every field', async () => {
     // pkg/engine TestConfigCatalogNativeProtocolDefaultsMatchAdapters pins each
     // catalog Default to the adapter constant, so matching the catalog shows

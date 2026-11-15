@@ -1,11 +1,13 @@
 import { useEffect, useMemo, useState } from 'react'
 import type { ScriptDefinition } from '../types/scripts'
 import { SettingValue, formatSettingValue, useImportSettings } from './ImportSettingsContext'
-import { importRuntimeFields, importSettingIsPreservedOnly, mergeImportRuntimeFields, readSetting, runtimeSettingRows, useImportRuntimeFields } from './importRuntimeSettingsModel'
+import { importRuntimeFields, importSettingIsPreservedOnly, mergeImportRuntimeFields, readSetting, resolveCanonicalRuntimeGroup, runtimeSettingRows, useImportRuntimeFields, type RuntimeSettingRow } from './importRuntimeSettingsModel'
 
 const TLS_RANGE_PATHS = ['config.http.tls.min_version', 'config.http.tls.max_version']
 // The supported range the TLS migration recommends.
 const tlsRangeFallback = (path: string) => path.endsWith('min_version') ? '1.2' : '1.3'
+/** The canonical group a row is edited and applied under, as on the Runtime tab. */
+const rowGroup = (row: Pick<RuntimeSettingRow, 'category' | 'path' | 'field'>) => row.field?.group || resolveCanonicalRuntimeGroup(row.category, row.path)
 
 /** Shares pending changes and the settings endpoint with the Runtime tab. */
 export default function ImportIssueRuntimeEditor({ script, migrationPending, tlsOnly = false }: { script: ScriptDefinition; migrationPending: boolean; tlsOnly?: boolean }) {
@@ -25,12 +27,13 @@ export default function ImportIssueRuntimeEditor({ script, migrationPending, tls
     if (!tlsOnly) return
     for (const row of rows) {
       const path = row.path
-      if (!path || row.category !== category || readOnly(path) || readSetting(script, path) != null) continue
+      if (!path || rowGroup(row) !== category || readOnly(path) || readSetting(script, path) != null) continue
       settings.change(category, { path, value: tlsRangeFallback(path) })
     }
   }
   useEffect(() => setPreviewCategory(''), [settings?.editors, script])
-  const categories = [...new Set(rows.filter(row => row.field && row.path).map(row => row.category))]
+  // One editor per canonical group, the navigation every runtime surface uses.
+  const categories = [...new Set(rows.filter(row => row.field && row.path).map(rowGroup))]
   return <section className="lr-issue-runtime-editor" aria-label={tlsOnly ? "TLS settings" : "Runtime differences"}>
     <h5>{tlsOnly ? "Choose supported TLS settings" : "Settings that differ"}</h5>
     <div className="lr-issue-edit-controls">{settings && categories.map(category => {
@@ -48,7 +51,7 @@ export default function ImportIssueRuntimeEditor({ script, migrationPending, tls
     <p>Compare the imported behavior with the current draft. Applying settings refreshes checks; it does not establish exact source compatibility.</p>
     {!rows.length ? <p>No individual runtime differences were supplied for this draft. Inspect the evidence below or open Runtime settings.</p> : <div className="lr-table-wrap"><table className="import-settings-table" data-table-pagination="off"><thead><tr><th>Setting / source</th><th>Current draft</th><th>Replay consequence</th></tr></thead><tbody>{rows.map(row => <tr key={row.id}>
       <th scope="row">{row.label}<small>{row.imported}</small></th>
-      <td>{row.path && row.field ? <SettingValue category={row.category} path={row.path} label={`${row.category}: ${row.label}`} value={readSetting(script, row.path)} fallbackValue={tlsOnly ? tlsRangeFallback(row.path) : undefined} type={row.field.type} options={row.field.options} credentialReference={row.field.credentialReference} clearOnly={row.field.clearOnly} readOnly={readOnly(row.path)} /> : 'No editable equivalent'}</td>
+      <td>{row.path && row.field ? <SettingValue category={rowGroup(row)} path={row.path} label={`${row.category}: ${row.label}`} value={readSetting(script, row.path)} fallbackValue={tlsOnly ? tlsRangeFallback(row.path) : undefined} type={row.field.type} options={row.field.options} credentialReference={row.field.credentialReference} clearOnly={row.field.clearOnly} readOnly={readOnly(row.path)} /> : 'No editable equivalent'}</td>
       <td>{row.note}</td>
     </tr>)}</tbody></table></div>}
   </section>

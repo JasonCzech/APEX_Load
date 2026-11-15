@@ -4,6 +4,7 @@ import { act } from 'react'
 import { createRoot, type Root } from 'react-dom/client'
 import { afterEach, beforeEach, describe, expect, it, vi } from 'vitest'
 
+import { RuntimeUnitHint } from './MillisecondsInput'
 import { CheckboxField, IntegerField, LineListField, SelectField, TextField, UnsupportedStoredValue } from './RuntimeConfigFieldControls'
 
 ;(globalThis as typeof globalThis & { IS_REACT_ACT_ENVIRONMENT?: boolean }).IS_REACT_ACT_ENVIRONMENT = true
@@ -63,5 +64,27 @@ describe('runtime config field controls', () => {
     expect(status?.querySelector('button')).toBeNull()
     act(() => notice.querySelector<HTMLButtonElement>('button')!.click())
     expect(onClear).toHaveBeenCalledTimes(1)
+  })
+
+  it('shows the readable byte hint beside a byte field, as import review does', () => {
+    act(() => root.render(
+      <IntegerField label="Max record size (bytes)" path="config.kafka.max_message_bytes" value={1048576} onChange={noop} />,
+    ))
+    expect(container.querySelector('[data-catalog-path="config.kafka.max_message_bytes"] [data-bytes-hint]')?.textContent).toBe('1 MiB')
+  })
+
+  it('picks the readable hint from the catalog unit of the path', () => {
+    act(() => root.render(
+      <>
+        <span data-testid="bytes"><RuntimeUnitHint path="log.max_response_bytes" value={1048576} /></span>
+        <span data-testid="ms"><RuntimeUnitHint path="config.http.request_timeout_ms" value="45000" /></span>
+        <span data-testid="small"><RuntimeUnitHint path="log.max_response_bytes" value={512} /></span>
+        <span data-testid="count"><RuntimeUnitHint path="config.http.max_meta_refresh" value={5000} /></span>
+      </>,
+    ))
+    expect(container.querySelector('[data-testid="bytes"]')?.textContent).toBe('1 MiB')
+    expect(container.querySelector('[data-testid="ms"]')?.textContent).toBe('45 s')
+    expect(container.querySelector('[data-testid="small"]')?.textContent).toBe('')
+    expect(container.querySelector('[data-testid="count"]')?.textContent).toBe('')
   })
 })

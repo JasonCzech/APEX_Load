@@ -938,3 +938,37 @@ func TestImportSettingsBrowserProxyUsernameTakesOnlyAReference(t *testing.T) {
 		}
 	}
 }
+
+// The catalog's ImportReference marker states which non-secret settings the
+// import POST takes only as a Credentials reference (the values the import's
+// masking projection hides, such as every proxy username): each import-scope
+// string row is probed with a plain typed literal, for every protocol it
+// applies to, and refused exactly when the row carries the marker. The
+// dashboard reads the marker instead of a path rule.
+func TestConfigCatalogImportReferenceMatchesImportCredentialGuard(t *testing.T) {
+	const plain = "plainprobe"
+	probes := 0
+	for _, entry := range dsl.ConfigCatalogForFilter("", dsl.ConfigScopeImport) {
+		if entry.Type != dsl.ConfigFieldTypeString || entry.Secret || entry.ClearOnly {
+			continue
+		}
+		protocols := entry.Protocols
+		if slices.Contains(protocols, "*") {
+			protocols = []string{"http"}
+		}
+		refused := false
+		for _, protocol := range protocols {
+			script := settingsTestScript()
+			script.Protocol = protocol
+			_, errs := applyImportSettings(script, "all", []ImportSettingsChange{settingChange(entry.Path, fmt.Sprintf("%q", plain))})
+			refused = refused || errs[entry.Path] == "Use Credentials for sensitive values"
+		}
+		probes++
+		if refused != entry.ImportReference {
+			t.Errorf("%s: import refuses a typed literal = %v, catalog import_reference = %v", entry.Path, refused, entry.ImportReference)
+		}
+	}
+	if probes < 50 {
+		t.Fatalf("probed only %d import-scope string rows", probes)
+	}
+}

@@ -551,11 +551,6 @@ function scenarioFormGroupFromStored(
   }
 }
 
-export function booleanSelectValue(value?: boolean): '' | 'true' | 'false' {
-  if (value === undefined) return ''
-  return value ? 'true' : 'false'
-}
-
 function carriesRedactionMask(value: string): boolean {
   const upper = value.toUpperCase()
   return upper.includes('[REDACTED]') || upper.includes('%5BREDACTED%5D')

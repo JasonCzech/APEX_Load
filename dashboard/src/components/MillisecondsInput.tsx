@@ -6,7 +6,8 @@ import {
   type InputHTMLAttributes,
 } from 'react'
 
-import { formatMillisecondsReadable, parseMillisecondsInput as parseMilliseconds } from './runtimeTiming'
+import { runtimeConfigField } from '../types/generated/runtimeConfigCatalog'
+import { formatBytesReadable, formatMillisecondsReadable, parseMillisecondsInput as parseMilliseconds } from './runtimeTiming'
 
 /**
  * The readable reading of a millisecond value ("45 s") shown beside its
@@ -16,6 +17,38 @@ import { formatMillisecondsReadable, parseMillisecondsInput as parseMilliseconds
 export function DurationHint({ valueMs, id }: { valueMs: number | null | undefined; id?: string }) {
   if (valueMs === undefined || valueMs === null || !Number.isFinite(valueMs) || Math.abs(valueMs) < 1000) return null
   return <small id={id} className="field-hint" data-duration-hint aria-hidden="true">{formatMillisecondsReadable(valueMs)}</small>
+}
+
+/**
+ * The readable reading of a byte value ("1 MiB") shown beside its field.
+ * Renders nothing for an unset value or one under 1 KiB.
+ */
+export function BytesHint({ value, id }: { value: number | null | undefined; id?: string }) {
+  const readable = formatBytesReadable(value)
+  if (!readable) return null
+  return <small id={id} className="field-hint" data-bytes-hint aria-hidden="true">{readable}</small>
+}
+
+function hintNumber(value: unknown): number | undefined {
+  if (typeof value === 'number') return Number.isFinite(value) ? value : undefined
+  if (typeof value === 'string' && value.trim() !== '') {
+    const parsed = Number(value)
+    return Number.isFinite(parsed) ? parsed : undefined
+  }
+  return undefined
+}
+
+/**
+ * The readable hint beside a runtime number field, chosen by the field's
+ * catalog unit: "45 s" for milliseconds, "1 MiB" for bytes. A path the
+ * catalog lacks falls back to its _ms suffix. The config. prefix is optional.
+ */
+export function RuntimeUnitHint({ path, value, id }: { path: string; value: unknown; id?: string }) {
+  const unit = runtimeConfigField(path)?.unit ?? (path.endsWith('_ms') ? 'ms' : undefined)
+  const numeric = hintNumber(value)
+  if (unit === 'ms') return <DurationHint id={id} valueMs={numeric} />
+  if (unit === 'bytes') return <BytesHint id={id} value={numeric} />
+  return null
 }
 
 export interface MillisecondsInputProps

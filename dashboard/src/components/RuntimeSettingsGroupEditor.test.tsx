@@ -8,7 +8,7 @@ import CreateTestRuntimeOverrides from './CreateTestRuntimeOverrides'
 import RuntimeSettingsGroupEditor, { type RuntimeEditorGroup } from './RuntimeSettingsGroupEditor'
 import { findInRuntimeGroups, openRuntimePanel, openRuntimeView, shownRuntimePanels } from './runtimeTabs/groupEditorTestNavigation'
 import { type ScenarioRuntimeSettingsDraft } from '../types'
-import { editReplacementSection, materializeRuntimeSettingsForApply } from './runtimeSettingsApply'
+import { materializeRuntimeSettingsForApply } from './runtimeSettingsApply'
 import { overrideFromRuntimeDraft, runtimeDraftFromOverride } from './runtimeSettingsModel'
 import { buildRuntimeSettingsPayload } from './scenarioPayloadUtils'
 import { effectiveRuntimeFieldLabel } from './runtime-settings/effectiveRuntimeSummaryModel'
@@ -83,20 +83,6 @@ function clickTab(label: string) {
 }
 
 describe('RuntimeSettingsGroupEditor', () => {
-  it('deletes inherited nested values when a replacement-section control is cleared', () => {
-    const inherited = {
-      default_headers: { Authorization: 'Bearer inherited' },
-      cache: { enabled: true },
-    }
-
-    expect(editReplacementSection<typeof inherited>(undefined, { default_headers: undefined }, inherited)).toEqual({
-      cache: { enabled: true },
-    })
-    expect(editReplacementSection<typeof inherited>(inherited, { cache: undefined }, inherited)).toEqual({
-      default_headers: { Authorization: 'Bearer inherited' },
-    })
-  })
-
   it('shows the effective value, source labels, and protocol applicability for the focused group', () => {
     act(() => {
       root.render(

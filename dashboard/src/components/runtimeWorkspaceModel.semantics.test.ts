@@ -1,7 +1,10 @@
 import { describe, expect, it } from 'vitest'
 
 import type { ScriptConfig } from '../types/scripts'
-import { canonicalWorkloadModel, effectiveThinkTimeLabel, runtimeTimingIssues } from './runtimeWorkspaceModel'
+import { canonicalWorkloadModel, effectiveThinkTimeLabel, runtimeTimingIssueEntries } from './runtimeWorkspaceModel'
+
+/** The timing issue messages the Author view lists for a config. */
+const runtimeTimingIssues = (config: ScriptConfig): string[] => runtimeTimingIssueEntries(config).map(issue => issue.message)
 
 const config = (extra: Partial<ScriptConfig>): ScriptConfig => ({ base_url: '', ...extra }) as ScriptConfig
 

@@ -1884,15 +1884,17 @@ describe('JMeterImport runtime settings for each generated script', () => {
       const groups = container.querySelector('nav[aria-label="Imported runtime settings sections"]')
       expect(groups).not.toBeNull()
       expect(Array.from(groups!.querySelectorAll('button')).map(item => item.firstChild?.textContent)).toEqual(expect.arrayContaining(['All sections', 'Target & identity', 'Run logic & pacing', 'Transport & connections']))
-      expect(container.querySelector('nav[aria-label="Runtime categories"]')).not.toBeNull()
+      // The seven groups are the only navigation.
+      expect(container.querySelector('nav[aria-label="Runtime categories"]')).toBeNull()
 
-      await act(async () => button('Edit HTTP')!.click())
+      await act(async () => Array.from(container.querySelectorAll<HTMLButtonElement>('.import-canonical-group-nav button')).find(item => item.textContent?.startsWith('Transport & connections'))!.click())
+      await act(async () => button('Edit Transport & connections')!.click())
       const timeout = container.querySelector<HTMLInputElement>('[aria-label="HTTP: Request timeout (ms)"]')!
       await act(async () => {
         Object.getOwnPropertyDescriptor(HTMLInputElement.prototype, 'value')!.set!.call(timeout, '4500')
         timeout.dispatchEvent(new Event('input', { bubbles: true }))
       })
-      await act(async () => button('Apply HTTP')!.click())
+      await act(async () => button('Apply Transport & connections')!.click())
       await flushPromises()
       await act(async () => button(/^Save( \d+)? drafts?/)!.click())
       await flushPromises()
@@ -1921,14 +1923,15 @@ describe('JMeterImport runtime settings for each generated script', () => {
       await act(async () => button('Show next script')!.click())
       expect(heading()).toBe('Runtime settings for script 2 of 3: Search')
 
-      await act(async () => button('Edit HTTP')!.click())
+      await act(async () => Array.from(container.querySelectorAll<HTMLButtonElement>('.import-canonical-group-nav button')).find(item => item.textContent?.startsWith('Transport & connections'))!.click())
+      await act(async () => button('Edit Transport & connections')!.click())
       expect(button('Show previous script')!.disabled).toBe(true)
       const timeout = container.querySelector<HTMLInputElement>('[aria-label="HTTP: Request timeout (ms)"]')!
       await act(async () => {
         Object.getOwnPropertyDescriptor(HTMLInputElement.prototype, 'value')!.set!.call(timeout, '4500')
         timeout.dispatchEvent(new Event('input', { bubbles: true }))
       })
-      await act(async () => button('Apply HTTP')!.click())
+      await act(async () => button('Apply Transport & connections')!.click())
       await flushPromises()
       const posted = clientMocks.request.mock.calls.filter(call => call[0] === '/scripts/import/settings').map(call => JSON.parse(String(call[1]?.body)))
       expect(posted.map(body => body.script.name)).toEqual(['Search'])
