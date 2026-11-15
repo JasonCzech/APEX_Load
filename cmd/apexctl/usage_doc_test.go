@@ -255,7 +255,7 @@ func TestRuntimeSettingsReferenceRecordsApexctlScopeDecisions(t *testing.T) {
 		"### apexctl runtime overrides need the controller",
 		"a local run refuses the flags",
 		"`apexctl ci run`, in either execution mode, takes no runtime overrides",
-		"### apexctl console text is shape-scrubbed in both modes",
+		"### apexctl console text follows the run evidence setting",
 		"secret-store values are always hidden",
 		"### Run logic blocks are edited in the script",
 		"### New Test run defaults are quick-edit cards",

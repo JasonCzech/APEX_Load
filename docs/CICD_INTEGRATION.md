@@ -101,8 +101,10 @@ the path grammar and rules.
 - `apexctl ci run` does not take runtime overrides; it refuses the flags, so put the
   settings in the script it runs. A local `apexctl run` (no `--api`) refuses them too
   ([scope decisions](RUNTIME_SETTINGS_PARITY.md#apexctl-runtime-overrides-need-the-controller)).
-- Text apexctl prints itself (error lines, JUnit suite and script names) is
-  [shape-scrubbed in both `redact_run_evidence` modes](RUNTIME_SETTINGS_PARITY.md#apexctl-console-text-is-shape-scrubbed-in-both-modes).
+- Text apexctl prints itself (error lines, JUnit suite and script names)
+  [follows `redact_run_evidence`](RUNTIME_SETTINGS_PARITY.md#apexctl-console-text-follows-the-run-evidence-setting)
+  like run evidence: script literals and token-shaped values print as written
+  when it is off. Turn it on for scripts whose CI logs are shared widely.
 
 ## Patterns
 

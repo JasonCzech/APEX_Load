@@ -289,8 +289,11 @@ func cliScriptFromBytes(data []byte) *dsl.Script {
 // config.log.redact_run_evidence to true.
 func cliScriptRedactionConfig(script *dsl.Script) *engine.RedactionConfig {
 	rc, err := engine.NewRedactionConfig(nil)
-	if err != nil || !engine.ScriptRedactsRunEvidence(script) {
+	if err != nil || script == nil {
 		return rc
+	}
+	if !engine.ScriptRedactsRunEvidence(script) {
+		return engine.WithConsoleTextShapeScrubbing(rc, false)
 	}
 	if values, inspectErr := engine.ImportedCredentialValues(script); inspectErr == nil && len(values) > 0 {
 		if withValues, attachErr := engine.WithScriptSourcedSecretValueRedaction(rc, values); attachErr == nil {
@@ -303,10 +306,10 @@ func cliScriptRedactionConfig(script *dsl.Script) *engine.RedactionConfig {
 // scrubCLIText scrubs text apexctl prints or names itself. rc carries the
 // exact values (script literals and --env credentials only when the script
 // turns config.log.redact_run_evidence on; secret-store and runtime override
-// credentials always). The final generic shape pass applies in both modes: a
-// recorded scope decision, since this text reaches shared CI logs and mixes
-// in controller and transport errors that are not script-authored
-// (docs/RUNTIME_SETTINGS_PARITY.md#apexctl-console-text-is-shape-scrubbed-in-both-modes).
+// credentials always). The generic shape pass follows the same setting
+// (docs/RUNTIME_SETTINGS_PARITY.md#apexctl-console-text-follows-the-run-evidence-setting):
+// it applies when the setting is on, and when apexctl has no parsed script to
+// read the setting from (rc is nil or was built without one).
 func scrubCLIText(text string, rc *engine.RedactionConfig) string {
 	if text == "" {
 		return ""
@@ -314,7 +317,16 @@ func scrubCLIText(text string, rc *engine.RedactionConfig) string {
 	if rc != nil {
 		text = rc.ScrubText(text)
 	}
+	if !cliShapeScrubbing(rc) {
+		return text
+	}
 	return scrub.Value(text, scrub.Policy{})
+}
+
+// cliShapeScrubbing reports whether apexctl's console text takes the generic
+// shape pass under rc.
+func cliShapeScrubbing(rc *engine.RedactionConfig) bool {
+	return rc == nil || rc.ConsoleTextShapeScrubbing()
 }
 
 func validateScriptFile(path string) scriptValidationResult {
@@ -347,7 +359,9 @@ func scrubCLIURLOrText(raw string, rc *engine.RedactionConfig) string {
 	if rc != nil {
 		raw = rc.ScrubText(raw)
 	}
-	raw = scrub.ValueURL(raw, scrub.Policy{})
+	if cliShapeScrubbing(rc) {
+		raw = scrub.ValueURL(raw, scrub.Policy{})
+	}
 	return scrubCLIText(raw, rc)
 }
 
