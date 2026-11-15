@@ -283,7 +283,11 @@ describe('runtimeSettingsModel', () => {
     // The engine derives an exponential mean from the bounds when none is set.
     expect(formatThinkTime({ type: 'exponential', min_ms: 1000, max_ms: 3000 })).toBe('Exponential · 2000 ms (2 s)')
     expect(formatThinkTime({ type: 'normal', mean_ms: 800 })).toBe('Gaussian · 800 ms')
-    expect(formatThinkTime({ type: '', mean_ms: 3000 })).toBe('None')
+    expect(formatThinkTime({ type: '' })).toBe('None')
+    expect(formatThinkTime({ type: 'none', mean_ms: 3000 })).toBe('None')
+    // Values without a type are described: the engine samples no delay with them.
+    expect(formatThinkTime({ type: '', mean_ms: 3000 })).toBe('None (no type set) · Mean delay 3000 ms (3 s)')
+    expect(formatThinkTime({ min_ms: 1000, max_ms: 3000, limit_ms: 5000 } as Parameters<typeof formatThinkTime>[0])).toBe('None (no type set) · Minimum delay 1000 ms (1 s), Maximum delay 3000 ms (3 s), Delay cap 5000 ms (5 s)')
     expect(formatAutoTransactions('per_action')).toBe('Per action')
     expect(formatErrorHandling({ continue_on_error: true, snapshot_on_error: false })).toBe('Continue on error · No snapshot')
     expect(formatErrorHandling(undefined)).toBeNull()

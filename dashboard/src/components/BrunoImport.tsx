@@ -2061,7 +2061,8 @@ export default function BrunoImport({ initialFiles, initialOutputMode, projectId
                   {!committed && <BrunoGeneratedValues groups={generatedValueGroups} choices={generatedValueChoices} onChange={setGeneratedValueChoices} disabled={loading || protectedSessionExpired}/>}
               </section>
               {(['runtime', 'dsl', 'source'] as const).map(section => <section key={section} className="bruno-tab-panel" id={`bruno-inspection-panel-${section}`} hidden={activeInspectionTab !== section}>
-                {activeInspectionTab === section && (evidenceCandidate
+                {/* The runtime panel stays mounted, hidden, while it holds an unapplied edit, so leaving the tab keeps the edit. */}
+                {(activeInspectionTab === section || (section === 'runtime' && runtimeSettingsEditing)) && (evidenceCandidate
                     ? <>
                       <label className="bruno-evidence-picker">API<select value={evidenceCandidate.candidate_id} onChange={event => setEvidenceCandidateId(event.target.value)}>{nativeCandidates.map(candidate => <option key={candidate.candidate_id} value={candidate.candidate_id}>{candidate.source_path}</option>)}</select></label>
                       {section === 'runtime'

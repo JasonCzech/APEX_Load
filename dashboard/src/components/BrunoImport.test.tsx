@@ -2825,6 +2825,26 @@ describe('BrunoImport', () => {
     expect(payload.runtime_settings).toEqual({ 'candidate-1': [{ path: 'config.base_url', value: 'https://orders.example.test' }] })
   })
 
+  it('keeps an unapplied runtime settings edit when another review tab is opened and back', async () => {
+    settingsRequest.mockRejectedValue(new Error('served field list unavailable'))
+    const inspection = nativeInspectionFixture()
+    inspection.result.scripts[1].diagnostics = []
+    await renderAndInspect(inspection, 'folder-1')
+    await act(async () => container.querySelector<HTMLButtonElement>('#bruno-inspection-tab-runtime')?.click())
+    const runtime = container.querySelector<HTMLElement>('#bruno-inspection-panel-runtime')!
+    const targetGroup = Array.from(runtime.querySelectorAll<HTMLButtonElement>('.import-canonical-group-nav button'))
+      .find(button => button.textContent?.startsWith('Target & identity'))!
+    await act(async () => targetGroup.click())
+    await act(async () => Array.from(runtime.querySelectorAll<HTMLButtonElement>('button')).find(button => button.textContent === 'Edit Target & identity')!.click())
+    await act(async () => setInput(runtime.querySelector<HTMLInputElement>('input[aria-label="Target & identity: Base URL"]')!, 'https://orders.example.test'))
+    await act(async () => container.querySelector<HTMLButtonElement>('#bruno-inspection-tab-dsl')?.click())
+    // Away from the tab the edit still blocks saving.
+    expect(saveDraftButton()?.disabled).toBe(true)
+    await act(async () => container.querySelector<HTMLButtonElement>('#bruno-inspection-tab-runtime')?.click())
+    expect(container.querySelector<HTMLInputElement>('#bruno-inspection-panel-runtime input[aria-label="Target & identity: Base URL"]')?.value).toBe('https://orders.example.test')
+    expect(saveDraftButton()?.disabled).toBe(true)
+  })
+
   it('says when the requests’ own tests expect an error response', async () => {
     const inspection = nativeInspectionFixture()
     inspection.result.scripts.forEach(candidate => Object.assign(candidate.script.actions[0], {

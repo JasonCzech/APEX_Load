@@ -8,6 +8,7 @@ import RuntimeSettingsGroupEditor, { type RuntimeEditorGroup } from './RuntimeSe
 import { openRuntimeView } from './runtimeTabs/groupEditorTestNavigation'
 import { type RuntimeSettingsOverride, type ScenarioRuntimeSettingsDraft } from '../types'
 import { buildRuntimeSettingsPayload } from './scenarioPayloadUtils'
+import { runtimeDraftFromOverride } from './runtimeSettingsModel'
 
 // The scenario environment variables and redaction rules: edited on the
 // scenario-defaults, group, create-test and plan mounts, key by key for env
@@ -33,10 +34,10 @@ afterEach(() => {
 
 const HTTP_GROUP: RuntimeEditorGroup = { name: 'Checkout', scriptId: 's1', protocol: 'http', scriptConfig: { base_url: 'https://shop.example.test' } }
 
-interface HarnessProps { scenarioDefault?: RuntimeSettingsOverride; editsEnvAndRedaction?: boolean; credentialReferencesOnly?: boolean }
+interface HarnessProps { scenarioDefault?: RuntimeSettingsOverride; editsEnvAndRedaction?: boolean; credentialReferencesOnly?: boolean; initial?: ScenarioRuntimeSettingsDraft }
 
-function Harness({ scenarioDefault, editsEnvAndRedaction, credentialReferencesOnly }: HarnessProps) {
-  const [draft, setDraft] = useState<ScenarioRuntimeSettingsDraft | undefined>(undefined)
+function Harness({ scenarioDefault, editsEnvAndRedaction, credentialReferencesOnly, initial }: HarnessProps) {
+  const [draft, setDraft] = useState<ScenarioRuntimeSettingsDraft | undefined>(initial)
   return (
     <RuntimeSettingsGroupEditor
       groups={[HTTP_GROUP]}
@@ -137,6 +138,23 @@ describe('scenario redaction rules', () => {
     expect(payload()).toBeUndefined()
   })
 
+  it('keeps a rule with an empty pattern in the editor but out of the written list', () => {
+    mount()
+    openRuntimeView(container, 'errors_logging_diagnostics')
+    type(input('New redaction rule pattern'), 'token=[^&]+')
+    act(() => button('Add rule').click())
+    type(input('New redaction rule pattern'), 'sid=\\w+')
+    act(() => button('Add rule').click())
+    expect(payload()?.redaction_rules).toEqual([{ pattern: 'token=[^&]+' }, { pattern: 'sid=\\w+' }])
+    type(input('Redaction rule 1 pattern'), '')
+    expect(container.querySelectorAll('[data-testid="redaction-rule-row"]')).toHaveLength(2)
+    expect(input('Redaction rule 1 pattern').value).toBe('')
+    expect(container.querySelector('[data-testid="redaction-rule-row"] [role="alert"]')?.textContent).toBe('Enter a pattern.')
+    expect(payload()?.redaction_rules).toEqual([{ pattern: 'sid=\\w+' }])
+    type(input('Redaction rule 1 pattern'), 'session=[^&]+')
+    expect(payload()?.redaction_rules).toEqual([{ pattern: 'session=[^&]+' }, { pattern: 'sid=\\w+' }])
+  })
+
   it('shows the scenario rules as inherited and clears them with an explicit empty list', () => {
     mount({ scenarioDefault: { redaction_rules: [{ pattern: 'secret=\\w+' }], override_fields: ['redaction_rules'] } as RuntimeSettingsOverride })
     openRuntimeView(container, 'errors_logging_diagnostics')
@@ -146,6 +164,45 @@ describe('scenario redaction rules', () => {
     // The path listed with no rules clears the scenario's list for this layer.
     expect(payload()).toEqual({ override_fields: ['redaction_rules'] })
     expect(container.querySelector('[data-testid="redaction-rules-editor"]')?.textContent).toContain('No rules (overrides inherited).')
+  })
+
+  it('keeps a group\'s unwritten rule out of another group that inherits the same rules', () => {
+    const PAY_GROUP: RuntimeEditorGroup = { name: 'Payments', scriptId: 's2', protocol: 'http', scriptConfig: { base_url: 'https://pay.example.test' } }
+    const written: Array<ScenarioRuntimeSettingsDraft | undefined> = []
+    function TwoGroups() {
+      const [rows, setRows] = useState<Array<ScenarioRuntimeSettingsDraft | undefined>>([undefined, undefined])
+      const [focused, setFocused] = useState(0)
+      return (
+        <RuntimeSettingsGroupEditor
+          groups={[HTTP_GROUP, PAY_GROUP]}
+          focusedIndex={focused}
+          onFocusChange={setFocused}
+          scenarioDefault={{ redaction_rules: [{ pattern: 'secret=\\w+' }], override_fields: ['redaction_rules'] } as RuntimeSettingsOverride}
+          overrides={rows}
+          onChange={(at, next) => {
+            written[at] = next
+            setRows(previous => previous.map((row, position) => (position === at ? next : row)))
+          }}
+          onApplyToGroups={() => {}}
+        />
+      )
+    }
+    act(() => root.render(<TwoGroups />))
+    openRuntimeView(container, 'errors_logging_diagnostics')
+    type(input('New redaction rule pattern'), 'token=[^&]+')
+    act(() => button('Add rule').click())
+    type(input('Redaction rule 2 pattern'), '')
+    expect(container.querySelectorAll('[data-testid="redaction-rule-row"]')).toHaveLength(2)
+    const picker = container.querySelector<HTMLSelectElement>('select[aria-label="Script group"]')!
+    act(() => {
+      picker.value = '1'
+      picker.dispatchEvent(new Event('change', { bubbles: true }))
+    })
+    openRuntimeView(container, 'errors_logging_diagnostics')
+    expect(container.querySelector<HTMLSelectElement>('select[aria-label="Script group"]')!.value).toBe('1')
+    expect(container.querySelectorAll('[data-testid="redaction-rule-row"]')).toHaveLength(1)
+    type(input('Redaction rule 1 name'), 'Session')
+    expect(written[1] ? buildRuntimeSettingsPayload(written[1])?.redaction_rules : undefined).toEqual([{ name: 'Session', pattern: 'secret=\\w+' }])
   })
 })
 
@@ -180,5 +237,31 @@ describe('mounts whose save cannot carry env or redaction rules', () => {
     expect(container.querySelector('[data-testid="scenario-env-overrides"]')).toBeNull()
     openRuntimeView(container, 'errors_logging_diagnostics')
     expect(container.querySelector('[aria-label="Redaction rules"]')).toBeNull()
+  })
+})
+
+describe('reset all to inherited', () => {
+  const ROW = { base_url: 'https://group.example.test', env: { FOO: 'bar' }, redaction_rules: [{ pattern: 'token=[^&]+' }], override_fields: ['base_url', 'env.FOO', 'redaction_rules'] } as RuntimeSettingsOverride
+  const confirm = () => container.querySelector('[data-testid="runtime-reset-all-confirm"]')
+  const listed = () => Array.from(confirm()?.querySelectorAll('[data-testid="runtime-reset-all-paths"] li') ?? []).map(item => item.textContent)
+
+  it('clears the environment variables and redaction rules too, and lists every override it clears', () => {
+    mount({ initial: runtimeDraftFromOverride(ROW) })
+    act(() => button('Reset all to inherited').click())
+    expect(confirm()?.textContent).toContain('Reset 3 overrides')
+    expect(listed()).toEqual(['Base URL', 'Environment variable FOO', 'Redaction rules'])
+    expect(confirm()?.textContent).not.toContain('are kept')
+    act(() => button('Reset all').click())
+    expect(latest).toBeUndefined()
+  })
+
+  it('keeps them on a host that cannot save them, and says so', () => {
+    mount({ initial: runtimeDraftFromOverride(ROW), editsEnvAndRedaction: false })
+    act(() => button('Reset all to inherited').click())
+    expect(confirm()?.textContent).toContain('Reset 1 override')
+    expect(listed()).toEqual(['Base URL'])
+    expect(confirm()?.textContent).toContain('Environment variables and redaction rules are kept.')
+    act(() => button('Reset all').click())
+    expect(payload()).toEqual({ env: { FOO: 'bar' }, redaction_rules: [{ pattern: 'token=[^&]+' }], override_fields: ['env.FOO', 'redaction_rules'] })
   })
 })

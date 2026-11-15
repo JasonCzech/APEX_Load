@@ -584,7 +584,7 @@ export default function RunReportPage({
   const errorPatternHypotheses = rcaAssessment ? (pattern: RunArchiveErrorPattern) => rcaPatternHypotheses(rcaAssessment, pattern).map(h => ({ id: h.id, rank: h.rank, title: rcaSignatureLabel(h.signature) })) : undefined
   const openHypothesis = (id: string) => selectTimelineOverlay({ id, kind: 'anomaly', start: 0, label: '', tone: 'danger', ref: `hypothesis:${id}` })
   const renderEvidence = (view: React.ComponentProps<typeof TestExecutionArchive>['view']) => <TestExecutionArchive
-    {...archiveModel} test={test} view={view} hideReportExports errorPatternHypotheses={errorPatternHypotheses} onOpenHypothesis={openHypothesis}
+    {...archiveModel} test={test} manifest={manifestModel.manifest} view={view} hideReportExports errorPatternHypotheses={errorPatternHypotheses} onOpenHypothesis={openHypothesis}
     loadImpactData={timelineHistory} loadImpactLoading={archiveSummariesLoading || archiveResourcesLoading}
     loadImpactError={archiveSummaryError || archiveResourceError}
   />

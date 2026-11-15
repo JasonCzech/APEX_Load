@@ -33,11 +33,26 @@ export default function RedactionRulesOverrideEditor({ effective, inheritsRules,
   const [name, setName] = useState('')
   const [pattern, setPattern] = useState('')
   const [replacement, setReplacement] = useState('')
-  const write = (rules: RedactionRule[]) => {
-    if (rules.length === 0 && !inheritsRules) onReset()
-    else onRules(rules)
+  // The rows on screen: a rule whose pattern was cleared stays here with its
+  // error, but only the rules that can run are written to the layer.
+  const effectiveKey = JSON.stringify(effective)
+  const [rows, setRows] = useState<RedactionRule[]>(() => effective.map(rule => ({ ...rule })))
+  const [syncedKey, setSyncedKey] = useState(effectiveKey)
+  if (effectiveKey !== syncedKey) {
+    // The list changed outside this editor (a reset, another group): show it.
+    setSyncedKey(effectiveKey)
+    setRows(effective.map(rule => ({ ...rule })))
   }
-  const patch = (index: number, next: Partial<RedactionRule>) => write(effective.map((rule, position) => {
+  const write = (next: RedactionRule[]) => {
+    setRows(next)
+    const runnable = next.filter(rule => !patternIssue(rule.pattern ?? ''))
+    const runnableKey = JSON.stringify(runnable)
+    setSyncedKey(runnableKey)
+    if (runnableKey === effectiveKey) return
+    if (runnable.length === 0 && !inheritsRules) onReset()
+    else onRules(runnable)
+  }
+  const patch = (index: number, next: Partial<RedactionRule>) => write(rows.map((rule, position) => {
     if (position !== index) return { ...rule }
     const merged: RedactionRule = { ...rule, ...next }
     if (!merged.name) delete merged.name
@@ -48,15 +63,15 @@ export default function RedactionRulesOverrideEditor({ effective, inheritsRules,
     <div className="runtime-override-kv-table" role="group" aria-label="Redaction rules" data-testid="redaction-rules-editor">
       <span>Redaction rules</span>
       <p className="form-hint">Each pattern is a regular expression (RE2 syntax). Its matches in run evidence are replaced with the rule's replacement, or [REDACTED] when it has none. These rules apply on top of the project's redaction rules.</p>
-      {effective.length === 0 && <p className="form-hint">{inheritsRules ? 'No rules (overrides inherited).' : 'No rules.'}</p>}
-      {effective.map((rule, index) => {
+      {rows.length === 0 && <p className="form-hint">{inheritsRules ? 'No rules (overrides inherited).' : 'No rules.'}</p>}
+      {rows.map((rule, index) => {
         const issue = patternIssue(rule.pattern ?? '')
         return (
           <div key={index} className="runtime-override-kv-row" data-testid="redaction-rule-row">
             <input className="settings-input" aria-label={`Redaction rule ${index + 1} name`} placeholder="Name (optional)" value={rule.name ?? ''} onChange={event => patch(index, { name: event.target.value })} />
             <input className="settings-input" aria-label={`Redaction rule ${index + 1} pattern`} aria-invalid={issue ? true : undefined} placeholder="Pattern" value={rule.pattern ?? ''} onChange={event => patch(index, { pattern: event.target.value })} />
             <input className="settings-input" aria-label={`Redaction rule ${index + 1} replacement`} placeholder="[REDACTED]" value={rule.replacement ?? ''} onChange={event => patch(index, { replacement: event.target.value })} />
-            <button type="button" className="btn btn-sm btn-ghost" aria-label={`Remove redaction rule ${index + 1}`} onClick={() => write(effective.filter((_, position) => position !== index))}>Remove</button>
+            <button type="button" className="btn btn-sm btn-ghost" aria-label={`Remove redaction rule ${index + 1}`} onClick={() => write(rows.filter((_, position) => position !== index))}>Remove</button>
             {issue && <p className="form-error" role="alert">{issue}</p>}
           </div>
         )
@@ -73,7 +88,7 @@ export default function RedactionRulesOverrideEditor({ effective, inheritsRules,
             const rule: RedactionRule = { pattern }
             if (name.trim()) rule.name = name.trim()
             if (replacement) rule.replacement = replacement
-            write([...effective.map(existing => ({ ...existing })), rule])
+            write([...rows.map(existing => ({ ...existing })), rule])
             setName('')
             setPattern('')
             setReplacement('')
