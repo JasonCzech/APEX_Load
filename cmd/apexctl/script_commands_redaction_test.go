@@ -37,10 +37,10 @@ func assertCLILiteral(t *testing.T, label, output, secret string, redact bool) {
 }
 
 // assertCLINeverLeaks covers outputs that either never carry the value or pass
-// it through the generic shape/name scrubbers (URL userinfo, quoted validation
-// values, token= pairs), which apply to apexctl's own console text in both
-// modes by a recorded scope decision
-// (docs/RUNTIME_SETTINGS_PARITY.md#apexctl-console-text-is-shape-scrubbed-in-both-modes).
+// it through the label scrubber every text redaction applies in both modes
+// (URL userinfo, quoted validation values, token= pairs). The generic
+// high-entropy and JWT guessing follows config.log.redact_run_evidence
+// (docs/RUNTIME_SETTINGS_PARITY.md#apexctl-console-text-follows-the-run-evidence-setting).
 func assertCLINeverLeaks(t *testing.T, label, output, secret string) {
 	t.Helper()
 	if strings.Contains(output, secret) {
@@ -207,7 +207,9 @@ func assertInvalidScriptErrorsNeverLeakLiterals(t *testing.T, redact bool) {
 }
 
 // A missing body_file (a ResolveBodyRefs failure, not a ValidationError)
-// still returns the CLI redaction config.
+// still returns the CLI redaction config. The error names the file, which
+// carries the script's URL password bare: a script literal, so it is hidden
+// exactly when config.log.redact_run_evidence is on.
 func assertMissingBodyFileErrorIsScrubbed(t *testing.T, redact bool) {
 	missingBodyPath := writeTempScript(t, withRunEvidenceRedaction(t, `{
   "name": "cli-missing-body-file",
@@ -219,7 +221,7 @@ func assertMissingBodyFileErrorIsScrubbed(t *testing.T, redact bool) {
 	if bodyErr == nil || (redact && missingRC == nil) {
 		t.Fatalf("expected an error (and a redaction config when on) on missing body_file, got rc=%v err=%v", missingRC, bodyErr)
 	}
-	assertCLINeverLeaks(t, "missing body_file error", scrubCLIText(bodyErr.Error(), missingRC), urlPwd)
+	assertCLILiteral(t, "missing body_file error", scrubCLIText(bodyErr.Error(), missingRC), urlPwd, redact)
 }
 
 // A script over maxCLIScriptBytes is rejected before unbounded allocation.
@@ -402,7 +404,8 @@ func assertScriptMetadataFollowsRunEvidenceSetting(t *testing.T, redact bool) {
 	}
 	metaExpJSON, _ := json.Marshal(metaExplain)
 	// generated_from carries the value in URL userinfo and an api_key query
-	// pair, both shape-scrubbed; the bare name pin follows the setting.
+	// pair, which the label scrubber hides in both modes; the bare name pin
+	// follows the setting.
 	assertCLINeverLeaks(t, "explainScriptFile generated_from", string(metaExpJSON), genURLSecret)
 	assertCLILiteral(t, "explainScriptFile script.Name", string(metaExpJSON), namePin, redact)
 }
@@ -437,13 +440,14 @@ func assertJUnitNamesFollowRunEvidenceSetting(t *testing.T, redact bool) {
 	assertCLILiteral(t, "JUnit fallback filename", string(fallbackBytes), namePin, redact)
 }
 
-// Console and JUnit text apexctl prints is not run evidence: its final pass is
-// the generic shape scrubber in both modes (docs/RUNTIME_SETTINGS_PARITY.md#apexctl-console-text-is-shape-scrubbed-in-both-modes).
-// An --env credential printed bare follows config.log.redact_run_evidence like
-// a script literal, unless the value itself looks like a token (high entropy):
-// that, and the same value in a credential key=value pair, a URL query
-// credential or a JWT, is hidden whatever the setting says.
-func TestCLIConsoleTextShapeScrubsCredentialShapesInBothRedactionModes(t *testing.T) {
+// Console and JUnit text apexctl prints follows config.log.redact_run_evidence
+// like run evidence (docs/RUNTIME_SETTINGS_PARITY.md#apexctl-console-text-follows-the-run-evidence-setting):
+// an --env credential printed bare, even one that looks like a token (high
+// entropy or a JWT), is hidden exactly when the setting is on. A credential
+// key=value pair or a URL query credential is hidden in both modes, as in run
+// evidence text. Text apexctl prints with no parsed script to read the setting
+// from keeps the full shape pass.
+func TestCLIConsoleTextFollowsRunEvidenceSetting(t *testing.T) {
 	const envToken = "synth-cli-envtoken-7781"
 	const highEntropyToken = "Qx7vR2mK9pL4wZ8nT3bY6cH1sD5fJ0gA"
 	const jwt = "eyJhbGciOiJIUzI1NiJ9.eyJzdWIiOiJzeW50aC1jbGkifQ.c3ludGgtY2xpLXNpZ25hdHVyZQ"
@@ -456,18 +460,19 @@ func TestCLIConsoleTextShapeScrubsCredentialShapesInBothRedactionModes(t *testin
 				t.Fatalf("loadScriptForCLIExecution: %v", err)
 			}
 			assertCLILiteral(t, "bare --env value", scrubCLIText("request failed for "+envToken, rc), envToken, redact)
-			assertCLINeverLeaks(t, "bare high-entropy --env value", scrubCLIText("request failed for "+highEntropyToken, rc), highEntropyToken)
+			assertCLILiteral(t, "bare high-entropy --env value", scrubCLIText("request failed for "+highEntropyToken, rc), highEntropyToken, redact)
+			assertCLILiteral(t, "bare JWT", scrubCLIText("token "+jwt+" rejected", rc), jwt, redact)
 			for label, line := range map[string]string{
 				"api_key query pair": "GET https://api.example.test/x?api_key=" + envToken + " failed",
 				"password pair":      "login refused: password=" + envToken,
-				"JWT":                "token " + jwt + " rejected",
 			} {
-				secret := envToken
-				if label == "JWT" {
-					secret = jwt
-				}
-				assertCLINeverLeaks(t, label, scrubCLIText(line, rc), secret)
+				assertCLINeverLeaks(t, label, scrubCLIText(line, rc), envToken)
 			}
 		})
 	}
+	t.Run("no parsed script", func(t *testing.T) {
+		assertCLINeverLeaks(t, "bare high-entropy value", scrubCLIText("request failed for "+highEntropyToken, nil), highEntropyToken)
+		assertCLINeverLeaks(t, "bare JWT", scrubCLIText("token "+jwt+" rejected", nil), jwt)
+		assertCLINeverLeaks(t, "unparseable script bytes", scrubCLIText("request failed for "+highEntropyToken, cliScriptBytesExecutionRedactionConfig([]byte("not json"), nil)), highEntropyToken)
+	})
 }
