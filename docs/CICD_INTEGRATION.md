@@ -91,7 +91,11 @@ the path grammar and rules.
 - With `override_fields` the controller must advertise and confirm partial overrides
   (`runtime_overrides_partial` in `GET /api/v1/dsl/config-catalog`); otherwise the
   queued run is deleted and apexctl exits 2. A controller refusal of the overrides
-  themselves also exits 2, as a configuration error that retrying will not fix.
+  themselves also exits 2, as a configuration error that retrying will not fix, and
+  the script apexctl uploaded for the run is deleted: an override path or value the
+  controller refuses, and a value the script fails validation on once the overrides
+  are applied (`group[0]: config.pacing.type must be ...`, `config.base_url is empty`,
+  `build redaction config: ...`).
 - `apexctl ci run` does not take runtime overrides; it refuses the flags, so put the
   settings in the script it runs. A local `apexctl run` (no `--api`) refuses them too
   ([scope decisions](RUNTIME_SETTINGS_PARITY.md#apexctl-runtime-overrides-need-the-controller)).

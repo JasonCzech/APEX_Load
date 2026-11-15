@@ -770,6 +770,46 @@ func TestRunTestSendsRuntimeOverridesAndScrubsTheirCredentials(t *testing.T) {
 	}
 }
 
+// TestRuntimeOverrideCreateRefusalClassifiesEveryControllerRefusal pins the
+// create-test refusals the controller returns for runtime override values
+// (bodies as pkg/api's TestCreateTestRefusesInvalidRuntimeSettingsValues
+// pins them): each is a configuration error, exit 2. A refusal that a retry
+// or another account can clear keeps its usual classification.
+func TestRuntimeOverrideCreateRefusalClassifiesEveryControllerRefusal(t *testing.T) {
+	tests := []struct {
+		name   string
+		status int
+		body   string
+		want   bool
+	}{
+		{"pacing type", http.StatusBadRequest, `{"error":"group[0]: config.pacing.type must be none, fixed_delay, random_delay, fixed_interval, random_interval, tps, or quota"}`, true},
+		{"think time type", http.StatusBadRequest, `{"error":"group[0]: config.think_time.type must be none, fixed, recorded, random_percentage, gaussian, normal, uniform, or exponential"}`, true},
+		{"blank base url", http.StatusBadRequest, `{"error":"group[0]: config.base_url is empty"}`, true},
+		{"negative iterations", http.StatusBadRequest, `{"error":"group[0]: config.run_logic.iterations must be zero or greater"}`, true},
+		{"request timeout range", http.StatusBadRequest, `{"error":"group[0]: config.http.request_timeout_ms must be between 0 and 3600000"}`, true},
+		{"operator-only quic key", http.StatusBadRequest, `{"error":"group[0]: config.http.quic.max_stream_receive_window is not a script setting: QUIC receive windows, header limits, stream budgets and packet sizing are operator controls (APEXLOAD_QUIC_*)"}`, true},
+		{"redaction rule without pattern", http.StatusBadRequest, `{"error":"group[0]: build redaction config: redaction rule[0] pattern is required"}`, true},
+		{"redaction rule pattern syntax", http.StatusBadRequest, `{"error":"group[0]: build redaction config: redaction rule[0] \"(\": error parsing regexp: missing closing ): ` + "`(`" + `"}`, true},
+		{"reserved secret reference", http.StatusBadRequest, `{"error":"run runtime settings env.X cannot author reserved internal secret references; keep masked credentials as [REDACTED] or use a configured project secret with a non-reserved name"}`, true},
+		{"reserved secret reference, unattributed", http.StatusBadRequest, `{"error":"runtime settings cannot author reserved internal secret references; keep masked credentials as [REDACTED] or use a configured project secret with a non-reserved name"}`, true},
+		{"unknown override field", http.StatusBadRequest, `{"error":"invalid override_fields: unknown runtime override field \"http.nope\""}`, true},
+		{"redaction sentinel", http.StatusBadRequest, `{"error":"group[0]: protect root runtime credentials: runtime override http.auth.password contains a redaction sentinel; enter or clear the credential"}`, true},
+		{"literal mixed with a reference", http.StatusBadRequest, `{"error":"runtime override http.auth.token mixes literal material with a secret reference; enter only {{secret.NAME}} references (with at most a scheme such as Bearer, cookie names or URL parts around them) or a typed value"}`, true},
+		{"too many override paths", http.StatusBadRequest, `{"error":"run runtime_settings: override_fields lists 1001 paths; at most 1000 are allowed per row"}`, true},
+		{"service account typed credential", http.StatusForbidden, `{"error":"service accounts cannot create project secrets from runtime credentials; configure the secret with an authorized human user and reference it with {{secret.NAME}}"}`, true},
+		{"quota retry", http.StatusBadRequest, `{"error":"project quota evidence changed or is unavailable; retry test creation"}`, false},
+		{"missing permission", http.StatusForbidden, `{"error":"forbidden"}`, false},
+		{"controller failure", http.StatusInternalServerError, `{"error":"group[0]: config.base_url is empty"}`, false},
+	}
+	for _, tc := range tests {
+		t.Run(tc.name, func(t *testing.T) {
+			if got := runtimeOverrideCreateRefusal(tc.status, tc.body); got != tc.want {
+				t.Fatalf("runtimeOverrideCreateRefusal(%d, %s) = %v, want %v", tc.status, tc.body, got, tc.want)
+			}
+		})
+	}
+}
+
 // TestRunTestRuntimeOverrideCreateRefusalIsConfigurationError drives the real
 // `apexctl run --api` path in a child process: a controller that refuses the
 // runtime overrides themselves (a service account's typed credential: 403; an
@@ -802,6 +842,8 @@ func TestRunTestRuntimeOverrideCreateRefusalIsConfigurationError(t *testing.T) {
 		{name: "service account credential refused, text output", status: http.StatusForbidden, body: serviceAccount, overrides: `{"http":{"auth":{"type":"basic","username":"u","password":"p-77"}}}`, format: "text", wantCode: exitCodeUsageOrConfiguration, wantDeleted: true},
 		{name: "unknown override field refused", status: http.StatusBadRequest, body: `unknown runtime override field "http.nope"`, overrides: `{"override_fields":["http.nope"]}`, format: "json", wantCode: exitCodeUsageOrConfiguration, wantDeleted: true},
 		{name: "override refusal whose script cannot be deleted", status: http.StatusBadRequest, body: `run runtime_settings: override_fields lists 1001 paths; at most 1000 are allowed per row`, overrides: `{"log":{"level":"info"}}`, format: "json", wantCode: exitCodeUsageOrConfiguration, wantDeleted: true, deleteRefused: true},
+		{name: "override value refused by script validation", status: http.StatusBadRequest, body: `{"error":"group[0]: config.pacing.type must be none, fixed_delay, random_delay, fixed_interval, random_interval, tps, or quota"}`, overrides: `{"pacing":{"type":"fixed"}}`, format: "json", wantCode: exitCodeUsageOrConfiguration, wantDeleted: true},
+		{name: "override redaction rule refused", status: http.StatusBadRequest, body: `{"error":"group[0]: build redaction config: redaction rule[0] pattern is required"}`, overrides: `{"redaction_rules":[{"name":"r"}]}`, format: "text", wantCode: exitCodeUsageOrConfiguration, wantDeleted: true},
 		{name: "retryable quota refusal with overrides", status: http.StatusBadRequest, body: "project quota evidence changed or is unavailable; retry test creation", overrides: `{"log":{"level":"info"}}`, format: "json", wantCode: exitCodeControllerOrTransport},
 		{name: "permission refusal with overrides", status: http.StatusForbidden, body: "forbidden", overrides: `{"log":{"level":"info"}}`, format: "json", wantCode: exitCodeControllerOrTransport},
 		{name: "controller failure stays a controller failure", status: http.StatusInternalServerError, body: "runtime override store unavailable", overrides: `{"log":{"level":"info"}}`, format: "json", wantCode: exitCodeControllerOrTransport},

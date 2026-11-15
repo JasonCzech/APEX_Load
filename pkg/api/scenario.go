@@ -371,6 +371,7 @@ func (tr *TestRunner) storeScenarioLockedWithSources(id string, req CreateScenar
 	if err := reconcileScenarioRequestRuntimeSecrets(&req, prior); err != nil {
 		return nil, err
 	}
+	keptRootRuntime, keptGroupRuntime := unreadableRuntimeRowsToKeep(req, prior)
 	strippedRoot, err := stripManagedHARArtifactDirOverride(req.RuntimeSettings)
 	if err != nil {
 		return nil, fmt.Errorf("scenario runtime_settings: %w", err)
@@ -552,13 +553,17 @@ func (tr *TestRunner) storeScenarioLockedWithSources(id string, req CreateScenar
 		Assignment:       generatorAssignmentForStorage(req.Assignment),
 		GoalConfig:       goalConfigForStorage(req.GoalConfig),
 		TrafficProfile:   trafficProfileForStorage(req.TrafficProfile),
-		RuntimeSettings:  runtimeSettingsForStorage(req.RuntimeSettings),
+		RuntimeSettings:  storedRuntimeSettingsForRewrite(req.RuntimeSettings, keptRootRuntime),
 		JointEvidence:    jointEvidenceForStorage(jointEvidence),
 		CreatedAt:        createdAt,
 		UpdatedAt:        now,
 	}
 	scripts := make([]storage.ScenarioScript, 0, len(groups))
 	for i, group := range groups {
+		var keptRuntime json.RawMessage
+		if i < len(keptGroupRuntime) {
+			keptRuntime = keptGroupRuntime[i]
+		}
 		// compileManagedTestGroupsLocked validated and normalized the role
 		// (e.g. the "canary" alias), so persist the normalized value.
 		scripts = append(scripts, storage.ScenarioScript{
@@ -574,7 +579,7 @@ func (tr *TestRunner) storeScenarioLockedWithSources(id string, req CreateScenar
 			Stages:                       cloneLoadStages(group.Stages),
 			Iterations:                   group.Iterations,
 			Initialization:               group.InitStrategy,
-			RuntimeSettings:              runtimeSettingsForStorage(group.RuntimeSettings),
+			RuntimeSettings:              storedRuntimeSettingsForRewrite(group.RuntimeSettings, keptRuntime),
 			Assignment:                   generatorAssignmentForStorage(group.Assignment),
 			TransactionResponseTimeSLAMs: cloneFloat64Ptr(group.TransactionResponseTimeSLAMs),
 		})
@@ -734,6 +739,31 @@ func (tr *TestRunner) storeScenarioLockedWithSources(id string, req CreateScenar
 		})
 	}
 	return stored, nil
+}
+
+// unreadableRuntimeRowsToKeep returns, for a scenario write, the stored rows
+// this build cannot use (undecodable, or naming an override path it does not
+// know) that the write keeps as stored where it sends
+// no row of its own: a write built from the stored scenario (a library import
+// rollback) carries them, and a client's save or copy keeps the prior
+// scenario's row of the same group (matched as credentials are). A row the
+// write does send, even an empty object, replaces the stored one; that is how
+// the row is repaired.
+func unreadableRuntimeRowsToKeep(req CreateScenarioRequest, prior *StoredScenario) (json.RawMessage, []json.RawMessage) {
+	root := req.unreadableRuntimeSettings
+	if len(root) == 0 && req.clientAuthoredRuntime && prior != nil {
+		root = prior.unreadableRuntimeSettings
+	}
+	groups := make([]json.RawMessage, len(req.Groups))
+	for index, group := range req.Groups {
+		groups[index] = group.unreadableRuntimeSettings
+		if len(groups[index]) == 0 && req.clientAuthoredRuntime {
+			if ref := existingGroupRef(prior, req.Groups, index); ref != nil {
+				groups[index] = ref.unreadableRuntimeSettings
+			}
+		}
+	}
+	return root, groups
 }
 
 // scenarioRuntimeCommitFingerprint identifies the scenario content a runtime

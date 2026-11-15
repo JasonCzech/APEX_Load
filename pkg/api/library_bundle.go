@@ -1811,6 +1811,7 @@ func createScenarioRequestFromStored(scenario *StoredScenario) CreateScenarioReq
 		TelemetryAcceptancePolicyID: scenario.TelemetryAcceptancePolicyID,
 		TelemetryBudgetPolicyID:     scenario.TelemetryBudgetPolicyID,
 		DataPools:                   scenario.DataPools,
+		unreadableRuntimeSettings:   scenario.unreadableRuntimeSettings,
 	}
 	shapeID := strings.TrimSpace(scenario.WorkloadShapeID)
 	req.WorkloadShapeID = &shapeID
@@ -1829,6 +1830,7 @@ func createScenarioRequestFromStored(scenario *StoredScenario) CreateScenarioReq
 			Assignment:                   script.Assignment,
 			InitStrategy:                 script.Initialization,
 			TransactionResponseTimeSLAMs: script.TransactionResponseTimeSLAMs,
+			unreadableRuntimeSettings:    script.unreadableRuntimeSettings,
 		})
 	}
 	return req

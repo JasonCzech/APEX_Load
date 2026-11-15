@@ -14,6 +14,7 @@ import (
 	"log/slog"
 	"sort"
 	"strings"
+	"sync"
 	"time"
 
 	"github.com/google/uuid"
@@ -270,7 +271,11 @@ func (tr *TestRunner) reloadStoredScenariosApplied() (bool, error) {
 			if !errors.As(repairErr, &rowErr) {
 				return false, fmt.Errorf("protect stored scenario %s runtime: %w", scenario.ID, repairErr)
 			}
-			slog.Warn("stored scenario runtime settings cannot be protected; the scenario loads as stored", "scenario_id", scenario.ID, "error", repairErr)
+			if tr.storedRuntimeIssueLog.changed("protect", scenario.ID, storedScenarioRowFingerprint(full, repairErr.Error())) {
+				slog.Warn("stored scenario runtime settings cannot be protected; the scenario loads as stored", "scenario_id", scenario.ID, "error", repairErr)
+			}
+		} else {
+			tr.storedRuntimeIssueLog.changed("protect", scenario.ID, "")
 		}
 		schedules, loadErr := tr.scenarioStore.ListScenarioSchedules(scenario.ID)
 		if loadErr != nil {
@@ -435,6 +440,47 @@ func (tr *TestRunner) repairLegacyStoredScenarioRuntime(scenario *storage.Scenar
 	return nil
 }
 
+// storedRuntimeIssueLog remembers, per scenario, what was last logged about
+// its unusable stored runtime rows. Every reload rebuilds every scenario, so
+// without it an HA follower would log the same row on each sweep.
+type storedRuntimeIssueLog struct {
+	mu     sync.Mutex
+	logged map[string]string
+}
+
+// changed records fingerprint as the current state of kind for scenarioID
+// and reports whether it differs from what was recorded before (so the
+// caller logs it). An empty fingerprint means the row is usable again: it is
+// forgotten, and a later problem logs again.
+func (l *storedRuntimeIssueLog) changed(kind, scenarioID, fingerprint string) bool {
+	key := kind + "\x00" + scenarioID
+	l.mu.Lock()
+	defer l.mu.Unlock()
+	if fingerprint == "" {
+		delete(l.logged, key)
+		return false
+	}
+	if l.logged[key] == fingerprint {
+		return false
+	}
+	if l.logged == nil {
+		l.logged = map[string]string{}
+	}
+	l.logged[key] = fingerprint
+	return true
+}
+
+// storedScenarioRowFingerprint identifies one stored version of a scenario
+// together with what is wrong with it, so a saved change logs again.
+func storedScenarioRowFingerprint(scenario *storage.Scenario, details ...string) string {
+	parts := make([]string, 0, len(details)+1)
+	if scenario != nil {
+		parts = append(parts, scenario.UpdatedAt.UTC().Format(time.RFC3339Nano))
+	}
+	parts = append(parts, details...)
+	return strings.Join(parts, "\x00")
+}
+
 // storedRuntimeRowError is a stored runtime settings row that cannot be
 // protected on load (as opposed to a store failure while repairing it).
 type storedRuntimeRowError struct {
@@ -474,14 +520,18 @@ func (tr *TestRunner) buildStoredScenarioFromPartsLocked(scenario *storage.Scena
 	projectID, singleProject := tr.scenarioProjectIDFromScriptsLocked(scripts)
 	rootRuntime, rootUnreadable, rootDecodeErr := decodeStoredRuntimeSettingsChecked(scenario.RuntimeSettings)
 	var runtimeIssues []string
-	if issue := storedRuntimeSettingsIssue("scenario", rootRuntime, rootDecodeErr); issue != "" {
-		runtimeIssues = append(runtimeIssues, issue)
+	rootIssue := storedRuntimeSettingsIssue("scenario", rootRuntime, rootDecodeErr)
+	if rootIssue != "" {
+		runtimeIssues = append(runtimeIssues, rootIssue)
 	}
+	rootUnreadable = unusableStoredRuntimeRow(scenario.RuntimeSettings, rootUnreadable, rootIssue)
 	for index, script := range scripts {
 		groupRuntime, groupUnreadable, groupDecodeErr := decodeStoredRuntimeSettingsChecked(script.RuntimeSettings)
-		if issue := storedRuntimeSettingsIssue(fmt.Sprintf("group[%d]", index), groupRuntime, groupDecodeErr); issue != "" {
-			runtimeIssues = append(runtimeIssues, issue)
+		groupIssue := storedRuntimeSettingsIssue(fmt.Sprintf("group[%d]", index), groupRuntime, groupDecodeErr)
+		if groupIssue != "" {
+			runtimeIssues = append(runtimeIssues, groupIssue)
 		}
+		groupUnreadable = unusableStoredRuntimeRow(script.RuntimeSettings, groupUnreadable, groupIssue)
 		ref := ScenarioScriptRef{
 			Order: script.Order, Name: script.Name, ScriptID: script.ScriptID, Role: script.Role,
 			VUsers: script.VUsers, RampUp: script.RampUp, RampDown: script.RampDown,
@@ -502,8 +552,14 @@ func (tr *TestRunner) buildStoredScenarioFromPartsLocked(scenario *storage.Scena
 		}
 		refs = append(refs, ref)
 	}
-	for _, issue := range runtimeIssues {
-		slog.Warn("stored scenario runtime settings cannot be used; the scenario cannot run until they are saved again", "scenario_id", scenario.ID, "issue", issue)
+	issueFingerprint := ""
+	if len(runtimeIssues) > 0 {
+		issueFingerprint = storedScenarioRowFingerprint(scenario, runtimeIssues...)
+	}
+	if tr.storedRuntimeIssueLog.changed("issues", scenario.ID, issueFingerprint) {
+		for _, issue := range runtimeIssues {
+			slog.Warn("stored scenario runtime settings cannot be used; the scenario cannot run until they are saved again", "scenario_id", scenario.ID, "issue", issue)
+		}
 	}
 	derivedProjectID := ""
 	if singleProject {

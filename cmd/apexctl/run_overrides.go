@@ -1614,8 +1614,12 @@ func cliJSONValueGiven(raw json.RawMessage) bool {
 // that refuses the runtime overrides themselves: an unknown override_fields
 // path, a literal mixed with a secret reference, a redaction marker, a
 // reserved secret name, a service account's (or an unattributed actor's)
-// typed credential. Retrying will not help, so it exits 2; any other refusal
-// (a quota retry, a missing permission) keeps its usual classification.
+// typed credential, or a value the script with the overrides applied fails
+// validation on (group[0]: config.pacing.type must be ..., config.base_url
+// is empty, config.http.quic.KEY is not a script setting, build redaction
+// config: redaction rule[0] pattern is required). Retrying will not help, so
+// it exits 2; any other refusal (a quota retry, a missing permission) keeps
+// its usual classification.
 func runtimeOverrideCreateRefusal(status int, body string) bool {
 	if status != http.StatusBadRequest && status != http.StatusForbidden {
 		return false
@@ -1624,9 +1628,14 @@ func runtimeOverrideCreateRefusal(status int, body string) bool {
 	for _, marker := range []string{
 		"runtime override",
 		"runtime_settings",
+		"runtime settings",
 		"override_fields",
 		"cannot create project secrets from runtime credentials",
 		"runtime credentials cannot create project secrets",
+		// Script validation of the effective configuration names the field
+		// (config.FIELD) after the group ("group[0]: config.base_url ...").
+		": config.",
+		"build redaction config",
 	} {
 		if strings.Contains(lower, marker) {
 			return true

@@ -165,6 +165,17 @@ func (j *libraryImportJournal) recordScenario(before, after *StoredScenario, rem
 // or refusing the rollback. The returned notes name what must be re-entered.
 func (s *Server) libraryScenarioRollbackRequest(before, after *StoredScenario) (CreateScenarioRequest, []string) {
 	req := createScenarioRequestFromStored(before)
+	// A row this build cannot use is restored as it was stored. The write
+	// sends no row of its own for it, so it neither validates the row (an
+	// override path this build does not know is refused) nor rewrites it.
+	if len(req.unreadableRuntimeSettings) > 0 {
+		req.RuntimeSettings = nil
+	}
+	for i := range req.Groups {
+		if len(req.Groups[i].unreadableRuntimeSettings) > 0 {
+			req.Groups[i].RuntimeSettings = nil
+		}
+	}
 	if s != nil && s.runner != nil && s.runner.projectSecretStore != nil {
 		store := s.runner.projectSecretStore
 		projectID := normalizeProjectID(before.ProjectID)

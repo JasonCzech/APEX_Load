@@ -440,20 +440,23 @@ func assertJUnitNamesFollowRunEvidenceSetting(t *testing.T, redact bool) {
 // Console and JUnit text apexctl prints is not run evidence: its final pass is
 // the generic shape scrubber in both modes (docs/RUNTIME_SETTINGS_PARITY.md#apexctl-console-text-is-shape-scrubbed-in-both-modes).
 // An --env credential printed bare follows config.log.redact_run_evidence like
-// a script literal; the same value in a credential key=value pair, a URL query
-// credential or a JWT is hidden whatever the setting says.
+// a script literal, unless the value itself looks like a token (high entropy):
+// that, and the same value in a credential key=value pair, a URL query
+// credential or a JWT, is hidden whatever the setting says.
 func TestCLIConsoleTextShapeScrubsCredentialShapesInBothRedactionModes(t *testing.T) {
 	const envToken = "synth-cli-envtoken-7781"
+	const highEntropyToken = "Qx7vR2mK9pL4wZ8nT3bY6cH1sD5fJ0gA"
 	const jwt = "eyJhbGciOiJIUzI1NiJ9.eyJzdWIiOiJzeW50aC1jbGkifQ.c3ludGgtY2xpLXNpZ25hdHVyZQ"
 	raw := `{"name": "cli-console-shapes", "protocol": "http", "config": {"base_url": "https://api.example.test"}, "actions": [{"name": "home", "type": "request", "method": "GET", "target": "/"}]}`
 	for _, redact := range []bool{true, false} {
 		t.Run(fmt.Sprintf("redact_run_evidence=%t", redact), func(t *testing.T) {
 			path := writeTempScript(t, withRunEvidenceRedaction(t, raw, redact))
-			_, rc, err := loadScriptForCLIExecution(path, runArgs{env: map[string]string{"API_TOKEN": envToken}})
+			_, rc, err := loadScriptForCLIExecution(path, runArgs{env: map[string]string{"API_TOKEN": envToken, "SIGNING_KEY": highEntropyToken}})
 			if err != nil {
 				t.Fatalf("loadScriptForCLIExecution: %v", err)
 			}
 			assertCLILiteral(t, "bare --env value", scrubCLIText("request failed for "+envToken, rc), envToken, redact)
+			assertCLINeverLeaks(t, "bare high-entropy --env value", scrubCLIText("request failed for "+highEntropyToken, rc), highEntropyToken)
 			for label, line := range map[string]string{
 				"api_key query pair": "GET https://api.example.test/x?api_key=" + envToken + " failed",
 				"password pair":      "login refused: password=" + envToken,

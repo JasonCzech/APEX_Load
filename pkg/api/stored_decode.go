@@ -1,6 +1,7 @@
 package api
 
 import (
+	"bytes"
 	"encoding/json"
 	"fmt"
 	"strings"
@@ -98,14 +99,49 @@ func runtimeSettingsForStorage(rs *RuntimeSettingsOverride) any {
 }
 
 // storedRuntimeSettingsForRewrite boxes rs for storage like
-// runtimeSettingsForStorage, except that a record whose stored row could not
-// be read (rs is nil and unreadable holds that row) keeps the row as stored:
-// rewriting the record for another reason must not replace it with null.
+// runtimeSettingsForStorage, except that a record whose stored row this build
+// cannot use (unreadable holds that row as stored) keeps the row as stored
+// while the rewrite leaves it alone: rs is nil (the row could not be decoded,
+// or the write sent none), or rs is still exactly what the row decodes to (it
+// names an override path this build does not know, whose values decoding
+// dropped). Rewriting the record for another reason must not replace the row
+// with null or with this build's reading of it.
 func storedRuntimeSettingsForRewrite(rs *RuntimeSettingsOverride, unreadable json.RawMessage) any {
-	if rs == nil && len(unreadable) > 0 {
+	if len(unreadable) > 0 && (rs == nil || runtimeSettingsDecodeTo(unreadable, rs)) {
 		return append(json.RawMessage(nil), unreadable...)
 	}
 	return runtimeSettingsForStorage(rs)
+}
+
+// runtimeSettingsDecodeTo reports whether the stored row decodes to rs.
+func runtimeSettingsDecodeTo(row json.RawMessage, rs *RuntimeSettingsOverride) bool {
+	var decoded RuntimeSettingsOverride
+	if err := json.Unmarshal(row, &decoded); err != nil {
+		return false
+	}
+	want, err := json.Marshal(&decoded)
+	if err != nil {
+		return false
+	}
+	got, err := json.Marshal(rs)
+	return err == nil && bytes.Equal(got, want)
+}
+
+// unusableStoredRuntimeRow is the row as stored when storedRuntimeSettingsIssue
+// found it unusable, so a rewrite can keep it (see
+// storedRuntimeSettingsForRewrite); nil for a usable row.
+func unusableStoredRuntimeRow(stored any, unreadable json.RawMessage, issue string) json.RawMessage {
+	if issue == "" {
+		return nil
+	}
+	if len(unreadable) > 0 {
+		return unreadable
+	}
+	encoded, err := json.Marshal(stored)
+	if err != nil {
+		return nil
+	}
+	return encoded
 }
 
 // decodeStoredRuntimeSettings reads a stored runtime settings row, treating a

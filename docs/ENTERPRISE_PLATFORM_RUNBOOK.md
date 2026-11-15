@@ -341,9 +341,19 @@ only its own scenario: the scenario still loads and reloads with the rest of
 the library, its `runtime_settings_issues` lists each unusable row, the
 dashboard flags it "Runtime settings need repair", and runs and "Apply to
 groups" from it are refused with the reason until its runtime settings are
-saved again. Rewriting the scenario for another reason keeps the unusable row
-as stored. The runtime settings editor lists the paths it does not recognize
-and removes each one. A run row whose runtime settings cannot be decoded is
+saved again. Rewriting the scenario for another reason keeps each unusable
+row exactly as stored, values this build does not know included: the
+controller's own rewrites (the reference-key backfill), a save or authoring
+save that sends no runtime row for it (an undecodable row reads as none, so
+sending back what was read keeps it), a copy that sends none, and a library
+import rollback. A save
+that sends a row of its own replaces the stored one, which is how a row is
+repaired (an empty object `{}` clears it); a save that sends back a row naming
+a path this build does not know is refused with the path. A library export
+carries only what this build can read: an undecodable row exports as no
+runtime settings, and an unknown-path row without the values this build does
+not know, so repair the scenario before exporting it. The runtime settings
+editor lists the paths it does not recognize and removes each one. A run row whose runtime settings cannot be decoded is
 logged and cannot be restored for execution.
 
 Mixed-version generators: a generator built before the script-sourced

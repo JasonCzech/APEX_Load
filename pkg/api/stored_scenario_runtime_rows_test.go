@@ -3,6 +3,8 @@ package api
 import (
 	"bytes"
 	"encoding/json"
+	"log/slog"
+	"net/http"
 	"strings"
 	"testing"
 	"time"
@@ -99,6 +101,56 @@ func TestReloadKeepsOtherScenariosRunnableWhenOneRowNamesAnUnknownOverridePath(t
 	}
 }
 
+// Every reload rebuilds every scenario. An unusable stored row is logged once
+// when it is first seen and again only when the row changes, not on every
+// reload an HA sweep runs.
+func TestReloadLogsAnUnusableStoredRowOncePerChange(t *testing.T) {
+	server, records := newRuntimeOverrideTestServer(t)
+	server.runner.StoreScript(httpScript("script-a", "Script A"))
+	bad := storeRuntimeRowScenario(t, server, "From a newer build")
+	overwriteStoredGroupRuntime(t, records, bad.ID, map[string]any{
+		"kafka":           map[string]any{},
+		"override_fields": []any{"kafka.future_field"},
+	})
+
+	var logs bytes.Buffer
+	previous := slog.Default()
+	slog.SetDefault(slog.New(slog.NewTextHandler(&logs, &slog.HandlerOptions{Level: slog.LevelWarn})))
+	t.Cleanup(func() { slog.SetDefault(previous) })
+	count := func(message string) int { return strings.Count(logs.String(), message) }
+	const unusable = "the scenario cannot run until they are saved again"
+	const unprotected = "cannot be protected; the scenario loads as stored"
+
+	for reload := 1; reload <= 2; reload++ {
+		if err := server.runner.reloadStoredScenarios(); err != nil {
+			t.Fatalf("reload %d: %v", reload, err)
+		}
+	}
+	if got := count(unusable); got != 1 {
+		t.Fatalf("two reloads logged the unusable row %d times, want 1:\n%s", got, logs.String())
+	}
+	if got := count(unprotected); got != 1 {
+		t.Fatalf("two reloads logged the unprotectable row %d times, want 1:\n%s", got, logs.String())
+	}
+
+	// A changed row is news: the next reload logs it once more.
+	overwriteStoredGroupRuntime(t, records, bad.ID, map[string]any{
+		"kafka":           map[string]any{},
+		"override_fields": []any{"kafka.other_future_field"},
+	})
+	for reload := 1; reload <= 2; reload++ {
+		if err := server.runner.reloadStoredScenarios(); err != nil {
+			t.Fatalf("reload after change %d: %v", reload, err)
+		}
+	}
+	if got := count(unusable); got != 2 {
+		t.Fatalf("a changed unusable row was logged %d times in all, want 2:\n%s", got, logs.String())
+	}
+	if got := count(unprotected); got != 2 {
+		t.Fatalf("a changed unprotectable row was logged %d times in all, want 2:\n%s", got, logs.String())
+	}
+}
+
 // A stored row this build cannot decode (a string where an object belongs)
 // is reported, not read as "no override": the scenario cannot run, and a
 // rewrite of the scenario for another reason keeps the row as stored.
@@ -129,6 +181,196 @@ func TestUndecodableStoredScenarioRowIsReportedAndKeptOnRewrite(t *testing.T) {
 	}
 	if got := storedGroupRuntimeJSON(t, records, scenario.ID); !bytes.Equal(got, want) {
 		t.Fatalf("rewrite replaced the unreadable row: got %s, want %s", got, want)
+	}
+}
+
+// unusableRuntimeRowKinds are stored rows this build cannot use: one it
+// cannot decode, and one a newer build wrote naming an override path (and a
+// value) this build does not know.
+var unusableRuntimeRowKinds = []struct {
+	name        string
+	root, group map[string]any
+}{
+	{"undecodable",
+		map[string]any{"iterations": "not-a-number"},
+		map[string]any{"http": "not-an-object"}},
+	{"unknown override path",
+		map[string]any{"kafka": map[string]any{"future_field": "root"}, "override_fields": []any{"kafka.future_field"}},
+		map[string]any{"kafka": map[string]any{"future_field": "group"}, "override_fields": []any{"kafka.future_field"}}},
+}
+
+// storeUnusableRuntimeRows stores a scenario whose root and group runtime
+// rows are root and group, reloads it, and returns the loaded scenario with
+// the two rows as stored.
+func storeUnusableRuntimeRows(t *testing.T, server *Server, records storage.Store, root, group map[string]any) (*StoredScenario, []byte, []byte) {
+	t.Helper()
+	server.runner.StoreScript(httpScript("script-a", "Script A"))
+	scenario := storeRuntimeRowScenario(t, server, "Hand edited")
+	full, scripts, err := records.GetScenario(scenario.ID)
+	if err != nil {
+		t.Fatalf("GetScenario: %v", err)
+	}
+	full.RuntimeSettings = root
+	scripts[0].RuntimeSettings = group
+	if err := records.SaveScenario(full, scripts); err != nil {
+		t.Fatalf("SaveScenario: %v", err)
+	}
+	if err := server.runner.reloadStoredScenarios(); err != nil {
+		t.Fatalf("reload: %v", err)
+	}
+	server.runner.mu.RLock()
+	loaded := cloneStoredScenarioForReadLocked(server.runner.scenarios[scenario.ID])
+	server.runner.mu.RUnlock()
+	if len(loaded.RuntimeSettingsIssues) != 2 {
+		t.Fatalf("issues = %v, want the root and the group row", loaded.RuntimeSettingsIssues)
+	}
+	return loaded, storedRootRuntimeJSON(t, records, scenario.ID), storedGroupRuntimeJSON(t, records, scenario.ID)
+}
+
+func storedRootRuntimeJSON(t *testing.T, records storage.Store, scenarioID string) []byte {
+	t.Helper()
+	full, _, err := records.GetScenario(scenarioID)
+	if err != nil {
+		t.Fatalf("GetScenario: %v", err)
+	}
+	encoded, err := json.Marshal(full.RuntimeSettings)
+	if err != nil {
+		t.Fatal(err)
+	}
+	var decoded any
+	if err := json.Unmarshal(encoded, &decoded); err != nil {
+		t.Fatal(err)
+	}
+	canonical, _ := json.Marshal(decoded)
+	return canonical
+}
+
+func requireUnusableRowsKept(t *testing.T, server *Server, records storage.Store, scenarioID string, wantRoot, wantGroup []byte) {
+	t.Helper()
+	if got := storedRootRuntimeJSON(t, records, scenarioID); !bytes.Equal(got, wantRoot) {
+		t.Fatalf("root row = %s, want it kept as stored %s", got, wantRoot)
+	}
+	if got := storedGroupRuntimeJSON(t, records, scenarioID); !bytes.Equal(got, wantGroup) {
+		t.Fatalf("group row = %s, want it kept as stored %s", got, wantGroup)
+	}
+	scenario, ok := server.runner.GetScenario(scenarioID)
+	if !ok || len(scenario.RuntimeSettingsIssues) != 2 {
+		t.Fatalf("after the rewrite the scenario lists issues %v, want the two unusable rows", scenario.RuntimeSettingsIssues)
+	}
+}
+
+// The controller's own rewrites from the cached scenario (the reference-key
+// backfill, for example) store a row this build cannot use again unchanged,
+// including values of fields this build does not know.
+func TestCachedScenarioRewriteKeepsUnusableRuntimeRowsAsStored(t *testing.T) {
+	for _, kind := range unusableRuntimeRowKinds {
+		t.Run(kind.name, func(t *testing.T) {
+			server, records := newRuntimeOverrideTestServer(t)
+			loaded, wantRoot, wantGroup := storeUnusableRuntimeRows(t, server, records, kind.root, kind.group)
+			if err := records.SaveScenario(storedScenarioToStorage(loaded), storedScenarioRefsToStorage(loaded)); err != nil {
+				t.Fatalf("SaveScenario: %v", err)
+			}
+			if err := server.runner.reloadStoredScenarios(); err != nil {
+				t.Fatalf("reload: %v", err)
+			}
+			requireUnusableRowsKept(t, server, records, loaded.ID, wantRoot, wantGroup)
+		})
+	}
+}
+
+// A client save of an unrelated change that sends no runtime row (an
+// undecodable row reads as none) keeps the rows this build cannot use as
+// stored, on the plain save and on the authoring save.
+func TestScenarioSaveOfAnUnrelatedChangeKeepsUnusableRuntimeRows(t *testing.T) {
+	for _, kind := range unusableRuntimeRowKinds {
+		t.Run(kind.name, func(t *testing.T) {
+			server, records := newRuntimeOverrideTestServer(t)
+			loaded, wantRoot, wantGroup := storeUnusableRuntimeRows(t, server, records, kind.root, kind.group)
+			body := map[string]any{
+				"name": "Renamed", "duration": "1m", "scenario_mode": "vuser_driven",
+				"groups": []any{map[string]any{"name": "Group A", "script_id": "script-a", "vusers": 2}},
+			}
+			if response := authoringAPIRequest(t, server, http.MethodPut, "/api/v1/scenarios/"+loaded.ID, body, ""); response.Code != http.StatusOK {
+				t.Fatalf("plain save: %d %s", response.Code, response.Body.String())
+			}
+			requireUnusableRowsKept(t, server, records, loaded.ID, wantRoot, wantGroup)
+
+			_, tag, _ := requireScenarioAuthoringView(t, server, loaded.ID)
+			body["groups"] = []any{map[string]any{"name": "Group A", "script_id": "script-a", "vusers": 3}}
+			if response := authoringAPIRequest(t, server, http.MethodPut, "/api/v1/scenarios/"+loaded.ID, body, tag); response.Code != http.StatusOK {
+				t.Fatalf("authoring save: %d %s", response.Code, response.Body.String())
+			}
+			requireUnusableRowsKept(t, server, records, loaded.ID, wantRoot, wantGroup)
+			if scenario, _ := server.runner.GetScenario(loaded.ID); scenario.Scripts[0].VUsers != 3 {
+				t.Fatalf("the authoring save did not apply: vusers = %d", scenario.Scripts[0].VUsers)
+			}
+
+			// A save that sends a row of its own, even an empty one, replaces it.
+			body["runtime_settings"] = map[string]any{}
+			body["groups"] = []any{map[string]any{"name": "Group A", "script_id": "script-a", "vusers": 3, "runtime_settings": map[string]any{}}}
+			if response := authoringAPIRequest(t, server, http.MethodPut, "/api/v1/scenarios/"+loaded.ID, body, ""); response.Code != http.StatusOK {
+				t.Fatalf("repairing save: %d %s", response.Code, response.Body.String())
+			}
+			if scenario, _ := server.runner.GetScenario(loaded.ID); len(scenario.RuntimeSettingsIssues) != 0 {
+				t.Fatalf("a save with runtime rows of its own left issues %v", scenario.RuntimeSettingsIssues)
+			}
+			if _, err := server.runner.CreateTest(CreateTestRequest{ScenarioID: loaded.ID}); err != nil {
+				t.Fatalf("CreateTest after the repair: %v", err)
+			}
+		})
+	}
+}
+
+// A copy of the scenario (a create naming it as source_scenario_id) that
+// sends no runtime rows of its own carries the source's unusable rows as
+// stored, so the copy is flagged like its source instead of silently running
+// without them.
+func TestScenarioCopyKeepsTheSourcesUnusableRuntimeRows(t *testing.T) {
+	for _, kind := range unusableRuntimeRowKinds {
+		t.Run(kind.name, func(t *testing.T) {
+			server, records := newRuntimeOverrideTestServer(t)
+			source, wantRoot, wantGroup := storeUnusableRuntimeRows(t, server, records, kind.root, kind.group)
+			body := map[string]any{
+				"name": "Copy", "duration": "1m", "scenario_mode": "vuser_driven", "source_scenario_id": source.ID,
+				"groups": []any{map[string]any{"name": "Group A", "script_id": "script-a", "vusers": 1}},
+			}
+			response := authoringAPIRequest(t, server, http.MethodPost, "/api/v1/scenarios", body, "")
+			if response.Code != http.StatusCreated && response.Code != http.StatusOK {
+				t.Fatalf("copy: %d %s", response.Code, response.Body.String())
+			}
+			var copied StoredScenario
+			if err := json.Unmarshal(response.Body.Bytes(), &copied); err != nil {
+				t.Fatal(err)
+			}
+			requireUnusableRowsKept(t, server, records, copied.ID, wantRoot, wantGroup)
+		})
+	}
+}
+
+// A library import rollback restores the scenario as it was before the
+// import, rows this build cannot use included, instead of null or a refusal.
+func TestLibraryImportRollbackRestoresUnusableRuntimeRows(t *testing.T) {
+	for _, kind := range unusableRuntimeRowKinds {
+		t.Run(kind.name, func(t *testing.T) {
+			server, records := newRuntimeOverrideTestServer(t)
+			before, wantRoot, wantGroup := storeUnusableRuntimeRows(t, server, records, kind.root, kind.group)
+			imported := createScenarioRequestFromStored(before)
+			imported.RuntimeSettings = &RuntimeSettingsOverride{LogLevel: "info"}
+			imported.Groups[0].RuntimeSettings = &RuntimeSettingsOverride{LogLevel: "info"}
+			after, _, err := server.runner.UpdateScenario(before.ID, imported)
+			if err != nil {
+				t.Fatalf("import update: %v", err)
+			}
+			if len(after.RuntimeSettingsIssues) != 0 {
+				t.Fatalf("the import's rows left issues %v", after.RuntimeSettingsIssues)
+			}
+
+			req, _ := server.libraryScenarioRollbackRequest(before, after)
+			if _, err := server.runner.UpdateScenarioIfUnchanged(before.ID, req, after.UpdatedAt); err != nil {
+				t.Fatalf("rollback: %v", err)
+			}
+			requireUnusableRowsKept(t, server, records, before.ID, wantRoot, wantGroup)
+		})
 	}
 }
 

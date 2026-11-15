@@ -229,7 +229,10 @@ type TestRunner struct {
 	evidenceAcknowledgements sync.WaitGroup
 	// acknowledgedEvidence remembers which published evidence generators
 	// confirmed, so later commits of a run do not acknowledge it again.
-	acknowledgedEvidence  acknowledgedEvidenceSet
+	acknowledgedEvidence acknowledgedEvidenceSet
+	// storedRuntimeIssueLog logs each unusable stored scenario runtime row
+	// once per change of that row, not on every library reload.
+	storedRuntimeIssueLog storedRuntimeIssueLog
 	elasticPrepare        func(context.Context, storage.MonitorSource, *storage.ExpandedElasticConnectionSnapshot) error
 	prometheusPrepare     func(context.Context, storage.MonitorSource, *storage.PrometheusConnectionSnapshot, []analysis.MonitorRule) error
 	dynatracePrepare      func(context.Context, storage.MonitorSource, *storage.DynatraceConnectionSnapshot) error
@@ -1875,9 +1878,10 @@ type StoredScenario struct {
 	// paths of values the request's partial runtime rows held that their
 	// override_fields do not list. Those values were not stored.
 	IgnoredRuntimeFields []string `json:"ignored_runtime_fields,omitempty" openapi:"readonly"`
-	// unreadableRuntimeSettings is the root row as stored when it could not
-	// be decoded, kept so a rewrite of the scenario for another reason does
-	// not replace it with null.
+	// unreadableRuntimeSettings is the root row as stored when this build
+	// cannot use it (RuntimeSettingsIssues: it could not be decoded, or it
+	// names an override path this build does not know), kept so a rewrite of
+	// the scenario for another reason stores it again unchanged.
 	unreadableRuntimeSettings json.RawMessage
 }
 
@@ -1898,8 +1902,8 @@ type ScenarioScriptRef struct {
 	RuntimeSettings              *RuntimeSettingsOverride     `json:"runtime_settings,omitempty"`
 	Assignment                   *GeneratorAssignmentSettings `json:"assignment,omitempty"`
 	TransactionResponseTimeSLAMs *float64                     `json:"transaction_response_time_sla_ms,omitempty"`
-	// unreadableRuntimeSettings is the group row as stored when it could not
-	// be decoded (see StoredScenario.unreadableRuntimeSettings).
+	// unreadableRuntimeSettings is the group row as stored when this build
+	// cannot use it (see StoredScenario.unreadableRuntimeSettings).
 	unreadableRuntimeSettings json.RawMessage
 }
 
@@ -2653,6 +2657,9 @@ type CreateScenarioRequest struct {
 	// sealed leaf aside). Apply to groups and library import build their
 	// rows from stored content and leave it unset.
 	clientAuthoredRuntime bool
+	// unreadableRuntimeSettings carries the stored root row this build
+	// cannot use (see CreateGroupEntry.unreadableRuntimeSettings).
+	unreadableRuntimeSettings json.RawMessage
 }
 
 type GoalConfig = runcontract.GoalConfig
@@ -2820,6 +2827,10 @@ type CreateGroupEntry struct {
 	// literalRuntimeIdentities protects the run's root runtime settings as an
 	// execution plan entry's row (CreateTestRequest.planEntryRuntimeSettings).
 	literalRuntimeIdentities bool
+	// unreadableRuntimeSettings carries a stored group row this build cannot
+	// use into a scenario write built from the stored scenario (a library
+	// import rollback), so the write stores it again as it was.
+	unreadableRuntimeSettings json.RawMessage
 }
 
 type StartTestOptions struct {

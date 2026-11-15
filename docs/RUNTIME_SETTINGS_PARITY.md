@@ -14,7 +14,7 @@ This is the W3 evidence record for runtime settings parity across APEX Load's cu
 
 `POST /api/v1/scenarios/validate-load-model`, `POST /api/v1/tests/estimate`, `POST /api/v1/scenarios`, and `POST /api/v1/tests` use the same runtime review contract. Compatibility-only settings are surfaced as review warnings; settings that would silently mislead execution, such as browser `download_resources=recorded` without recorded-resource metadata, block save/run.
 
-Stored override paths: scenario, group, run and plan entry rows list the paths they override in `override_fields`, and every write path validates them. Renaming or removing a `ScriptConfig` JSON tag (or a map or section an override path names) therefore needs either an alias in `normalizeOneRuntimeOverrideField` (`pkg/api/runtime_overrides.go`) or a row migration in the same release: a stored row that still lists the old path otherwise makes its scenario refuse to run (`runtime_settings_issues`) until its runtime settings are saved again, and the runtime settings editor offers to remove the path.
+Stored override paths: scenario, group, run and plan entry rows list the paths they override in `override_fields`, and every write path validates them. Renaming or removing a `ScriptConfig` JSON tag (or a map or section an override path names) therefore needs either an alias in `normalizeOneRuntimeOverrideField` (`pkg/api/runtime_overrides.go`) or a row migration in the same release: a stored row that still lists the old path otherwise makes its scenario refuse to run (`runtime_settings_issues`) until its runtime settings are saved again, and the runtime settings editor offers to remove the path. Until then a rewrite of the scenario for another reason keeps such a row as stored; the [runbook](ENTERPRISE_PLATFORM_RUNBOOK.md) lists which writes keep it and which replace it.
 
 ## Runtime Override Rows
 
@@ -304,11 +304,14 @@ failure samples, reports and archives the engine writes follow it exactly. Text
 apexctl writes itself passes through the generic shape scrubber last, whatever
 the setting says: error and warning lines, the `Starting test` line,
 `apexctl script validate` and `apexctl script explain` output, `apexctl ci run`
-error messages, and the suite and script names in apexctl's JUnit report. A
-credential `key=value` pair, URL userinfo or query credential, JWT or
-high-entropy token in that text shows as `[REDACTED]`. Exact script literals and
-credential-like `--env` values printed bare follow the setting there too (shown
-when it is off), and secret-store values are always hidden. This text lands in
+error messages, and the suite and script names in apexctl's JUnit report. In
+both modes a credential `key=value` pair, URL userinfo or query credential, JWT
+or high-entropy token in that text shows as `[REDACTED]`, whatever its source.
+With the setting on, exact script literals and credential-like `--env` values
+are also hidden wherever they appear. With it off, such a value printed bare
+(not in one of those shapes) is shown, unless the value itself is a JWT or a
+high-entropy token, which the shape pass still hides. Secret-store values are
+always hidden. This text lands in
 shared CI logs and mixes script content with controller and transport error
 text that is not script-authored, so apexctl keeps the stricter pass for it.
 
