@@ -4,8 +4,8 @@ import { getCanonicalGroupForPath } from './runtime-settings/canonicalRuntimeTax
 import { runtimeSettingEffects } from './importRuntimeSettingNotes'
 import { RUN_EVIDENCE_REDACTION_LABEL } from './runEvidenceRedactionCopy'
 import {
- CANONICAL_RUNTIME_GROUPS,
- CANONICAL_RUNTIME_GROUP_IDS,
+ IMPORT_RUNTIME_GROUP_LABELS,
+ IMPORT_RUNTIME_GROUP_ID_BY_LABEL,
  fetchImportRuntimeFields,
  importRuntimeFields,
  mergeImportRuntimeFields,
@@ -47,7 +47,7 @@ describe('importRuntimeSettingsModel', () => {
    const id = getCanonicalGroupForPath(path)
    expect(id, path).not.toBeNull()
    // A path wins over a legacy row category, whatever the category says.
-   expect(CANONICAL_RUNTIME_GROUP_IDS[resolveCanonicalRuntimeGroup('Run logic', path)], path).toBe(id)
+   expect(IMPORT_RUNTIME_GROUP_ID_BY_LABEL[resolveCanonicalRuntimeGroup('Run logic', path)], path).toBe(id)
   }
   // A group the backend served still wins over the path.
   expect(resolveCanonicalRuntimeGroup('security_proxy_auth', 'config.http.max_redirects')).toBe('Security, proxy & auth')
@@ -61,7 +61,7 @@ describe('importRuntimeSettingsModel', () => {
  })
 
  it('defines the canonical 7-group taxonomy and resolves legacy category aliases', () => {
-  expect(CANONICAL_RUNTIME_GROUPS).toEqual([
+  expect(IMPORT_RUNTIME_GROUP_LABELS).toEqual([
    'Target & identity',
    'Run logic & pacing',
    'Think time',
@@ -70,7 +70,7 @@ describe('importRuntimeSettingsModel', () => {
    'Protocol behavior & session',
    'Errors, logging & diagnostics',
   ])
-  expect(Object.keys(CANONICAL_RUNTIME_GROUP_IDS)).toEqual([...CANONICAL_RUNTIME_GROUPS])
+  expect(Object.keys(IMPORT_RUNTIME_GROUP_ID_BY_LABEL)).toEqual([...IMPORT_RUNTIME_GROUP_LABELS])
   expect(resolveCanonicalRuntimeGroup('Run logic')).toBe('Run logic & pacing')
   expect(resolveCanonicalRuntimeGroup('Pacing')).toBe('Run logic & pacing')
   expect(resolveCanonicalRuntimeGroup('Think time')).toBe('Think time')
@@ -276,7 +276,7 @@ describe('importRuntimeSettingsModel', () => {
  it('shows all 7 canonical groups for non-LoadRunner HTTP and SOAP imports and scopes SOAP fields to protocol === soap', () => {
   const httpRows = runtimeSettingRows(makeScript('http'))['Additional APEX settings']
   const httpGroups = new Set(httpRows.map(row => row.group))
-  expect([...CANONICAL_RUNTIME_GROUPS].every(group => httpGroups.has(group))).toBe(true)
+  expect([...IMPORT_RUNTIME_GROUP_LABELS].every(group => httpGroups.has(group))).toBe(true)
   expect(httpRows.some(row => row.path?.startsWith('config.soap.'))).toBe(false)
 
   const soapRows = runtimeSettingRows(makeScript('soap'))['Additional APEX settings']

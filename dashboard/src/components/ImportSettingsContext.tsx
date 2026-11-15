@@ -4,9 +4,10 @@ import { ApiError, request } from '../hooks/apiClient'
 import type { ScriptDefinition, ThinkTimeConfig } from '../types/scripts'
 import type { EnterpriseArchiveFidelityReport, SecretBindingRequirement } from '../types/scriptImports'
 import type { ImportFinding } from './importReviewIssues'
-import { CANONICAL_RUNTIME_GROUP_IDS, readSetting, resolveCanonicalRuntimeGroup, type CanonicalRuntimeGroup } from './importRuntimeSettingsModel'
+import { IMPORT_RUNTIME_GROUP_ID_BY_LABEL, readSetting, resolveCanonicalRuntimeGroup, type CanonicalRuntimeGroup } from './importRuntimeSettingsModel'
 import { importRefusesRestoring } from './importSettingCredentialMaterial'
 import { parseLines } from './protocolRuntimeOptions'
+import { runtimeSelectOptionLabel } from './runtime-settings/scenarioOverrideOptions'
 import { canonicalThinkTimeType, thinkTimeConfigForType } from './thinkTimeConfig'
 import './ImportSettingsTables.css'
 
@@ -149,8 +150,8 @@ export function ImportSettingsProvider({ script, identity, disabled, onApplied, 
   const isCurrent = () => mounted.current && current.current === requestScope && requestInFlight.current === operation
   setBusy(true)
   const apiCategory =
-   category !== 'Think time' && category in CANONICAL_RUNTIME_GROUP_IDS
-    ? CANONICAL_RUNTIME_GROUP_IDS[category as CanonicalRuntimeGroup]
+   category !== 'Think time' && category in IMPORT_RUNTIME_GROUP_ID_BY_LABEL
+    ? IMPORT_RUNTIME_GROUP_ID_BY_LABEL[category as CanonicalRuntimeGroup]
     : category
   try {
    const result = await request<SettingsResult>('/scripts/import/settings', { method: 'POST', body: JSON.stringify({ script, category: apiCategory, changes }) })
@@ -250,7 +251,7 @@ export function SettingValue({ category, path, parameter, value, label, type = '
  return <label className="import-setting-input"><span className="sr-only">{label}</span>
   {clearOnly ? <span className="import-setting-value">{formatSettingValue(currentValue)}</span>
    : type === 'boolean' ? <select {...props} value={currentValue == null ? '' : String(currentValue)} onChange={e => change(e.target.value === '' ? null : e.target.value === 'true')}><option value="">Default</option><option value="true">Enabled</option><option value="false">Disabled</option></select>
-   : type === 'select' ? <select {...props} value={String(currentValue ?? '')} onChange={e => change(importedOption !== null && e.target.value === importedOption ? undefined : (e.target.value || null))}><option value="">Default</option>{preservedOption ? <option value={preservedOption}>{preservedOption} (imported)</option> : null}{nonEmptyOptions?.map(option => <option key={option} value={option}>{option.replace(/_/g, ' ')}</option>)}</select>
+   : type === 'select' ? <select {...props} value={String(currentValue ?? '')} onChange={e => change(importedOption !== null && e.target.value === importedOption ? undefined : (e.target.value || null))}><option value="">Default</option>{preservedOption ? <option value={preservedOption}>{preservedOption} (imported)</option> : null}{nonEmptyOptions?.map(option => <option key={option} value={option}>{runtimeSelectOptionLabel(path, option) ?? option.replace(/_/g, ' ')}</option>)}</select>
    : type === 'lines' ? <LinesSettingInput {...props} value={currentValue} onChange={change} />
    : <input {...props} type={type === 'number' || type === 'signed' ? 'number' : 'text'} min={type === 'number' ? 0 : undefined} step="any" value={String(currentValue ?? '')} placeholder="Default" onChange={e => change(e.target.value === '' ? null : type === 'number' || type === 'signed' ? Number(e.target.value) : e.target.value)} />}
   {credentialReference && <small className="import-settings-hint">{credentialReferenceHint(path)}</small>}

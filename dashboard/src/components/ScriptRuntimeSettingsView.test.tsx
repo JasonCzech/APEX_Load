@@ -173,7 +173,7 @@ describe('ScriptRuntimeSettingsView Java Vuser settings', () => {
       )
     })
 
-    expect(container.textContent).toContain('Java Env Settings')
+    expect(container.textContent).toContain('Java VUser settings')
     expect(container.textContent).toContain('Virtual Machine')
     expect(container.textContent).toContain('Class Loading')
     expect(container.textContent).toContain('Performance')
@@ -366,7 +366,7 @@ describe('ScriptRuntimeSettingsView Java Vuser settings', () => {
       )
     })
 
-    expect(container.textContent).not.toContain('Java Env Settings')
+    expect(container.textContent).not.toContain('Java VUser settings')
     expect(container.querySelector('input[aria-label="JDK Home"]')).toBeNull()
     expect(container.textContent).toContain('Base URL')
   })
@@ -1410,7 +1410,7 @@ describe('ScriptRuntimeSettingsView extracted protocol sections', () => {
     const secretPlaceholderInput = Array.from(container.querySelectorAll<HTMLInputElement>('input'))
       .find(input => input.closest('label')?.textContent?.includes('DSN project secret name'))
     const dsnInput = Array.from(container.querySelectorAll<HTMLInputElement>('input'))
-      .find(input => input.closest('label')?.textContent?.includes('DSN / Fixture'))
+      .find(input => input.closest('label')?.textContent?.includes('Database connection string (DSN)'))
     expect(secretPlaceholderInput?.placeholder).toBe('DB_DSN')
     expect(dsnInput?.placeholder).toBe(':memory: or file:testdb?mode=memory&cache=shared')
   })
@@ -1459,7 +1459,7 @@ describe('ScriptRuntimeSettingsView runtime tabs', () => {
     })
 
     expect(container.querySelector('[role="tablist"]')?.getAttribute('aria-orientation')).toBe('vertical')
-    const search = container.querySelector<HTMLInputElement>('.runtime-settings-search input')
+    const search = container.querySelector<HTMLInputElement>('[data-testid="runtime-settings-canonical-group-search"]')
     expect(search).toBeTruthy()
     act(() => {
       const setter = Object.getOwnPropertyDescriptor(HTMLInputElement.prototype, 'value')?.set
@@ -1470,6 +1470,39 @@ describe('ScriptRuntimeSettingsView runtime tabs', () => {
     expect(onSelectSection).not.toHaveBeenCalled()
     expect(container.querySelector('#runtime-settings-active-heading')?.textContent).toBe('Think Time')
     expect(container.querySelector('.runtime-settings-detail')?.getAttribute('aria-labelledby')).toBe('runtime-settings-active-heading')
+  })
+
+  it('filters the group rail and the section list from one search box that knows on-screen labels', () => {
+    const script: ScriptDefinition = {
+      name: 'Searched runtime script',
+      version: '1.0.0',
+      protocol: 'http',
+      config: { base_url: 'https://example.test' },
+      actions: [],
+    }
+    act(() => {
+      root.render(
+        <ScriptRuntimeSettingsView activeHTTPTransportTab="timeouts" activeSection="think" canEditProtocol={false} onSave={vi.fn()}
+          onSelectHTTPTransportTab={vi.fn()} onSelectSection={vi.fn()} onUpdateField={vi.fn()} onUpdateProtocol={vi.fn()}
+          saveDisabled={false} saving={false} script={script} />,
+      )
+    })
+    expect(container.querySelectorAll('input[type="search"]')).toHaveLength(1)
+    const search = container.querySelector<HTMLInputElement>('[data-testid="runtime-settings-canonical-group-search"]')!
+    const type = (value: string) => act(() => {
+      Object.getOwnPropertyDescriptor(HTMLInputElement.prototype, 'value')?.set?.call(search, value)
+      search.dispatchEvent(new Event('input', { bubbles: true }))
+    })
+    const sections = () => Array.from(container.querySelectorAll('.runtime-settings-tab-label')).map(label => label.textContent)
+    const pills = () => Array.from(container.querySelectorAll('[data-canonical-group]')).map(pill => pill.getAttribute('data-canonical-group'))
+    for (const query of ['Keep-alive', 'max connections', 'Bypass hosts']) {
+      type(query)
+      expect(sections(), query).toContain('HTTP Transport')
+      expect(pills().length, query).toBeGreaterThan(0)
+    }
+    type('max connections')
+    expect(pills()).toContain('transport_connections')
+    expect(sections()).not.toContain('Think Time')
   })
 })
 

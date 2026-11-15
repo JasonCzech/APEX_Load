@@ -19,13 +19,13 @@ describe('runtimeTimingIssues runtime semantics', () => {
   })
 
   it('flags gamma arrivals without a burstiness in (0, 1000], matching DSL validation', () => {
-    const gamma = (burstiness?: number) => config({ pacing: { type: 'tps', tps: 5, arrival_process: 'gamma', burstiness } as ScriptConfig['pacing'] })
+    const gamma = (burstiness?: number) => config({ pacing: { type: 'tps', tps: 5, arrival_process: 'gamma', burstiness } })
     const issue = 'Gamma arrivals need a burstiness above 0 and at most 1000.'
     expect(runtimeTimingIssues(gamma(undefined))).toContain(issue)
     expect(runtimeTimingIssues(gamma(0))).toContain(issue)
     expect(runtimeTimingIssues(gamma(1001))).toContain(issue)
     expect(runtimeTimingIssues(gamma(1))).not.toContain(issue)
-    expect(runtimeTimingIssues(config({ pacing: { type: 'tps', tps: 5, arrival_process: 'poisson' } as ScriptConfig['pacing'] }))).not.toContain(issue)
+    expect(runtimeTimingIssues(config({ pacing: { type: 'tps', tps: 5, arrival_process: 'poisson' } }))).not.toContain(issue)
   })
 
   it('canonicalizes workload_model like dsl.CanonicalWorkloadModel', () => {

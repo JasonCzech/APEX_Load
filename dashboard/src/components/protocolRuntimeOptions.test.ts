@@ -114,6 +114,9 @@ describe('parseOptionalInteger', () => {
 describe('kafkaRuntimeSummary', () => {
   it('summarizes mock, unconfigured and broker-backed Kafka', () => {
     expect(kafkaRuntimeSummary({ mock: true, brokers: ['b:9092'] })).toBe('Mock broker')
+    expect(kafkaRuntimeSummary({ brokers: ['b:9092'] })).toBe('1 broker · plaintext')
+    expect(kafkaRuntimeSummary({ profile: 'eventhubs', brokers: ['ns.servicebus.windows.net:9093'] })).toBe('1 broker · sasl_ssl')
+    expect(kafkaRuntimeSummary({ profile: 'eventhubs', security_protocol: 'ssl', brokers: ['b:9093'] })).toBe('1 broker · ssl')
     expect(kafkaRuntimeSummary(undefined)).toBe('Not configured')
     expect(kafkaRuntimeSummary({ brokers: ['a:9092', 'b:9092'], security_protocol: 'sasl_ssl' })).toBe('2 brokers · sasl_ssl')
     expect(kafkaRuntimeSummary({ brokers: ['a:9092'] })).toBe('1 broker · plaintext')

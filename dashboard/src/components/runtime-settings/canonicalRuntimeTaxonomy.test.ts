@@ -133,16 +133,25 @@ describe('canonicalRuntimeTaxonomy', () => {
     expect(getCanonicalRuntimeGroupsForProtocol('soap', 'import')).toHaveLength(7)
     expect(getCanonicalRuntimeGroupsForProtocol('browser', 'debug')).toHaveLength(7)
 
-    const databaseGroups = getCanonicalRuntimeGroupsForProtocol('database', 'author').map(g => g.id)
-    expect(databaseGroups).toEqual([
+    // A native protocol gets the security and session pills only when the
+    // catalog places some of its own settings there (database DSN and TLS,
+    // row limits); WebSocket has no security settings of its own.
+    expect(isCanonicalGroupSupportedForProtocol('security_proxy_auth', 'database')).toBe(true)
+    expect(isCanonicalGroupSupportedForProtocol('protocol_behavior_session', 'database')).toBe(true)
+    expect(getCanonicalGroupDestination('security_proxy_auth', 'database')).toEqual({ section: 'database' })
+    expect(getCanonicalGroupDestination('protocol_behavior_session', 'database')).toEqual({ section: 'database' })
+    const websocketGroups = getCanonicalRuntimeGroupsForProtocol('websocket', 'author').map(g => g.id)
+    expect(websocketGroups).toEqual([
       'target_identity',
       'run_logic_pacing',
       'think_time',
       'transport_connections',
+      'protocol_behavior_session',
       'errors_logging_diagnostics',
     ])
-    expect(isCanonicalGroupSupportedForProtocol('security_proxy_auth', 'database')).toBe(false)
-    expect(isCanonicalGroupSupportedForProtocol('protocol_behavior_session', 'database')).toBe(false)
+    expect(isCanonicalGroupSupportedForProtocol('security_proxy_auth', 'websocket')).toBe(false)
+    // A protocol with no runtime section of its own has nowhere to open them.
+    expect(isCanonicalGroupSupportedForProtocol('security_proxy_auth', 'sap_gui')).toBe(false)
   })
 
   it('maps sections, HTTP transport sub-tabs, and config paths to canonical groups', () => {

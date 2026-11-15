@@ -22,6 +22,9 @@ function catalogOptions(path: string): readonly string[] | undefined {
 const NOT_OFFERED: Record<string, string[]> = {
   'config.think_time.type': ['normal'],
   'config.run_logic.termination_mode': [''],
+  // The empty proxy mode and auth scheme are the editors' Inherit / explicit None.
+  'config.http.proxy_mode': [''],
+  'config.http.auth.type': [''],
 }
 
 describe('scenario override options parity with pkg/dsl', () => {

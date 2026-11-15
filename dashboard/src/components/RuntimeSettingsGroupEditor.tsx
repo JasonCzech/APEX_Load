@@ -7,7 +7,7 @@ import { handleTabKey } from './tabKeyboard'
 import { useId, useState, type ReactNode } from 'react'
 
 import { type RuntimeSettingsOverride, type ScenarioRuntimeSettingsDraft } from '../types'
-import { type ScriptActionDefinition, type ScriptConfig } from '../types/scripts'
+import { type PacingRateStage as ScriptPacingRateStage, type QuotaPacingConfig, type ScriptActionDefinition, type ScriptConfig } from '../types/scripts'
 import { inheritedPlaceholder as inh } from './runtimeFieldParsers'
 import {
   EMPTY_RUNTIME_DRAFT,
@@ -16,6 +16,7 @@ import {
   applyRuntimeOverrideDiff,
   applyRuntimeOverrideEdit,
   formatEffectiveRuntimeField,
+  formatProtocolSectionSummary,
   isFieldOverridden,
   isRuntimeProtocolSectionApplicable,
   RUNTIME_PROTOCOL_OVERRIDE_SECTIONS,
@@ -67,18 +68,20 @@ import {
 import AuthHostsField from './AuthHostsField'
 import SoapOverrideTab from './runtimeTabs/SoapOverrideTab'
 import { renderProtocolOverrideFields } from './runtimeTabs/ProtocolOverrideTab'
-import { PROTOCOL_OVERRIDE_TAB_LABELS } from './runtime-settings/protocolOverrideFieldSpecs'
+import { PROTOCOL_OVERRIDE_ENGINE_DEFAULTS, PROTOCOL_OVERRIDE_TAB_LABELS } from './runtime-settings/protocolOverrideFieldSpecs'
 import { type PartialRuntimeSettingsOverride, type RuntimeProtocolSectionKey } from '../types/runtimeSettings'
 import { canonicalPacingType, canonicalWorkloadModel } from './runtimeWorkspaceModel'
-import { scriptHasLLMActions, type HTTPTransportTabId, type RuntimeSettingsSectionId } from './scriptEditorRuntimeSettingsModel'
+import { formatScriptProtocolLabel, scriptHasLLMActions, type HTTPTransportTabId, type RuntimeSettingsSectionId } from './scriptEditorRuntimeSettingsModel'
 import { CanonicalRuntimeGroupRail } from './runtime-settings/CanonicalRuntimeGroupRail'
 import {
+  catalogFieldsForProtocol,
   getCanonicalGroupDestinationForPaths,
   getCanonicalGroupForSection,
   getRuntimeFieldLocation,
   getTlsMaxVersionHttp3Warning,
   isHttpLikeRuntimeProtocol,
   normalizeRuntimeProtocol,
+  type CanonicalCatalogFieldRef,
   type CanonicalRuntimeGroupId,
   type RuntimeValueProvenance,
 } from './runtime-settings/canonicalRuntimeTaxonomy'
@@ -93,9 +96,11 @@ import { provenanceLabel } from './runtime-settings/scenarioOverrideValues'
 import { RUN_EVIDENCE_REDACTION_LABEL, RUN_EVIDENCE_REDACTION_NOTE } from './runEvidenceRedactionCopy'
 import {
   ARRIVAL_PROCESS_OPTIONS,
+  AUTH_TYPE_OPTIONS,
   LOG_MAX_RESPONSE_BYTES,
   MAX_ARRIVAL_BURSTINESS,
   PACING_TYPE_OPTIONS,
+  PROXY_MODE_OPTIONS,
   RETRY_BACKOFF_OPTIONS,
   RETRY_ON_OPTIONS,
   TERMINATION_MODE_OPTIONS,
@@ -176,7 +181,7 @@ const FIELD_LABELS: Record<RuntimeFieldKey, string> = {
   web_runtime: 'Web runtime',
   browser_config: 'Browser config',
   browser_emulation: 'Browser emulation',
-  java_vuser: 'Java Env',
+  java_vuser: 'Java VUser',
 }
 
 const SUMMARY_FIELDS: RuntimeFieldKey[] = [
@@ -248,20 +253,8 @@ type PacingSettings = NonNullable<RuntimeSettingsOverride['pacing']>
 type SOAPSettings = NonNullable<ScenarioRuntimeSettingsDraft['soap']>
 
 /** Pacing fields the open-workload scheduler and LLM quota read (pkg/dsl PacingConfig). */
-interface PacingRateStage {
-  duration_seconds?: number
-  target_tps?: number
-  end_tps?: number
-}
-interface PacingQuota {
-  tpm?: number
-  rpm?: number
-  estimated_tokens_per_request?: number
-  burst_tokens?: number
-  default_tokens?: number
-  headroom_ratio?: number
-  adaptive_aimd?: boolean
-}
+type PacingRateStage = ScriptPacingRateStage
+type PacingQuota = QuotaPacingConfig
 type ExtendedPacing = Partial<PacingSettings> & {
   arrival_process?: string
   burstiness?: number
@@ -311,23 +304,6 @@ function inheritOptionLabel(options: ReadonlyArray<{ value: string; label: strin
   const wanted = inherited.trim().toLowerCase()
   return inheritLabel(options.find(option => option.value.toLowerCase() === wanted)?.label ?? inherited)
 }
-
-const PROXY_MODE_OPTIONS: ReadonlyArray<{ value: string; label: string }> = [
-  { value: 'none', label: 'None' },
-  { value: 'system', label: 'System' },
-  { value: 'pac', label: 'PAC script' },
-  { value: 'custom', label: 'Custom' },
-]
-
-/** Auth types a group can choose; "None" (the explicit empty value) is offered apart from these. */
-const AUTH_TYPE_OPTIONS: ReadonlyArray<{ value: string; label: string }> = [
-  { value: 'basic', label: 'Basic' },
-  { value: 'bearer', label: 'Bearer' },
-  { value: 'ntlm', label: 'NTLM' },
-  { value: 'negotiate', label: 'Negotiate (NTLM)' },
-  { value: 'negotiate_any', label: 'Any challenge (Basic, Digest, NTLM, Negotiate)' },
-  { value: 'digest', label: 'Digest' },
-]
 
 /** A typed timeout: 0 (or less) means "no timeout override" to every protocol, so it returns the field to inherited. */
 function timeoutPatchValue(raw: string): number | undefined {
@@ -1078,7 +1054,7 @@ export default function RuntimeSettingsGroupEditor({
     { id: 'browser_emulation', label: 'Browser Emulation', show: browserEmulationApplicable },
     { id: 'web_http', label: 'Web/HTTP', show: webRuntimeApplicable },
     { id: 'soap', label: 'SOAP', show: soapApplicable },
-    { id: 'java_env', label: 'Java Env', show: javaVuserApplicable },
+    { id: 'java_env', label: 'Java VUser', show: javaVuserApplicable },
     { id: 'websocket', label: PROTOCOL_OVERRIDE_TAB_LABELS.websocket, show: fieldApplicable('websocket') },
     ...RUNTIME_PROTOCOL_OVERRIDE_SECTIONS.map(section => ({ id: section, label: PROTOCOL_OVERRIDE_TAB_LABELS[section], show: protocolSectionApplicable(section) })),
   ]
@@ -1097,7 +1073,7 @@ export default function RuntimeSettingsGroupEditor({
     { root: 'web_runtime', label: 'Web/HTTP', applicable: webRuntimeApplicable },
     { root: 'results', label: 'Results', applicable: fieldApplicable('results') },
     { root: 'soap', label: 'SOAP', applicable: soapApplicable },
-    { root: 'java_vuser', label: 'Java Env', applicable: javaVuserApplicable },
+    { root: 'java_vuser', label: 'Java VUser', applicable: javaVuserApplicable },
     { root: 'websocket', label: 'WebSocket', applicable: fieldApplicable('websocket') },
     ...RUNTIME_PROTOCOL_OVERRIDE_SECTIONS.map(section => ({ root: section as string, label: PROTOCOL_OVERRIDE_TAB_LABELS[section], applicable: protocolSectionApplicable(section) })),
   ]
@@ -1134,6 +1110,15 @@ export default function RuntimeSettingsGroupEditor({
   const railGroupId: CanonicalRuntimeGroupId = railPinActive
     ? railPin.groupId
     : getCanonicalGroupForSection(TAB_SECTION[activeTab], activeTab === 'http_transport' ? HTTP_SUBTAB_TRANSPORT[httpSubTab] : undefined)
+  // Every protocol this mount spans contributes its catalog rows, so a native
+  // protocol override (kafka.topic on a scenario-wide mount) is counted on its
+  // pill and its on-screen label is searchable.
+  const railCatalogFields: CanonicalCatalogFieldRef[] = []
+  for (const protocol of new Set([railProtocol, ...scopeProtocols.map(protocol => normalizeRuntimeProtocol(protocol))])) {
+    for (const field of catalogFieldsForProtocol(protocol, 'scenario')) {
+      if (!railCatalogFields.some(existing => existing.path === field.path)) railCatalogFields.push(field)
+    }
+  }
   const railProvenance: Record<string, RuntimeValueProvenance> = {}
   for (const path of listedPaths) railProvenance[path] = groupProvenance
   const selectCanonicalGroup = (groupId: CanonicalRuntimeGroupId, focusPaths: string[]) => {
@@ -1217,7 +1202,7 @@ export default function RuntimeSettingsGroupEditor({
               {groups.map((group, groupIndex) => (
                 <option key={`${group.scriptId}-${groupIndex}`} value={groupIndex}>
                   {groupLabel(group, groupIndex)}
-                  {group.protocol ? ` · ${group.protocol}` : ''}
+                  {group.protocol ? ` · ${formatScriptProtocolLabel(group.protocol)}` : ''}
                 </option>
               ))}
             </select>
@@ -1229,7 +1214,7 @@ export default function RuntimeSettingsGroupEditor({
         <div className="form-hint" role="note" data-testid="runtime-stale-sections-notice">
           <p>
             Settings that no longer apply: {staleSections.map(section => section.label).join(', ')}.
-            {' '}{focusGroup.protocol && !(applicableProtocols && applicableProtocols.length > 0) ? `This group's ${focusGroup.protocol} script` : 'No group in this scope'} does not use them, so they have no effect on its runs.
+            {' '}{focusGroup.protocol && !(applicableProtocols && applicableProtocols.length > 0) ? `This group's ${formatScriptProtocolLabel(focusGroup.protocol)} script` : 'No group in this scope'} does not use them, so they have no effect on its runs.
           </p>
           <button type="button" className="link-button" onClick={removeStaleSections} data-testid="runtime-stale-sections-remove">
             Remove settings that no longer apply
@@ -1244,6 +1229,7 @@ export default function RuntimeSettingsGroupEditor({
         search={railSearch}
         onSearchChange={setRailSearch}
         onSelectGroup={selectCanonicalGroup}
+        catalogFields={railCatalogFields}
         provenance={railProvenance}
       />
 
@@ -1287,7 +1273,7 @@ export default function RuntimeSettingsGroupEditor({
                   return (
                     <tr key={field} className="runtime-override-row not-applicable">
                       <td>{FIELD_LABELS[field]}</td>
-                      <td colSpan={3}><span className="runtime-source-badge muted">Not applicable for {focusGroup.protocol || 'this'} protocol</span></td>
+                      <td colSpan={3}><span className="runtime-source-badge muted">Not applicable for {focusGroup.protocol ? formatScriptProtocolLabel(focusGroup.protocol) : 'this'} protocol</span></td>
                     </tr>
                   )
                 }
@@ -1300,6 +1286,24 @@ export default function RuntimeSettingsGroupEditor({
                     <td>
                       {fieldHasOverride(field) && (
                         <button type="button" className="link-button" onClick={() => clearField(field)} aria-label={`Clear ${FIELD_LABELS[field]} override`}>
+                          Clear
+                        </button>
+                      )}
+                    </td>
+                  </tr>
+                )
+              })}
+              {RUNTIME_PROTOCOL_OVERRIDE_SECTIONS.filter(protocolSectionApplicable).map(section => {
+                const summary = formatProtocolSectionSummary(section, groupOverride, scenarioDefault, scriptDefault)
+                const label = PROTOCOL_OVERRIDE_TAB_LABELS[section]
+                return (
+                  <tr key={section} className="runtime-override-row" data-testid={`runtime-summary-row-${section}`}>
+                    <td>{label}</td>
+                    <td>{summary.value}</td>
+                    <td><span className={`runtime-source-badge source-${summary.source}`}>{summarySourceLabel(summary.source)}</span></td>
+                    <td>
+                      {summary.groupPaths.length > 0 && (
+                        <button type="button" className="link-button" onClick={() => resetPaths(section)} aria-label={`Clear ${label} override`}>
                           Clear
                         </button>
                       )}
@@ -2598,7 +2602,7 @@ export default function RuntimeSettingsGroupEditor({
           <>
             {draft.java_vuser && (
               <div className="runtime-override-active-banner">
-                <span>Overriding the script's Java Env settings for this group.</span>
+                <span>Overriding the script's Java VUser settings for this group.</span>
                 <button type="button" className="link-button" onClick={() => clearField('java_vuser')}>
                   Clear override
                 </button>
@@ -2633,7 +2637,7 @@ export default function RuntimeSettingsGroupEditor({
       </div>
 
       {/* The callback interval keeps its compact row beside the tabs (the run settings dialog edits it there); the WebSocket tab holds the whole section. */}
-      {fieldApplicable('websocket') && activeTab !== 'websocket' && <label className="runtime-apply-row"><span>WebSocket callback interval (ms)</span><input className="settings-input" type="number" min={0} max={60000} value={draft.websocket?.callback_interval_ms ?? ''} placeholder={String(inheritedOverride?.websocket?.callback_interval_ms ?? 500)} onChange={event => editSection('websocket', { callback_interval_ms: event.target.value === '' ? undefined : Number(event.target.value) })} /></label>}
+      {fieldApplicable('websocket') && activeTab !== 'websocket' && <label className="runtime-apply-row"><span>{catalogLabel('websocket.callback_interval_ms')}</span><input className="settings-input" type="number" min={0} max={60000} value={draft.websocket?.callback_interval_ms ?? ''} placeholder={String(inheritedOverride?.websocket?.callback_interval_ms ?? PROTOCOL_OVERRIDE_ENGINE_DEFAULTS['websocket.callback_interval_ms'])} onChange={event => editSection('websocket', { callback_interval_ms: event.target.value === '' ? undefined : Number(event.target.value) })} /></label>}
       {applyPanelAvailable && (
       <div className="runtime-apply-row">
         <button type="button" className="btn btn-sm btn-secondary" onClick={() => setApplyOpen(open => !open)} disabled={groups.length < 2}>

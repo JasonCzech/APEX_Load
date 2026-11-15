@@ -201,7 +201,7 @@ describe('ScriptRuntimeSettingsView Browser Emulation', () => {
   it('hides the Playwright browser sub-tab for http scripts and keeps it for browser scripts', () => {
     render(httpScript(), { activeSection: 'http', activeHTTPTransportTab: 'browser' })
     const tabLabels = Array.from(container.querySelectorAll('.http-transport-tab')).map(el => el.textContent)
-    expect(tabLabels).not.toContain('Browser Emulation')
+    expect(tabLabels).not.toContain('Browser (Playwright)')
     // Stale hidden tab clamps to the first visible panel.
     expect(container.querySelector('#http-transport-panel-request-defaults')).toBeTruthy()
     expect(container.querySelector('#http-transport-panel-browser')).toBeFalsy()
@@ -210,7 +210,9 @@ describe('ScriptRuntimeSettingsView Browser Emulation', () => {
     root = createRoot(container)
     render(browserScript(), { activeSection: 'http', activeHTTPTransportTab: 'browser' })
     const browserTabLabels = Array.from(container.querySelectorAll('.http-transport-tab')).map(el => el.textContent)
-    expect(browserTabLabels).toContain('Browser Emulation')
+    expect(browserTabLabels).toContain('Browser (Playwright)')
+    expect(browserTabLabels).not.toContain('Browser Emulation')
+    expect(container.querySelector('#http-transport-panel-browser h5')?.textContent).toBe('Browser (Playwright)')
     expect(container.querySelector('#http-transport-panel-browser')).toBeTruthy()
     expect(container.textContent).toContain('Browser engine')
   })

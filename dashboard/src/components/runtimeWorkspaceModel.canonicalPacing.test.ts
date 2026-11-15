@@ -1,6 +1,6 @@
 import { describe, expect, it } from 'vitest'
 
-import type { ScriptConfig } from '../types/scripts'
+import type { PacingRateStage, ScriptConfig } from '../types/scripts'
 import { canonicalPacingType, exponentialThinkTimeStopMs, runtimeTimingIssues } from './runtimeWorkspaceModel'
 
 const config = (extra: Partial<ScriptConfig>): ScriptConfig => ({ base_url: '', ...extra }) as ScriptConfig
@@ -22,7 +22,7 @@ describe('open workload timing issue matches dsl.ValidateWorkloadSettingsIssues'
   })
 
   it('accepts tps 0 when a rate stage has a positive target_tps or end_tps', () => {
-    const withStages = (stages: unknown[]) => config({ run_logic: { workload_model: 'open' }, pacing: { type: 'tps', tps: 0, rate_stages: stages } as ScriptConfig['pacing'] })
+    const withStages = (stages: unknown[]) => config({ run_logic: { workload_model: 'open' }, pacing: { type: 'tps', tps: 0, rate_stages: stages as PacingRateStage[] } })
     expect(runtimeTimingIssues(withStages([{ duration: '1m', target_tps: 10 }]))).not.toContain(OPEN_ISSUE)
     expect(runtimeTimingIssues(withStages([{ duration: '1m', target_tps: 0, end_tps: 4 }]))).not.toContain(OPEN_ISSUE)
     expect(runtimeTimingIssues(withStages([{ duration: '1m', target_tps: 0, end_tps: 0 }]))).toContain(OPEN_ISSUE)

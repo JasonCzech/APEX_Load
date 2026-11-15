@@ -45,7 +45,7 @@ describe('EffectiveRuntimeSettingsView', () => {
     const orders = container.querySelector('[data-group-name="Orders"]')
     expect(orders).toBeTruthy()
     if (!orders) return
-    expect(orders.textContent).toContain('Orders · soap')
+    expect(orders.textContent).toContain('Orders · Web services (SOAP)')
     expect(Array.from(orders.querySelectorAll('[data-canonical-group] > h6')).map(heading => heading.textContent)).toEqual([
       'Target & identity',
       'Security, proxy & auth',

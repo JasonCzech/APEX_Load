@@ -242,7 +242,9 @@ export const CANONICAL_RUNTIME_GROUPS: readonly CanonicalRuntimeGroupDefinition[
       'TLS versions and certificates, single canonical HTTP proxy policy, HTTP authentication (including digest and NTLM) and challenge delay, and SOAP WS-Security.',
     defaultSectionId: 'http',
     defaultHttpTransportTab: 'tls',
-    sectionIds: ['http', 'soap'],
+    // A native protocol's section also holds its security settings (Kafka
+    // SASL, JMS TLS); the pill shows only when the catalog places some there.
+    sectionIds: ['http', 'soap', 'jms', 'kafka', 'eventhubs', 'websocket', 'grpc', 'database', 'network', 'appium', 'java_vuser'],
     httpTransportTabs: ['tls', 'proxy', 'authentication'],
     configPaths: [
       'http.tls',
@@ -286,7 +288,7 @@ export const CANONICAL_RUNTIME_GROUPS: readonly CanonicalRuntimeGroupDefinition[
       'Request defaults, redirects, cookie and session cache policies, SOAP envelope and faults, browser emulation cache, Web HTTP/HTML compatibility, native service bindings, and JMeter import context.',
     defaultSectionId: 'http',
     defaultHttpTransportTab: 'request_defaults',
-    sectionIds: ['http', 'soap', 'browser_emulation', 'web_runtime'],
+    sectionIds: ['http', 'soap', 'browser_emulation', 'web_runtime', 'jms', 'kafka', 'eventhubs', 'websocket', 'grpc', 'database', 'network', 'appium', 'java_vuser'],
     httpTransportTabs: ['request_defaults', 'session_cache', 'browser'],
     configPaths: [
       'http.accept_encoding',
@@ -407,7 +409,11 @@ export function isCanonicalGroupSupportedForProtocol(
     return true
   }
   if (groupId === 'security_proxy_auth' || groupId === 'protocol_behavior_session') {
-    return false
+    // A native protocol's own section holds its security and session settings
+    // (Kafka SASL, database DSN); the pill shows when the catalog places some
+    // of the protocol's settings in this group, and opens that section.
+    return getNativeTransportSectionForProtocol(normalized) !== null
+      && RUNTIME_CONFIG_FIELDS.some(field => field.group === groupId && field.scopes.includes(mode) && field.protocols.includes(normalized))
   }
   if (groupId === 'transport_connections') {
     // A protocol without its own runtime transport section has nowhere for
@@ -534,15 +540,19 @@ export function getCanonicalGroupDestination(
       const nativeSection = getNativeTransportSectionForProtocol(normalized)
       return nativeSection ? { section: nativeSection } : { section: 'script_config' }
     }
-    case 'security_proxy_auth':
+    case 'security_proxy_auth': {
       // WS-Security exists only in the SOAP section; HTTP TLS, proxy and auth
       // stay one tab away in the HTTP section.
       if (normalized === 'soap') {
         return { section: 'soap' }
       }
-      return { section: 'http', httpTransportTab: 'tls' }
-    case 'protocol_behavior_session':
-      return { section: 'http', httpTransportTab: 'request_defaults' }
+      const nativeSection = isHttpLikeRuntimeProtocol(normalized) ? null : getNativeTransportSectionForProtocol(normalized)
+      return nativeSection ? { section: nativeSection } : { section: 'http', httpTransportTab: 'tls' }
+    }
+    case 'protocol_behavior_session': {
+      const nativeSection = isHttpLikeRuntimeProtocol(normalized) ? null : getNativeTransportSectionForProtocol(normalized)
+      return nativeSection ? { section: nativeSection } : { section: 'http', httpTransportTab: 'request_defaults' }
+    }
     case 'errors_logging_diagnostics':
       return { section: 'errors' }
   }
@@ -655,6 +665,15 @@ const RUNTIME_FIELD_LOCATIONS: ReadonlyArray<[string, RuntimeFieldLocation]> = [
   ['browser_emulation', { section: 'browser_emulation' }],
   ['web_runtime', { section: 'web_runtime' }],
   ['kafka', { section: 'kafka' }],
+  ['jms', { section: 'jms' }],
+  ['eventhubs', { section: 'eventhubs' }],
+  ['websocket', { section: 'websocket' }],
+  ['grpc', { section: 'grpc' }],
+  ['database', { section: 'database' }],
+  ['network', { section: 'network' }],
+  ['appium', { section: 'appium' }],
+  ['java_http', { section: 'java_http' }],
+  ['java_vuser', { section: 'java_vuser' }],
   ['browser', { section: 'http', httpTransportTab: 'browser' }],
   // HTTP transport tabs (HttpRequestDefaultsEditor, HTTPReplayPolicyFields).
   ['http.user_agent', { section: 'http', httpTransportTab: 'request_defaults' }],

@@ -11,6 +11,23 @@ import {
 // Search and override grouping behind the canonical runtime settings rail.
 
 /**
+ * Folds a search query or candidate text so on-screen labels and config
+ * paths compare alike: lowercase, with hyphens, underscores, dots and slashes
+ * read as spaces ("Keep-alive" and "http.keep_alive" both read "keep alive").
+ */
+export function normalizeRuntimeSearchText(text: string): string {
+  return text.toLowerCase().replace(/[-_./]+/g, ' ').replace(/\s+/g, ' ').trim()
+}
+
+/** Whether every word of the query appears in one of the texts (word prefixes count: "max" finds "maximum"). */
+export function runtimeSearchMatches(query: string, ...texts: string[]): boolean {
+  const terms = normalizeRuntimeSearchText(query).split(' ').filter(Boolean)
+  if (terms.length === 0) return true
+  const haystack = texts.map(normalizeRuntimeSearchText).join(' ')
+  return terms.every(term => haystack.includes(term))
+}
+
+/**
  * The config paths of a group that a rail search hits by path or catalog
  * label. A path counts for the group it resolves to (catalog first), so a
  * pill is never credited with a field the catalog places elsewhere.
@@ -20,8 +37,7 @@ export function canonicalGroupSearchFieldMatches(
   query: string,
   catalogFields?: readonly CanonicalCatalogFieldRef[],
 ): string[] {
-  const needle = query.trim().toLowerCase()
-  if (!needle) {
+  if (!normalizeRuntimeSearchText(query)) {
     return []
   }
   const candidates: Array<{ path: string; label: string }> = group.configPaths.map(path => ({ path, label: '' }))
@@ -32,7 +48,7 @@ export function canonicalGroupSearchFieldMatches(
   }
   const matches: string[] = []
   for (const { path, label } of candidates) {
-    if (!path.toLowerCase().includes(needle) && !label.toLowerCase().includes(needle)) continue
+    if (!runtimeSearchMatches(query, path, label)) continue
     if (getCanonicalGroupForPath(path, catalogFields) !== group.id) continue
     if (!matches.includes(path)) matches.push(path)
   }
@@ -45,14 +61,13 @@ export function canonicalGroupMatchesSearch(
   query: string,
   catalogFields?: readonly CanonicalCatalogFieldRef[],
 ): boolean {
-  const needle = query.trim().toLowerCase()
-  if (!needle) {
+  if (!normalizeRuntimeSearchText(query)) {
     return true
   }
-  if ([group.label, group.description].some(text => text.toLowerCase().includes(needle))) {
+  if (runtimeSearchMatches(query, group.label) || runtimeSearchMatches(query, group.description)) {
     return true
   }
-  return canonicalGroupSearchFieldMatches(group, needle, catalogFields).length > 0
+  return canonicalGroupSearchFieldMatches(group, query, catalogFields).length > 0
 }
 
 /** Override-provenance paths per canonical group. */

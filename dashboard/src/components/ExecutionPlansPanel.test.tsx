@@ -1292,7 +1292,7 @@ describe('ExecutionPlansPanel', () => {
       if (!tab) throw new Error('Error Handling tab not found')
       await act(async () => tab.click())
       await flush()
-      const label = Array.from(dialog.querySelectorAll('label')).find(candidate => candidate.querySelector('span')?.textContent === 'WebSocket callback interval (ms)')
+      const label = Array.from(dialog.querySelectorAll('label')).find(candidate => candidate.querySelector('span')?.textContent === 'Callback dispatch interval (ms)')
       await act(async () => setValue(label?.querySelector('input') ?? null, '250'))
       await clickIn(dialog, 'Apply to entry')
       const saved = await savePlan()

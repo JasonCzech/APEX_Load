@@ -267,9 +267,9 @@ describe('RuntimeSettingsGroupEditor', () => {
         />,
       )
     })
-    expect(tabLabels()).toContain('Java Env')
+    expect(tabLabels()).toContain('Java VUser')
 
-    clickTab('Java Env')
+    clickTab('Java VUser')
     // Imported VM parameters are listed together so they can be compared,
     // rather than hidden one at a time behind a single-select picker.
     const importedParameters = container.querySelector('[aria-label="Imported VM parameters"]')
@@ -299,7 +299,7 @@ describe('RuntimeSettingsGroupEditor', () => {
         />,
       )
     })
-    expect(tabLabels()).not.toContain('Java Env')
+    expect(tabLabels()).not.toContain('Java VUser')
   })
 
   it('shows matrix-gated rows in the Summary table (http applies, browser_config does not, for an http group)', () => {

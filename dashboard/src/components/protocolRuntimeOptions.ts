@@ -1,4 +1,5 @@
 import type { KafkaConfig } from '../types/scripts'
+import { isKafkaEventHubsProfile, KAFKA_EVENTHUBS_PROFILE_DEFAULTS } from './runtime-settings/protocolOverrideFieldSpecs'
 
 /**
  * Select options and config-patch helpers for the native protocol sections of
@@ -327,5 +328,8 @@ export function kafkaRuntimeSummary(kafka: AuthorKafkaConfig | undefined): strin
   if (kafka?.mock) return 'Mock broker'
   const brokers = kafka?.brokers?.length ?? 0
   if (brokers === 0) return 'Not configured'
-  return `${brokers} ${brokers === 1 ? 'broker' : 'brokers'} · ${kafka?.security_protocol || 'plaintext'}`
+  // An unset security protocol runs as the profile's default (SASL_SSL on the
+  // eventhubs profile), the value the field below shows.
+  const defaultSecurity = isKafkaEventHubsProfile(kafka?.profile) ? KAFKA_EVENTHUBS_PROFILE_DEFAULTS.security_protocol : 'plaintext'
+  return `${brokers} ${brokers === 1 ? 'broker' : 'brokers'} · ${kafka?.security_protocol || defaultSecurity}`
 }

@@ -32,6 +32,7 @@ import {
   effectiveRuntimeFieldValue,
 } from './groupRuntimeSettingsModel'
 import { normalizeRuntimeProtocol } from './runtime-settings/canonicalRuntimeTaxonomy'
+import { formatScriptProtocolLabel } from './scriptEditorRuntimeSettingsModel'
 import { PROTOCOL_OVERRIDE_TAB_LABELS } from './runtime-settings/protocolOverrideFieldSpecs'
 import { editorRuntimeFieldLabel } from './runtime-settings/effectiveRuntimeSummaryModel'
 import {
@@ -72,7 +73,7 @@ const FIELD_SUMMARY_LABELS: Record<(typeof COMMAND_CENTER_PATCH_FIELD_KEYS)[numb
   web_runtime: 'Web runtime',
   browser_config: 'Browser config',
   browser_emulation: 'Browser emulation',
-  java_vuser: 'Java Env',
+  java_vuser: 'Java VUser',
   soap: 'SOAP',
   kafka: PROTOCOL_OVERRIDE_TAB_LABELS.kafka,
   jms: PROTOCOL_OVERRIDE_TAB_LABELS.jms,
@@ -534,7 +535,7 @@ export default function GroupRuntimeSettingsDialog({ testId, groupName, onClose,
             <h2 id={titleId} className="panel-title">Runtime Settings — {groupName}</h2>
             <p className="editor-dialog-subtitle">
               {view?.script_name ? `${view.script_name} · ` : ''}
-              {view?.protocol ? `${view.protocol} · ` : ''}
+              {view?.protocol ? `${formatScriptProtocolLabel(view.protocol)} · ` : ''}
               {view ? `run ${view.ref_key || view.test_id}` : 'Loading run details…'}
             </p>
           </div>

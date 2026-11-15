@@ -3,7 +3,7 @@ import javaHTTPValidationSource from '../../../pkg/dsl/catalog_java_http_validat
 import contractFields from '../../../pkg/api/import_settings_fields.json'
 import { RUNTIME_CONFIG_FIELDS } from '../types/generated/runtimeConfigCatalog'
 import {
- CANONICAL_RUNTIME_GROUP_IDS,
+ IMPORT_RUNTIME_GROUP_ID_BY_LABEL,
  IMPORT_CLEAR_ONLY_PATHS,
  IMPORT_NARROWED_SELECT_PATHS,
  importRuntimeFields,
@@ -41,7 +41,7 @@ const contractByPath = new Map((contractFields as Array<{ path: string; options?
 // Settings DSL validation rejects whenever they hold a value: the editor offers
 // them clear-only (a stored value can be removed), never as typed entry.
 const validationRejectedPaths = Array.from(javaHTTPValidationSource.matchAll(/"(config\.java_http\.[a-z_]+) is not supported by embedded java_http"/g), match => match[1]).sort()
-const resolvedGroupId = (path: string) => CANONICAL_RUNTIME_GROUP_IDS[resolveCanonicalRuntimeGroup('HTTP', path)]
+const resolvedGroupId = (path: string) => IMPORT_RUNTIME_GROUP_ID_BY_LABEL[resolveCanonicalRuntimeGroup('HTTP', path)]
 
 // Fixed values DSL validation accepts (pkg/dsl/validate.go validateWebRuntime*)
 // for selects the import editor offers. The Go catalog declares the web runtime

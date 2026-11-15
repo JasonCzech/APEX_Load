@@ -119,7 +119,7 @@ describe('RuntimeSettingsEditor', () => {
     expect(warning?.textContent).toContain('HTTP/3 (QUIC) requires TLS 1.3')
   })
 
-  it('filters out HTTP/SOAP-only groups for native database protocol scripts', () => {
+  it('offers a database script the groups its catalog settings sit in and opens its own section from them', () => {
     act(() => {
       root.render(
         <RuntimeSettingsEditor
@@ -140,13 +140,25 @@ describe('RuntimeSettingsEditor', () => {
     const groupIds = Array.from(rail?.querySelectorAll('button') || []).map(pill =>
       pill.getAttribute('data-canonical-group'),
     )
+    // The DSN and TLS settings are security settings and the row and
+    // transaction limits session settings in the catalog; both open the
+    // Database section, which holds them.
     expect(groupIds).toEqual([
       'target_identity',
       'run_logic_pacing',
       'think_time',
       'transport_connections',
+      'security_proxy_auth',
+      'protocol_behavior_session',
       'errors_logging_diagnostics',
     ])
+    act(() => {
+      pill('security_proxy_auth')?.click()
+    })
+    expect(container.querySelector('#runtime-settings-active-heading')?.textContent).toBe(
+      'Database Runtime',
+    )
+    expect(pill('security_proxy_auth')?.getAttribute('aria-pressed')).toBe('true')
 
     const transportPill = container.querySelector<HTMLButtonElement>(
       '[data-testid="runtime-settings-canonical-group-transport_connections"]',

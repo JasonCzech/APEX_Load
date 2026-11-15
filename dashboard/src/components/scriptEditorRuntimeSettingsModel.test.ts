@@ -437,7 +437,7 @@ describe('scriptEditorRuntimeSettingsModel', () => {
     })
     expect(getImportedRuntimeSectionId('unknown')).toBeNull()
     expect(formatRuntimeSettingStatusLabel('compatibility_only')).toBe('Compatibility-only')
-    expect(formatScriptProtocolLabel('java_vuser')).toBe('Java Vuser')
+    expect(formatScriptProtocolLabel('java_vuser')).toBe('Java VUser')
   })
 })
 

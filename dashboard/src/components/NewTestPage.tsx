@@ -1,4 +1,5 @@
 import RunPolicySelector from './analysisPolicies/RunPolicySelector'
+import { runtimeConfigFieldDisplayLabel } from '../types/generated/runtimeConfigCatalog'
 import { cloneRunPolicySelections, runPolicySelectionProblem, type RunAnalysisPolicySelections } from './analysisPolicies/runPolicySelection'
 import { countLabel as formatCount } from '../utils/numberFormat'
 import { validateGoalConfig } from './goalConfigValidation'
@@ -2630,7 +2631,7 @@ export default function NewTestPage({ activeApplication: workspaceApplication, a
                 onValueChange={multiplier => updateThinkConfig({ multiplier })}
               />
               <label>
-                <span>Cap (ms, 0 = none)</span>
+                <span>{runtimeConfigFieldDisplayLabel('think_time.limit_ms')}</span>
                 <input className="settings-input" type="number" min="0" value={defaultEditDraft.thinkTimeConfig?.limit_ms ?? 0} onChange={event => updateThinkConfig({ limit_ms: Number(event.target.value) })} />
               </label>
             </>
@@ -4502,7 +4503,7 @@ export default function NewTestPage({ activeApplication: workspaceApplication, a
                           }))}
                         />
                         <label className={changedFieldClass(groupEditChanges.think_time)}>
-                          <span>Think time cap (ms) <ChangedBadge changed={groupEditChanges.think_time} /></span>
+                          <span>{runtimeConfigFieldDisplayLabel('think_time.limit_ms')} <ChangedBadge changed={groupEditChanges.think_time} /></span>
                           <input className="settings-input" type="number" min="0" value={groupEditDraft.thinkTimeConfig.limit_ms ?? 0} onChange={event => setGroupEditDraft(prev => ({ ...prev, thinkTimeConfig: { ...prev.thinkTimeConfig!, limit_ms: Number(event.target.value) } }))} />
                         </label>
                       </>

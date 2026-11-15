@@ -1276,15 +1276,15 @@ describe('TestHub', () => {
     await clickScenarioSettingsSection('Advanced settings')
     const assurance = () => container.querySelector('[data-testid="pre-run-assurance"]')!
     const flagSelect = (label: string) => assurance().querySelector<HTMLSelectElement>(`select[aria-label="${label}"]`)!
-    expect(flagSelect('Continue on action errors').value).toBe('')
-    expect(flagSelect('Continue on action errors').options[0].textContent).toBe('Inherit (on unless a script disables it)')
-    expect(flagSelect('Snapshot on error').value).toBe('')
-    await act(async () => setSelectValue(flagSelect('Continue on action errors'), 'false'))
-    await act(async () => setSelectValue(flagSelect('Snapshot on error'), 'true'))
-    expect(flagSelect('Snapshot on error').closest('.scenario-option-card')?.classList.contains('selected')).toBe(true)
+    expect(flagSelect('Continue iteration on action error').value).toBe('')
+    expect(flagSelect('Continue iteration on action error').options[0].textContent).toBe('Inherit (on unless a script disables it)')
+    expect(flagSelect('Capture exchange snapshot on error').value).toBe('')
+    await act(async () => setSelectValue(flagSelect('Continue iteration on action error'), 'false'))
+    await act(async () => setSelectValue(flagSelect('Capture exchange snapshot on error'), 'true'))
+    expect(flagSelect('Capture exchange snapshot on error').closest('.scenario-option-card')?.classList.contains('selected')).toBe(true)
     // Back to inherit: the flag leaves the row instead of being pinned false.
-    await act(async () => setSelectValue(flagSelect('Snapshot on error'), ''))
-    expect(flagSelect('Snapshot on error').value).toBe('')
+    await act(async () => setSelectValue(flagSelect('Capture exchange snapshot on error'), ''))
+    expect(flagSelect('Capture exchange snapshot on error').value).toBe('')
     await clickButton('Save scenario')
     await flushPromises()
     const payload = apiMock.createScenario.mock.calls[0][0] as { runtime_settings?: { error_handling?: Record<string, unknown>; override_fields?: string[] } }
@@ -2169,7 +2169,7 @@ describe('TestHub', () => {
     expect(container.querySelectorAll('.closed-vuser-phase-preview tbody tr')).toHaveLength(2)
     expect(findControlByLabel<HTMLSelectElement>(container, 'Scenario Mode', 'select')).toBeUndefined()
     await clickScenarioSettingsSection('Advanced settings')
-    for (const assurance of ['Script shakeout gate', 'Resource baseline windows', 'Continue on action errors', 'Snapshot on error']) {
+    for (const assurance of ['Script shakeout gate', 'Resource baseline windows', 'Continue iteration on action error', 'Capture exchange snapshot on error']) {
       expect(container.textContent).toContain(assurance)
     }
     await clickScenarioSettingsSection('Run phases')
@@ -4359,7 +4359,7 @@ describe('TestHub', () => {
     await clickScenarioSettingsSection('Advanced settings')
     expect(container.textContent).toContain('Pre-run assurance')
     expect(container.textContent).toContain('Script shakeout gate')
-    expect(container.textContent).toContain('Snapshot on error')
+    expect(container.textContent).toContain('Capture exchange snapshot on error')
 
     await clickButton('Save scenario')
     await flushPromises()

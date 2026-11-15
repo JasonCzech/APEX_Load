@@ -16,7 +16,7 @@ import { useId, useState, type InputHTMLAttributes, type ReactNode } from 'react
 
 import type { TransactionSLARule } from '../types/goals'
 import { runtimeConfigFieldDisplayLabel } from '../types/generated/runtimeConfigCatalog'
-import type { ScriptActionDefinition, ScriptDefinition, ScriptConfig } from '../types/scripts'
+import type { QuotaPacingConfig, ScriptActionDefinition, ScriptDefinition, ScriptConfig } from '../types/scripts'
 import { validateGoalConfig } from './goalConfigValidation'
 import { useBrowserEmulationCatalog } from '../hooks/useBrowserEmulationCatalog'
 import { jmsProviderForProtocol } from './scriptEditorHelpers'
@@ -86,7 +86,10 @@ import { HTTPQUICSettingsFields } from './HTTPQUICSettingsFields'
 import { http3PolicyIssues, patchQUICConfig, quicPanelDisabledReason } from './httpQUICModel'
 import {
   RuntimeSettingsEditor,
+  catalogFieldsForProtocol,
+  getRuntimeFieldLocation,
   getTlsMaxVersionHttp3Warning,
+  runtimeSearchMatches,
   hasIgnoredSoapConfigOnHttpScript,
   hasReadOnlyScheduleCompatibility,
   type RuntimeSettingsEditorMode,
@@ -94,6 +97,7 @@ import {
 import { formatPacingTiming } from './runtimeTiming'
 import SecondsFromMillisecondsInput from './SecondsFromMillisecondsInput'
 import { RUN_EVIDENCE_REDACTION_LABEL, RUN_EVIDENCE_REDACTION_NOTE } from './runEvidenceRedactionCopy'
+import { AUTH_TYPE_OPTIONS, PROXY_MODE_OPTIONS } from './runtime-settings/scenarioOverrideOptions'
 import HttpRequestDefaultsEditor, {
   SocketCompatibilityPanel,
   type HTTPRuntimeActionType,
@@ -235,6 +239,8 @@ export interface ScriptRuntimeSettingsViewProps {
   hideSave?: boolean
   embeddedInCanonicalEditor?: boolean
   editorMode?: RuntimeSettingsEditorMode
+  /** The canonical editor's settings search, when this view is embedded in it. */
+  search?: string
   activeHTTPTransportTab: HTTPTransportTabId
   activeSection: RuntimeSettingsSectionId
   canEditProtocol?: boolean
@@ -252,33 +258,10 @@ export interface ScriptRuntimeSettingsViewProps {
   script: ScriptDefinition
 }
 
-interface ExtendedQuotaPacingConfig {
-  tpm?: number
-  rpm?: number
-  estimated_tokens_per_request?: number
-  burst_tokens?: number
-  adaptive_aimd?: boolean
-  default_tokens?: number
-  headroom_ratio?: number
-}
-
-interface ExtendedPacingRateStage {
-  duration_seconds?: number
-  target_tps?: number
-  end_tps?: number
-}
-
-type ExtendedPacingConfig = NonNullable<ScriptConfig['pacing']> & {
-  arrival_process?: 'uniform' | 'poisson' | 'gamma' | string
-  burstiness?: number
-  seed?: number
-  rate_stages?: ExtendedPacingRateStage[]
-  quota?: ExtendedQuotaPacingConfig
-}
-
-type ExtendedThinkTimeConfig = NonNullable<ScriptConfig['think_time']> & {
-  distribution?: 'uniform' | 'exponential' | string
-}
+// The DSL pacing and think-time types carry every field these editors set
+// (arrival process, rate stages, quota, distribution).
+type ExtendedPacingConfig = NonNullable<ScriptConfig['pacing']>
+type ExtendedThinkTimeConfig = NonNullable<ScriptConfig['think_time']>
 
 function buildThinkTimeConfigForType(
   current: Partial<ExtendedThinkTimeConfig> | undefined,
@@ -323,7 +306,7 @@ function buildThinkTimeConfigForType(
  * draw is capped at max_ms × 4, then the multiplier applies, then Limit (s).
  */
 function exponentialThinkTimeCapHelp(think: { max_ms?: number; multiplier?: number } | undefined): string {
-  const tail = 'Min (s) must not exceed this value. Use Limit (s) for a hard maximum.'
+  const tail = `Min (s) must not exceed this value. Use ${runtimeConfigFieldDisplayLabel('config.think_time.limit_ms', { unit: 's' })} for a hard maximum.`
   const stopMs = exponentialThinkTimeStopMs(think)
   if (stopMs <= 0) return `Exponential draws stop at ${EXPONENTIAL_THINK_TIME_CAP_FACTOR} × this value. ${tail}`
   const multiplier = think?.multiplier
@@ -386,8 +369,12 @@ export function ScriptRuntimeSettingsView({
   saveTitle,
   saving = false,
   script,
+  search: embeddedSearch,
 }: ScriptRuntimeSettingsViewProps) {
-  const [search, setSearch] = useState('')
+  // One search box (the canonical rail's) filters both the group pills and the
+  // section list below them.
+  const [ownSearch, setSearch] = useState('')
+  const search = embeddedSearch ?? ownSearch
   const [modifiedOnly, setModifiedOnly] = useState(false)
   const timingIssues = runtimeTimingIssues(script.config)
   const httpVersionSettings = scriptHTTPVersionSettings(script.protocol, script.config.http?.version)
@@ -493,7 +480,7 @@ export function ScriptRuntimeSettingsView({
   const closedWorkloadHasOpenArrivalSettings = Boolean(
     pacingConfig?.arrival_process || pacingConfig?.burstiness !== undefined || pacingConfig?.seed !== undefined || pacingConfig?.rate_stages?.length,
   )
-  const updatePacingQuota = (patch: Partial<ExtendedQuotaPacingConfig>) => {
+  const updatePacingQuota = (patch: Partial<QuotaPacingConfig>) => {
     updatePacingConfig({
       quota: {
         ...(pacingConfig?.quota || {}),
@@ -603,9 +590,18 @@ export function ScriptRuntimeSettingsView({
     ? ['block_scheduling', 'action_sequence', 'blocks'].some(field => JSON.stringify(script.config.run_logic?.[field as keyof NonNullable<ScriptConfig['run_logic']>]) !== JSON.stringify(baselineConfig?.run_logic?.[field as keyof NonNullable<ScriptConfig['run_logic']>]))
     : category.fields.some(field => JSON.stringify(script.config[field]) !== JSON.stringify(baselineConfig?.[field]))
       || (category.id === 'errors' && transactionRules.length > 0)
+  // A section matches the search by its own name, group and keywords, or by
+  // the on-screen (catalog) label of a setting it holds.
+  const searchCatalogFields = catalogFieldsForProtocol(script.protocol, editorMode ?? (debugContext ? 'debug' : 'author'))
+  const categoryMatchesSearch = (category: typeof RUNTIME_WORKSPACE_CATEGORIES[number]) => {
+    if (runtimeSearchMatches(search, category.label, category.group, category.fields.join(' '), RUNTIME_SEARCH_TERMS[category.id] || '')) return true
+    return searchCatalogFields.some(field => {
+      const location = getRuntimeFieldLocation(field.path, script.protocol)
+      return location?.section === category.id && runtimeSearchMatches(search, field.path, field.label ?? '')
+    })
+  }
   const visibleCategories = RUNTIME_WORKSPACE_CATEGORIES.filter(category => {
-    const terms = `${category.label} ${category.group} ${category.fields.join(' ')} ${RUNTIME_SEARCH_TERMS[category.id] || ''}`.toLowerCase()
-    return runtimeSettingsSectionIsAvailable(category.id, script.protocol) && (category.id !== 'imported_source' || hasImportedRuntimeFiles || hasPreservedRunOrder) && search.toLowerCase().trim().split(/\s+/).every(term => terms.includes(term)) && (!modifiedOnly || categoryModified(category))
+    return runtimeSettingsSectionIsAvailable(category.id, script.protocol) && (category.id !== 'imported_source' || hasImportedRuntimeFiles || hasPreservedRunOrder) && categoryMatchesSearch(category) && (!modifiedOnly || categoryModified(category))
   })
   const activeSectionIsVisible = visibleCategories.some(category => category.id === activeSection)
 
@@ -619,7 +615,6 @@ export function ScriptRuntimeSettingsView({
     </div>
   </div>}
   <RuntimeContextSummary script={script} debug={debugContext}>
-    <label className="runtime-settings-search">Find setting<input type="search" autoComplete="off" value={search} onChange={event => setSearch(event.target.value)} placeholder="Timing, proxy, logging…" /></label>
     <label className="checkbox-label runtime-settings-modified-toggle"><input type="checkbox" checked={modifiedOnly} onChange={event => setModifiedOnly(event.target.checked)} />Modified only</label>
   </RuntimeContextSummary>
   {ignoredSoapOnHttpNotice && (
@@ -630,7 +625,7 @@ export function ScriptRuntimeSettingsView({
   {timingIssues.length > 0 && <ul className="runtime-timing-issues" role="alert">{timingIssues.map(issue => <li key={issue}>{issue}</li>)}</ul>}
   <div className="runtime-settings-grid">
   <nav className="runtime-settings-tabs" aria-label="Runtime setting categories">
-    {visibleCategories.length === 0 && <p className="runtime-settings-empty" role="status">No categories match. Clear the search or turn off Modified only.</p>}
+    {visibleCategories.length === 0 && <p className="runtime-settings-empty" role="status">No sections match. Clear the search or turn off Modified only.</p>}
     {visibleCategories.length > 0 && <TabList className="scenario-run-settings-tabs runtime-settings-tab-list" aria-label="Runtime settings sections" aria-orientation="vertical" onKeyDown={handleTabKey}>
       {visibleCategories.map(category => {
         const changed = categoryModified(category)
@@ -685,7 +680,7 @@ export function ScriptRuntimeSettingsView({
           </label>
           {capabilities.requiresBaseURL && (
             <label>
-              <span>{isGrpcScript ? 'gRPC Target' : isWebSocketScript ? 'WebSocket Origin' : 'Base URL'}</span>
+              <span>{isGrpcScript ? 'gRPC target' : isWebSocketScript ? 'WebSocket URL' : 'Base URL'}</span>
               <input data-author-field="base_url" required={requiresScriptBaseURL(script.protocol)} value={script.config.base_url} onChange={e => updateField('config.base_url', e.target.value)} placeholder={isGrpcScript ? 'dns:///api.example.com:443' : isWebSocketScript ? 'wss://api.example.com' : 'https://api.example.com'} />
             </label>
           )}
@@ -858,7 +853,7 @@ export function ScriptRuntimeSettingsView({
             onValueChange={multiplier => updateThinkTime({ multiplier })}
           />
           <label>
-            <span>Limit (s)</span>
+            <span>{runtimeConfigFieldDisplayLabel('config.think_time.limit_ms', { unit: 's' })}</span>
             <SecondsFromMillisecondsInput valueMs={script.config.think_time?.limit_ms} placeholder="0 = no limit"
               onChangeMs={value => updateThinkTime({ limit_ms: value ?? 0 })} />
           </label>
@@ -1269,7 +1264,7 @@ export function ScriptRuntimeSettingsView({
           </label>
           {pacingIsOpenWorkload && <>
             <label>Arrival target (iterations / second)<input aria-label="Arrival target" type="number" min="0" step="any" value={script.config.pacing?.tps ?? ''} onChange={event => updateField('config.pacing', { ...script.config.pacing, type: 'tps', tps: Number(event.target.value) })} /></label>
-            <label>Maximum in-flight iterations<input aria-label="Maximum in-flight iterations" type="number" min="0" value={script.config.run_logic?.max_in_flight ?? 0} onChange={event => updateField('config.run_logic', { ...script.config.run_logic, max_in_flight: Number(event.target.value) })} /><small>0 uses the engine-derived limit. Excess arrivals are shed when the limit is reached.</small></label>
+            <label>{runtimeConfigFieldDisplayLabel('config.run_logic.max_in_flight')}<input aria-label={runtimeConfigFieldDisplayLabel('config.run_logic.max_in_flight')} type="number" min="0" value={script.config.run_logic?.max_in_flight ?? 0} onChange={event => updateField('config.run_logic', { ...script.config.run_logic, max_in_flight: Number(event.target.value) })} /><small>0 uses the engine-derived limit. Excess arrivals are shed when the limit is reached.</small></label>
           </>}
           <label>
             <span>{runtimeConfigFieldDisplayLabel('config.run_logic.auto_transactions')}</span>
@@ -2170,16 +2165,16 @@ export function ScriptRuntimeSettingsView({
           <h5>Timeouts</h5>
           <div className="form-grid">
             <HTTPReplayPolicyFields section="timeouts" value={script.config.http} onChange={patch => updateField('config.http', { ...script.config.http, ...patch })} />
-            <label><span>Connect (s)</span>
+            <label><span>{runtimeConfigFieldDisplayLabel('config.http.connect_timeout_ms', { unit: 's' })}</span>
               <SecondsFromMillisecondsInput valueMs={script.config.http?.connect_timeout_ms} fallbackMs={30000}
                 onChangeMs={value => updateField('config.http', { ...script.config.http, connect_timeout_ms: value ?? 0 })} /></label>
-            <label><span>Request (s)</span>
+            <label><span>{runtimeConfigFieldDisplayLabel('config.http.request_timeout_ms', { unit: 's' })}</span>
               <SecondsFromMillisecondsInput valueMs={script.config.http?.request_timeout_ms} fallbackMs={60000}
                 onChangeMs={value => updateField('config.http', { ...script.config.http, request_timeout_ms: value ?? 0 })} /></label>
-            <label><span>TLS Handshake (s)</span>
+            <label><span>{runtimeConfigFieldDisplayLabel('config.http.tls_timeout_ms', { unit: 's' })}</span>
               <SecondsFromMillisecondsInput valueMs={script.config.http?.tls_timeout_ms} fallbackMs={10000}
                 onChangeMs={value => updateField('config.http', { ...script.config.http, tls_timeout_ms: value ?? 0 })} /></label>
-            <label><span>Idle Connection (s)</span>
+            <label><span>{runtimeConfigFieldDisplayLabel('config.http.idle_timeout_ms', { unit: 's' })}</span>
               <SecondsFromMillisecondsInput valueMs={script.config.http?.idle_timeout_ms} fallbackMs={90000}
                 onChangeMs={value => updateField('config.http', { ...script.config.http, idle_timeout_ms: value ?? 0 })} /></label>
           </div>
@@ -2298,10 +2293,7 @@ export function ScriptRuntimeSettingsView({
                 <span>Proxy mode</span>
                 <select aria-label="Proxy mode" value={httpProxyMode}
                   onChange={e => updateField('config.http', { ...script.config.http, proxy_mode: e.target.value })}>
-                  <option value="none">No proxy</option>
-                  <option value="system">Use system / environment proxy</option>
-                  <option value="custom">Custom proxy</option>
-                  <option value="pac">PAC script</option>
+                  {PROXY_MODE_OPTIONS.map(option => <option key={option.value} value={option.value}>{option.label}</option>)}
                 </select>
               </label>
               <label className="full-width"><span>{runtimeConfigFieldDisplayLabel('config.http.proxy.pac_url')}</span><input value={script.config.http?.proxy?.pac_url || ''} onChange={e => updateField('config.http', { ...script.config.http, proxy: { ...script.config.http?.proxy, pac_url: e.target.value } })} placeholder="https://proxy.example/config.pac" /></label>
@@ -2342,12 +2334,7 @@ export function ScriptRuntimeSettingsView({
               <select aria-label={runtimeConfigFieldDisplayLabel('config.http.auth.type')} value={script.config.http?.auth?.type || ''}
                 onChange={e => updateField('config.http', { ...script.config.http, auth: { ...script.config.http?.auth, type: e.target.value } })}>
                 <option value="">None</option>
-                <option value="basic">Basic</option>
-                <option value="digest">Digest</option>
-                <option value="bearer">Bearer token</option>
-                <option value="ntlm">NTLM</option>
-                <option value="negotiate">Negotiate (NTLM)</option>
-                <option value="negotiate_any">Any challenge (Basic, Digest, NTLM, Negotiate)</option>
+                {AUTH_TYPE_OPTIONS.map(option => <option key={option.value} value={option.value}>{option.label}</option>)}
               </select></label>
             {['basic', 'digest', 'ntlm', 'negotiate', 'negotiate_any'].includes(script.config.http?.auth?.type || '') && (
               <>
@@ -2383,7 +2370,7 @@ export function ScriptRuntimeSettingsView({
           role="tabpanel"
           aria-labelledby="http-transport-tab-browser"
         >
-          <h5>Browser Emulation</h5>
+          <h5>Browser (Playwright)</h5>
           <div className="form-grid">
             <label>
               <span>{runtimeConfigFieldDisplayLabel('config.browser.user_agent')}</span>
@@ -2760,7 +2747,7 @@ export function ScriptRuntimeSettingsView({
   {isJavaVuserScript && <div className={`settings-section ${runtimeSectionIsActive('java_vuser') ? 'open' : ''}`}>
     <button className="section-toggle" onClick={() => selectRuntimeSettingsSection('java_vuser')}>
       <RuntimeSectionIcon section="java_vuser" />
-      <span className="section-label">Java Env Settings</span>
+      <span className="section-label">Java VUser settings</span>
       <span className="section-summary">{script.config.java_vuser?.jdk_selection === 'specified' ? 'Specified JDK' : 'Internal JDK logic'}</span>
       <span className="chevron">{runtimeSectionIsActive('java_vuser') ? '▾' : '▸'}</span>
     </button>
@@ -2932,6 +2919,8 @@ export function ScriptRuntimeSettingsView({
   return (
     <RuntimeSettingsEditor
       mode={editorMode ?? (debugContext ? 'debug' : 'author')}
+      search={search}
+      onSearchChange={setSearch}
       protocol={script.protocol}
       script={script}
       baselineConfig={baselineConfig}

@@ -138,7 +138,7 @@ const LABEL_WORDS: Readonly<Record<string, string>> = {
 
 const SECTION_WORDS: Readonly<Record<string, string>> = {
   env: 'Environment variable',
-  java_vuser: 'Java',
+  java_vuser: 'Java VUser',
   browser: 'Browser',
   web_runtime: 'Web runtime',
 }

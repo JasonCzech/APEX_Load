@@ -1,7 +1,9 @@
 import { useMemo } from 'react'
 import './CanonicalRuntimeGroupRail.css'
+import { formatScriptProtocolLabel } from '../scriptEditorRuntimeSettingsModel'
 import {
   CANONICAL_RUNTIME_GROUPS,
+  catalogFieldsForProtocol,
   getCanonicalRuntimeGroup,
   getCanonicalRuntimeGroupsForProtocol,
   RUNTIME_VALUE_PROVENANCE_LABELS,
@@ -34,6 +36,11 @@ export interface CanonicalRuntimeGroupRailProps {
   onSearchChange: (search: string) => void
   /** Called with the pill clicked and the paths it stands for (search hits, else overridden paths). */
   onSelectGroup: (groupId: CanonicalRuntimeGroupId, focusPaths: string[]) => void
+  /**
+   * Catalog rows behind search (on-screen labels) and override counts
+   * (native protocol paths); defaults to the generated catalog rows the
+   * protocol offers in this mode.
+   */
   catalogFields?: readonly CanonicalCatalogFieldRef[]
   provenance?: Readonly<Record<string, RuntimeValueProvenance>>
   /** Restricts the rail to these groups (after protocol support), e.g. to the panels a surface has. */
@@ -47,10 +54,14 @@ export function CanonicalRuntimeGroupRail({
   search,
   onSearchChange,
   onSelectGroup,
-  catalogFields,
+  catalogFields: catalogFieldsProp,
   provenance,
   availableGroupIds,
 }: CanonicalRuntimeGroupRailProps) {
+  const catalogFields = useMemo(
+    () => catalogFieldsProp ?? catalogFieldsForProtocol(protocol, mode),
+    [catalogFieldsProp, protocol, mode],
+  )
   const supportedGroups = useMemo(
     () => getCanonicalRuntimeGroupsForProtocol(protocol, mode)
       .filter(group => !availableGroupIds || availableGroupIds.includes(group.id)),
@@ -84,8 +95,9 @@ export function CanonicalRuntimeGroupRail({
         <span
           className="repository-status-pill"
           data-testid="runtime-editor-protocol-badge"
+          data-protocol={protocol}
         >
-          {protocol}
+          {formatScriptProtocolLabel(protocol)}
         </span>
         <span
           className="text-muted"

@@ -144,14 +144,14 @@ describe('GroupRuntimeSettingsDialog', () => {
     await act(async () => root.render(<GroupRuntimeSettingsDialog testId="ws-run" groupName="WS" onClose={() => {}} onSaved={() => {}} />))
     await flush()
     const dialog = document.querySelector('.group-run-settings-dialog') as HTMLElement
-    const callback = Array.from(dialog.querySelectorAll('label')).find(label => label.textContent?.includes('WebSocket callback interval (ms)'))!.querySelector('input')!
+    const callback = Array.from(dialog.querySelectorAll('label')).find(label => label.textContent?.includes('Callback dispatch interval (ms)'))!.querySelector('input')!
     expect(callback.placeholder).toBe('0')
     if (operation === 'explicit clear') {
       const clear = dialog.querySelector<HTMLButtonElement>('button[aria-label="Clear WebSocket override"]')!
       expect(clear).not.toBeNull()
       await act(async () => clear.click())
     } else {
-      const input = Array.from(dialog.querySelectorAll('label')).find(label => label.textContent?.includes('WebSocket callback interval (ms)'))!.querySelector('input')!
+      const input = Array.from(dialog.querySelectorAll('label')).find(label => label.textContent?.includes('Callback dispatch interval (ms)'))!.querySelector('input')!
       expect(input.value).toBe('500')
       await act(async () => { Object.getOwnPropertyDescriptor(HTMLInputElement.prototype, 'value')!.set!.call(input, '0'); input.dispatchEvent(new Event('input', { bubbles: true })); input.dispatchEvent(new Event('change', { bubbles: true })) })
       expect(input.validity.valid).toBe(true)

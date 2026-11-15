@@ -45,6 +45,12 @@ export interface RuntimeSettingsEditorProps {
    * generated catalog rows for the protocol and mode.
    */
   catalogFields?: readonly CanonicalCatalogFieldRef[]
+  /**
+   * The one settings search: it filters the group rail here and the Author
+   * view's section list. Controlled when given; otherwise the editor keeps it.
+   */
+  search?: string
+  onSearchChange?: (search: string) => void
   /** Effective-value provenance by config path, shown as legend and per-group badges in debug and scenario modes. */
   provenance?: Readonly<Record<string, RuntimeValueProvenance>>
   children?: ReactNode
@@ -71,6 +77,8 @@ export function RuntimeSettingsEditor({
   saveTitle,
   saving = false,
   catalogFields,
+  search: searchProp,
+  onSearchChange,
   provenance,
   children,
 }: RuntimeSettingsEditorProps) {
@@ -89,7 +97,12 @@ export function RuntimeSettingsEditor({
   // through a search hit or override in another group's tab (Max redirects on
   // the Connection tab), keeps the clicked pill active until the user moves.
   const [pinnedGroup, setPinnedGroup] = useState<({ groupId: CanonicalRuntimeGroupId } & RuntimeFieldLocation) | null>(null)
-  const [search, setSearch] = useState('')
+  const [ownSearch, setOwnSearch] = useState('')
+  const search = searchProp ?? ownSearch
+  const setSearch = (next: string) => {
+    if (searchProp === undefined) setOwnSearch(next)
+    onSearchChange?.(next)
+  }
 
   const derivedGroupId = useMemo(
     () => getCanonicalGroupForSection(currentSection, currentHttpTab),
@@ -196,6 +209,7 @@ export function RuntimeSettingsEditor({
         <ScriptRuntimeSettingsView
           embeddedInCanonicalEditor
           editorMode={mode}
+          search={search}
           activeSection={currentSection}
           activeHTTPTransportTab={currentHttpTab}
           baselineConfig={baselineConfig}

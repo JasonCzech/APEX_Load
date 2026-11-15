@@ -71,7 +71,7 @@ describe('CreateTestRuntimeOverrides', () => {
         />,
       )
     })
-    for (const label of ['HTTP Transport', 'Web/HTTP', 'Java Env']) {
+    for (const label of ['HTTP Transport', 'Web/HTTP', 'Java VUser']) {
       tabButton(label)
     }
   })

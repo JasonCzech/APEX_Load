@@ -1,6 +1,8 @@
 import type { CanonicalRuntimeGroupId } from './runtime-settings/canonicalRuntimeTaxonomy'
 import {
+  AUTH_TYPE_OPTIONS,
   LOG_MAX_RESPONSE_BYTES,
+  PROXY_MODE_OPTIONS,
   RETRY_BACKOFF_OPTIONS,
   SOAP_PASSWORD_TYPE_OPTIONS,
   SOAP_VERSION_OPTIONS,
@@ -38,22 +40,6 @@ export interface DebugOverrideFieldSpec {
    */
   explicitEmptyLabel?: string
 }
-
-const PROXY_MODE_OPTIONS: readonly OverrideOption[] = [
-  { value: 'none', label: 'None' },
-  { value: 'system', label: 'System' },
-  { value: 'pac', label: 'PAC script' },
-  { value: 'custom', label: 'Custom' },
-]
-
-const AUTH_TYPE_OPTIONS: readonly OverrideOption[] = [
-  { value: 'basic', label: 'Basic' },
-  { value: 'bearer', label: 'Bearer' },
-  { value: 'ntlm', label: 'NTLM' },
-  { value: 'negotiate', label: 'Negotiate (NTLM)' },
-  { value: 'negotiate_any', label: 'Any challenge (Basic, Digest, NTLM, Negotiate)' },
-  { value: 'digest', label: 'Digest' },
-]
 
 const HTTP_VERSION_OVERRIDE_OPTIONS: readonly OverrideOption[] = HTTP_VERSION_OPTIONS
   .filter(option => option.value !== '')

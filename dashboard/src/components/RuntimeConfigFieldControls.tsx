@@ -1,5 +1,7 @@
 import { useState, type ReactNode } from 'react'
 
+import { runtimeConfigFieldDisplayLabel } from '../types/generated/runtimeConfigCatalog'
+
 import {
   parseLines,
   parseOptionalInteger,
@@ -14,6 +16,11 @@ import {
  * pkg/dsl/config_catalog.go path it edits) so parity tests can check what the
  * view renders against the catalog.
  */
+
+/** The catalog label (with unit) of the path a control edits, so every surface names it alike; the caller's label covers paths the catalog lacks. */
+function fieldLabel(path: string, fallback: string): string {
+  return runtimeConfigFieldDisplayLabel(path) ?? fallback
+}
 
 interface FieldShellProps {
   label: string
@@ -33,7 +40,7 @@ function FieldShell({ label, path, fullWidth, hint, children }: FieldShellProps)
   )
 }
 
-export function TextField({ label, path, value, onChange, placeholder, fullWidth }: {
+export function TextField({ label: callerLabel, path, value, onChange, placeholder, fullWidth }: {
   label: string
   path: string
   value: string | undefined
@@ -41,6 +48,7 @@ export function TextField({ label, path, value, onChange, placeholder, fullWidth
   placeholder?: string
   fullWidth?: boolean
 }) {
+  const label = fieldLabel(path, callerLabel)
   return (
     <FieldShell label={label} path={path} fullWidth={fullWidth}>
       <input value={value || ''} placeholder={placeholder} onChange={event => onChange(event.target.value)} />
@@ -54,7 +62,7 @@ export function TextField({ label, path, value, onChange, placeholder, fullWidth
  * reference is labelled as a reference to the named project secret: the
  * secret's value never reaches this view.
  */
-export function CredentialField({ label, path, value, onChange, placeholder, fullWidth }: {
+export function CredentialField({ label: callerLabel, path, value, onChange, placeholder, fullWidth }: {
   label: string
   path: string
   value: string | undefined
@@ -62,6 +70,7 @@ export function CredentialField({ label, path, value, onChange, placeholder, ful
   placeholder?: string
   fullWidth?: boolean
 }) {
+  const label = fieldLabel(path, callerLabel)
   const references = secretReferenceNames(value)
   return (
     <FieldShell
@@ -88,13 +97,14 @@ export function CredentialField({ label, path, value, onChange, placeholder, ful
 }
 
 /** A field whose value is the logical name of a project secret (dsn_secret, sasl_password_secret, ...). */
-export function SecretNameField({ label, path, value, onChange, placeholder }: {
+export function SecretNameField({ label: callerLabel, path, value, onChange, placeholder }: {
   label: string
   path: string
   value: string | undefined
   onChange: (value: string) => void
   placeholder?: string
 }) {
+  const label = fieldLabel(path, callerLabel)
   return (
     <FieldShell
       label={label}
@@ -113,7 +123,7 @@ export function SecretNameField({ label, path, value, onChange, placeholder }: {
   )
 }
 
-export function SelectField({ label, path, value, defaultValue, unsetLabel, onChange }: {
+export function SelectField({ label: callerLabel, path, value, defaultValue, unsetLabel, onChange }: {
   label: string
   path: ProtocolRuntimeSelectPath
   value: string | undefined
@@ -126,6 +136,7 @@ export function SelectField({ label, path, value, defaultValue, unsetLabel, onCh
   unsetLabel?: string
   onChange: (value: string) => void
 }) {
+  const label = fieldLabel(path, callerLabel)
   const options = selectOptionsWithStored(path, value)
   const unset = value === undefined || value === ''
   return (
@@ -138,12 +149,13 @@ export function SelectField({ label, path, value, defaultValue, unsetLabel, onCh
   )
 }
 
-export function CheckboxField({ label, path, checked, onChange }: {
+export function CheckboxField({ label: callerLabel, path, checked, onChange }: {
   label: string
   path: string
   checked: boolean
   onChange: (checked: boolean) => void
 }) {
+  const label = fieldLabel(path, callerLabel)
   return (
     <label className="checkbox-label" data-catalog-path={path}>
       <input type="checkbox" checked={checked} onChange={event => onChange(event.target.checked)} />
@@ -153,7 +165,7 @@ export function CheckboxField({ label, path, checked, onChange }: {
 }
 
 /** An optional whole number: empty means unset (the backend default applies). */
-export function IntegerField({ label, path, value, onChange, placeholder, min, max }: {
+export function IntegerField({ label: callerLabel, path, value, onChange, placeholder, min, max }: {
   label: string
   path: string
   value: number | null | undefined
@@ -162,6 +174,7 @@ export function IntegerField({ label, path, value, onChange, placeholder, min, m
   min?: number
   max?: number
 }) {
+  const label = fieldLabel(path, callerLabel)
   return (
     <FieldShell label={label} path={path}>
       <input
@@ -183,7 +196,7 @@ export function IntegerField({ label, path, value, onChange, placeholder, min, m
  * the stored list, so pressing Enter at the end of a line keeps the new line
  * instead of the re-render dropping it.
  */
-export function LineListField({ label, path, value, onChange, placeholder, rows = 3 }: {
+export function LineListField({ label: callerLabel, path, value, onChange, placeholder, rows = 3 }: {
   label: string
   path: string
   value: string[] | undefined
@@ -191,6 +204,7 @@ export function LineListField({ label, path, value, onChange, placeholder, rows 
   placeholder?: string
   rows?: number
 }) {
+  const label = fieldLabel(path, callerLabel)
   const stored = (value || []).join('\n')
   const [draft, setDraft] = useState<string | null>(null)
   const shown = draft !== null && parseLines(draft).join('\n') === stored ? draft : stored

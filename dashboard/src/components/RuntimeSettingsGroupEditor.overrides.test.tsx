@@ -584,7 +584,7 @@ describe('RuntimeSettingsGroupEditor pacing and run logic', () => {
     expect(payload()?.pacing).toEqual({ arrival_process: 'gamma', burstiness: 1, seed: 0, rate_stages: [{ duration_seconds: 30, target_tps: 5 }] })
 
     clickTab('Run Logic')
-    setInput(control<HTMLInputElement>('Maximum in-flight open-model workers', 'input'), '40')
+    setInput(control<HTMLInputElement>('Maximum in-flight iterations', 'input'), '40')
     expect(payload()?.run_logic).toEqual({ max_in_flight: 40 })
   })
 
@@ -600,7 +600,7 @@ describe('RuntimeSettingsGroupEditor pacing and run logic', () => {
   it('choosing the open workload model also overrides pacing to TPS at a positive rate', () => {
     mount({ group: { ...HTTP_GROUP, scriptConfig: { base_url: '', pacing: { type: 'fixed_delay', delay_ms: 100 } } } })
     clickTab('Run Logic')
-    expect(container.querySelector('input[aria-label="Maximum in-flight open-model workers"]')).toBeNull()
+    expect(container.querySelector('input[aria-label="Maximum in-flight iterations"]')).toBeNull()
     setSelect(control<HTMLSelectElement>('Workload arrival model', 'select'), 'open')
     expect(payload()).toEqual({
       run_logic: { workload_model: 'open' },

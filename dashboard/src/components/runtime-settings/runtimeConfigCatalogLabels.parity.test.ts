@@ -2,6 +2,12 @@ import { describe, expect, it } from 'vitest'
 import groupEditorSource from '../RuntimeSettingsGroupEditor.tsx?raw'
 import authorSource from '../ScriptRuntimeSettingsView.tsx?raw'
 import authorProtocolSectionsSource from '../ScriptRuntimeSettingsProtocolSections.tsx?raw'
+import debuggerSource from '../ScriptReplayDebuggerView.tsx?raw'
+import { RUN_EVIDENCE_REDACTION_LABEL } from '../runEvidenceRedactionCopy'
+import { RUNTIME_WORKSPACE_CATEGORIES } from '../runtimeWorkspaceModel'
+import { getCanonicalGroupForSection } from './canonicalRuntimeTaxonomy'
+import { AUTH_TYPE_OPTIONS, PROXY_MODE_OPTIONS, runtimeSelectOptionLabel } from './scenarioOverrideOptions'
+import { PROTOCOL_RUNTIME_SELECT_OPTIONS } from '../protocolRuntimeOptions'
 import {
   RUNTIME_CONFIG_FIELDS,
   RUNTIME_CONFIG_GROUPS,
@@ -10,8 +16,8 @@ import {
 } from '../../types/generated/runtimeConfigCatalog'
 import { DEBUG_OVERRIDE_FIELDS } from '../debugSessionOverrideFields'
 import {
-  CANONICAL_RUNTIME_GROUPS as IMPORT_GROUP_LABELS,
-  CANONICAL_RUNTIME_GROUP_IDS as IMPORT_GROUP_IDS,
+  IMPORT_RUNTIME_GROUP_LABELS as IMPORT_GROUP_LABELS,
+  IMPORT_RUNTIME_GROUP_ID_BY_LABEL as IMPORT_GROUP_IDS,
   HTTP_FAMILY_PROTOCOLS,
   IMPORT_NARROWED_SELECT_PATHS,
   importRuntimeFields,
@@ -140,5 +146,51 @@ describe('runtime settings labels come from the generated config catalog', () =>
       }
     }
     expect(handWritten).toEqual([])
+  })
+
+  it('names redact_run_evidence with the catalog label in the Author, scenario, import and debugger views', () => {
+    expect(RUN_EVIDENCE_REDACTION_LABEL).toBe(runtimeConfigField('log.redact_run_evidence')?.label)
+    expect(importRuntimeFields.find(field => field.path === 'config.log.redact_run_evidence')?.label).toBe(RUN_EVIDENCE_REDACTION_LABEL)
+    expect(debuggerSource).toContain('<th scope="row">{RUN_EVIDENCE_REDACTION_LABEL}</th>')
+    expect(debuggerSource).not.toContain('Redact run evidence<')
+  })
+
+  it('offers the debugger only catalog option values, in the catalog group of each field', () => {
+    const drift: string[] = []
+    for (const spec of DEBUG_OVERRIDE_FIELDS) {
+      const field = runtimeConfigField(spec.path)!
+      if (spec.group !== field.group) drift.push(`${spec.path}: group ${spec.group}`)
+      if (spec.kind !== 'select') continue
+      const accepted = field.options ?? []
+      for (const option of spec.options ?? []) if (!accepted.includes(option.value)) drift.push(`${spec.path}: ${option.value}`)
+      // "normal" is the accepted legacy spelling of gaussian, never offered.
+      for (const value of accepted) if (value !== '' && !(spec.path === 'think_time.type' && value === 'normal') && !(spec.options ?? []).some(option => option.value === value)) drift.push(`${spec.path}: misses ${value}`)
+    }
+    expect(drift).toEqual([])
+    expect(DEBUG_OVERRIDE_FIELDS.find(spec => spec.path === 'http.proxy_mode')?.options).toBe(PROXY_MODE_OPTIONS)
+    expect(DEBUG_OVERRIDE_FIELDS.find(spec => spec.path === 'http.auth.type')?.options).toBe(AUTH_TYPE_OPTIONS)
+  })
+
+  it('takes the proxy mode and auth scheme options of the Author and scenario editors from the shared tables', () => {
+    for (const source of [authorSource, groupEditorSource]) {
+      expect(source).toContain('PROXY_MODE_OPTIONS')
+      expect(source).toContain('AUTH_TYPE_OPTIONS')
+      expect(source).not.toMatch(/<option value="(basic|negotiate_any|system|pac)">/)
+    }
+  })
+
+  it('gives each select value one label for the Author view and the override editor', () => {
+    for (const [path, options] of Object.entries(PROTOCOL_RUNTIME_SELECT_OPTIONS)) {
+      for (const option of options) expect(runtimeSelectOptionLabel(path.replace(/^config\./, ''), option.value)).toBe(option.label)
+    }
+    expect(runtimeSelectOptionLabel('eventhubs.auth_type', 'aad')).toBe('Azure AD (managed identity)')
+    expect(runtimeSelectOptionLabel('config.http.proxy_mode', 'pac')).toBe('PAC script')
+  })
+
+  it('files each Author section under the group the taxonomy and catalog give it', () => {
+    for (const category of RUNTIME_WORKSPACE_CATEGORIES) {
+      const groupId = getCanonicalGroupForSection(category.id)
+      expect([category.id, category.canonicalGroupId, category.group]).toEqual([category.id, groupId, RUNTIME_CONFIG_GROUPS.find(group => group.id === groupId)?.label])
+    }
   })
 })

@@ -88,7 +88,7 @@ export const HTTP_TRANSPORT_TAB_OPTIONS = [
   { id: 'tls', label: 'TLS / SSL' },
   { id: 'proxy', label: 'Proxy' },
   { id: 'authentication', label: 'Authentication' },
-  { id: 'browser', label: 'Browser Emulation' },
+  { id: 'browser', label: 'Browser (Playwright)' },
 ] as const
 
 export type HTTPTransportTabId = typeof HTTP_TRANSPORT_TAB_OPTIONS[number]['id']
@@ -241,7 +241,7 @@ export function formatBrowserEmulationSummary(emulation?: BrowserEmulationConfig
 }
 
 export function formatScriptProtocolLabel(protocol: string): string {
-  if (protocol.trim().toLowerCase() === 'java_vuser') return 'Java Vuser'
+  if (protocol.trim().toLowerCase() === 'java_vuser') return 'Java VUser'
   return SCRIPT_PROTOCOL_OPTIONS.find(option => option.value === protocol)?.label || protocol.toUpperCase()
 }
 
@@ -258,7 +258,7 @@ export function buildScriptRuntimeSummary(script: Pick<ScriptDefinition, 'config
     : httpProxyMode === 'pac' ? 'PAC script' : httpProxyMode === 'custom' && script.config.http?.proxy?.url
       ? 'Proxy configured'
       : 'Default'
-  const thinkTimeDist = (script.config.think_time as { distribution?: string } | undefined)?.distribution
+  const thinkTimeDist = script.config.think_time?.distribution
   const effectiveThinkType =
     script.config.think_time?.type === 'exponential' || thinkTimeDist === 'exponential'
       ? 'exponential'

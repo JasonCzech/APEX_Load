@@ -164,9 +164,12 @@ describe('canonicalRuntimeTaxonomy navigation parity with section availability',
       'run_logic_pacing',
       'think_time',
       'transport_connections',
+      'security_proxy_auth',
+      'protocol_behavior_session',
       'errors_logging_diagnostics',
     ])
     expect(getCanonicalGroupDestination('transport_connections', 'kafka')).toEqual({ section: 'kafka' })
+    expect(getCanonicalGroupDestination('security_proxy_auth', 'kafka')).toEqual({ section: 'kafka' })
     expect(getCanonicalGroupForSection('kafka')).toBe('transport_connections')
     expect(isLocationInCanonicalGroup('transport_connections', 'kafka')).toBe(true)
     expect(getRuntimeFieldLocation('config.kafka.sasl_mechanism', 'kafka')).toEqual({ section: 'kafka' })

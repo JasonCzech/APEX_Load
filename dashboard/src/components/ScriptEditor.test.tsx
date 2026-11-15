@@ -3753,7 +3753,7 @@ describe('ScriptEditor', () => {
       transportToggle.dispatchEvent(new MouseEvent('click', { bubbles: true }))
     })
     const browserEmulationTab = Array.from(container.querySelectorAll('.http-transport-tabs [role="tab"]')).find(button =>
-      button.textContent?.includes('Browser Emulation'),
+      button.textContent?.includes('Browser (Playwright)'),
     )
     expect(browserEmulationTab).toBeTruthy()
     if (!browserEmulationTab) return
@@ -5118,10 +5118,10 @@ describe('ScriptEditor', () => {
     await act(async () => {
       httpTransportTabs.find(tab => tab.textContent?.includes('Timeouts'))?.click()
     })
-    expect(sectionFor('HTTP Transport')?.textContent).toContain('Connect (s)')
+    expect(sectionFor('HTTP Transport')?.textContent).toContain('Connect timeout (s)')
     expect(sectionFor('HTTP Transport')?.textContent).not.toContain('Maximum connections per host')
 
-    const connectTimeoutInput = findInputByLabelText(container, 'Connect (s)')
+    const connectTimeoutInput = findInputByLabelText(container, 'Connect timeout (s)')
     expect(connectTimeoutInput?.value).toBe('30')
     expect(connectTimeoutInput?.getAttribute('step')).toBe('0.001')
     expect(connectTimeoutInput).toBeTruthy()
@@ -5154,7 +5154,7 @@ describe('ScriptEditor', () => {
     })
     expect(Array.from(container.querySelectorAll('.http-transport-tabs [role="tab"]')).find(tab => tab.textContent?.includes('Connection'))?.getAttribute('aria-selected')).toBe('true')
     expect(sectionFor('HTTP Transport')?.textContent).toContain('Maximum connections per host')
-    expect(sectionFor('HTTP Transport')?.textContent).not.toContain('Connect (s)')
+    expect(sectionFor('HTTP Transport')?.textContent).not.toContain('Connect timeout (s)')
 
     const tlsTab = Array.from(container.querySelectorAll('.http-transport-tabs [role="tab"]')).find(tab =>
       tab.textContent?.includes('TLS / SSL'),
@@ -10628,7 +10628,7 @@ describe('ScriptEditor', () => {
     })
 
     const browserEmulationTab = Array.from(container.querySelectorAll('.http-transport-tabs [role="tab"]')).find(tab =>
-      tab.textContent?.includes('Browser Emulation'),
+      tab.textContent?.includes('Browser (Playwright)'),
     ) as HTMLButtonElement | undefined
     expect(browserEmulationTab).toBeTruthy()
     if (!browserEmulationTab) {
@@ -13861,7 +13861,7 @@ describe('ScriptEditor', () => {
       javaToggle.dispatchEvent(new MouseEvent('click', { bubbles: true }))
     })
 
-    expect(container.textContent).toContain('Wire format')
+    expect(container.textContent).toContain('Java payload codec')
     expect(container.textContent).toContain('Response mapping')
     // Embedded java_http rejects sidecar, request mapping, object schema and extractor type
     // (pkg/dsl/catalog_java_http_validation.go): stored values surface as removable notices.
@@ -15557,7 +15557,7 @@ describe('ScriptEditor', () => {
       expect(effective('Iterations')).toBe('3')
       expect(effective('Network trace')).toBe('On')
       // The script leaves redact_run_evidence unset: script values stay visible, secret-store values never are.
-      expect(effective('Redact run evidence')).toBe('Off (script values visible; project secret-store values always hidden)')
+      expect(effective('Redact script credentials in run evidence')).toBe('Off (script values visible; project secret-store values always hidden)')
 
       // Run to breakpoint (passes breakpoints and pauses)
       await act(async () => { debugBtn().click() })

@@ -19,13 +19,13 @@ import { canonicalThinkTimeType } from './thinkTimeConfig'
 import { RUN_EVIDENCE_REDACTION_EFFECT, RUN_EVIDENCE_REDACTION_LABEL } from './runEvidenceRedactionCopy'
 
 // The canonical group labels and ids, generated from pkg/dsl/config_catalog.go.
-export const CANONICAL_RUNTIME_GROUPS: readonly RuntimeConfigGroupLabel[] = RUNTIME_CONFIG_GROUPS.map(group => group.label)
+export const IMPORT_RUNTIME_GROUP_LABELS: readonly RuntimeConfigGroupLabel[] = RUNTIME_CONFIG_GROUPS.map(group => group.label)
 
 export type CanonicalRuntimeGroup = RuntimeConfigGroupLabel
 
 export type CanonicalRuntimeGroupId = RuntimeConfigGroupId
 
-export const CANONICAL_RUNTIME_GROUP_IDS = Object.fromEntries(
+export const IMPORT_RUNTIME_GROUP_ID_BY_LABEL = Object.fromEntries(
  RUNTIME_CONFIG_GROUPS.map(group => [group.label, group.id]),
 ) as Record<CanonicalRuntimeGroup, CanonicalRuntimeGroupId>
 
@@ -224,13 +224,13 @@ const ADDITIONAL_SETTING_EFFECTS: Record<string, string> = {
 Object.assign(runtimeSettingEffects, ADDITIONAL_SETTING_EFFECTS)
 
 export function resolveCanonicalRuntimeGroup(categoryOrGroup: string, path?: string): CanonicalRuntimeGroup {
- if ((CANONICAL_RUNTIME_GROUPS as readonly string[]).includes(categoryOrGroup)) {
+ if ((IMPORT_RUNTIME_GROUP_LABELS as readonly string[]).includes(categoryOrGroup)) {
   return categoryOrGroup as CanonicalRuntimeGroup
  }
- if (categoryOrGroup in CANONICAL_RUNTIME_GROUP_IDS) {
+ if (categoryOrGroup in IMPORT_RUNTIME_GROUP_ID_BY_LABEL) {
   return categoryOrGroup as CanonicalRuntimeGroup
  }
- const byGroupId = Object.entries(CANONICAL_RUNTIME_GROUP_IDS).find(([, id]) => id === categoryOrGroup)?.[0] as CanonicalRuntimeGroup | undefined
+ const byGroupId = Object.entries(IMPORT_RUNTIME_GROUP_ID_BY_LABEL).find(([, id]) => id === categoryOrGroup)?.[0] as CanonicalRuntimeGroup | undefined
  if (byGroupId) return byGroupId
  if (path) {
   const byPath = canonicalRuntimeGroupForPath(path)
@@ -289,7 +289,7 @@ const IDENTITY_PATHS = new Set([
 function canonicalRuntimeGroupForPath(path: string): CanonicalRuntimeGroup | undefined {
  const id = getCanonicalGroupForPath(path)
  if (!id) return undefined
- return Object.entries(CANONICAL_RUNTIME_GROUP_IDS).find(([, groupId]) => groupId === id)?.[0] as CanonicalRuntimeGroup | undefined
+ return Object.entries(IMPORT_RUNTIME_GROUP_ID_BY_LABEL).find(([, groupId]) => groupId === id)?.[0] as CanonicalRuntimeGroup | undefined
 }
 
 export function resolveRuntimeSubgroup(path?: string, fallbackCategory?: string): string {
@@ -386,7 +386,7 @@ function withCanonicalMetadata(raw: {
   label: importFieldLabel(raw.path, raw.label),
   category,
   group,
-  groupId: CANONICAL_RUNTIME_GROUP_IDS[group],
+  groupId: IMPORT_RUNTIME_GROUP_ID_BY_LABEL[group],
   subgroup,
  }
 }
@@ -881,7 +881,7 @@ export function mergeImportRuntimeFields(
    byPath.set(remote.path, {
     ...existing,
     group: resolvedGroup,
-    groupId: CANONICAL_RUNTIME_GROUP_IDS[resolvedGroup],
+    groupId: IMPORT_RUNTIME_GROUP_ID_BY_LABEL[resolvedGroup],
     options: mergedOptions,
     protocols: existing.protocols || remote.protocols,
     triState: existing.triState ?? remote.tri_state,
@@ -900,7 +900,7 @@ export function mergeImportRuntimeFields(
   byPath.set(remote.path, {
    category: rawCategory,
    group,
-   groupId: CANONICAL_RUNTIME_GROUP_IDS[group],
+   groupId: IMPORT_RUNTIME_GROUP_ID_BY_LABEL[group],
    subgroup,
    path: remote.path,
    label,

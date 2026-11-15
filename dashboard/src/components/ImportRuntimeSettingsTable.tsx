@@ -3,7 +3,7 @@ import { useId, useMemo, useState } from 'react'
 import type { ScriptDefinition } from '../types/scripts'
 import { CategoryActions, SettingValue, formatSettingValue, isSettingModified, useImportSettings } from './ImportSettingsContext'
 import {
- CANONICAL_RUNTIME_GROUPS,
+ IMPORT_RUNTIME_GROUP_LABELS,
  PROVENANCE_FILTERS,
  preferredRuntimeCategory,
  readSetting,
@@ -194,7 +194,7 @@ function RuntimeSettingsWorkspace({
    >
     All groups<small>{enabledRows.length}</small>
    </button>
-   {CANONICAL_RUNTIME_GROUPS.map(group => {
+   {IMPORT_RUNTIME_GROUP_LABELS.map(group => {
     const groupCount = canonicalGroupRows.filter(row => row.group === group).length
     return (
      <button
