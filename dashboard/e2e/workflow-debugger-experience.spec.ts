@@ -674,7 +674,7 @@ for (const protocol of ['http', 'browser'] as const) test(`${protocol} HAR captu
   const options = page.getByRole('region', { name: 'Debug options' })
   const openOptions = () => page.getByRole('button', { name: /^Debug options \(/ }).click()
   await openOptions()
-  if (protocol === 'http') await options.getByRole('textbox', { name: 'Session Variables JSON', exact: true }).fill(JSON.stringify({ debug_password: 'private-password' }))
+  if (protocol === 'http') await options.getByRole('textbox', { name: 'Session variables JSON', exact: true }).fill(JSON.stringify({ debug_password: 'private-password' }))
   const bodies = options.getByRole('combobox', { name: 'Retain bodies', exact: true })
   await bodies.focus(); await expect(bodies).toBeFocused()
   await bodies.press('Tab')

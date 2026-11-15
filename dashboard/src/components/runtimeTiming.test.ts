@@ -1,6 +1,8 @@
 import { describe, expect, it } from 'vitest'
 
 import {
+  formatBytesWithHint,
+  formatRuntimeUnitValue,
   formatMillisecondsAsSecondsDuration,
   formatMillisecondsAsSecondsValue,
   formatMillisecondsRangeAsSecondsDuration,
@@ -61,5 +63,14 @@ describe('runtimeTiming', () => {
     expect(parseMillisecondsInput('')).toBeUndefined()
     expect(parseMillisecondsInput('abc')).toBeNull()
     expect(parseMillisecondsInput('1e308')).toBeNull()
+  })
+
+  it('writes a byte or millisecond value in its catalog unit with a readable hint', () => {
+    expect(formatBytesWithHint(1048576)).toBe('1048576 bytes (1 MiB)')
+    expect(formatBytesWithHint(102400)).toBe('102400 bytes (100 KiB)')
+    expect(formatBytesWithHint(512)).toBe('512 bytes')
+    expect(formatRuntimeUnitValue(45000, 'ms')).toBe('45000 ms (45 s)')
+    expect(formatRuntimeUnitValue(1536, 'bytes')).toBe('1536 bytes (1.5 KiB)')
+    expect(formatRuntimeUnitValue(3, undefined)).toBe('3')
   })
 })

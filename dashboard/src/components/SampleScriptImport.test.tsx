@@ -869,7 +869,7 @@ describe('SampleScriptImport', () => {
     })
     await flushPromises()
 
-    expect(container.textContent).toContain('Import Assets')
+    expect(container.textContent).toContain('Import assets')
     expect(container.textContent).toContain('Missing asset')
     expect(container.textContent).toContain('0/1 ready')
 
@@ -1180,7 +1180,7 @@ it('follows a pasted raw HTTP sample instead of parsing it as JSON', async () =>
     await act(async () => root.render(<SampleScriptImport projectId="project-1" />))
     const format = container.querySelector<HTMLSelectElement>('select[aria-label="Sample format"]')!
     expect(format.value).toBe('rest_json')
-    const textarea = container.querySelector<HTMLTextAreaElement>('textarea[aria-label="Primary Sample"]')!
+    const textarea = container.querySelector<HTMLTextAreaElement>('textarea[aria-label="Primary sample"]')!
     await act(async () => {
       Object.getOwnPropertyDescriptor(HTMLTextAreaElement.prototype, 'value')!.set!.call(textarea, 'POST /api/orders HTTP/1.1\nHost: shop.example\n\n{"sku":"A1"}')
       textarea.dispatchEvent(new Event('input', { bubbles: true }))
@@ -1203,7 +1203,7 @@ it('keeps HAR selected for a single pasted HAR entry', async () => {
     await act(async () => root.render(<SampleScriptImport projectId="project-1" />))
     const format = container.querySelector<HTMLSelectElement>('select[aria-label="Sample format"]')!
     await act(async () => setControlValue(format, 'har'))
-    const textarea = container.querySelector<HTMLTextAreaElement>('textarea[aria-label="Primary Sample"]')!
+    const textarea = container.querySelector<HTMLTextAreaElement>('textarea[aria-label="Primary sample"]')!
     await act(async () => {
       Object.getOwnPropertyDescriptor(HTMLTextAreaElement.prototype, 'value')!.set!.call(textarea, '{"request":{"method":"GET","url":"https://shop.example/"},"response":{"status":200}}')
       textarea.dispatchEvent(new Event('input', { bubbles: true }))

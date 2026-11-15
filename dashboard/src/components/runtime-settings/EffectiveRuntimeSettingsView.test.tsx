@@ -61,7 +61,7 @@ describe('EffectiveRuntimeSettingsView', () => {
     expect(container.textContent).toContain("Settings not listed here run with the script's own values.")
   })
 
-  it('names a run-level row Run default and lists every setting with its source on request', async () => {
+  it('names a run-level row Run default and lists every setting on request without claiming a source the run did not record', async () => {
     await render(
       <EffectiveRuntimeSettingsView
         groups={[{ name: 'Orders', protocol: 'http', row: { http: { request_timeout_ms: 5000 }, override_fields: ['http.request_timeout_ms'] } }]}
@@ -75,15 +75,18 @@ describe('EffectiveRuntimeSettingsView', () => {
     expect(baseURL?.textContent).toContain('Run default')
     expect(baseURL?.textContent).not.toContain('Scenario default')
     expect(container.querySelector('[data-runtime-path="http.connect_timeout_ms"]')).toBeNull()
-    expect(container.textContent).toContain('choose Show all effective settings')
+    expect(container.textContent).toContain('choose Show every setting to list the rest')
 
     const toggle = container.querySelector<HTMLInputElement>('[data-testid="effective-runtime-show-all"]')!
-    expect(toggle.closest('label')?.textContent).toBe('Show all effective settings')
+    expect(toggle.closest('label')?.textContent).toBe('Show every setting')
     await act(async () => toggle.click())
+    // The run recorded no script values: the row says so, names the engine default it
+    // falls back to, and carries no source badge rather than claiming "Script value".
     const connect = container.querySelector('[data-runtime-path="http.connect_timeout_ms"]')
-    expect(connect?.textContent).toContain('Not recorded for this run')
-    expect(connect?.getAttribute('data-provenance')).toBe('script')
-    expect(connect?.textContent).toContain('Script value')
+    expect(connect?.textContent).toContain('Not recorded for this run; engine default 30000 ms (30 s)')
+    expect(connect?.hasAttribute('data-provenance')).toBe(false)
+    expect(connect?.textContent).not.toContain('Script value')
+    expect(container.querySelector('[data-testid="effective-runtime-unrecorded-note"]')?.textContent).toContain("ran with the script's value, or with the engine default")
     // Overridden settings keep their own value and source; nothing is listed twice.
     expect(container.querySelectorAll('[data-runtime-path="http.request_timeout_ms"]')).toHaveLength(1)
     expect(container.querySelector('[data-runtime-path="http.request_timeout_ms"]')?.textContent).toContain('Group override')

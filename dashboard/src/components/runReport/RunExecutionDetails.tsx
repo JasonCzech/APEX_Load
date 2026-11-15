@@ -126,7 +126,7 @@ export default function RunExecutionDetails({ test, report, history = [], histor
           labelled section, by canonical group, rather than a disclosure in a table cell. */}
       {facts.groups.length > 0 && <section className="run-report-panel" aria-label="Group runtime settings" data-testid="run-execution-runtime-settings">
         <h2>Group runtime settings</h2>
-        <p>What each group ran with beyond its script: the run, scenario and group overrides, by settings section. Settings not listed run with the script&apos;s own values; choose Show all effective settings to list every setting with its source.</p>
+        <p>What each group ran with beyond its script: the run, scenario and group overrides, by settings section. Settings not listed run with the script&apos;s own values, or the engine default where the script sets none; choose Show every setting to list the rest.</p>
         {facts.groups.map((group, index) => {
           const protocol = manifest?.scripts?.find(script => script.group_name === group.name)?.protocol || group.protocol
           const groupName = group.name || `Group ${index + 1}`

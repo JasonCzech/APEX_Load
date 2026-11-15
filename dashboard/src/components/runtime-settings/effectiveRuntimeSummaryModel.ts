@@ -1,5 +1,5 @@
 import type { PartialRuntimeSettingsOverride, RuntimeSettingsOverride } from '../../types/runtimeSettings'
-import { runtimeConfigFieldDisplayLabel } from '../../types/generated/runtimeConfigCatalog'
+import { runtimeConfigField, runtimeConfigFieldDisplayLabel } from '../../types/generated/runtimeConfigCatalog'
 import type { ScriptConfig } from '../../types/scripts'
 import type { ContinueOnErrorResolution } from '../../types/testConfiguration'
 import type { RuntimeProtocolOverrideSections, RuntimeProtocolSectionKey } from '../../types/runtimeSettings'
@@ -39,6 +39,7 @@ import {
   runtimeSelectOptionLabel,
   type OverrideOption,
 } from './scenarioOverrideOptions'
+import { formatRuntimeUnitValue } from '../runtimeTiming'
 import { REDACTED_SECRET, formatOverrideValue } from './scenarioOverrideValues'
 
 // The read-only "effective runtime settings" summary shared by the queued
@@ -465,6 +466,11 @@ function describeValue(path: string, value: unknown): Pick<EffectiveRuntimeEntry
     return { kind: 'value', text: items.join(value.some(isPlainObject) ? '; ' : ', ') }
   }
   if (isPlainObject(value)) return { kind: 'value', text: describeObjectFields(path, value) }
+  // A millisecond or byte value reads in its unit with the hint the editors show ("45000 ms (45 s)").
+  if (typeof value === 'number' && Number.isFinite(value)) {
+    const unit = runtimeConfigField(path)?.unit
+    if (unit === 'ms' || unit === 'bytes') return { kind: 'value', text: formatRuntimeUnitValue(value, unit) }
+  }
   return { kind: 'value', text: formatOverrideValue(value) }
 }
 

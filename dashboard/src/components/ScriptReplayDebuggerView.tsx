@@ -750,10 +750,10 @@ export function ScriptReplayDebuggerView({
                     {runIdError && <small id="debug-run-id-error" role="alert" style={{ color: 'var(--danger-text)', display: 'block', marginTop: '4px' }}>{runIdError}</small>}
                   </label>
                   <div className="full-width replay-variables-field">
-                    <span>Session Variables JSON</span>
+                    <span>Session variables JSON</span>
                     <div className="replay-variables-editor" style={{ border: '1px solid var(--border)', borderRadius: '8px', overflow: 'hidden', marginTop: '6px' }}>
                       <textarea
-                        aria-label="Session Variables JSON"
+                        aria-label="Session variables JSON"
                         aria-invalid={Boolean(variablesError)}
                         aria-describedby={variablesError ? 'debug-variables-error' : undefined}
                         value={replayOptions.variablesText}

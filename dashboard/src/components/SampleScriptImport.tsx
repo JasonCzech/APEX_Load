@@ -1115,7 +1115,7 @@ export default function SampleScriptImport({ initialFiles, projectId, folderId, 
             onDragLeave={event => handleDragLeave(event, 'primary')}
             onDrop={event => handleDrop(event, 'primary')}
           >
-            <span>Primary Sample</span>
+            <span>Primary sample</span>
             <div className={`sample-import-upload-row ${primaryIngest.hostClassName}`}>
               <DropIngestOverlay phase={primaryIngest.phase} label={primaryIngest.label} inline />
               <input
@@ -1144,7 +1144,7 @@ export default function SampleScriptImport({ initialFiles, projectId, folderId, 
                 </div>
               </div>
             )}
-            <textarea aria-label="Primary Sample" value={primaryContent} onChange={e => {
+            <textarea aria-label="Primary sample" value={primaryContent} onChange={e => {
               invalidateSampleSource()
               const next = e.target.value
               setPrimaryContent(next)
@@ -1168,7 +1168,7 @@ export default function SampleScriptImport({ initialFiles, projectId, folderId, 
               onDragLeave={event => handleDragLeave(event, 'secondary')}
               onDrop={event => handleDrop(event, 'secondary')}
             >
-              <span>Sample Response (optional)</span>
+              <span>Sample response (optional)</span>
               <div className={`sample-import-upload-row ${secondaryIngest.hostClassName}`}>
                 <DropIngestOverlay phase={secondaryIngest.phase} label={secondaryIngest.label} inline />
                 <input
@@ -1197,7 +1197,7 @@ export default function SampleScriptImport({ initialFiles, projectId, folderId, 
                   </div>
                 </div>
               )}
-              <textarea aria-label="Sample Response (optional)" value={secondaryContent} onChange={e => { invalidateSampleSource(); setSecondaryContent(e.target.value) }} rows={10} spellCheck={false} />
+              <textarea aria-label="Sample response (optional)" value={secondaryContent} onChange={e => { invalidateSampleSource(); setSecondaryContent(e.target.value) }} rows={10} spellCheck={false} />
             </label>
           )}
         </div>
@@ -1320,7 +1320,7 @@ export default function SampleScriptImport({ initialFiles, projectId, folderId, 
               <div className="sample-import-assets">
                 <div className="sample-import-assets-header">
                   <div>
-                    <h4>Import Assets</h4>
+                    <h4>Import assets</h4>
                     <p>{hasMissingFileAssets ? 'Upload the captured binary or multipart files before saving this script.' : 'All imported file assets are ready for replay.'}</p>
                   </div>
                   <span>{importFileAssets.filter(isFileAssetReady).length}/{importFileAssets.length} ready</span>

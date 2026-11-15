@@ -33,10 +33,10 @@ describe('BrowserEmulationOverrideTab', () => {
     expect(render({})).toBe('Inherit (not set)')
   })
 
-  it('opens Session & Cache from the cache note', () => {
+  it('opens Session & cache from the cache note', () => {
     const onOpenSessionCache = vi.fn()
     harness.render(<BrowserEmulationOverrideTab ctx={overrideTabContext().ctx} catalog={FALLBACK_BROWSER_EMULATION_CATALOG} effective={{}} inherited={{}} httpSettingsValue={{}} onClearOverride={() => {}} onOpenSessionCache={onOpenSessionCache} />)
-    const link = Array.from(harness.container.querySelectorAll('button')).find(button => button.textContent === 'Open Session & Cache')!
+    const link = Array.from(harness.container.querySelectorAll('button')).find(button => button.textContent === 'Open Session & cache')!
     act(() => link.click())
     expect(onOpenSessionCache).toHaveBeenCalled()
   })

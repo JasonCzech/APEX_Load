@@ -4,11 +4,11 @@ import { JavaCompileError } from '../hooks/api/useScriptApi'
 import type { JavaCompileDiagnostic } from '../types/scriptImports'
 import type { JavaClasspathAsset } from '../types/scripts'
 
-/** The classpath entry an imported Java Vuser's own compiled classes take. */
+/** The classpath entry an imported Java VUser's own compiled classes take. */
 export const JAVA_SCRIPT_CLASSES_ENTRY = 'apexload-script-classes.jar'
 
 export interface JavaClasspathResolverProps {
-  /** Exact classpath entries declared by the imported Java Vuser. */
+  /** Exact classpath entries declared by the imported Java VUser. */
   classpath: string[]
   /** Currently attached JAR bindings (one per entry, keyed by entry string). */
   assets: JavaClasspathAsset[]
@@ -134,7 +134,7 @@ export function JavaClasspathResolver({ classpath, assets, onChange, onUpload, c
   }
 
   if (classpath.length === 0) {
-    return <div className="cell-muted">This Java Vuser declares no classpath entries, so there are no dependencies to attach.</div>
+    return <div className="cell-muted">This Java VUser declares no classpath entries, so there are no dependencies to attach.</div>
   }
 
   return (

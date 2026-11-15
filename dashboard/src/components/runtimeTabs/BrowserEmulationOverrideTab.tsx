@@ -276,8 +276,8 @@ export default function BrowserEmulationOverrideTab({ ctx, catalog, effective, i
         ), true)}
       </div>
       <div className="http-cache-canonical-note" role="note">
-        Cache enablement and per-iteration cleanup are configured in HTTP Transport → Session &amp; Cache.
-        <button type="button" className="link-button" onClick={onOpenSessionCache}>Open Session &amp; Cache</button>
+        Cache enablement and per-iteration cleanup are configured in HTTP transport → Session &amp; cache.
+        <button type="button" className="link-button" onClick={onOpenSessionCache}>Open Session &amp; cache</button>
       </div>
       <div className="scenario-browser-checkboxes" aria-label="Browser cache simulation">
         <label>

@@ -81,6 +81,47 @@ export function formatMillisecondsWithHint(valueMs: number | null | undefined, f
   return Math.abs(value) >= 1000 ? `${value} ms (${formatMillisecondsReadable(value)})` : `${value} ms`
 }
 
+const BYTE_UNITS = ['KiB', 'MiB', 'GiB'] as const
+
+/**
+ * The readable form shown beside a byte value: "1 MiB", "100 KiB". Empty
+ * under 1 KiB or for a non-finite value, where it adds nothing.
+ */
+export function formatBytesReadable(value: number | null | undefined): string {
+  if (value === undefined || value === null || !Number.isFinite(value) || Math.abs(value) < 1024) return ''
+  let scaled = value / 1024
+  let unit = 0
+  while (Math.abs(scaled) >= 1024 && unit < BYTE_UNITS.length - 1) {
+    scaled /= 1024
+    unit++
+  }
+  return `${scaled.toFixed(2).replace(/\.?0+$/, '')} ${BYTE_UNITS[unit]}`
+}
+
+/** A byte value with a readable hint, as in "1048576 bytes (1 MiB)". */
+export function formatBytesWithHint(value: number): string {
+  const readable = formatBytesReadable(value)
+  return readable ? `${value} bytes (${readable})` : `${value} ${value === 1 ? 'byte' : 'bytes'}`
+}
+
+/**
+ * A number in its catalog unit with the readable hint every runtime surface
+ * shows: "45000 ms (45 s)", "1048576 bytes (1 MiB)". A number in another (or
+ * no) unit reads as itself.
+ */
+export function formatRuntimeUnitValue(value: number, unit: string | undefined): string {
+  if (unit === 'ms') return formatMillisecondsWithHint(value)
+  if (unit === 'bytes') return formatBytesWithHint(value)
+  return String(value)
+}
+
+/** The readable hint alone for a value in its catalog unit ("45 s", "1 MiB"), or empty. */
+export function runtimeUnitReadableHint(value: number | null | undefined, unit: string | undefined): string {
+  if (unit === 'ms') return value !== undefined && value !== null && Math.abs(value) >= 1000 ? formatMillisecondsReadable(value) : ''
+  if (unit === 'bytes') return formatBytesReadable(value)
+  return ''
+}
+
 /** A millisecond range with a readable hint, as in "1000–5000 ms (1–5 s)". */
 export function formatMillisecondsRangeWithHint(minMs: number | null | undefined, maxMs: number | null | undefined): string {
   const min = minMs ?? 0

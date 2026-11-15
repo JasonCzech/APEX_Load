@@ -2471,7 +2471,7 @@ function OpsCockpitView({
             {testGroups.map(group => (
               <li key={group.name}>
                 <button type="button" className="btn btn-sm btn-secondary" aria-label={`${group.name} runtime settings`} onClick={() => onOpenPlannedGroupSettings(group.name)}>
-                  {group.name} · Runtime Settings
+                  {group.name} · Runtime settings
                 </button>
               </li>
             ))}
@@ -4668,7 +4668,7 @@ function GroupLoadTable({
             role="menuitem"
             onClick={() => selectGroupMenuItem('runtime-settings')}
           >
-            Runtime Settings
+            Runtime settings
           </button>
           <button type="button" className="btn btn-ghost" role="menuitem" onClick={() => selectGroupMenuItem('parameters')}>
             Parameters

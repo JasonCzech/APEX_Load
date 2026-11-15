@@ -72,8 +72,8 @@ test('script sidebars preserve selection, source scope, body editing and Debug o
     await expect(panes.getByRole('button', { name: 'Editor', exact: true })).toHaveAttribute('aria-pressed', 'true')
   }
   await page.getByRole('button', { name: 'Debug options (2)', exact: true }).click()
-  await options.getByRole('textbox', { name: 'Session Variables JSON' }).fill('[]')
-  await expect(options.getByRole('textbox', { name: 'Session Variables JSON' })).toHaveAttribute('aria-invalid', 'true')
+  await options.getByRole('textbox', { name: 'Session variables JSON' }).fill('[]')
+  await expect(options.getByRole('textbox', { name: 'Session variables JSON' })).toHaveAttribute('aria-invalid', 'true')
   await options.getByRole('button', { name: 'Reset all debug options' }).click()
   await expect(page.getByRole('button', { name: 'Debug options (0)', exact: true })).toBeVisible()
   await options.getByRole('button', { name: 'Done', exact: true }).click()

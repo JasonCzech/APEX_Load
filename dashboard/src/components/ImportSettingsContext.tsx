@@ -2,6 +2,7 @@
 import { createContext, useContext, useEffect, useRef, useState, type ReactNode } from 'react'
 import { ApiError, request } from '../hooks/apiClient'
 import type { ScriptDefinition, ThinkTimeConfig } from '../types/scripts'
+import { runtimeConfigField } from '../types/generated/runtimeConfigCatalog'
 import type { EnterpriseArchiveFidelityReport, SecretBindingRequirement } from '../types/scriptImports'
 import type { ImportFinding } from './importReviewIssues'
 import { IMPORT_RUNTIME_GROUP_ID_BY_LABEL, readSetting, resolveCanonicalRuntimeGroup, type CanonicalRuntimeGroup } from './importRuntimeSettingsModel'
@@ -9,6 +10,7 @@ import { importRefusesRestoring } from './importSettingCredentialMaterial'
 import { importedSelectOptionLabel, parseLines } from './protocolRuntimeOptions'
 import { KeyValueMapField } from './RuntimeConfigFieldControls'
 import { runtimeSelectOptionLabel } from './runtime-settings/scenarioOverrideOptions'
+import { formatRuntimeUnitValue, runtimeUnitReadableHint } from './runtimeTiming'
 import { canonicalThinkTimeType, thinkTimeConfigForType } from './thinkTimeConfig'
 import './ImportSettingsTables.css'
 
@@ -256,7 +258,8 @@ export function SettingValue({ category, path, parameter, value, label, type = '
   return <SoapTimestampSettingInput label={label} value={value} draftPresent={draftPresent} pending={editor.changes[key]} error={editor.errors[key]}
    disabled={context?.disabled || context?.busy} original={context?.original} change={next => context?.change(activeCategory, { path, value: next })} />
  }
- if (!editor || readOnly) return <span className="import-setting-value">{formatSettingValue(currentValue)}</span>
+ const unit = parameter ? undefined : runtimeConfigField(path)?.unit
+ if (!editor || readOnly) return <span className="import-setting-value">{formatSettingValueInUnit(currentValue, unit)}</span>
  const change = (next: unknown) => context?.change(activeCategory, { path, parameter, value: next })
  const structured = type === 'key_value_map' || type === 'object_list' || type === 'object'
  const nonEmptyOptions = options?.filter(option => option !== '')
@@ -273,7 +276,7 @@ export function SettingValue({ category, path, parameter, value, label, type = '
    : type === 'boolean' ? <select {...props} value={currentValue == null ? '' : String(currentValue)} onChange={e => change(e.target.value === '' ? null : e.target.value === 'true')}><option value="">Default</option><option value="true">Enabled</option><option value="false">Disabled</option></select>
    : type === 'select' ? <select {...props} value={String(currentValue ?? '')} onChange={e => change(importedOption !== null && e.target.value === importedOption ? undefined : (e.target.value || null))}><option value="">Default</option>{preservedOption ? <option value={preservedOption}>{importedSelectOptionLabel(path, preservedOption)}</option> : null}{nonEmptyOptions?.map(option => <option key={option} value={option}>{runtimeSelectOptionLabel(path, option) ?? option.replace(/_/g, ' ')}</option>)}</select>
    : type === 'lines' ? <LinesSettingInput {...props} value={currentValue} onChange={change} />
-   : type === 'number' || type === 'signed' ? <NumberSettingInput {...props} signed={type === 'signed'} value={currentValue} onChange={change} />
+   : type === 'number' || type === 'signed' ? <NumberSettingInput {...props} signed={type === 'signed'} unit={unit} value={currentValue} onChange={change} />
    : <input {...props} type="text" value={String(currentValue ?? '')} placeholder="Default" onChange={e => change(e.target.value === '' ? null : e.target.value)} />}
   {credentialReference && <small className="import-settings-hint">{credentialReferenceHint(path)}</small>}
   {clearOnly && <small className="import-settings-hint">{clearOnlyHint(path)}</small>}
@@ -300,14 +303,17 @@ type InputProps = { 'aria-label': string; disabled?: boolean; 'aria-invalid': bo
  * "1e") queues nothing, so Apply never clears the value over it; the field
  * says it is invalid until the text is a number or empty.
  */
-function NumberSettingInput({ value, onChange, signed, ...props }: InputProps & { value: unknown; signed: boolean; onChange: (next: unknown) => void }) {
+function NumberSettingInput({ value, onChange, signed, unit, ...props }: InputProps & { value: unknown; signed: boolean; unit?: string; onChange: (next: unknown) => void }) {
  const [badInput, setBadInput] = useState(false)
+ // A millisecond or byte value reads at a glance beside the field ("45 s", "1 MiB").
+ const hint = typeof value === 'number' ? runtimeUnitReadableHint(value, unit) : ''
  return <>
   <input {...props} aria-invalid={props['aria-invalid'] || badInput} type="number" min={signed ? undefined : 0} step="any" value={String(value ?? '')} placeholder="Default" onChange={e => {
    if (e.target.validity?.badInput) { setBadInput(true); return }
    setBadInput(false)
    onChange(e.target.value === '' ? null : Number(e.target.value))
   }} />
+  {hint && !badInput && <small className="import-settings-hint" data-unit-hint aria-hidden="true">{hint}</small>}
   {badInput && <small className="import-settings-hint" role="alert">Enter a number, or clear the field for the default.</small>}
  </>
 }
@@ -446,6 +452,11 @@ function SettingResetActions({ path, label, draftValue, currentValue, onChange, 
   {canResetDefault && <button type="button" className="btn btn-secondary btn-sm" disabled={disabled} aria-label={removeLabel ? `${removeLabel}: ${label}` : `Reset ${label} to default`} onClick={() => restore(null)}>{removeLabel ?? 'Reset to default'}</button>}
  </span>
 }
+/** A stored value as the table shows it; a millisecond or byte number carries its unit and readable hint. */
+export function formatSettingValueInUnit(value: unknown, unit: string | undefined): string {
+ return typeof value === 'number' && Number.isFinite(value) && unit ? formatRuntimeUnitValue(value, unit) : formatSettingValue(value)
+}
+
 export function formatSettingValue(value: unknown): string {
  if (value == null || value === '') return 'Default / not set'
  if (typeof value === 'boolean') return value ? 'Enabled' : 'Disabled'

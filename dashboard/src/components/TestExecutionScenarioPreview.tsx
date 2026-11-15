@@ -697,12 +697,12 @@ export default function TestExecutionScenarioPreview({
             <div className="scenario-script-section-header">
               <div>
                 <h4 className="scenario-script-section-title">Scenario scripts</h4>
-                <p className="scenario-script-section-subtitle">Group and runtime override values come from the run snapshot. Full script bodies are not included; open the current library script only as a separate reference.</p>
+                <p className="scenario-script-section-subtitle">Group and runtime override values are the ones recorded when this run was queued. Full script bodies are not included; open the current library script only as a separate reference.</p>
               </div>
             </div>
 
             {snapshotLoading && <p className="scenario-script-status">Loading run configuration provenance…</p>}
-            {snapshotError && <p className="scenario-script-status error">Immutable run snapshot unavailable: {snapshotError}</p>}
+            {snapshotError && <p className="scenario-script-status error">The configuration recorded when this run was queued is unavailable: {snapshotError}</p>}
 
             <div className="scenario-script-rows">
               {queuedScenarioRows.map(({ group, detail, actionCount, initCount, teardownCount, dataSourceCount }, index) => {

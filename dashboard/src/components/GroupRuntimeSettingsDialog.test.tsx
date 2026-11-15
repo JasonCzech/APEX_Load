@@ -1113,6 +1113,6 @@ describe('GroupRuntimeSettingsDialog', () => {
     const imported = document.querySelector('.group-run-settings-imported') as HTMLElement
     expect(imported).not.toBeNull()
     expect(imported.querySelectorAll('table').length).toBe(12)
-    expect(imported.textContent).toContain('immutable run snapshot is truncated')
+    expect(imported.textContent).toContain('preview of the imported source is truncated')
   })
 })

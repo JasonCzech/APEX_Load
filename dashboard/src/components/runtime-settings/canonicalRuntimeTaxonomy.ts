@@ -243,7 +243,7 @@ export const CANONICAL_RUNTIME_GROUPS: readonly CanonicalRuntimeGroupDefinition[
     id: 'security_proxy_auth',
     label: runtimeConfigGroupLabel('security_proxy_auth'),
     description:
-      'TLS versions and certificates, single canonical HTTP proxy policy, HTTP authentication (including digest and NTLM), and SOAP WS-Security.',
+      'TLS versions and certificates, the HTTP proxy, HTTP authentication (including digest and NTLM), and SOAP WS-Security.',
     defaultSectionId: 'http',
     defaultHttpTransportTab: 'tls',
     // A native protocol's section also holds its security settings (Kafka
@@ -335,7 +335,7 @@ export const CANONICAL_RUNTIME_GROUPS: readonly CanonicalRuntimeGroupDefinition[
     id: 'errors_logging_diagnostics',
     label: runtimeConfigGroupLabel('errors_logging_diagnostics'),
     description:
-      'Tri-state continue-on-error policy, retry rules, Retry-After handling, runtime log verbosity, evidence redaction, result diagnostics, and observability.',
+      'Continue on error, retry rules, Retry-After handling, VUser log level, evidence redaction, result diagnostics, and observability.',
     defaultSectionId: 'errors',
     sectionIds: ['errors', 'log'],
     configPaths: [

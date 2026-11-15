@@ -241,7 +241,7 @@ function ImportedRuntimeSourcePanel({ source }: { source: ImportedRuntimeSource 
       )}
       {source.truncated && (
         <p className="new-test-inline-note group-run-settings-imported-more">
-          This immutable run snapshot is truncated to a safe preview; open the original import review for the full source evidence.
+          This preview of the imported source is truncated to a safe size; open the original import review for the full source evidence.
         </p>
       )}
     </details>

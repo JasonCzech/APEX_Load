@@ -14462,7 +14462,7 @@ describe('ScriptEditor', () => {
       await act(async () => { modeChip('Debug').click() })
       const options = Array.from(container.querySelectorAll<HTMLButtonElement>('button')).find(button => button.textContent?.startsWith('Debug options'))!
       if (options.getAttribute('aria-expanded') !== 'true') await act(async () => { options.click() })
-      await act(async () => { changeTextareaValue(container.querySelector<HTMLTextAreaElement>('textarea[aria-label="Session Variables JSON"]')!, text) })
+      await act(async () => { changeTextareaValue(container.querySelector<HTMLTextAreaElement>('textarea[aria-label="Session variables JSON"]')!, text) })
       await flushReact()
     }
 
@@ -15447,7 +15447,7 @@ describe('ScriptEditor', () => {
       expect(debugOutlineRow(container, 'Confirm')).toBeDefined()
     })
 
-    it('disables Debug and surfaces an inline alert when Session Variables JSON is malformed', async () => {
+    it('disables Debug and surfaces an inline alert when Session variables JSON is malformed', async () => {
       await act(async () => { root.render(withTopbar(<ScriptEditor initialScript={initialScript} projectId="project-1" />)) })
       await flushReact()
       await setSessionVariables('{malformed')

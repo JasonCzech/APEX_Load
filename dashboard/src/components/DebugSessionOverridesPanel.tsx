@@ -346,7 +346,7 @@ export default function DebugSessionOverridesPanel({
             </div>
           )}
           {fields.length === 0 && !showHeaders && groupId !== 'run_logic_pacing' && (
-            <p className="form-hint" data-testid="debug-session-overrides-empty-group">No session overrides for this group and protocol. {DEBUG_SESSION_OVERRIDE_SCOPE} Change other settings in Runtime settings.</p>
+            <p className="form-hint" data-testid="debug-session-overrides-empty-group">No session overrides in this section. {DEBUG_SESSION_OVERRIDE_SCOPE} Change other settings in Runtime settings.</p>
           )}
           <RuntimeOverridePanelList
             entries={leftover.map(path => ({ path, value: sessionOverrideValue(overrides, path) }))}

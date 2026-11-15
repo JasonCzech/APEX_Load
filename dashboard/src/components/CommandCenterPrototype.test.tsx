@@ -3537,9 +3537,9 @@ describe('CommandCenterPrototype', () => {
     expect(menu).not.toBeNull()
     expect(menu.tabIndex).toBe(-1)
     const menuItems = Array.from(menu.querySelectorAll('button')).map(button => button.textContent?.trim())
-    expect(menuItems).toEqual(['Runtime Settings', 'Parameters'])
+    expect(menuItems).toEqual(['Runtime settings', 'Parameters'])
 
-    await click(buttonWithin(menu, 'Runtime Settings'))
+    await click(buttonWithin(menu, 'Runtime settings'))
     await flush()
 
     expect(document.querySelector('.command-group-context-menu')).toBeNull()
@@ -3579,7 +3579,7 @@ describe('CommandCenterPrototype', () => {
     expect(menu).not.toBeNull()
     expect(menu?.style.left).toBe('8px')
     expect(menu?.style.top).toBe('8px')
-    expect(document.activeElement?.textContent).toContain('Runtime Settings')
+    expect(document.activeElement?.textContent).toContain('Runtime settings')
   })
 
   it('opens the group actions menu from a focused row with Shift+F10', async () => {
@@ -3601,7 +3601,7 @@ describe('CommandCenterPrototype', () => {
     await flush()
 
     expect(document.querySelector('.command-group-context-menu')).not.toBeNull()
-    expect(document.activeElement?.textContent).toContain('Runtime Settings')
+    expect(document.activeElement?.textContent).toContain('Runtime settings')
   })
 
   it('opens the Parameters dialog from the group context menu', async () => {
