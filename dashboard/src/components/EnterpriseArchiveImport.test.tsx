@@ -1092,7 +1092,7 @@ describe('EnterpriseArchiveImport', () => {
     await flushPromises()
 
     expect(container.textContent).toContain('Protocol-aware detection uses .usr metadata plus source signatures')
-    expect(container.textContent).toContain('Runtime Settings Coverage')
+    expect(container.textContent).toContain('Runtime settings coverage')
     expect(container.textContent).not.toContain('Protocol Import Coverage')
     expect(container.querySelector('.lr-conversion-row')).not.toBeNull()
     expect(container.querySelector('.lr-import-actions-card')).not.toBeNull()
@@ -1122,7 +1122,7 @@ describe('EnterpriseArchiveImport', () => {
       })
     }
 
-    const coverageButton = Array.from(container.querySelectorAll('button')).find(button => button.textContent?.includes('Runtime Settings Coverage'))
+    const coverageButton = Array.from(container.querySelectorAll('button')).find(button => button.textContent?.includes('Runtime settings coverage'))
     expect(coverageButton).toBeTruthy()
     if (!coverageButton) {
       return
@@ -6919,7 +6919,7 @@ describe('EnterpriseArchiveImport', () => {
     expect(blockedItem).toBeTruthy()
     await clickButton(blockedItem!)
     expect(findButton(container, 'Open draft in Visual Editor')?.title).toBe('Wait for the remaining drafts to be converted again before editing.')
-    const relax = Array.from(container.querySelectorAll<HTMLButtonElement>('button')).find(button => button.textContent === 'Allow Partial Runtime Settings And Refresh Review')
+    const relax = Array.from(container.querySelectorAll<HTMLButtonElement>('button')).find(button => button.textContent === 'Allow partial runtime settings and refresh review')
     expect(relax).toBeTruthy()
     expect(relax!.disabled).toBe(true)
     expect(relax!.title).toBe('Wait for the current archive operation to finish before changing the options.')
@@ -6931,7 +6931,7 @@ describe('EnterpriseArchiveImport', () => {
     await flushPromises()
     await flushPromises()
     expect(container.textContent).not.toContain('Converting the remaining drafts of lanes.zip again')
-    const relaxAfter = Array.from(container.querySelectorAll<HTMLButtonElement>('button')).find(button => button.textContent === 'Allow Partial Runtime Settings And Refresh Review')
+    const relaxAfter = Array.from(container.querySelectorAll<HTMLButtonElement>('button')).find(button => button.textContent === 'Allow partial runtime settings and refresh review')
     expect(relaxAfter).toBeTruthy()
     expect(relaxAfter!.disabled).toBe(false)
     expect(relaxAfter!.title).toBe('')
@@ -6970,7 +6970,7 @@ describe('EnterpriseArchiveImport', () => {
     })
     await clickImportAction(container, 'Validate Only')
     await flushPromises()
-    const relax = () => Array.from(container.querySelectorAll<HTMLButtonElement>('button')).find(button => button.textContent === 'Allow Partial Runtime Settings And Refresh Review')
+    const relax = () => Array.from(container.querySelectorAll<HTMLButtonElement>('button')).find(button => button.textContent === 'Allow partial runtime settings and refresh review')
     expect(relax()?.disabled).toBe(false)
 
     const showUnconfigured = Array.from(container.querySelectorAll<HTMLLabelElement>('label'))
@@ -7634,7 +7634,8 @@ describe('EnterpriseArchiveImport', () => {
     expect(container.querySelector('.script-import-review-preview')).toBeNull()
     expect(container.querySelector('.script-import-review-preview-aside')).toBeNull()
 
-    await clickButton(findButton(container, 'Runtime settings')!)
+    // The Runtime settings coverage button shares the prefix; click the tab itself.
+    await clickButton(reviewTabs.find(tab => tab.getAttribute('aria-label') === 'Runtime settings')!)
     expect(reviewTabs.find(tab => tab.getAttribute('aria-label') === 'Runtime settings')?.getAttribute('aria-selected')).toBe('true')
     expect(container.querySelector<HTMLElement>('.lr-validation-review-overview')?.hidden).toBe(true)
     expect(container.querySelector<HTMLElement>('.lr-validation-review-preserved')?.hidden).toBe(false)
@@ -8134,7 +8135,7 @@ describe('EnterpriseArchiveImport', () => {
 
     await flushPromises()
 
-    const openRuntimeButton = Array.from(container.querySelectorAll('button')).find(button => button.textContent?.includes('Open Runtime Settings In Editor'))
+    const openRuntimeButton = Array.from(container.querySelectorAll('button')).find(button => button.textContent?.includes('Open runtime settings in editor'))
     expect(openRuntimeButton).toBeTruthy()
     if (!openRuntimeButton) {
       return
@@ -8548,7 +8549,7 @@ describe('EnterpriseArchiveImport', () => {
     expect(container.textContent).toContain('Selected migration block policy: Blocked, Partial, Compatibility Only')
     expect(container.textContent).toContain('Reviewed migration block policy: Blocked, Partial, Compatibility Only')
 
-    const relaxPolicyButton = Array.from(container.querySelectorAll('button')).find(button => button.textContent?.includes('Allow Partial Runtime Settings And Refresh Review'))
+    const relaxPolicyButton = Array.from(container.querySelectorAll('button')).find(button => button.textContent?.includes('Allow partial runtime settings and refresh review'))
     expect(relaxPolicyButton).toBeTruthy()
     if (!relaxPolicyButton) {
       return

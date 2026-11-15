@@ -5397,7 +5397,7 @@ describe('ScriptEditor', () => {
 
     const pageText = container.textContent || ''
     expect(pageText).toContain('Source Mapping')
-    expect(pageText).toContain('Runtime Settings Parity')
+    expect(pageText).toContain('Runtime settings parity')
     expect(container.textContent).toContain('Migration Readiness')
     expect(container.textContent).toContain('72%')
     expect(container.textContent).toContain('Blocking runtime settings matched the selected block statuses')

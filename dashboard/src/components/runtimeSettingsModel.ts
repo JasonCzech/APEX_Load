@@ -13,7 +13,7 @@ import { runtimeConfigField } from '../types/generated/runtimeConfigCatalog'
 import { formatBrowserRuntimeSummary } from './browserRuntimeSummary'
 import { formatHTTPVersion } from './httpVersionModel'
 import { formatMillisecondsRangeWithHint, formatMillisecondsWithHint, formatPacingTiming, formatRuntimeUnitValue, formatThinkTimeMean } from './runtimeTiming'
-import { AUTO_TRANSACTIONS_OPTIONS, LOG_LEVEL_OPTIONS, RETRY_BACKOFF_OPTIONS } from './runtime-settings/scenarioOverrideOptions'
+import { AUTO_TRANSACTIONS_OPTIONS, LOG_LEVEL_OPTIONS, RETRY_BACKOFF_OPTIONS, WORKLOAD_MODEL_OPTIONS } from './runtime-settings/scenarioOverrideOptions'
 import { effectiveThinkTimeMode } from './thinkTimeConfig'
 import { RUNTIME_VALUE_PROVENANCE_LABELS } from './runtime-settings/runtimeValueProvenance'
 import RUNTIME_OVERRIDE_BLOCK_ZERO_LEAVES from './runtimeOverrideBlockZeroLeaves.json'
@@ -717,13 +717,13 @@ export function formatLog(log?: RuntimeSettingsOverride['log']): string | null {
 export function formatRunLogic(runLogic?: RuntimeSettingsOverride['run_logic']): string | null {
   if (!runLogic) return null
   const parts: string[] = []
-  if (runLogic.workload_model) parts.push(runLogic.workload_model)
-  if (runLogic.iterations) parts.push(`${runLogic.iterations} iters`)
+  if (runLogic.workload_model) parts.push(`${optionLabel(WORKLOAD_MODEL_OPTIONS, runLogic.workload_model)} workload`)
+  if (runLogic.iterations) parts.push(`${runLogic.iterations} ${runLogic.iterations === 1 ? 'iteration' : 'iterations'}`)
   // global_iterations is a fleet-wide shared cap, distinct from per-VUser
   // iterations — surface it here (rather than conflated into the Iterations row).
   if (runLogic.global_iterations) parts.push(`${runLogic.global_iterations} shared-iter cap`)
   if (runLogic.auto_transactions) parts.push(runLogic.auto_transactions.replace(/_/g, ' '))
-  if (runLogic.block_scheduling) parts.push(runLogic.block_scheduling)
+  if (runLogic.block_scheduling) parts.push(`${runLogic.block_scheduling.replace(/_/g, ' ')} block scheduling`)
   return parts.length > 0 ? parts.join(' · ') : null
 }
 
@@ -742,9 +742,10 @@ export function formatHTTP(http?: RuntimeSettingsOverride['http']): string | nul
 export function formatWebRuntime(webRuntime?: RuntimeSettingsOverride['web_runtime']): string | null {
   if (!webRuntime) return null
   const parts: string[] = []
-  if (webRuntime.source_ips?.length) parts.push(`${webRuntime.source_ips.length} source IPs`)
-  if (webRuntime.network_profiles?.length) parts.push(`${webRuntime.network_profiles.length} profiles`)
-  if (webRuntime.content_checks?.length) parts.push(`${webRuntime.content_checks.length} checks`)
+  const count = (n: number, one: string, many: string) => `${n} ${n === 1 ? one : many}`
+  if (webRuntime.source_ips?.length) parts.push(count(webRuntime.source_ips.length, 'source IP', 'source IPs'))
+  if (webRuntime.network_profiles?.length) parts.push(count(webRuntime.network_profiles.length, 'profile', 'profiles'))
+  if (webRuntime.content_checks?.length) parts.push(count(webRuntime.content_checks.length, 'check', 'checks'))
   if (webRuntime.additional_attributes && Object.keys(webRuntime.additional_attributes).length) parts.push('attributes')
   return parts.length > 0 ? parts.join(' · ') : 'configured'
 }

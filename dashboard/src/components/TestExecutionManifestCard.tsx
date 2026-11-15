@@ -16,6 +16,7 @@ import { formatDateTime } from '../utils/dateTime'
 import { EffectiveRuntimeSettingsView } from './runtime-settings/EffectiveRuntimeSettingsView'
 import { RUN_DEFAULT_LABEL } from './runtime-settings/runtimeValueProvenance'
 import { effectiveRuntimeSourcesFromManifest } from './runtime-settings/effectiveRuntimeSources'
+import { formatGroupInitialization } from './testExecutionScenarioModel'
 
 interface Props {
   /** Keeps high-value diffs visible; raw source remains available on demand. */
@@ -402,7 +403,7 @@ export default function TestExecutionManifestCard({ manifest, error, loading, on
                   <td>{script.vusers ?? 0}</td>
                   <td>{scriptRamp(script)}</td>
                   <td>{script.iterations ?? 'Run logic'}</td>
-                  <td>{script.initialization || 'Not set'}</td>
+                  <td>{formatGroupInitialization(script.initialization) ?? 'Not set'}</td>
                 </tr>
               ))}
               {(!manifest.scripts || manifest.scripts.length === 0) && (

@@ -151,3 +151,16 @@ export function buildQueuedScenarioRows(
     }
   })
 }
+
+const GROUP_INITIALIZATION_LABELS: Readonly<Record<string, string>> = {
+  at_runtime: 'At runtime',
+  at_once: 'At once',
+}
+
+/** A group's VUser initialization as the group editors name it ("At runtime", not at_runtime); undefined when unset. */
+export function formatGroupInitialization(value?: string): string | undefined {
+  const trimmed = (value || '').trim()
+  if (!trimmed) return undefined
+  const words = trimmed.replace(/_/g, ' ')
+  return GROUP_INITIALIZATION_LABELS[trimmed.toLowerCase()] ?? words.charAt(0).toUpperCase() + words.slice(1)
+}
