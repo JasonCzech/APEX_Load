@@ -893,8 +893,18 @@ func (tr *TestRunner) getTestGroupParametersView(id string, groupName string, su
 		dataSources = cloneParameterSummaryDataSources(group.script.DataSources)
 	}
 	runtimeSettings = cloneRuntimeSettings(group.RuntimeSettings)
+	readDurableScript := locked && test.terminalGroupRuntimeTrimmed && isTerminalTestStatus(test.Status) && group.script == nil
 	if locked {
 		tr.mu.RUnlock()
+	}
+	if readDurableScript {
+		// Terminal compaction discarded this group's compiled script from memory; the
+		// durable row keeps it, so the finished run's parameters read from there (as the
+		// runtime-settings view does) without putting it back in memory.
+		if compiled, _ := tr.durableTerminalGroupScripts(view.TestID, index, group.Name); compiled != nil {
+			parameterScript = testGroupParameterProjectionSnapshot(compiled)
+			dataSources = cloneParameterSummaryDataSources(compiled.DataSources)
+		}
 	}
 
 	revision, err := testGroupEditableSettingsRevision(runtimeSettings, parameterScript)

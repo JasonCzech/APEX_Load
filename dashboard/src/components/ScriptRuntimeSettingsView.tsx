@@ -90,7 +90,7 @@ import {
   hasReadOnlyScheduleCompatibility,
   type RuntimeSettingsEditorMode,
 } from './runtime-settings'
-import { formatPacingTiming } from './runtimeTiming'
+import { ENGINE_RETRY_DELAY_MS, formatMillisecondsAsSecondsValue, formatPacingTiming } from './runtimeTiming'
 import SecondsFromMillisecondsInput from './SecondsFromMillisecondsInput'
 import { RUN_EVIDENCE_REDACTION_LABEL, RUN_EVIDENCE_REDACTION_NOTE } from './runEvidenceRedactionCopy'
 import HttpRequestDefaultsEditor, {
@@ -1530,9 +1530,27 @@ export function ScriptRuntimeSettingsView({
           {(script.config.error_handling?.max_retries || 0) > 0 && (
             <>
               <label>
-                <span>Retry delay (s)</span>
-                <SecondsFromMillisecondsInput valueMs={script.config.error_handling?.retry_delay_ms} fallbackMs={1000}
-                  onChangeMs={value => updateField('config.error_handling', { ...script.config.error_handling, retry_delay_ms: value ?? 0 })} />
+                <span>Retry delay (ms)</span>
+                {/* The engine runs an unset or 0 delay as 1000 ms, so an emptied field (or 0) clears the value. */}
+                <input
+                  type="number"
+                  min={0}
+                  step={1}
+                  aria-label="Retry delay (ms)"
+                  placeholder={`${ENGINE_RETRY_DELAY_MS} (engine default)`}
+                  value={script.config.error_handling?.retry_delay_ms || ''}
+                  onChange={e => {
+                    const raw = e.target.value.trim()
+                    const parsed = raw === '' ? 0 : Math.trunc(Number(raw))
+                    if (!Number.isFinite(parsed) || parsed < 0) return
+                    updateField('config.error_handling', { ...script.config.error_handling, retry_delay_ms: parsed > 0 ? parsed : undefined })
+                  }}
+                />
+                <small className="form-hint" data-testid="script-retry-delay-hint">
+                  {script.config.error_handling?.retry_delay_ms
+                    ? `${script.config.error_handling.retry_delay_ms} ms (${formatMillisecondsAsSecondsValue(script.config.error_handling.retry_delay_ms)} s)`
+                    : `Engine default: ${ENGINE_RETRY_DELAY_MS} ms (${formatMillisecondsAsSecondsValue(ENGINE_RETRY_DELAY_MS)} s)`}
+                </small>
               </label>
               <label>
                 <span>Retry backoff</span>

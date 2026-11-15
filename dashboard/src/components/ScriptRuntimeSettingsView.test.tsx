@@ -2208,6 +2208,39 @@ describe('ScriptRuntimeSettingsView canonical HTTP & SOAP gaps', () => {
       honor_retry_after: true,
     })
 
+    // Retry delay is edited in milliseconds; unset shows the engine's 1000 ms default, and
+    // emptying the field clears the value (the engine runs a stored 0 as 1 s, not 0 ms).
+    const retryDelayInput = container.querySelector<HTMLInputElement>('input[aria-label="Retry delay (ms)"]')!
+    expect(retryDelayInput).toBeTruthy()
+    expect(retryDelayInput.value).toBe('')
+    expect(retryDelayInput.placeholder).toBe('1000 (engine default)')
+    expect(container.querySelector('[data-testid="script-retry-delay-hint"]')?.textContent).toBe('Engine default: 1000 ms (1 s)')
+    act(() => {
+      Object.getOwnPropertyDescriptor(HTMLInputElement.prototype, 'value')?.set?.call(retryDelayInput, '2500')
+      retryDelayInput.dispatchEvent(new Event('input', { bubbles: true }))
+    })
+    expect(onUpdateField).toHaveBeenLastCalledWith('config.error_handling', { max_retries: 2, retry_delay_ms: 2500 })
+    renderErrors({
+      name: 'Errors 3-state',
+      version: '1.0.0',
+      protocol: 'http',
+      config: { base_url: 'https://example.test', error_handling: { max_retries: 2, retry_delay_ms: 2500 } },
+      actions: [],
+    })
+    expect(container.querySelector('[data-testid="script-retry-delay-hint"]')?.textContent).toBe('2500 ms (2.5 s)')
+    act(() => {
+      Object.getOwnPropertyDescriptor(HTMLInputElement.prototype, 'value')?.set?.call(container.querySelector<HTMLInputElement>('input[aria-label="Retry delay (ms)"]')!, '')
+      container.querySelector<HTMLInputElement>('input[aria-label="Retry delay (ms)"]')!.dispatchEvent(new Event('input', { bubbles: true }))
+    })
+    expect(onUpdateField).toHaveBeenLastCalledWith('config.error_handling', { max_retries: 2, retry_delay_ms: undefined })
+    renderErrors({
+      name: 'Errors 3-state',
+      version: '1.0.0',
+      protocol: 'http',
+      config: { base_url: 'https://example.test', error_handling: { max_retries: 2 } },
+      actions: [],
+    })
+
     const retryAfterMaxInput = container.querySelector<HTMLInputElement>('input[aria-label="Max Retry-After delay (ms)"]')!
     act(() => {
       Object.getOwnPropertyDescriptor(HTMLInputElement.prototype, 'value')?.set?.call(retryAfterMaxInput, '15000')

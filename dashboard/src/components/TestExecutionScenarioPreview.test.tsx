@@ -879,7 +879,7 @@ describe('TestExecutionScenarioPreview', () => {
       )
     })
 
-    expect(cardValue('.scenario-script-detail-card', 'HTTP Runtime')).toBe('HTTP/3 required (no fallback) · 32 conns/host')
+    expect(cardValue('.scenario-script-detail-card', 'HTTP Runtime')).toBe('HTTP/3 required (no fallback) · 32 conns/host (group override)')
   })
 
   it('shows group base_url, SOAP and TLS overrides in the shared effective runtime view, credentials masked', async () => {
@@ -1113,6 +1113,8 @@ describe('TestExecutionScenarioPreview', () => {
     const http = detailCard('HTTP Runtime') ?? ''
     expect(http).not.toContain('100 conns/host')
     expect(http).toContain('script conns/host')
+    // Each part names the layer that decides it; the script's own part names none.
+    expect(http).toBe('HTTP/2 required (no fallback) (group override) · script conns/host')
   })
 
   it('lays a partial think time row over the loaded script type', async () => {
@@ -1130,6 +1132,27 @@ describe('TestExecutionScenarioPreview', () => {
   ])('shows the engine connection default, not the script value, for $name', async ({ runtime }) => {
     const group = { name: 'Checkout', script_id: 'script-1', script_name: 'Checkout', protocol: 'http', vusers: 1, runtime_settings: runtime }
     await renderPreview({ groups: [group] }, { id: 'script-1', name: 'Checkout', protocol: 'http', script: { config: { http: { max_conns_per_host: 7 } }, actions: [] } })
-    expect(detailCard('HTTP Runtime')).toMatch(/ · 100 conns\/host$/)
+    expect(detailCard('HTTP Runtime')).toMatch(/ · 100 conns\/host \(group override\)$/)
+  })
+
+  it.each([
+    { source: 'run_snapshot' as const, expected: 'Script values come from the copy compiled when this run was queued' },
+    { source: 'library' as const, expected: 'The run executes the copy compiled when it was queued, so later library edits are not part of it.' },
+  ])('says where the script values of a $source detail come from', async ({ source, expected }) => {
+    const group = { name: 'Checkout', script_id: 'script-1', script_name: 'Checkout', protocol: 'http', vusers: 1 }
+    await renderPreview({ groups: [group] }, { id: 'script-1', name: 'Checkout', protocol: 'http', source, script: { config: {}, actions: [] } })
+    expect(container.querySelector('[data-testid="scenario-script-settings-source"]')?.textContent).toContain(expected)
+  })
+
+  it('names the layer of each HTTP runtime part when the group and the run decide different parts', async () => {
+    const group = {
+      name: 'Checkout', script_id: 'script-1', script_name: 'Checkout', protocol: 'http', vusers: 1,
+      runtime_settings: { http: { version: '2' }, override_fields: ['http.version'] },
+    }
+    await renderPreview(
+      { groups: [group], runtime_settings: { http: { max_conns_per_host: 12 }, override_fields: ['http.max_conns_per_host'] } },
+      { id: 'script-1', name: 'Checkout', protocol: 'http', script: { config: { http: { max_conns_per_host: 7 } }, actions: [] } },
+    )
+    expect(detailCard('HTTP Runtime')).toBe('HTTP/2 required (no fallback) (group override) · 12 conns/host (scenario default)')
   })
 })

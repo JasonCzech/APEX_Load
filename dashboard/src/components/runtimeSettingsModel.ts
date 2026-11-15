@@ -12,6 +12,7 @@ import { type BrowserConfig, type BrowserEmulationConfig, type ErrorHandlingConf
 import { formatBrowserRuntimeSummary } from './browserRuntimeSummary'
 import { formatHTTPVersion } from './httpVersionModel'
 import { formatMillisecondsAsSecondsValue, formatPacingTiming } from './runtimeTiming'
+import { RETRY_BACKOFF_OPTIONS } from './runtime-settings/scenarioOverrideOptions'
 import RUNTIME_OVERRIDE_BLOCK_ZERO_LEAVES from './runtimeOverrideBlockZeroLeaves.json'
 import RUNTIME_OVERRIDE_ZERO_LEAVES from './runtimeOverrideZeroLeaves.json'
 
@@ -112,6 +113,14 @@ function formatSummaryMilliseconds(value: number): string {
   return value >= 1000 ? `${value} ms (${formatMillisecondsAsSecondsValue(value)} s)` : `${value} ms`
 }
 
+/** The editor's option label for a retry backoff; an unknown value reads in sentence case. */
+function formatRetryBackoff(value: string): string {
+  const option = RETRY_BACKOFF_OPTIONS.find(item => item.value === value)
+  if (option) return option.label
+  const text = value.replace(/_/g, ' ')
+  return text.charAt(0).toUpperCase() + text.slice(1)
+}
+
 export function formatErrorHandling(errorHandling?: RuntimeSettingsOverride['error_handling']): string | null {
   if (!errorHandling) return null
   const parts: string[] = []
@@ -131,7 +140,7 @@ export function formatErrorHandling(errorHandling?: RuntimeSettingsOverride['err
   if (typeof errorHandling.retry_delay_ms === 'number') {
     parts.push(`Retry delay ${formatSummaryMilliseconds(errorHandling.retry_delay_ms)}`)
   }
-  if (errorHandling.retry_backoff) parts.push(`${errorHandling.retry_backoff.replace(/_/g, ' ')} backoff`)
+  if (errorHandling.retry_backoff) parts.push(`${formatRetryBackoff(errorHandling.retry_backoff)} backoff`)
   if (errorHandling.retry_on?.length) parts.push(`Retry on ${errorHandling.retry_on.join(', ')}`)
   if (errorHandling.honor_retry_after !== undefined) {
     parts.push(errorHandling.honor_retry_after

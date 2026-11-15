@@ -8832,11 +8832,14 @@ export default function ScriptEditor({ scriptId, initialScript, initialAuthoring
                 setReplayDocumentFingerprint(replayDraft.fingerprint)
                 setReplayRunVariablesKey(replayVariablesKey(variables))
                 setReplaySeedVariables(variables || {})
+                // Native replay applies the session overrides, so its record names the
+                // target they send it to (credentials hidden), as the other replay paths do.
+                const nativeTarget = debugRunTarget(replayOptions.runtimeOverrides, currentScript.config)
                 setReplayActivity([{
                   id: 'start',
                   kind: 'start',
                   title: 'Native browser replay started',
-                  detail: currentScript.config.base_url || 'Action-specific targets',
+                  detail: nativeTarget,
                   timestamp: startedAt,
                 }])
                 currentRunRef.current = {
@@ -8846,7 +8849,7 @@ export default function ScriptEditor({ scriptId, initialScript, initialAuthoring
                   options: structuredClone({ ...replayOptions, startPaused: false, liveTableSeedsText: undefined }),
                   breakpoints: [],
                   iterations: 1,
-                  target: currentScript.config.base_url || 'Action-specific targets',
+                  target: nativeTarget,
                   draft: scriptEditorDirty,
                   dataSourceCount: currentScript.data_sources?.length || 0,
                   failurePolicy: debugContinuesAfterFailure(replayOptions, currentScript) ? 'Continue on error' : 'Stop on error',

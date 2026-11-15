@@ -1764,6 +1764,17 @@ func TestRunArchiveChangeAttributionCountsGroupOverrides(t *testing.T) {
 		t.Fatalf("two-level attribution = %v %v, want true %v", got.RuntimeOverrides, got.RuntimeOverrideFields, want)
 	}
 
+	// A group row never carries the merged project policy, so redaction rules a
+	// user set on a group are an override of that group.
+	withGroupRules := &RunArchiveManifest{Provenance: RunArchiveProvenance{
+		RuntimeSettings: &RuntimeSettingsOverride{RedactionRules: []engine.RedactionRule{{Name: "project", Pattern: `\d{16}`}}},
+		Groups:          []TestGroup{{Name: "checkout", RuntimeSettings: &RuntimeSettingsOverride{RedactionRules: []engine.RedactionRule{{Name: "order", Pattern: `ORD-\d+`}}}}},
+	}}
+	got = buildRunArchiveChangeAttribution(withGroupRules)
+	if want := []string{"checkout: redaction_rules"}; !got.RuntimeOverrides || !reflect.DeepEqual(got.RuntimeOverrideFields, want) {
+		t.Fatalf("group redaction attribution = %v %v, want true %v", got.RuntimeOverrides, got.RuntimeOverrideFields, want)
+	}
+
 	// The run row carries the project's redaction policy; that alone, or an
 	// empty row, is not a runtime override.
 	for name, root := range map[string]*RuntimeSettingsOverride{

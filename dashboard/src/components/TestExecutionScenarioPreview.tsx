@@ -293,7 +293,12 @@ function formatEffectiveHTTPRuntime(group: TestSummary['groups'][number], script
     ? maxConnsLayer.value as number | undefined
     : scriptDetail?.script?.config?.http?.max_conns_per_host
   const connsText = maxConnsLayer || scriptDetail ? `${maxConns || 100} conns/host` : 'script conns/host'
-  return `${versionText} · ${connsText}`
+  // Name the layer that decides each part, once when both come from the same layer; a part the
+  // script decides names none, as the other cards do.
+  const versionOrigin = versionLayer?.origin ?? ''
+  const connsOrigin = maxConnsLayer?.origin ?? ''
+  if (versionOrigin === connsOrigin) return `${versionText} · ${connsText}${connsOrigin}`
+  return `${versionText}${versionOrigin} · ${connsText}${connsOrigin}`
 }
 
 // A group or scenario base_url override wins over the script's own (the API masks any credentials in it).
@@ -330,6 +335,20 @@ function previewCardPaths(group: TestSummary['groups'][number], detail: Scenario
     paths.push('pacing.type', ...(type ? PACING_VALUE_KEYS[type] ?? [] : []).map(key => `pacing.${key}`))
   }
   return paths
+}
+
+/**
+ * Where a group's script values come from. The controller starts a queued run from the copy it
+ * compiled at queue time, so later library edits are not part of the run.
+ */
+function scriptSettingsSourceNote(detail: ScenarioScriptDetail | undefined): string {
+  if (detail?.source === 'run_snapshot') {
+    return 'Script values come from the copy compiled when this run was queued, which is what the run executes. Step counts come from the current library script.'
+  }
+  if (detail) {
+    return 'Script values come from the current library script. The run executes the copy compiled when it was queued, so later library edits are not part of it.'
+  }
+  return 'Script values are not available; only the run’s override values are shown.'
 }
 
 function formatGoalNumber(value: number, suffix = ''): string {
@@ -730,6 +749,7 @@ export default function TestExecutionScenarioPreview({
 
                     {isExpanded && (
                       <div className="scenario-script-detail-panel">
+                        <p className="scenario-script-status" data-testid="scenario-script-settings-source">{scriptSettingsSourceNote(detail)}</p>
                         <div className="scenario-script-detail-grid">
                           <div className="scenario-script-detail-card">
                             <span className="scenario-script-detail-label">Base URL</span>

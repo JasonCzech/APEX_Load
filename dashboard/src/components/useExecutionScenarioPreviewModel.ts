@@ -1,7 +1,8 @@
 import { useEffect, useMemo, useState } from 'react'
 
-import { TestRunManifest, TestSummary } from '../types'
+import { TestGroupRuntimeSettingsView, TestRunManifest, TestSummary } from '../types'
 import type { StoredScript } from '../types/storedContent'
+import { scriptConfigFromSettings } from './runtime-settings/scriptConfigFromSettings'
 import { buildQueuedScenarioPreview, buildQueuedScenarioRows, QueuedScenarioPreview, QueuedScenarioRow, ScenarioScriptDetail } from './testExecutionScenarioModel'
 
 export type ScenarioSnapshotSource = 'immutable_manifest' | 'stored_manifest' | 'retained_manifest' | 'summary'
@@ -51,10 +52,11 @@ const PREVIEW_STATUSES: ReadonlySet<string> = new Set(['QUEUED', 'PENDING', 'RES
 type ScriptLoader = (id: string) => Promise<StoredScript>
 
 /**
- * The stored scripts behind a previewed run's groups, read once per script id. The preview
- * lays partial and v1 override rows over each script's own settings the way the controller
- * does, so without them a partial row would print defaults as values. A failed read leaves
- * that script's detail unknown (the preview then says which values it cannot show).
+ * The current library scripts behind a previewed run's groups, read once per script id. They
+ * give the step counts and, when a group's queue-time copy cannot be read, the script settings
+ * the preview lays partial and v1 override rows over (without them a partial row would print
+ * defaults as values). A failed read leaves that script's detail unknown (the preview then says
+ * which values it cannot show).
  */
 function useQueuedScenarioScriptDetails(snapshot: TestSummary | null, getScript?: ScriptLoader): Record<string, ScenarioScriptDetail> {
   const [details, setDetails] = useState<Record<string, ScenarioScriptDetail>>({})
@@ -71,7 +73,7 @@ function useQueuedScenarioScriptDetails(snapshot: TestSummary | null, getScript?
         .then(() => getScript(id))
         .then(stored => {
           if (cancelled || !stored) return
-          const detail: ScenarioScriptDetail = { id: stored.id || id, name: stored.name, protocol: stored.protocol, version: stored.version, script: stored.script as ScenarioScriptDetail['script'] }
+          const detail: ScenarioScriptDetail = { id: stored.id || id, name: stored.name, protocol: stored.protocol, version: stored.version, source: 'library', script: stored.script as ScenarioScriptDetail['script'] }
           setDetails(current => ({ ...current, [id]: detail }))
         })
         .catch(() => { /* The preview reports the script's values as not exposed. */ })
@@ -81,16 +83,62 @@ function useQueuedScenarioScriptDetails(snapshot: TestSummary | null, getScript?
   return details
 }
 
+type GroupRuntimeSettingsLoader = (testId: string, group: string) => Promise<TestGroupRuntimeSettingsView>
+
+/**
+ * The script settings each previewed group runs with. The controller compiles a run's scripts
+ * when it is queued and starts from that copy (groupSpecs), not from the library script as it
+ * is now, so the preview lays its rows over that copy: the group runtime-settings view's
+ * script_settings, the queue-time script before any override. Keyed by group name; a failed
+ * read leaves that group to the current library script (the preview says so).
+ */
+function useQueuedScenarioRunScriptDetails(snapshot: TestSummary | null, getGroupRuntimeSettings?: GroupRuntimeSettingsLoader): Record<string, ScenarioScriptDetail> {
+  // Held with the run they belong to, so another run's groups of the same name never show.
+  const [state, setState] = useState<{ testId: string; details: Record<string, ScenarioScriptDetail> }>({ testId: '', details: {} })
+  const previewed = Boolean(snapshot?.id && PREVIEW_STATUSES.has(snapshot.status))
+  const testId = previewed ? snapshot?.id ?? '' : ''
+  const groupKey = previewed
+    ? Array.from(new Set((snapshot?.groups ?? []).map(group => group.name).filter(Boolean))).sort().join('\n')
+    : ''
+  useEffect(() => {
+    if (!getGroupRuntimeSettings || !testId || !groupKey) return undefined
+    let cancelled = false
+    for (const name of groupKey.split('\n')) {
+      void Promise.resolve()
+        .then(() => getGroupRuntimeSettings(testId, name))
+        .then(view => {
+          const config = scriptConfigFromSettings(view?.script_settings)
+          if (cancelled || !view || !config) return
+          const detail: ScenarioScriptDetail = {
+            id: view.script_id || '',
+            name: view.script_name || '',
+            protocol: view.protocol || '',
+            source: 'run_snapshot',
+            script: { config: config as NonNullable<ScenarioScriptDetail['script']>['config'] },
+          }
+          setState(current => ({ testId, details: { ...(current.testId === testId ? current.details : {}), [name]: detail } }))
+        })
+        .catch(() => { /* The preview falls back to the current library script. */ })
+    }
+    return () => { cancelled = true }
+  }, [getGroupRuntimeSettings, testId, groupKey])
+  return state.testId === testId ? state.details : NO_RUN_SCRIPT_DETAILS
+}
+
+const NO_RUN_SCRIPT_DETAILS: Record<string, ScenarioScriptDetail> = {}
+
 export function useExecutionScenarioPreviewModel(
   test: TestSummary | null,
   manifest: TestRunManifest | null,
   manifestLoading: boolean,
   manifestError: string,
   getScript?: ScriptLoader,
+  getGroupRuntimeSettings?: GroupRuntimeSettingsLoader,
 ): ExecutionScenarioPreviewModel {
   const scenarioSnapshot = useMemo(() => buildScenarioSnapshot(test, manifest), [manifest, test])
   const scriptDetails = useQueuedScenarioScriptDetails(scenarioSnapshot, getScript)
-  const queuedScenarioRows = useMemo(() => buildQueuedScenarioRows(scenarioSnapshot, scriptDetails), [scenarioSnapshot, scriptDetails])
+  const runScriptDetails = useQueuedScenarioRunScriptDetails(scenarioSnapshot, getGroupRuntimeSettings)
+  const queuedScenarioRows = useMemo(() => buildQueuedScenarioRows(scenarioSnapshot, scriptDetails, runScriptDetails), [scenarioSnapshot, scriptDetails, runScriptDetails])
   const queuedScenarioPreview = useMemo(() => buildQueuedScenarioPreview(scenarioSnapshot), [scenarioSnapshot])
 
   const snapshotSource: ScenarioSnapshotSource = !manifest

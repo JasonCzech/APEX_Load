@@ -10,6 +10,7 @@ import { type ScenarioRuntimeSettingsDraft } from '../types'
 import { editReplacementSection, materializeRuntimeSettingsForApply } from './runtimeSettingsApply'
 import { overrideFromRuntimeDraft, runtimeDraftFromOverride } from './runtimeSettingsModel'
 import { buildRuntimeSettingsPayload } from './scenarioPayloadUtils'
+import { MAX_HTTP_CONNS_PER_HOST, MAX_HTTP_REDIRECTS, MAX_HTTP_TIMEOUT_MS } from './runtime-settings/scenarioOverrideOptions'
 
 ;(globalThis as typeof globalThis & { IS_REACT_ACT_ENVIRONMENT?: boolean }).IS_REACT_ACT_ENVIRONMENT = true
 
@@ -1060,6 +1061,31 @@ describe('RuntimeSettingsGroupEditor', () => {
     const secretPlaceholders = placeholders('input[type="password"]')
     expect(secretPlaceholders.length).toBeGreaterThan(0)
     expect(secretPlaceholders.every(p => p === 'Inherit')).toBe(true)
+  })
+
+  it('bounds HTTP timeouts, connections per host and redirects as run validation does', () => {
+    act(() => {
+      root.render(
+        <RuntimeSettingsGroupEditor
+          groups={GROUPS}
+          focusedIndex={0}
+          onFocusChange={() => {}}
+          overrides={[undefined, undefined]}
+          onChange={() => {}}
+          onApplyToGroups={() => {}}
+        />,
+      )
+    })
+    const inputFor = (label: string) => Array.from(container.querySelectorAll('label'))
+      .find(item => item.querySelector('span')?.textContent === label)?.querySelector<HTMLInputElement>('input')
+    clickTab('HTTP Transport')
+    clickTab('Timeouts')
+    for (const label of ['Connect timeout (ms)', 'Request timeout (ms)', 'TLS handshake timeout (ms)', 'Idle timeout (ms)']) {
+      expect(inputFor(label)?.max, label).toBe(String(MAX_HTTP_TIMEOUT_MS))
+    }
+    clickTab('Connection')
+    expect(inputFor('Max connections / host')?.max).toBe(String(MAX_HTTP_CONNS_PER_HOST))
+    expect(inputFor('Max redirects')?.max).toBe(String(MAX_HTTP_REDIRECTS))
   })
 
   it('overrides only the pacing type when an inheriting group changes it', () => {

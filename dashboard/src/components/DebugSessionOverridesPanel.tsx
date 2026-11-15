@@ -26,6 +26,7 @@ import {
   type DebugSessionOverrideDraft,
 } from './debugSessionOverrides'
 import {
+  DEBUG_HEADER_EDITOR_LABEL,
   DEBUG_HEADER_MAP_PATH,
   DEBUG_SESSION_OVERRIDE_SCOPE,
   debugOverrideFieldsFor,
@@ -93,9 +94,10 @@ export default function DebugSessionOverridesPanel({
   const httpLike = isDebugHttpLikeProtocol(protocol)
   const count = sessionOverrideCount(overrides)
   const provenance = useMemo(() => sessionOverrideProvenance(overrides), [overrides])
-  const searchFields = useMemo(() => debugOverrideSearchFields(protocol), [protocol])
   const layers = { script: script.config, engine: engineDefaults ?? ENGINE_DEFAULTS_FALLBACK }
   const thinkTimeType = effectiveDebugValue('think_time.type', { session: overrides, ...layers }).value
+  // Search hits exactly what the panel renders (the same think-time filter, the headers editor).
+  const searchFields = useMemo(() => debugOverrideSearchFields(protocol, { thinkTimeType, overrides }), [protocol, thinkTimeType, overrides])
   // Mode-specific think-time fields show for the type that uses them, and
   // whenever the session sets them, so an override always keeps its reset.
   const fields = debugOverrideFieldsFor(groupId, protocol)
@@ -283,7 +285,7 @@ export default function DebugSessionOverridesPanel({
           })}
           {showHeaders && (
             <div className="full-width debug-session-header-overrides">
-              <span>Default headers</span>
+              <span>{DEBUG_HEADER_EDITOR_LABEL}</span>
               {headerRows.map(row => {
                 const scriptValue = scriptDefaultHeaderValue(script.config, row.name)
                 return (

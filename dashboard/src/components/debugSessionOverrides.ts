@@ -65,7 +65,8 @@ function canonical(path: string): string {
 export function isDebugSessionOverridablePath(path: string): boolean {
   const normalized = canonical(path)
   if (Object.prototype.hasOwnProperty.call(DEBUG_OPTION_OWNED_PATHS, normalized)) return false
-  // A listed ancestor of an owned path (a whole `log` section) would set it too.
+  // A listed ancestor of an owned path (a whole `think_time`, `error_handling` or
+  // `run_logic` section) would set it too.
   if (Object.keys(DEBUG_OPTION_OWNED_PATHS).some(owned => owned.startsWith(`${normalized}.`))) return false
   return !DEBUG_SKIPPED_SECTIONS.some(section => normalized === section || normalized.startsWith(`${section}.`))
 }

@@ -34,6 +34,7 @@ import {
 import { normalizeRuntimeProtocol } from './runtime-settings/canonicalRuntimeTaxonomy'
 import { PROTOCOL_OVERRIDE_TAB_LABELS } from './runtime-settings/protocolOverrideFieldSpecs'
 import { describeEffectiveRuntimeSection } from './runtime-settings/effectiveRuntimeSummaryModel'
+import { scriptConfigFromSettings } from './runtime-settings/scriptConfigFromSettings'
 import {
   formatRuntimeDispositionLabel,
   summarizeImportedRuntimeDispositions,
@@ -95,38 +96,6 @@ function summaryRowApplies(view: TestGroupRuntimeSettingsView, key: string): boo
   return [view.effective_settings, view.runtime_settings, view.test_runtime_settings, view.script_settings]
     .some(layer => (layer as Record<string, unknown> | undefined)?.[key] !== undefined)
 }
-
-/** Rebuild a partial ScriptConfig from the masked base-script settings projection
- *  so the group editor can show the script layer in its inheritance display. */
-// runtime-settings-projection-begin (script_settings is a settings view, not an override row)
-function scriptConfigFromSettings(settings?: RuntimeSettingsOverride): ScriptConfig | undefined {
-  if (!settings) return undefined
-  // SOAP and the native protocol sections share their ScriptConfig key, so they
-  // are carried by name: a section the backend projects is never lost here.
-  const record = settings as PartialRuntimeSettingsOverride
-  const protocolSections: Record<string, unknown> = {}
-  for (const section of ['soap', ...RUNTIME_PROTOCOL_OVERRIDE_SECTIONS] as const) {
-    const value = record[section]
-    if (value !== undefined && value !== null) protocolSections[section] = structuredClone(value)
-  }
-  return {
-    base_url: settings.base_url || '',
-    ...(settings.pacing ? { pacing: settings.pacing } : {}),
-    ...(settings.think_time ? { think_time: settings.think_time } : {}),
-    ...(settings.error_handling ? { error_handling: settings.error_handling } : {}),
-    ...(settings.log ? { log: settings.log } : {}),
-    ...(settings.run_logic ? { run_logic: settings.run_logic } : {}),
-    ...(settings.http ? { http: settings.http } : {}),
-    ...(settings.results !== undefined ? { results: structuredClone(settings.results) } : {}),
-    ...(settings.websocket !== undefined ? { websocket: structuredClone(settings.websocket) } : {}),
-    ...(settings.web_runtime ? { web_runtime: settings.web_runtime } : {}),
-    ...(settings.browser_config ? { browser: settings.browser_config } : {}),
-    ...(settings.browser_emulation ? { browser_emulation: settings.browser_emulation } : {}),
-    ...(settings.java_vuser ? { java_vuser: settings.java_vuser } : {}),
-    ...protocolSections,
-  } as ScriptConfig
-}
-// runtime-settings-projection-end
 
 /** The override path a read-only summary row describes (compact aliases name a leaf; both browser keys read the browser section). */
 function summaryRowPath(key: string): string {

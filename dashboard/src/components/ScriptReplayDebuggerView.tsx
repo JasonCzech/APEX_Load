@@ -945,7 +945,7 @@ export function ScriptReplayDebuggerView({
                                 <th scope="row">Session runtime overrides</th>
                                 <td>{debugSessionOverridesLabel(runConfigLayers.session)}</td>
                               </tr>
-                              <LazyLoadBoundary title="Session runtime override values could not be loaded.">
+                              <LazyLoadBoundary title="Session runtime override values could not be loaded." tableRowColSpan={2}>
                                 <Suspense fallback={null}>
                                   <DebugSessionOverrideRunRows session={runConfigLayers.session} />
                                 </Suspense>

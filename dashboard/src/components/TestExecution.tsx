@@ -211,7 +211,7 @@ export default function TestExecution({
     queuedScenarioRows,
     snapshotLoading,
     snapshotError,
-  } = useExecutionScenarioPreviewModel(test, manifest, manifestLoading, manifestError, api?.getScript)
+  } = useExecutionScenarioPreviewModel(test, manifest, manifestLoading, manifestError, api?.getScript, api?.getTestGroupRuntimeSettings)
   const { localMetricsHistory, latestMetrics, liveRetention } = useExecutionMetricsStream(testId, test?.status)
   // Outside a project provider (embedded views, tests) nothing has opted in.
   const projectContext = useContext(ProjectContext)

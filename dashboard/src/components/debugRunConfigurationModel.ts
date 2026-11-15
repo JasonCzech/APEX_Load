@@ -3,7 +3,7 @@ import type { ScriptConfig, ThinkTimeConfig } from '../types/scripts'
 import type { DebugRunRecord } from './debuggerExperience'
 import { formatOverrideValue } from './runtime-settings/scenarioOverrideValues'
 import { effectiveRuntimeSection, isFieldOverridden } from './runtimeSettingsModel'
-import { formatPacingTiming } from './runtimeTiming'
+import { ENGINE_RETRY_DELAY_MS, formatPacingTiming } from './runtimeTiming'
 import { effectiveThinkTimeLabel } from './runtimeWorkspaceModel'
 import { ENGINE_DEFAULTS_FALLBACK } from './debugEngineDefaults'
 import {
@@ -26,9 +26,6 @@ export interface DebugRunConfigurationLayers {
 }
 
 export const SESSION_OVERRIDE_MARK = ' (session override)'
-
-// dsl.DefaultScriptConfig error_handling.retry_delay_ms.
-const ENGINE_RETRY_DELAY_MS = 1000
 
 /** Note on a value whose layer set 0, which these fields treat as the engine default. */
 export const ZERO_ENGINE_DEFAULT_MARK = ' (0 = engine default)'

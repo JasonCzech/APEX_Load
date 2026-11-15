@@ -1131,24 +1131,21 @@ func dataRevisionFromGroups(groups []TestGroup) string {
 // runAttributionOverrideFields lists the runtime override paths that shaped
 // the run: the scenario row's paths, then each group row's paths as
 // "<group>: <path>" in group-name order. Each row is read on its own, so v1
-// and partial rows keep their own semantics. Redaction rules are left out:
-// the run's row also carries the project's redaction policy, which is not an
-// override of the scenario.
+// and partial rows keep their own semantics. The run row's redaction rules are
+// left out: that row also carries the project's redaction policy, which is not
+// an override of the scenario. A group row never carries the merged policy, so
+// its redaction rules are the user's own and count.
 func runAttributionOverrideFields(provenance *RunArchiveProvenance) []string {
-	keep := func(settings *RuntimeSettingsOverride) []string {
-		var out []string
-		for _, field := range runtimeOverrideFieldNames(settings) {
-			if field != "redaction_rules" {
-				out = append(out, field)
-			}
+	var fields []string
+	for _, field := range runtimeOverrideFieldNames(provenance.RuntimeSettings) {
+		if field != "redaction_rules" {
+			fields = append(fields, field)
 		}
-		return out
 	}
-	fields := keep(provenance.RuntimeSettings)
 	var groupFields []string
 	seen := map[string]struct{}{}
 	for _, group := range provenance.Groups {
-		for _, field := range keep(group.RuntimeSettings) {
+		for _, field := range runtimeOverrideFieldNames(group.RuntimeSettings) {
 			label := group.Name + ": " + field
 			if _, ok := seen[label]; ok {
 				continue

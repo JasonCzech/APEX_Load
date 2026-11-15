@@ -7139,6 +7139,11 @@ describe('ScriptEditor', () => {
     expect(request.runtime_overrides?.override_fields).toEqual(['base_url'])
     // The editor's copy still runs; the overrides never change it.
     expect(request.script.config.base_url).toBe('https://shop.example.test')
+    // The run's record names the target the session override sends it to.
+    const timelineTab = Array.from(container.querySelectorAll<HTMLButtonElement>('[role="tab"]')).find(tab => tab.textContent === 'Timeline')
+    expect(timelineTab).toBeTruthy()
+    await act(async () => { timelineTab!.click() })
+    await vi.waitFor(() => expect(container.textContent).toContain('Native browser replay started · https://staging.example.test'))
   })
 
   it('refuses a clean stored-script debug start when the stored revision moved past the editor baseline', async () => {

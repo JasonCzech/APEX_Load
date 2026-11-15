@@ -103,6 +103,9 @@ import {
   LOG_LEVEL_OPTIONS,
   LOG_MAX_RESPONSE_BYTES,
   MAX_ARRIVAL_BURSTINESS,
+  MAX_HTTP_CONNS_PER_HOST,
+  MAX_HTTP_REDIRECTS,
+  MAX_HTTP_TIMEOUT_MS,
   PACING_TYPE_OPTIONS,
   PROXY_MODE_OPTIONS,
   RETRY_BACKOFF_OPTIONS,
@@ -2146,10 +2149,10 @@ export default function RuntimeSettingsGroupEditor({
                 <div className="scenario-browser-grid">
                   <HTTPReplayPolicyFields section="timeouts" value={draft.http} inherited={inheritedHttp} onChange={patchHttp} />
                   <p className="form-hint full-width">Timeouts are at least 1 ms; clearing a timeout (or entering 0) returns it to the inherited value.</p>
-                  {field('http.connect_timeout_ms', 'Connect timeout (ms)', <label><span>Connect timeout (ms)</span><input className="settings-input" type="number" min={1} step={1} value={draft.http?.connect_timeout_ms || ''} onChange={event => patchHttp({ connect_timeout_ms: timeoutPatchValue(event.target.value) })} placeholder={overridden('http.connect_timeout_ms') && !draft.http?.connect_timeout_ms ? 'Engine default' : inh(inheritedHttp.connect_timeout_ms)} /></label>)}
-                  {field('http.request_timeout_ms', 'Request timeout (ms)', <label><span>Request timeout (ms)</span><input className="settings-input" type="number" min={1} step={1} value={draft.http?.request_timeout_ms || ''} onChange={event => patchHttp({ request_timeout_ms: timeoutPatchValue(event.target.value) })} placeholder={overridden('http.request_timeout_ms') && !draft.http?.request_timeout_ms ? 'Engine default' : inh(inheritedHttp.request_timeout_ms)} /></label>)}
-                  {field('http.tls_timeout_ms', 'TLS handshake timeout (ms)', <label><span>TLS handshake timeout (ms)</span><input className="settings-input" type="number" min={1} step={1} value={draft.http?.tls_timeout_ms || ''} onChange={event => patchHttp({ tls_timeout_ms: timeoutPatchValue(event.target.value) })} placeholder={overridden('http.tls_timeout_ms') && !draft.http?.tls_timeout_ms ? 'Engine default' : inh(inheritedHttp.tls_timeout_ms)} /></label>)}
-                  {field('http.idle_timeout_ms', 'Idle timeout (ms)', <label><span>Idle timeout (ms)</span><input className="settings-input" type="number" min={1} step={1} value={draft.http?.idle_timeout_ms || ''} onChange={event => patchHttp({ idle_timeout_ms: timeoutPatchValue(event.target.value) })} placeholder={overridden('http.idle_timeout_ms') && !draft.http?.idle_timeout_ms ? 'Engine default' : inh(inheritedHttp.idle_timeout_ms)} /></label>)}
+                  {field('http.connect_timeout_ms', 'Connect timeout (ms)', <label><span>Connect timeout (ms)</span><input className="settings-input" type="number" min={1} max={MAX_HTTP_TIMEOUT_MS} step={1} value={draft.http?.connect_timeout_ms || ''} onChange={event => patchHttp({ connect_timeout_ms: timeoutPatchValue(event.target.value) })} placeholder={overridden('http.connect_timeout_ms') && !draft.http?.connect_timeout_ms ? 'Engine default' : inh(inheritedHttp.connect_timeout_ms)} /></label>)}
+                  {field('http.request_timeout_ms', 'Request timeout (ms)', <label><span>Request timeout (ms)</span><input className="settings-input" type="number" min={1} max={MAX_HTTP_TIMEOUT_MS} step={1} value={draft.http?.request_timeout_ms || ''} onChange={event => patchHttp({ request_timeout_ms: timeoutPatchValue(event.target.value) })} placeholder={overridden('http.request_timeout_ms') && !draft.http?.request_timeout_ms ? 'Engine default' : inh(inheritedHttp.request_timeout_ms)} /></label>)}
+                  {field('http.tls_timeout_ms', 'TLS handshake timeout (ms)', <label><span>TLS handshake timeout (ms)</span><input className="settings-input" type="number" min={1} max={MAX_HTTP_TIMEOUT_MS} step={1} value={draft.http?.tls_timeout_ms || ''} onChange={event => patchHttp({ tls_timeout_ms: timeoutPatchValue(event.target.value) })} placeholder={overridden('http.tls_timeout_ms') && !draft.http?.tls_timeout_ms ? 'Engine default' : inh(inheritedHttp.tls_timeout_ms)} /></label>)}
+                  {field('http.idle_timeout_ms', 'Idle timeout (ms)', <label><span>Idle timeout (ms)</span><input className="settings-input" type="number" min={1} max={MAX_HTTP_TIMEOUT_MS} step={1} value={draft.http?.idle_timeout_ms || ''} onChange={event => patchHttp({ idle_timeout_ms: timeoutPatchValue(event.target.value) })} placeholder={overridden('http.idle_timeout_ms') && !draft.http?.idle_timeout_ms ? 'Engine default' : inh(inheritedHttp.idle_timeout_ms)} /></label>)}
                 </div>
               )}
 
@@ -2176,9 +2179,9 @@ export default function RuntimeSettingsGroupEditor({
                   <HTTPQUICSettingsFields value={draft.http?.quic} inherited={inheritedHttp.quic}
                     disabledReason={quicPanelDisabledReason(effectiveHttp, effectiveWebRuntimeForHTTP3)}
                     onChange={patch => patchQuic(patch as Record<string, unknown>)} />
-                  {field('http.max_conns_per_host', 'Max connections / host', <label><span>Max connections / host</span><input className="settings-input" type="number" min={0} value={draft.http?.max_conns_per_host ?? ''} onChange={event => patchHttp({ max_conns_per_host: event.target.value === '' ? undefined : Number(event.target.value) })} placeholder={inh(inheritedHttp.max_conns_per_host)} /></label>)}
+                  {field('http.max_conns_per_host', 'Max connections / host', <label><span>Max connections / host</span><input className="settings-input" type="number" min={0} max={MAX_HTTP_CONNS_PER_HOST} value={draft.http?.max_conns_per_host ?? ''} onChange={event => patchHttp({ max_conns_per_host: event.target.value === '' ? undefined : Number(event.target.value) })} placeholder={inh(inheritedHttp.max_conns_per_host)} /></label>)}
                   {field('http.max_idle_conns', 'Max idle connections', <label><span>Max idle connections</span><input className="settings-input" type="number" min={0} value={draft.http?.max_idle_conns ?? ''} onChange={event => patchHttp({ max_idle_conns: event.target.value === '' ? undefined : Number(event.target.value) })} placeholder={inh(inheritedHttp.max_idle_conns)} /></label>)}
-                  {field('http.max_redirects', 'Max redirects', <label><span>Max redirects</span><input className="settings-input" type="number" min={0} value={draft.http?.max_redirects ?? ''} onChange={event => patchHttp({ max_redirects: event.target.value === '' ? undefined : Number(event.target.value) })} placeholder={inh(inheritedHttp.max_redirects)} /></label>)}
+                  {field('http.max_redirects', 'Max redirects', <label><span>Max redirects</span><input className="settings-input" type="number" min={0} max={MAX_HTTP_REDIRECTS} value={draft.http?.max_redirects ?? ''} onChange={event => patchHttp({ max_redirects: event.target.value === '' ? undefined : Number(event.target.value) })} placeholder={inh(inheritedHttp.max_redirects)} /></label>)}
                   {field('http.keep_alive', 'Keep-alive', (
                     <TriStateOverrideSelect label="Keep-alive" value={boolOverride('http.keep_alive')} inheritedValue={triInherited('http.keep_alive', inheritedHttp.keep_alive !== false, effectiveHttp.keep_alive !== false)} onChange={next => patchHttp({ keep_alive: next })} />
                   ))}

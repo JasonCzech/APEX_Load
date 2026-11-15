@@ -7,6 +7,11 @@ export interface ScenarioScriptDetail {
   name: string
   protocol: string
   version?: string
+  /**
+   * Where the script settings come from: the copy the controller compiled when the run was
+   * queued (the one the run executes), or the library script as it is now.
+   */
+  source?: 'run_snapshot' | 'library'
   script?: {
     config?: {
       base_url?: string
@@ -125,20 +130,24 @@ export function buildQueuedScenarioPreview(test: TestSummary | null | undefined,
 export function buildQueuedScenarioRows(
   test: TestSummary | null | undefined,
   scriptDetails: Record<string, ScenarioScriptDetail>,
+  runScriptDetails: Record<string, ScenarioScriptDetail> = {},
 ): QueuedScenarioRow[] {
   if (!test?.groups?.length) {
     return []
   }
 
   return test.groups.map((group) => {
-    const detail = scriptDetails[group.script_id]
+    // Settings come from the queue-time copy the run executes when it was read; step counts
+    // only exist on the library script (the queue-time settings view carries no steps).
+    const library = scriptDetails[group.script_id]
+    const detail = runScriptDetails[group.name] ?? library
     return {
       group,
       detail,
-      actionCount: detail ? detail.script?.actions?.length ?? 0 : null,
-      initCount: detail ? detail.script?.init?.length ?? 0 : null,
-      teardownCount: detail ? detail.script?.teardown?.length ?? 0 : null,
-      dataSourceCount: detail ? detail.script?.data_sources?.length ?? 0 : null,
+      actionCount: library ? library.script?.actions?.length ?? 0 : null,
+      initCount: library ? library.script?.init?.length ?? 0 : null,
+      teardownCount: library ? library.script?.teardown?.length ?? 0 : null,
+      dataSourceCount: library ? library.script?.data_sources?.length ?? 0 : null,
     }
   })
 }

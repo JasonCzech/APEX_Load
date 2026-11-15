@@ -17,7 +17,7 @@ import {
 } from './runtime-settings/scenarioOverrideOptions'
 import { HTTP_VERSION_OPTIONS } from './httpVersionModel'
 import { effectiveRuntimeValue, overrideFieldValue } from './runtimeSettingsModel'
-import { promoteSessionOverrides, scriptDefaultHeaderValue, sessionOverridePaths, type DebugSessionOverrideDraft } from './debugSessionOverrides'
+import { isSessionOverridden, promoteSessionOverrides, scriptDefaultHeaderValue, sessionOverridePaths, type DebugSessionOverrideDraft } from './debugSessionOverrides'
 import type { ScriptConfig } from '../types/scripts'
 import { isDebugHttpLikeProtocol } from './debuggerExperience'
 import { effectiveRuntimeFieldLabel } from './runtime-settings/effectiveRuntimeSummaryModel'
@@ -150,6 +150,9 @@ export const DEBUG_OVERRIDE_FIELDS: readonly DebugOverrideFieldSpec[] = AUTHORED
 /** The header map whose keys the editor overrides one at a time (http.default_headers.NAME). */
 export const DEBUG_HEADER_MAP_PATH = 'http.default_headers'
 
+/** The heading of the per-header editor the panel renders for HTTP-like protocols. */
+export const DEBUG_HEADER_EDITOR_LABEL = 'Default headers'
+
 export { isDebugHttpLikeProtocol }
 
 /**
@@ -177,11 +180,27 @@ export function thinkTimeModeUsesField(spec: DebugOverrideFieldSpec, thinkTimeTy
 /** Session overrides cover these settings only; the rest come from the script's runtime settings. */
 export const DEBUG_SESSION_OVERRIDE_SCOPE = 'Session overrides cover the base URL, HTTP, SOAP, think time, error handling and logging settings.'
 
-/** The offered fields as rail search references, so debug search hits only what the panel can show. */
-export function debugOverrideSearchFields(protocol?: string): Array<{ path: string; group: CanonicalRuntimeGroupId; label: string }> {
-  return DEBUG_OVERRIDE_FIELDS
+/**
+ * What the panel renders as rail search references, so debug search hits exactly what it shows:
+ * the offered fields (a mode-specific think-time field only while the effective type uses it or
+ * the session sets it, as the panel filters them), and for HTTP-like protocols the Default
+ * headers editor with each session header row.
+ */
+export function debugOverrideSearchFields(
+  protocol?: string,
+  shown: { thinkTimeType?: unknown; overrides?: DebugSessionOverrideDraft } = {},
+): Array<{ path: string; group: CanonicalRuntimeGroupId; label: string }> {
+  const fields = DEBUG_OVERRIDE_FIELDS
     .filter(field => fieldAppliesToProtocol(field, protocol))
+    .filter(field => thinkTimeModeUsesField(field, shown.thinkTimeType) || isSessionOverridden(shown.overrides, field.path))
     .map(field => ({ path: field.path, group: field.group, label: field.label }))
+  if (!isDebugHttpLikeProtocol(protocol)) return fields
+  const headerGroup: CanonicalRuntimeGroupId = 'protocol_behavior_session'
+  return [
+    ...fields,
+    { path: DEBUG_HEADER_MAP_PATH, group: headerGroup, label: DEBUG_HEADER_EDITOR_LABEL },
+    ...sessionHeaderOverrides(shown.overrides).map(row => ({ path: row.path, group: headerGroup, label: `Header ${row.name}` })),
+  ]
 }
 
 /** The fields a group offers for a protocol. */

@@ -8,8 +8,8 @@ import { useExecutionScenarioPreviewModel } from './useExecutionScenarioPreviewM
 
 ;(globalThis as typeof globalThis & { IS_REACT_ACT_ENVIRONMENT?: boolean }).IS_REACT_ACT_ENVIRONMENT = true
 
-function PreviewHarness({ test, manifest, loading = false, error = '', getScript }: { test: unknown; manifest: unknown; loading?: boolean; error?: string; getScript?: (id: string) => Promise<unknown> }) {
-  const model = useExecutionScenarioPreviewModel(test as never, manifest as never, loading, error, getScript as never)
+function PreviewHarness({ test, manifest, loading = false, error = '', getScript, getGroupRuntimeSettings }: { test: unknown; manifest: unknown; loading?: boolean; error?: string; getScript?: (id: string) => Promise<unknown>; getGroupRuntimeSettings?: (testId: string, group: string) => Promise<unknown> }) {
+  const model = useExecutionScenarioPreviewModel(test as never, manifest as never, loading, error, getScript as never, getGroupRuntimeSettings as never)
 
   return (
     <div>
@@ -23,6 +23,7 @@ function PreviewHarness({ test, manifest, loading = false, error = '', getScript
       <span data-testid="row-vusers">{model.queuedScenarioRows[0]?.group.vusers ?? 0}</span>
       <span data-testid="actions">{model.queuedScenarioRows[0]?.actionCount ?? 'unavailable'}</span>
       <span data-testid="think-type">{model.queuedScenarioRows[0]?.detail?.script?.config?.think_time?.type ?? 'unknown'}</span>
+      <span data-testid="detail-source">{model.queuedScenarioRows[0]?.detail?.source ?? 'unknown'}</span>
     </div>
   )
 }
@@ -230,6 +231,40 @@ describe('useExecutionScenarioPreviewModel', () => {
     expect(getScript).toHaveBeenCalledWith('script-1')
     expect(readTestId('actions')).toBe('2')
     expect(readTestId('think-type')).toBe('random')
+  })
+
+  it('lays the preview over the script copy compiled at queue time, not the library script as it is now', async () => {
+    // The library script was edited after the run was queued; the run executes the queue-time copy.
+    const getScript = vi.fn(async (id: string) => ({
+      id, name: 'Checkout Script', protocol: 'http', version: '4',
+      script: { config: { think_time: { type: 'gaussian', mean_ms: 300 } }, actions: [{}, {}, {}] },
+    }))
+    const getGroupRuntimeSettings = vi.fn(async (testId: string, group: string) => ({
+      test_id: testId, group, group_index: 0, script_id: 'script-1', script_name: 'Checkout Script', protocol: 'http',
+      status: 'QUEUED', editable: true, revision: 'r1', editable_fields: [],
+      script_settings: { think_time: { type: 'random', mean_ms: 300 } },
+    }))
+    await act(async () => {
+      root.render(<PreviewHarness test={retainedSummary} manifest={null} getScript={getScript} getGroupRuntimeSettings={getGroupRuntimeSettings} />)
+    })
+    expect(getGroupRuntimeSettings).toHaveBeenCalledWith('test-1', 'Mutable Checkout')
+    expect(readTestId('think-type')).toBe('random')
+    expect(readTestId('detail-source')).toBe('run_snapshot')
+    // Step counts only exist on the library script.
+    expect(readTestId('actions')).toBe('3')
+  })
+
+  it('falls back to the library script when the queue-time copy cannot be read', async () => {
+    const getScript = vi.fn(async (id: string) => ({
+      id, name: 'Checkout Script', protocol: 'http', version: '4',
+      script: { config: { think_time: { type: 'gaussian', mean_ms: 300 } }, actions: [] },
+    }))
+    const getGroupRuntimeSettings = vi.fn(async () => { throw new Error('forbidden') })
+    await act(async () => {
+      root.render(<PreviewHarness test={retainedSummary} manifest={null} getScript={getScript} getGroupRuntimeSettings={getGroupRuntimeSettings} />)
+    })
+    expect(readTestId('think-type')).toBe('gaussian')
+    expect(readTestId('detail-source')).toBe('library')
   })
 
   it('leaves the script detail unknown when the read fails or the run is past the preview', async () => {

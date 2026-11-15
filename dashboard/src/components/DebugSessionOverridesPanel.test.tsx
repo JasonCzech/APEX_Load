@@ -349,6 +349,26 @@ describe('DebugSessionOverridesPanel', () => {
     expect(container.querySelector('[data-testid="runtime-settings-canonical-group-transport_connections"]')).toBeTruthy()
   })
 
+  it('searches the default headers editor the panel renders for HTTP and nothing it hides', async () => {
+    const pill = (id: string) => container.querySelector(`[data-testid="runtime-settings-canonical-group-${id}"]`)
+    await render(<Harness />)
+    const search = container.querySelector<HTMLInputElement>('[data-testid="runtime-settings-canonical-group-search"]')!
+    await typeInto(search, 'default headers')
+    expect(pill('protocol_behavior_session')).toBeTruthy()
+    // The script's think time type uses neither the std dev nor the percentages, so the panel hides them.
+    await typeInto(search, 'std dev')
+    expect(pill('think_time')).toBeNull()
+    await typeInto(search, 'percent')
+    expect(pill('think_time')).toBeNull()
+    await render(<Harness script={{ ...SCRIPT, config: { ...SCRIPT.config, think_time: { type: 'gaussian', mean_ms: 500 } } }} />)
+    await typeInto(container.querySelector<HTMLInputElement>('[data-testid="runtime-settings-canonical-group-search"]')!, 'std dev')
+    expect(pill('think_time')).toBeTruthy()
+    // A protocol without the HTTP headers editor never matches it.
+    await render(<Harness script={{ ...SCRIPT, protocol: 'kafka' }} />)
+    await typeInto(container.querySelector<HTMLInputElement>('[data-testid="runtime-settings-canonical-group-search"]')!, 'default headers')
+    expect(pill('protocol_behavior_session')).toBeNull()
+  })
+
   it('offers base URL only to protocols that read it and names the session scope in an empty group', async () => {
     await render(<Harness script={{ ...SCRIPT, protocol: 'kafka' }} />)
     expect(field('base_url')).toBeNull()
