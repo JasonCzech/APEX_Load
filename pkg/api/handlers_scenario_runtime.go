@@ -51,6 +51,8 @@ type ApplyRuntimeToGroupsResponse struct {
 	WithheldCredentials []ApplyRuntimeToGroupsSkip `json:"withheld_credentials,omitempty"`
 	// contentRevision is the revision a guarded write committed (its ETag).
 	contentRevision string
+	// fields is the normalized field list the request named (for the audit).
+	fields []string
 }
 
 // runtimeOverrideFieldKeys is the set of Phase 1 override fields apply-to-groups can
@@ -109,28 +111,118 @@ func (s *Server) handleApplyScenarioRuntimeToGroups(w http.ResponseWriter, r *ht
 		guard = &admission.guard
 	}
 	resp, ok, err := s.runner.ApplyScenarioRuntimeToGroups(scenario.ID, req, guard)
+	// Failed attempts are audited too, with a reason code rather than the
+	// error text, so no requested value reaches the audit row.
+	auditFailure := func(reason string) {
+		details := applyRuntimeToGroupsAuditDetails(req, nil, nil)
+		details["reason"] = reason
+		s.recordAuditEvent(r, "scenario.runtime.apply_to_groups", "failed", "scenario", scenario.ID, scenario.ProjectID, details)
+	}
 	if err != nil && writeScenarioWriterError(w, err) {
 		if errors.Is(err, storage.ErrScenarioAuthoringOutcomeUnknown) {
 			s.runner.refreshScenariosAfterDurableMismatch()
 		}
+		auditFailure("write_rejected")
 		return
 	}
 	if err != nil {
 		status := http.StatusBadRequest
+		reason := "invalid_request"
 		if errors.Is(err, errScenarioConcurrentChange) {
 			status = http.StatusConflict
+			reason = "concurrent_change"
 		}
+		auditFailure(reason)
 		writeError(w, status, err.Error())
 		return
 	}
 	if !ok {
+		auditFailure("not_found")
 		writeError(w, http.StatusNotFound, "scenario not found")
 		return
 	}
+	if resp.Applied == 0 && admission.guarded() {
+		// Nothing was written, so no writer transaction enforced the
+		// precondition: check it here and return the unchanged revision.
+		revision, err := s.unchangedScenarioWriterRevision(scenario.ID, admission.guard)
+		if err != nil {
+			if !writeScenarioWriterError(w, err) {
+				writeError(w, http.StatusServiceUnavailable, "durable scenario content revisions unavailable")
+			}
+			auditFailure("write_rejected")
+			return
+		}
+		resp.contentRevision = revision
+	}
 	setScenarioWriterETag(w, resp.contentRevision)
 	resp.Scenario = maskStoredScenarioForEditor(resp.Scenario)
-	s.recordAuditEvent(r, "scenario.runtime.apply_to_groups", "success", "scenario", resp.Scenario.ID, resp.Scenario.ProjectID, map[string]any{"applied": resp.Applied, "source_group": req.SourceGroup})
+	details := applyRuntimeToGroupsAuditDetails(req, resp.fields, resp.Skipped)
+	details["applied"] = resp.Applied
+	if resp.Applied == 0 {
+		details["outcome"] = "no_changes"
+	}
+	s.recordAuditEvent(r, "scenario.runtime.apply_to_groups", "success", "scenario", resp.Scenario.ID, resp.Scenario.ProjectID, details)
 	writeJSON(w, http.StatusOK, resp)
+}
+
+// unchangedScenarioWriterRevision applies a guarded writer's precondition to
+// a request that wrote nothing: a presented tag must still be current, and
+// an unconditioned request is refused under the project's strict save
+// policy, as the writer's own transaction would have. It returns the current
+// content revision for the response tag.
+func (s *Server) unchangedScenarioWriterRevision(scenarioID string, guard storage.ScenarioWriterGuard) (string, error) {
+	reader, ok := s.store.(storage.ScenarioAuthoringStore)
+	if !ok {
+		return "", storage.ErrScenarioAuthoringUnavailable
+	}
+	snapshot, err := reader.GetScenarioAuthoringSnapshot(scenarioID)
+	if errors.Is(err, storage.ErrScenarioAuthoringNotFound) {
+		return "", err
+	}
+	if err != nil || snapshot == nil || snapshot.Scenario == nil {
+		return "", storage.ErrScenarioAuthoringUnavailable
+	}
+	if guard.Expected != nil {
+		if guard.Expected.ContentRevision != snapshot.ContentRevision {
+			return "", storage.ErrScenarioAuthoringConflict
+		}
+		return snapshot.ContentRevision, nil
+	}
+	project, err := s.store.GetProject(normalizeProjectID(snapshot.ProjectID))
+	if err != nil || project == nil {
+		return "", storage.ErrScenarioAuthoringUnavailable
+	}
+	if project.Settings.Authoring != nil && project.Settings.Authoring.RequireScenarioSaveIfMatch {
+		return "", storage.ErrScenarioAuthoringPreconditionRequired
+	}
+	return snapshot.ContentRevision, nil
+}
+
+// maxApplyRuntimeAuditTargets bounds the target list one audit row records.
+const maxApplyRuntimeAuditTargets = 256
+
+// applyRuntimeToGroupsAuditDetails names what an apply-to-groups request
+// touched: groups, field names and skips. It never carries a setting value.
+func applyRuntimeToGroupsAuditDetails(req ApplyRuntimeToGroupsRequest, fields []string, skipped []ApplyRuntimeToGroupsSkip) map[string]any {
+	targets := req.TargetGroups
+	if len(targets) > maxApplyRuntimeAuditTargets {
+		targets = targets[:maxApplyRuntimeAuditTargets]
+	}
+	details := map[string]any{
+		"source_group":  req.SourceGroup,
+		"target_groups": append([]int{}, targets...),
+	}
+	if fields != nil {
+		details["fields"] = append([]string{}, fields...)
+	}
+	if len(skipped) > 0 {
+		skips := make([]map[string]any, 0, len(skipped))
+		for _, skip := range skipped {
+			skips = append(skips, map[string]any{"group": skip.Group, "protocol": skip.Protocol, "fields": append([]string{}, skip.Fields...)})
+		}
+		details["skipped"] = skips
+	}
+	return details
 }
 
 // ApplyScenarioRuntimeToGroups copies the source group's effective runtime profile
@@ -166,7 +258,10 @@ func (tr *TestRunner) ApplyScenarioRuntimeToGroups(id string, req ApplyRuntimeTo
 			return nil, true, fmt.Errorf("target_groups[%d] %d out of range [0,%d)", requestIndex, target, n)
 		}
 	}
-	fields := normalizeRuntimeFieldKeys(req.Fields)
+	fields, err := normalizeRuntimeFieldKeys(req.Fields)
+	if err != nil {
+		return nil, true, err
+	}
 	if len(fields) == 0 {
 		return nil, true, fmt.Errorf("at least one applicable runtime field is required")
 	}
@@ -264,6 +359,19 @@ func (tr *TestRunner) ApplyScenarioRuntimeToGroups(id string, req ApplyRuntimeTo
 		applied++
 	}
 
+	// Nothing was copied (every target is the source, or every field was
+	// skipped as not applicable): leave the scenario, its updated_at and the
+	// content revision untouched so another editor's next save does not
+	// conflict with a write that changed nothing.
+	if applied == 0 {
+		return &ApplyRuntimeToGroupsResponse{
+			Scenario: tr.enrichScenarioSummaryLocked(stored),
+			Applied:  0,
+			Skipped:  skipped,
+			fields:   fields,
+		}, true, nil
+	}
+
 	updated := *stored
 	updated.Scripts = refs
 	scriptObservation := tr.scriptMutationMu.Observe()
@@ -345,6 +453,7 @@ func (tr *TestRunner) ApplyScenarioRuntimeToGroups(id string, req ApplyRuntimeTo
 		Applied:             applied,
 		Skipped:             skipped,
 		WithheldCredentials: withheldCredentials,
+		fields:              fields,
 	}, true, nil
 }
 
@@ -467,7 +576,7 @@ func dropV1ShadowedRuntimeAliases(o *RuntimeSettingsOverride) {
 // either exactly or through an ancestor section.
 func overrideFieldsCoverPath(fields []string, path string) bool {
 	for _, field := range fields {
-		if field == path || strings.HasPrefix(path, field+".") {
+		if runtimeOverridePathCovers(field, path) {
 			return true
 		}
 	}
@@ -653,19 +762,28 @@ func (tr *TestRunner) validateScenarioRuntimeMutationLocked(scenario *StoredScen
 	return nil
 }
 
-// normalizeRuntimeFieldKeys lower-cases, de-dupes, and filters the requested field
-// list down to recognized override field keys.
-func normalizeRuntimeFieldKeys(fields []string) []string {
+// normalizeRuntimeFieldKeys lower-cases and de-dupes the requested field list,
+// and refuses a name that is not a copyable override field: env and
+// redaction rules are never copied between groups, and an unknown name is an
+// error rather than a silent no-op (the Command Center PATCH rule).
+func normalizeRuntimeFieldKeys(fields []string) ([]string, error) {
 	out := make([]string, 0, len(fields))
 	seen := map[string]bool{}
 	for _, f := range fields {
 		key := strings.TrimSpace(strings.ToLower(f))
-		if runtimeOverrideFieldKeys[key] && !seen[key] {
-			out = append(out, key)
-			seen[key] = true
+		if key == "" || seen[key] {
+			continue
 		}
+		if key == "env" || key == "redaction_rules" {
+			return nil, fmt.Errorf("field %q is never copied between groups", key)
+		}
+		if !runtimeOverrideFieldKeys[key] {
+			return nil, fmt.Errorf("unknown runtime settings field %q", key)
+		}
+		out = append(out, key)
+		seen[key] = true
 	}
-	return out
+	return out, nil
 }
 
 // projectRuntimeFields returns a clone of src carrying only the requested fields.
@@ -800,16 +918,32 @@ func replaceRuntimeFields(target, source *RuntimeSettingsOverride, fields []stri
 		src = &RuntimeSettingsOverride{}
 	}
 
+	// A partial source (non-empty override_fields) applies only the paths it
+	// lists, so a section value it carries without listing any of that
+	// section's paths is inert. Copying it would turn the residual value into
+	// a live override, or into a v1 whole-section row once the reconciled
+	// paths come out empty; the copy clears that section instead. A v1 source
+	// keeps whole-section copy semantics.
+	var srcPaths []string
+	if len(src.OverrideFields) > 0 {
+		srcPaths = resolveEffectiveOverrideFields(src)
+	}
+	cleared := &RuntimeSettingsOverride{}
 	for _, field := range fields {
+		from := src
+		if len(src.OverrideFields) > 0 && runtimeFieldIsWholeSection(field) &&
+			!slices.ContainsFunc(srcPaths, func(path string) bool { return overridePathBelongsToRuntimeField(path, field) }) {
+			from = cleared
+		}
 		switch field {
 		case "iterations":
 			replaceRuntimeIterations(next, src)
 		case "pacing":
-			next.Pacing = src.Pacing
+			next.Pacing = from.Pacing
 		case "think_time":
-			next.ThinkTime = src.ThinkTime
+			next.ThinkTime = from.ThinkTime
 		case "error_handling":
-			next.ErrorHandling = src.ErrorHandling
+			next.ErrorHandling = from.ErrorHandling
 		case "browser":
 			replaceRuntimeBrowser(next, src)
 		case "log_level":
@@ -817,30 +951,30 @@ func replaceRuntimeFields(target, source *RuntimeSettingsOverride, fields []stri
 		case "auto_transactions":
 			replaceRuntimeAutoTransactions(next, src)
 		case "base_url":
-			next.BaseURL = src.BaseURL
+			next.BaseURL = from.BaseURL
 		case "results":
-			next.Results = src.Results
+			next.Results = from.Results
 		case "log":
-			next.Log = src.Log
+			next.Log = from.Log
 		case "run_logic":
-			next.RunLogic = src.RunLogic
+			next.RunLogic = from.RunLogic
 		case "http":
-			next.HTTP = src.HTTP
+			next.HTTP = from.HTTP
 		case "websocket":
-			next.WebSocket = src.WebSocket
+			next.WebSocket = from.WebSocket
 		case "web_runtime":
-			next.WebRuntime = src.WebRuntime
+			next.WebRuntime = from.WebRuntime
 		case "soap":
-			next.SOAP = src.SOAP
+			next.SOAP = from.SOAP
 		case "browser_config":
-			next.BrowserConfig = src.BrowserConfig
+			next.BrowserConfig = from.BrowserConfig
 		case "browser_emulation":
-			next.BrowserEmulation = src.BrowserEmulation
+			next.BrowserEmulation = from.BrowserEmulation
 		case "java_vuser":
-			next.JavaVuser = src.JavaVuser
+			next.JavaVuser = from.JavaVuser
 		default:
 			if isRuntimeProtocolOverrideSection(field) {
-				replaceRuntimeProtocolSection(next, src, field)
+				replaceRuntimeProtocolSection(next, from, field)
 			}
 		}
 	}
@@ -864,6 +998,19 @@ func replaceRuntimeFields(target, source *RuntimeSettingsOverride, fields []stri
 		return nil
 	}
 	return next
+}
+
+// runtimeFieldIsWholeSection reports whether an editable runtime field is a
+// whole override section (its override_fields paths share its name as the top
+// segment). The compact aliases (iterations, log_level, auto_transactions and
+// the compact browser override) live inside another section and are reconciled
+// from their copied value instead.
+func runtimeFieldIsWholeSection(field string) bool {
+	switch field {
+	case "iterations", "log_level", "auto_transactions", "browser":
+		return false
+	}
+	return true
 }
 
 // The compact fields below have legacy top-level aliases plus canonical section

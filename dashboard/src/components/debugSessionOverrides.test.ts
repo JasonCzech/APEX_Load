@@ -1,6 +1,6 @@
 import { describe, expect, it } from 'vitest'
 
-import type { ScriptDefinition } from '../types/scripts'
+import type { ScriptConfig, ScriptDefinition } from '../types/scripts'
 import {
   DEBUG_OPTION_OWNED_PATHS,
   captureOverrideEntries,
@@ -10,6 +10,7 @@ import {
   nativeReplaySessionOverridesNote,
   promoteSessionOverrides,
   resetSessionOverride,
+  scriptDefaultHeaderValue,
   sessionOverrideCount,
   sessionOverrideProvenance,
   sessionRuntimeOverrides,
@@ -184,9 +185,65 @@ describe('promoting session overrides', () => {
     let draft = setOverrideField(undefined, 'http.request_timeout_ms', undefined)
     draft = setOverrideField(draft, 'env.REGION', 'eu')
     const result = promoteSessionOverrides(HTTP_SCRIPT.config, draft)
-    expect(result.config.http?.request_timeout_ms).toBeUndefined()
+    // The listed timeout with no value is the 0 the backend applies: the script's value is gone.
+    expect(result.config.http?.request_timeout_ms).toBe(0)
     expect(result.promoted).toEqual(['http.request_timeout_ms'])
     expect(result.skipped).toEqual(['env.REGION'])
+  })
+})
+
+describe('promoting session header overrides', () => {
+  const LIST_CONFIG: ScriptConfig = {
+    base_url: '',
+    http: {
+      default_header_list: [
+        { name: 'X-First', value: '1' },
+        { name: 'x-env', value: 'prod' },
+        { name: 'X-ENV', value: 'old', enabled: false },
+        { name: 'User-Agent', value: 'RecordedUA/1.0' },
+      ],
+    },
+  }
+
+  it('rewrites the ordered list entry in place and leaves no shadowed map key', () => {
+    const result = promoteSessionOverrides(LIST_CONFIG, setSessionOverride(undefined, 'http.default_headers.X-Env', 'qa'))
+    expect(result.config.http?.default_header_list).toEqual([
+      { name: 'X-First', value: '1' },
+      { name: 'x-env', value: 'qa' },
+      { name: 'User-Agent', value: 'RecordedUA/1.0' },
+    ])
+    expect(result.config.http?.default_headers).toBeUndefined()
+  })
+
+  it('appends a new header to a script that keeps an ordered list', () => {
+    const result = promoteSessionOverrides(LIST_CONFIG, setSessionOverride(undefined, 'http.default_headers.X-New', 'on'))
+    expect(result.config.http?.default_header_list?.slice(-1)[0]).toEqual({ name: 'X-New', value: 'on' })
+    expect(result.config.http?.default_headers).toBeUndefined()
+  })
+
+  it('keeps one map key for a case-variant name on a map-only script', () => {
+    const result = promoteSessionOverrides({ base_url: '', http: { default_headers: { 'Content-Type': 'a', 'X-Keep': '1' } } }, setSessionOverride(undefined, 'http.default_headers.content-type', 'b'))
+    expect(result.config.http?.default_headers).toEqual({ 'X-Keep': '1', 'content-type': 'b' })
+  })
+
+  it('removes the header from both forms for an explicit empty override', () => {
+    const config: ScriptConfig = { base_url: '', http: { default_header_list: [{ name: 'Authorization', value: 'Bearer script' }], default_headers: { authorization: 'legacy', 'X-Keep': '1' } } }
+    const result = promoteSessionOverrides(config, setOverrideField(undefined, 'http.default_headers.Authorization', undefined))
+    expect(result.config.http?.default_header_list).toBeUndefined()
+    expect(result.config.http?.default_headers).toEqual({ 'X-Keep': '1' })
+  })
+
+  it('drops User-Agent header copies when promoting a user agent', () => {
+    const result = promoteSessionOverrides(LIST_CONFIG, setSessionOverride(undefined, 'http.user_agent', 'DebugUA/2.0'))
+    expect(result.config.http?.user_agent).toBe('DebugUA/2.0')
+    expect(result.config.http?.default_header_list?.map(entry => entry.name)).toEqual(['X-First', 'x-env', 'X-ENV'])
+  })
+
+  it('reads the script value the run would send for a header', () => {
+    expect(scriptDefaultHeaderValue(LIST_CONFIG, 'X-ENV')).toBe('prod')
+    expect(scriptDefaultHeaderValue({ base_url: '', http: { default_headers: { 'Content-Type': 'a' } } }, 'content-type')).toBe('a')
+    expect(scriptDefaultHeaderValue({ base_url: '', http: { default_header_list: [{ name: 'X-Off', value: 'v', enabled: false }], default_headers: { 'X-Off': 'm' } } }, 'X-Off')).toBeUndefined()
+    expect(scriptDefaultHeaderValue(LIST_CONFIG, 'X-Missing')).toBeUndefined()
   })
 })
 

@@ -301474,6 +301474,8 @@ paths:
             schema:
               type: object
               properties:
+                expected_content_revision:
+                  type: string
                 group_name:
                   type: string
                 ignore_think_time:
@@ -399410,6 +399412,8 @@ paths:
             schema:
               type: object
               properties:
+                expected_content_revision:
+                  type: string
                 group_name:
                   type: string
                 ignore_think_time:

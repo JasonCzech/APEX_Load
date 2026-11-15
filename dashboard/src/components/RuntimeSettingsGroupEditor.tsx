@@ -12,6 +12,7 @@ import { inheritedPlaceholder as inh } from './runtimeFieldParsers'
 import {
   EMPTY_RUNTIME_DRAFT,
   HTTP_VERSION_OPTIONS,
+  formatHTTPVersion,
   applyRuntimeOverrideDiff,
   applyRuntimeOverrideEdit,
   formatEffectiveRuntimeField,
@@ -108,7 +109,8 @@ export interface RuntimeEditorGroup {
   protocol?: string
   /** The group's script DSL config, used to resolve actual script-default values. */
   scriptConfig?: ScriptConfig
-  /** Script requests used by the effective-header precedence inspector. */
+  /** Script requests (init, actions and teardown) used by the effective-header precedence
+   *  inspector and to gate the LLM quota editor. Unset means unknown: the quota editor is offered. */
   scriptActions?: ScriptActionDefinition[]
   /** VM-parameter tokens captured from an imported LoadRunner Java script, offered as a picker. */
   importedJavaVMParameters?: string[]
@@ -281,15 +283,54 @@ const PACING_TYPE_PATHS = [
 ] as const
 
 /**
- * Tri-state override paths whose Go field is a plain bool (not *bool). The
- * server stores false by dropping the value (omitempty) while override_fields
- * keeps the path, so a covered path with no value reads back as Disabled.
+ * Tri-state override paths whose Go field is a plain bool under a pointer block
+ * (pacing.quota). The model reads every other listed plain leaf with no stored
+ * value as its zero (withListedZeroValues); under a pointer block a listed leaf
+ * with no value is false or (when no layer has the block) absent, so it reads
+ * back as Disabled here.
  */
 const PLAIN_BOOL_OVERRIDE_PATHS: ReadonlySet<string> = new Set([
-  'error_handling.honor_retry_after',
-  'http.tls.insecure_skip_verify',
   'pacing.quota.adaptive_aimd',
 ])
+
+/** The select value standing for "override with the empty value" (auto-negotiate, no auth), apart from Inherit. */
+const EXPLICIT_EMPTY_OPTION = '__explicit_empty__'
+
+/** An Inherit option that names what it inherits, as the TLS max version select does. */
+function inheritLabel(inherited?: string): string {
+  return inherited ? `Inherit (${inherited})` : 'Inherit'
+}
+
+/** An Inherit option naming the inherited value by its option label (NTLM, PAC script), not the stored value. */
+function inheritOptionLabel(options: ReadonlyArray<{ value: string; label: string }>, inherited?: string): string {
+  if (!inherited) return inheritLabel()
+  const wanted = inherited.trim().toLowerCase()
+  return inheritLabel(options.find(option => option.value.toLowerCase() === wanted)?.label ?? inherited)
+}
+
+const PROXY_MODE_OPTIONS: ReadonlyArray<{ value: string; label: string }> = [
+  { value: 'none', label: 'None' },
+  { value: 'system', label: 'System' },
+  { value: 'pac', label: 'PAC script' },
+  { value: 'custom', label: 'Custom' },
+]
+
+/** Auth types a group can choose; "None" (the explicit empty value) is offered apart from these. */
+const AUTH_TYPE_OPTIONS: ReadonlyArray<{ value: string; label: string }> = [
+  { value: 'basic', label: 'Basic' },
+  { value: 'bearer', label: 'Bearer' },
+  { value: 'ntlm', label: 'NTLM' },
+  { value: 'negotiate', label: 'Negotiate (NTLM)' },
+  { value: 'negotiate_any', label: 'Any challenge (Basic, Digest, NTLM, Negotiate)' },
+  { value: 'digest', label: 'Digest' },
+]
+
+/** A typed timeout: 0 (or less) means "no timeout override" to every protocol, so it returns the field to inherited. */
+function timeoutPatchValue(raw: string): number | undefined {
+  if (raw === '') return undefined
+  const value = Math.trunc(Number(raw))
+  return Number.isFinite(value) && value >= 1 ? value : undefined
+}
 
 /**
  * The leaves that belong to the think time type, which Distribution: Inherit
@@ -439,6 +480,15 @@ export default function RuntimeSettingsGroupEditor({
   const [applyOpen, setApplyOpen] = useState(false)
   const [applyTargets, setApplyTargets] = useState<number[]>([])
   const [applyNotice, setApplyNotice] = useState<string | null>(null)
+  // The apply panel belongs to one source group: a focus change closes it and drops its
+  // ticked targets, so Apply never copies onto the newly focused group or a stale pick.
+  const [applySource, setApplySource] = useState(focusedIndex)
+  if (applySource !== focusedIndex) {
+    setApplySource(focusedIndex)
+    setApplyOpen(false)
+    setApplyTargets([])
+    setApplyNotice(null)
+  }
   const [rawActiveTab, setRawActiveTab] = useState<RuntimeTabId>('summary')
   const [rawHttpSubTab, setRawHttpSubTab] = useState<HttpSubTabId>('request_defaults')
   const [railSearch, setRailSearch] = useState('')
@@ -701,8 +751,24 @@ export default function RuntimeSettingsGroupEditor({
       && next.default_headers === undefined
       && next.default_header_list !== undefined
     if (clearsHeaderMap) delete leaves.default_headers
+    // Removing the last header (or pinned cookie) emits both leaves undefined. Over
+    // inherited headers that is an explicit empty list, not a reset: a reset would
+    // bring every inherited header back.
+    const removesEveryHeader = Object.prototype.hasOwnProperty.call(next, 'default_header_list')
+      && next.default_header_list === undefined
+      && Object.prototype.hasOwnProperty.call(next, 'default_headers')
+      && next.default_headers === undefined
+      && ((inheritedHttp.default_header_list?.length ?? 0) > 0 || Object.keys(inheritedHttp.default_headers ?? {}).length > 0)
+    if (removesEveryHeader) {
+      delete leaves.default_header_list
+      delete leaves.default_headers
+    }
     let updated = applyRuntimeOverrideEdit(overrides[index], 'http', leaves)
     if (clearsHeaderMap) updated = setOverrideField(updated, 'http.default_headers', undefined)
+    if (removesEveryHeader) {
+      updated = setOverrideField(updated, 'http.default_header_list', [])
+      updated = setOverrideField(updated, 'http.default_headers', {})
+    }
     commit(updated)
   }
 
@@ -865,10 +931,9 @@ export default function RuntimeSettingsGroupEditor({
       : focusGroup.scriptConfig?.web_runtime?.additional_attributes
         ? RUNTIME_FIELD_SOURCE_LABEL.script
         : engineBadgeLabel
-  const effectiveSocketAttributes = {
-    ...(inheritedWeb.additional_attributes || {}),
-    ...(draft.web_runtime?.additional_attributes || {}),
-  }
+  // additional_attributes is one override unit: a layer that sets it replaces
+  // the inherited map whole (the run never merges it key by key).
+  const effectiveSocketAttributes = effectiveWebRuntimeForHTTP3.additional_attributes ?? {}
   const requestDefaultErrorCount = countHTTPDefaultHeaderErrors(httpSettingsValue)
   const pinnedCookieErrorCount = countPinnedCookieErrors(httpSettingsValue)
   const patchHTTPSettings = (next: Partial<HTTPSettings>) => {
@@ -940,8 +1005,9 @@ export default function RuntimeSettingsGroupEditor({
   const applyNow = () => {
     const notices: string[] = []
     const nameOf = (target: number) => (groups[target] ? groupLabel(groups[target], target) : `Group ${target + 1}`)
-    if (applyTargets.length > 0) {
-      const report = onApplyToGroups(index, applyTargets)
+    const targets = applyTargets.filter(target => target !== index && target >= 0 && target < groups.length)
+    if (targets.length > 0) {
+      const report = onApplyToGroups(index, targets)
       const missing = report?.missingSOAPCredentialTargets ?? []
       if (missing.length > 0) {
         notices.push(`Not applied to ${missing.map(nameOf).join(', ')}: no SOAP WS-Security credentials of its own. Credentials are not copied between groups, so enter them for that group first.`)
@@ -978,7 +1044,8 @@ export default function RuntimeSettingsGroupEditor({
   // quota editor unless the host says no member group runs LLM actions.
   const groupUsesLLMActions = multiGroupWithoutScript
     ? scopeUsesLLMActions ?? true
-    : scriptHasLLMActions({ actions: focusGroup.scriptActions ?? [] })
+    // A host that does not know the script's actions (unset) offers the editor too.
+    : focusGroup.scriptActions === undefined || scriptHasLLMActions({ actions: focusGroup.scriptActions })
   const showQuotaEditor = groupUsesLLMActions || effectivePacing.quota !== undefined || effectivePacingType === 'quota'
   // Clearing is an explicit empty where a lower layer supplies the value, so
   // the script's leftover arrival settings stop applying; otherwise a reset.
@@ -1020,6 +1087,28 @@ export default function RuntimeSettingsGroupEditor({
     ...RUNTIME_PROTOCOL_OVERRIDE_SECTIONS.map(section => ({ id: section, label: PROTOCOL_OVERRIDE_TAB_LABELS[section], show: protocolSectionApplicable(section) })),
   ]
   const visibleTabs = tabs.filter(tab => tab.show)
+
+  // Sections this row overrides that the group's protocol never reads, such as
+  // a SOAP or Kafka section left behind when the group's script changed
+  // protocol. Their tabs are hidden and the script never reads them (runs
+  // also leave SOAP and native protocol sections out of the compiled config),
+  // so the notice is the only place the author sees and removes them.
+  const scopeProtocolKnown = scopeProtocols.some(protocol => (protocol || '').trim() !== '')
+  const staleSectionCandidates: Array<{ root: string; label: string; applicable: boolean }> = [
+    { root: 'http', label: 'HTTP transport', applicable: httpApplicable || browserApplicable },
+    { root: 'browser', label: 'Browser', applicable: browserApplicable },
+    { root: 'browser_emulation', label: 'Browser emulation', applicable: browserEmulationApplicable },
+    { root: 'web_runtime', label: 'Web/HTTP', applicable: webRuntimeApplicable },
+    { root: 'results', label: 'Results', applicable: fieldApplicable('results') },
+    { root: 'soap', label: 'SOAP', applicable: soapApplicable },
+    { root: 'java_vuser', label: 'Java Env', applicable: javaVuserApplicable },
+    { root: 'websocket', label: 'WebSocket', applicable: fieldApplicable('websocket') },
+    ...RUNTIME_PROTOCOL_OVERRIDE_SECTIONS.map(section => ({ root: section as string, label: PROTOCOL_OVERRIDE_TAB_LABELS[section], applicable: protocolSectionApplicable(section) })),
+  ]
+  const staleSections = scopeProtocolKnown
+    ? staleSectionCandidates.filter(candidate => !candidate.applicable && listedPaths.some(path => pathUnder(path, candidate.root)))
+    : []
+  const removeStaleSections = () => resetPaths(...staleSections.map(section => section.root))
   // Clamp the active tab to a visible one so switching focus to a group that hides the
   // current tab (e.g. HTTP Transport on a non-HTTP group) falls back to Summary.
   const activeTab: RuntimeTabId = visibleTabs.some(tab => tab.id === rawActiveTab) ? rawActiveTab : 'summary'
@@ -1137,6 +1226,18 @@ export default function RuntimeSettingsGroupEditor({
               ))}
             </select>
           </label>
+        </div>
+      )}
+
+      {staleSections.length > 0 && (
+        <div className="form-hint" role="note" data-testid="runtime-stale-sections-notice">
+          <p>
+            Settings that no longer apply: {staleSections.map(section => section.label).join(', ')}.
+            {' '}{focusGroup.protocol && !(applicableProtocols && applicableProtocols.length > 0) ? `This group's ${focusGroup.protocol} script` : 'No group in this scope'} does not use them, so they have no effect on its runs.
+          </p>
+          <button type="button" className="link-button" onClick={removeStaleSections} data-testid="runtime-stale-sections-remove">
+            Remove settings that no longer apply
+          </button>
         </div>
       )}
 
@@ -1960,10 +2061,11 @@ export default function RuntimeSettingsGroupEditor({
               {httpSubTab === 'timeouts' && (
                 <div className="scenario-browser-grid">
                   <HTTPReplayPolicyFields section="timeouts" value={draft.http} inherited={inheritedHttp} onChange={patchHttp} />
-                  {field('http.connect_timeout_ms', 'Connect timeout (ms)', <label><span>Connect timeout (ms)</span><input className="settings-input" type="number" min={0} value={draft.http?.connect_timeout_ms ?? ''} onChange={event => patchHttp({ connect_timeout_ms: event.target.value === '' ? undefined : Number(event.target.value) })} placeholder={inh(inheritedHttp.connect_timeout_ms)} /></label>)}
-                  {field('http.request_timeout_ms', 'Request timeout (ms)', <label><span>Request timeout (ms)</span><input className="settings-input" type="number" min={0} value={draft.http?.request_timeout_ms ?? ''} onChange={event => patchHttp({ request_timeout_ms: event.target.value === '' ? undefined : Number(event.target.value) })} placeholder={inh(inheritedHttp.request_timeout_ms)} /></label>)}
-                  {field('http.tls_timeout_ms', 'TLS handshake timeout (ms)', <label><span>TLS handshake timeout (ms)</span><input className="settings-input" type="number" min={0} value={draft.http?.tls_timeout_ms ?? ''} onChange={event => patchHttp({ tls_timeout_ms: event.target.value === '' ? undefined : Number(event.target.value) })} placeholder={inh(inheritedHttp.tls_timeout_ms)} /></label>)}
-                  {field('http.idle_timeout_ms', 'Idle timeout (ms)', <label><span>Idle timeout (ms)</span><input className="settings-input" type="number" min={0} value={draft.http?.idle_timeout_ms ?? ''} onChange={event => patchHttp({ idle_timeout_ms: event.target.value === '' ? undefined : Number(event.target.value) })} placeholder={inh(inheritedHttp.idle_timeout_ms)} /></label>)}
+                  <p className="form-hint full-width">Timeouts are at least 1 ms; clearing a timeout (or entering 0) returns it to the inherited value.</p>
+                  {field('http.connect_timeout_ms', 'Connect timeout (ms)', <label><span>Connect timeout (ms)</span><input className="settings-input" type="number" min={1} step={1} value={draft.http?.connect_timeout_ms || ''} onChange={event => patchHttp({ connect_timeout_ms: timeoutPatchValue(event.target.value) })} placeholder={overridden('http.connect_timeout_ms') && !draft.http?.connect_timeout_ms ? 'Engine default' : inh(inheritedHttp.connect_timeout_ms)} /></label>)}
+                  {field('http.request_timeout_ms', 'Request timeout (ms)', <label><span>Request timeout (ms)</span><input className="settings-input" type="number" min={1} step={1} value={draft.http?.request_timeout_ms || ''} onChange={event => patchHttp({ request_timeout_ms: timeoutPatchValue(event.target.value) })} placeholder={overridden('http.request_timeout_ms') && !draft.http?.request_timeout_ms ? 'Engine default' : inh(inheritedHttp.request_timeout_ms)} /></label>)}
+                  {field('http.tls_timeout_ms', 'TLS handshake timeout (ms)', <label><span>TLS handshake timeout (ms)</span><input className="settings-input" type="number" min={1} step={1} value={draft.http?.tls_timeout_ms || ''} onChange={event => patchHttp({ tls_timeout_ms: timeoutPatchValue(event.target.value) })} placeholder={overridden('http.tls_timeout_ms') && !draft.http?.tls_timeout_ms ? 'Engine default' : inh(inheritedHttp.tls_timeout_ms)} /></label>)}
+                  {field('http.idle_timeout_ms', 'Idle timeout (ms)', <label><span>Idle timeout (ms)</span><input className="settings-input" type="number" min={1} step={1} value={draft.http?.idle_timeout_ms || ''} onChange={event => patchHttp({ idle_timeout_ms: timeoutPatchValue(event.target.value) })} placeholder={overridden('http.idle_timeout_ms') && !draft.http?.idle_timeout_ms ? 'Engine default' : inh(inheritedHttp.idle_timeout_ms)} /></label>)}
                 </div>
               )}
 
@@ -1973,8 +2075,9 @@ export default function RuntimeSettingsGroupEditor({
                   {field('http.version', 'HTTP version', (
                     <label>
                       <span>HTTP version</span>
-                      <select className="settings-input" value={draft.http?.version || ''} onChange={event => patchHttp({ version: event.target.value || undefined })}>
-                        <option value="">Inherit</option>
+                      <select className="settings-input" value={overridden('http.version') && !draft.http?.version ? EXPLICIT_EMPTY_OPTION : draft.http?.version || ''} onChange={event => (event.target.value === EXPLICIT_EMPTY_OPTION ? commit(setOverrideField(overrides[index], 'http.version', '')) : patchHttp({ version: event.target.value || undefined }))}>
+                        <option value="">{inheritLabel(inheritedHttp.version ? formatHTTPVersion(inheritedHttp.version) : undefined)}</option>
+                        <option value={EXPLICIT_EMPTY_OPTION}>{HTTP_VERSION_OPTIONS[0].label}</option>
                         {HTTP_VERSION_OPTIONS.slice(1).map(option => (
                           <option key={option.value} value={option.value}>{option.label}</option>
                         ))}
@@ -2013,7 +2116,7 @@ export default function RuntimeSettingsGroupEditor({
                       <label>
                         <span>TLS min version</span>
                         <select className="settings-input" value={draft.http?.tls?.min_version || ''} onChange={event => patchTls({ min_version: event.target.value || undefined })}>
-                          <option value="">Inherit</option>
+                          <option value="">{inheritOptionLabel(TLS_VERSION_OPTIONS, inheritedHttp.tls?.min_version)}</option>
                           {TLS_VERSION_OPTIONS.map(option => <option key={option.value} value={option.value}>{option.label}</option>)}
                         </select>
                       </label>
@@ -2022,7 +2125,7 @@ export default function RuntimeSettingsGroupEditor({
                       <label>
                         <span>TLS max version</span>
                         <select className="settings-input" value={overridden('http.tls.max_version') ? String(overrideValue('http.tls.max_version') ?? '') : ''} onChange={event => patchTls({ max_version: event.target.value || undefined })}>
-                          <option value="">Inherit{inheritedHttp.tls?.max_version ? ` (${inheritedHttp.tls.max_version})` : ''}</option>
+                          <option value="">{inheritOptionLabel(TLS_VERSION_OPTIONS, inheritedHttp.tls?.max_version)}</option>
                           {TLS_VERSION_OPTIONS.map(option => <option key={option.value} value={option.value}>{option.label}</option>)}
                         </select>
                       </label>
@@ -2044,11 +2147,8 @@ export default function RuntimeSettingsGroupEditor({
                   {field('http.proxy_mode', 'Proxy mode', <label>
                     <span>Proxy mode</span>
                     <select className="settings-input" value={draft.http?.proxy_mode || ''} onChange={event => patchHttp({ proxy_mode: event.target.value || undefined })}>
-                      <option value="">Inherit</option>
-                      <option value="none">None</option>
-                      <option value="system">System</option>
-<option value="pac">PAC script</option>
-                      <option value="custom">Custom</option>
+                      <option value="">{inheritOptionLabel(PROXY_MODE_OPTIONS, inheritedHttp.proxy_mode)}</option>
+                      {PROXY_MODE_OPTIONS.map(option => <option key={option.value} value={option.value}>{option.label}</option>)}
                     </select>
                   </label>)}
                   {field('http.proxy.pac_url', 'PAC URL', <label><span>PAC URL</span><input className="settings-input" value={draft.http?.proxy?.pac_url || ''} onChange={event => patchProxy({ pac_url: event.target.value || undefined })} placeholder={inh(inheritedHttp.proxy?.pac_url)} /></label>)}
@@ -2073,14 +2173,10 @@ export default function RuntimeSettingsGroupEditor({
                 <div className="scenario-browser-grid">
                   {field('http.auth.type', 'Auth type', <label>
                     <span>Auth type</span>
-                    <select className="settings-input" value={draft.http?.auth?.type || ''} onChange={event => patchAuth({ type: event.target.value || undefined })}>
-                      <option value="">Inherit</option>
-                      <option value="basic">Basic</option>
-                      <option value="bearer">Bearer</option>
-                      <option value="ntlm">NTLM</option>
-                      <option value="negotiate">Negotiate (NTLM)</option>
-                      <option value="negotiate_any">Any challenge (Basic, Digest, NTLM, Negotiate)</option>
-                      <option value="digest">Digest</option>
+                    <select className="settings-input" value={overridden('http.auth.type') && !draft.http?.auth?.type ? EXPLICIT_EMPTY_OPTION : draft.http?.auth?.type || ''} onChange={event => (event.target.value === EXPLICIT_EMPTY_OPTION ? commit(setOverrideField(overrides[index], 'http.auth.type', '')) : patchAuth({ type: event.target.value || undefined }))}>
+                      <option value="">{inheritOptionLabel(AUTH_TYPE_OPTIONS, inheritedHttp.auth?.type)}</option>
+                      <option value={EXPLICIT_EMPTY_OPTION}>None</option>
+                      {AUTH_TYPE_OPTIONS.map(option => <option key={option.value} value={option.value}>{option.label}</option>)}
                     </select>
                   </label>)}
                   {field('http.auth.username', 'Auth username', (
@@ -2481,7 +2577,7 @@ export default function RuntimeSettingsGroupEditor({
 
         {activeTab === 'web_http' && (
           <>
-            <WebHttpTab web={draft.web_runtime} inheritedWeb={inheritedWeb} setWeb={setWebRuntime} />
+            <WebHttpTab web={draft.web_runtime} inheritedWeb={inheritedWeb} setWeb={setWebRuntime} overridden={overridden} resetPath={path => resetPaths(path)} />
             {panelOverrides('web_http')}
           </>
         )}
@@ -2494,7 +2590,9 @@ export default function RuntimeSettingsGroupEditor({
               overridden={overridden}
               overrideValue={overrideValue}
               edit={update => commit(update(overrides[index]))}
-              renderField={field}
+              renderField={protocolField}
+              scriptless={!focusGroup.scriptConfig}
+              namespacesListedWhole={listedPaths.some(path => path === 'soap' || path === 'soap.namespaces')}
             />
             {panelOverrides('soap')}
           </>
@@ -2559,7 +2657,7 @@ export default function RuntimeSettingsGroupEditor({
                 </label>
               )
             })}
-            <button type="button" className="primary-button" onClick={applyNow} disabled={applyTargets.length === 0}>
+            <button type="button" className="primary-button" onClick={applyNow} disabled={!applyTargets.some(target => target !== index && target < groups.length)}>
               Apply
             </button>
           </div>

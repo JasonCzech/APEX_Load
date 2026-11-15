@@ -346,6 +346,18 @@ func (tr *TestRunner) storeScenarioLockedWithSources(id string, req CreateScenar
 	if err := reconcileScenarioRequestRuntimeSecrets(&req, prior); err != nil {
 		return nil, err
 	}
+	strippedRoot, err := stripManagedHARArtifactDirOverride(req.RuntimeSettings)
+	if err != nil {
+		return nil, fmt.Errorf("scenario runtime_settings: %w", err)
+	}
+	req.RuntimeSettings = strippedRoot
+	for i := range req.Groups {
+		stripped, stripErr := stripManagedHARArtifactDirOverride(req.Groups[i].RuntimeSettings)
+		if stripErr != nil {
+			return nil, fmt.Errorf("group[%d] runtime_settings: %w", i, stripErr)
+		}
+		req.Groups[i].RuntimeSettings = stripped
+	}
 	// The governed store is create-only and a stored credential's name is
 	// fixed, so an update seals each typed value under a name minted for this
 	// save; the values the update stops referencing are retired after commit.

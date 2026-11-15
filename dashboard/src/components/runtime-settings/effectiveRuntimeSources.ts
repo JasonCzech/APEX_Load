@@ -28,20 +28,26 @@ export function effectiveRuntimeGroupSources(groups: readonly TestGroup[] | unde
 
 /**
  * The manifest's rows: its immutable initial configuration when preserved (what the run started
- * with), otherwise its current configuration, with the manifest's script list standing in for an
- * older configuration that carries no groups.
+ * with), otherwise its current configuration. An older configuration that carries no groups falls
+ * back to the manifest's script list, which the backend builds from the CURRENT groups, so the
+ * run-level row then comes from the current configuration too (never an initial run row under
+ * current group rows).
  */
 export function effectiveRuntimeSourcesFromManifest(manifest: TestRunManifest): EffectiveRuntimeSources {
   const immutable = manifest.initial_configuration_provenance?.immutable === true
   const config = immutable ? manifest.initial_configuration : manifest.current_configuration
-  const groups = config?.groups && config.groups.length > 0
-    ? effectiveRuntimeGroupSources(config.groups)
-    : (manifest.scripts ?? []).map(script => ({
-      name: script.group_name,
-      protocol: script.protocol,
-      row: script.runtime_settings,
-      iterations: script.iterations,
-      continueOnError: script.continue_on_error,
-    }))
-  return { groups, scenarioRow: config?.runtime_settings, immutable }
+  if (config?.groups && config.groups.length > 0) {
+    return { groups: effectiveRuntimeGroupSources(config.groups), scenarioRow: config.runtime_settings, immutable }
+  }
+  if (!manifest.scripts || manifest.scripts.length === 0) {
+    return { groups: [], scenarioRow: config?.runtime_settings, immutable }
+  }
+  const groups = manifest.scripts.map(script => ({
+    name: script.group_name,
+    protocol: script.protocol,
+    row: script.runtime_settings,
+    iterations: script.iterations,
+    continueOnError: script.continue_on_error,
+  }))
+  return { groups, scenarioRow: manifest.current_configuration?.runtime_settings, immutable: false }
 }

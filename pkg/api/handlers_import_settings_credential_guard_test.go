@@ -14,15 +14,18 @@ import (
 )
 
 // The catalog's scenario scope must advertise exactly the paths a scenario
-// group's runtime_settings override_fields accepts.
+// group's runtime_settings override_fields accepts. The controller-managed HAR
+// directory still parses (stored rows keep loading) but new writes refuse it
+// and runs ignore it, so it is not scenario-scoped.
 func TestConfigCatalogScenarioScopeMatchesRuntimeOverridePaths(t *testing.T) {
 	for _, entry := range dsl.ConfigCatalog() {
 		_, err := normalizeOneRuntimeOverrideField(entry.Path)
 		scenario := slices.Contains(entry.Scopes, dsl.ConfigScopeScenario)
-		if scenario && err != nil {
+		managed := overrideFieldsNameManagedHARArtifactDir([]string{entry.Path})
+		if scenario && (err != nil || managed) {
 			t.Errorf("%s: scenario-scoped but override_fields rejects it: %v", entry.Path, err)
 		}
-		if !scenario && err == nil && len(entry.Scopes) > 0 {
+		if !scenario && err == nil && len(entry.Scopes) > 0 && !managed {
 			t.Errorf("%s: override_fields accepts it but the catalog omits the scenario scope", entry.Path)
 		}
 	}

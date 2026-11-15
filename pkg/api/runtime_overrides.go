@@ -4,6 +4,7 @@ import (
 	"context"
 	"crypto/sha256"
 	"encoding/json"
+	"errors"
 	"fmt"
 	"reflect"
 	"regexp"
@@ -174,6 +175,13 @@ func protectRuntimeOverrideSecretsWithOptions(scope string, groupIndex int, scri
 }
 
 func protectRuntimeOverrideSecretsSealing(scope, sealScope string, groupIndex int, script *dsl.Script, overrides *RuntimeSettingsOverride, rejectExistingRefs, deferRedacted, storedKeyRule bool) (*RuntimeSettingsOverride, map[string]string, bool, error) {
+	// Request rows are bounded before any work; a stored row is repaired
+	// whatever its size.
+	if !storedKeyRule {
+		if err := validateRuntimeOverrideFieldCount(overrides); err != nil {
+			return nil, nil, false, err
+		}
+	}
 	protected := cloneRuntimeSettings(overrides)
 	if protected == nil {
 		return nil, nil, false, nil
@@ -557,10 +565,149 @@ func applyRuntimeOverrides(script *dsl.Script, overrides *RuntimeSettingsOverrid
 	if script == nil || overrides == nil {
 		return nil
 	}
+	// The HAR artifact directory is controller-managed (the run path pins it
+	// from system settings; replay and debug use the script's own value). No
+	// override shape may change it: a whole-section browser_config row keeps
+	// v1 semantics for every other browser field but not this one.
+	harArtifactDir := script.Config.Browser.HARArtifactDir
+	// A section owned by another protocol (left behind when a group's script
+	// changed protocol) is inert for this script and stays out of its
+	// compiled config; the row itself keeps it until the author removes it.
+	overrides = withoutInapplicableRuntimeProtocolSections(overrides, script.Protocol)
 	if err := applyRuntimeOverridesLayer(script, overrides); err != nil {
 		return err
 	}
+	script.Config.Browser.HARArtifactDir = harArtifactDir
 	referenceRuntimeOverrideSecretNames(&script.Config, overrides)
+	return nil
+}
+
+// protocolOwnedRuntimeOverrideSections are the override sections that only
+// one script protocol reads: the native protocol sections and SOAP.
+var protocolOwnedRuntimeOverrideSections = append([]string{"soap"}, runtimeProtocolOverrideSections...)
+
+// withoutInapplicableRuntimeProtocolSections returns overrides without the
+// protocol-owned sections (and their override_fields paths) that do not
+// apply to protocol. overrides is returned unchanged when nothing is dropped
+// or the protocol is unknown, and never modified.
+func withoutInapplicableRuntimeProtocolSections(overrides *RuntimeSettingsOverride, protocol string) *RuntimeSettingsOverride {
+	if overrides == nil || strings.TrimSpace(protocol) == "" {
+		return overrides
+	}
+	drop := map[string]bool{}
+	for _, section := range protocolOwnedRuntimeOverrideSections {
+		if !fieldApplicableForProtocol(section, protocol) {
+			drop[section] = true
+		}
+	}
+	pathTop := func(raw string) string {
+		if canonical, err := normalizeOneRuntimeOverrideField(raw); err == nil {
+			return overrideFieldTopSection(canonical)
+		}
+		return ""
+	}
+	present := func(section string) bool {
+		if section == "soap" {
+			return overrides.SOAP != nil
+		}
+		return runtimeProtocolSectionPresent(overrides, section)
+	}
+	needed := false
+	for section := range drop {
+		if present(section) {
+			needed = true
+			break
+		}
+	}
+	if !needed {
+		for _, raw := range overrides.OverrideFields {
+			if drop[pathTop(raw)] {
+				needed = true
+				break
+			}
+		}
+	}
+	if !needed {
+		return overrides
+	}
+	pruned := cloneRuntimeSettings(overrides)
+	for section := range drop {
+		if section == "soap" {
+			pruned.SOAP = nil
+			continue
+		}
+		replaceRuntimeProtocolSection(pruned, &RuntimeSettingsOverride{}, section)
+	}
+	if len(overrides.OverrideFields) == 0 {
+		return pruned
+	}
+	kept := make([]string, 0, len(pruned.OverrideFields))
+	for _, raw := range pruned.OverrideFields {
+		if !drop[pathTop(raw)] {
+			kept = append(kept, raw)
+		}
+	}
+	if len(kept) == 0 {
+		// Every listed path belonged to a dropped section. An empty list
+		// would read as a v1 row and apply any residual section whole, so
+		// keep only what a partial row applies without listing it: env,
+		// redaction rules and the compact aliases, which stay partial by
+		// listing the paths they imply.
+		if implicit := appendImplicitCompactOverrideFields(nil, pruned); len(implicit) > 0 {
+			pruned.OverrideFields = implicit
+			return pruned
+		}
+		return &RuntimeSettingsOverride{Env: pruned.Env, RedactionRules: pruned.RedactionRules}
+	}
+	pruned.OverrideFields = kept
+	return pruned
+}
+
+// managedHARArtifactDirOverridePath is the browser leaf the controller owns:
+// runs always write HAR files to the system-configured directory.
+const managedHARArtifactDirOverridePath = "browser.har_artifact_dir"
+
+var errManagedHARArtifactDirOverride = errors.New("the HAR artifact directory is managed by the controller (Settings > Archive retention); remove browser.har_artifact_dir from the runtime override")
+
+// overrideFieldsNameManagedHARArtifactDir reports whether override_fields
+// names the controller-managed HAR directory leaf under any accepted alias.
+func overrideFieldsNameManagedHARArtifactDir(fields []string) bool {
+	for _, raw := range fields {
+		if canonical, err := normalizeOneRuntimeOverrideField(raw); err == nil && strings.EqualFold(canonical, managedHARArtifactDirOverridePath) {
+			return true
+		}
+	}
+	return false
+}
+
+// stripManagedHARArtifactDirOverride prepares a runtime override for storage:
+// a new row may not name the managed HAR directory leaf, and a browser_config
+// section drops the value so stored rows never carry a setting runs ignore.
+// The returned override is a clone when it changes.
+func stripManagedHARArtifactDirOverride(overrides *RuntimeSettingsOverride) (*RuntimeSettingsOverride, error) {
+	if overrides == nil {
+		return nil, nil
+	}
+	if overrideFieldsNameManagedHARArtifactDir(overrides.OverrideFields) {
+		return nil, errManagedHARArtifactDirOverride
+	}
+	if overrides.BrowserConfig == nil || overrides.BrowserConfig.HARArtifactDir == "" {
+		return overrides, nil
+	}
+	stripped := cloneRuntimeSettings(overrides)
+	stripped.BrowserConfig.HARArtifactDir = ""
+	return stripped, nil
+}
+
+// rejectManagedHARArtifactDirOverride refuses a row stored verbatim (an
+// execution plan entry) that names or sets the managed HAR directory.
+func rejectManagedHARArtifactDirOverride(overrides *RuntimeSettingsOverride) error {
+	if overrides == nil {
+		return nil
+	}
+	if overrideFieldsNameManagedHARArtifactDir(overrides.OverrideFields) || (overrides.BrowserConfig != nil && strings.TrimSpace(overrides.BrowserConfig.HARArtifactDir) != "") {
+		return errManagedHARArtifactDirOverride
+	}
 	return nil
 }
 
@@ -584,13 +731,13 @@ func applyRuntimeOverridesLayer(script *dsl.Script, overrides *RuntimeSettingsOv
 		script.Config.RunLogic.Iterations = *overrides.Iterations
 	}
 	if overrides.Pacing != nil {
-		script.Config.Pacing = *overrides.Pacing
+		script.Config.Pacing = *clonePacingConfig(overrides.Pacing)
 	}
 	if overrides.ThinkTime != nil {
 		script.Config.ThinkTime = *overrides.ThinkTime
 	}
 	if overrides.ErrorHandling != nil {
-		script.Config.ErrorHandling = *overrides.ErrorHandling
+		script.Config.ErrorHandling = *cloneErrorHandlingConfig(overrides.ErrorHandling)
 	}
 	if overrides.WebSocket != nil {
 		script.Config.WebSocket = *cloneViaJSON(overrides.WebSocket)
@@ -714,18 +861,12 @@ func cloneRuntimeSettings(overrides *RuntimeSettingsOverride) *RuntimeSettingsOv
 		iterations := *overrides.Iterations
 		clone.Iterations = &iterations
 	}
-	if overrides.Pacing != nil {
-		pacing := *overrides.Pacing
-		clone.Pacing = &pacing
-	}
+	clone.Pacing = clonePacingConfig(overrides.Pacing)
 	if overrides.ThinkTime != nil {
 		thinkTime := *overrides.ThinkTime
 		clone.ThinkTime = &thinkTime
 	}
-	if overrides.ErrorHandling != nil {
-		errorHandling := *overrides.ErrorHandling
-		clone.ErrorHandling = &errorHandling
-	}
+	clone.ErrorHandling = cloneErrorHandlingConfig(overrides.ErrorHandling)
 	clone.Results = cloneViaJSON(overrides.Results)
 	clone.Log = cloneLogConfig(overrides.Log)
 	clone.RunLogic = cloneRunLogicConfig(overrides.RunLogic)
@@ -779,6 +920,11 @@ func mergeWebRuntime(base dsl.WebRuntimeConfig, override dsl.WebRuntimeConfig) d
 	if clone := cloneViaJSON(&base); clone != nil {
 		merged = *clone
 	}
+	// Copy the override side too, so the merged config never shares a map,
+	// slice or pointer with the override row it was built from.
+	if clone := cloneViaJSON(&override); clone != nil {
+		override = *clone
+	}
 	if len(override.AdditionalAttributes) > 0 {
 		merged.AdditionalAttributes = override.AdditionalAttributes
 	}
@@ -798,10 +944,10 @@ func mergeWebRuntime(base dsl.WebRuntimeConfig, override dsl.WebRuntimeConfig) d
 		merged.DataFormatting = override.DataFormatting
 	}
 	if len(override.SourceIPs) > 0 {
-		merged.SourceIPs = append([]string(nil), override.SourceIPs...)
+		merged.SourceIPs = override.SourceIPs
 	}
 	if len(override.NetworkProfiles) > 0 {
-		merged.NetworkProfiles = append([]dsl.NetworkProfileWeight(nil), override.NetworkProfiles...)
+		merged.NetworkProfiles = override.NetworkProfiles
 	}
 	return merged
 }
@@ -851,6 +997,61 @@ func cloneRunLogicConfig(c *dsl.RunLogicConfig) *dsl.RunLogicConfig {
 	clone := *c
 	if len(c.ActionSequence) > 0 {
 		clone.ActionSequence = append([]string(nil), c.ActionSequence...)
+	}
+	// Blocks nest through child pointers, so copy them through JSON.
+	if len(c.Blocks) > 0 {
+		if blocks := cloneViaJSON(&c.Blocks); blocks != nil {
+			clone.Blocks = *blocks
+		}
+	}
+	return &clone
+}
+
+// clonePacingConfig deep-copies a pacing section (seed, rate stages and
+// their end rates, quota).
+func clonePacingConfig(c *dsl.PacingConfig) *dsl.PacingConfig {
+	if c == nil {
+		return nil
+	}
+	clone := *c
+	if c.Seed != nil {
+		seed := *c.Seed
+		clone.Seed = &seed
+	}
+	if c.RateStages != nil {
+		clone.RateStages = make([]dsl.PacingRateStage, len(c.RateStages))
+		copy(clone.RateStages, c.RateStages)
+		for i := range clone.RateStages {
+			if end := c.RateStages[i].EndTPS; end != nil {
+				endTPS := *end
+				clone.RateStages[i].EndTPS = &endTPS
+			}
+		}
+	}
+	if c.Quota != nil {
+		quota := *c.Quota
+		clone.Quota = &quota
+	}
+	return &clone
+}
+
+// cloneErrorHandlingConfig deep-copies an error-handling section (its *bool
+// flags and the retry_on filter).
+func cloneErrorHandlingConfig(c *dsl.ErrorHandlingConfig) *dsl.ErrorHandlingConfig {
+	if c == nil {
+		return nil
+	}
+	clone := *c
+	if c.FailTransactionOnErrorMessage != nil {
+		fail := *c.FailTransactionOnErrorMessage
+		clone.FailTransactionOnErrorMessage = &fail
+	}
+	if c.ContinueOnError != nil {
+		continueOnError := *c.ContinueOnError
+		clone.ContinueOnError = &continueOnError
+	}
+	if c.RetryOn != nil {
+		clone.RetryOn = append(make([]string, 0, len(c.RetryOn)), c.RetryOn...)
 	}
 	return &clone
 }
@@ -999,16 +1200,14 @@ func mergeRuntimeSettings(base *RuntimeSettingsOverride, group *RuntimeSettingsO
 		}
 	}
 	if group.Pacing != nil {
-		pacing := *group.Pacing
-		merged.Pacing = &pacing
+		merged.Pacing = clonePacingConfig(group.Pacing)
 	}
 	if group.ThinkTime != nil {
 		thinkTime := *group.ThinkTime
 		merged.ThinkTime = &thinkTime
 	}
 	if group.ErrorHandling != nil {
-		errorHandling := *group.ErrorHandling
-		merged.ErrorHandling = &errorHandling
+		merged.ErrorHandling = cloneErrorHandlingConfig(group.ErrorHandling)
 	}
 	if group.Log != nil {
 		merged.Log = cloneLogConfig(group.Log)
@@ -1153,6 +1352,22 @@ var allowedScriptConfigOverrideSections = map[string]bool{
 	"network":   true,
 	"appium":    true,
 	"java_http": true,
+}
+
+// maxRuntimeOverrideFields bounds the override_fields list one request may
+// send for one row. The dashboard lists one path per edited leaf (plus one
+// per env key), far below this; the bound keeps a crafted list from turning
+// every later merge and apply of the row into seconds of work.
+const maxRuntimeOverrideFields = 1000
+
+// validateRuntimeOverrideFieldCount refuses a request row whose
+// override_fields exceeds maxRuntimeOverrideFields. It is enforced where a
+// client sends a row, never when a stored row is read back.
+func validateRuntimeOverrideFieldCount(o *RuntimeSettingsOverride) error {
+	if o == nil || len(o.OverrideFields) <= maxRuntimeOverrideFields {
+		return nil
+	}
+	return fmt.Errorf("override_fields lists %d paths; at most %d are allowed per row", len(o.OverrideFields), maxRuntimeOverrideFields)
 }
 
 func normalizeRuntimeOverrideFields(fields []string) ([]string, error) {
@@ -1340,14 +1555,109 @@ func compactBrowserOverridePathsFromOverride(o *RuntimeSettingsOverride) []strin
 	return paths
 }
 
+// expandWholeRuntimeOverridePaths rewrites the two whole-section paths whose
+// row value is not the section itself into the leaves that value carries:
+//   - browser names the full browser section (browser_config). A row that sends
+//     only the compact browser block lists the leaves that block sets, so the
+//     compact fields apply and the rest of the script's browser section stays.
+//   - java_vuser overlays only the leaves its section sets (all leaves when the
+//     section is absent, which clears them), so it lists exactly those leaves.
+//     Leaf paths then merge leaf over leaf with another layer, keeping a leaf
+//     clear that a whole java_vuser path would swallow.
+func expandWholeRuntimeOverridePaths(fields []string, o *RuntimeSettingsOverride) []string {
+	if o == nil {
+		return fields
+	}
+	expandBrowser := slices.Contains(fields, "browser") && o.BrowserConfig == nil && o.Browser != nil
+	expandJava := slices.Contains(fields, "java_vuser")
+	if !expandBrowser && !expandJava {
+		return fields
+	}
+	out := make([]string, 0, len(fields))
+	seen := make(map[string]struct{}, len(fields))
+	add := func(path string) {
+		if _, ok := seen[path]; !ok {
+			seen[path] = struct{}{}
+			out = append(out, path)
+		}
+	}
+	for _, path := range fields {
+		switch {
+		case path == "browser" && expandBrowser:
+			for _, leaf := range compactBrowserOverridePathsFromOverride(o) {
+				add(leaf)
+			}
+		case path == "java_vuser":
+			if o.JavaVuser == nil {
+				for _, name := range javaVuserOverrideFieldNames {
+					add("java_vuser." + name)
+				}
+			} else {
+				for _, leaf := range javaVuserSetLeafPaths(o.JavaVuser) {
+					add(leaf)
+				}
+			}
+		default:
+			add(path)
+		}
+	}
+	return out
+}
+
+// runtimeOverridePathIsMapKey reports whether a canonical override path names
+// one key of a map (env.KEY, kafka.properties.KEY). A map key is opaque: it may
+// contain dots, so a key path covers only itself, never a longer key that
+// happens to start with it.
+func runtimeOverridePathIsMapKey(path string) bool {
+	if strings.HasPrefix(path, "env.") {
+		return true
+	}
+	if path == "env" || path == "redaction_rules" || path == "java_vuser" || strings.HasPrefix(path, "java_vuser.") {
+		return false
+	}
+	segments := strings.Split(path, ".")
+	current := reflect.TypeOf(dsl.ScriptConfig{})
+	for i, seg := range segments {
+		for current.Kind() == reflect.Pointer {
+			current = current.Elem()
+		}
+		if current.Kind() != reflect.Struct {
+			return false
+		}
+		field, ok := findStructFieldByJSONTag(current, seg)
+		if !ok {
+			return false
+		}
+		fieldType := field.Type
+		for fieldType.Kind() == reflect.Pointer {
+			fieldType = fieldType.Elem()
+		}
+		if fieldType.Kind() == reflect.Map {
+			return i < len(segments)-1
+		}
+		current = fieldType
+	}
+	return false
+}
+
+// runtimeOverridePathCovers reports whether listing ancestor overrides path:
+// the same path, or a path under a section, struct or map that ancestor names.
+// Matching is by whole segments, and a map key covers only itself.
+func runtimeOverridePathCovers(ancestor, path string) bool {
+	if ancestor == path {
+		return true
+	}
+	return strings.HasPrefix(path, ancestor+".") && !runtimeOverridePathIsMapKey(ancestor)
+}
+
 func appendImplicitCompactOverrideFields(fields []string, o *RuntimeSettingsOverride) []string {
 	if o == nil {
 		return fields
 	}
-	hasRunLogicSubfield := slices.ContainsFunc(fields, func(p string) bool {
-		return strings.HasPrefix(p, "run_logic.")
-	})
-	if (o.Iterations != nil || (o.RunLogic != nil && o.RunLogic.Iterations > 0 && hasRunLogicSubfield)) &&
+	// Only the compact iterations alias implies its path. An unlisted
+	// run_logic.iterations inside a run_logic section is not applied: with
+	// override_fields only the listed paths replace the script's values.
+	if o.Iterations != nil &&
 		!slices.Contains(fields, "run_logic") && !slices.Contains(fields, "run_logic.iterations") {
 		fields = append(fields, "run_logic.iterations")
 	}
@@ -1367,11 +1677,31 @@ func appendImplicitCompactOverrideFields(fields []string, o *RuntimeSettingsOver
 	return fields
 }
 
+// requireListedRuntimeOverrideEnvValues rejects an override that lists
+// env.KEY in override_fields without an env entry for KEY. A listed env key
+// replaces the {{env.KEY}} template, so an absent entry would blank it
+// silently; an explicit empty string remains a valid value. Env names are
+// case-sensitive, so the lookup is exact.
+func requireListedRuntimeOverrideEnvValues(normalizedFields []string, env map[string]string) error {
+	for _, path := range normalizedFields {
+		if !strings.HasPrefix(path, "env.") {
+			continue
+		}
+		key := strings.TrimPrefix(path, "env.")
+		if _, ok := env[key]; ok {
+			continue
+		}
+		return fmt.Errorf("override_fields lists %q but env has no %q entry; send the value (an empty string clears it)", path, key)
+	}
+	return nil
+}
+
 func applyRuntimeOverridesPartial(script *dsl.Script, overrides *RuntimeSettingsOverride) error {
 	normalized, err := normalizeRuntimeOverrideFields(overrides.OverrideFields)
 	if err != nil {
 		return err
 	}
+	normalized = expandWholeRuntimeOverridePaths(normalized, overrides)
 	normalized = appendImplicitCompactOverrideFields(normalized, overrides)
 	if clonedCfg := cloneViaJSON(&script.Config); clonedCfg != nil {
 		script.Config = *clonedCfg
@@ -1420,17 +1750,112 @@ func applyRuntimeOverridesPartial(script *dsl.Script, overrides *RuntimeSettings
 					return err
 				}
 			}
-			applyJavaVuserOverrideField(&script.Config.JavaVuser, overrides.JavaVuser, path)
+			if err := applyJavaVuserOverrideField(&script.Config.JavaVuser, overrides.JavaVuser, path); err != nil {
+				return err
+			}
 			continue
 		}
 		if err := applyConfigOverrideField(&script.Config, &srcCfg, path); err != nil {
 			return err
 		}
+		reconcileDefaultHeaderOverride(&script.Config.HTTP, &srcCfg.HTTP, path)
 	}
 	// Setting one half of a credential pair replaces the credential source,
 	// so the script's other half cannot outrank it at run time.
 	clearShadowedRuntimeCredentialSources(&script.Config, normalized, &srcCfg)
 	return nil
+}
+
+// reconcileDefaultHeaderOverride makes a partial header or user-agent override
+// win over the script's own copies of that header. The ordered
+// default_header_list shadows same-named default_headers map entries at run
+// time, and header names are case-insensitive, so setting only the exact map
+// key would leave the script's value on the wire (or create an ambiguous
+// case-variant map). Only the partial path calls this; v1 whole-section rows
+// replace the http section outright.
+func reconcileDefaultHeaderOverride(dst, src *dsl.HTTPConfig, path string) {
+	switch {
+	case path == "http.default_headers":
+		for name, value := range src.DefaultHeaders {
+			setDefaultHeaderOverride(dst, name, value, true)
+		}
+	case strings.HasPrefix(path, "http.default_headers."):
+		name := strings.TrimPrefix(path, "http.default_headers.")
+		value, present := src.DefaultHeaders[name]
+		setDefaultHeaderOverride(dst, name, value, present)
+	case path == "http.user_agent":
+		if strings.TrimSpace(src.UserAgent) != "" {
+			// The typed user agent only fills User-Agent when no default
+			// header carries it, so the override must clear those copies.
+			removeDefaultHeaderCopies(dst, "User-Agent", "")
+		}
+	}
+}
+
+// setDefaultHeaderOverride applies one overridden default header. With a
+// value it rewrites the first same-named ordered-list entry in place (keeping
+// the authored order) or, when the list does not carry it, keeps only the
+// exact map key; without a value it removes the header from both forms.
+func setDefaultHeaderOverride(dst *dsl.HTTPConfig, name, value string, present bool) {
+	trimmed := strings.TrimSpace(name)
+	if trimmed == "" {
+		return
+	}
+	if !present {
+		removeDefaultHeaderCopies(dst, trimmed, "")
+		return
+	}
+	rewritten := false
+	list := dst.DefaultHeaderList[:0:0]
+	for _, entry := range dst.DefaultHeaderList {
+		if !strings.EqualFold(strings.TrimSpace(entry.Name), trimmed) {
+			list = append(list, entry)
+			continue
+		}
+		if rewritten {
+			continue
+		}
+		rewritten = true
+		list = append(list, dsl.HeaderEntry{Name: entry.Name, Value: value})
+	}
+	if rewritten {
+		dst.DefaultHeaderList = list
+		removeDefaultHeaderMapCopies(dst, trimmed, "")
+		return
+	}
+	removeDefaultHeaderMapCopies(dst, trimmed, name)
+}
+
+func removeDefaultHeaderCopies(dst *dsl.HTTPConfig, name, keepMapKey string) {
+	if len(dst.DefaultHeaderList) > 0 {
+		list := dst.DefaultHeaderList[:0:0]
+		for _, entry := range dst.DefaultHeaderList {
+			if !strings.EqualFold(strings.TrimSpace(entry.Name), name) {
+				list = append(list, entry)
+			}
+		}
+		if len(list) == 0 {
+			list = nil
+		}
+		dst.DefaultHeaderList = list
+	}
+	removeDefaultHeaderMapCopies(dst, name, keepMapKey)
+}
+
+// removeDefaultHeaderMapCopies deletes every default_headers key equal to name
+// case-insensitively except keepMapKey (the exact key an override just set).
+func removeDefaultHeaderMapCopies(dst *dsl.HTTPConfig, name, keepMapKey string) {
+	for key := range dst.DefaultHeaders {
+		if key == keepMapKey {
+			continue
+		}
+		if strings.EqualFold(strings.TrimSpace(key), name) {
+			delete(dst.DefaultHeaders, key)
+		}
+	}
+	if len(dst.DefaultHeaders) == 0 {
+		dst.DefaultHeaders = nil
+	}
 }
 
 func overrideToScriptConfig(overrides *RuntimeSettingsOverride) dsl.ScriptConfig {
@@ -1512,17 +1937,39 @@ func overrideToScriptConfig(overrides *RuntimeSettingsOverride) dsl.ScriptConfig
 	return cfg
 }
 
-func applyJavaVuserOverrideField(dst *dsl.JavaVuserConfig, src *RuntimeJavaVuserOverride, path string) {
+// javaVuserOverrideFieldNames lists the JSON names of RuntimeJavaVuserOverride,
+// the java_vuser.<name> leaves an override may list.
+var javaVuserOverrideFieldNames = func() []string {
+	t := reflect.TypeOf(RuntimeJavaVuserOverride{})
+	names := make([]string, 0, t.NumField())
+	for i := 0; i < t.NumField(); i++ {
+		name, _, _ := strings.Cut(t.Field(i).Tag.Get("json"), ",")
+		if name != "" && name != "-" {
+			names = append(names, name)
+		}
+	}
+	return names
+}()
+
+func applyJavaVuserOverrideField(dst *dsl.JavaVuserConfig, src *RuntimeJavaVuserOverride, path string) error {
 	if dst == nil {
-		return
+		return nil
 	}
 	if path == "java_vuser" {
 		if src == nil {
-			*dst = dsl.JavaVuserConfig{}
-			return
+			// A listed section with no value clears what
+			// RuntimeJavaVuserOverride can carry, leaf by leaf. The
+			// operator-owned fields (enabled, runner, harness, classpath
+			// assets) are not override surface and must survive.
+			for _, name := range javaVuserOverrideFieldNames {
+				if err := applyJavaVuserOverrideField(dst, nil, "java_vuser."+name); err != nil {
+					return err
+				}
+			}
+			return nil
 		}
 		applyJavaVuserRuntimeOverride(dst, src)
-		return
+		return nil
 	}
 	var zeroSrc RuntimeJavaVuserOverride
 	if src != nil {
@@ -1566,7 +2013,13 @@ func applyJavaVuserOverrideField(dst *dsl.JavaVuserConfig, src *RuntimeJavaVuser
 		dst.ParamLeftBrace = zeroSrc.ParamLeftBrace
 	case "param_right_brace":
 		dst.ParamRightBrace = zeroSrc.ParamRightBrace
+	default:
+		// The normalizer accepts every RuntimeJavaVuserOverride field by
+		// reflection; a field without a case here would be accepted and then
+		// silently ignored.
+		return fmt.Errorf("runtime override field %q is not applied by the Java VUser override", path)
 	}
+	return nil
 }
 
 func applyConfigOverrideField(dstCfg, srcCfg *dsl.ScriptConfig, canonicalPath string) error {
@@ -1642,6 +2095,15 @@ func deepCopyReflectValue(dst, src reflect.Value) {
 		return
 	}
 	switch src.Kind() {
+	case reflect.Bool, reflect.String,
+		reflect.Int, reflect.Int8, reflect.Int16, reflect.Int32, reflect.Int64,
+		reflect.Uint, reflect.Uint8, reflect.Uint16, reflect.Uint32, reflect.Uint64,
+		reflect.Float32, reflect.Float64:
+		// A scalar value holds no shared state; copy it as is.
+		if src.Type() == dst.Type() {
+			dst.Set(src)
+			return
+		}
 	case reflect.Pointer, reflect.Map:
 		if src.IsNil() {
 			dst.Set(reflect.Zero(dst.Type()))
@@ -1761,53 +2223,62 @@ func effectiveLegacyOverrideFields(o *RuntimeSettingsOverride) []string {
 			fields = append(fields, "browser.orientation")
 		}
 	}
-	if o.JavaVuser != nil {
-		jv := o.JavaVuser
-		if jv.JDKSelection != "" {
-			fields = append(fields, "java_vuser.jdk_selection")
-		}
-		if jv.JDKHome != "" {
-			fields = append(fields, "java_vuser.jdk_home")
-		}
-		if len(jv.AdditionalVMParameters) > 0 {
-			fields = append(fields, "java_vuser.additional_vm_parameters")
-		}
-		if len(jv.Classpath) > 0 {
-			fields = append(fields, "java_vuser.classpath")
-		}
-		if jv.UseXBootClasspath != nil {
-			fields = append(fields, "java_vuser.use_xbootclasspath")
-		}
-		if jv.DedicatedClassLoader != nil {
-			fields = append(fields, "java_vuser.dedicated_class_loader")
-		}
-		if jv.SkipParameterEvaluation != nil {
-			fields = append(fields, "java_vuser.skip_parameter_evaluation")
-		}
-		if jv.JVMSharing != "" {
-			fields = append(fields, "java_vuser.jvm_sharing")
-		}
-		if jv.VUsersPerJVM != 0 {
-			fields = append(fields, "java_vuser.vusers_per_jvm")
-		}
-		if jv.StartupTimeoutMs != 0 {
-			fields = append(fields, "java_vuser.startup_timeout_ms")
-		}
-		if jv.ActionTimeoutMs != 0 {
-			fields = append(fields, "java_vuser.action_timeout_ms")
-		}
-		if jv.ParamLeftBrace != "" {
-			fields = append(fields, "java_vuser.param_left_brace")
-		}
-		if jv.ParamRightBrace != "" {
-			fields = append(fields, "java_vuser.param_right_brace")
-		}
-	}
+	fields = append(fields, javaVuserSetLeafPaths(o.JavaVuser)...)
 	if len(o.Env) > 0 {
 		fields = append(fields, "env")
 	}
 	if len(o.RedactionRules) > 0 {
 		fields = append(fields, "redaction_rules")
+	}
+	return fields
+}
+
+// javaVuserSetLeafPaths lists the java_vuser.<name> leaves jv sets, the leaves
+// applyJavaVuserRuntimeOverride overlays (non-empty strings and lists, non-nil
+// bools, non-zero counts).
+func javaVuserSetLeafPaths(jv *RuntimeJavaVuserOverride) []string {
+	if jv == nil {
+		return nil
+	}
+	var fields []string
+	if jv.JDKSelection != "" {
+		fields = append(fields, "java_vuser.jdk_selection")
+	}
+	if jv.JDKHome != "" {
+		fields = append(fields, "java_vuser.jdk_home")
+	}
+	if len(jv.AdditionalVMParameters) > 0 {
+		fields = append(fields, "java_vuser.additional_vm_parameters")
+	}
+	if len(jv.Classpath) > 0 {
+		fields = append(fields, "java_vuser.classpath")
+	}
+	if jv.UseXBootClasspath != nil {
+		fields = append(fields, "java_vuser.use_xbootclasspath")
+	}
+	if jv.DedicatedClassLoader != nil {
+		fields = append(fields, "java_vuser.dedicated_class_loader")
+	}
+	if jv.SkipParameterEvaluation != nil {
+		fields = append(fields, "java_vuser.skip_parameter_evaluation")
+	}
+	if jv.JVMSharing != "" {
+		fields = append(fields, "java_vuser.jvm_sharing")
+	}
+	if jv.VUsersPerJVM != 0 {
+		fields = append(fields, "java_vuser.vusers_per_jvm")
+	}
+	if jv.StartupTimeoutMs != 0 {
+		fields = append(fields, "java_vuser.startup_timeout_ms")
+	}
+	if jv.ActionTimeoutMs != 0 {
+		fields = append(fields, "java_vuser.action_timeout_ms")
+	}
+	if jv.ParamLeftBrace != "" {
+		fields = append(fields, "java_vuser.param_left_brace")
+	}
+	if jv.ParamRightBrace != "" {
+		fields = append(fields, "java_vuser.param_right_brace")
 	}
 	return fields
 }
@@ -1836,39 +2307,67 @@ func resolveEffectiveOverrideFields(o *RuntimeSettingsOverride) []string {
 		if len(o.RedactionRules) > 0 && !slices.Contains(fields, "redaction_rules") {
 			fields = append(fields, "redaction_rules")
 		}
+		fields = expandWholeRuntimeOverridePaths(fields, o)
 		fields = appendImplicitCompactOverrideFields(fields, o)
 		return fields
 	}
 	return effectiveLegacyOverrideFields(o)
 }
 
+// combineOverrideFields keeps each base path no group path covers, then
+// adds each group path no kept path covers, in that order. A path is covered
+// by itself or by a dotted prefix that is not a map key
+// (runtimeOverridePathCovers), so each path is checked against a set of the
+// other side's paths, prefix by prefix, rather than scanned against the list.
 func combineOverrideFields(baseFields, groupFields []string) []string {
 	out := make([]string, 0, len(baseFields)+len(groupFields))
+	groupSet := make(map[string]struct{}, len(groupFields))
+	for _, gf := range groupFields {
+		groupSet[gf] = struct{}{}
+	}
+	mapKey := map[string]bool{}
 	for _, bf := range baseFields {
-		replacedByGroup := false
-		for _, gf := range groupFields {
-			if bf == gf || strings.HasPrefix(bf, gf+".") {
-				replacedByGroup = true
-				break
-			}
-		}
-		if !replacedByGroup {
+		if !overrideFieldSetCovers(groupSet, mapKey, bf) {
 			out = append(out, bf)
 		}
 	}
+	kept := make(map[string]struct{}, cap(out))
+	for _, path := range out {
+		kept[path] = struct{}{}
+	}
 	for _, gf := range groupFields {
-		coveredByBase := false
-		for _, existing := range out {
-			if gf == existing || strings.HasPrefix(gf, existing+".") {
-				coveredByBase = true
-				break
-			}
-		}
-		if !coveredByBase {
+		if !overrideFieldSetCovers(kept, mapKey, gf) {
 			out = append(out, gf)
+			kept[gf] = struct{}{}
 		}
 	}
 	return out
+}
+
+// overrideFieldSetCovers reports whether any path in set covers path, by
+// the runtimeOverridePathCovers rule. mapKey memoizes the map-key test.
+func overrideFieldSetCovers(set map[string]struct{}, mapKey map[string]bool, path string) bool {
+	if _, ok := set[path]; ok {
+		return true
+	}
+	for i := 0; i < len(path); i++ {
+		if path[i] != '.' {
+			continue
+		}
+		ancestor := path[:i]
+		if _, ok := set[ancestor]; !ok {
+			continue
+		}
+		isKey, known := mapKey[ancestor]
+		if !known {
+			isKey = runtimeOverridePathIsMapKey(ancestor)
+			mapKey[ancestor] = isKey
+		}
+		if !isKey {
+			return true
+		}
+	}
+	return false
 }
 
 // v1RowForPartialMerge returns o unchanged when it is nil or already partial,
@@ -1911,7 +2410,7 @@ func mergeRuntimeSettingsPartial(base, group *RuntimeSettingsOverride) *RuntimeS
 		}
 		if path == "java_vuser" || strings.HasPrefix(path, "java_vuser.") {
 			if base != nil {
-				applyJavaVuserOverrideField(&mergedJavaCfg, base.JavaVuser, path)
+				_ = applyJavaVuserOverrideField(&mergedJavaCfg, base.JavaVuser, path)
 			}
 			continue
 		}
@@ -1924,7 +2423,7 @@ func mergeRuntimeSettingsPartial(base, group *RuntimeSettingsOverride) *RuntimeS
 		}
 		if path == "java_vuser" || strings.HasPrefix(path, "java_vuser.") {
 			if group != nil {
-				applyJavaVuserOverrideField(&mergedJavaCfg, group.JavaVuser, path)
+				_ = applyJavaVuserOverrideField(&mergedJavaCfg, group.JavaVuser, path)
 			}
 			continue
 		}
@@ -2154,7 +2653,7 @@ func runtimeOverrideAppliesField(overrides *RuntimeSettingsOverride, canonicalPa
 		return true
 	}
 	for _, path := range resolveEffectiveOverrideFields(overrides) {
-		if path == canonicalPath || strings.HasPrefix(canonicalPath, path+".") {
+		if runtimeOverridePathCovers(path, canonicalPath) {
 			return true
 		}
 	}

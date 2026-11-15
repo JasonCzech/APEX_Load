@@ -98,17 +98,34 @@ describe('DebugSessionOverridesPanel', () => {
     expect(container.querySelector('[data-testid="debug-session-overrides-native-replay"]')?.textContent).toBe('Session runtime overrides apply to debug runs only. Native browser replay uses the script’s runtime settings.')
   })
 
-  it('starts timeout and max connection overrides at 1, since 0 means the engine default', async () => {
+  it('starts timeout and max connection overrides at 1 and never turns a typed 0 into 1 ms', async () => {
     await render(<Harness />)
     await selectGroup('transport_connections')
     for (const path of ['http.request_timeout_ms', 'http.connect_timeout_ms', 'http.tls_timeout_ms', 'http.idle_timeout_ms', 'http.max_conns_per_host']) {
       const input = field(path)?.querySelector<HTMLInputElement>('input')
       expect(input?.min).toBe('1')
       await typeInto(input!, '0')
+      expect(container.querySelector('[role="status"]')?.textContent).toContain('must be at least 1')
     }
     for (const path of ['http.request_timeout_ms', 'http.connect_timeout_ms', 'http.tls_timeout_ms', 'http.idle_timeout_ms', 'http.max_conns_per_host']) {
-      expect(sessionOverrideValue(latest, path)).toBe(1)
+      expect(sessionOverrideValue(latest, path)).toBeUndefined()
     }
+  })
+
+  it('turns a pinned HTTP version or auth scheme off for the session with an explicit empty choice', async () => {
+    await render(<Harness script={{ ...SCRIPT, config: { ...SCRIPT.config, http: { ...SCRIPT.config.http, version: '2', auth: { type: 'basic' } } } }} />)
+    await selectGroup('transport_connections')
+    const version = field('http.version')!.querySelector('select')!
+    const auto = Array.from(version.options).find(option => option.textContent === 'Auto-negotiate (HTTP/2 or HTTP/1.1)')!
+    await typeInto(version, auto.value)
+    expect(latest?.override_fields).toEqual(['http.version'])
+    expect(sessionOverrideValue(latest, 'http.version') ?? '').toBe('')
+    expect(field('http.version')!.querySelector('select')!.selectedOptions[0].textContent).toBe('Auto-negotiate (HTTP/2 or HTTP/1.1)')
+    await selectGroup('security_proxy_auth')
+    const auth = field('http.auth.type')!.querySelector('select')!
+    await typeInto(auth, Array.from(auth.options).find(option => option.textContent === 'None')!.value)
+    expect(latest?.override_fields).toEqual(['http.version', 'http.auth.type'])
+    expect(field('http.auth.type')!.querySelector('select')!.selectedOptions[0].textContent).toBe('None')
   })
 
   it('overrides one timeout as a partial row with session provenance, then resets it', async () => {
@@ -198,6 +215,16 @@ describe('DebugSessionOverridesPanel', () => {
     await act(async () => { add!.click() })
     expect(latest?.override_fields).toEqual(['http.default_headers.X-Debug'])
     expect(latest?.http?.default_headers).toEqual({ 'X-Debug': 'trace' })
+  })
+
+  it('shows the script value a header override replaces, from the ordered list', async () => {
+    const script: ScriptDefinition = { ...SCRIPT, config: { ...SCRIPT.config, http: { ...SCRIPT.config.http, default_header_list: [{ name: 'X-Env', value: 'prod' }] } } }
+    await render(<Harness script={script} />)
+    await selectGroup('protocol_behavior_session')
+    await typeInto(container.querySelector<HTMLInputElement>('input[aria-label="Header name"]')!, 'x-env')
+    await typeInto(container.querySelector<HTMLInputElement>('input[aria-label="Header value"]')!, 'qa')
+    await act(async () => { [...container.querySelectorAll('button')].find(button => button.textContent === 'Add header')!.click() })
+    expect(container.querySelector('[data-testid="debug-session-header-script-value-x-env"]')?.textContent).toBe('Replaces the script value: prod')
   })
 
   it('promotes only when there is something to promote, then reports it', async () => {

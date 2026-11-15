@@ -11,8 +11,10 @@ import SecretNameOverrideInput from './SecretNameOverrideInput'
 import {
   PROTOCOL_OVERRIDE_CREDENTIAL_SOURCE_PAIRS,
   PROTOCOL_OVERRIDE_FIELD_SPECS,
+  PROTOCOL_OVERRIDE_NUMBER_BOUNDS,
   PROTOCOL_OVERRIDE_OPTION_LABELS,
   PROTOCOL_OVERRIDE_PAIRED_PATHS,
+  protocolOverrideNumberIssue,
   protocolOverrideProfileDefault,
   type ProtocolOverrideFieldSpec,
   type ProtocolOverrideSpecSection,
@@ -199,8 +201,13 @@ export function renderProtocolOverrideFields({ section, effectiveAt, inheritedAt
         // "" in the catalog options is an explicit none, distinct from Inherit:
         // it lists the path with no value. A stored row listing a path with no
         // value reads as that choice even where the catalog offers none.
-        const current = stringOverride(path)
+        const stored = stringOverride(path)
         const options = spec.options ?? []
+        // The validator trims and lower-cases these values, so a stored SASL_SSL
+        // (an API or import row) is the sasl_ssl choice; the row is unchanged
+        // until the select is edited.
+        const current = stored === undefined ? undefined
+          : options.find(option => option !== '' && option.toLowerCase() === stored.trim().toLowerCase()) ?? stored
         const offersNone = options.includes('') || current === ''
         // A stored value the list no longer offers (one the validator refuses
         // here) stays visible so it can be cleared, but cannot be chosen anew.
@@ -233,21 +240,31 @@ export function renderProtocolOverrideFields({ section, effectiveAt, inheritedAt
           </label>
         )
       }
-      case 'number':
+      case 'number': {
+        // A listed field with no stored value is the 0 the backend applies (the
+        // model reads it back as 0), never the inherited value. Every number
+        // field is a Go int: a typed fraction is truncated.
+        const bounds = PROTOCOL_OVERRIDE_NUMBER_BOUNDS[path]
+        const issue = overridden(path) ? protocolOverrideNumberIssue(path, overrideValue(path)) : undefined
         return (
           <label>
             <span>{label}</span>
             <input
               className="settings-input"
               type="number"
-              min={0}
+              min={bounds?.min ?? 0}
+              max={bounds?.max}
+              step={1}
               aria-label={label}
+              aria-invalid={issue ? true : undefined}
               value={stringOverride(path) ?? ''}
               placeholder={placeholderFor(spec)}
-              onChange={event => setPaired(path, event.target.value === '' ? undefined : Math.max(0, Number(event.target.value) || 0))}
+              onChange={event => setPaired(path, event.target.value === '' ? undefined : Math.max(0, Math.trunc(Number(event.target.value)) || 0))}
             />
+            {issue && <span className="form-error" role="alert">{issue}</span>}
           </label>
         )
+      }
       case 'secret':
         return (
           <>
@@ -267,7 +284,8 @@ export function renderProtocolOverrideFields({ section, effectiveAt, inheritedAt
             label={label}
             value={stringOverride(path)}
             inheritPlaceholder={placeholderFor(spec)}
-            onChange={next => setOrReset(path, next || undefined)}
+            inheritsValue={hasText(inheritedAt(path))}
+            onChange={next => setOrReset(path, next)}
           />
         )
       case 'secret_name':
@@ -279,6 +297,7 @@ export function renderProtocolOverrideFields({ section, effectiveAt, inheritedAt
               path={path}
               value={stringOverride(path)}
               inheritPlaceholder={inh(inheritedAt(path), 'Inherit (secret name or {{secret.NAME}})')}
+              inheritsValue={hasText(inheritedAt(path))}
               onChange={next => setOrReset(path, next)}
             />
             {credentialSourceHint(path)}
@@ -289,15 +308,24 @@ export function renderProtocolOverrideFields({ section, effectiveAt, inheritedAt
         const listed = overridden(path) ? (overrideValue(path) as string[] | undefined) ?? [] : undefined
         const below = (inheritedAt(path) as string[] | undefined) ?? []
         const masked = spec.kind === 'brokers' && (listed ?? []).some(broker => broker.includes(REDACTED_SECRET))
+        // Erasing the typed entries returns to inherited; "Override with no entries"
+        // holds an empty list that clears the inherited one. An empty broker list
+        // is not runnable, so only other lists offer the clear.
+        const clearable = spec.kind === 'list'
         return (
           <label>
             <span>{label}</span>
             <ListOverrideTextarea
               label={label}
               listed={listed}
-              placeholder={below.length > 0 ? below.join('\n') : 'Inherit (one per line)'}
+              placeholder={listed !== undefined && listed.length === 0 ? 'No entries (overrides inherited)' : below.length > 0 ? below.join('\n') : 'Inherit (one per line)'}
               onList={next => setOrReset(path, next.length === 0 ? undefined : next)}
             />
+            {clearable && listed === undefined && below.length > 0 && (
+              <button type="button" className="link-button runtime-override-secret-clear" onClick={() => setPath(path, [])}>
+                Override with no entries
+              </button>
+            )}
             {masked && (
               <span className="form-hint">
                 Masked brokers keep their stored credentials only while the rest of the list is unchanged. After any other edit, re-enter the credential brokers.

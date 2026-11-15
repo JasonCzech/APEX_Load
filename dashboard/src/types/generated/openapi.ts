@@ -177261,6 +177261,7 @@ export interface operations {
     requestBody?: {
       content: {
         "application/json": {
+          "expected_content_revision"?: string;
           "group_name"?: string;
           "ignore_think_time"?: (boolean) | null;
           "live_table_seeds"?: Array<{
@@ -178620,6 +178621,7 @@ export interface operations {
     requestBody?: {
       content: {
         "application/json": {
+          "expected_content_revision"?: string;
           "group_name"?: string;
           "ignore_think_time"?: (boolean) | null;
           "live_table_seeds"?: Array<{

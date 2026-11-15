@@ -1,6 +1,6 @@
 // @vitest-environment jsdom
 
-import { act } from 'react'
+import { act, type ComponentProps } from 'react'
 import { createRoot, Root } from 'react-dom/client'
 import { afterEach, beforeEach, describe, expect, it, vi } from 'vitest'
 
@@ -1069,11 +1069,11 @@ describe('ExecutionPlansPanel', () => {
     function mockConfigDefaults() {
       vi.spyOn(globalThis, 'fetch').mockImplementation(async () => new Response(JSON.stringify({ config: {} }), { status: 200, headers: { 'Content-Type': 'application/json' } }))
     }
-    async function openEditor(entries: ExecutionPlan['entries']) {
+    async function openEditor(entries: ExecutionPlan['entries'], scenarioOptions?: ComponentProps<typeof ExecutionPlansPanel>['scenarioOptions']) {
       mockConfigDefaults()
       plansApiMock.listExecutionPlans.mockResolvedValue({ execution_plans: [plan({ revision: 2, entries })], count: 1 })
       plansApiMock.updateExecutionPlan.mockResolvedValue({ id: 'p1' })
-      await act(async () => { root.render(<ExecutionPlansPanel projectId="proj-a" canManage />) })
+      await act(async () => { root.render(<ExecutionPlansPanel projectId="proj-a" canManage scenarioOptions={scenarioOptions} />) })
       await flush()
       await act(async () => { Array.from(container.querySelectorAll<HTMLButtonElement>('button')).find(button => button.textContent === 'Edit')?.click() })
     }
@@ -1087,6 +1087,9 @@ describe('ExecutionPlansPanel', () => {
       if (!button) throw new Error(`button ${label} not found`)
       await act(async () => button.click())
       await flush()
+    }
+    function inputLabelled(dialog: HTMLElement, label: string) {
+      return Array.from(dialog.querySelectorAll('label')).find(candidate => candidate.querySelector('span')?.textContent === label)?.querySelector('input') ?? null
     }
     async function savePlan() {
       await clickIn(document, 'Save')
@@ -1102,14 +1105,14 @@ describe('ExecutionPlansPanel', () => {
         { order: 1, scenario_id: 's2', enabled: true, runtime_overrides: emptyRow },
       ])
       const dialog = await openEntryRuntime(1)
-      expect(dialog.textContent).toContain('replace the scenario')
+      expect(dialog.textContent).toContain("layer over the scenario's runtime defaults")
       await clickIn(dialog, 'Clear Log level override')
       await clickIn(dialog, 'Apply to entry')
       expect(document.querySelector('[data-testid="plan-entry-runtime-dialog"]')).toBeNull()
       const saved = await savePlan()
       // Only the cleared path left the row; the sibling path stays listed with its value.
       expect(saved.entries[0].runtime_overrides).toEqual({ http: { request_timeout_ms: 5000 }, override_fields: ['http.request_timeout_ms'] })
-      // An untouched entry keeps even an empty row (it replaces the scenario's defaults).
+      // An untouched entry keeps even an empty row exactly as saved.
       expect(saved.entries[1].runtime_overrides).toEqual({})
     })
 
@@ -1143,6 +1146,47 @@ describe('ExecutionPlansPanel', () => {
       expect(v1?.override_fields).toEqual(expect.arrayContaining(['kafka', 'grpc']))
       expect(v1?.pacing).toBeUndefined()
       expect(saved.entries[1].runtime_overrides).toEqual({ kafka: { topic: 'orders' }, grpc, override_fields: ['kafka.topic', 'grpc.metadata.x-trace'] })
+    })
+
+    it('keeps a stored Kafka override when a sibling override is cleared', async () => {
+      const partial = { kafka: { client_id: 'orders' }, log: { level: 'extended' }, override_fields: ['kafka.client_id', 'log.level'] }
+      const v1 = { kafka: { client_id: 'orders' }, log_level: 'extended' }
+      await openEditor([
+        { order: 0, scenario_id: 's1', enabled: true, runtime_overrides: structuredClone(partial) },
+        { order: 1, scenario_id: 's2', enabled: true, runtime_overrides: structuredClone(v1) },
+      ])
+      for (const entry of [1, 2]) {
+        const dialog = await openEntryRuntime(entry)
+        await clickIn(dialog, 'Clear Log level override')
+        await clickIn(dialog, 'Apply to entry')
+      }
+      const saved = await savePlan()
+      expect(saved.entries[0].runtime_overrides).toEqual({ kafka: { client_id: 'orders' }, override_fields: ['kafka.client_id'] })
+      expect((saved.entries[1].runtime_overrides as { kafka?: unknown } | undefined)?.kafka).toEqual({ client_id: 'orders' })
+    })
+
+    it('keeps a v1 row as saved when an edit is undone', async () => {
+      const v1 = { kafka: { client_id: 'orders' }, log_level: 'extended' }
+      await openEditor([{ order: 0, scenario_id: 's1', enabled: true, runtime_overrides: structuredClone(v1) }])
+      const dialog = await openEntryRuntime(1)
+      const kafka = Array.from(dialog.querySelectorAll<HTMLButtonElement>('[role="tab"]')).find(candidate => (candidate.textContent || '').trim() === 'Kafka')
+      await act(async () => kafka!.click())
+      await flush()
+      await act(async () => setValue(inputLabelled(dialog, 'Kafka client ID'), 'changed'))
+      await act(async () => setValue(inputLabelled(dialog, 'Kafka client ID'), 'orders'))
+      await clickIn(dialog, 'Apply to entry')
+      const saved = await savePlan()
+      expect(saved.entries[0].runtime_overrides).toEqual(v1)
+    })
+
+    it("shows the scenario's runtime defaults as the inherited layer", async () => {
+      await openEditor(
+        [{ order: 0, scenario_id: 's1', enabled: true }],
+        [{ id: 's1', name: 'Checkout', runtime_settings: { log_level: 'debug' } }],
+      )
+      const dialog = await openEntryRuntime(1)
+      // The scenario's log level is shown as the value the entry inherits.
+      expect(dialog.querySelector('.runtime-source-badge.source-scenario')?.textContent).toBe('Scenario default')
     })
 
     it('removes the overrides when every field is reset and Cancel discards edits', async () => {
@@ -1214,9 +1258,6 @@ describe('ExecutionPlansPanel', () => {
         await act(async () => tab.click())
         await flush()
       }
-    }
-    function inputLabelled(dialog: HTMLElement, label: string) {
-      return Array.from(dialog.querySelectorAll('label')).find(candidate => candidate.querySelector('span')?.textContent === label)?.querySelector('input') ?? null
     }
 
     it.each([

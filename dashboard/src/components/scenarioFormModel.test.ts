@@ -14,6 +14,7 @@ import {
 } from './scenarioFormModel'
 import { setOverrideField } from './runtimeSettingsModel'
 import { scenarioDraftFromForm, scenarioUpsertPayload } from './scenarioAssembly'
+import { scenarioSeedFromTemplate } from './scenarioTemplateSeed'
 
 describe('reseedScenarioGroups', () => {
   it('preserves groups beyond the selected shape and does not invent script mappings', () => {
@@ -105,7 +106,14 @@ describe('seededScenarioRuntime', () => {
       runtime_settings: { run_logic: { iterations: 1 }, error_handling: { continue_on_error: true } } as never,
       log_level: 'info',
     })
-    expect(seeded).toEqual({ run_logic: { iterations: 1 }, log_level: 'info', error_handling: { continue_on_error: true } })
+    // The seed's flags-only error_handling is listed per flag (a whole v1 section would replace
+    // each script's retry policy); its run_logic section keeps applying whole.
+    expect(seeded).toEqual({
+      run_logic: { iterations: 1 },
+      log: { level: 'info' },
+      error_handling: { continue_on_error: true },
+      override_fields: ['run_logic', 'error_handling.continue_on_error', 'log.level'],
+    })
   })
 })
 
@@ -203,6 +211,39 @@ describe('partial runtime overrides in the scenario form', () => {
       pacing: { type: 'fixed_delay', delay_ms: 100 },
       run_logic: { iterations: 4 },
       override_fields: ['http.request_timeout_ms', 'pacing', 'run_logic.iterations'],
+    })
+  })
+
+  it('seeds a starter template whose v1 error_handling holds only the two flags as flag paths', () => {
+    // The chaos starter template as an older API serves it: a v1 row with only the two flags.
+    const seed = scenarioSeedFromTemplate({
+      id: 'chaos-resilience-shakeout',
+      name: 'Chaos Resilience With Shakeout Gate',
+      scenario: {
+        duration: '18m',
+        scenario_mode: 'goal_oriented',
+        runtime_settings: { error_handling: { continue_on_error: true, snapshot_on_error: true } },
+        groups: [],
+      },
+    } as never)
+    const expected = {
+      error_handling: { continue_on_error: true, snapshot_on_error: true },
+      override_fields: ['error_handling.continue_on_error', 'error_handling.snapshot_on_error'],
+    }
+    expect(seededScenarioRuntime(undefined, seed)).toEqual(expected)
+    // Over a current v1 row the seed still lists the flags as paths (and carries the authored
+    // iterations the seed leaves unset).
+    const overV1 = seededScenarioRuntime({ iterations: 4 }, seed) as { override_fields?: string[] }
+    expect([...(overV1.override_fields || [])].sort()).toEqual(['error_handling.continue_on_error', 'error_handling.snapshot_on_error', 'run_logic.iterations'])
+    // The served partial row seeds the same thing.
+    expect(seededScenarioRuntime(undefined, scenarioSeedFromTemplate({
+      id: 'chaos-resilience-shakeout',
+      name: 'Chaos Resilience With Shakeout Gate',
+      scenario: { duration: '18m', runtime_settings: expected, groups: [] },
+    } as never))).toEqual(expected)
+    // A seed section carrying a retry policy keeps v1 semantics.
+    expect(seededScenarioRuntime(undefined, { runtime_settings: { error_handling: { max_retries: 2, continue_on_error: true } } })).toEqual({
+      error_handling: { max_retries: 2, continue_on_error: true },
     })
   })
 

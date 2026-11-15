@@ -12,13 +12,15 @@ import {
 import { isRuntimeSensitiveName } from './runtime-settings/runtimeCredentialNames'
 
 /**
- * Execution plan entries store runtime_overrides as written: a plan write has
- * no protect/reconcile pass (pkg/api/execution_plan_runtime_secrets.go). So
- * every secret-bearing field the run-side protect pass covers must hold only
- * references to project credentials, never a typed value and never a
- * controller-reserved APEX_RUNTIME_OVERRIDE_* name. A value of references only
- * (one exact reference, "Bearer {{secret.T}}", a Cookie of references, a URL
- * whose credential parts are references) is stored and run as written. The
+ * Execution plan entries store runtime_overrides as written: plans have no
+ * protect/reconcile pass (pkg/api/execution_plan_service.go), and a read only
+ * masks typed credentials an older row still holds (maskExecutionPlanForResponse
+ * in pkg/api/execution_plan_runtime_secrets.go). So every secret-bearing field
+ * the run-side protect pass covers must hold only references to project
+ * credentials, never a typed value and never a controller-reserved
+ * APEX_RUNTIME_OVERRIDE_* name. A value of references only (one exact
+ * reference, "Bearer {{secret.T}}", a Cookie of references, a URL whose
+ * credential parts are references) is stored and run as written. The
  * reference, header, cookie and URL checks are the shared ones the native
  * protocol sections use (protocolCredentialLeaves), and the server's own
  * vectors (pkg/api/testdata/runtime_credential_vectors.json) pin both sides.

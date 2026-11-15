@@ -13,6 +13,7 @@ import {
   isPartialRuntimeDraft,
   overrideFieldValue,
   overrideFromRuntimeDraft,
+  partialRuntimeOverrideFromDraft,
   resetOverrideField,
   runtimeDraftFromOverride,
   runtimeDraftOwnsIterations,
@@ -247,7 +248,8 @@ export type ScenarioSeedRuntime = Pick<ScenarioSeed, 'pacing' | 'think_time' | '
  * log level and auto transactions go where the defaults already author them
  * (run_logic and log), else to their top-level fields.
  */
-export function seededScenarioRuntime(current: RuntimeSettingsOverride | undefined, seed: ScenarioSeedRuntime): RuntimeSettingsOverride | undefined {
+export function seededScenarioRuntime(current: RuntimeSettingsOverride | undefined, seedInput: ScenarioSeedRuntime): RuntimeSettingsOverride | undefined {
+  const seed = withFlagOnlyErrorHandlingAsPaths(seedInput)
   const partialCurrent = isPartialRuntimeDraft(current as PartialRuntimeSettingsOverride | undefined)
   const partialSeed = isPartialRuntimeDraft(seed.runtime_settings as PartialRuntimeSettingsOverride | undefined)
   // A flag written into a v1 row that already has an error_handling section
@@ -287,6 +289,26 @@ export function seededScenarioRuntime(current: RuntimeSettingsOverride | undefin
     runtime.error_handling = { ...(runtime.error_handling ?? {}), [flag]: seed[flag] }
   }
   return Object.values(runtime).some(entry => entry !== undefined) ? runtime : undefined
+}
+
+const ERROR_FLAG_KEYS = ['continue_on_error', 'snapshot_on_error'] as const
+
+/**
+ * A v1 seed row whose error_handling holds only the two flags (the chaos starter template as
+ * older APIs serve it) is converted to the partial row that lists them as their own paths: as a
+ * v1 section it would be applied whole and replace each script's retry policy and
+ * fail_transaction_on_error_message. Every other section keeps applying whole.
+ */
+function withFlagOnlyErrorHandlingAsPaths(seed: ScenarioSeedRuntime): ScenarioSeedRuntime {
+  const row = seed.runtime_settings
+  if (!row || isPartialRuntimeDraft(row as PartialRuntimeSettingsOverride) || !row.error_handling) return seed
+  const set = Object.entries(row.error_handling).filter(([, value]) => value !== undefined && value !== null)
+  if (set.length === 0 || set.some(([key]) => !(ERROR_FLAG_KEYS as readonly string[]).includes(key))) return seed
+  const rest = structuredClone(row)
+  delete rest.error_handling
+  let draft = upgradeRuntimeDraftToPartial(runtimeDraftFromOverride(rest))
+  for (const [key, value] of set) draft = setOverrideField(draft, `error_handling.${key}`, value)
+  return { ...seed, runtime_settings: partialRuntimeOverrideFromDraft(draft) as RuntimeSettingsOverride }
 }
 
 /**

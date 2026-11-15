@@ -1017,7 +1017,7 @@ func inspectHandlerContract(name string, functions map[string]*ast.FuncDecl, fun
 		case "decodeJSONBody", "decodeRequestBody", "decodeAnalysisDefinitionJSON", "decodeAnalysisQueryRequest", "decodeClientRenderReport", "decodeProjectTableBody", "decodeProjectTableMutationBody":
 			analysis.jsonRequest = true
 			setInferredRequestSchema(call, variableTypes, typeDefinitions, analysis)
-		case "decodeOptionalJSONBody", "decodeOptionalJSONBodyAllowingUnknownFields":
+		case "decodeOptionalJSONBody", "decodeOptionalJSONBodyAllowingUnknownFields", "decodeReplayStartBody":
 			analysis.jsonRequest = true
 			analysis.optionalJSONBody = true
 			setInferredRequestSchema(call, variableTypes, typeDefinitions, analysis)

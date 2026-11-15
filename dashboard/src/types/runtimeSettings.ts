@@ -136,8 +136,10 @@ export interface RuntimeSettingsOverride {
  * protocol sections (RuntimeProtocolOverrideSections) sit beside it.
  *
  * These live beside RuntimeSettingsOverride rather than on it because the
- * Command Center dialog's field-coverage guard (groupRuntimeSettingsModel)
- * enumerates RuntimeSettingsOverride keys as replace-style editable fields.
+ * Command Center dialog's first field-coverage guard (groupRuntimeSettingsModel)
+ * enumerates RuntimeSettingsOverride keys as replace-style editable fields; its
+ * second guard checks every PartialRuntimeSettingsOverride key against the PATCH
+ * key list (COMMAND_CENTER_PATCH_FIELD_KEYS), so these sections are covered too.
  */
 export interface RuntimeOverrideFieldsExtension extends RuntimeProtocolOverrideSections {
   override_fields?: string[]

@@ -720,7 +720,6 @@ const PROTOCOL_FIELDS: Array<Omit<ImportRuntimeField, 'groupId' | 'subgroup'>> =
  { category: 'Browser', group: 'Errors, logging & diagnostics', path: 'config.browser.har_capture', label: 'HAR network capture mode', type: 'select', options: ['off', 'on_error', 'on_sla_breach', 'manual', 'always'], protocols: ['browser'] },
  { category: 'Browser', group: 'Errors, logging & diagnostics', path: 'config.browser.har_capture_policy', label: 'HAR payload retention policy', type: 'select', options: ['headers_only', 'redacted', 'full'], protocols: ['browser'] },
  { category: 'Browser', group: 'Errors, logging & diagnostics', path: 'config.browser.har_sla_threshold_ms', label: 'HAR SLA breach threshold (ms)', type: 'number', protocols: ['browser'] },
- { category: 'Browser', group: 'Errors, logging & diagnostics', path: 'config.browser.har_artifact_dir', label: 'HAR artifact directory', type: 'text', protocols: ['browser'] },
  { category: 'Browser', group: 'Errors, logging & diagnostics', path: 'config.browser.capture_screenshots', label: 'Screenshot capture policy', type: 'select', options: ['off', 'on_error', 'always'], protocols: ['browser'] },
  { category: 'Browser', group: 'Protocol behavior & session', path: 'config.browser.cache_enabled', label: 'Enable browser cache', type: 'boolean', protocols: ['browser'] },
  { category: 'Browser', group: 'Protocol behavior & session', path: 'config.browser.cache_content_urls', label: 'Cache HTML content URLs', type: 'boolean', protocols: ['browser'] },

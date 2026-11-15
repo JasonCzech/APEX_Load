@@ -550,6 +550,17 @@ func (tr *TestRunner) UpdateTestGroupRuntimeSettings(id string, groupName string
 	if len(normalizedFields) == 0 {
 		return nil, fmt.Errorf("at least one runtime settings field is required")
 	}
+	if err := validateRuntimeOverrideFieldCount(incoming); err != nil {
+		return nil, err
+	}
+	// An unknown override_fields path is refused up front: path resolution
+	// would otherwise fall back to the raw list, match nothing, and leave a
+	// partial request stored as a v1 whole-section row.
+	if incoming != nil && len(incoming.OverrideFields) > 0 {
+		if _, err := normalizeRuntimeOverrideFields(incoming.OverrideFields); err != nil {
+			return nil, err
+		}
+	}
 	if incoming != nil && (len(incoming.Env) > 0 || len(incoming.RedactionRules) > 0) {
 		return nil, fmt.Errorf("env and redaction rules cannot be edited from the command center; use the scenario editor")
 	}
@@ -574,6 +585,19 @@ func (tr *TestRunner) UpdateTestGroupRuntimeSettings(id string, groupName string
 		return nil, errNotExecutionLeader
 	}
 
+	// The recompile enforces project feature gates (sampled message detail,
+	// control_parallel) the way creation does, so it needs the project's real
+	// quota snapshot. Load it before taking the runner lock.
+	tr.mu.RLock()
+	var quotaProjectID, quotaPoolID string
+	if current := tr.tests[id]; current != nil {
+		quotaProjectID = current.ProjectID
+		quotaPoolID = testAssignedPoolID(current)
+	}
+	projectStore := tr.projectStore
+	tr.mu.RUnlock()
+	projectQuotaEvidence := loadProjectQuotaEvidence(projectStore, quotaProjectID, quotaPoolID)
+
 	tr.mu.Lock()
 	defer tr.mu.Unlock()
 	test, ok := tr.tests[id]
@@ -590,6 +614,9 @@ func (tr *TestRunner) UpdateTestGroupRuntimeSettings(id string, groupName string
 	oldGroup := test.Groups[index]
 	currentRevision, err := requireTestGroupSettingsRevision(expectedRevision, oldGroup.RuntimeSettings, oldGroup.script)
 	if err != nil {
+		return nil, err
+	}
+	if err := rejectInapplicableGroupRuntimeFields(selectedIncoming, normalizedFields, oldGroup.Protocol); err != nil {
 		return nil, err
 	}
 	// A test rehydrated after a restart/failover has no claimed execution
@@ -615,7 +642,10 @@ func (tr *TestRunner) UpdateTestGroupRuntimeSettings(id string, groupName string
 	if err := report.err(runtimeReconcileGroupOwner(oldGroup.Name, index)); err != nil {
 		return nil, err
 	}
-	changes := runtimeSettingsFieldChanges(storedSettings, merged, normalizedFields)
+	// Compare what is stored and applied: a partial row keeps only the values
+	// at its listed paths (the recompile drops the rest), so an unlisted value
+	// the client sent is not a change.
+	changes := runtimeSettingsFieldChanges(runtimeSettingsAsApplied(storedSettings), runtimeSettingsAsApplied(merged), normalizedFields)
 	if len(changes) == 0 {
 		return &TestGroupRuntimeSettingsUpdateResult{
 			TestID:          test.ID,
@@ -644,6 +674,7 @@ func (tr *TestRunner) UpdateTestGroupRuntimeSettings(id string, groupName string
 		VUsers:                       oldGroup.VUsers,
 		RampUp:                       oldGroup.RampUp,
 		RampDown:                     oldGroup.RampDown,
+		StartOffset:                  oldGroup.StartOffset,
 		Stages:                       cloneLoadStages(oldGroup.Stages),
 		Iterations:                   iterations,
 		RuntimeSettings:              merged,
@@ -651,6 +682,11 @@ func (tr *TestRunner) UpdateTestGroupRuntimeSettings(id string, groupName string
 		InitStrategy:                 oldGroup.Initialization,
 		TransactionResponseTimeSLAMs: cloneFloat64Ptr(oldGroup.TransactionResponseTimeSLAMs),
 		runtimeSecretScope:           test.ID,
+		iterationCompletion:          test.TerminationMode == dsl.TerminationIterations,
+	}
+	projectQuota, quotaOK := projectQuotaEvidence.quotaFor(test)
+	if !quotaOK && test.Status != "DRAFT" {
+		return nil, fmt.Errorf("project quota evidence changed or is unavailable; retry the runtime settings update")
 	}
 	newGroup, newSpec, err := tr.compileManagedTestGroupForModeWithRevisionLocked(
 		index,
@@ -661,9 +697,20 @@ func (tr *TestRunner) UpdateTestGroupRuntimeSettings(id string, groupName string
 		test.ScenarioMode,
 		&test.Groups[index],
 		false,
+		projectQuota,
 	)
 	if err != nil {
 		return nil, err
+	}
+	// Creation fills the group's schedule bookkeeping after the compile; a
+	// runtime-settings edit changes none of it.
+	newGroup.TargetDuration = oldGroup.TargetDuration
+	newGroup.EffectiveEndAt = cloneTimePtr(oldGroup.EffectiveEndAt)
+	newGroup.RuntimeState = oldGroup.RuntimeState
+	newGroup.EndedAt = cloneTimePtr(oldGroup.EndedAt)
+	if oldGroup.ActiveStage != nil {
+		activeStage := *oldGroup.ActiveStage
+		newGroup.ActiveStage = &activeStage
 	}
 	// Newly protected plaintext from this request would exist only in leader
 	// memory: it bypasses the governed secret-provisioning pipeline (durable
@@ -696,6 +743,9 @@ func (tr *TestRunner) UpdateTestGroupRuntimeSettings(id string, groupName string
 	candidateSpecs := append([]engine.GroupConfig(nil), test.groupSpecs...)
 	candidateSpecs[index] = newSpec
 	applyTransactionResponseTimeSLAThresholds(test.GoalConfig, candidateGroups, candidateSpecs)
+	if err := validateIterationEngineGroups(test.TerminationMode, candidateSpecs); err != nil {
+		return nil, err
+	}
 	review := buildRuntimeSettingsScenarioReview(candidateGroups, candidateSpecs)
 	if review != nil && review.Status == "blocked" {
 		return nil, fmt.Errorf("runtime settings blocked: %s", review.Summary)
@@ -1368,6 +1418,34 @@ func inlineDataRowCount(source dsl.DataSource) int {
 		rows--
 	}
 	return rows
+}
+
+// rejectInapplicableGroupRuntimeFields refuses a value for a field that does
+// not apply to the group's script protocol (apply-to-groups skips the same
+// fields). Clearing such a field stays allowed, so a section left over from
+// another protocol can still be removed. A group with no recorded protocol is
+// not checked.
+func rejectInapplicableGroupRuntimeFields(selected *RuntimeSettingsOverride, fields []string, protocol string) error {
+	if strings.TrimSpace(protocol) == "" {
+		return nil
+	}
+	for _, field := range fields {
+		if fieldApplicableForProtocol(field, protocol) || runtimeSettingsFieldValue(selected, field) == nil {
+			continue
+		}
+		return fmt.Errorf("runtime settings field %q does not apply to this group's %s script; it can only be cleared", field, protocol)
+	}
+	return nil
+}
+
+// runtimeSettingsAsApplied returns a partial row (non-empty override_fields)
+// projected to its listed paths, the shape the recompile stores and applies.
+// A v1 row is returned unchanged: it applies its sections whole.
+func runtimeSettingsAsApplied(settings *RuntimeSettingsOverride) *RuntimeSettingsOverride {
+	if settings == nil || len(settings.OverrideFields) == 0 {
+		return settings
+	}
+	return mergeRuntimeSettingsPartial(nil, settings)
 }
 
 // runtimeSettingsFieldChanges returns the masked {from,to} pair for every

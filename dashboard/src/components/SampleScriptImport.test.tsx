@@ -1283,3 +1283,90 @@ it('preserves converter-authored think_time, pacing, max_retries, request_timeou
     container.remove()
   }
 })
+
+describe('SampleScriptImport typed timeout and default headers', () => {
+  beforeEach(() => {
+    apiMock.importSample.mockReset()
+  })
+
+  const converterResult = () => ({
+    script: {
+      name: 'Converter Headers Script',
+      protocol: 'http',
+      config: {
+        base_url: 'https://converter.example.test',
+        http: { request_timeout_ms: 15000, default_headers: { Accept: 'application/json', 'X-Trace': 'converter' } },
+      },
+      actions: [{ name: 'GET /items', type: 'http_request', method: 'GET', target: '/items' }],
+    },
+    warnings: [],
+    correlations: [],
+    stats: { format: 'rest_json', total_requests: 1, converted_actions: 1, assertions: 0, extractors: 0, correlations_detected: 0 },
+  })
+
+  const renderImport = async () => {
+    const container = document.createElement('div')
+    document.body.appendChild(container)
+    const root = createRoot(container)
+    const onEdit = vi.fn()
+    await act(async () => root.render(<SampleScriptImport onEdit={onEdit} />))
+    const field = (labelText: string) => {
+      const control = Array.from(container.querySelectorAll<HTMLLabelElement>('label.sample-import-field'))
+        .find(label => label.querySelector('span')?.textContent === labelText)
+        ?.querySelector<HTMLInputElement | HTMLTextAreaElement>('input, textarea')
+      if (!control) throw new Error(`missing sample import field: ${labelText}`)
+      return control
+    }
+    const convert = async () => {
+      const convertButton = Array.from(container.querySelectorAll('button')).find(button => button.textContent?.includes('Inspect & review'))!
+      await act(async () => {
+        convertButton.dispatchEvent(new MouseEvent('click', { bubbles: true }))
+      })
+      await flushPromises()
+    }
+    const openDraft = async () => {
+      const editButton = Array.from(container.querySelectorAll('button')).find(button => button.textContent?.includes('Open draft in Visual Editor'))!
+      await act(async () => {
+        editButton.dispatchEvent(new MouseEvent('click', { bubbles: true }))
+      })
+    }
+    const cleanup = async () => {
+      await act(async () => root.unmount())
+      container.remove()
+    }
+    return { container, onEdit, field, convert, openDraft, cleanup }
+  }
+
+  it('merges typed default headers over the converter headers by name', async () => {
+    const view = await renderImport()
+    try {
+      apiMock.importSample.mockResolvedValueOnce(converterResult())
+      await act(async () => {
+        setControlValue(view.field('Default Headers (JSON object, optional)'), '{"X-A":"1","x-trace":"typed"}')
+      })
+      await view.convert()
+      await view.openDraft()
+
+      const draft = view.onEdit.mock.calls[0][0]
+      expect(draft.config.http.default_headers).toEqual({ Accept: 'application/json', 'X-A': '1', 'x-trace': 'typed' })
+    } finally {
+      await view.cleanup()
+    }
+  })
+
+  it('refuses a typed request timeout of 0 instead of saving 60000', async () => {
+    const view = await renderImport()
+    try {
+      await act(async () => {
+        setControlValue(view.field('Request Timeout (ms)'), '0')
+      })
+      await view.convert()
+
+      expect(apiMock.importSample).not.toHaveBeenCalled()
+      expect(view.container.querySelector('[role="alert"]')?.textContent).toBe('Request timeout must be a whole number of milliseconds greater than 0.')
+      expect(view.onEdit).not.toHaveBeenCalled()
+    } finally {
+      await view.cleanup()
+    }
+  })
+})

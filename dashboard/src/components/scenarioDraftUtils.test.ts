@@ -1,6 +1,8 @@
 import { describe, expect, it } from 'vitest'
 
-import { buildDefaultScenarioGroup, buildInitialScenarioDraft, buildRuntimeSettingsDraft, buildScenarioDraftFromTest, scenarioDraftReducer } from './scenarioDraftUtils'
+import { buildDefaultScenarioGroup, buildInitialScenarioDraft, buildRuntimeSettingsDraft, buildScenarioDraftFromTest, sameRuntimeOverrideRow, scenarioDraftReducer } from './scenarioDraftUtils'
+import { buildRuntimeSettingsPayload } from './scenarioPayloadUtils'
+import { RUNTIME_PROTOCOL_OVERRIDE_SECTIONS, resetOverrideField, setOverrideField } from './runtimeSettingsModel'
 
 describe('scenarioDraftUtils', () => {
   it('retains iteration termination, empty duration and private root-clear provenance from a queued source', () => {
@@ -573,5 +575,67 @@ describe('scenarioDraftUtils partial runtime overrides', () => {
       groups: [{ name: 'orders', script_id: 'script', vusers: 1, iteration_override: 5, iteration_override_known: true, runtime_settings: { run_logic: { workload_model: 'open' }, override_fields: ['run_logic.workload_model'] } }],
     } as never)
     expect(fromTest.groups[0]).toMatchObject({ iterations: 5, iterationPayloadSource: 'top_level' })
+  })
+})
+
+describe('scenarioDraftUtils native protocol sections', () => {
+  const sectionValue: Record<string, Record<string, unknown>> = {
+    kafka: { profile: 'orders-perf' },
+    jms: { broker_url: 'tcp://orders:61616' },
+    eventhubs: { consumer_mode: 'processor' },
+    grpc: { timeout_ms: 2500 },
+    database: { driver: 'postgres' },
+    network: { host: 'orders.internal' },
+    appium: { server_url: 'http://appium:4723' },
+    java_http: { content_type: 'application/json' },
+  }
+
+  it.each(RUNTIME_PROTOCOL_OVERRIDE_SECTIONS.map(section => [section]))('round-trips a stored %s section through the draft', section => {
+    const value = sectionValue[section]
+    const leaf = `${section}.${Object.keys(value)[0]}`
+    const partial = { [section]: structuredClone(value), override_fields: [leaf] }
+    expect(buildRuntimeSettingsPayload(buildRuntimeSettingsDraft(partial as never))).toEqual(partial)
+    const edited = buildRuntimeSettingsPayload(setOverrideField(buildRuntimeSettingsDraft(partial as never), 'think_time.ignore', true)) as Record<string, unknown>
+    expect(edited[section]).toEqual(value)
+    expect(edited.override_fields).toEqual([leaf, 'think_time.ignore'])
+
+    const v1 = { [section]: structuredClone(value), log_level: 'extended' }
+    expect((buildRuntimeSettingsPayload(buildRuntimeSettingsDraft(v1 as never)) as Record<string, unknown>)[section]).toEqual(value)
+    const v1Edited = buildRuntimeSettingsPayload(setOverrideField(buildRuntimeSettingsDraft(v1 as never), 'think_time.ignore', true)) as Record<string, unknown>
+    expect(v1Edited[section]).toEqual(value)
+  })
+
+  it('keeps group and test-level protocol sections when a test is revised', () => {
+    const draft = buildScenarioDraftFromTest({
+      id: 't1', name: 'Revise', status: 'queued',
+      runtime_settings: { jms: { broker_url: 'tcp://orders:61616' }, override_fields: ['jms.broker_url'] },
+      groups: [{ name: 'orders', script_id: 'script', vusers: 1, runtime_settings: { kafka: { profile: 'orders-perf' }, override_fields: ['kafka.profile'] } }],
+    } as never)
+    expect(draft.runtimeSettings.jms).toEqual({ broker_url: 'tcp://orders:61616' })
+    expect(draft.groups[0].runtimeSettings?.kafka).toEqual({ profile: 'orders-perf' })
+  })
+})
+
+describe('sameRuntimeOverrideRow', () => {
+  it('treats a reset and re-set path as unchanged regardless of list order', () => {
+    const stored = { http: { version: '2', keep_alive: true }, override_fields: ['http.version', 'http.keep_alive'] }
+    const reset = resetOverrideField(buildRuntimeSettingsDraft(stored as never), 'http.version')
+    const restored = buildRuntimeSettingsPayload(setOverrideField(reset, 'http.version', '2'))
+    expect((restored as { override_fields?: string[] }).override_fields).toEqual(['http.keep_alive', 'http.version'])
+    expect(sameRuntimeOverrideRow(restored, stored)).toBe(true)
+  })
+
+  it('treats an edit undone on a v1 row as unchanged', () => {
+    const v1 = { log_level: 'extended', error_handling: { continue_on_error: false, max_retries: 3 } }
+    const edited = setOverrideField(buildRuntimeSettingsDraft(v1), 'think_time.ignore', true)
+    const undone = buildRuntimeSettingsPayload(resetOverrideField(edited, 'think_time.ignore'))
+    expect(sameRuntimeOverrideRow(undone, v1)).toBe(true)
+  })
+
+  it('still sees a real change', () => {
+    const stored = { http: { version: '2' }, override_fields: ['http.version'] }
+    expect(sameRuntimeOverrideRow({ http: { version: '1.1' }, override_fields: ['http.version'] }, stored)).toBe(false)
+    expect(sameRuntimeOverrideRow(undefined, stored)).toBe(false)
+    expect(sameRuntimeOverrideRow(undefined, {})).toBe(true)
   })
 })

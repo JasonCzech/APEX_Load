@@ -425,6 +425,38 @@ describe('RuntimeSettingsGroupEditor', () => {
     expect(notice).toContain('http.auth.password, jms.broker_url')
   })
 
+  it('closes the apply panel and drops ticked targets when the focused group changes', () => {
+    const three: RuntimeEditorGroup[] = [...GROUPS, { name: 'Third', scriptId: 's3', protocol: 'http' }]
+    const onApply = vi.fn()
+    const render = (focusedIndex: number) => act(() => {
+      root.render(
+        <RuntimeSettingsGroupEditor
+          groups={three}
+          focusedIndex={focusedIndex}
+          onFocusChange={() => {}}
+          overrides={[undefined, undefined, undefined]}
+          onChange={() => {}}
+          onApplyToGroups={onApply}
+        />,
+      )
+    })
+    const targets = () => Array.from(container.querySelectorAll<HTMLInputElement>('.runtime-apply-target input[type="checkbox"]'))
+    render(0)
+    act(() => findButton('Apply to groups…')!.dispatchEvent(new MouseEvent('click', { bubbles: true })))
+    // Tick the second group (index 1), then move the focus onto it.
+    act(() => targets()[0].dispatchEvent(new MouseEvent('click', { bubbles: true })))
+    render(1)
+    expect(container.querySelector('.runtime-apply-panel')).toBeNull()
+    act(() => findButton('Apply to groups…')!.dispatchEvent(new MouseEvent('click', { bubbles: true })))
+    expect(targets().every(box => !box.checked)).toBe(true)
+    expect(findButton('Apply')!.disabled).toBe(true)
+    // The third group is the second checkbox once the focus is on index 1.
+    act(() => targets()[1].dispatchEvent(new MouseEvent('click', { bubbles: true })))
+    act(() => findButton('Apply')!.dispatchEvent(new MouseEvent('click', { bubbles: true })))
+    expect(onApply).toHaveBeenCalledTimes(1)
+    expect(onApply).toHaveBeenCalledWith(1, [2])
+  })
+
   it('notifies on focus-group change', () => {
     const onFocus = vi.fn()
     act(() => {
@@ -1439,6 +1471,7 @@ describe('RuntimeSettingsGroupEditor', () => {
     const version = findLabeledControl<HTMLSelectElement>('HTTP version', 'select')
     expect(Array.from(version.options).map(option => option.textContent)).toEqual([
       'Inherit',
+      'Auto-negotiate (HTTP/2 or HTTP/1.1)',
       'Require HTTP/1.1',
       'Require HTTP/2 (no fallback)',
       'Upgrade to HTTP/3 when advertised',

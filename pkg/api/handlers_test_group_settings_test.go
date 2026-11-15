@@ -217,7 +217,8 @@ func createQueuedGroupSettingsTest(t *testing.T, server *Server) *ManagedTest {
 // top-level section to RuntimeSettingsOverride (or a new key to
 // runtimeOverrideFieldKeys) requires matching manual cases in
 // replaceRuntimeFields and runtimeSettingsFieldValue, plus the dialog's
-// EDITABLE_FIELD_KEYS (enforced by a tsc-level check on the frontend). This
+// COMMAND_CENTER_PATCH_FIELD_KEYS (groupRuntimeSettingsModel.parity.test.ts
+// reads commandCenterRuntimeFieldKeys from this package). This
 // test fails with the missing site named instead of letting edits to the new
 // section silently stop being applied or audited.
 func TestCommandCenterRuntimeFieldCoverage(t *testing.T) {
@@ -261,7 +262,7 @@ func TestCommandCenterRuntimeFieldCoverage(t *testing.T) {
 			continue
 		}
 		if !commandCenterRuntimeFieldKeys[tag] {
-			t.Errorf("RuntimeSettingsOverride field %q is not command-center editable; add it to runtimeOverrideFieldKeys (or commandCenterRuntimeFieldKeys) with replaceRuntimeFields + runtimeSettingsFieldValue cases and the dialog's EDITABLE_FIELD_KEYS", tag)
+			t.Errorf("RuntimeSettingsOverride field %q is not command-center editable; add it to runtimeOverrideFieldKeys (or commandCenterRuntimeFieldKeys) with replaceRuntimeFields + runtimeSettingsFieldValue cases and the dialog's COMMAND_CENTER_PATCH_FIELD_KEYS", tag)
 		}
 	}
 	for key := range commandCenterRuntimeFieldKeys {
@@ -667,6 +668,15 @@ func TestUpdateTestGroupRuntimeSettingsCredentialEdits(t *testing.T) {
 func TestUpdateTestGroupRuntimeSettingsSecretReferenceSwapAdvancesRevision(t *testing.T) {
 	server, _ := newRuntimeOverrideTestServer(t)
 	server.runner.StoreScript(parameterizedHTTPScript("script-swap", "Swap Checkout"))
+	// The database section applies only to a database script's group.
+	server.runner.StoreScript(&dsl.Script{
+		ID:       "script-swap-db",
+		Name:     "Swap Orders DB",
+		Protocol: "database",
+		Version:  "1.0",
+		Config:   dsl.ScriptConfig{Database: dsl.DatabaseConfig{Driver: "postgres", DSNSecret: "orders_dsn"}},
+		Actions:  []dsl.Action{{Name: "ping", Type: "db_query", Target: "SELECT 1"}},
+	})
 	test, err := server.runner.CreateTest(CreateTestRequest{
 		Name:     "Reference Swap Run",
 		Duration: "5m",
@@ -675,7 +685,13 @@ func TestUpdateTestGroupRuntimeSettingsSecretReferenceSwapAdvancesRevision(t *te
 			ScriptID: "script-swap",
 			VUsers:   2,
 			RuntimeSettings: &RuntimeSettingsOverride{
-				HTTP:     &dsl.HTTPConfig{Auth: dsl.AuthConfig{Type: "bearer", Token: "{{secret.TOKEN_A}}"}},
+				HTTP: &dsl.HTTPConfig{Auth: dsl.AuthConfig{Type: "bearer", Token: "{{secret.TOKEN_A}}"}},
+			},
+		}, {
+			Name:     "Readers",
+			ScriptID: "script-swap-db",
+			VUsers:   1,
+			RuntimeSettings: &RuntimeSettingsOverride{
 				Database: &dsl.DatabaseConfig{Driver: "postgres", DSN: "{{secret.DSN_A}}"},
 			},
 		}},
@@ -713,8 +729,8 @@ func TestUpdateTestGroupRuntimeSettingsSecretReferenceSwapAdvancesRevision(t *te
 	}
 
 	// The same holds for a protocol credential leaf.
-	revision := mustGroupSettingsRevision(t, server.runner, test.ID, "Buyers")
-	swapped, err := server.runner.UpdateTestGroupRuntimeSettings(test.ID, "Buyers", revision, &RuntimeSettingsOverride{
+	revision := mustGroupSettingsRevision(t, server.runner, test.ID, "Readers")
+	swapped, err := server.runner.UpdateTestGroupRuntimeSettings(test.ID, "Readers", revision, &RuntimeSettingsOverride{
 		Database: &dsl.DatabaseConfig{Driver: "postgres", DSN: "{{secret.DSN_B}}"},
 	}, []string{"database"})
 	if err != nil {

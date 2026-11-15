@@ -310,7 +310,9 @@ function mergeMaterializedWeb(base?: MaterializedWebSettings, override?: Materia
     merged.network_simulation = structuredClone(override.network_simulation)
   }
   if (hasNonZeroStreaming(override.streaming)) merged.streaming = structuredClone(override.streaming)
-  if (override.data_formatting?.auto_detect !== undefined || (override.data_formatting?.chain?.length ?? 0) > 0) {
+  // mergeWebRuntime: a v1 data_formatting applies only when it turns auto-detect on or
+  // carries a chain; a false is dropped on store and overrides nothing.
+  if (override.data_formatting?.auto_detect || (override.data_formatting?.chain?.length ?? 0) > 0) {
     merged.data_formatting = structuredClone(override.data_formatting)
   }
   if ((override.source_ips?.length ?? 0) > 0) merged.source_ips = structuredClone(override.source_ips)
@@ -628,14 +630,22 @@ export function applyEffectiveRuntimeSettingsToGroupsWithReport<T extends Runtim
     sourceGroup.iterations,
   )
   const sourceHasSOAPCredentials = hasSOAPCredentials(effectiveSource)
+  // The base URL names a script's host, so the source script's (or the scenario's, which
+  // every group inherits anyway) is not pinned onto a target: only a base URL the source
+  // group row overrides itself is copied; otherwise the target keeps its own.
+  const sourceRowBaseURL = (runtimeOverrideRowFromDraft(sourceGroup.runtimeSettings) as RuntimeSettingsOverride | undefined)?.base_url || undefined
 
   const next = groups.map<RuntimeApplyResult<T>>((group, groupIndex) => {
-    if (!targetIndexes.includes(groupIndex)) return group
+    // A group is never its own target: copying onto itself would pin its inherited values.
+    if (groupIndex === sourceIndex || !targetIndexes.includes(groupIndex)) return group
+    const targetRowBaseURL = (runtimeOverrideRowFromDraft(group.runtimeSettings) as RuntimeSettingsOverride | undefined)?.base_url || undefined
+    const appliedBaseURL = sourceRowBaseURL ?? targetRowBaseURL
     const targetScript = findScriptById(scripts, group.script_id)
     const protocol = targetScript?.protocol
     const targetEnv = group.runtimeSettings?.env
     const targetRedactionRules = group.runtimeSettings?.redaction_rules
-    const copied = effectiveSource ? copyRuntimeSettingsForProtocol(effectiveSource, protocol) : undefined
+    const copiedProfile = effectiveSource ? copyRuntimeSettingsForProtocol(effectiveSource, protocol) : undefined
+    const copied = copiedProfile ? { ...copiedProfile, base_url: appliedBaseURL } : undefined
     const protectedTargetFields = targetEnv !== undefined || targetRedactionRules !== undefined
       ? {
           log_level: '',

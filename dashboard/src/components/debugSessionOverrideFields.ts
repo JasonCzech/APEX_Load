@@ -31,6 +31,12 @@ export interface DebugOverrideFieldSpec {
   max?: number
   /** Accepts decimals (think-time multiplier). */
   decimal?: boolean
+  /**
+   * A select choice that overrides the path with the empty value, apart from
+   * Inherit: the script's pinned HTTP version or auth scheme turned off for the
+   * session (auto-negotiate, no authentication).
+   */
+  explicitEmptyLabel?: string
 }
 
 const PROXY_MODE_OPTIONS: readonly OverrideOption[] = [
@@ -64,7 +70,7 @@ const AUTHORED_DEBUG_OVERRIDE_FIELDS: readonly Omit<DebugOverrideFieldSpec, 'lab
   { path: 'think_time.max_ms', kind: 'number', group: 'think_time', min: 0 },
   { path: 'think_time.multiplier', kind: 'number', group: 'think_time', min: 0, decimal: true },
   { path: 'think_time.limit_ms', kind: 'number', group: 'think_time', min: 0 },
-  { path: 'http.version', kind: 'select', group: 'transport_connections', scope: 'http', options: HTTP_VERSION_OVERRIDE_OPTIONS },
+  { path: 'http.version', kind: 'select', group: 'transport_connections', scope: 'http', options: HTTP_VERSION_OVERRIDE_OPTIONS, explicitEmptyLabel: HTTP_VERSION_OPTIONS[0].label },
   { path: 'http.request_timeout_ms', kind: 'number', group: 'transport_connections', scope: 'http', min: 1 },
   { path: 'http.connect_timeout_ms', kind: 'number', group: 'transport_connections', scope: 'http', min: 1 },
   { path: 'http.tls_timeout_ms', kind: 'number', group: 'transport_connections', scope: 'http', min: 1 },
@@ -80,7 +86,7 @@ const AUTHORED_DEBUG_OVERRIDE_FIELDS: readonly Omit<DebugOverrideFieldSpec, 'lab
   { path: 'http.proxy.pac_url', kind: 'url', group: 'security_proxy_auth', scope: 'http' },
   { path: 'http.proxy.username', kind: 'username', group: 'security_proxy_auth', scope: 'http' },
   { path: 'http.proxy.password', kind: 'secret', group: 'security_proxy_auth', scope: 'http' },
-  { path: 'http.auth.type', kind: 'select', group: 'security_proxy_auth', scope: 'http', options: AUTH_TYPE_OPTIONS },
+  { path: 'http.auth.type', kind: 'select', group: 'security_proxy_auth', scope: 'http', options: AUTH_TYPE_OPTIONS, explicitEmptyLabel: 'None' },
   { path: 'http.auth.username', kind: 'username', group: 'security_proxy_auth', scope: 'http' },
   { path: 'http.auth.password', kind: 'secret', group: 'security_proxy_auth', scope: 'http' },
   { path: 'http.auth.token', kind: 'secret', group: 'security_proxy_auth', scope: 'http' },

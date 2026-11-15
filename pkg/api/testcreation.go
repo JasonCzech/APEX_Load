@@ -18,6 +18,7 @@ import (
 	"log/slog"
 	"math"
 	"reflect"
+	"slices"
 	"sort"
 	"strings"
 	"time"
@@ -2206,6 +2207,11 @@ func createTestRequestFromScenarioRevision(req CreateTestRequest, scenario *Stor
 	}
 	if req.RuntimeSettings == nil {
 		req.RuntimeSettings = cloneRuntimeSettings(rootRuntime)
+	} else if req.runtimeLayersOverScenario {
+		// A plan entry row overrides only what it sets: its partial paths (or
+		// v1 whole sections) merge onto the scenario root, which keeps the
+		// scenario's other defaults, env values and redaction rules.
+		req.RuntimeSettings = mergeRuntimeSettings(rootRuntime, req.RuntimeSettings)
 	} else {
 		// Run-only editors submit a complete clone of a masked runtime profile so
 		// advanced siblings survive a one-field edit. A revised queued run must
@@ -2527,6 +2533,13 @@ func setRuntimeSettingsIteration(settings *RuntimeSettingsOverride, iterations i
 	} else {
 		value := iterations
 		result.Iterations = &value
+	}
+	// A partial row applies only listed paths, so the pinned count lists its
+	// own path rather than relying on an implicit expansion.
+	if len(result.OverrideFields) > 0 &&
+		!slices.Contains(result.OverrideFields, "run_logic") &&
+		!slices.Contains(result.OverrideFields, "run_logic.iterations") {
+		result.OverrideFields = append(append([]string(nil), result.OverrideFields...), "run_logic.iterations")
 	}
 	return result
 }
@@ -3150,7 +3163,6 @@ func (tr *TestRunner) compileManagedTestGroupForModeWithRevisionLocked(index int
 		IterationOverrideKnown:       true,
 		RuntimeSettings:              nil,
 		Assignment:                   cloneGeneratorAssignmentSettings(assignment),
-		RunLogicGoals:                runLogicGoalSnapshot(script.Script),
 		Initialization:               initStrategy,
 		TransactionResponseTimeSLAMs: cloneFloat64Ptr(group.TransactionResponseTimeSLAMs),
 		ContinueOnError:              &continueOnError,
@@ -3236,6 +3248,10 @@ func (tr *TestRunner) compileManagedTestGroupForModeWithRevisionLocked(index int
 			return TestGroup{}, engine.GroupConfig{}, fmt.Errorf("group[%d]: %s", index, strings.Join(issues, "; "))
 		}
 	}
+	// Re-pin the managed HAR directory after the overrides: a whole-section
+	// browser_config row would otherwise blank it, and no override shape may
+	// point HAR output at another filesystem location.
+	scriptCopy.Config.Browser.HARArtifactDir = strings.TrimSpace(tr.settings.ArchiveRetention.HARArtifactDir)
 	// The scenario's continue-on-error policy is applied after the runtime
 	// overrides, and only to that one field. A group's error_handling override
 	// replaces the section wholesale, so writing the resolved value here is what
@@ -3381,6 +3397,9 @@ func (tr *TestRunner) compileManagedTestGroupForModeWithRevisionLocked(index int
 	}
 	testGroup.browserAuthoredDefinition = authoredDefinition
 	testGroup.script = &scriptCopy
+	// Shard validation and the archive report read the goals the group will
+	// execute, so snapshot them after runtime overrides and schedule authority.
+	testGroup.RunLogicGoals = runLogicGoalSnapshot(&scriptCopy)
 	testGroup.baseScript = baseScriptSnapshot
 	testGroup.sharedDataSources = cloneDataSources(sharedDataSources)
 	testGroup.RuntimeSettings = cloneRuntimeSettings(protectedGroupSettings)

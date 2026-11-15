@@ -1124,78 +1124,15 @@ func dataRevisionFromGroups(groups []TestGroup) string {
 	return strings.Join(values, ",")
 }
 
+// runtimeOverrideFieldNames lists the paths a run's runtime row overrides in
+// the one vocabulary the backend applies them by (resolveEffectiveOverrideFields):
+// a partial row's listed paths plus its implicit ones, and a v1 row's sections
+// with a compact alias only where its section is absent (the section wins).
 func runtimeOverrideFieldNames(settings *RuntimeSettingsOverride) []string {
 	if settings == nil {
 		return nil
 	}
-	if len(settings.OverrideFields) > 0 {
-		// A partial override applies exactly its listed paths (plus the
-		// compact aliases it carries); sections it merely carries do not.
-		return append([]string(nil), resolveEffectiveOverrideFields(settings)...)
-	}
-	fields := make([]string, 0, 6)
-	if settings.Results != nil {
-		fields = append(fields, "results")
-	}
-	if settings.Iterations != nil {
-		fields = append(fields, "iterations")
-	}
-	if settings.Pacing != nil {
-		fields = append(fields, "pacing")
-	}
-	if settings.ThinkTime != nil {
-		fields = append(fields, "think_time")
-	}
-	if settings.Browser != nil {
-		fields = append(fields, "browser")
-	}
-	if strings.TrimSpace(settings.LogLevel) != "" {
-		fields = append(fields, "log_level")
-	}
-	if strings.TrimSpace(settings.AutoTransactions) != "" {
-		fields = append(fields, "auto_transactions")
-	}
-	if strings.TrimSpace(settings.BaseURL) != "" {
-		fields = append(fields, "base_url")
-	}
-	if len(settings.Env) > 0 {
-		fields = append(fields, "env")
-	}
-	if len(settings.RedactionRules) > 0 {
-		fields = append(fields, "redaction_rules")
-	}
-	if settings.ErrorHandling != nil {
-		fields = append(fields, "error_handling")
-	}
-	if settings.Log != nil {
-		fields = append(fields, "log")
-	}
-	if settings.RunLogic != nil {
-		fields = append(fields, "run_logic")
-	}
-	if settings.HTTP != nil {
-		fields = append(fields, "http")
-	}
-	if settings.WebRuntime != nil {
-		fields = append(fields, "web_runtime")
-	}
-	if settings.WebSocket != nil {
-		fields = append(fields, "websocket")
-	}
-	if settings.SOAP != nil {
-		fields = append(fields, "soap")
-	}
-	if settings.BrowserConfig != nil {
-		fields = append(fields, "browser_config")
-	}
-	if settings.BrowserEmulation != nil {
-		fields = append(fields, "browser_emulation")
-	}
-	if settings.JavaVuser != nil {
-		fields = append(fields, "java_vuser")
-	}
-	fields = append(fields, presentRuntimeProtocolSections(settings)...)
-	return fields
+	return append([]string(nil), resolveEffectiveOverrideFields(settings)...)
 }
 
 func archiveFirstNonEmpty(values ...string) string {

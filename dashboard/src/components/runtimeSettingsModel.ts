@@ -12,6 +12,8 @@ import { type BrowserConfig, type BrowserEmulationConfig, type ErrorHandlingConf
 import { formatBrowserRuntimeSummary } from './browserRuntimeSummary'
 import { formatHTTPVersion } from './httpVersionModel'
 import { formatPacingTiming } from './runtimeTiming'
+import RUNTIME_OVERRIDE_BLOCK_ZERO_LEAVES from './runtimeOverrideBlockZeroLeaves.json'
+import RUNTIME_OVERRIDE_ZERO_LEAVES from './runtimeOverrideZeroLeaves.json'
 
 export { formatBrowserRuntimeSummary }
 export { formatHTTPVersion, HTTP_VERSION_OPTIONS } from './httpVersionModel'
@@ -251,33 +253,14 @@ export function errorHandlingFromDraft(draft?: ScenarioRuntimeSettingsDraft): Er
   return out
 }
 
-/** isRuntimeDraftEmpty reports whether a draft carries no actual override. */
+/**
+ * isRuntimeDraftEmpty reports whether a draft carries no actual override: it
+ * describes no stored row (runtimeOverrideRowFromDraft), so a v1 draft pinning a
+ * whole section with nothing set ({pacing: {}}, the {error_handling: {}} marker)
+ * is not empty, because v1 applies that section whole.
+ */
 export function isRuntimeDraftEmpty(draft?: ScenarioRuntimeSettingsDraft): boolean {
-  if (!draft) return true
-  return (
-    (draft.override_fields?.length ?? 0) === 0 &&
-    draft.soap === undefined &&
-    RUNTIME_PROTOCOL_OVERRIDE_SECTIONS.every(section => draft[section] === undefined) &&
-    draft.iterations === undefined &&
-    !draft.pacing?.type &&
-    !draft.think_time &&
-    !draft.browser &&
-    !draft.log_level &&
-    !draft.auto_transactions &&
-    errorHandlingFromDraft(draft) === undefined &&
-    !draft.log &&
-    !draft.run_logic &&
-    !draft.http &&
-    !draft.results &&
-    !draft.websocket &&
-    !draft.web_runtime &&
-    !draft.browser_config &&
-    !draft.browser_emulation &&
-    isJavaVuserSettingsEmpty(draft.java_vuser) &&
-    !draft.base_url &&
-    !draft.env &&
-    !draft.redaction_rules
-  )
+  return runtimeOverrideRowFromDraft(draft) === undefined
 }
 
 /** A Java Env override carries no value when every field is unset/empty. */
@@ -304,8 +287,14 @@ function isJavaVuserSettingsEmpty(java?: RuntimeJavaVuserSettings): boolean {
  * runtimeDraftFromOverride converts a stored API override into the editor's draft
  * shape, so a saved scenario's per-group overrides load back into the editor.
  */
-export function runtimeDraftFromOverride(override?: PartialRuntimeSettingsOverride): ScenarioRuntimeSettingsDraft | undefined {
-  if (!override) return undefined
+export function runtimeDraftFromOverride(stored?: PartialRuntimeSettingsOverride): ScenarioRuntimeSettingsDraft | undefined {
+  // A stored partial row's listed leaf with no value (omitempty dropped a 0,
+  // false or empty list) loads as the zero value the backend applies, so an
+  // explicit zero override reads back as itself.
+  return stored ? draftFromOverrideRow(withListedZeroValues(stored)) : undefined
+}
+
+function draftFromOverrideRow(override: PartialRuntimeSettingsOverride): ScenarioRuntimeSettingsDraft {
   const extension = override
   // A partial row's compact controls mirror its canonical sections, and the
   // flat error-handling controls carry only what it lists.
@@ -361,7 +350,7 @@ export function runtimeDraftFromOverride(override?: PartialRuntimeSettingsOverri
 }
 
 /** Deep copies of the native protocol sections a row carries (a null section reads as absent). */
-/** A clone of the native protocol override sections a row carries. */
+
 export function protocolSectionsOf(source: RuntimeProtocolOverrideSections): RuntimeProtocolOverrideSections {
   const out: Record<string, unknown> = {}
   for (const section of RUNTIME_PROTOCOL_OVERRIDE_SECTIONS) {
@@ -381,35 +370,10 @@ function withoutUndefinedBrowserFields(browser: RuntimeBrowserSettings): Runtime
  * continue/snapshot booleans) into the API RuntimeSettingsOverride shape used by
  * the formatters and the scenario payload. Returns undefined for an empty draft.
  */
-export function overrideFromRuntimeDraft(draft?: ScenarioRuntimeSettingsDraft): RuntimeSettingsOverride | undefined {
-  if (isRuntimeDraftEmpty(draft) || !draft) return undefined
-  // A partial draft is the row it will be stored as: only its listed paths.
-  if (isPartialRuntimeDraft(draft)) return partialRuntimeOverrideFromDraft(draft)
-  const errorHandling = errorHandlingFromDraft(draft)
-  const legacy: PartialRuntimeSettingsOverride = {
-    iterations: draft.iterations,
-    pacing: draft.pacing?.type ? draft.pacing : undefined,
-    think_time: draft.think_time,
-    browser: draft.browser,
-    log_level: draft.log_level || undefined,
-    auto_transactions: draft.auto_transactions || undefined,
-    error_handling: errorHandling,
-    log: draft.log,
-    run_logic: draft.run_logic,
-    http: draft.http,
-    results: draft.results,
-    websocket: draft.websocket,
-    web_runtime: draft.web_runtime,
-    browser_config: draft.browser_config,
-    browser_emulation: draft.browser_emulation,
-    java_vuser: isJavaVuserSettingsEmpty(draft.java_vuser) ? undefined : { ...draft.java_vuser },
-    base_url: draft.base_url,
-    env: draft.env ? { ...draft.env } : undefined,
-    redaction_rules: draft.redaction_rules ? draft.redaction_rules.map(rule => ({ ...rule })) : undefined,
-  }
-  if (draft.soap !== undefined) legacy.soap = structuredClone(draft.soap)
-  Object.assign(legacy, protocolSectionsOf(draft))
-  return legacy
+export function overrideFromRuntimeDraft(draft?: ScenarioRuntimeSettingsDraft): PartialRuntimeSettingsOverride | undefined {
+  // A partial draft is the row it will be stored as (only its listed paths); a v1
+  // draft is its v1 row, every whole section it pins included.
+  return runtimeOverrideRowFromDraft(draft)
 }
 
 /** The override payload shape the scenario and create-test APIs accept. */
@@ -1033,9 +997,17 @@ function overridePathShape(path: string): OverridePathShape | undefined {
   return undefined
 }
 
-/** True when `path` is `field` itself or lies under it. */
+/** True when `field` names a single map or env key. A key is opaque (it may hold
+ * dots), so it covers only itself (backend runtimeOverridePathIsMapKey). */
+function isMapKeyOverridePath(field: string): boolean {
+  const kind = overridePathShape(field)?.kind
+  return kind === 'map_key' || kind === 'env_key'
+}
+
+/** True when `path` is `field` itself or lies under it, by whole segments: a map
+ * key never covers a longer key that starts with it (runtimeOverridePathCovers). */
 function pathCoveredBy(path: string, field: string): boolean {
-  return path === field || path.startsWith(`${field}.`)
+  return path === field || (path.startsWith(`${field}.`) && !isMapKeyOverridePath(field))
 }
 
 function fieldsCoverPath(fields: readonly string[], path: string): boolean {
@@ -1234,7 +1206,12 @@ function overlayJavaVuserSection(lower: unknown, src: unknown): Record<string, u
  * the lower layers (mergeRuntimeSettingsPartial; an `env` with no keys clears them).
  * A leaf such a section leaves unset is supplied by the layer below.
  */
-function layerPathValue(state: PartialRuntimeState, path: string, lower: () => unknown): { supplies: boolean; value?: unknown } {
+function layerPathValue(
+  state: PartialRuntimeState,
+  path: string,
+  lower: () => unknown,
+  blockBelow?: BlockPresentBelow,
+): { supplies: boolean; value?: unknown } {
   const covering = state.fields.filter(field => pathCoveredBy(path, field))
   if (covering.length === 0) {
     // A listed jvm_sharing leaf leaving shared JVMs drops the per-JVM count below it
@@ -1259,7 +1236,7 @@ function layerPathValue(state: PartialRuntimeState, path: string, lower: () => u
   }
   const overlay = (field: string) => field === 'java_vuser' || (field === 'env' && nonEmptyRecord(state.wire.env))
   if (covering.some(field => !overlay(field))) {
-    return { supplies: true, value: cloneRuntimeValue(readOverridePath(state.wire, path)) }
+    return { supplies: true, value: cloneRuntimeValue(stateListedValue(state, path, blockBelow)) }
   }
   if (path === 'java_vuser') return { supplies: true, value: overlayJavaVuserSection(lower(), state.wire.java_vuser) }
   if (path === 'env') {
@@ -1279,11 +1256,52 @@ function layerPathValue(state: PartialRuntimeState, path: string, lower: () => u
   return { supplies: false }
 }
 
+/** Whether a pointer block (jms.tls, kafka.oauth) exists in the layers below a row. */
+type BlockPresentBelow = (block: string) => boolean
+
+/** The plain leaves under pointer blocks, with the blocks on their path (generated by pkg/api TestRuntimeOverrideBlockZeroLeavesFixtureIsFresh). */
+const BLOCK_ZERO_LEAVES: Readonly<Record<string, { kind: string; blocks: readonly string[] }>> = RUNTIME_OVERRIDE_BLOCK_ZERO_LEAVES
+
+function blockValuePresent(value: unknown): boolean {
+  return value !== undefined && value !== null
+}
+
+/**
+ * The row's value at a path it covers; a listed plain leaf with no value is the zero
+ * the backend applies. Under a pointer block (jms.tls.insecure_skip_verify) that zero
+ * applies only when every block on the path exists in the row or a lower layer
+ * (applyConfigOverrideField allocates it then); with no block anywhere the leaf
+ * stays absent.
+ */
+function stateListedValue(state: PartialRuntimeState, path: string, blockBelow?: BlockPresentBelow): unknown {
+  const value = readOverridePath(state.wire, path)
+  if (value !== undefined || !state.fields.includes(path)) return value
+  const zero = listedRuntimeOverrideZeroValue(path)
+  if (zero !== undefined) return zero
+  const blockLeaf = BLOCK_ZERO_LEAVES[path]
+  if (!blockLeaf) return undefined
+  const present = blockLeaf.blocks.every(block => blockValuePresent(readOverridePath(state.wire, block)) || blockBelow?.(block) === true)
+  return present ? zeroLeafValue(blockLeaf.kind) : undefined
+}
+
+/**
+ * Whether one row decides that a pointer block exists below the rows above it: a row
+ * covering the block (or an ancestor) supplies it as carried; a row listing a field
+ * inside it allocates it when the row carries it, and otherwise leaves the answer to
+ * the layers below (undefined), as applyConfigOverrideField does.
+ */
+function layerBlockPresence(state: PartialRuntimeState, block: string): boolean | undefined {
+  const carried = blockValuePresent(readOverridePath(state.wire, block))
+  if (state.fields.some(field => pathCoveredBy(block, field))) return carried
+  if (carried && state.fields.some(field => field.startsWith(`${block}.`))) return true
+  return undefined
+}
+
 function overridePathsExcluding(ancestor: string, excluded: string, wire: PartialRuntimeSettingsOverride, lowerMapKeys?: LowerMapKeys): string[] {
   const out: string[] = []
   for (const child of childOverridePaths(ancestor, wire, lowerMapKeys)) {
     if (child === excluded) continue
-    if (excluded.startsWith(`${child}.`)) out.push(...overridePathsExcluding(child, excluded, wire, lowerMapKeys))
+    if (pathCoveredBy(excluded, child)) out.push(...overridePathsExcluding(child, excluded, wire, lowerMapKeys))
     else out.push(child)
   }
   return out
@@ -1383,13 +1401,16 @@ function compactBrowserPaths(browser?: RuntimeBrowserSettings): string[] {
 
 /** The partial branch of resolveEffectiveOverrideFields for `fields`. */
 function resolvePartialOverrideFields(o: PartialRuntimeSettingsOverride, listed?: readonly string[]): string[] {
-  const fields = normalizeRuntimeOverrideFields(listed)
+  // expandWholeRuntimeOverridePaths: `browser` names the full section, so a row
+  // carrying only the compact block lists the leaves that block sets.
+  const fields = normalizeRuntimeOverrideFields(listed).flatMap(field =>
+    field === 'browser' && !o.browser_config && o.browser ? compactBrowserPaths(o.browser) : [field])
+    .filter((field, index, all) => all.indexOf(field) === index)
   if (nonEmptyRecord(o.env) && !fields.some(field => pathCoveredBy(field, 'env'))) fields.push('env')
   if ((o.redaction_rules?.length ?? 0) > 0 && !fields.includes('redaction_rules')) fields.push('redaction_rules')
-  // appendImplicitCompactOverrideFields
-  const hasRunLogicSubfield = fields.some(field => field.startsWith('run_logic.'))
-  const iterationsAlias = o.iterations !== undefined && o.iterations !== null
-  if ((iterationsAlias || ((o.run_logic?.iterations ?? 0) > 0 && hasRunLogicSubfield))
+  // appendImplicitCompactOverrideFields: only the compact iterations alias implies
+  // its path; an unlisted run_logic.iterations is not applied.
+  if (o.iterations !== undefined && o.iterations !== null
     && !fields.includes('run_logic') && !fields.includes('run_logic.iterations')) {
     fields.push('run_logic.iterations')
   }
@@ -1415,13 +1436,101 @@ function resolvePartialOverrideFields(o: PartialRuntimeSettingsOverride, listed?
  */
 export function resolveRuntimeOverrideFields(o?: PartialRuntimeSettingsOverride): string[] {
   if (!o) return []
-  if (!o.override_fields || o.override_fields.length === 0) return legacyRuntimeOverrideFields(o)
+  if (!isPartialRuntimeDraft(o)) return legacyRuntimeOverrideFields(o)
   return resolvePartialOverrideFields(o, o.override_fields)
 }
 
-/** A draft whose edits already use partial semantics. */
+/**
+ * True when a row or draft uses partial semantics: it lists override_fields. An
+ * empty list is partial only on a row that carries nothing else, which is the
+ * dashboard's in-memory "partial, nothing overridden yet" marker (an edited draft
+ * whose last override was reset, the New Test "reset everything" row). An empty
+ * list beside any section is a v1 row, exactly as the backend reads it
+ * (len(OverrideFields) == 0); only a hand-written API row (execution plan
+ * entries keep the client's JSON) can carry that shape.
+ */
 export function isPartialRuntimeDraft(draft?: ScenarioRuntimeSettingsDraft | PartialRuntimeSettingsOverride): boolean {
-  return Array.isArray(draft?.override_fields)
+  const fields = draft?.override_fields
+  if (!Array.isArray(fields)) return false
+  return fields.length > 0 || !runtimeRowCarriesContent(draft as Record<string, unknown>)
+}
+
+function runtimeRowCarriesContent(row: Record<string, unknown>): boolean {
+  return Object.entries(row).some(([key, value]) => key !== 'override_fields' && value !== undefined && value !== null && value !== '')
+}
+
+/**
+ * Every key a stored row can carry. The `satisfies` check stops compiling when
+ * a key is added to PartialRuntimeSettingsOverride (or its extension) without
+ * an entry here, and the converter round-trip tests walk this list, so a new
+ * section cannot be dropped silently by runtimeDraftFromOverride,
+ * buildRuntimeSettingsDraft or the payload serializers.
+ */
+export const RUNTIME_OVERRIDE_ROW_KEYS = Object.keys({
+  results: true, iterations: true, pacing: true, think_time: true, browser: true, log_level: true,
+  auto_transactions: true, error_handling: true, log: true, run_logic: true, http: true, websocket: true,
+  web_runtime: true, browser_config: true, browser_emulation: true, java_vuser: true, base_url: true, env: true,
+  redaction_rules: true, override_fields: true, soap: true, kafka: true, jms: true, eventhubs: true, grpc: true,
+  database: true, network: true, appium: true, java_http: true,
+} satisfies Record<keyof PartialRuntimeSettingsOverride, true>) as Array<keyof PartialRuntimeSettingsOverride>
+
+/** The Go zero kind of each plain override leaf (generated by pkg/api TestRuntimeOverrideZeroLeavesFixtureIsFresh). */
+const ZERO_LEAF_KINDS: Readonly<Record<string, string>> = RUNTIME_OVERRIDE_ZERO_LEAVES
+
+function zeroLeafValue(kind: string | undefined): unknown {
+  switch (kind) {
+    case 'bool':
+      return false
+    case 'number':
+      return 0
+    case 'string':
+      return ''
+    case 'list':
+      return []
+    case 'map':
+      return {}
+    default:
+      return undefined
+  }
+}
+
+/**
+ * The value a row lists at `path` without carrying one, as the backend applies it:
+ * the Go zero value of a plain leaf (0, false, "", an empty list or map), which
+ * omitempty drops on store while override_fields keeps the path; "" for a listed
+ * env key. A pointer leaf (http.keep_alive, continue_on_error) or a leaf under a
+ * pointer block stays undefined: listed with no value it is not set.
+ */
+export function listedRuntimeOverrideZeroValue(path: string): unknown {
+  if (overridePathShape(path)?.kind === 'env_key') return ''
+  return zeroLeafValue(ZERO_LEAF_KINDS[path])
+}
+
+function materializeListedZeroValues(wire: PartialRuntimeSettingsOverride, fields: readonly string[]) {
+  for (const field of fields) {
+    if (readOverridePath(wire, field) !== undefined) continue
+    const zero = listedRuntimeOverrideZeroValue(field)
+    if (zero !== undefined) writeOverridePath(wire, field, zero)
+  }
+}
+
+/**
+ * A partial row with each listed plain leaf it carries no value for set to the
+ * zero value the backend applies (listedRuntimeOverrideZeroValue), so an explicit
+ * 0, false or empty override reads back as itself after a save and reload. A v1
+ * row is returned unchanged: without override_fields an absent value overrides
+ * nothing.
+ */
+export function withListedZeroValues<T extends PartialRuntimeSettingsOverride | ScenarioRuntimeSettingsDraft>(row: T): T {
+  if (!isPartialRuntimeDraft(row)) return row
+  const fields = normalizeRuntimeOverrideFields(row.override_fields)
+  if (!fields.some(field => readOverridePath(row as PartialRuntimeSettingsOverride, field) === undefined
+    && listedRuntimeOverrideZeroValue(field) !== undefined)) {
+    return row
+  }
+  const out = cloneRuntimeValue(row)
+  materializeListedZeroValues(out as PartialRuntimeSettingsOverride, fields)
+  return out
 }
 
 function compactBrowserFill(target: NonNullable<PartialRuntimeSettingsOverride['browser_config']>, compact?: RuntimeBrowserSettings) {
@@ -1572,11 +1681,13 @@ function projectRuntimeOverride(wire: PartialRuntimeSettingsOverride, fields: re
       out.env = { ...wire.env }
     } else {
       const env: Record<string, string> = {}
-      for (const key of envKeys) {
-        if (wire.env[key] !== undefined) env[key] = wire.env[key]
-      }
-      if (Object.keys(env).length > 0) out.env = env
+      for (const key of envKeys) env[key] = wire.env[key] ?? ''
+      out.env = env
     }
+  } else if (envKeys.length > 0 && !fields.includes('env')) {
+    // A listed env key carries its value; with none it is the empty string the
+    // backend applies, which the API requires to be sent (requireListedRuntimeOverrideEnvValues).
+    out.env = Object.fromEntries(envKeys.map(key => [key, '']))
   }
   if ((wire.redaction_rules?.length ?? 0) > 0) out.redaction_rules = cloneRuntimeValue(wire.redaction_rules)
   return out
@@ -1593,7 +1704,7 @@ export function partialRuntimeOverrideFromDraft(draft?: ScenarioRuntimeSettingsD
 
 function draftFromPartialState(state: PartialRuntimeState): ScenarioRuntimeSettingsDraft {
   const projected = projectRuntimeOverride(state.wire, state.fields)
-  return runtimeDraftFromOverride({ ...projected, override_fields: [...state.fields] }) as ScenarioRuntimeSettingsDraft
+  return draftFromOverrideRow({ ...projected, override_fields: [...state.fields] })
 }
 
 /**
@@ -1605,6 +1716,11 @@ function draftFromPartialState(state: PartialRuntimeState): ScenarioRuntimeSetti
 export function upgradeRuntimeDraftToPartial(draft?: ScenarioRuntimeSettingsDraft): ScenarioRuntimeSettingsDraft {
   if (draft && isPartialRuntimeDraft(draft)) return draft
   return draftFromPartialState(partialRuntimeState(draft))
+}
+
+/** A control wired to a path the API rejects edits nothing; say so while developing. */
+function warnRejectedOverridePath(path: string) {
+  if (import.meta.env.DEV) console.warn(`runtime override path ${JSON.stringify(path)} is not an override_fields path; the edit was ignored`)
 }
 
 function setStateField(state: PartialRuntimeState, path: string, value: unknown) {
@@ -1622,7 +1738,7 @@ function setStateField(state: PartialRuntimeState, path: string, value: unknown)
 function resetStateField(state: PartialRuntimeState, path: string, lowerMapKeys?: LowerMapKeys) {
   let fields = state.fields.filter(field => !pathCoveredBy(field, path))
   for (;;) {
-    const ancestor = fields.find(field => path.startsWith(`${field}.`))
+    const ancestor = fields.find(field => field !== path && pathCoveredBy(path, field))
     if (!ancestor) break
     fields = [...fields.filter(field => field !== ancestor), ...overridePathsExcluding(ancestor, path, state.wire, lowerMapKeys)]
   }
@@ -1633,12 +1749,18 @@ function resetStateField(state: PartialRuntimeState, path: string, lowerMapKeys?
 /**
  * setOverrideField overrides one path with an explicit value (including
  * false, 0 and ""); `undefined` overrides it to empty, which the backend
- * applies as the zero value. A v1 draft is converted first. A path the API
- * would reject leaves the draft unchanged.
+ * applies as the zero value (a pointer leaf: not set). Under a row that lists
+ * java_vuser or env whole, which overlay their set leaves, `undefined` is not
+ * a supported value for a leaf (the lower layer's value would show through):
+ * use resetOverrideField. A v1 draft is converted first. A path the API would
+ * reject leaves the draft unchanged.
  */
 export function setOverrideField(draft: ScenarioRuntimeSettingsDraft | undefined, path: string, value: unknown): ScenarioRuntimeSettingsDraft {
   const canonical = normalizeRuntimeOverrideFieldPath(path)
-  if (!canonical) return draft ?? { ...EMPTY_RUNTIME_DRAFT }
+  if (!canonical) {
+    warnRejectedOverridePath(path)
+    return draft ?? { ...EMPTY_RUNTIME_DRAFT }
+  }
   const state = partialRuntimeState(draft)
   setStateField(state, canonical, value)
   return draftFromPartialState(state)
@@ -1658,7 +1780,10 @@ export function resetOverrideField(
   options?: { lowerMapKeys?: LowerMapKeys },
 ): ScenarioRuntimeSettingsDraft {
   const canonical = normalizeRuntimeOverrideFieldPath(path)
-  if (!canonical) return draft ?? { ...EMPTY_RUNTIME_DRAFT }
+  if (!canonical) {
+    warnRejectedOverridePath(path)
+    return draft ?? { ...EMPTY_RUNTIME_DRAFT }
+  }
   const state = partialRuntimeState(draft)
   resetStateField(state, canonical, options?.lowerMapKeys)
   return draftFromPartialState(state)
@@ -1680,9 +1805,9 @@ export function isFieldOverridden(draft: ScenarioRuntimeSettingsDraft | PartialR
 /** The value a draft holds at `path` (undefined when it does not override it). */
 export function overrideFieldValue(draft: ScenarioRuntimeSettingsDraft | PartialRuntimeSettingsOverride | undefined, path: string): unknown {
   const canonical = normalizeRuntimeOverrideFieldPath(path) ?? path
-  const { wire, fields } = partialRuntimeState(draft)
-  if (!fieldsCoverPath(fields, canonical)) return undefined
-  return cloneRuntimeValue(readOverridePath(wire, canonical))
+  const state = partialRuntimeState(draft)
+  if (!fieldsCoverPath(state.fields, canonical)) return undefined
+  return cloneRuntimeValue(stateListedValue(state, canonical))
 }
 
 /** Leaf entries of a nested patch under `base`, recursing only into struct fields
@@ -1711,13 +1836,19 @@ export function applyRuntimeOverrideEdit(
   patch: Record<string, unknown>,
 ): ScenarioRuntimeSettingsDraft {
   const root = normalizeRuntimeOverrideFieldPath(base)
-  if (!root) return draft ?? { ...EMPTY_RUNTIME_DRAFT }
+  if (!root) {
+    warnRejectedOverridePath(base)
+    return draft ?? { ...EMPTY_RUNTIME_DRAFT }
+  }
   const entries: Array<[string, unknown]> = []
   flattenOverridePatch(root, patch, entries)
   const state = partialRuntimeState(draft)
   for (const [path, value] of entries) {
     const canonical = normalizeRuntimeOverrideFieldPath(path)
-    if (!canonical) continue
+    if (!canonical) {
+      warnRejectedOverridePath(path)
+      continue
+    }
     if (value === undefined) resetStateField(state, canonical)
     else setStateField(state, canonical, value)
   }
@@ -1836,11 +1967,19 @@ function readScriptConfigPath(config: ScriptConfig | undefined, path: string): u
 export function effectiveRuntimeValue(path: string, layers: RuntimeOverrideLayers): { value: unknown; provenance: RuntimeOverrideProvenance } {
   const canonical = normalizeRuntimeOverrideFieldPath(path) ?? path
   const rows = [[layers.group, 'group_override'], [layers.scenario, 'scenario_default']] as const
+  const blockFrom = (start: number): BlockPresentBelow => block => {
+    for (let index = start; index < rows.length; index++) {
+      const layer = rows[index][0]
+      const decided = layer ? layerBlockPresence(partialRuntimeState(layer), block) : undefined
+      if (decided !== undefined) return decided
+    }
+    return blockValuePresent(readScriptConfigPath(layers.script, block)) || blockValuePresent(readScriptConfigPath(layers.engine, block))
+  }
   const resolveFrom = (start: number): { value: unknown; provenance: RuntimeOverrideProvenance } => {
     for (let index = start; index < rows.length; index++) {
       const [layer, provenance] = rows[index]
       if (!layer) continue
-      const supplied = layerPathValue(partialRuntimeState(layer), canonical, () => resolveFrom(index + 1).value)
+      const supplied = layerPathValue(partialRuntimeState(layer), canonical, () => resolveFrom(index + 1).value, blockFrom(index + 1))
       if (supplied.supplies) return { value: supplied.value, provenance }
     }
     const scriptValue = readScriptConfigPath(layers.script, canonical)
@@ -1876,17 +2015,29 @@ export function runtimeRowCoversPath(row: ScenarioRuntimeSettingsDraft | Partial
 export function resolveRuntimeRowsValue(
   path: string,
   rows: ReadonlyArray<ScenarioRuntimeSettingsDraft | PartialRuntimeSettingsOverride | undefined | null>,
+  base?: ScriptConfig,
 ): { index: number; value: unknown } {
   const canonical = normalizeRuntimeOverrideFieldPath(path) ?? path
+  const states = rows.map(row => {
+    if (!row) return undefined
+    const legacy = row as PartialRuntimeSettingsOverride
+    return isPartialRuntimeDraft(row)
+      ? partialRuntimeState(row)
+      : { wire: canonicalLegacyOverride(legacy), fields: legacyRuntimeOverrideFields(legacy) } satisfies PartialRuntimeState
+  })
+  const blockFrom = (start: number): BlockPresentBelow => block => {
+    for (let index = start; index < states.length; index++) {
+      const state = states[index]
+      const decided = state ? layerBlockPresence(state, block) : undefined
+      if (decided !== undefined) return decided
+    }
+    return blockValuePresent(readScriptConfigPath(base, block))
+  }
   const resolveFrom = (start: number): { index: number; value: unknown } => {
-    for (let index = start; index < rows.length; index++) {
-      const row = rows[index]
-      if (!row) continue
-      const legacy = row as PartialRuntimeSettingsOverride
-      const state: PartialRuntimeState = isPartialRuntimeDraft(row)
-        ? partialRuntimeState(row)
-        : { wire: canonicalLegacyOverride(legacy), fields: legacyRuntimeOverrideFields(legacy) }
-      const supplied = layerPathValue(state, canonical, () => resolveFrom(index + 1).value)
+    for (let index = start; index < states.length; index++) {
+      const state = states[index]
+      if (!state) continue
+      const supplied = layerPathValue(state, canonical, () => resolveFrom(index + 1).value, blockFrom(index + 1))
       if (supplied.supplies) return { index, value: supplied.value }
     }
     return { index: -1, value: undefined }

@@ -69,6 +69,7 @@ func TestLoadRuntimeOverrides(t *testing.T) {
 		// never reaches it.
 		{name: "redaction marker outside override_fields", inline: `{"override_fields":["log.level"],"log":{"level":"info"},"http":{"auth":{"password":"[REDACTED]"}}}`, wantRaw: `{"override_fields":["log.level"],"log":{"level":"info"},"http":{"auth":{"password":"[REDACTED]"}}}`, wantFields: []string{"log.level"}},
 		{name: "redaction marker in an unlisted env key", inline: `{"override_fields":["env.OTHER"],"env":{"OTHER":"x","API_TOKEN":"[REDACTED]"}}`, wantRaw: `{"override_fields":["env.OTHER"],"env":{"OTHER":"x","API_TOKEN":"[REDACTED]"}}`, wantFields: []string{"env.OTHER"}},
+		{name: "redaction marker in a longer dotted env key than the listed one", inline: `{"override_fields":["env.API"],"env":{"API":"x","API.TOKEN":"[REDACTED]"}}`, wantRaw: `{"override_fields":["env.API"],"env":{"API":"x","API.TOKEN":"[REDACTED]"}}`, wantFields: []string{"env.API"}},
 		{name: "redaction marker under a listed section", inline: `{"override_fields":["http.auth"],"http":{"auth":{"password":"[REDACTED]"}}}`, wantErr: "http.auth.password is [REDACTED]"},
 		{name: "redaction marker under a listed section, any case", inline: `{"override_fields":["config.HTTP.Auth.Password"],"http":{"auth":{"password":"[REDACTED]"}}}`, wantErr: "http.auth.password is [REDACTED]"},
 		{name: "redaction marker under a listed top section", inline: `{"override_fields":["http"],"http":{"auth":{"password":"[REDACTED]"}}}`, wantErr: "http.auth.password is [REDACTED]"},
