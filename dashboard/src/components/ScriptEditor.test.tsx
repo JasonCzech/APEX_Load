@@ -7,7 +7,7 @@ import type { ScriptSaveOptions, StoredScript } from '../types/storedContent'
 import { act, Suspense, useState, type ComponentProps, type ReactNode } from 'react'
 import { flushSync } from 'react-dom'
 import { createRoot, Root } from 'react-dom/client'
-import { afterEach, beforeEach, describe, expect, it, vi } from 'vitest'
+import { afterEach, beforeAll, beforeEach, describe, expect, it, vi } from 'vitest'
 
 import type { ScriptDefinition } from '../types/scripts'
 import { ApiError } from '../hooks/apiClient'
@@ -539,6 +539,13 @@ function heldDebugSession(revision = '10', value = 'held-value') {
       variables: [{ name: 'ordinary', value_state: 'assigned', value }], parameters: [], rows: [], frames: [], omissions: { variables: 0, parameters: 0, rows: 0, frames: 0, values: 0 },
     } } }
 }
+
+// The editor loads the Runtime Settings document on demand. Load the module up
+// front so a test that opens the tab sees the document after one act, whatever
+// test runs first.
+beforeAll(async () => {
+  await import('./ScriptRuntimeSettingsView')
+})
 
 describe('ScriptEditor', () => {
   let container: HTMLDivElement

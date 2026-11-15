@@ -19,7 +19,7 @@ import type {
   CandidateOccurrence,
   ParameterCandidate,
 } from './scriptEditorState'
-import { sanitizeVarName } from './scriptEditorUtils'
+import { sanitizeVarName } from './scriptEditorHelpers'
 import type { LineRange } from './dslJsonPointers'
 import type { ScriptActionPhase } from './scriptEditorWorkbench'
 

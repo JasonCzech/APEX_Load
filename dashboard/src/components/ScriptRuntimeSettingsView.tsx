@@ -12,7 +12,7 @@ import { RuntimeFieldEvidence } from './RuntimeFieldEvidence'
 import { EXPONENTIAL_THINK_TIME_CAP_FACTOR, RUNTIME_WORKSPACE_CATEGORIES, canonicalPacingType, canonicalWorkloadModel, exponentialThinkTimeStopMs, isOpenWorkloadModel, RUNTIME_SEARCH_TERMS, runtimeTimingIssues, effectiveThinkTimeLabel } from './runtimeWorkspaceModel'
 import TabList from './ux/TabList'
 import { handleTabKey } from './tabKeyboard'
-import { useId, useState, type InputHTMLAttributes, type ReactNode } from 'react'
+import { useId, useState, type InputHTMLAttributes } from 'react'
 
 import type { TransactionSLARule } from '../types/goals'
 import { runtimeConfigFieldDisplayLabel } from '../types/generated/runtimeConfigCatalog'
@@ -62,7 +62,6 @@ import {
   formatBrowserEmulationSummary,
   formatLineList,
   formatRunBlockActions,
-  formatRuntimeSettingStatusLabel,
   formatScriptProtocolLabel,
   getRuntimeProtocolCapabilities,
   httpTransportTabIsAvailable,
@@ -81,7 +80,7 @@ import {
   type HTTPTransportTabId,
   type RuntimeSettingsSectionId,
 } from './scriptEditorRuntimeSettingsModel'
-import { HTTP_VERSION_OPTIONS, formatScriptHTTPVersion, inheritedHTTPActionVersion, scriptHTTPVersionSettings } from './httpVersionModel'
+import { HTTP_VERSION_OPTIONS, inheritedHTTPActionVersion, scriptHTTPVersionSettings } from './httpVersionModel'
 import { HTTP3ExecutionNote } from './HTTP3ExecutionNote'
 import { HTTPQUICSettingsFields } from './HTTPQUICSettingsFields'
 import { http3PolicyIssues, patchQUICConfig, quicPanelDisabledReason } from './httpQUICModel'
@@ -173,68 +172,9 @@ function usesPersistentJavaVuserLifecycle(script: ScriptDefinition): boolean {
   })
 }
 
-interface RuntimeParityEntry {
-  area: string
-  id: string
-  status: string
-}
-
-interface ScriptRuntimeSettingsSidebarProps {
-  parityEntries: RuntimeParityEntry[]
-  paritySummary?: string
-  readiness: ReactNode
-  script: Pick<ScriptDefinition, 'config'> & Partial<Pick<ScriptDefinition, 'protocol'>>
-  /** Opens the Imported Source Runtime Settings section for the full per-key list. */
-  onOpenImportedSource?: () => void
-}
-
-export function ScriptRuntimeSettingsSidebar({
-  parityEntries,
-  paritySummary,
-  readiness,
-  script,
-  onOpenImportedSource,
-}: ScriptRuntimeSettingsSidebarProps) {
-  const { httpProxySummary, logLevelLabel, runLogicLabel, thinkTimeLabel } = buildScriptRuntimeSummary(script)
-  const httpVersionSummary = formatScriptHTTPVersion(script.protocol, script.config.http?.version)
-  return (
-    <>
-      <div className="utility-card">
-        <div className="utility-card-header">
-          <strong>Runtime Summary</strong>
-          <span>{runLogicLabel}</span>
-        </div>
-        <ul className="utility-list">
-          <li className="utility-list-item">Think time: {thinkTimeLabel}</li>
-          <li className="utility-list-item">Log level: {logLevelLabel}</li>
-          <li className="utility-list-item">HTTP version: {httpVersionSummary}</li>
-          <li className="utility-list-item">Proxy: {httpProxySummary}</li>
-        </ul>
-      </div>
-      {readiness}
-      {parityEntries.length > 0 && (
-        <div className="utility-card">
-          <div className="utility-card-header">
-            <strong>Runtime Parity</strong>
-            <span>{paritySummary || 'No parity issues'}</span>
-          </div>
-          <ul className="utility-list">
-            {parityEntries.slice(0, 6).map(entry => (
-              <li key={`${entry.id}:runtime-sidebar`} className="utility-list-item">
-                {formatRuntimeSettingStatusLabel(entry.status)}: {entry.area}
-              </li>
-            ))}
-          </ul>
-          {onOpenImportedSource && (
-            <button type="button" className="btn btn-sm btn-secondary" onClick={onOpenImportedSource}>
-              {parityEntries.length > 6 ? `View all ${parityEntries.length} in imported source settings` : 'View imported source settings'}
-            </button>
-          )}
-        </div>
-      )}
-    </>
-  )
-}
+// The editor's right-sidebar summary lives in its own module so the editor can
+// load this view on demand while the sidebar stays in its own chunk.
+export { ScriptRuntimeSettingsSidebar } from './ScriptRuntimeSettingsSidebar'
 
 export interface ScriptRuntimeSettingsViewProps {
   debugContext?: DebugRuntimeContext

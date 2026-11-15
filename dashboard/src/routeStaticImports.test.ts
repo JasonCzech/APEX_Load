@@ -1,0 +1,97 @@
+import { describe, expect, it } from 'vitest'
+import ts from 'typescript'
+
+// scripts/check-bundle-budget.mjs forbids CodeMirror and Three.js on the
+// initial shell, the Scripts library route and the Test execution route, and
+// caps each route's static JavaScript. One static import of a module that
+// reaches CodeMirror (for example a runtime-settings model importing the
+// editor utilities, which import @codemirror/lang-json) pulls the whole
+// shared CodeMirror language chunk onto that route. The bundle check only runs
+// on a production build, so this walks the same static import graph from the
+// sources and names the chain that reaches a forbidden package.
+
+const sources = import.meta.glob<string>([
+  '/src/**/*.{ts,tsx}',
+  '!/src/**/*.{test,spec}.{ts,tsx}',
+  '!/src/**/*.d.ts',
+  '!/src/test/**',
+], { query: '?raw', import: 'default', eager: true })
+
+/** Value imports and re-exports of a module (type-only ones are erased by the build). */
+function staticSpecifiers(path: string, text: string): string[] {
+  const file = ts.createSourceFile(path, text, ts.ScriptTarget.Latest, false, path.endsWith('.tsx') ? ts.ScriptKind.TSX : ts.ScriptKind.TS)
+  const specifiers: string[] = []
+  for (const statement of file.statements) {
+    if (ts.isImportDeclaration(statement) && ts.isStringLiteral(statement.moduleSpecifier)) {
+      const clause = statement.importClause
+      if (clause?.isTypeOnly) continue
+      const bindings = clause?.namedBindings
+      const onlyTypeSpecifiers = clause && !clause.name && bindings && ts.isNamedImports(bindings)
+        && bindings.elements.length > 0 && bindings.elements.every(element => element.isTypeOnly)
+      if (onlyTypeSpecifiers) continue
+      specifiers.push(statement.moduleSpecifier.text)
+    } else if (ts.isExportDeclaration(statement) && statement.moduleSpecifier && ts.isStringLiteral(statement.moduleSpecifier)) {
+      if (statement.isTypeOnly) continue
+      const clause = statement.exportClause
+      if (clause && ts.isNamedExports(clause) && clause.elements.length > 0 && clause.elements.every(element => element.isTypeOnly)) continue
+      specifiers.push(statement.moduleSpecifier.text)
+    }
+  }
+  return specifiers
+}
+
+function resolveSource(importer: string, specifier: string): string | undefined {
+  const base = importer.slice(0, importer.lastIndexOf('/'))
+  const parts: string[] = []
+  for (const part of `${base}/${specifier}`.split('/')) {
+    if (part === '..') parts.pop()
+    else if (part !== '.' && part !== '') parts.push(part)
+  }
+  const joined = `/${parts.join('/')}`
+  return [joined, `${joined}.ts`, `${joined}.tsx`, `${joined}/index.ts`, `${joined}/index.tsx`].find(candidate => candidate in sources)
+}
+
+/** The import chain from entry to the first module that imports a forbidden package, or null. */
+function forbiddenImportChain(entry: string, forbidden: RegExp): string[] | null {
+  const previous = new Map<string, string | null>([[entry, null]])
+  const queue = [entry]
+  while (queue.length > 0) {
+    const module = queue.shift()!
+    for (const specifier of staticSpecifiers(module, sources[module])) {
+      if (!specifier.startsWith('.')) {
+        if (!forbidden.test(specifier)) continue
+        const chain = [specifier]
+        for (let at: string | null = module; at; at = previous.get(at) ?? null) chain.unshift(at)
+        return chain
+      }
+      const resolved = resolveSource(module, specifier.split('?')[0])
+      if (!resolved || previous.has(resolved)) continue
+      previous.set(resolved, module)
+      queue.push(resolved)
+    }
+  }
+  return null
+}
+
+const CODEMIRROR = /^(?:@codemirror\/|@lezer\/|@uiw\/(?:react-)?codemirror|codemirror(?:\/|$))/
+const CODEMIRROR_OR_THREE = new RegExp(`${CODEMIRROR.source}|^three(?:/|$)`)
+
+describe('route static imports', () => {
+  it('resolves the route entries it guards', () => {
+    expect(sources['/src/main.tsx']).toBeTruthy()
+    expect(sources['/src/components/ScriptsPage.tsx']).toBeTruthy()
+    expect(sources['/src/components/TestExecution.tsx']).toBeTruthy()
+  })
+
+  it('keeps CodeMirror and Three.js off the initial shell', () => {
+    expect(forbiddenImportChain('/src/main.tsx', CODEMIRROR_OR_THREE)).toBeNull()
+  })
+
+  it('keeps CodeMirror off the Scripts library route', () => {
+    expect(forbiddenImportChain('/src/components/ScriptsPage.tsx', CODEMIRROR)).toBeNull()
+  })
+
+  it('keeps CodeMirror and Three.js off the Test execution route', () => {
+    expect(forbiddenImportChain('/src/components/TestExecution.tsx', CODEMIRROR_OR_THREE)).toBeNull()
+  })
+})
