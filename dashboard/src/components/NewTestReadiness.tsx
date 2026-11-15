@@ -2,6 +2,7 @@ import { useEffect, useState } from 'react'
 import type { StoredScenario } from '../types'
 import { useApi } from '../hooks/useApi'
 import { pageTimingCoverage, type BrowserSettingsSource } from './browserCaptureSettings'
+import { hasParameterPatch } from './inputsModel'
 import { targetOrigin } from './newTestPresentation'
 
 // assertionCount is undefined when the script's assertions were not verified.
@@ -90,6 +91,10 @@ export default function NewTestReadiness({ scenario, projectId, compact = false,
   const scripts = review?.scope === scope ? review.scripts : null
   const pageTimings = scripts ? pageTimingCoverage(scenario, scripts) : { browserGroups: [], without: [] }
   const withoutPageTimings = pageTimings.without
+  const parameterOverridesCount = scenario.scripts.reduce(
+    (count, group) => count + Object.values(group.parameter_overrides || {}).filter(hasParameterPatch).length,
+    0,
+  )
   const refreshButton = <button type="button" className="btn btn-secondary btn-sm" onClick={() => setRefresh(value => value + 1)}>Refresh review</button>
   const body = (
     <div className="new-test-readiness-body">
@@ -97,7 +102,8 @@ export default function NewTestReadiness({ scenario, projectId, compact = false,
       <h4>Response-time acceptance</h4>
       <ul>{scenario.scripts.map(group => <li key={`${group.order}:${group.script_id}`}>{groupLabel(group)}: {group.transaction_response_time_sla_ms && group.transaction_response_time_sla_ms > 0 ? `transaction response-time SLA ${group.transaction_response_time_sla_ms} ms` : 'No group response-time SLA configured'}</li>)}</ul>
       <h4>Data requirements</h4>
-      <p>{scenario.data_pools?.length ? scenario.data_pools.map(pool => pool.alias || pool.pool_name || pool.pool_id).join(', ') + ' — verify bindings and sufficient rows in the scenario builder.' : 'No scenario data pools configured. Script-local data requirements must be reviewed in Scripts.'}</p>
+      <p>{scenario.data_pools?.length ? `${scenario.data_pools.map(pool => pool.alias || pool.pool_name || pool.pool_id).join(', ')} — bound. Open Inputs to see what each group reads and whether a binding overrides script data.` : 'No data bindings. Scripts read their own data sources; open Inputs to see them.'}</p>
+      {parameterOverridesCount > 0 && <p>{`${parameterOverridesCount} parameter override${parameterOverridesCount === 1 ? '' : 's'} applied on top of the scripts.`}</p>}
       {pageTimings.browserGroups.length > 0 && <>
         <h4>Browser evidence</h4>
         <p>{withoutPageTimings.length === 0
@@ -119,7 +125,7 @@ export default function NewTestReadiness({ scenario, projectId, compact = false,
       withoutAssertions ? `${withoutAssertions} without assertions` : '',
       unverified ? `${unverified} not verified` : '',
       slaGroups ? `${slaGroups} of ${groups} group${groups === 1 ? '' : 's'} with a response-time SLA` : 'no response-time SLA',
-      pools ? `${pools} data pool${pools === 1 ? '' : 's'}` : 'no data pools',
+      pools ? `${pools} data binding${pools === 1 ? '' : 's'}` : 'no data bindings',
       withoutPageTimings.length ? `${withoutPageTimings.length} browser group${withoutPageTimings.length === 1 ? '' : 's'} without page timings` : '',
     ].filter(Boolean).join(' · ')
     return <details className="new-test-step new-test-readiness new-test-readiness-summary" aria-label="Run readiness review">

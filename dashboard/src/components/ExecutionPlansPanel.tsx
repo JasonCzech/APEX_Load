@@ -4,7 +4,8 @@ import { useCallback, useContext, useEffect, useLayoutEffect, useMemo, useRef, u
 import { useExecutionPlansApi } from '../hooks/api/useExecutionPlansApi'
 import { useApplicationApi } from '../hooks/api/useApplicationApi'
 import { useCapacityApi } from '../hooks/api/useCapacityApi'
-import { useDataPools } from './useDataPools'
+import { useScriptApi } from '../hooks/api/useScriptApi'
+import { useMaybeApi } from '../hooks/useMaybeApi'
 import { ApplicationContext } from '../hooks/applicationContext'
 import { isLegacyApplicationId, isLegacyReleaseId } from '../utils/legacyPlacement'
 import type { CapacityTimeslot } from '../types/capacity'
@@ -18,11 +19,16 @@ import {
   ExecutionPlanRun,
   ExecutionPlanRunResponse,
   ScenarioDataPoolBinding,
+  StoredScript,
 } from '../types'
+import type { GroupParameterOverrides } from '../types/inputs'
 import { useSystemApi } from '../hooks/api/useSystemApi'
 import type { PartialRuntimeSettingsOverride, ScenarioRuntimeSettingsDraft } from '../types/runtimeSettings'
 import type { ScriptConfig } from '../types/scripts'
 import RuntimeSettingsGroupEditor from './RuntimeSettingsGroupEditor'
+import InputsPanel from './InputsPanel'
+import { overrideCount } from './inputsModel'
+import { useEffectiveInputs } from './useEffectiveInputs'
 import { buildRuntimeSettingsDraft } from './scenarioDraftUtils'
 import { buildRuntimeSettingsPayload } from './scenarioPayloadUtils'
 import { isPartialRuntimeDraft, legacyRuntimeOverrideFields, runtimeOverrideFieldPaths, sameRuntimeValue } from './runtimeSettingsModel'
@@ -52,7 +58,7 @@ import './parityPanels.css'
 import LoadingState from './ux/LoadingState'
 import EmptyState from './ux/EmptyState'
 import PlanEntryDataNote from './PlanEntryDataNote'
-import { SNAPSHOT_STRATEGY_CHOICES, liveBindingSummary } from './scenarioDataBindingModel'
+import { dataBindingErrors, isUntouchedDataBinding } from './scenarioDataBindingModel'
 import RowActions from './ux/RowActions'
 import { scenarioNameCounts, scenarioNameKey } from './scenarioNames'
 import { planEntryRuntimeSecretError } from './executionPlanRuntimeSecrets'
@@ -138,6 +144,179 @@ function PlanEntryRuntimeDialog({ entryLabel, value, onApply, onClose }: {
   )
 }
 
+type PlanEntryInputsValue = {
+  data_pools: ScenarioDataPoolBinding[]
+  parameter_overrides?: GroupParameterOverrides
+}
+
+function cleanEntryDataPools(bindings: readonly ScenarioDataPoolBinding[] | undefined): ScenarioDataPoolBinding[] {
+  return (bindings || [])
+    .filter(binding => !isUntouchedDataBinding(binding))
+    .map(binding => (
+      binding.access_mode === 'live'
+        ? structuredClone(binding)
+        : { ...binding, pool_id: binding.pool_id.trim(), alias: binding.alias.trim() }
+    ))
+}
+
+function normalizeEntryInputsValue(value: PlanEntryInputsValue): PlanEntryInputsValue {
+  const parameterOverrides = value.parameter_overrides && overrideCount(value.parameter_overrides) > 0
+    ? structuredClone(value.parameter_overrides)
+    : undefined
+  return {
+    data_pools: cleanEntryDataPools(value.data_pools),
+    parameter_overrides: parameterOverrides,
+  }
+}
+
+function entryInputsBadge(entry: { data_pools: ScenarioDataPoolBinding[]; parameter_overrides?: GroupParameterOverrides }): string {
+  const parts: string[] = []
+  const bindingCount = entry.data_pools.length
+  const overrideTotal = overrideCount(entry.parameter_overrides)
+  if (bindingCount > 0) parts.push(`${bindingCount} data binding${bindingCount === 1 ? '' : 's'}`)
+  if (overrideTotal > 0) parts.push(`${overrideTotal} parameter override${overrideTotal === 1 ? '' : 's'}`)
+  return parts.join(' · ')
+}
+
+function PlanEntryInputsDialog({
+  projectId,
+  entryLabel,
+  scenarioId,
+  scenarioBindings,
+  sequential,
+  value,
+  canManage,
+  canManageDataPools,
+  scripts: passedScripts,
+  onApply,
+  onClose,
+}: {
+  projectId: string
+  entryLabel: string
+  scenarioId: string
+  scenarioBindings?: ScenarioDataPoolBinding[]
+  sequential: boolean
+  value: PlanEntryInputsValue
+  canManage: boolean
+  canManageDataPools: boolean
+  scripts?: StoredScript[]
+  onApply: (next: PlanEntryInputsValue) => void
+  onClose: () => void
+}) {
+  const dialogRef = useRef<HTMLDivElement>(null)
+  const maybeApi = useMaybeApi()
+  const { listScripts: scriptApiListScripts } = useScriptApi()
+  const listScripts = maybeApi?.listScripts ?? scriptApiListScripts
+  const [loadedScripts, setLoadedScripts] = useState<StoredScript[]>([])
+  const initialBaseline = useMemo(() => normalizeEntryInputsValue(value), [value])
+  const [draft, setDraft] = useState<PlanEntryInputsValue>(() => normalizeEntryInputsValue(value))
+  const activeBindings = useMemo(() => cleanEntryDataPools(draft.data_pools), [draft.data_pools])
+  const normalizedDraft = useMemo<PlanEntryInputsValue>(() => normalizeEntryInputsValue(draft), [draft])
+  const dirty = useMemo(
+    () => JSON.stringify(normalizedDraft) !== JSON.stringify(initialBaseline),
+    [initialBaseline, normalizedDraft],
+  )
+  const requestClose = useCallback(async () => {
+    if (dirty) {
+      const discard = await confirmAction("Discard the changes to this entry's inputs?", {
+        title: 'Discard changes',
+        confirmLabel: 'Discard',
+        destructive: true,
+      })
+      if (!discard) return
+    }
+    onClose()
+  }, [dirty, onClose])
+  useModalDialog({ dialogRef, onClose: () => { void requestClose() } })
+
+  useEffect(() => {
+    if (passedScripts || !projectId) {
+      setLoadedScripts([])
+      return undefined
+    }
+    let cancelled = false
+    void listScripts(projectId)
+      .then(res => {
+        if (!cancelled) setLoadedScripts(res.scripts || [])
+      })
+      .catch(() => {
+        if (!cancelled) setLoadedScripts([])
+      })
+    return () => { cancelled = true }
+  }, [listScripts, passedScripts, projectId])
+
+  const inherited = useEffectiveInputs(projectId && scenarioId ? { project_id: projectId, scenario_id: scenarioId } : null)
+  const checked = useEffectiveInputs(
+    dirty && projectId && scenarioId
+      ? {
+          project_id: projectId,
+          scenario_id: scenarioId,
+          plan_entry: {
+            data_pools: activeBindings,
+            ...(normalizedDraft.parameter_overrides ? { parameter_overrides: normalizedDraft.parameter_overrides } : {}),
+          },
+        }
+      : null,
+    { debounceMs: 600 },
+  )
+
+  const entryScripts = useMemo(() => {
+    if (passedScripts) return passedScripts
+    const groupScriptIds = new Set((inherited.data?.groups || []).map(group => group.script_id).filter(Boolean))
+    return loadedScripts.filter(script => groupScriptIds.has(script.id))
+  }, [inherited.data?.groups, loadedScripts, passedScripts])
+
+  const hasErrorIssue = Boolean(checked.data?.issues?.some(issue => issue.severity === 'error'))
+  const hasBindingErrors = dirty && dataBindingErrors(activeBindings).length > 0
+  const applyDisabled = !canManage || hasErrorIssue || hasBindingErrors || (dirty && Boolean(inherited.error))
+
+  const apply = () => {
+    if (applyDisabled) return
+    if (!dirty) {
+      onClose()
+      return
+    }
+    onApply(normalizedDraft)
+  }
+
+  return (
+    <DialogLayer><div className="pp-modal-overlay" {...dialogBackdropProps(() => { void requestClose() })}>
+      <div ref={dialogRef} className="pp-modal pp-modal-wide" role="dialog" aria-modal="true" aria-labelledby="execution-plan-entry-inputs-title" data-testid="plan-entry-inputs-dialog">
+        <div className="pp-modal-header">
+          <h3 id="execution-plan-entry-inputs-title">Inputs · {entryLabel}</h3>
+        </div>
+        <div className="pp-modal-form">
+          <PlanEntryDataNote bindings={scenarioBindings} sequential={sequential} />
+          <InputsPanel
+            projectId={projectId}
+            layer="plan_entry"
+            inherited={inherited.data}
+            inheritedLoading={inherited.loading}
+            inheritedError={inherited.error}
+            onRetryInherited={inherited.retry}
+            bindings={draft.data_pools}
+            onBindingsChange={next => setDraft(current => ({ ...current, data_pools: next }))}
+            parameterOverrides={draft.parameter_overrides || {}}
+            onParameterOverridesChange={next => setDraft(current => ({
+              ...current,
+              parameter_overrides: overrideCount(next) > 0 ? next : undefined,
+            }))}
+            scripts={entryScripts}
+            capabilities={{ editBindings: canManage, tableChoices: ['snapshot'], editParameters: canManage }}
+            canImportRows={canManage}
+            canManageDataPools={canManageDataPools}
+            issues={checked.data?.issues}
+          />
+        </div>
+        <div className="pp-modal-actions">
+          <button type="button" className="btn btn-secondary" onClick={() => { void requestClose() }}>Cancel</button>
+          <button type="button" className="btn btn-primary" disabled={applyDisabled} onClick={apply}>Apply to entry</button>
+        </div>
+      </div>
+    </div></DialogLayer>
+  )
+}
+
 interface Props {
   projectId?: string
   canManage?: boolean
@@ -149,17 +328,14 @@ interface Props {
   onSeedConsumed?: () => void
 }
 
-// One override row is the whole binding as it will be saved. A live binding
-// is saved through the API and shown here as it was saved, not edited.
-type DataPoolDraft = ScenarioDataPoolBinding
-
 type EntryDraft = {
   scenario_id: string
   scenario_name: string
   enabled: boolean
   failure_policy: string
   timeslot_id: string
-  data_pools: DataPoolDraft[]
+  data_pools: ScenarioDataPoolBinding[]
+  parameter_overrides?: GroupParameterOverrides
   runtime_overrides?: PartialRuntimeSettingsOverride
 }
 
@@ -194,17 +370,6 @@ const emptyEntry: EntryDraft = {
   failure_policy: 'halt',
   timeslot_id: '',
   data_pools: [],
-}
-
-/** Why an override row cannot be saved ('' when it can). A live row is kept as saved. */
-function dataPoolRowProblem(row: DataPoolDraft): string {
-  if (row.access_mode === 'live') return ''
-  const pool = (row.pool_id ?? '').trim()
-  const alias = (row.alias ?? '').trim()
-  if (!pool && !alias) return 'Choose a data pool and enter an alias, or remove this override.'
-  if (!pool) return 'Choose a data pool, or remove this override.'
-  if (!alias) return 'Enter an alias, or remove this override.'
-  return ''
 }
 
 // A new plan files its runs where the workspace is, as New run does.
@@ -328,14 +493,19 @@ export default function ExecutionPlansPanel({ projectId, canManage = false, canA
   const [error, setError] = useState<string | null>(null)
   const [draft, setDraft] = useState<PlanDraft | null>(null)
   const [runtimeEntryIndex, setRuntimeEntryIndex] = useState<number | null>(null)
-  const [showPoolRowProblems, setShowPoolRowProblems] = useState(false)
-  // Timeslots and data pools are chosen by name, not typed as IDs. When they
-  // cannot be listed, the editor falls back to ID fields.
+  const [inputsEntryIndex, setInputsEntryIndex] = useState<number | null>(null)
+  const [draftNotice, setDraftNotice] = useState('')
+  // Timeslots are chosen by name, not typed as IDs. When they cannot be listed,
+  // the editor falls back to ID fields.
   const { listTimeslots } = useCapacityApi()
   const draftOpen = draft !== null
-  const dataPoolsState = useDataPools(draftOpen ? projectId : undefined)
   const [loadedTimeslots, setLoadedTimeslots] = useState<CapacityTimeslot[] | null>(null)
-  useEffect(() => { if (!draftOpen) setShowPoolRowProblems(false) }, [draftOpen])
+  useEffect(() => {
+    if (!draftOpen) {
+      setInputsEntryIndex(null)
+      setDraftNotice('')
+    }
+  }, [draftOpen])
   useEffect(() => {
     if (!draftOpen || !projectId) return undefined
     let cancelled = false
@@ -345,10 +515,9 @@ export default function ExecutionPlansPanel({ projectId, canManage = false, canA
     })
     return () => { cancelled = true }
   }, [draftOpen, listTimeslots, projectId])
-  const planReferences = useMemo<{ timeslots: CapacityTimeslot[] | null; pools: { id: string; name: string }[] | null }>(() => ({
+  const planReferences = useMemo<{ timeslots: CapacityTimeslot[] | null }>(() => ({
     timeslots: loadedTimeslots,
-    pools: !projectId || !dataPoolsState.loaded ? null : dataPoolsState.activePools.map(pool => ({ id: pool.id, name: pool.name })),
-  }), [dataPoolsState.activePools, dataPoolsState.loaded, loadedTimeslots, projectId])
+  }), [loadedTimeslots])
   const [deleteTarget, setDeleteTarget] = useState<ExecutionPlan | null>(null)
   const [runResult, setRunResult] = useState<{ plan: string; res: ExecutionPlanRunResponse; names: Record<number, string> } | null>(null)
   const [planRun, setPlanRun] = useState<{ planId: string; planName: string; run: ExecutionPlanRun | ExecutionPlanRunView } | null>(null)
@@ -386,6 +555,8 @@ export default function ExecutionPlansPanel({ projectId, canManage = false, canA
 		setDraft(null)
 		setError(null)
 		setRuntimeEntryIndex(null)
+		setInputsEntryIndex(null)
+		setDraftNotice('')
 	}, [])
 	const closeDraft = useCallback(() => runGuarded(discardDraft), [discardDraft, runGuarded])
   const closeRunResult = useCallback(() => setRunResult(null), [])
@@ -418,6 +589,9 @@ export default function ExecutionPlansPanel({ projectId, canManage = false, canA
     setLoading(false)
     setError(null)
     setDraft(null)
+    setRuntimeEntryIndex(null)
+    setInputsEntryIndex(null)
+    setDraftNotice('')
     setDeleteTarget(null)
     setRunResult(null)
     setPlanRun(null)
@@ -538,6 +712,9 @@ export default function ExecutionPlansPanel({ projectId, canManage = false, canA
       overlap_policy: blank.overlap_policy,
       entries: [{ ...emptyEntry, scenario_id: seedScenarioId, scenario_name: opt?.name || '' }],
 		}
+		setDraftNotice('')
+		setRuntimeEntryIndex(null)
+		setInputsEntryIndex(null)
 		setDraft(withPlanDraftBaseline(seeded, blank))
     onSeedConsumed?.()
   }, [seedScenarioId, canManage, scenarioOptions, onSeedConsumed, projectId, newDraft])
@@ -610,9 +787,7 @@ export default function ExecutionPlansPanel({ projectId, canManage = false, canA
     entries
       .filter(e => e.scenario_id.trim())
       .map((e, index) => {
-        const pools: ScenarioDataPoolBinding[] = e.data_pools.map(dp => dp.access_mode === 'live'
-          ? structuredClone(dp)
-          : { ...dp, pool_id: dp.pool_id.trim(), alias: dp.alias.trim() })
+        const pools = cleanEntryDataPools(e.data_pools)
         return {
           order: index,
           scenario_id: e.scenario_id.trim(),
@@ -621,6 +796,9 @@ export default function ExecutionPlansPanel({ projectId, canManage = false, canA
           failure_policy: e.failure_policy,
           timeslot_id: e.timeslot_id.trim() || undefined,
           data_pools: pools.length > 0 ? pools : undefined,
+          ...(e.parameter_overrides && overrideCount(e.parameter_overrides) > 0
+            ? { parameter_overrides: structuredClone(e.parameter_overrides) }
+            : {}),
           ...(hasPlanEntryRuntimeOverrides(e.runtime_overrides)
             ? { runtime_overrides: structuredClone(e.runtime_overrides) }
             : {}),
@@ -629,11 +807,6 @@ export default function ExecutionPlansPanel({ projectId, canManage = false, canA
 
 	const submitDraft = useCallback(async (): Promise<boolean> => {
 		if (!draft || !projectId) return false
-    if (draft.entries.some(e => e.scenario_id.trim() && e.data_pools.some(dp => dataPoolRowProblem(dp)))) {
-      setShowPoolRowProblems(true)
-      setError('Complete or remove the marked data pool overrides.')
-      return false
-    }
     const scope = { ...scopeRef.current }
     const entries = draftToEntries(draft.entries)
     setBusy(true)
@@ -649,6 +822,9 @@ export default function ExecutionPlansPanel({ projectId, canManage = false, canA
 			if (!isCurrentScope(scope)) return false
 			setPlans(current => [...current.filter(plan => plan.id !== saved.id), saved])
       setDraft(null)
+      setRuntimeEntryIndex(null)
+      setInputsEntryIndex(null)
+      setDraftNotice('')
       await load()
 			return true
     } catch (err) {
@@ -790,6 +966,9 @@ export default function ExecutionPlansPanel({ projectId, canManage = false, canA
               failure_policy: e.failure_policy || 'halt',
               timeslot_id: e.timeslot_id || '',
               data_pools: (e.data_pools || []).map(dp => dp.access_mode === 'live' ? structuredClone(dp) : { ...dp, access_mode: 'read_only' as const }),
+              ...(e.parameter_overrides && overrideCount(e.parameter_overrides) > 0
+                ? { parameter_overrides: structuredClone(e.parameter_overrides) }
+                : {}),
               ...(hasPlanEntryRuntimeOverrides(e.runtime_overrides)
                 ? { runtime_overrides: structuredClone(e.runtime_overrides) }
                 : {}),
@@ -797,6 +976,9 @@ export default function ExecutionPlansPanel({ projectId, canManage = false, canA
           : [{ ...emptyEntry }],
 		}
 		setError(null)
+		setDraftNotice('')
+		setRuntimeEntryIndex(null)
+		setInputsEntryIndex(null)
 		setDraft(withPlanDraftBaseline(fields))
   }
 
@@ -817,31 +999,18 @@ export default function ExecutionPlansPanel({ projectId, canManage = false, canA
   const updateEntry = (index: number, patch: Partial<EntryDraft>) =>
     setDraft(d => (d ? { ...d, entries: d.entries.map((e, i) => (i === index ? { ...e, ...patch } : e)) } : d))
 
-  const updatePool = (entryIdx: number, poolIdx: number, patch: Partial<DataPoolDraft>) =>
-    setDraft(d =>
-      d
-        ? {
-            ...d,
-            entries: d.entries.map((e, i) =>
-              i === entryIdx ? { ...e, data_pools: e.data_pools.map((p, j) => (j === poolIdx ? { ...p, ...patch } : p)) } : e,
-            ),
-          }
-        : d,
-    )
-
-  const addPool = (entryIdx: number) =>
-    setDraft(d =>
-      d
-        ? { ...d, entries: d.entries.map((e, i) => (i === entryIdx ? { ...e, data_pools: [...e.data_pools, { pool_id: '', alias: '', access_mode: 'read_only', selection_strategy: 'sequential' }] } : e)) }
-        : d,
-    )
-
-  const removePool = (entryIdx: number, poolIdx: number) =>
-    setDraft(d =>
-      d
-        ? { ...d, entries: d.entries.map((e, i) => (i === entryIdx ? { ...e, data_pools: e.data_pools.filter((_, j) => j !== poolIdx) } : e)) }
-        : d,
-    )
+  const changeEntryScenario = (index: number, scenarioId: string, scenarioName?: string) => {
+    const current = draft?.entries[index]
+    const hadOverrides = Boolean(current && current.scenario_id !== scenarioId && overrideCount(current.parameter_overrides) > 0)
+    updateEntry(index, {
+      scenario_id: scenarioId,
+      ...(scenarioName !== undefined ? { scenario_name: scenarioName } : {}),
+      ...(hadOverrides ? { parameter_overrides: undefined } : {}),
+    })
+    if (hadOverrides) {
+      setDraftNotice(`Parameter overrides for entry ${index + 1} were removed because its scenario changed.`)
+    }
+  }
 
   const moveEntry = (index: number, dir: -1 | 1) =>
     setDraft(d => {
@@ -953,6 +1122,9 @@ export default function ExecutionPlansPanel({ projectId, canManage = false, canA
             title={projectId ? undefined : 'Select a project to create an execution plan'}
             onClick={() => {
               setError(null)
+              setDraftNotice('')
+              setRuntimeEntryIndex(null)
+              setInputsEntryIndex(null)
               setDraft(newDraft())
             }}
           >
@@ -999,6 +1171,14 @@ export default function ExecutionPlansPanel({ projectId, canManage = false, canA
                             {' · '}
                             <span className="pp-pill pp-pill-label" title={planEntryOverridePaths(entry.runtime_overrides).join(', ') || undefined} data-testid={`plan-entry-${entry.order}-runtime-overrides-badge`}>
                               Runtime overrides
+                            </span>
+                          </>
+                        )}
+                        {((entry.data_pools?.length || 0) > 0 || overrideCount(entry.parameter_overrides) > 0) && (
+                          <>
+                            {' · '}
+                            <span className="pp-pill pp-pill-label" data-testid={`plan-entry-${entry.order}-inputs-badge`}>
+                              {entryInputsBadge({ data_pools: entry.data_pools || [], parameter_overrides: entry.parameter_overrides })}
                             </span>
                           </>
                         )}
@@ -1114,6 +1294,7 @@ export default function ExecutionPlansPanel({ projectId, canManage = false, canA
 
               <div className="pp-field">
                 <span>Entries (run order)</span>
+                {draftNotice && <p role="status" className="pp-field-help">{draftNotice}</p>}
                 <div className="pp-entry-list">
                   {/* One grid row per entry; the column names are for sight, each control is named for its entry. */}
                   <div className="pp-entry-head" aria-hidden="true">
@@ -1136,7 +1317,7 @@ export default function ExecutionPlansPanel({ projectId, canManage = false, canA
                           value={entry.scenario_id}
                           onChange={e => {
                             const opt = scenarioOptions.find(s => s.id === e.target.value)
-                            updateEntry(index, { scenario_id: e.target.value, scenario_name: opt?.name || '' })
+                            changeEntryScenario(index, e.target.value, opt?.name || '')
                           }}
                         >
                           <option value="">Choose a scenario</option>
@@ -1148,7 +1329,7 @@ export default function ExecutionPlansPanel({ projectId, canManage = false, canA
                           ))}
                         </select>
                       ) : (
-                        <input aria-label={`Entry ${index + 1} scenario ID`} value={entry.scenario_id} placeholder="scenario id" onChange={e => updateEntry(index, { scenario_id: e.target.value })} />
+                        <input aria-label={`Entry ${index + 1} scenario ID`} value={entry.scenario_id} placeholder="scenario id" onChange={e => changeEntryScenario(index, e.target.value)} />
                       )}
                       <select aria-label={`Entry ${index + 1}: if this run fails`} value={entry.failure_policy} onChange={e => updateEntry(index, { failure_policy: e.target.value })}>
                         {FAILURE_POLICY_OPTIONS.map(option => <option key={option.value} value={option.value}>{option.label}</option>)}
@@ -1190,6 +1371,22 @@ export default function ExecutionPlansPanel({ projectId, canManage = false, canA
                         >
                           Runtime settings
                         </button>
+                        {(entry.data_pools.length > 0 || overrideCount(entry.parameter_overrides) > 0) && (
+                          <span className="pp-pill pp-pill-label" data-testid={`entry-${index + 1}-inputs-badge`}>
+                            {entryInputsBadge(entry)}
+                          </span>
+                        )}
+                        <button
+                          type="button"
+                          className="btn btn-ghost btn-sm"
+                          aria-label={`Edit entry ${index + 1} inputs`}
+                          data-testid={`entry-${index + 1}-inputs`}
+                          disabled={!entry.scenario_id.trim()}
+                          title={entry.scenario_id.trim() ? undefined : 'Choose a scenario first'}
+                          onClick={() => setInputsEntryIndex(index)}
+                        >
+                          Inputs
+                        </button>
                         <label className="pp-entry-advanced-field">
                           <span>Timeslot</span>
                           {planReferences.timeslots ? (
@@ -1207,46 +1404,6 @@ export default function ExecutionPlansPanel({ projectId, canManage = false, canA
                             />
                           )}
                         </label>
-                        <div className="pp-entry-pools">
-                          <span className="pp-entry-advanced-label">Data pool overrides</span>
-                          <PlanEntryDataNote bindings={scenarioOptions?.find(option => option.id === entry.scenario_id)?.data_pools} sequential={draft.run_mode === 'sequential'} />
-                          {entry.data_pools.map((dp, di) => dp.access_mode === 'live' ? (
-                            <div className="pp-entry-pool" key={di}>
-                              <span>{liveBindingSummary(dp)}</span>
-                              <button type="button" className="btn btn-ghost btn-sm" onClick={() => removePool(index, di)} title="Remove data pool" aria-label={`Remove data pool ${di + 1} from entry ${index + 1}`}>
-                                ✕
-                              </button>
-                            </div>
-                          ) : (
-                            <div className="pp-entry-pool" key={di}>
-                              {planReferences.pools ? (
-                                <select aria-label={`Entry ${index + 1} data pool ${di + 1}`} aria-invalid={showPoolRowProblems && !dp.pool_id.trim() ? true : undefined} value={dp.pool_id} onChange={e => updatePool(index, di, { pool_id: e.target.value, pool_name: undefined })}>
-                                  <option value="">Choose a data pool</option>
-                                  {dp.pool_id && !planReferences.pools.some(pool => pool.id === dp.pool_id) && <option value={dp.pool_id}>Unknown pool ({dp.pool_id})</option>}
-                                  {planReferences.pools.map(pool => <option key={pool.id} value={pool.id}>{pool.name}</option>)}
-                                </select>
-                              ) : (
-                                <input aria-label={`Entry ${index + 1} data pool ${di + 1} ID`} aria-invalid={showPoolRowProblems && !dp.pool_id.trim() ? true : undefined} value={dp.pool_id} placeholder="pool id" onChange={e => updatePool(index, di, { pool_id: e.target.value, pool_name: undefined })} />
-                              )}
-                              <input aria-label={`Entry ${index + 1} data pool ${di + 1} alias`} aria-invalid={showPoolRowProblems && !dp.alias.trim() ? true : undefined} value={dp.alias} placeholder="alias" onChange={e => updatePool(index, di, { alias: e.target.value })} />
-                              <select
-                                aria-label={`Entry ${index + 1} data pool ${di + 1} strategy`}
-                                value={dp.selection_strategy}
-                                onChange={e => updatePool(index, di, { selection_strategy: e.target.value as ScenarioDataPoolBinding['selection_strategy'] })}
-                              >
-                                {!SNAPSHOT_STRATEGY_CHOICES.some(choice => choice.value === dp.selection_strategy) && <option value={dp.selection_strategy}>{dp.selection_strategy}</option>}
-                                {SNAPSHOT_STRATEGY_CHOICES.map(choice => <option key={choice.value} value={choice.value}>{choice.label}</option>)}
-                              </select>
-                              <button type="button" className="btn btn-ghost btn-sm" onClick={() => removePool(index, di)} title="Remove data pool" aria-label={`Remove data pool ${di + 1} from entry ${index + 1}`}>
-                                ✕
-                              </button>
-                              {showPoolRowProblems && dataPoolRowProblem(dp) && <span className="pp-entry-pool-error" role="alert">{dataPoolRowProblem(dp)}</span>}
-                            </div>
-                          ))}
-                          <button type="button" className="btn btn-ghost btn-sm" onClick={() => addPool(index)}>
-                            + Add data pool
-                          </button>
-                        </div>
                       </div>
                     </div>
                     )
@@ -1280,6 +1437,31 @@ export default function ExecutionPlansPanel({ projectId, canManage = false, canA
             setDraft(d => (d ? { ...d, entries: d.entries.map((e, i) => (i === target ? { ...e, runtime_overrides: next } : e)) } : d))
             setRuntimeEntryIndex(null)
           }}
+        />
+      )}
+      {draft && projectId && inputsEntryIndex !== null && draft.entries[inputsEntryIndex] && (
+        <PlanEntryInputsDialog
+          key={inputsEntryIndex}
+          projectId={projectId}
+          entryLabel={draft.entries[inputsEntryIndex].scenario_id ? entryScenarioName(draft.entries[inputsEntryIndex]) : `Entry ${inputsEntryIndex + 1}`}
+          scenarioId={draft.entries[inputsEntryIndex].scenario_id}
+          scenarioBindings={scenarioOptions?.find(option => option.id === draft.entries[inputsEntryIndex].scenario_id)?.data_pools}
+          sequential={draft.run_mode === 'sequential'}
+          value={{
+            data_pools: draft.entries[inputsEntryIndex].data_pools,
+            parameter_overrides: draft.entries[inputsEntryIndex].parameter_overrides,
+          }}
+          canManage={Boolean(canManage)}
+          canManageDataPools={Boolean(canAdmin || canManage)}
+          onApply={next => {
+            const target = inputsEntryIndex
+            updateEntry(target, {
+              data_pools: next.data_pools,
+              parameter_overrides: next.parameter_overrides,
+            })
+            setInputsEntryIndex(null)
+          }}
+          onClose={() => setInputsEntryIndex(null)}
         />
       )}
 

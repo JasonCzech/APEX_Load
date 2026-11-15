@@ -20,7 +20,8 @@ import { Fragment, useCallback, useEffect, useLayoutEffect, useMemo, useRef, use
 import { createPortal, flushSync } from 'react-dom'
 import LoadPlanChart from './LoadPlanChart'
 import { LOAD_PLAN_COLORS } from './loadPlanSteps'
-import { Application, ApplicationRepository, CapacityTimeslot, DashboardAuthEffectiveAccessResource, DashboardScheduleDefaultsSettings, DraftCapacityEstimate, DynatraceConnection, ELKConnection, GeneratorAssignmentSettings, LaunchPreflightResponse, Release, RuntimeSettingsOverride, ScenarioSchedule, ScenarioScheduleOccurrence, ScenarioScheduleWindow, StoredScenario, SystemInventoryGenerator, TestSummary } from '../types'
+import { Application, ApplicationRepository, CapacityTimeslot, DashboardAuthEffectiveAccessResource, DashboardScheduleDefaultsSettings, DraftCapacityEstimate, DynatraceConnection, ELKConnection, GeneratorAssignmentSettings, LaunchPreflightResponse, Release, RuntimeSettingsOverride, ScenarioDataPoolBinding, ScenarioSchedule, ScenarioScheduleOccurrence, ScenarioScheduleWindow, StoredScenario, SystemInventoryGenerator, TestSummary } from '../types'
+import type { EffectiveInputsRequest, GroupParameterOverrides } from '../types/inputs'
 import { useApi } from '../hooks/useApi'
 import { useProject } from '../hooks/useProject'
 import { isEffectiveOperationAllowed } from '../utils/authAccessUtils'
@@ -52,8 +53,11 @@ import {
 import ErrorDiagnostic from './ErrorDiagnostic'
 import PageViewToggle from './PageViewToggle'
 import GroupPlacementEditor from './GroupPlacementEditor'
+import InputsPanel from './InputsPanel'
+import { groupOverridesFor, overrideCount } from './inputsModel'
+import { useEffectiveInputs } from './useEffectiveInputs'
 import { CronBuilder } from './ScheduleCronBuilder'
-import { describeDataBinding } from './scenarioDataBindingModel'
+import { dataBindingErrors, describeDataBinding, isUntouchedDataBinding } from './scenarioDataBindingModel'
 import { useDataPools } from './useDataPools'
 import { ScheduleClockChanges, ScheduleCurrentUtc, ScheduleNextRuns, type SchedulePreviewState } from './ScheduleCadenceFields'
 import TimezoneSelect from './ux/TimezoneSelect'
@@ -173,6 +177,41 @@ interface Props {
 
 // The fields the launch blockers link to.
 type LaunchField = 'application' | 'release' | 'scenario' | 'monitoring'
+
+const EMPTY_DATA_BINDINGS: ScenarioDataPoolBinding[] = []
+
+function cleanRunDataBindings(bindings: ScenarioDataPoolBinding[]): ScenarioDataPoolBinding[] {
+  return bindings
+    .filter(binding => !isUntouchedDataBinding(binding))
+    .map(binding => (
+      binding.access_mode === 'live'
+        ? structuredClone(binding)
+        : { ...binding, pool_id: binding.pool_id.trim(), alias: binding.alias.trim() }
+    ))
+}
+
+// The create endpoint replaces scenario bindings when data_pools is sent, so
+// send the merged scenario + run bindings only when the run changes or adds one.
+function mergeRunDataBindings(
+  scenarioBindings: ScenarioDataPoolBinding[] | undefined,
+  runBindings: ScenarioDataPoolBinding[],
+): ScenarioDataPoolBinding[] | undefined {
+  const changed = cleanRunDataBindings(runBindings)
+  if (changed.length === 0) return undefined
+  return [
+    ...(scenarioBindings || [])
+      .filter(binding => !changed.some(next => next.alias.trim().toLowerCase() === binding.alias.trim().toLowerCase()))
+      .map(binding => {
+        const clean: ScenarioDataPoolBinding = { ...binding }
+        delete clean.id
+        delete clean.scenario_id
+        delete clean.created_at
+        delete clean.updated_at
+        return clean
+      }),
+    ...changed,
+  ]
+}
 
 function createRequestedTestID(): string {
   const cryptoSource = globalThis.crypto
@@ -896,6 +935,7 @@ export default function NewTestPage({ activeApplication: workspaceApplication, a
   const [defaultEditDraft, setDefaultEditDraft] = useState<RunDefaultEditDraft>({ value: '', pacingType: '', pacingAmount: '', thinkIgnore: false })
   const [defaultSaveNotice, setDefaultSaveNotice] = useState('')
   const [groupRunOverrides, setGroupRunOverrides] = useState<Record<string, GroupRunOverride>>({})
+  const [runDataPools, setRunDataPools] = useState<ScenarioDataPoolBinding[]>([])
   const [editingGroupKey, setEditingGroupKey] = useState<string | null>(null)
   const [groupEditDraft, setGroupEditDraft] = useState<GroupEditDraft>(() => emptyGroupEditDraft())
   const [groupSaveNotice, setGroupSaveNotice] = useState('')
@@ -936,6 +976,7 @@ export default function NewTestPage({ activeApplication: workspaceApplication, a
   const newTestDirtyRef = useRef(false)
   const runDefaultOverridesRef = useRef(runDefaultOverrides)
   const groupRunOverridesRef = useRef(groupRunOverrides)
+  const runDataPoolsRef = useRef(runDataPools)
   const saveDraftRef = useRef<() => boolean>(() => false)
   const [savedDraft, setSavedDraft] = useState<NewTestDraft | null>(null)
   const [restoreDraft, setRestoreDraft] = useState<NewTestDraft | null>(null)
@@ -961,6 +1002,7 @@ export default function NewTestPage({ activeApplication: workspaceApplication, a
   activeScenarioIDRef.current = scenarioId
   runDefaultOverridesRef.current = runDefaultOverrides
   groupRunOverridesRef.current = groupRunOverrides
+  runDataPoolsRef.current = runDataPools
   const runDefaultDialogRef = useRef<HTMLDivElement>(null)
   const runGroupDialogRef = useRef<HTMLDivElement>(null)
 
@@ -1129,8 +1171,10 @@ export default function NewTestPage({ activeApplication: workspaceApplication, a
     const emptyDefaults = buildEmptyRunDefaultOverrides()
     runDefaultOverridesRef.current = emptyDefaults
     groupRunOverridesRef.current = {}
+    runDataPoolsRef.current = []
     setRunDefaultOverrides(emptyDefaults)
     setGroupRunOverrides({})
+    setRunDataPools([])
     setEditingDefaultKey(null)
     setEditingGroupKey(null)
     setDefaultSaveNotice('')
@@ -1472,13 +1516,109 @@ export default function NewTestPage({ activeApplication: workspaceApplication, a
       disabled: false,
     }
   }, [editingGroup, editingGroupKey, groupEditPartialRuntime, groupRunOverrides, runDefaultOverrides, scenario])
+  const orderedGroups = useMemo(
+    () => (scenario ? [...scenario.scripts].sort((a, b) => a.order - b.order) : []),
+    [scenario],
+  )
+  const runInputsRequest = useMemo<EffectiveInputsRequest | null>(() => (
+    scenario && activeProjectID
+      ? { project_id: activeProjectID, scenario_id: scenario.id }
+      : null
+  ), [activeProjectID, scenario])
+  const runInputs = useEffectiveInputs(runInputsRequest)
+  // Panel keys are the server's group names; run overrides are keyed by groupOverrideKey.
+  const runParameterOverrides = useMemo<GroupParameterOverrides>(() => {
+    const groups = runInputs.data?.groups || orderedGroups.map((group, index) => ({
+      name: group.name || group.script_name || `Group ${index + 1}`,
+      group_index: index,
+    }))
+    return Object.fromEntries(groups.flatMap(group => {
+      const scenarioGroup = orderedGroups[group.group_index]
+      const overrides = scenarioGroup && groupRunOverrides[groupOverrideKey(scenarioGroup)]?.parameter_overrides
+      return overrides && Object.keys(overrides).length > 0 ? [[group.name, overrides]] : []
+    }))
+  }, [groupRunOverrides, orderedGroups, runInputs.data])
+  const updateRunParameterOverrides = useCallback((next: GroupParameterOverrides) => {
+    const updated = { ...groupRunOverridesRef.current }
+    const groups = runInputs.data?.groups || orderedGroups.map((group, index) => ({
+      name: group.name || group.script_name || `Group ${index + 1}`,
+      group_index: index,
+    }))
+    for (const group of groups) {
+      const scenarioGroup = orderedGroups[group.group_index]
+      if (!scenarioGroup) continue
+      const key = groupOverrideKey(scenarioGroup)
+      const overrides = groupOverridesFor(next, group.name) ?? next[group.name]
+      const candidate: GroupRunOverride = {
+        ...updated[key],
+        parameter_overrides: overrides && Object.keys(overrides).length > 0 ? overrides : undefined,
+      }
+      if (hasGroupOverrideValues(candidate)) {
+        updated[key] = candidate
+      } else {
+        delete updated[key]
+      }
+    }
+    groupRunOverridesRef.current = updated
+    setGroupRunOverrides(updated)
+  }, [orderedGroups, runInputs.data])
+  const handleRunDataPoolsChange = useCallback((next: ScenarioDataPoolBinding[]) => {
+    runDataPoolsRef.current = next
+    setRunDataPools(next)
+  }, [])
+  const activeRunBindings = useMemo(() => cleanRunDataBindings(runDataPools), [runDataPools])
+  const runInputsDirty = activeRunBindings.length > 0 || overrideCount(runParameterOverrides) > 0
+  const runInputsCheckRequest = useMemo<EffectiveInputsRequest | null>(() => (
+    scenario && activeProjectID && runInputsDirty
+      ? {
+          project_id: activeProjectID,
+          scenario_id: scenario.id,
+          run: {
+            data_pools: activeRunBindings,
+            ...(overrideCount(runParameterOverrides) > 0 ? { parameter_overrides: runParameterOverrides } : {}),
+          },
+        }
+      : null
+  ), [activeProjectID, activeRunBindings, runInputsDirty, runParameterOverrides, scenario])
+  const runInputsCheck = useEffectiveInputs(runInputsCheckRequest, { debounceMs: 600 })
+  const scenarioScriptList = useMemo<StoredScript[]>(() => {
+    if (!scenario) return []
+    const byId = new Map(assignmentScripts.map(script => [script.id, script]))
+    return scenario.scripts.map(group => byId.get(group.script_id) || ({
+      id: group.script_id,
+      name: group.script_name || group.name || group.script_id,
+      protocol: group.protocol || '',
+      version: '',
+      created_at: '',
+    } as StoredScript))
+  }, [assignmentScripts, scenario])
+  const runInputsSummary = useMemo(() => {
+    if (!runInputsDirty) return "Using the scenario's data and parameters"
+    const paramCount = overrideCount(runParameterOverrides)
+    return [
+      activeRunBindings.length ? `${activeRunBindings.length} data binding${activeRunBindings.length === 1 ? '' : 's'} changed` : '',
+      paramCount ? `${paramCount} parameter override${paramCount === 1 ? '' : 's'}` : '',
+    ].filter(Boolean).join(' · ')
+  }, [activeRunBindings.length, runInputsDirty, runParameterOverrides])
+  const effectiveRunBindings = useMemo(
+    () => mergeRunDataBindings(scenario?.data_pools, runDataPools),
+    [runDataPools, scenario?.data_pools],
+  )
   // The readiness review judges the scenario as this run will launch it: the
   // run's defaults and each group's run overrides laid over the stored ones.
   const readinessScenario = useMemo(() => scenario && {
     ...scenario,
+    data_pools: effectiveRunBindings || scenario.data_pools,
     runtime_settings: buildRuntimeSettingsForRun(scenario, runDefaultOverrides) || scenario.runtime_settings,
-    scripts: scenario.scripts.map(group => ({ ...group, runtime_settings: mergeRuntimeSettingsForRun(group.runtime_settings, groupRunOverrides[groupOverrideKey(group)]?.runtime_settings) })),
-  }, [groupRunOverrides, runDefaultOverrides, scenario])
+    scripts: scenario.scripts.map(group => {
+      const override = groupRunOverrides[groupOverrideKey(group)]
+      return {
+        ...group,
+        runtime_settings: mergeRuntimeSettingsForRun(group.runtime_settings, override?.runtime_settings),
+        ...(override?.parameter_overrides ? { parameter_overrides: override.parameter_overrides } : {}),
+      }
+    }),
+  }, [effectiveRunBindings, groupRunOverrides, runDefaultOverrides, scenario])
   // continue_on_error has a scenario-level policy the other error-handling
   // booleans do not: it is enabled unless a layer explicitly disables it. Naming
   // the inherit option "Script default" there would promise a fallback the run
@@ -1613,16 +1753,18 @@ export default function NewTestPage({ activeApplication: workspaceApplication, a
   const groupOverridesCount = useMemo(() => groupOverrideCount(groupRunOverrides), [groupRunOverrides])
   const runOverridesCount = useMemo(() => runDefaultCards.filter(card => card.isOverridden).length + groupOverridesCount, [groupOverridesCount, runDefaultCards])
   // Pool names for the launch review's description of each data binding.
-  const scenarioPoolIds = useMemo(() => [...new Set((scenario?.data_pools || []).map(binding => binding.pool_id).filter(Boolean))].join(','), [scenario?.data_pools])
+  const displayedRunBindings = effectiveRunBindings || scenario?.data_pools || EMPTY_DATA_BINDINGS
+  const scenarioPoolIds = useMemo(() => [...new Set(displayedRunBindings.map(binding => binding.pool_id).filter(Boolean))].join(','), [displayedRunBindings])
   const dataPoolsState = useDataPools(scenarioPoolIds ? activeProjectID : undefined)
   const launchSummaryItems = useMemo(() => {
     const capacityAdvisory = immediatePreflight?.capacity_advisory || draftEstimate?.capacity_advisory
-    const bindingSummaries = (scenario?.data_pools || []).map(binding => describeDataBinding(binding, dataPoolsState.nameOf))
+    const bindingSummaries = displayedRunBindings.map(binding => describeDataBinding(binding, dataPoolsState.nameOf))
     const dataPoolValue = !scenario
       ? 'None'
       : bindingSummaries.length
         ? bindingSummaries.map(item => item.text).join('; ')
         : 'None'
+    const paramOverrideCount = overrideCount(runParameterOverrides)
     // Both sources of an estimate failed: say so instead of "pending" forever.
     const estimateUnavailable = estimateFailed && !immediatePreflight && Boolean(immediatePreflightError)
     const launchConflict = firstLaunchConflict(immediatePreflight)
@@ -1661,6 +1803,7 @@ export default function NewTestPage({ activeApplication: workspaceApplication, a
       { label: 'Run Overrides', value: formatCount(runOverridesCount, 'override') },
       { label: 'Host Placement', value: groupPlacementSummary(groupRunOverrides, scenario?.scripts) },
       { label: 'Data pools', value: dataPoolValue, tone: bindingSummaries.some(item => item.writesBack) ? 'warning' : 'normal' },
+      { label: 'Parameter overrides', value: paramOverrideCount ? formatCount(paramOverrideCount, 'override') : 'None' },
       { label: 'Capacity estimate', value: capacityValue, tone: capacityAdvisory?.requires_override ? 'warning' : 'normal' },
       { label: 'Estimated bottleneck', value: bottleneckValue, tone: capacityAdvisory?.requires_override ? 'warning' : 'normal' },
       { label: 'Preflight Decision', value: formatLaunchDecision(immediatePreflight, immediatePreflightLoading), tone: launchBlocked ? 'warning' : 'normal' },
@@ -1668,7 +1811,7 @@ export default function NewTestPage({ activeApplication: workspaceApplication, a
       { label: 'Conflicts', value: formatLaunchConflicts(immediatePreflight), tone: launchConflict ? 'warning' : 'normal' },
       { label: 'Next Blocking Event', value: formatNextBlockingEvent(immediatePreflight), tone: launchBlocked ? 'warning' : 'normal' },
     ]
-  }, [canManageTests, dataPoolsState.nameOf, effectiveAccessError, effectiveAccessLoaded, estimateCheckedAt, preflightCheckedAt, draftEstimate?.capacity_advisory, effectiveRunDuration, effectiveScenarioGroups.length, estimateFailed, estimateLoading, groupRunOverrides, immediatePreflight, immediatePreflightError, immediatePreflightLoading, protocols, release?.name, runName, runOverridesCount, scenario, totalVUsers])
+  }, [canManageTests, dataPoolsState.nameOf, displayedRunBindings, effectiveAccessError, effectiveAccessLoaded, estimateCheckedAt, preflightCheckedAt, draftEstimate?.capacity_advisory, effectiveRunDuration, effectiveScenarioGroups.length, estimateFailed, estimateLoading, groupRunOverrides, immediatePreflight, immediatePreflightError, immediatePreflightLoading, protocols, release?.name, runName, runOverridesCount, runParameterOverrides, scenario, totalVUsers])
   const readiness = useMemo(() => {
     const checks: Array<{ label: string; ready: boolean; field: LaunchField }> = [
       { label: activeApplication ? `Application: ${activeApplication.name}` : 'Select an application', ready: !!activeApplication, field: 'application' },
@@ -1686,6 +1829,9 @@ export default function NewTestPage({ activeApplication: workspaceApplication, a
     [effectiveScenarioGroups, scenario, timeslotValidationError],
   )
   const monitorRuleValidationError = monitorEditorError || validateGoalConfig({ monitor_rules: monitorRules ?? scenario?.goal_config?.monitor_rules })
+  const hasRunInputsErrorIssue = Boolean(runInputsCheck.data?.issues?.some(issue => issue.severity === 'error'))
+  const hasRunDataBindingError = dataBindingErrors(activeRunBindings).length > 0
+  const hasRunInputProblem = hasRunInputsErrorIssue || hasRunDataBindingError
   // The first reasons a launch is unavailable, shown beside the disabled
   // launch buttons instead of leaving them silently greyed out. One the user
   // can fix on this page links to its field.
@@ -1699,6 +1845,7 @@ export default function NewTestPage({ activeApplication: workspaceApplication, a
     ...(elasticMonitorConflict ? [{ label: 'Resolve the Elastic capture conflict', field: 'monitoring' as const }] : []),
     ...(captureNeedsReview ? [{ label: 'Review the telemetry capture selection', field: 'monitoring' as const }] : []),
     ...(traceContextNeedsReview ? [{ label: 'Fix the trace context settings', field: 'monitoring' as const }] : []),
+    ...(hasRunInputProblem ? [{ label: 'Fix the run inputs' }] : []),
   ]
   const monitoringNeedsReview = elasticMonitorConflict || Boolean(monitorRuleValidationError) || captureNeedsReview || traceContextNeedsReview
   const monitorRuleCount = (monitorRules ?? scenario?.goal_config?.monitor_rules ?? []).length
@@ -1728,14 +1875,16 @@ export default function NewTestPage({ activeApplication: workspaceApplication, a
     const target = field === 'application' ? applicationSelectRef.current : showNewRelease ? newReleaseInputRef.current : releaseSelectRef.current
     target?.focus()
   }
-  const canLaunch = !elasticMonitorConflict && !monitorRuleValidationError && !scenario?.archived_at && archivedDependencies.length === 0 && readiness.every(item => item.ready) && !creating && canManageTests && !runSetupValidationError && !captureNeedsReview && !traceContextNeedsReview && !analysisPolicyProblem
+  const canLaunch = !elasticMonitorConflict && !monitorRuleValidationError && !scenario?.archived_at && archivedDependencies.length === 0 && readiness.every(item => item.ready) && !creating && canManageTests && !runSetupValidationError && !captureNeedsReview && !traceContextNeedsReview && !analysisPolicyProblem && !hasRunInputProblem
   const buildCurrentRunCreatePayload = useCallback((
     currentRunDefaults: RunDefaultOverrides,
     currentGroupOverrides: Record<string, GroupRunOverride>,
+    currentRunDataPools: ScenarioDataPoolBinding[],
   ) => {
     if (!scenario || !activeApplication) return null
     const runtimeSettings = buildRuntimeSettingsForRun(scenario, currentRunDefaults)
     const groupPayloads = buildGroupsForRunPayload(scenario, currentGroupOverrides)
+    const runBindingsPayload = mergeRunDataBindings(scenario.data_pools, currentRunDataPools)
     const duration = getEffectiveRunDuration(scenario, currentRunDefaults)
     return {
       name: runName.trim() || scenario.name,
@@ -1747,6 +1896,7 @@ export default function NewTestPage({ activeApplication: workspaceApplication, a
       project_id: activeProject?.id,
       ...(runtimeSettings !== undefined ? { runtime_settings: runtimeSettings } : {}),
       ...(groupPayloads ? { groups: groupPayloads } : {}),
+      ...(runBindingsPayload ? { data_pools: runBindingsPayload } : {}),
       ...(hasOwnKey(currentRunDefaults, 'script_shakeout') ? { script_shakeout: Boolean(currentRunDefaults.script_shakeout) } : {}),
       ...(hasOwnKey(currentRunDefaults, 'resource_baseline') ? { resource_baseline: Boolean(currentRunDefaults.resource_baseline) } : {}),
       ...(elkConnectionId ? { elk_capture: { connection_id: elkConnectionId } } : {}),
@@ -1758,8 +1908,8 @@ export default function NewTestPage({ activeApplication: workspaceApplication, a
     }
   }, [activeApplication, activeProject?.id, dynatraceConnectionId, elkConnectionId, monitorBindings, monitorRules, releaseId, runName, scenario, traceContext, analysisPolicySelections])
   const runCreatePayload = useMemo(
-    () => buildCurrentRunCreatePayload(runDefaultOverrides, groupRunOverrides),
-    [buildCurrentRunCreatePayload, groupRunOverrides, runDefaultOverrides],
+    () => buildCurrentRunCreatePayload(runDefaultOverrides, groupRunOverrides, runDataPools),
+    [buildCurrentRunCreatePayload, groupRunOverrides, runDataPools, runDefaultOverrides],
   )
   const enteredScheduledStartISO = useMemo(() => datetimeLocalToISO(scheduledStartLocal), [scheduledStartLocal])
   // A start in the past is reported beside the field; it is never sent to
@@ -1951,11 +2101,16 @@ export default function NewTestPage({ activeApplication: workspaceApplication, a
     if (captureNeedsReview) { setError('Review the unavailable capture connection, retry, or explicitly turn capture off before launching.'); return false }
     if (traceContextNeedsReview) { setError('Fix the trace context origins, or turn trace context off, before launching.'); return false }
     if (analysisPolicyProblem) { setError(analysisPolicyProblem); return false }
+    if (hasRunInputProblem) {
+      setError(runInputsCheck.data?.issues?.find(issue => issue.severity === 'error')?.message || dataBindingErrors(activeRunBindings)[0] || 'Fix the run inputs before launching.')
+      return false
+    }
     if (creatingRef.current) return false
     const navigate = options.navigate ?? true
     const currentRunDefaults = runDefaultOverridesRef.current
     const currentGroupOverrides = groupRunOverridesRef.current
-    const currentRunCreatePayload = buildCurrentRunCreatePayload(currentRunDefaults, currentGroupOverrides)
+    const currentRunDataPools = runDataPoolsRef.current
+    const currentRunCreatePayload = buildCurrentRunCreatePayload(currentRunDefaults, currentGroupOverrides, currentRunDataPools)
     const currentEffectiveGroups = buildEffectiveScenarioGroups(scenario, currentGroupOverrides)
     const currentRunSetupValidationError = timeslotValidationError || validateRunSetup(scenario, currentEffectiveGroups)
     if (!canManageTests) {
@@ -2202,6 +2357,7 @@ export default function NewTestPage({ activeApplication: workspaceApplication, a
     const emptyDefaults = buildEmptyRunDefaultOverrides()
     runDefaultOverridesRef.current = emptyDefaults
     groupRunOverridesRef.current = {}
+    runDataPoolsRef.current = []
     runNameEditedRef.current = false
     setRunName(scenario?.name || '')
     releaseChosenRef.current = false
@@ -2210,6 +2366,7 @@ export default function NewTestPage({ activeApplication: workspaceApplication, a
     setShowNewRelease(false)
     setRunDefaultOverrides(emptyDefaults)
     setGroupRunOverrides({})
+    setRunDataPools([])
     setEditingDefaultKey(null)
     setEditingGroupKey(null)
     setDefaultSaveNotice('')
@@ -2246,6 +2403,7 @@ export default function NewTestPage({ activeApplication: workspaceApplication, a
     runNameDirty
     || releaseDirty
     || runOverridesCount > 0
+    || activeRunBindings.length > 0
     || selectedTimeslotId
     || elkConnectionId
 	|| dynatraceConnectionId
@@ -3109,8 +3267,10 @@ export default function NewTestPage({ activeApplication: workspaceApplication, a
     if (restoreDraft.projectId !== activeProjectID || restoreDraft.applicationId !== activeApplication?.id) return
     runDefaultOverridesRef.current = restoreDraft.runDefaultOverrides
     groupRunOverridesRef.current = restoreDraft.groupRunOverrides
+    runDataPoolsRef.current = []
     setRunDefaultOverrides(restoreDraft.runDefaultOverrides)
     setGroupRunOverrides(restoreDraft.groupRunOverrides)
+    setRunDataPools([])
     setNewReleaseName(restoreDraft.newReleaseName)
     setShowNewRelease(restoreDraft.showNewRelease)
     runNameEditedRef.current = true
@@ -3990,6 +4150,33 @@ export default function NewTestPage({ activeApplication: workspaceApplication, a
               )}
             </section>
           </div>
+
+          {scenario && pageMode !== 'schedules' && (
+            <details className="new-test-step new-test-inputs" aria-label="Run inputs">
+              <summary>
+                <span>Inputs</span>
+                <small>{runInputsSummary}</small>
+              </summary>
+              <InputsPanel
+                projectId={activeProjectID}
+                layer="run"
+                inherited={runInputs.data}
+                inheritedLoading={runInputs.loading}
+                inheritedError={runInputs.error}
+                onRetryInherited={runInputs.retry}
+                bindings={runDataPools}
+                onBindingsChange={handleRunDataPoolsChange}
+                parameterOverrides={runParameterOverrides}
+                onParameterOverridesChange={updateRunParameterOverrides}
+                scripts={scenarioScriptList}
+                capabilities={{ editBindings: canManageTests, tableChoices: ['snapshot', 'run', 'project'], editParameters: canManageTests }}
+                canImportRows={false}
+                canManageDataPools={false}
+                disabled={creating}
+                issues={runInputsCheck.data?.issues}
+              />
+            </details>
+          )}
 
           {readinessScenario && <NewTestReadiness scenario={readinessScenario} projectId={activeProjectID} summary />}
         </div>

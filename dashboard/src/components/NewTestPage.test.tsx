@@ -12,6 +12,8 @@ import { readNewTestDraft, saveNewTestDraft } from './newTestDraft'
 import { persistNewTestQueueAttempt } from './newTestQueueAttempt'
 import { NavigationGuardProvider } from '../hooks/NavigationGuardRoot'
 import { useNavigationGuardRunner } from '../hooks/NavigationGuardProvider'
+import { invalidateDataPools } from './useDataPools'
+import type { EffectiveInputsResponse } from '../types/inputs'
 
 ;(globalThis as typeof globalThis & { IS_REACT_ACT_ENVIRONMENT?: boolean }).IS_REACT_ACT_ENVIRONMENT = true
 
@@ -41,6 +43,9 @@ const apiMock = {
   listTimeslots: vi.fn(),
   bindTimeslot: vi.fn(),
   listDataPools: vi.fn(),
+  getDataPool: vi.fn(),
+  getScenarioEffectiveInputs: vi.fn(),
+  listProjectLiveTables: vi.fn(),
 }
 const projectMock = vi.hoisted(() => ({
   activeProject: { id: 'project-1', name: 'Checkout', created_at: '', updated_at: '' } as {
@@ -79,6 +84,29 @@ vi.mock('../hooks/useProject', () => ({
   useProject: () => ({
     activeProject: projectMock.activeProject,
   }),
+}))
+
+vi.mock('./dslParameterCatalog', () => ({
+  useDslParameterCatalog: () => ({
+    catalog: {
+      types: [{ type: 'list', label: 'Custom list', description: 'List values' }],
+      fields: [{ name: 'selection', label: 'Selection', description: 'Row selection', kind: 'enum', group: 'selection', types: ['list'], overridable: true }],
+      data_source_fields: [],
+    },
+    status: 'ready' as const,
+    retry: vi.fn(),
+  }),
+  parameterTypeMeta: (type: string) => (type === 'list' ? { type: 'list', label: 'Custom list' } : null),
+}))
+
+vi.mock('./ParameterForm', () => ({
+  default: (props: { onChange: (delta: Record<string, unknown>) => void }) => (
+    <div data-testid="mock-parameter-form">
+      <button type="button" onClick={() => props.onChange({ selection: 'unique' })}>
+        stub change
+      </button>
+    </div>
+  ),
 }))
 
 vi.mock('recharts', () => ({
@@ -155,6 +183,9 @@ describe('NewTestPage', () => {
     apiMock.listApplications.mockResolvedValue({ applications: [{ id: 'app-1', name: 'ACC', project_id: 'project-1' }] })
     apiMock.listScripts.mockResolvedValue({ scripts: [] })
     apiMock.listDataPools.mockResolvedValue({ data_pools: [{ id: 'pool-customers', name: 'Customers' }], count: 1 })
+    apiMock.getDataPool.mockResolvedValue({ rows: [], total: 0 })
+    apiMock.listProjectLiveTables.mockResolvedValue({ tables: [] })
+    apiMock.getScenarioEffectiveInputs.mockResolvedValue({ editable: true, groups: [] } satisfies EffectiveInputsResponse)
     apiMock.listReleases.mockResolvedValue({ releases: [{ id: 'release-1', name: 'PI29', application_id: 'app-1' }] })
     apiMock.listScenarios.mockResolvedValue({
       scenarios: [
@@ -498,6 +529,8 @@ describe('NewTestPage', () => {
       root.unmount()
     })
     container.remove()
+    document.querySelectorAll('.ux-dialog-layer').forEach(node => node.remove())
+    invalidateDataPools('project-1')
     consoleErrorSpy.mockRestore()
     window.localStorage.clear()
     window.sessionStorage.clear()
@@ -5176,7 +5209,7 @@ describe('NewTestPage', () => {
     // New Test shows the review once, folded to a one-line summary.
     expect(review.tagName).toBe('DETAILS')
     expect((review as HTMLDetailsElement).open).toBe(false)
-    expect(review.querySelector('summary')?.textContent).toBe('Run readiness1 script · no response-time SLA · no data pools')
+    expect(review.querySelector('summary')?.textContent).toBe('Run readiness1 script · no response-time SLA · no data bindings')
   })
 
   it('folds capture options under Monitoring for this run and keeps archive and history in More', async () => {
@@ -5386,6 +5419,211 @@ describe('NewTestPage', () => {
       analysis_policy_selections: {},
       expected_revision: 4,
     }))
+  })
+
+  it('run inputs feed the create request', async () => {
+    const catalog = await apiMock.listScenarios('project-1')
+    apiMock.listScenarios.mockResolvedValue({
+      ...catalog,
+      scenarios: catalog.scenarios.map((scenario: Record<string, unknown>) => ({
+        ...scenario,
+        data_pools: [
+          { id: 'bind-1', scenario_id: 'scenario-1', alias: 'users', pool_id: 'pool-old', access_mode: 'read_only', selection_strategy: 'sequential' },
+          { id: 'bind-2', scenario_id: 'scenario-1', alias: 'orders', pool_id: 'pool-orders', access_mode: 'read_only', selection_strategy: 'unique' },
+        ],
+      })),
+    })
+    apiMock.listDataPools.mockResolvedValue({
+      data_pools: [
+        { id: 'pool-old', name: 'Old Users', columns: ['email'] },
+        { id: 'pool-customers', name: 'Customers', columns: ['email'] },
+        { id: 'pool-orders', name: 'Orders', columns: ['id'] },
+      ],
+      count: 3,
+    })
+    apiMock.getScenarioEffectiveInputs.mockResolvedValue({
+      editable: true,
+      groups: [
+        {
+          name: 'Checkout',
+          group_index: 0,
+          script_id: 'script-1',
+          script_name: 'Checkout Script',
+          data: [
+            {
+              alias: 'users',
+              columns: ['email'],
+              available_columns: ['email'],
+              source: 'data_pool',
+              pool_id: 'pool-old',
+              pool_name: 'Old Users',
+              replaces_script_source: true,
+              layer: 'scenario',
+              strategy: 'sequential',
+            },
+          ],
+          parameters: [
+            {
+              name: 'user',
+              script: { name: 'user', type: 'list', values: ['alice', 'bob'], selection: 'sequential' },
+              effective: { name: 'user', type: 'list', values: ['alice', 'bob'], selection: 'sequential' },
+              overridden_fields: {},
+            },
+          ],
+        },
+      ],
+    } satisfies EffectiveInputsResponse)
+
+    await renderAuditPage()
+    const inputsSection = container.querySelector('.new-test-inputs') as HTMLElement
+    await act(async () => {
+      inputsSection.querySelector<HTMLElement>('summary')?.click()
+    })
+    await flushPromises()
+
+    await act(async () => {
+      inputsSection.querySelector<HTMLButtonElement>('button[aria-label="Edit user"]')?.click()
+    })
+    await flushPromises()
+    const overrideDialog = document.querySelector('[data-testid="mock-parameter-form"]')?.closest('[role="dialog"]') as HTMLElement
+    await act(async () => {
+      Array.from(overrideDialog.querySelectorAll<HTMLButtonElement>('button')).find(button => button.textContent === 'stub change')?.click()
+    })
+    await flushPromises()
+    await act(async () => {
+      Array.from(overrideDialog.querySelectorAll<HTMLButtonElement>('button')).find(button => button.textContent === 'Apply')?.click()
+    })
+    await flushPromises()
+
+    await act(async () => {
+      inputsSection.querySelector<HTMLButtonElement>('button[aria-label="Bind users"]')?.click()
+    })
+    await flushPromises()
+    const poolSelect = Array.from(inputsSection.querySelectorAll('label'))
+      .find(label => label.querySelector('span')?.textContent === 'Data pool')
+      ?.querySelector('select') as HTMLSelectElement
+    await act(async () => {
+      setSelectValue(poolSelect, 'pool-customers')
+    })
+    await selectLaunchRelease()
+    await act(async () => {
+      await new Promise(resolve => window.setTimeout(resolve, 650))
+    })
+    await flushPromises()
+
+    await act(async () => {
+      auditButton('Start now')?.click()
+    })
+    await flushPromises()
+
+    expect(apiMock.createTest).toHaveBeenCalledTimes(1)
+    const createPayload = apiMock.createTest.mock.calls[0][0] as {
+      data_pools?: Array<{ alias: string; pool_id: string }>
+      groups?: Array<{ script_id?: string; parameter_overrides?: unknown }>
+    }
+    expect(createPayload.data_pools).toHaveLength(2)
+    expect(createPayload.data_pools).toEqual(expect.arrayContaining([
+      expect.objectContaining({ alias: 'orders', pool_id: 'pool-orders' }),
+      expect.objectContaining({ alias: 'users', pool_id: 'pool-customers' }),
+    ]))
+    expect(createPayload.groups).toEqual([
+      expect.objectContaining({
+        script_id: 'script-1',
+        parameter_overrides: { user: { selection: 'unique' } },
+      }),
+    ])
+  })
+
+  it('a blocking input issue disables launch', async () => {
+    const baseResponse: EffectiveInputsResponse = {
+      editable: true,
+      groups: [
+        {
+          name: 'Checkout',
+          group_index: 0,
+          script_id: 'script-1',
+          script_name: 'Checkout Script',
+          data: [],
+          parameters: [
+            {
+              name: 'user',
+              script: { name: 'user', type: 'list', values: ['alice', 'bob'], selection: 'sequential' },
+              effective: { name: 'user', type: 'list', values: ['alice', 'bob'], selection: 'sequential' },
+              overridden_fields: {},
+            },
+          ],
+        },
+      ],
+    }
+    apiMock.getScenarioEffectiveInputs.mockImplementation((req: { run?: unknown }) => Promise.resolve(
+      req.run
+        ? {
+            ...baseResponse,
+            issues: [{
+              severity: 'error',
+              code: 'insufficient_values',
+              group: 'Checkout',
+              parameter: 'user',
+              message: 'Unique parameter lacks enough values for this workload',
+            }],
+          }
+        : baseResponse,
+    ))
+
+    await renderAuditPage()
+    await flushDebouncedPreflight()
+    expect(auditButton('Start now')?.disabled).toBe(false)
+
+    const inputsSection = container.querySelector('.new-test-inputs') as HTMLElement
+    await act(async () => {
+      inputsSection.querySelector<HTMLElement>('summary')?.click()
+    })
+    await flushPromises()
+    await act(async () => {
+      inputsSection.querySelector<HTMLButtonElement>('button[aria-label="Edit user"]')?.click()
+    })
+    await flushPromises()
+    const overrideDialog = document.querySelector('[data-testid="mock-parameter-form"]')?.closest('[role="dialog"]') as HTMLElement
+    await act(async () => {
+      Array.from(overrideDialog.querySelectorAll<HTMLButtonElement>('button')).find(button => button.textContent === 'stub change')?.click()
+    })
+    await flushPromises()
+    await act(async () => {
+      Array.from(overrideDialog.querySelectorAll<HTMLButtonElement>('button')).find(button => button.textContent === 'Apply')?.click()
+    })
+    await act(async () => {
+      await new Promise(resolve => window.setTimeout(resolve, 650))
+    })
+    await flushPromises()
+
+    expect(container.textContent).toContain('Unique parameter lacks enough values for this workload')
+    expect(container.textContent).toContain('Fix the run inputs')
+    expect(auditButton('Start now')?.disabled).toBe(true)
+  })
+
+  it('unchanged inputs send neither data_pools nor parameter_overrides', async () => {
+    const catalog = await apiMock.listScenarios('project-1')
+    apiMock.listScenarios.mockResolvedValue({
+      ...catalog,
+      scenarios: catalog.scenarios.map((scenario: Record<string, unknown>) => ({
+        ...scenario,
+        data_pools: [
+          { id: 'bind-1', scenario_id: 'scenario-1', alias: 'orders', pool_id: 'pool-orders', access_mode: 'read_only', selection_strategy: 'unique' },
+        ],
+      })),
+    })
+
+    await renderAuditPage()
+    await flushDebouncedPreflight()
+    await act(async () => {
+      auditButton('Start now')?.click()
+    })
+    await flushPromises()
+
+    expect(apiMock.createTest).toHaveBeenCalledTimes(1)
+    const createPayload = apiMock.createTest.mock.calls[0][0] as Record<string, unknown>
+    expect(createPayload.data_pools).toBeUndefined()
+    expect(createPayload.groups).toBeUndefined()
   })
 
 })

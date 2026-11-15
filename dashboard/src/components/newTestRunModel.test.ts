@@ -37,6 +37,7 @@ import {
   type GroupRunOverride,
 } from './newTestRunModel'
 import { type RuntimeSettingsOverride, type StoredScenario, type SystemInventoryGenerator, type TrafficProfile } from '../types'
+import { type ParameterOverrides } from '../types/inputs'
 import { effectiveRuntimeSection, resolveRuntimeOverrideFields } from './runtimeSettingsModel'
 import { buildEmptyRunDefaultOverrides } from './newTestRunModel'
 
@@ -1370,5 +1371,17 @@ describe('group inherit options and the full runtime editor row', () => {
     const cleared = buildGroupsForRunPayload(scenario, { [key]: groupRunOverrideWithRuntimeRow(undefined, { override_fields: [] } as RuntimeSettingsOverride) })?.[0].runtime_settings
     expect(resolveRuntimeOverrideFields(cleared)).toEqual([])
     expect(cleared?.http).toBeUndefined()
+  })
+
+  it('sends parameter_overrides for a group with only parameter changes', () => {
+    const scenario = scenarioFixture()
+    const key = groupOverrideKey(scenario.scripts[0])
+    const parameterOverrides: ParameterOverrides = { user: { selection: 'unique' } }
+    const groups = buildGroupsForRunPayload(scenario, {
+      [key]: { parameter_overrides: parameterOverrides },
+    })
+    expect(groups).toBeDefined()
+    expect(groups?.[0]?.parameter_overrides).toEqual({ user: { selection: 'unique' } })
+    expect(groups?.[1]?.parameter_overrides).toBeUndefined()
   })
 })

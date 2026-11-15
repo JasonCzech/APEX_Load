@@ -95,14 +95,19 @@
 .new-test-monitoring { grid-column: 1 / -1; border: 1px solid var(--border); border-radius: 8px; }
 .new-test-monitoring > summary { display: flex; flex-wrap: wrap; align-items: baseline; gap: 4px 12px; padding: 10px 12px; cursor: pointer; font-weight: 600; }
 /* A flex summary loses its marker; draw one that turns when open. */
-:is(.new-test-monitoring, .new-test-readiness-summary) > summary { list-style: none; }
-:is(.new-test-monitoring, .new-test-readiness-summary) > summary::-webkit-details-marker { display: none; }
-:is(.new-test-monitoring, .new-test-readiness-summary) > summary::before { content: '▸'; display: inline-block; width: 1em; color: var(--text-secondary); transition: transform 0.15s ease; }
-:is(.new-test-monitoring, .new-test-readiness-summary)[open] > summary::before { transform: rotate(90deg); }
-@media (prefers-reduced-motion: reduce) { :is(.new-test-monitoring, .new-test-readiness-summary) > summary::before { transition: none; } }
+:is(.new-test-monitoring, .new-test-readiness-summary, .new-test-inputs) > summary { list-style: none; }
+:is(.new-test-monitoring, .new-test-readiness-summary, .new-test-inputs) > summary::-webkit-details-marker { display: none; }
+:is(.new-test-monitoring, .new-test-readiness-summary, .new-test-inputs) > summary::before { content: '▸'; display: inline-block; width: 1em; color: var(--text-secondary); transition: transform 0.15s ease; }
+:is(.new-test-monitoring, .new-test-readiness-summary, .new-test-inputs)[open] > summary::before { transform: rotate(90deg); }
+@media (prefers-reduced-motion: reduce) { :is(.new-test-monitoring, .new-test-readiness-summary, .new-test-inputs) > summary::before { transition: none; } }
 .new-test-monitoring > summary small { color: var(--text-secondary); font-weight: 400; overflow-wrap: anywhere; }
 .new-test-monitoring > summary small.warning { color: var(--warning-text); font-weight: 600; }
 .new-test-monitoring-body { display: grid; gap: 12px; padding: 0 12px 12px; }
+
+/* Inputs and readiness steps: folded to a summary line above the step body. */
+.new-test-inputs > summary { display: flex; flex-wrap: wrap; align-items: baseline; gap: 4px 12px; padding: 14px 18px; cursor: pointer; font-weight: 600; }
+.new-test-inputs > summary small { color: var(--text-secondary); font-weight: 400; overflow-wrap: anywhere; }
+.new-test-inputs .inputs-panel { padding: 0 18px 18px; }
 
 /* Readiness once: a summary line that opens to the full review. */
 .new-test-readiness-summary > summary { display: flex; flex-wrap: wrap; align-items: baseline; gap: 4px 12px; padding: 14px 18px; cursor: pointer; font-weight: 600; }
