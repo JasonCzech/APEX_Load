@@ -349,6 +349,24 @@ describe('DebugSessionOverridesPanel', () => {
     expect(container.querySelector('[data-testid="runtime-settings-canonical-group-transport_connections"]')).toBeTruthy()
   })
 
+  it('describes each group by the settings the session can override and searches that description', async () => {
+    const summary = () => container.querySelector('[data-testid="runtime-editor-active-group-summary"]')?.textContent ?? ''
+    await render(<Harness />)
+    await selectGroup('transport_connections')
+    // The full group description lists QUIC and other settings the debugger never offers.
+    expect(summary()).not.toMatch(/quic/i)
+    expect(summary()).toContain('Request timeout')
+    const search = container.querySelector<HTMLInputElement>('[data-testid="runtime-settings-canonical-group-search"]')!
+    // Every word of the shown description finds the group.
+    for (const word of summary().split(/[^A-Za-z]+/).filter(item => item.length > 3)) {
+      await typeInto(search, word)
+      expect(container.querySelector('[data-testid="runtime-settings-canonical-group-transport_connections"]'), word).toBeTruthy()
+    }
+    await typeInto(search, '')
+    await selectGroup('protocol_behavior_session')
+    expect(summary()).toContain('Default headers')
+  })
+
   it('searches the default headers editor the panel renders for HTTP and nothing it hides', async () => {
     const pill = (id: string) => container.querySelector(`[data-testid="runtime-settings-canonical-group-${id}"]`)
     await render(<Harness />)

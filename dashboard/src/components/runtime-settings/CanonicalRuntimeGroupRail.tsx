@@ -12,6 +12,7 @@ import {
   type RuntimeValueProvenance,
 } from './canonicalRuntimeTaxonomy'
 import {
+  canonicalGroupDescription,
   canonicalGroupMatchesSearch,
   canonicalGroupSearchFieldMatches,
   overridePathsByCanonicalGroup,
@@ -94,7 +95,7 @@ export function CanonicalRuntimeGroupRail({
           className="text-muted"
           data-testid="runtime-editor-active-group-summary"
         >
-          {currentGroup.label} — {currentGroup.description}
+          {currentGroup.label} — {canonicalGroupDescription(currentGroup, searchFields)}
         </span>
       </div>
       <input

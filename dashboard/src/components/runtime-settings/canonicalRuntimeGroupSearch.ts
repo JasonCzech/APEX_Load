@@ -50,6 +50,28 @@ export function canonicalGroupSearchFieldMatches(
   return matches
 }
 
+/**
+ * The group description a surface shows. A surface limited to searchFields
+ * describes a group by the settings it renders there, so the summary never
+ * names a field (such as QUIC in the debugger) the panel does not offer.
+ */
+export function canonicalGroupDescription(
+  group: CanonicalRuntimeGroupDefinition,
+  searchFields?: readonly CanonicalCatalogFieldRef[],
+): string {
+  if (!searchFields) {
+    return group.description
+  }
+  const labels = searchFields
+    .filter(field => field.group === group.id)
+    .map(field => (field.label ?? '').trim() || field.path)
+    .filter((label, index, all) => all.indexOf(label) === index)
+  return labels.length > 0 ? `${labels.join(', ')}.` : NO_SURFACE_FIELDS_DESCRIPTION
+}
+
+/** The summary of a group with nothing a limited surface can set; not a search target. */
+export const NO_SURFACE_FIELDS_DESCRIPTION = 'No settings in this group can be set here.'
+
 /** Whether a canonical group matches a rail search by label, description, or field label or path. */
 export function canonicalGroupMatchesSearch(
   group: CanonicalRuntimeGroupDefinition,
@@ -61,9 +83,11 @@ export function canonicalGroupMatchesSearch(
   if (!needle) {
     return true
   }
-  // The description names every field the group has anywhere; a surface
-  // limited to searchFields matches the group by its label alone.
-  if ((searchFields ? [group.label] : [group.label, group.description]).some(text => text.toLowerCase().includes(needle))) {
+  // A surface limited to searchFields matches the description it shows
+  // (its own fields), never the full one naming fields it cannot offer.
+  const description = canonicalGroupDescription(group, searchFields)
+  const texts = description === NO_SURFACE_FIELDS_DESCRIPTION && searchFields ? [group.label] : [group.label, description]
+  if (texts.some(text => text.toLowerCase().includes(needle))) {
     return true
   }
   return canonicalGroupSearchFieldMatches(group, needle, catalogFields, searchFields).length > 0
