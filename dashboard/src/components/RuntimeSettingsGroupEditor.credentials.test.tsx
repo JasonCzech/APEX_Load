@@ -1,6 +1,6 @@
 // @vitest-environment jsdom
 
-import { act, useState } from 'react'
+import { act, useReducer, useState } from 'react'
 import { createRoot, type Root } from 'react-dom/client'
 import { afterEach, beforeEach, describe, expect, it } from 'vitest'
 
@@ -10,6 +10,9 @@ import { type RuntimeSettingsOverride, type ScenarioRuntimeSettingsDraft } from 
 import { runtimeDraftFromOverride } from './runtimeSettingsModel'
 import { buildRuntimeSettingsPayload } from './scenarioPayloadUtils'
 import { SECRET_REFERENCE_REQUIRED } from './runtime-settings/credentialEntryMode'
+import { replaceScenarioRuntimeDefaults, runtimeSettingsFromForm } from './scenarioFormModel'
+import { type ScenarioFormState } from '../types/scenarioAuthoring'
+import { buildRuntimeSettingsDraft, scenarioDraftReducer, type ScenarioDraftState } from './scenarioDraftUtils'
 
 // Credential controls of the scenario/group override editor: what a field
 // held before typing survives the control unmounting while another group is
@@ -197,7 +200,7 @@ describe('RuntimeSettingsGroupEditor stored credentials across a group switch', 
       const [draft, setDraft] = useState<ScenarioRuntimeSettingsDraft | undefined>(storedRow)
       return (
         <>
-          <button type="button" data-testid="swap" onClick={() => setDraft(runtimeDraftFromOverride({ http: { proxy: { password: 'x' } }, override_fields: ['http.proxy.password'] } as RuntimeSettingsOverride))}>swap</button>
+          <button type="button" data-testid="swap" onClick={() => setDraft(runtimeDraftFromOverride({ http: { proxy: { password: 'x' } }, log: { level: 'debug' }, override_fields: ['http.proxy.password', 'log.level'] } as RuntimeSettingsOverride))}>swap</button>
           <RuntimeSettingsGroupEditor groups={[HTTP_GROUP]} focusedIndex={0} onFocusChange={() => {}} overrides={[draft]}
             onChange={(_, next) => { latest = next; setDraft(next) }} onApplyToGroups={() => {}} />
         </>
@@ -210,6 +213,85 @@ describe('RuntimeSettingsGroupEditor stored credentials across a group switch', 
     click(container.querySelector('[data-testid="swap"]')!)
     setInput(control('Proxy password'), '')
     expect(payload()?.override_fields ?? []).not.toContain('http.proxy.password')
+  })
+})
+
+// Hosts that hand the editor a new row object on every render: the scenario
+// defaults mount (the form keeps the override and rebuilds the draft) and the
+// test overrides mount (the reducer deep-clones the draft it is given).
+function RebuildingHost({ group, initial, rebuild, scope }: {
+  group: RuntimeEditorGroup
+  initial: RuntimeSettingsOverride
+  rebuild: 'form' | 'clone'
+  scope?: boolean
+}) {
+  const [form, setForm] = useState<ScenarioFormState>(() => ({ runtime_settings: initial } as unknown as ScenarioFormState))
+  const [cloneState, dispatch] = useReducer(scenarioDraftReducer, undefined, () => ({ runtimeSettings: buildRuntimeSettingsDraft(initial) } as ScenarioDraftState))
+  return (
+    <RuntimeSettingsGroupEditor
+      groups={[scope ? { name: 'Scenario defaults', scriptId: 'scn' } : group]}
+      focusedIndex={0}
+      onFocusChange={() => {}}
+      hideApplyPanel
+      applicableProtocols={scope ? [group.protocol ?? 'http'] : undefined}
+      overrides={[rebuild === 'form' ? runtimeSettingsFromForm(form) : cloneState.runtimeSettings]}
+      onChange={(_, next) => {
+        latest = next
+        if (rebuild === 'form') setForm(prev => replaceScenarioRuntimeDefaults(prev, next))
+        else dispatch({ type: 'replaceRuntimeSettings', value: next ?? { log_level: '', auto_transactions: '' } })
+      }}
+      onApplyToGroups={() => {}}
+    />
+  )
+}
+
+describe('RuntimeSettingsGroupEditor stored credentials on hosts that rebuild the row', () => {
+  const storedProxy = {
+    http: { proxy: { username: '[REDACTED]', password: '[REDACTED]' } },
+    override_fields: ['http.proxy.username', 'http.proxy.password'],
+  } as RuntimeSettingsOverride
+
+  for (const rebuild of ['form', 'clone'] as const) {
+    it(`keeps a stored secret when typed text is erased, in place or after another group was opened (${rebuild})`, () => {
+      act(() => root.render(<RebuildingHost group={HTTP_GROUP} initial={storedProxy} rebuild={rebuild} scope={rebuild === 'form'} />))
+      for (const label of ['Proxy password', 'Proxy username']) {
+        setInput(control(label), 'x')
+        setInput(control(label), '')
+        expect(payload()).toEqual(buildRuntimeSettingsPayload(runtimeDraftFromOverride(storedProxy)!))
+        setInput(control(label), 'x')
+        setInput(leaveAndReturn(() => control(label)), '')
+        expect(payload()).toEqual(buildRuntimeSettingsPayload(runtimeDraftFromOverride(storedProxy)!))
+      }
+    })
+
+    it(`restores a cleared stored secret and masked username (${rebuild})`, () => {
+      act(() => root.render(<RebuildingHost group={HTTP_GROUP} initial={storedProxy} rebuild={rebuild} scope={rebuild === 'form'} />))
+      click(buttonIn(fieldFor('http.proxy.password'), 'Clear stored secret'))
+      expect(payload()?.http?.proxy?.password).toBe('')
+      click(buttonIn(fieldFor('http.proxy.password'), 'Restore stored secret'))
+      click(buttonIn(fieldFor('http.proxy.username'), 'Clear stored value'))
+      click(buttonIn(fieldFor('http.proxy.username'), 'Restore stored value'))
+      expect(payload()).toEqual(buildRuntimeSettingsPayload(runtimeDraftFromOverride(storedProxy)!))
+    })
+  }
+
+  it('keeps an owned masked credential map value and an explicit clear the same way', () => {
+    const grpc = { grpc: { metadata: { authorization: '[REDACTED]' } }, override_fields: ['grpc.metadata.authorization'] } as RuntimeSettingsOverride
+    act(() => root.render(<RebuildingHost group={GRPC_GROUP} initial={grpc} rebuild="clone" />))
+    const auth = 'Default gRPC metadata authorization value'
+    setInput(byAria(auth), 'x')
+    setInput(byAria(auth), '')
+    expect(payload()).toEqual(buildRuntimeSettingsPayload(runtimeDraftFromOverride(grpc)!))
+
+    act(() => root.unmount())
+    root = createRoot(container)
+    const cleared = { http: { user_agent: '' }, override_fields: ['http.user_agent'] } as RuntimeSettingsOverride
+    act(() => root.render(<RebuildingHost group={HTTP_GROUP} initial={cleared} rebuild="form" scope />))
+    const userAgent = () => fieldFor('http.user_agent').querySelector('input')!
+    setInput(userAgent(), 'x')
+    setInput(userAgent(), '')
+    expect(payload()?.override_fields).toContain('http.user_agent')
+    expect(payload()?.http?.user_agent).toBe('')
   })
 })
 
@@ -245,6 +327,32 @@ describe('RuntimeSettingsGroupEditor stored credential actions', () => {
     expect(payload()?.override_fields).toContain('http.proxy.username')
     click(buttonIn(field(), 'Restore stored value'))
     expect(payload()).toEqual(buildRuntimeSettingsPayload(stored()!))
+  })
+
+  it('clears and restores a masked stored WS-Security username', () => {
+    const soap = () => runtimeDraftFromOverride({
+      soap: { ws_security: { username_token: { username: '[REDACTED]' } } },
+      override_fields: ['soap.ws_security.username_token.username'],
+    } as RuntimeSettingsOverride)
+    mount({ group: SOAP_GROUP, initial: soap() })
+    const field = () => fieldFor('soap.ws_security.username_token.username')
+    expect(control('WS-Security username').placeholder).toBe('Stored username (unchanged)')
+    click(buttonIn(field(), 'Clear stored value'))
+    expect(payload()?.soap?.ws_security?.username_token?.username).toBe('')
+    expect(payload()?.override_fields).toContain('soap.ws_security.username_token.username')
+    click(buttonIn(field(), 'Restore stored value'))
+    expect(payload()).toEqual(buildRuntimeSettingsPayload(soap()!))
+  })
+
+  it('on a reference-only mount offers no way to keep or restore a stored value', () => {
+    mount({ group: HTTP_GROUP, initial: stored(), credentialReferencesOnly: true })
+    const field = () => fieldFor('http.proxy.password')
+    expect(field().textContent).not.toContain('erasing what you typed keeps it')
+    expect(field().querySelector('.runtime-override-stored-hint')?.textContent).toContain('{{secret.NAME}}')
+    click(buttonIn(field(), 'Clear stored secret'))
+    expect(field().querySelector('.runtime-override-secret-restore')).toBeNull()
+    click(field().querySelector('.runtime-override-reset')!)
+    expect(field().querySelector('.runtime-override-secret-restore')).toBeNull()
   })
 
   it('offers no restore for a field that never held a stored value', () => {

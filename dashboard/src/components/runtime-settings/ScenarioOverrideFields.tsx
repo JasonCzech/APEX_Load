@@ -174,18 +174,24 @@ export const INHERIT_SECRET_FROM_LOWER_LAYER = 'Inherit (set by the script or sc
 /** What each action on a stored credential does, under the field. */
 export const STORED_CREDENTIAL_ACTIONS_HINT = 'Typing replaces the stored value; erasing what you typed keeps it. Clear runs with no value. Reset to inherited uses the value from the layers below.'
 
+/** The same, on a reference-only mount (a plan entry), which refuses a kept stored value. */
+export const STORED_CREDENTIAL_REFERENCE_ONLY_HINT = `A stored value cannot be kept here: enter a ${SECRET_REFERENCE_PLACEHOLDER} reference, clear it to run with no value, or reset it to inherited.`
+
 /**
  * The actions a field holding (or having held) this layer's stored masked
  * value offers: clear it, put it back after a clear or reset, and what each
- * action does.
+ * action does. A reference-only mount refuses a kept or restored mask, so
+ * there it offers no restore and says what the field takes instead.
  */
-function StoredValueActions({ value, restorable, noun, onChange }: {
+function StoredValueActions({ value, restorable: restorableValue, noun, onChange }: {
   value: string | undefined
   restorable: boolean
   noun: 'secret' | 'value'
   onChange: (next: string | undefined) => void
 }) {
+  const referencesOnly = useCredentialReferencesOnly()
   const stored = value === REDACTED_SECRET
+  const restorable = restorableValue && !referencesOnly
   if (!stored && !restorable) return null
   return (
     <>
@@ -199,7 +205,7 @@ function StoredValueActions({ value, restorable, noun, onChange }: {
           Restore stored {noun}
         </button>
       )}
-      <span className="form-hint runtime-override-stored-hint">{STORED_CREDENTIAL_ACTIONS_HINT}</span>
+      <span className="form-hint runtime-override-stored-hint">{referencesOnly ? STORED_CREDENTIAL_REFERENCE_ONLY_HINT : STORED_CREDENTIAL_ACTIONS_HINT}</span>
     </>
   )
 }
@@ -268,6 +274,8 @@ export interface MaskedTextOverrideInputProps {
   value: string | undefined
   /** Placeholder while the field inherits. */
   inheritPlaceholder?: string
+  /** Placeholder while the field holds the stored masked value. */
+  storedPlaceholder?: string
   /** Whether a lower layer supplies a value; the field then offers "Override with no value". */
   inheritsValue?: boolean
   /** undefined returns to inherited, "" overrides with no value, REDACTED_SECRET keeps the stored value. */
@@ -286,7 +294,7 @@ export interface MaskedTextOverrideInputProps {
  * user types a replacement; erasing typed text restores the mask, and the
  * stored value can be cleared (run with no value) and restored again.
  */
-export function MaskedTextOverrideInput({ label, path, value, inheritPlaceholder, inheritsValue, onChange, sealsValue }: MaskedTextOverrideInputProps) {
+export function MaskedTextOverrideInput({ label, path, value, inheritPlaceholder, storedPlaceholder = 'Stored value (unchanged)', inheritsValue, onChange, sealsValue }: MaskedTextOverrideInputProps) {
   const stored = value === REDACTED_SECRET
   const emitFor = useValueBeforeTyping(value, path)
   const restorable = useStoredValueRestorable(value, path)
@@ -299,7 +307,7 @@ export function MaskedTextOverrideInput({ label, path, value, inheritPlaceholder
         autoComplete="off"
         aria-label={label}
         value={stored ? '' : value ?? ''}
-        placeholder={stored ? 'Stored value (unchanged)' : value === '' ? 'Cleared' : inheritPlaceholder}
+        placeholder={stored ? storedPlaceholder : value === '' ? 'Cleared' : inheritPlaceholder}
         onChange={event => onChange(emitFor(event.target.value))}
       />
       {inheritsValue && value === undefined && (

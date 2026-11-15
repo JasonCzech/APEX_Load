@@ -6,9 +6,8 @@ import { runtimeConfigFieldDisplayLabel } from '../../types/generated/runtimeCon
 import { inheritedPlaceholder as inh } from '../runtimeFieldParsers'
 import { resetOverrideField, setOverrideField } from '../runtimeSettingsModel'
 import { defaultSOAPEnvelopeNamespace, syncSOAPEnvelopeNamespace } from '../scriptEditorRuntimeSettingsModel'
-import { SecretOverrideInput, TriStateOverrideSelect } from '../runtime-settings/ScenarioOverrideFields'
-import { useValueBeforeTyping } from '../runtime-settings/useValueBeforeTyping'
-import { REDACTED_SECRET } from '../runtime-settings/scenarioOverrideValues'
+import { MaskedTextOverrideInput, SecretOverrideInput, TriStateOverrideSelect } from '../runtime-settings/ScenarioOverrideFields'
+import { isCredentialShapedValue } from '../runtime-settings/protocolCredentialLeaves'
 import { requireHttpSoapOverrideFieldSpec } from '../runtime-settings/httpSoapOverrideFieldSpecs'
 
 type Draft = ScenarioRuntimeSettingsDraft | undefined
@@ -180,7 +179,6 @@ export default function SoapOverrideTab({ effective, inherited, overridden, over
 
   const usernameValue = overridden(`${TOKEN}.username`) ? String(overrideValue(`${TOKEN}.username`) ?? '') : undefined
   const passwordValue = overridden(`${TOKEN}.password`) ? String(overrideValue(`${TOKEN}.password`) ?? '') : undefined
-  const usernameEmitFor = useValueBeforeTyping(usernameValue, `${TOKEN}.username`)
   const inheritedVersion = inherited.version || '1.1'
   // Inheriting the version again also undoes the soapenv sync the version pick
   // made: soapenv goes back to the inherited version's envelope namespace, and
@@ -318,18 +316,18 @@ export default function SoapOverrideTab({ effective, inherited, overridden, over
       <h5>WS-Security username token</h5>
       <div className="scenario-browser-grid">
         {renderField(`${TOKEN}.username`, 'WS-Security username', (
-          <label>
-            <span>WS-Security username</span>
-            <input
-              className="settings-input"
-              autoComplete="off"
-              // A masked stored username is sent back unchanged until replaced.
-              value={usernameValue === REDACTED_SECRET ? '' : usernameValue ?? ''}
-              placeholder={usernameValue === REDACTED_SECRET ? 'Stored username (unchanged)' : inh(inheritedToken.username)}
-              // Erasing typed text over a masked stored username sends the mask back.
-              onChange={event => setOrReset(`${TOKEN}.username`, usernameEmitFor(event.target.value))}
-            />
-          </label>
+          // A masked stored username is sent back unchanged until replaced;
+          // erasing typed text sends the mask back, and it can be cleared and restored.
+          <MaskedTextOverrideInput
+            label="WS-Security username"
+            path={`${TOKEN}.username`}
+            value={usernameValue}
+            storedPlaceholder="Stored username (unchanged)"
+            inheritPlaceholder={inh(inheritedToken.username)}
+            // The controller seals a typed username only when it is credential-shaped.
+            sealsValue={isCredentialShapedValue}
+            onChange={next => setOrReset(`${TOKEN}.username`, next)}
+          />
         ))}
         {renderField(`${TOKEN}.password`, 'WS-Security password', (
           <SecretOverrideInput

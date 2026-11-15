@@ -37,6 +37,7 @@ import {
   type RuntimeFieldSource,
 } from './runtimeSettingsModel'
 import { materializeRuntimeSettingsForApply, type RuntimeApplyReport } from './runtimeSettingsApply'
+import { sameRuntimeOverrideRow } from './scenarioDraftUtils'
 import { useBrowserEmulationCatalog } from '../hooks/useBrowserEmulationCatalog'
 import WebHttpTab from './runtimeTabs/WebHttpTab'
 import { JavaEnvSettingsFields, type JavaEnvSettingsValue } from './JavaEnvSettingsFields'
@@ -357,6 +358,11 @@ const MULTI_GROUP_INHERITED_LABEL = 'Script or engine default'
 /** The rail's protocol badge on a mount whose groups run more than one protocol. */
 const MULTI_PROTOCOL_BADGE_LABEL = 'Multiple protocols'
 
+/** Whether two drafts of one row apply the same settings (the same object, or a host's rebuild of it). */
+function sameTypingRow(left: ScenarioRuntimeSettingsDraft | undefined, right: ScenarioRuntimeSettingsDraft | undefined): boolean {
+  return left === right || sameRuntimeOverrideRow(overrideFromRuntimeDraft(left), overrideFromRuntimeDraft(right))
+}
+
 function groupLabel(group: RuntimeEditorGroup, index: number): string {
   return group.name || `Group ${index + 1}`
 }
@@ -420,13 +426,15 @@ export default function RuntimeSettingsGroupEditor({
   // What each credential control typed, held before typing, and saw stored,
   // kept here per group row and path: a control unmounts while another
   // group is open, and erasing text typed over a stored secret must still
-  // send the stored secret back. A row this editor did not emit (a reload,
-  // Apply to groups, another entry) drops its records.
+  // send the stored secret back. A row that applies something other than
+  // what this editor emitted or was last given (a reload, Apply to groups,
+  // another entry) drops its records. Rows are compared by what they apply,
+  // not by object: some hosts rebuild or deep-clone the row on every render.
   const typingRecords = useRef(new Map<string, TypingRecord>())
-  const typingRows = useRef(new Map<string, unknown>())
+  const typingRows = useRef(new Map<string, ScenarioRuntimeSettingsDraft | undefined>())
   const typingScope = `${draftScope ?? ''}\u0000${index}`
   const typingRow = overrides[index]
-  if (typingRows.current.has(typingScope) && typingRows.current.get(typingScope) !== typingRow) {
+  if (typingRows.current.has(typingScope) && !sameTypingRow(typingRows.current.get(typingScope), typingRow)) {
     const prefix = typingRecordScopePrefix(typingScope)
     for (const key of [...typingRecords.current.keys()]) if (key.startsWith(prefix)) typingRecords.current.delete(key)
   }
