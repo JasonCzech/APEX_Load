@@ -185,7 +185,8 @@ test('New Test exposes editable groups and saves a paused recurring schedule wit
   await page.getByRole('button', { name: 'Edit settings for orders', exact: true }).click()
   const editor = page.getByRole('dialog', { name: 'Edit orders', exact: true })
   await expect(editor).toBeVisible()
-  await expect(editor.getByText('Browser runtime', { exact: true })).not.toBeVisible()
+  // An HTTP group's editor has no browser runtime section (it renders only for browser groups).
+  await expect(editor.getByRole('heading', { name: 'Browser runtime', exact: true })).toHaveCount(0)
   await expect(editor.getByRole('button', { name: 'Refresh host inventory' })).toBeVisible()
   await editor.getByRole('button', { name: 'Close', exact: true }).click()
   await page.getByRole('button', { name: 'Schedules', exact: true }).click()

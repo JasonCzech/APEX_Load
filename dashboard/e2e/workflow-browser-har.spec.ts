@@ -35,10 +35,13 @@ async function startManagedChainTarget() {
   }
 }
 
-async function openBrowserEmulationSettings(page: Page): Promise<Locator> {
+// The Playwright settings sit in the canonical groups the catalog files them
+// under: the engine with Target & identity, HAR and evidence capture with
+// Errors, logging & diagnostics.
+async function openRuntimeSettingsGroup(page: Page, group: RegExp): Promise<Locator> {
   await page.getByRole('tab', { name: 'Runtime settings', exact: true }).click()
   const runtime = page.getByRole('region', { name: 'Runtime settings', exact: true })
-  await page.getByRole('navigation', { name: 'Runtime settings sections' }).getByRole('button', { name: /Protocol behavior & session/ }).click()
+  await page.getByRole('navigation', { name: 'Runtime settings sections' }).getByRole('button', { name: group }).click()
   return runtime
 }
 
@@ -71,11 +74,12 @@ async function runManagedChainUI(page: Page, trackRun: (id: string) => void, eng
     await page.goto(`/#/scripts?mode=edit&scriptId=${scriptId}&${scopeQuery(workspace)}`)
     if (process.env.APEXLOAD_E2E_PROFILE === 'local-auth') await page.reload()
     await expect(page.getByRole('group', { name: 'Script workspace' })).toBeVisible()
-    const runtime = await openBrowserEmulationSettings(page)
-    await runtime.locator('label').filter({ has: page.locator('span', { hasText: /^Browser Engine$/ }) }).locator('select').selectOption(engine)
-    await runtime.locator('label').filter({ has: page.locator('span', { hasText: /^HAR capture$/ }) }).locator('select').selectOption('always')
-    await runtime.getByLabel('Capture page timings and Web Vitals').check()
-    await runtime.getByLabel('Capture interaction evidence').check()
+    const runtime = await openRuntimeSettingsGroup(page, /Target & identity/)
+    await runtime.locator('label').filter({ has: page.locator('span', { hasText: /^Browser engine$/ }) }).locator('select').selectOption(engine)
+    await openRuntimeSettingsGroup(page, /Errors, logging & diagnostics/)
+    await runtime.locator('label').filter({ has: page.locator('span', { hasText: /^HAR network capture mode$/ }) }).locator('select').selectOption('always')
+    await runtime.getByLabel('Capture document navigation metrics', { exact: true }).check()
+    await runtime.getByLabel('Capture interaction evidence', { exact: true }).check()
     await page.getByRole('button', { name: 'Save script', exact: true }).click()
     await expectEditorSaved(page)
 
