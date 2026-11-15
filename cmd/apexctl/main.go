@@ -115,7 +115,7 @@ func runTest() {
 	}
 	if overrides := args.runtimeOverrides; overrides != nil {
 		for _, field := range overrides.unknownFields {
-			fmt.Fprintf(os.Stderr, "warning: runtime overrides field %s is not one this apexctl knows; it is sent as given, and a controller that does not know it ignores it\n", scrubCLIText(field, cliRedaction))
+			fmt.Fprintf(os.Stderr, "warning: runtime overrides field %s is not one this apexctl knows; it is sent as given, and a controller that does not know it refuses the run (exit 2), or ignores it if it predates that check\n", scrubCLIText(field, cliRedaction))
 		}
 		for _, field := range overrides.unvaluedFields {
 			fmt.Fprintf(os.Stderr, "warning: override_fields lists %s, which the runtime overrides give no value; the run clears it instead of keeping the script's value\n", scrubCLIText(field, cliRedaction))

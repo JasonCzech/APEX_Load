@@ -792,6 +792,7 @@ func TestRuntimeOverrideCreateRefusalClassifiesEveryControllerRefusal(t *testing
 		{"redaction rule pattern syntax", http.StatusBadRequest, `{"error":"group[0]: build redaction config: redaction rule[0] \"(\": error parsing regexp: missing closing ): ` + "`(`" + `"}`, true},
 		{"reserved secret reference", http.StatusBadRequest, `{"error":"run runtime settings env.X cannot author reserved internal secret references; keep masked credentials as [REDACTED] or use a configured project secret with a non-reserved name"}`, true},
 		{"reserved secret reference, unattributed", http.StatusBadRequest, `{"error":"runtime settings cannot author reserved internal secret references; keep masked credentials as [REDACTED] or use a configured project secret with a non-reserved name"}`, true},
+		{"unknown runtime settings key", http.StatusBadRequest, `{"error":"unknown runtime settings key runtime_settings.http.request_timeout: no runtime setting has that name at that place; remove it or correct its name"}`, true},
 		{"unknown override field", http.StatusBadRequest, `{"error":"invalid override_fields: unknown runtime override field \"http.nope\""}`, true},
 		{"redaction sentinel", http.StatusBadRequest, `{"error":"group[0]: protect root runtime credentials: runtime override http.auth.password contains a redaction sentinel; enter or clear the credential"}`, true},
 		{"literal mixed with a reference", http.StatusBadRequest, `{"error":"runtime override http.auth.token mixes literal material with a secret reference; enter only {{secret.NAME}} references (with at most a scheme such as Bearer, cookie names or URL parts around them) or a typed value"}`, true},
@@ -932,7 +933,7 @@ func TestRunTestWarnsAboutUnknownAndUnvaluedOverrideFields(t *testing.T) {
 		wantStderr  []string
 	}{
 		{name: "unknown field refused before upload", flags: []string{"--runtime-overrides", `{"thinktime":{"type":"none"},"http":{"request_timeout":5000}}`}, wantCode: exitCodeUsageOrConfiguration, wantStderr: []string{"http.request_timeout, thinktime"}},
-		{name: "unknown fields allowed", flags: []string{"--allow-unknown-runtime-overrides", "--runtime-overrides", `{"thinktime":{"type":"none"},"http":{"request_timeout":5000}}`}, wantCode: exitCodeControllerOrTransport, wantRequest: true, wantStderr: []string{"field thinktime is not one this apexctl knows", "field http.request_timeout is not one this apexctl knows"}},
+		{name: "unknown fields allowed", flags: []string{"--allow-unknown-runtime-overrides", "--runtime-overrides", `{"thinktime":{"type":"none"},"http":{"request_timeout":5000}}`}, wantCode: exitCodeControllerOrTransport, wantRequest: true, wantStderr: []string{"field thinktime is not one this apexctl knows", "field http.request_timeout is not one this apexctl knows", "a controller that does not know it refuses the run (exit 2)"}},
 		{name: "listed field with no value", flags: []string{"--runtime-overrides", `{"override_fields":["think_time.type"]}`}, wantCode: exitCodeControllerOrTransport, wantRequest: true, wantStderr: []string{"override_fields lists think_time.type, which the runtime overrides give no value; the run clears it"}},
 	}
 	for _, tc := range tests {

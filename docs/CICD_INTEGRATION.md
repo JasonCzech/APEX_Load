@@ -87,7 +87,9 @@ the path grammar and rules.
   create secrets, so credentials in the overrides must reference project secrets
   with `{{secret.NAME}}`.
 - apexctl refuses a field it does not know before uploading anything;
-  `--allow-unknown-runtime-overrides` sends it anyway for a newer controller.
+  `--allow-unknown-runtime-overrides` sends it anyway for a newer controller. A
+  controller at this version that does not know the field refuses the create with
+  a 400 naming its JSON path, and apexctl exits 2 (an older controller ignored it).
 - With `override_fields` the controller must advertise and confirm partial overrides
   (`runtime_overrides_partial` in `GET /api/v1/dsl/config-catalog`); otherwise the
   queued run is deleted and apexctl exits 2. A controller refusal of the overrides

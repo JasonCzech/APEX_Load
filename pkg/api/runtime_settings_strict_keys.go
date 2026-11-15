@@ -276,25 +276,32 @@ func decodeJSONBodyRefusingUnknownRuntimeSettings(w http.ResponseWriter, r *http
 // executionPlanEntryUnknownRuntimeKeys refuses a plan entry row holding a key
 // no runtime setting reads: the row is stored as sent and every run of the
 // entry would ignore the key. A key the stored plan (existing, nil on create)
-// already carries in one of its entry rows is kept: it was stored before
-// writes checked keys, and sending back what was read must not fail. It
-// returns "" when every row passes, else the refusal naming the entry.
+// already carries in the row of an entry for the same scenario is kept: it
+// was stored before writes checked keys, and sending back what was read must
+// not fail. Entries have no other identity, and a reorder keeps the scenario;
+// another scenario's entry cannot take the key over. It returns "" when every
+// row passes, else the refusal naming the entry.
 func executionPlanEntryUnknownRuntimeKeys(plan, existing *storage.ExecutionPlan) string {
 	if plan == nil {
 		return ""
 	}
-	stored := map[string]bool{}
+	stored := map[string]map[string]bool{} // scenario ID -> stored unknown paths
 	if existing != nil {
 		for _, entry := range existing.Entries {
 			for _, path := range unknownRuntimeSettingsOverrideKeys(entry.RuntimeOverrides, "runtime_overrides") {
-				stored[path] = true
+				scenarioID := strings.TrimSpace(entry.ScenarioID)
+				if stored[scenarioID] == nil {
+					stored[scenarioID] = map[string]bool{}
+				}
+				stored[scenarioID][path] = true
 			}
 		}
 	}
 	for index, entry := range plan.Entries {
 		var refused []string
+		kept := stored[strings.TrimSpace(entry.ScenarioID)]
 		for _, path := range unknownRuntimeSettingsOverrideKeys(entry.RuntimeOverrides, "runtime_overrides") {
-			if !stored[path] {
+			if !kept[path] {
 				refused = append(refused, path)
 			}
 		}

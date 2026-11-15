@@ -211,8 +211,8 @@ type cliRuntimeOverrides struct {
 	parsed cliRuntimeSettingsOverride
 	// unknownFields are the paths of the fields this apexctl does not know,
 	// kept only under --allow-unknown-runtime-overrides (otherwise they are
-	// refused). The controller ignores fields it does not know, so runTest
-	// warns about each one.
+	// refused). A controller that does not know a field refuses the create
+	// (an older one ignores it), so runTest warns about each one.
 	unknownFields []string
 	// unvaluedFields are the override_fields entries the object gives no
 	// value: the controller copies that absence, so the run clears the
@@ -317,9 +317,11 @@ func parseRuntimeOverridesJSON(data []byte) (*cliRuntimeOverrides, error) {
 
 // parseRuntimeOverridesJSONWithOptions decodes a runtime settings override
 // object and refuses what the controller would refuse for a new run. A field
-// this apexctl does not know is refused, with every such path listed, since
-// the controller ignores it and the run would start without it; allowUnknown
-// keeps them (for a newer controller) and records them for a warning.
+// this apexctl does not know is refused, with every such path listed, before
+// anything is uploaded: a controller that does not know it either refuses the
+// create (400 naming the path) or, before it checked keys, ignores it and
+// starts the run without it. allowUnknown keeps them (for a newer controller)
+// and records them for a warning.
 func parseRuntimeOverridesJSONWithOptions(data []byte, allowUnknown bool) (*cliRuntimeOverrides, error) {
 	if bytes.HasPrefix(data, []byte{0xFF, 0xFE}) || bytes.HasPrefix(data, []byte{0xFE, 0xFF}) {
 		return nil, fmt.Errorf("the runtime overrides are UTF-16 encoded; save them as UTF-8")

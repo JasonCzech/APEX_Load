@@ -452,7 +452,8 @@ responses and run create responses name those paths in `ignored_runtime_fields` 
 400 `... invalid override_fields: unknown runtime override field "..."`, and a key inside the row that no
 runtime setting reads, at any depth, is refused with 400 naming its JSON path (for example
 `unknown runtime settings key groups[0].runtime_settings.kafka.sasl`) instead of being dropped. The same
-check applies to `POST /api/v1/tests` (and its estimate and preflight), the Command Center group edit
+check applies to `POST /api/v1/tests` (and its estimate and preflight), `POST /api/v1/remotes/{id}/runs`
+(refused before anything reaches the remote controller), the Command Center group edit
 (`PATCH /api/v1/tests/{id}/groups/{group}/runtime-settings`) and execution plan entry
 `runtime_overrides`; keys outside the row stay tolerated. A `runtime_settings` row given on
 `POST /api/v1/tests` replaces the scenario's row at that place for the run. The

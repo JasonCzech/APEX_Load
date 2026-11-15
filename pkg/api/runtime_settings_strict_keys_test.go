@@ -6,11 +6,13 @@ import (
 	"net/http"
 	"net/http/httptest"
 	"os"
+	"path/filepath"
 	"reflect"
 	"sort"
 	"strconv"
 	"strings"
 	"testing"
+	"time"
 
 	"github.com/jasonczech/apexload/pkg/storage"
 )
@@ -210,6 +212,97 @@ func TestExecutionPlanEntryRowsRefuseUnknownRuntimeKeys(t *testing.T) {
 	}
 	if rec := put(`{"legacy_counter":1,"http":{"request_timeout_ms":2000}}`); rec.Code != http.StatusOK {
 		t.Fatalf("update sending back the stored key = %d %s, want 200", rec.Code, rec.Body.String())
+	}
+}
+
+func TestExecutionPlanUpdateKeepsAStoredUnknownKeyOnlyOnItsOwnEntry(t *testing.T) {
+	server, store := newTimeslotServer(t)
+	create := timeslotRequest(t, server, http.MethodPost, "/api/v1/execution-plans", map[string]any{
+		"project_id": "proj-a", "name": "nightly", "run_mode": "sequential",
+		"entries": []map[string]any{
+			{"order": 0, "scenario_id": "scn-1", "runtime_overrides": json.RawMessage(`{"http":{"request_timeout_ms":1000}}`)},
+			{"order": 1, "scenario_id": "scn-2", "runtime_overrides": json.RawMessage(`{"http":{"request_timeout_ms":1000}}`)},
+		},
+	})
+	if create.Code != http.StatusCreated {
+		t.Fatalf("create = %d %s", create.Code, create.Body.String())
+	}
+	var created storage.ExecutionPlan
+	_ = json.Unmarshal(create.Body.Bytes(), &created)
+	stored, err := store.GetExecutionPlan(created.ID)
+	if err != nil || stored == nil {
+		t.Fatalf("GetExecutionPlan: %v", err)
+	}
+	stored.Entries[0].RuntimeOverrides = json.RawMessage(`{"legacy_counter":1}`)
+	if err := store.SaveExecutionPlan(stored); err != nil {
+		t.Fatalf("SaveExecutionPlan: %v", err)
+	}
+	put := func(first, second string) *httptest.ResponseRecorder {
+		current, _ := store.GetExecutionPlan(created.ID)
+		return timeslotRequest(t, server, http.MethodPut, "/api/v1/execution-plans/"+created.ID, map[string]any{
+			"name": current.Name, "run_mode": current.RunMode, "revision": current.Revision,
+			"entries": []map[string]any{
+				{"order": 0, "scenario_id": "scn-1", "runtime_overrides": json.RawMessage(first)},
+				{"order": 1, "scenario_id": "scn-2", "runtime_overrides": json.RawMessage(second)},
+			},
+		})
+	}
+	if rec := put(`{"legacy_counter":1}`, `{"legacy_counter":1}`); rec.Code != http.StatusBadRequest || !strings.Contains(rec.Body.String(), "entry 2 (scn-2): unknown runtime settings key runtime_overrides.legacy_counter") {
+		t.Fatalf("update adding the other entry's stored key = %d %s, want 400 naming entry 2", rec.Code, rec.Body.String())
+	}
+	if rec := put(`{"legacy_counter":1}`, `{"http":{"request_timeout_ms":1000}}`); rec.Code != http.StatusOK {
+		t.Fatalf("update sending back the stored key on its own entry = %d %s, want 200", rec.Code, rec.Body.String())
+	}
+}
+
+func TestRemoteRunCreateRefusesUnknownRuntimeSettingsKeys(t *testing.T) {
+	t.Setenv(remoteOutboundAllowPrivateHostsEnv, "1")
+	store, err := storage.NewSQLiteStore(filepath.Join(t.TempDir(), "apexload.db"))
+	if err != nil {
+		t.Fatal(err)
+	}
+	defer store.Close()
+	now := time.Now().UTC()
+	if err := store.SaveProject(&storage.Project{ID: "local-project", Name: "Local Project", CreatedAt: now, UpdatedAt: now}); err != nil {
+		t.Fatal(err)
+	}
+	local := NewServer(ServerConfig{Store: store, MaxConcurrent: 2, Addr: "127.0.0.1:8080", LibraryCredentials: NewMemoryLibraryCredentialStore()})
+	script, err := local.runner.StoreScriptDurable(libraryTestScript("script-local", "Checkout Script", "local-project", "/checkout"))
+	if err != nil {
+		t.Fatal(err)
+	}
+	scenario, err := local.runner.StoreScenario(CreateScenarioRequest{Name: "Checkout Scenario", Duration: "30s", Groups: []CreateGroupEntry{{Name: "checkout", ScriptID: script.ID, VUsers: 1}}})
+	if err != nil {
+		t.Fatal(err)
+	}
+	remoteCalls := 0
+	remoteHTTP := httptest.NewServer(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
+		remoteCalls++
+		writeError(w, http.StatusNotFound, r.Method+" "+r.URL.Path)
+	}))
+	defer remoteHTTP.Close()
+	local.libraryMu.Lock()
+	local.libraryRemotes["workspace-1"] = &LibraryRemote{ID: "workspace-1", Name: "Hosted", BaseURL: remoteHTTP.URL, DefaultProjectID: "remote-project", ProjectMappings: map[string]string{"local-project": "remote-project"}, AuthMethod: "none"}
+	local.libraryMu.Unlock()
+	if err := local.persistLibraryRemotes(); err != nil {
+		t.Fatal(err)
+	}
+	base := `"name":"Remote Checkout","duration":"30s","scenario_id":"` + scenario.ID + `","project_id":"local-project"`
+	for name, tc := range map[string]struct{ body, path string }{
+		"root":         {body: `{` + base + `,"runtime_settings":{"kafka":{"sasl":{"password":"{{secret.X}}"}}}}`, path: "runtime_settings.kafka.sasl"},
+		"group row":    {body: `{` + base + `,"groups":[{"name":"checkout","script_id":"` + script.ID + `","vusers":1,"runtime_settings":{"http":{"reqest_timeout":5}}}]}`, path: "groups[0].runtime_settings.http.reqest_timeout"},
+		"wrapped test": {body: `{"remote_project_id":"remote-project","test":{` + base + `,"runtime_settings":{"kafka":{"sasl":{"password":"{{secret.X}}"}}}}}`, path: "test.runtime_settings.kafka.sasl"},
+	} {
+		t.Run(name, func(t *testing.T) {
+			rec := httptest.NewRecorder()
+			local.mux.ServeHTTP(rec, httptest.NewRequest(http.MethodPost, "/api/v1/remotes/workspace-1/runs", bytes.NewReader([]byte(tc.body))))
+			if rec.Code != http.StatusBadRequest || !strings.Contains(rec.Body.String(), "unknown runtime settings key "+tc.path) {
+				t.Fatalf("remote run create = %d %s, want 400 naming %s", rec.Code, rec.Body.String(), tc.path)
+			}
+		})
+	}
+	if remoteCalls != 0 {
+		t.Fatalf("remote controller received %d calls, want none before the refusal", remoteCalls)
 	}
 }
 
