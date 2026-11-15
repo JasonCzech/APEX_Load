@@ -368,7 +368,7 @@ describe('GroupRuntimeSettingsDialog', () => {
     await flush()
     const rows = Array.from(document.querySelectorAll('.group-run-settings-summary tbody tr')).map(row => Array.from(row.querySelectorAll('td')).map(cell => cell.textContent))
     expect(rows).toContainEqual(['Kafka', 'Default Kafka topic: group-topic', 'Group override'])
-    expect(rows.find(row => row[0] === 'SOAP')?.[1]).toBe('SOAP version: SOAP 1.2')
+    expect(rows.find(row => row[0] === 'SOAP')?.[1]).toBe('SOAP protocol version: SOAP 1.2')
     expect(rows.some(row => row[0] === 'JMS')).toBe(false)
   })
 
@@ -799,7 +799,7 @@ describe('GroupRuntimeSettingsDialog', () => {
     const rows = Array.from(dialog.querySelectorAll('.group-run-settings-summary-row'))
     expect(rows.length).toBeGreaterThan(2)
     const pacingRow = rows.find(row => row.textContent?.includes('Pacing'))
-    expect(pacingRow?.textContent).toContain('Pacing: Fixed delay')
+    expect(pacingRow?.textContent).toContain('Pacing mode: Fixed delay')
     expect(pacingRow?.textContent).toContain('Group override')
     const thinkTimeRow = rows.find(row => row.textContent?.includes('Think time'))
     expect(thinkTimeRow?.textContent).toContain('Scenario default')
@@ -807,7 +807,7 @@ describe('GroupRuntimeSettingsDialog', () => {
     expect(iterationsRow?.textContent).toContain('—')
     expect(iterationsRow?.textContent).toContain('Group override')
     const browserConfigRow = rows.find(row => row.textContent?.includes('Browser config'))
-    expect(browserConfigRow?.textContent).toContain('Headless: Disabled')
+    expect(browserConfigRow?.textContent).toContain('Run browser headless: Disabled')
 
     // The imported-source context panel renders the immutable run projection;
     // it must not fetch mutable library-script provenance.

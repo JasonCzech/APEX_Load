@@ -36,6 +36,7 @@ import {
   LOG_LEVEL_OPTIONS,
   PROXY_MODE_OPTIONS,
   SCENARIO_OVERRIDE_SELECT_OPTIONS,
+  runtimeSelectOptionLabel,
   type OverrideOption,
 } from './scenarioOverrideOptions'
 import { REDACTED_SECRET, formatOverrideValue } from './scenarioOverrideValues'
@@ -338,7 +339,8 @@ function optionLabel(path: string, value: string): string | undefined {
   if (protocol) return protocol
   const options = SCENARIO_OVERRIDE_SELECT_OPTIONS[`config.${path}`] ?? READ_ONLY_OPTION_LABELS[path]
   const wanted = value.trim().toLowerCase()
-  return options?.find(option => option.value.toLowerCase() === wanted)?.label
+  // Then the one label a select value carries on every surface (the Author and protocol tabs).
+  return options?.find(option => option.value.toLowerCase() === wanted)?.label ?? runtimeSelectOptionLabel(path, value.trim())
 }
 
 const PROTOCOL_SECTIONS: ReadonlySet<string> = new Set(RUNTIME_PROTOCOL_OVERRIDE_SECTIONS)

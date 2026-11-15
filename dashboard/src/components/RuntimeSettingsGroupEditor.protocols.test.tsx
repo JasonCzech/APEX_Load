@@ -1063,24 +1063,28 @@ describe('RuntimeSettingsGroupEditor native protocol summary and rail', () => {
   }
   const visiblePills = () => Array.from(container.querySelectorAll('[data-canonical-group]')).map(pill => pill.getAttribute('data-canonical-group'))
 
-  it('lists an applicable protocol section in the Summary with its override count and a Clear that resets the section', () => {
+  it('lists an applicable protocol section in the Summary with its effective values, a partial source and a Clear that resets the section', () => {
     const initial = runtimeDraftFromOverride({ kafka: { topic: 'payments', acks: 'leader' }, override_fields: ['kafka.topic', 'kafka.acks'] })
     mount({ group: KAFKA_GROUP, initial })
     expect(summaryRow('jms')).toBeNull()
     const row = summaryRow('kafka')!
     expect(row.textContent).toContain('Kafka')
-    expect(row.textContent).toContain('2 settings overridden')
-    expect(row.textContent).toContain('Group override')
+    expect(row.textContent).toContain('Default Kafka topic: payments')
+    expect(row.textContent).toContain('Producer acknowledgement level: Leader')
+    expect(row.textContent).not.toContain('script-literal')
+    expect(row.textContent).toContain('Partly overridden')
     click(Array.from(row.querySelectorAll('button')).find(b => b.textContent === 'Clear')!)
     expect(lastRow()?.kafka).toBeUndefined()
     expect(lastRow()?.override_fields ?? []).not.toContain('kafka.topic')
-    expect(summaryRow('kafka')!.textContent).toContain('Script settings')
+    expect(summaryRow('kafka')!.textContent).toContain('Default Kafka topic: orders')
+    expect(summaryRow('kafka')!.textContent).toContain('Script default')
     expect(summaryRow('kafka')!.querySelector('button')).toBeNull()
   })
 
-  it('reads a v1 row carrying a protocol section whole as a whole-section override', () => {
+  it('reads a v1 row carrying a protocol section whole as a whole-section group override', () => {
     mount({ group: KAFKA_GROUP, initial: runtimeDraftFromOverride({ kafka: { topic: 'payments' } }) })
-    expect(summaryRow('kafka')!.textContent).toContain('Whole section overridden')
+    expect(summaryRow('kafka')!.textContent).toContain('Default Kafka topic: payments')
+    expect(summaryRow('kafka')!.textContent).toContain('Group override')
   })
 
   it('shows each protocol field with its catalog unit and catalog description as help', () => {
@@ -1189,11 +1193,12 @@ describe('Summary rows for the base URL and protocol sections', () => {
 
   it('counts and searches native protocol overrides in the rail', () => {
     mount({ group: DATABASE_GROUP, initial: runtimeDraftFromOverride({ database: { max_rows: 500, read_only: true }, override_fields: ['database.max_rows', 'database.read_only'] }) })
-    const transport = container.querySelector('[data-testid="runtime-settings-canonical-group-transport_connections"]') as HTMLElement
-    expect(transport?.textContent).toContain('2')
+    // database.max_rows and read_only are Protocol behavior & session fields in the catalog.
+    const behavior = container.querySelector('[data-testid="runtime-settings-canonical-group-overrides-protocol_behavior_session"]') as HTMLElement
+    expect(behavior?.textContent).toContain('2')
     const search = container.querySelector('[data-testid="runtime-settings-canonical-group-search"]') as HTMLInputElement
     setInput(search, 'Maximum rows')
-    expect(container.querySelector('[data-testid="runtime-settings-canonical-group-transport_connections"]')).not.toBeNull()
+    expect(container.querySelector('[data-testid="runtime-settings-canonical-group-protocol_behavior_session"]')).not.toBeNull()
     expect(container.textContent).not.toContain('No runtime settings groups match this search')
   })
 

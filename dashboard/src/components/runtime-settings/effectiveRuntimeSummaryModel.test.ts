@@ -6,6 +6,7 @@ import { effectiveRuntimeGroupSources, effectiveRuntimeSourcesFromManifest } fro
 import { buildEffectiveRuntimeSummary, effectiveRuntimeCategoryFor, effectiveRuntimeFieldLabel, effectiveRuntimeSummaryFor, formatEffectiveRuntimeValue, hasCuratedRuntimeFieldLabel, SCRIPT_KEY_PATHS, type EffectiveRuntimeSummary } from './effectiveRuntimeSummaryModel'
 import { PROTOCOL_OVERRIDE_FIELD_SPECS, protocolOverrideFieldLabel } from './protocolOverrideFieldSpecs'
 import { RUNTIME_CATALOG_FIELDS } from './runtimeCatalogFieldMirror'
+import { runtimeSelectOptionLabel } from './scenarioOverrideOptions'
 
 function entry(summary: EffectiveRuntimeSummary, path: string) {
   for (const category of summary.categories) {
@@ -87,7 +88,7 @@ describe('buildEffectiveRuntimeSummary', () => {
     expect(entry(summary, 'base_url')).toMatchObject({ kind: 'value', label: 'Base URL', category: 'target_identity', provenance: 'scenario_default' })
     expect(entry(summary, 'base_url')?.text).toBe('https://***@api.example.test/v1?token=***')
     expect(entry(summary, 'http.auth.token')).toMatchObject({ kind: 'hidden', text: 'Set (hidden)' })
-    expect(entry(summary, 'http.auth.type')).toMatchObject({ text: 'Bearer' })
+    expect(entry(summary, 'http.auth.type')).toMatchObject({ text: 'Bearer token' })
     expect(entry(summary, 'http.default_headers.Authorization')).toMatchObject({ kind: 'stored_secret' })
     expect(entry(summary, 'http.default_headers.X-Trace')).toMatchObject({ text: 'on', label: 'Default request headers X-Trace' })
     const text = allText(summary)
@@ -290,13 +291,13 @@ describe('effective runtime labels and groups match the editors', () => {
     expect(effectiveRuntimeFieldLabel('web_runtime.network_simulation.packet_loss_pct')).toBe('Simulated packet loss (%)')
   })
 
-  it('uses the scenario editor names for the group editor fields outside the catalog tabs', () => {
+  it('uses the catalog names for the group editor fields outside the protocol tabs', () => {
     expect(effectiveRuntimeFieldLabel('think_time.ignore')).toBe('Ignore think time')
     expect(effectiveRuntimeFieldLabel('log.redact_run_evidence')).toBe('Redact script credentials in run evidence')
-    expect(effectiveRuntimeFieldLabel('log.error_buffer_bytes')).toBe('Error history buffer (bytes)')
-    expect(effectiveRuntimeFieldLabel('log.extended_options')).toBe('Extended log options')
-    expect(effectiveRuntimeFieldLabel('pacing.quota.tpm')).toBe('Tokens per minute (TPM)')
-    expect(effectiveRuntimeFieldLabel('http.ip_version')).toBe('IP family')
+    expect(effectiveRuntimeFieldLabel('log.error_buffer_bytes')).toBe('Error history buffer size (bytes)')
+    expect(effectiveRuntimeFieldLabel('log.extended_options')).toBe('Extended log detail options')
+    expect(effectiveRuntimeFieldLabel('pacing.quota.tpm')).toBe('Tokens per minute budget')
+    expect(effectiveRuntimeFieldLabel('http.ip_version')).toBe('IP address family')
   })
 
   it('keeps a map key verbatim, dots included', () => {
@@ -311,12 +312,13 @@ describe('effective runtime labels and groups match the editors', () => {
     expect(formatEffectiveRuntimeValue('http.version', '2')).toBe('HTTP/2 required (no fallback)')
     expect(formatEffectiveRuntimeValue('http.proxy_mode', 'pac')).toBe('PAC script')
     expect(formatEffectiveRuntimeValue('http.ip_version', 'ipv4')).toBe('IPv4')
-    expect(formatEffectiveRuntimeValue('eventhubs.auth_type', 'aad')).toBe('Microsoft Entra ID')
+    expect(formatEffectiveRuntimeValue('eventhubs.auth_type', 'aad')).toBe('Azure AD (managed identity)')
     expect(formatEffectiveRuntimeValue('error_handling.retry_on', ['429', 'timeout'])).toBe('429 Too Many Requests, Timeouts')
-    // The protocol tab shows a value it has no name for as stored; so does the view.
-    expect(formatEffectiveRuntimeValue('kafka.security_protocol', 'sasl_ssl')).toBe('sasl_ssl')
+    // The protocol tab names a value by the Author label; one no surface names shows as stored.
+    expect(formatEffectiveRuntimeValue('kafka.security_protocol', 'sasl_ssl')).toBe(runtimeSelectOptionLabel('kafka.security_protocol', 'sasl_ssl'))
+    expect(formatEffectiveRuntimeValue('kafka.security_protocol', 'custom_protocol')).toBe('custom_protocol')
     const summary = buildEffectiveRuntimeSummary({ name: 'Api', row: { pacing: { type: 'fixed_delay' }, override_fields: ['pacing.type'] } })
-    expect(entry(summary, 'pacing.type')).toMatchObject({ text: 'Fixed delay', label: 'Pacing' })
+    expect(entry(summary, 'pacing.type')).toMatchObject({ text: 'Fixed delay', label: 'Pacing mode' })
   })
 })
 

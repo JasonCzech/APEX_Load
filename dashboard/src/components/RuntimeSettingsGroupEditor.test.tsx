@@ -11,6 +11,7 @@ import { editReplacementSection, materializeRuntimeSettingsForApply } from './ru
 import { overrideFromRuntimeDraft, runtimeDraftFromOverride } from './runtimeSettingsModel'
 import { buildRuntimeSettingsPayload } from './scenarioPayloadUtils'
 import { MAX_HTTP_CONNS_PER_HOST, MAX_HTTP_REDIRECTS, MAX_HTTP_TIMEOUT_MS } from './runtime-settings/scenarioOverrideOptions'
+import { runtimeConfigFieldDisplayLabel } from '../types/generated/runtimeConfigCatalog'
 
 ;(globalThis as typeof globalThis & { IS_REACT_ACT_ENVIRONMENT?: boolean }).IS_REACT_ACT_ENVIRONMENT = true
 
@@ -1138,12 +1139,14 @@ describe('RuntimeSettingsGroupEditor', () => {
       .find(item => item.querySelector('span')?.textContent === label)?.querySelector<HTMLInputElement>('input')
     clickTab('HTTP Transport')
     clickTab('Timeouts')
-    for (const label of ['Connect timeout (ms)', 'Request timeout (ms)', 'TLS handshake timeout (ms)', 'Idle timeout (ms)']) {
-      expect(inputFor(label)?.max, label).toBe(String(MAX_HTTP_TIMEOUT_MS))
+    // The editor names each field by its catalog label.
+    const label = (path: string) => runtimeConfigFieldDisplayLabel(path) ?? path
+    for (const path of ['http.connect_timeout_ms', 'http.request_timeout_ms', 'http.tls_timeout_ms', 'http.idle_timeout_ms']) {
+      expect(inputFor(label(path))?.max, path).toBe(String(MAX_HTTP_TIMEOUT_MS))
     }
     clickTab('Connection')
-    expect(inputFor('Max connections / host')?.max).toBe(String(MAX_HTTP_CONNS_PER_HOST))
-    expect(inputFor('Max redirects')?.max).toBe(String(MAX_HTTP_REDIRECTS))
+    expect(inputFor(label('http.max_conns_per_host'))?.max).toBe(String(MAX_HTTP_CONNS_PER_HOST))
+    expect(inputFor(label('http.max_redirects'))?.max).toBe(String(MAX_HTTP_REDIRECTS))
   })
 
   it('overrides only the pacing type when an inheriting group changes it', () => {

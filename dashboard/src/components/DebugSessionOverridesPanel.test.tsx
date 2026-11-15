@@ -332,7 +332,7 @@ describe('DebugSessionOverridesPanel', () => {
     expect(conns.max).toBe('256')
     await typeInto(conns, '500')
     expect(sessionOverrideValue(latest, 'http.max_conns_per_host')).toBeUndefined()
-    expect(container.querySelector('[role="status"]')?.textContent).toContain('Max connections per host must be from 1 to 256')
+    expect(container.querySelector('[role="status"]')?.textContent).toContain('Maximum connections per host must be from 1 to 256')
     await typeInto(field('http.request_timeout_ms')!.querySelector<HTMLInputElement>('input')!, '7200000')
     expect(sessionOverrideValue(latest, 'http.request_timeout_ms')).toBeUndefined()
     expect(container.querySelector('[role="status"]')?.textContent).toContain('from 1 to 3600000')
