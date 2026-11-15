@@ -486,6 +486,27 @@ describe('RuntimeSettingsEditor', () => {
     expect(fieldLabels()).toContain('Keep connections alive')
   })
 
+  // Author renders a database script's driver and a network script's target on
+  // Script configuration, not in their protocol sections.
+  const network = { network: { subprotocol: 'tcp', host: 'h', port: 1 } }
+  it.each([
+    ['database', 'driver', 'config.database.driver', { database: { driver: 'sqlite', dsn: ':memory:' } }],
+    ['network', 'config.network.host', 'config.network.host', network],
+    ['network', 'config.network.port', 'config.network.port', network],
+    ['network', 'subprotocol', 'config.network.subprotocol', network],
+  ] as const)('opens the %s search hit %s on the panel that renders it', (protocol, query, path, config) => {
+    act(() => {
+      root.render(<RuntimeSettingsEditor mode="author" script={{ ...baseScript, protocol, config: { base_url: '', ...config } as ScriptConfig }} />)
+    })
+    typeRailSearch(query)
+    expect(visibleGroupIds()).toContain('target_identity')
+    act(() => {
+      pill('target_identity')?.click()
+    })
+    const rendered = Array.from(container.querySelectorAll('[data-catalog-path]')).map(element => element.getAttribute('data-catalog-path'))
+    expect(rendered).toContain(path)
+  })
+
   it('routes an override badge pill to the panel that renders the overridden field', () => {
     const renderWith = (provenance: Record<string, 'group_override' | 'scenario_default'>) => {
       act(() => {

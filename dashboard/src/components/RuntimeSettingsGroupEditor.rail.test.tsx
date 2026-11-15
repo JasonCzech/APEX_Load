@@ -116,7 +116,9 @@ describe('RuntimeSettingsGroupEditor canonical rail', () => {
     expect(scrolled.some(element => element.getAttribute('data-canonical-group') === 'security_proxy_auth' && element.tagName !== 'BUTTON')).toBe(true)
   })
 
-  it('reads the row once per render however many paths it lists', () => {
+  // Summary is the opening tab; the protocol tabs resolve every field through
+  // the layered resolver, so each must read the row once, not once per field.
+  it.each(['Summary', 'HTTP Transport', 'JMS', 'Kafka', 'gRPC'])('reads the row once per render however many paths it lists (%s)', (tabLabel) => {
     const headers: Record<string, string> = {}
     const fields: string[] = []
     for (let index = 0; index < 400; index++) {
@@ -124,10 +126,12 @@ describe('RuntimeSettingsGroupEditor canonical rail', () => {
       fields.push(`http.default_headers.X-Header-${index}`)
     }
     const draft = { http: { default_headers: headers }, override_fields: fields } as unknown as ScenarioRuntimeSettingsDraft
-    const group: RuntimeEditorGroup = { name: 'Checkout', scriptId: 's1', protocol: 'http', scriptConfig: { base_url: 'https://example.test' } }
-    mount({ groups: [group], overrides: [draft] })
-    const tab = Array.from(container.querySelectorAll<HTMLButtonElement>('[role="tab"]')).find(candidate => (candidate.textContent || '').trim() === 'HTTP Transport')!
-    act(() => tab.click())
+    const group: RuntimeEditorGroup = { name: 'Entry', scriptId: 'plan-entry-overrides' }
+    const props = { groups: [group], overrides: [draft], applicableProtocols: ALL_RUNTIME_SECTION_PROTOCOLS }
+    mount(props)
+    const tab = Array.from(container.querySelectorAll<HTMLButtonElement>('[role="tab"]')).find(candidate => (candidate.textContent || '').trim() === tabLabel)
+    expect(tab).toBeDefined()
+    act(() => tab!.click())
     // Cloning the whole listed section (all 400 headers) is the per-query cost;
     // a leaf value clone is cheap. One render rebuilds the row a bounded number
     // of times, not once per listed path or per field control.
@@ -137,7 +141,7 @@ describe('RuntimeSettingsGroupEditor canonical rail', () => {
       if (value && typeof value === 'object' && JSON.stringify(value).includes('X-Header-399')) sectionClones++
       return original(value, options)
     }) as typeof structuredClone)
-    mount({ groups: [group], overrides: [draft] })
-    expect(sectionClones).toBeLessThan(20)
+    mount(props)
+    expect(sectionClones).toBeLessThan(10)
   })
 })

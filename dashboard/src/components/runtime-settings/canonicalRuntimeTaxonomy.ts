@@ -721,6 +721,12 @@ const RUNTIME_FIELD_LOCATIONS: ReadonlyArray<[string, RuntimeFieldLocation]> = [
   ['grpc', { section: 'grpc' }],
   ['database', { section: 'database' }],
   ['network', { section: 'network' }],
+  // A database script's driver and a network script's target render on Script
+  // configuration beside the base URL, not in their protocol sections.
+  ['database.driver', { section: 'script_config' }],
+  ['network.subprotocol', { section: 'script_config' }],
+  ['network.host', { section: 'script_config' }],
+  ['network.port', { section: 'script_config' }],
   ['appium', { section: 'appium' }],
   ['java_http', { section: 'java_http' }],
   ['java_vuser', { section: 'java_vuser' }],

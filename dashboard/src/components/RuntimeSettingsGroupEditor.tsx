@@ -15,7 +15,6 @@ import {
   formatHTTPVersion,
   applyRuntimeOverrideDiff,
   applyRuntimeOverrideEdit,
-  formatEffectiveRuntimeField,
   isBaseURLApplicable,
   isPartialRuntimeDraft,
   isRuntimeProtocolSectionApplicable,
@@ -26,6 +25,8 @@ import {
   isRuntimeFieldApplicable,
   overlayRuntimeOverrideSection,
   overrideFromRuntimeDraft,
+  prepareEffectiveRuntimeFieldFormatter,
+  prepareRuntimeLayer,
   prepareRuntimeOverrideReader,
   prepareRuntimeRows,
   resetOverrideField,
@@ -78,7 +79,7 @@ import SoapOverrideTab from './runtimeTabs/SoapOverrideTab'
 import { renderProtocolOverrideFields } from './runtimeTabs/ProtocolOverrideTab'
 import { PROTOCOL_OVERRIDE_TAB_LABELS } from './runtime-settings/protocolOverrideFieldSpecs'
 import { runtimeConfigField } from '../types/generated/runtimeConfigCatalog'
-import { type PartialRuntimeSettingsOverride, type RuntimeProtocolSectionKey } from '../types/runtimeSettings'
+import { type RuntimeProtocolSectionKey } from '../types/runtimeSettings'
 import { canonicalPacingType, canonicalWorkloadModel } from './runtimeWorkspaceModel'
 import { baseUrlFieldLabel, formatScriptProtocolLabel, scriptHasLLMActions, type HTTPTransportTabId, type RuntimeSettingsSectionId } from './scriptEditorRuntimeSettingsModel'
 import { CanonicalRuntimeGroupRail } from './runtime-settings/CanonicalRuntimeGroupRail'
@@ -617,8 +618,15 @@ export default function RuntimeSettingsGroupEditor({
   // The stored row the group draft describes (an untyped pacing and `{}` sections
   // kept), so the Summary reads it the way the backend applies it.
   const groupOverride = runtimeOverrideRowFromDraft(overrides[index]) as RuntimeSettingsOverride | undefined
+  // Each layer is read once per render: the field helpers, the protocol tabs and
+  // the Summary query it per field, and rebuilding a row's partial state per
+  // query grows with the paths it lists.
+  const focusLayer = prepareRuntimeLayer(overrides[index])
+  const scenarioLayer = prepareRuntimeLayer(scenarioDefault)
+  const summaryLayers = [prepareRuntimeLayer(groupOverride), scenarioLayer]
   const scriptDefault = runtimeOverrideFromScriptConfig(focusGroup.scriptConfig)
   const engineDefault = runtimeOverrideFromScriptConfig(engineDefaults)
+  const summaryField = prepareEffectiveRuntimeFieldFormatter(groupOverride, scenarioDefault, scriptDefault, engineDefault)
 
   // Resolve the inherited profile through the same precedence rules as the Go
   // controller. Most runtime sections replace as a whole; web_runtime is the sole
@@ -663,14 +671,14 @@ export default function RuntimeSettingsGroupEditor({
 
   // Each section's effective value is the inherited section with the paths this
   // layer overrides laid over it (a v1 whole-section override replaces it).
-  const effectiveThink: Partial<ThinkTimeSettings> = overlayRuntimeOverrideSection(inheritedThink, overrides[index], 'think_time') ?? {}
-  const effectiveError: ErrorHandlingSettings = overlayRuntimeOverrideSection(inheritedError, overrides[index], 'error_handling') ?? {}
-  const effectiveLog: LogSettings = overlayRuntimeOverrideSection(inheritedLog, overrides[index], 'log') ?? {}
-  const effectiveHttp: HTTPSettings = overlayRuntimeOverrideSection(inheritedHttp, overrides[index], 'http') ?? {}
-  const effectiveBrowser: BrowserSettings = overlayRuntimeOverrideSection(inheritedBrowser, overrides[index], 'browser') ?? {}
+  const effectiveThink: Partial<ThinkTimeSettings> = overlayRuntimeOverrideSection(inheritedThink, focusLayer, 'think_time') ?? {}
+  const effectiveError: ErrorHandlingSettings = overlayRuntimeOverrideSection(inheritedError, focusLayer, 'error_handling') ?? {}
+  const effectiveLog: LogSettings = overlayRuntimeOverrideSection(inheritedLog, focusLayer, 'log') ?? {}
+  const effectiveHttp: HTTPSettings = overlayRuntimeOverrideSection(inheritedHttp, focusLayer, 'http') ?? {}
+  const effectiveBrowser: BrowserSettings = overlayRuntimeOverrideSection(inheritedBrowser, focusLayer, 'browser') ?? {}
   // web_runtime overlays populated top-level units on the lower layer, so the
   // shaping a group runs with is its own unit where set, else the inherited one.
-  const effectiveWebRuntimeForHTTP3: typeof inheritedWeb = overlayRuntimeOverrideSection(inheritedWeb, overrides[index], 'web_runtime') ?? {}
+  const effectiveWebRuntimeForHTTP3: typeof inheritedWeb = overlayRuntimeOverrideSection(inheritedWeb, focusLayer, 'web_runtime') ?? {}
 
   const browserApplicable = fieldApplicable('browser')
   const httpApplicable = fieldApplicable('http')
@@ -685,7 +693,7 @@ export default function RuntimeSettingsGroupEditor({
 
   const inheritedBrowserEmulation: BrowserEmulationSettings = structuredClone(inheritedOverride?.browser_emulation ?? {})
   const effectiveBrowserEmulation: BrowserEmulationSettings =
-    overlayRuntimeOverrideSection(inheritedBrowserEmulation, overrides[index], 'browser_emulation') ?? {}
+    overlayRuntimeOverrideSection(inheritedBrowserEmulation, focusLayer, 'browser_emulation') ?? {}
   const selectedEmulationBrowser = browserEmulationCatalog.browsers.find(
     browser => browser.type === effectiveBrowserEmulation.browser_type,
   )
@@ -702,30 +710,30 @@ export default function RuntimeSettingsGroupEditor({
     : ''
 
   const inheritedJava: RuntimeJavaVuserSettings = structuredClone(inheritedOverride?.java_vuser ?? {})
-  const effectiveJava: JavaEnvSettingsValue = overlayRuntimeOverrideSection(inheritedJava, overrides[index], 'java_vuser') ?? {}
+  const effectiveJava: JavaEnvSettingsValue = overlayRuntimeOverrideSection(inheritedJava, focusLayer, 'java_vuser') ?? {}
 
   const inheritedSoap: SOAPSettings = structuredClone((inheritedOverride as { soap?: SOAPSettings } | undefined)?.soap ?? {})
-  const effectiveSoap: SOAPSettings = overlayRuntimeOverrideSection(inheritedSoap, overrides[index], 'soap') ?? {}
+  const effectiveSoap: SOAPSettings = overlayRuntimeOverrideSection(inheritedSoap, focusLayer, 'soap') ?? {}
   // The protocol, websocket and Java Env spec tabs read every value through the
   // shared resolver (effectiveRuntimeValue) that execution uses: group row,
   // scenario row, script, engine default.
   const resolverLayers = {
-    scenario: scenarioDefault as PartialRuntimeSettingsOverride | undefined,
+    scenario: scenarioLayer,
     script: focusGroup.scriptConfig,
     engine: engineDefaults,
   }
   // A map edited key by key at any layer resolves with each layer's listed keys
   // laid over the layers below it (layerPathValue), so inherited per-key edits show.
   const inheritedAt = (path: string) => effectiveRuntimeValue(path, resolverLayers).value
-  const effectiveAt = (path: string) => effectiveRuntimeValue(path, { ...resolverLayers, group: overrides[index] }).value
+  const effectiveAt = (path: string) => effectiveRuntimeValue(path, { ...resolverLayers, group: focusLayer }).value
   const scopeProtocols = applicableProtocols && applicableProtocols.length > 0 ? applicableProtocols : [focusGroup.protocol]
   // Shown per group protocol; a scenario- or test-wide mount shows a section
   // when any member group runs it.
   const protocolSectionApplicable = (section: RuntimeProtocolSectionKey) =>
     scopeProtocols.some(protocol => isRuntimeProtocolSectionApplicable(section, protocol))
   const inheritedPacingExt = inheritedPacing as ExtendedPacing
-  const effectivePacing: ExtendedPacing = overlayRuntimeOverrideSection(inheritedPacingExt, overrides[index], 'pacing') ?? {}
-  const effectiveRunLogic: Partial<RunLogicSettings> = overlayRuntimeOverrideSection(inheritedRunLogic, overrides[index], 'run_logic') ?? {}
+  const effectivePacing: ExtendedPacing = overlayRuntimeOverrideSection(inheritedPacingExt, focusLayer, 'pacing') ?? {}
+  const effectiveRunLogic: Partial<RunLogicSettings> = overlayRuntimeOverrideSection(inheritedRunLogic, focusLayer, 'run_logic') ?? {}
   const inheritedBaseURL = scenarioDefault?.base_url || focusGroup.scriptConfig?.base_url || engineDefaults?.base_url || ''
 
   // Provenance of one field: this layer when it lists the path, else the
@@ -761,7 +769,7 @@ export default function RuntimeSettingsGroupEditor({
     if (row === 1) return 'scenario_default'
     return effectiveRuntimeValue(path, { script: focusGroup.scriptConfig, engine: engineDefaults }).provenance
   }
-  const focusReader = prepareRuntimeOverrideReader(overrides[index])
+  const focusReader = prepareRuntimeOverrideReader(focusLayer)
   const overridden = (path: string) => focusReader.isOverridden(path)
   const baseURLOverridden = overridden('base_url')
   const overrideValue = (path: string) => focusReader.value(path)
@@ -1087,7 +1095,7 @@ export default function RuntimeSettingsGroupEditor({
     const draftRow = overrides[index]
     if (field !== 'http' || !isPartialRuntimeDraft(draftRow)) return FIELD_PATHS[field]
     const leaf = HTTP_CACHE_PATHS[1]
-    const listed = runtimeOverrideFieldPaths(draftRow)
+    const listed = listedPaths
     const listsLeaf = listed.some(path => path === leaf || path.startsWith(`${leaf}.`))
     // Only an explicitly listed cache toggle leaf counts: a whole listed http
     // section does not make the HTTP row own browser_emulation's cache.
@@ -1113,12 +1121,11 @@ export default function RuntimeSettingsGroupEditor({
       .map(section => ({ root: section as string, label: PROTOCOL_OVERRIDE_TAB_LABELS[section] })),
   ]
   const sectionSummary = (root: string): { value: string; source: RuntimeFieldSource } => {
-    const layers = [groupOverride, scenarioDefault]
-    const layered = runtimeSectionSource(root, layers)
+    const layered = runtimeSectionSource(root, summaryLayers)
     const lower = effectiveRuntimeValue(root, { script: focusGroup.scriptConfig, engine: engineDefaults })
     const value = root === 'base_url'
       ? effectiveAt(root)
-      : effectiveRuntimeSection<unknown>(root, layers, lower.value)
+      : effectiveRuntimeSection<unknown>(root, summaryLayers, lower.value)
     const text = describeEffectiveRuntimeSection(root, value)
     const source: RuntimeFieldSource = layered
       ? (layered.whole ? (layered.layer === 0 ? 'group' : 'scenario') : 'mixed')
@@ -1487,7 +1494,7 @@ export default function RuntimeSettingsGroupEditor({
                     </tr>
                   )
                 }
-                const effective = formatEffectiveRuntimeField(field, groupOverride, scenarioDefault, scriptDefault, engineDefault)
+                const effective = summaryField(field)
                 return (
                   <tr key={field} className="runtime-override-row">
                     <td>{FIELD_LABELS[field]}</td>

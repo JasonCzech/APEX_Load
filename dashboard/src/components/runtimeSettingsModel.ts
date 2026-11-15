@@ -782,7 +782,51 @@ export function formatEffectiveRuntimeField(
   engineDefault?: RuntimeSettingsOverride,
   fallbackLabel = 'Engine default',
 ): { value: string; source: RuntimeFieldSource } {
-  const formatters: Record<RuntimeFieldKey, (o?: RuntimeSettingsOverride) => string | null> = {
+  return prepareEffectiveRuntimeFieldFormatter(group, scenario, script, engineDefault, fallbackLabel)(field)
+}
+
+/**
+ * formatEffectiveRuntimeField for many fields of one Summary: the group and
+ * scenario rows are read once here, not once per field.
+ */
+export function prepareEffectiveRuntimeFieldFormatter(
+  group: RuntimeSettingsOverride | undefined,
+  scenario: RuntimeSettingsOverride | undefined,
+  script?: RuntimeSettingsOverride,
+  engineDefault?: RuntimeSettingsOverride,
+  fallbackLabel = 'Engine default',
+): (field: RuntimeFieldKey) => { value: string; source: RuntimeFieldSource } {
+  const summary = prepareRuntimeSummaryRows(group, scenario)
+  return field => {
+    if (field === 'error_handling') return formatEffectiveErrorHandling(summary, script, engineDefault)
+    const resolved = resolveEffectiveRuntimeField(field, EFFECTIVE_RUNTIME_FIELD_FORMATTERS[field], summary, script, engineDefault)
+    // When even the engine config formats to null — e.g. a false/zero default dropped
+    // by JSON omitempty, or a purely behavioral default — fall back to a descriptive
+    // label so the effective value is never a blank placeholder.
+    return resolved.value === null ? { value: ENGINE_FALLBACK_LABEL[field] ?? fallbackLabel, source: resolved.source } : { value: resolved.value, source: resolved.source }
+  }
+}
+
+/** The group and scenario rows one Summary reads, each read once for all its fields. */
+interface RuntimeSummaryRows {
+  group: RuntimeSettingsOverride | undefined
+  scenario: RuntimeSettingsOverride | undefined
+  /** For resolveRuntimeRowsValue: [group, scenario]. */
+  rows: PreparedRuntimeRows
+  /** For runtimeSectionSource / effectiveRuntimeSection: [group, scenario]. */
+  layers: ReadonlyArray<PreparedRuntimeLayer | undefined>
+}
+
+function prepareRuntimeSummaryRows(group: RuntimeSettingsOverride | undefined, scenario: RuntimeSettingsOverride | undefined): RuntimeSummaryRows {
+  return {
+    group,
+    scenario,
+    rows: prepareRuntimeRows([group, scenario]),
+    layers: [prepareRuntimeLayer(group), prepareRuntimeLayer(scenario)],
+  }
+}
+
+const EFFECTIVE_RUNTIME_FIELD_FORMATTERS: Record<RuntimeFieldKey, (o?: RuntimeSettingsOverride) => string | null> = {
     // iterations/log_level/auto_transactions can be set either as the legacy
     // top-level field or promoted into the run_logic/log section (the section tab
     // handlers clear the top-level field when they do). Resolve both so a value
@@ -803,13 +847,6 @@ export function formatEffectiveRuntimeField(
     browser_config: (o) => formatBrowserConfig(o?.browser_config),
     browser_emulation: (o) => formatBrowserEmulation(o?.browser_emulation),
     java_vuser: (o) => formatJavaVuserSummary(o?.java_vuser),
-  }
-  if (field === 'error_handling') return formatEffectiveErrorHandling(group, scenario, script, engineDefault)
-  const resolved = resolveEffectiveRuntimeField(field, formatters[field], group, scenario, script, engineDefault)
-  // When even the engine config formats to null — e.g. a false/zero default dropped
-  // by JSON omitempty, or a purely behavioral default — fall back to a descriptive
-  // label so the effective value is never a blank placeholder.
-  return resolved.value === null ? { value: ENGINE_FALLBACK_LABEL[field] ?? fallbackLabel, source: resolved.source } : { value: resolved.value, source: resolved.source }
 }
 
 /**
@@ -820,13 +857,13 @@ export function formatEffectiveRuntimeField(
 function resolveEffectiveRuntimeField(
   field: RuntimeFieldKey,
   format: (o?: RuntimeSettingsOverride) => string | null,
-  group: RuntimeSettingsOverride | undefined,
-  scenario: RuntimeSettingsOverride | undefined,
+  summary: RuntimeSummaryRows,
   script: RuntimeSettingsOverride | undefined,
   engineDefault: RuntimeSettingsOverride | undefined,
 ): { value: string | null; source: RuntimeFieldSource; layered: boolean } {
+  const { group, scenario } = summary
   if (isPartialRuntimeDraft(group) || isPartialRuntimeDraft(scenario)) {
-    const partial = formatPartialEffectiveRuntimeField(field, format, group, scenario, script, engineDefault)
+    const partial = formatPartialEffectiveRuntimeField(field, format, summary, script, engineDefault)
     if (partial) return { ...partial, layered: true }
   }
   for (const [layer, source] of [[group, 'group'], [scenario, 'scenario']] as const) {
@@ -845,9 +882,9 @@ function resolveEffectiveRuntimeField(
 
 /** Whether a stored row states continue-on-error: it supplies the path with a boolean
  *  (a v1 section omitting it, or a partial row not listing it, states nothing). */
-function rowStatesContinueOnError(row: RuntimeSettingsOverride | undefined): boolean | undefined {
-  if (!row) return undefined
-  const { index, value } = resolveRuntimeRowsValue('error_handling.continue_on_error', [row])
+function rowStatesContinueOnError(state: PartialRuntimeState | undefined): boolean | undefined {
+  if (!state) return undefined
+  const { index, value } = resolveRuntimeRowsValue('error_handling.continue_on_error', { prepared: true, states: [state] })
   return index === 0 && typeof value === 'boolean' ? value : undefined
 }
 
@@ -861,9 +898,16 @@ export function resolveSummaryContinueOnError(
   scenario: RuntimeSettingsOverride | undefined,
   script: RuntimeSettingsOverride | undefined,
 ): { value: boolean; source: RuntimeFieldSource; stated: boolean } {
-  const groupValue = rowStatesContinueOnError(group)
+  return summaryContinueOnError(prepareRuntimeRows([group, scenario]), script)
+}
+
+function summaryContinueOnError(
+  rows: PreparedRuntimeRows,
+  script: RuntimeSettingsOverride | undefined,
+): { value: boolean; source: RuntimeFieldSource; stated: boolean } {
+  const groupValue = rowStatesContinueOnError(rows.states[0])
   if (groupValue !== undefined) return { value: groupValue, source: 'group', stated: true }
-  const scenarioValue = rowStatesContinueOnError(scenario)
+  const scenarioValue = rowStatesContinueOnError(rows.states[1])
   if (scenarioValue !== undefined) return { value: scenarioValue, source: 'scenario', stated: true }
   const scriptValue = script?.error_handling?.continue_on_error
   if (typeof scriptValue === 'boolean') return { value: scriptValue, source: 'script', stated: true }
@@ -876,8 +920,7 @@ export function resolveSummaryContinueOnError(
  * normal layering, attributed to the most specific layer behind either part.
  */
 function formatEffectiveErrorHandling(
-  group: RuntimeSettingsOverride | undefined,
-  scenario: RuntimeSettingsOverride | undefined,
+  summary: RuntimeSummaryRows,
   script: RuntimeSettingsOverride | undefined,
   engineDefault: RuntimeSettingsOverride | undefined,
 ): { value: string; source: RuntimeFieldSource } {
@@ -887,8 +930,8 @@ function formatEffectiveErrorHandling(
     delete rest.continue_on_error
     return formatErrorHandling(rest)
   }
-  const continueOnError = resolveSummaryContinueOnError(group, scenario, script)
-  const rest = resolveEffectiveRuntimeField('error_handling', withoutContinue, group, scenario, script, engineDefault)
+  const continueOnError = summaryContinueOnError(summary.rows, script)
+  const rest = resolveEffectiveRuntimeField('error_handling', withoutContinue, summary, script, engineDefault)
   const value = [continueOnError.value ? 'Continue on error' : 'Stop on error', rest.value].filter(Boolean).join(' · ')
   const sources: RuntimeFieldSource[] = []
   if (continueOnError.stated) sources.push(continueOnError.source)
@@ -943,26 +986,25 @@ const SUMMARY_FIELD_LEAF_PATH: Partial<Record<RuntimeFieldKey, string>> = {
 function formatPartialEffectiveRuntimeField(
   field: RuntimeFieldKey,
   format: (o?: RuntimeSettingsOverride) => string | null,
-  group: RuntimeSettingsOverride | undefined,
-  scenario: RuntimeSettingsOverride | undefined,
+  summary: RuntimeSummaryRows,
   script: RuntimeSettingsOverride | undefined,
   engineDefault: RuntimeSettingsOverride | undefined,
 ): { value: string | null; source: RuntimeFieldSource } | undefined {
   const leaf = SUMMARY_FIELD_LEAF_PATH[field]
   if (leaf) {
-    const { index, value } = resolveRuntimeRowsValue(leaf, [group, scenario])
+    const { index, value } = resolveRuntimeRowsValue(leaf, summary.rows)
     if (index < 0) return undefined
     const [section, key] = leaf.split('.')
     return { value: format({ [section]: { [key]: value } } as RuntimeSettingsOverride), source: index === 0 ? 'group' : 'scenario' }
   }
   const path = field === 'browser' || field === 'browser_config' ? 'browser' : field
   const wireKey = path === 'browser' ? 'browser_config' : path
-  const source = runtimeSectionSource(path, [group, scenario])
+  const source = runtimeSectionSource(path, summary.layers)
   if (!source) return undefined
   const lower = [script, engineDefault].find(layer => format(layer) !== null)
   const base = (lower as Record<string, unknown> | undefined)?.[wireKey]
     ?? (path === 'browser' ? (lower as RuntimeSettingsOverride | undefined)?.browser : undefined)
-  const merged = effectiveRuntimeSection<unknown>(path, [group, scenario], base)
+  const merged = effectiveRuntimeSection<unknown>(path, summary.layers, base)
   const row = (field === 'browser' ? { browser: merged } : { [wireKey]: merged }) as RuntimeSettingsOverride
   const layerSource: RuntimeFieldSource = source.layer === 0 ? 'group' : 'scenario'
   return { value: format(row), source: source.whole ? layerSource : 'mixed' }
@@ -1919,6 +1961,42 @@ function partialRuntimeState(draft?: ScenarioRuntimeSettingsDraft | PartialRunti
 }
 
 /**
+ * A draft (or stored row) read once for many effectiveRuntimeValue,
+ * overlayRuntimeOverrideSection, effectiveRuntimeSection and runtimeSectionSource
+ * calls: its canonical wire and field list are built here, not per call. Only for
+ * callers that do not change the draft while reading (one editor render).
+ */
+export interface PreparedRuntimeLayer {
+  readonly preparedLayer: true
+  readonly state: PartialRuntimeState
+}
+
+/** A runtime override layer as the read-only resolvers take it: the draft or row
+ * itself, or the same draft prepared once (prepareRuntimeLayer). */
+export type RuntimeLayerInput = ScenarioRuntimeSettingsDraft | PartialRuntimeSettingsOverride | PreparedRuntimeLayer
+
+export function prepareRuntimeLayer(draft?: RuntimeLayerInput | null): PreparedRuntimeLayer | undefined {
+  if (!draft) return undefined
+  if (isPreparedRuntimeLayer(draft)) return draft
+  return { preparedLayer: true, state: partialRuntimeState(draft) }
+}
+
+function isPreparedRuntimeLayer(layer: RuntimeLayerInput): layer is PreparedRuntimeLayer {
+  return (layer as PreparedRuntimeLayer).preparedLayer === true
+}
+
+function runtimeLayerState(layer?: RuntimeLayerInput): PartialRuntimeState {
+  if (layer && isPreparedRuntimeLayer(layer)) return layer.state
+  return partialRuntimeState(layer)
+}
+
+/** Whether a layer lists `path`, an ancestor of it, or a field inside it. */
+function stateOverridesPath(state: PartialRuntimeState, path: string): boolean {
+  const canonical = normalizeRuntimeOverrideFieldPath(path) ?? path
+  return state.fields.some(field => pathCoveredBy(canonical, field) || pathCoveredBy(field, canonical))
+}
+
+/**
  * The row a v1 draft (or stored v1 row) applies: its v1 request body, which keeps
  * every non-nil section the backend (effectiveLegacyOverrideFields) applies whole,
  * `{}` included, matching resolveRuntimeRowsValue. A null section is the run-only
@@ -2098,15 +2176,12 @@ export interface RuntimeOverrideReader {
   value: (path: string) => unknown
 }
 
-export function prepareRuntimeOverrideReader(draft?: ScenarioRuntimeSettingsDraft | PartialRuntimeSettingsOverride): RuntimeOverrideReader {
-  const state = partialRuntimeState(draft)
+export function prepareRuntimeOverrideReader(draft?: RuntimeLayerInput): RuntimeOverrideReader {
+  const state = runtimeLayerState(draft)
   const fields: readonly string[] = [...state.fields]
   return {
     fields,
-    isOverridden: path => {
-      const canonical = normalizeRuntimeOverrideFieldPath(path) ?? path
-      return state.fields.some(field => pathCoveredBy(canonical, field) || pathCoveredBy(field, canonical))
-    },
+    isOverridden: path => stateOverridesPath(state, path),
     value: path => {
       const canonical = normalizeRuntimeOverrideFieldPath(path) ?? path
       if (!fieldsCoverPath(state.fields, canonical)) return undefined
@@ -2208,11 +2283,11 @@ export function applyRuntimeOverrideDiff(
  */
 export function overlayRuntimeOverrideSection<T>(
   inherited: T | undefined,
-  draft: ScenarioRuntimeSettingsDraft | PartialRuntimeSettingsOverride | undefined,
+  draft: RuntimeLayerInput | undefined,
   section: string,
 ): T | undefined {
   const root = normalizeRuntimeOverrideFieldPath(section) ?? section
-  const state = partialRuntimeState(draft)
+  const state = runtimeLayerState(draft)
   const { wire, fields } = state
   if (fields.some(field => pathCoveredBy(root, field))) {
     const supplied = layerPathValue(state, root, () => inherited)
@@ -2228,7 +2303,8 @@ export function overlayRuntimeOverrideSection<T>(
     const fieldSegments = shape ? wireSegments(shape) : undefined
     const rootSegments = rootShape ? wireSegments(rootShape) : undefined
     if (!fieldSegments || !rootSegments) continue
-    writeConfigSegments(result, fieldSegments.slice(rootSegments.length), readOverridePath(wire, field))
+    // A prepared layer's wire is shared across reads: never hand out its objects.
+    writeConfigSegments(result, fieldSegments.slice(rootSegments.length), cloneRuntimeValue(readOverridePath(wire, field)))
   }
   if (root === 'java_vuser' && javaVuserLeafClearsPerJVM(state)) delete result.vusers_per_jvm
   return result as T
@@ -2238,8 +2314,8 @@ export function overlayRuntimeOverrideSection<T>(
 export type RuntimeOverrideProvenance = 'group_override' | 'scenario_default' | 'script' | 'engine_default'
 
 export interface RuntimeOverrideLayers {
-  group?: ScenarioRuntimeSettingsDraft | PartialRuntimeSettingsOverride
-  scenario?: ScenarioRuntimeSettingsDraft | PartialRuntimeSettingsOverride
+  group?: RuntimeLayerInput
+  scenario?: RuntimeLayerInput
   script?: ScriptConfig
   engine?: ScriptConfig
 }
@@ -2271,11 +2347,15 @@ function readScriptConfigPath(config: ScriptConfig | undefined, path: string): u
  */
 export function effectiveRuntimeValue(path: string, layers: RuntimeOverrideLayers): { value: unknown; provenance: RuntimeOverrideProvenance } {
   const canonical = normalizeRuntimeOverrideFieldPath(path) ?? path
-  const rows = [[layers.group, 'group_override'], [layers.scenario, 'scenario_default']] as const
+  // Each layer is read once per call (and not at all when already prepared).
+  const rows = [
+    [prepareRuntimeLayer(layers.group), 'group_override'],
+    [prepareRuntimeLayer(layers.scenario), 'scenario_default'],
+  ] as const
   const blockFrom = (start: number): BlockPresentBelow => block => {
     for (let index = start; index < rows.length; index++) {
       const layer = rows[index][0]
-      const decided = layer ? layerBlockPresence(partialRuntimeState(layer), block) : undefined
+      const decided = layer ? layerBlockPresence(layer.state, block) : undefined
       if (decided !== undefined) return decided
     }
     return blockValuePresent(readScriptConfigPath(layers.script, block)) || blockValuePresent(readScriptConfigPath(layers.engine, block))
@@ -2284,7 +2364,7 @@ export function effectiveRuntimeValue(path: string, layers: RuntimeOverrideLayer
     for (let index = start; index < rows.length; index++) {
       const [layer, provenance] = rows[index]
       if (!layer) continue
-      const supplied = layerPathValue(partialRuntimeState(layer), canonical, () => resolveFrom(index + 1).value, blockFrom(index + 1))
+      const supplied = layerPathValue(layer.state, canonical, () => resolveFrom(index + 1).value, blockFrom(index + 1))
       if (supplied.supplies) return { value: supplied.value, provenance }
     }
     const scriptValue = readScriptConfigPath(layers.script, canonical)
@@ -2300,10 +2380,10 @@ export function effectiveRuntimeValue(path: string, layers: RuntimeOverrideLayer
  * lists only fields INSIDE `path` does not cover it. A v1 row covers every path in
  * a section it carries (whole-section semantics).
  */
-export function runtimeRowCoversPath(row: ScenarioRuntimeSettingsDraft | PartialRuntimeSettingsOverride | undefined, path: string): boolean {
+export function runtimeRowCoversPath(row: RuntimeLayerInput | undefined, path: string): boolean {
   if (!row) return false
   const canonical = normalizeRuntimeOverrideFieldPath(path) ?? path
-  return fieldsCoverPath(partialRuntimeState(row).fields, canonical)
+  return fieldsCoverPath(runtimeLayerState(row).fields, canonical)
 }
 
 /**
@@ -2397,7 +2477,7 @@ export function runtimeBrowserSettings(...rows: Array<ScenarioRuntimeSettingsDra
  */
 export function effectiveRuntimeSection<T>(
   section: string,
-  layers: ReadonlyArray<ScenarioRuntimeSettingsDraft | PartialRuntimeSettingsOverride | undefined>,
+  layers: ReadonlyArray<RuntimeLayerInput | undefined>,
   base?: T,
 ): T | undefined {
   let value: T | undefined = cloneRuntimeValue(base)
@@ -2416,12 +2496,14 @@ export function effectiveRuntimeSection<T>(
  */
 export function runtimeSectionSource(
   section: string,
-  layers: ReadonlyArray<ScenarioRuntimeSettingsDraft | PartialRuntimeSettingsOverride | undefined>,
+  layers: ReadonlyArray<RuntimeLayerInput | undefined>,
 ): { layer: number; whole: boolean } | undefined {
   for (let index = 0; index < layers.length; index++) {
     const layer = layers[index]
-    if (!layer || !isFieldOverridden(layer, section)) continue
-    return { layer: index, whole: runtimeRowCoversPath(layer, section) }
+    if (!layer) continue
+    const state = runtimeLayerState(layer)
+    if (!stateOverridesPath(state, section)) continue
+    return { layer: index, whole: fieldsCoverPath(state.fields, normalizeRuntimeOverrideFieldPath(section) ?? section) }
   }
   return undefined
 }
