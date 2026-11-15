@@ -669,8 +669,13 @@ describe('ScriptReplayDebuggerView', () => {
       await act(async () => { root.render(<Harness detailHost={portalHost} report={null} session={null} />) })
       const entry = host.querySelector<HTMLButtonElement>('[data-testid="debug-runtime-overrides-entry"]')
       expect(entry?.textContent).toBe('Session overrides (0)')
+      // While the popover is closed it is not rendered, so the entry must not reference it.
+      expect(host.querySelector('#debug-session-options')).toBeNull()
+      expect(entry?.hasAttribute('aria-controls')).toBe(false)
       await act(async () => { entry!.click() })
       await vi.waitFor(() => expect(host.querySelector('[data-testid="debug-session-runtime-overrides"]')).toBeTruthy())
+      expect(entry?.getAttribute('aria-controls')).toBe('debug-session-options')
+      expect(host.querySelector('#debug-session-options')).not.toBeNull()
       // Focus lands in the runtime overrides, not on the run options above them.
       await vi.waitFor(() => expect(document.activeElement?.closest('[data-testid="debug-session-runtime-overrides"]')).toBeTruthy())
       // One name for the popover (Debug options) and one for the runtime overrides inside it (Session overrides).

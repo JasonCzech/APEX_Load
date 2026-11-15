@@ -612,7 +612,10 @@ export function ScriptReplayDebuggerView({
               <button
                 type="button"
                 className="btn btn-sm btn-secondary"
-                aria-controls="debug-session-options"
+                // The popover is not rendered while closed, and this entry
+                // only opens it (no aria-expanded), so it names the popover
+                // only while that element exists.
+                aria-controls={debuggerSettingsOpen ? 'debug-session-options' : undefined}
                 data-testid="debug-runtime-overrides-entry"
                 title="Temporary runtime settings for the next debug run, by settings section"
                 onClick={() => {
