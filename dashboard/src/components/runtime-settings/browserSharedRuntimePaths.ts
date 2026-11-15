@@ -44,6 +44,39 @@ export function browserReadsRuntimePath(path: string): boolean {
   return BROWSER_SHARED_RUNTIME_PATHS.some(row => bare === row || bare.startsWith(`${row}.`) || row.startsWith(`${bare}.`))
 }
 
+function isPlainRecord(value: unknown): value is Record<string, unknown> {
+  return value !== null && typeof value === 'object' && !Array.isArray(value)
+}
+
+/**
+ * Whether an override value sets nothing: unset, or the zero value a whole v1
+ * section applies anyway ("", 0, false, an empty list or map). Splitting a v1
+ * section writes these for the keys it did not set.
+ */
+export function runtimeOverrideValueIsEmpty(value: unknown): boolean {
+  if (value === undefined || value === null || value === '' || value === 0 || value === false) return true
+  if (Array.isArray(value)) return value.length === 0
+  if (isPlainRecord(value)) return Object.values(value).every(runtimeOverrideValueIsEmpty)
+  return false
+}
+
+/**
+ * The override paths a listed path stands for when judging what a browser
+ * script reads: the path itself, or, for a section that also holds a row the
+ * browser reads (a whole v1 http or browser_emulation section, or
+ * browser_emulation.cache), each key its value sets (runtimeOverrideValueIsEmpty), recursively. A whole v1
+ * http section with a proxy and a timeout thus stands for http.proxy_mode,
+ * http.proxy and http.request_timeout_ms beside HTTP errors as warnings.
+ */
+export function browserSharedSectionLeaves(path: string, value: unknown): string[] {
+  const bare = barePath(path)
+  if (!BROWSER_SHARED_RUNTIME_PATHS.some(row => row.startsWith(`${bare}.`))) return [bare]
+  if (!isPlainRecord(value)) return []
+  return Object.entries(value)
+    .filter(([, child]) => !runtimeOverrideValueIsEmpty(child))
+    .flatMap(([key, child]) => browserSharedSectionLeaves(`${bare}.${key}`, child))
+}
+
 /**
  * A copy of an HTTP section with only the leaves the browser honors, or
  * undefined when it holds none of them (Apply to groups onto a browser group).

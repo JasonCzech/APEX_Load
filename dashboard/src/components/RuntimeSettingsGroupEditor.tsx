@@ -52,7 +52,7 @@ import TargetIdentityOverrideTab from './runtimeTabs/TargetIdentityOverrideTab'
 import ThinkTimeOverrideTab from './runtimeTabs/ThinkTimeOverrideTab'
 import { HTTP_CACHE_PATHS, type RuntimeOverrideTabContext } from './runtimeTabs/runtimeOverrideTabContext'
 import { protocolOverrideSectionGroups, renderProtocolOverrideFields } from './runtimeTabs/ProtocolOverrideTab'
-import { PROTOCOL_OVERRIDE_TAB_LABELS } from './runtime-settings/protocolOverrideFieldSpecs'
+import { PROTOCOL_OVERRIDE_FIELD_SPECS, PROTOCOL_OVERRIDE_TAB_LABELS, protocolOverrideSpecShown } from './runtime-settings/protocolOverrideFieldSpecs'
 import { RUNTIME_CONFIG_FIELDS, runtimeConfigField } from '../types/generated/runtimeConfigCatalog'
 import { type RuntimeProtocolSectionKey } from '../types/runtimeSettings'
 import { canonicalWorkloadModel } from './runtimeWorkspaceModel'
@@ -79,7 +79,7 @@ import { provenanceLabel } from './runtime-settings/scenarioOverrideValues'
 import { AfterInlineFields } from './runtime-settings/AfterInlineFields'
 import { createInlineOverridePaths } from './runtime-settings/inlineOverridePaths'
 import { editorRuntimeFieldLabel as catalogLabel } from './runtime-settings/effectiveRuntimeSummaryModel'
-import { browserReadsRuntimePath } from './runtime-settings/browserSharedRuntimePaths'
+import { browserReadsRuntimePath, browserSharedSectionLeaves, runtimeOverrideValueIsEmpty } from './runtime-settings/browserSharedRuntimePaths'
 
 export interface RuntimeEditorGroup {
   name: string
@@ -630,6 +630,20 @@ export default function RuntimeSettingsGroupEditor({
   const overridden = (path: string) => focusReader.isOverridden(path)
   const overrideValue = (path: string) => focusReader.value(path)
   const listedPaths = focusReader.fields
+  // Provider- and mode-specific protocol fields (Solace message VPN, Event
+  // Hubs processor fields, SMTP recipients) show where they apply. The mode
+  // is read from the group's script; a mount without one (scenario, plan or
+  // test wide) shows them all, since each member group's script decides.
+  const knownScopeProtocols = scopeProtocols.filter((protocol): protocol is string => Boolean(protocol))
+  const protocolValuesKnown = Boolean(focusGroup.scriptConfig)
+  const protocolSpecShownContext = { effectiveAt, protocols: knownScopeProtocols, valuesKnown: protocolValuesKnown, overridden }
+  // The rail search offers only fields a panel renders here.
+  const hiddenProtocolSpecPaths = new Set(Object.values(PROTOCOL_OVERRIDE_FIELD_SPECS).flat()
+    .filter(spec => !protocolOverrideSpecShown(spec, protocolSpecShownContext))
+    .map(spec => `config.${spec.path}`))
+  const shownSearchFields = hiddenProtocolSpecPaths.size === 0
+    ? railSearchFields
+    : railSearchFields.filter(field => !hiddenProtocolSpecPaths.has(field.path))
   /** This layer's boolean override, or undefined when it sets no value. A
    *  covered path with no value (a v1 section that omits it, or a listed path
    *  left empty) on a *bool field is applied as nil, which is the field's
@@ -900,16 +914,34 @@ export default function RuntimeSettingsGroupEditor({
   const pathReadBy = (path: string, protocol?: string) => runtimeProtocolFamily(protocol) === 'browser'
     ? browserReadsRuntimePath(path)
     : isRuntimeFieldApplicable(path.split('.')[0] as RuntimeFieldKey, protocol)
+  const inSharedHttpSection = (path: string) => pathUnder(path, 'http') || pathUnder(path, 'browser_emulation')
+  const unreadInScope = (path: string) => !scopeProtocols.some(protocol => pathReadBy(path, protocol))
+  // A whole v1 section a browser group reads in part (its http section holds
+  // HTTP errors as warnings) stands for each key it sets, so its proxy or
+  // timeout is listed and reset on its own.
   const staleLeafPaths = scopeProtocolKnown
-    ? listedPaths.filter(path => (pathUnder(path, 'http') || pathUnder(path, 'browser_emulation'))
-      && !staleSections.some(section => pathUnder(path, section.root))
-      && !scopeProtocols.some(protocol => pathReadBy(path, protocol)))
+    ? [...new Set(listedPaths
+      .filter(path => inSharedHttpSection(path) && !staleSections.some(section => pathUnder(path, section.root)))
+      .flatMap(path => browserSharedSectionLeaves(path, overrideValue(path))))]
+      .filter(unreadInScope)
     : []
   const staleEntries: Array<{ key: string; label: string; paths: string[] }> = [
     ...staleSections.map(section => ({ key: section.root, label: section.label, paths: [section.root] })),
     ...staleLeafPaths.map(path => ({ key: path, label: catalogLabel(path), paths: [path] })),
   ]
-  const removeStaleSections = () => resetPaths(...staleEntries.flatMap(entry => entry.paths))
+  // Resetting one key of a whole v1 section lists the section's other keys
+  // (so they keep their meaning). The ones that set nothing (unset or the
+  // zero value) and that no group in scope reads change nothing, so they go
+  // with it rather than turning up here as settings to reset.
+  const resetStalePaths = (...paths: string[]) => {
+    let next = paths.reduce<ScenarioRuntimeSettingsDraft | undefined>((current, path) => resetOverrideField(current, path), overrides[index])
+    const reader = prepareRuntimeOverrideReader(next)
+    const inert = reader.fields.filter(path => inSharedHttpSection(path) && unreadInScope(path)
+      && runtimeOverrideValueIsEmpty(reader.value(path)))
+    next = inert.reduce<ScenarioRuntimeSettingsDraft | undefined>((current, path) => resetOverrideField(current, path), next)
+    commit(next ?? { ...EMPTY_RUNTIME_DRAFT })
+  }
+  const removeStaleSections = () => resetStalePaths(...staleEntries.flatMap(entry => entry.paths))
   // config.base_url reads as the Author view names it for the script's
   // protocol (WebSocket URL, gRPC target); a mount spanning protocols that name
   // it differently uses the catalog's Base URL.
@@ -977,7 +1009,8 @@ export default function RuntimeSettingsGroupEditor({
         edit: update => commit(update(overrides[index])),
         renderField: protocolField,
         groupId,
-        protocols: scopeProtocols.filter((protocol): protocol is string => Boolean(protocol)),
+        protocols: knownScopeProtocols,
+        valuesKnown: protocolValuesKnown,
       })}
       {panelOverrides(section, groupId)}
     </>
@@ -1372,7 +1405,7 @@ export default function RuntimeSettingsGroupEditor({
             {staleEntries.map(entry => (
               <li key={entry.key} data-stale-path={entry.key}>
                 <span>{entry.label}</span>{' '}
-                <button type="button" className="link-button" onClick={() => resetPaths(...entry.paths)} aria-label={`Reset ${entry.label} to inherited`} data-testid={`runtime-stale-reset-${entry.key}`}>
+                <button type="button" className="link-button" onClick={() => resetStalePaths(...entry.paths)} aria-label={`Reset ${entry.label} to inherited`} data-testid={`runtime-stale-reset-${entry.key}`}>
                   Reset
                 </button>
               </li>
@@ -1393,7 +1426,7 @@ export default function RuntimeSettingsGroupEditor({
         currentGroupId={view === 'summary' ? lastGroup : view}
         onSelectGroup={selectCanonicalGroup}
         catalogFields={railCatalogFields}
-        searchFields={railSearchFields}
+        searchFields={shownSearchFields}
         provenance={railProvenance}
         overrideGroupForPath={railOverrideGroup}
         provenanceKinds={railProvenanceKinds}

@@ -1486,7 +1486,17 @@ func rejectInapplicableGroupRuntimeFields(selected *RuntimeSettingsOverride, fie
 // certificates and timeouts from browser_config. A value the row already
 // holds may stay (a stored row keeps loading) and clearing one is allowed.
 func rejectBrowserInertHTTPWrites(before, after *RuntimeSettingsOverride, fields []string, protocol string) error {
-	if !protocolFamilyIsBrowser(protocol) || !slices.Contains(fields, "http") || after == nil || after.HTTP == nil {
+	if !slices.Contains(fields, "http") {
+		return nil
+	}
+	return rejectBrowserInertHTTPValues(after, protocol, before)
+}
+
+// rejectBrowserInertHTTPValues refuses an HTTP leaf of after (as applied) that
+// a browser script ignores, unless one of priors (as applied) already holds
+// that value. Rows of other protocols pass.
+func rejectBrowserInertHTTPValues(after *RuntimeSettingsOverride, protocol string, priors ...*RuntimeSettingsOverride) error {
+	if !protocolFamilyIsBrowser(protocol) || after == nil || after.HTTP == nil {
 		return nil
 	}
 	leaves := func(settings *RuntimeSettingsOverride) map[string]any {
@@ -1500,7 +1510,10 @@ func rejectBrowserInertHTTPWrites(before, after *RuntimeSettingsOverride, fields
 		}
 		return out
 	}
-	prior := leaves(before)
+	prior := make([]map[string]any, 0, len(priors))
+	for _, row := range priors {
+		prior = append(prior, leaves(row))
+	}
 	next := leaves(after)
 	paths := make([]string, 0, len(next))
 	for path := range next {
@@ -1508,10 +1521,40 @@ func rejectBrowserInertHTTPWrites(before, after *RuntimeSettingsOverride, fields
 	}
 	slices.Sort(paths)
 	for _, path := range paths {
-		if browserHTTPPathHonored(path) || reflect.DeepEqual(prior[path], next[path]) {
+		if browserHTTPPathHonored(path) || slices.ContainsFunc(prior, func(held map[string]any) bool {
+			value, ok := held[path]
+			return ok && reflect.DeepEqual(value, next[path])
+		}) {
 			continue
 		}
 		return fmt.Errorf("runtime settings field %q does not apply to this group's browser script: the browser reads only HTTP errors as warnings from the HTTP section and takes its proxy, credentials, certificates and timeouts from its browser settings; it can only be cleared", path)
+	}
+	return nil
+}
+
+// rejectBrowserInertGroupHTTPWritesLocked applies rejectBrowserInertHTTPValues
+// to each client-written group row whose script is a browser script. priors
+// returns the stored rows a group's values may come from (its stored group
+// row, the scope row it was saved beside); their values stay accepted.
+func (tr *TestRunner) rejectBrowserInertGroupHTTPWritesLocked(groups []CreateGroupEntry, priors func(int) []*RuntimeSettingsOverride) error {
+	for i := range groups {
+		row := groups[i].RuntimeSettings
+		if row == nil || row.HTTP == nil {
+			continue
+		}
+		stored := tr.scripts[tr.resolveRefKeyLocked(groups[i].ScriptID)]
+		if stored == nil || stored.Script == nil {
+			continue
+		}
+		var held []*RuntimeSettingsOverride
+		if priors != nil {
+			for _, prior := range priors(i) {
+				held = append(held, runtimeSettingsAsApplied(prior))
+			}
+		}
+		if err := rejectBrowserInertHTTPValues(runtimeSettingsAsApplied(row), stored.Script.Protocol, held...); err != nil {
+			return fmt.Errorf("%s: %w", runtimeReconcileGroupOwner(groups[i].Name, i), err)
+		}
 	}
 	return nil
 }

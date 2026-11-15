@@ -90,6 +90,20 @@ export interface ProtocolOverrideShownContext {
   effectiveAt: (path: string) => unknown
   /** The script protocols of the groups in scope; empty when none is known. */
   protocols: readonly string[]
+  /**
+   * Whether effectiveAt reads one group's script config. A scenario-, plan- or
+   * test-wide mount reads none (each member group's script decides its mode
+   * or provider), so a mode- or provider-specific field shows there.
+   */
+  valuesKnown: boolean
+}
+
+/** Whether the editor shows a spec field: it applies here, or this layer overrides it (so it can be reset). */
+export function protocolOverrideSpecShown(
+  spec: Pick<ProtocolOverrideFieldSpec, 'path' | 'shownWhen'>,
+  context: ProtocolOverrideShownContext & { overridden: (path: string) => boolean },
+): boolean {
+  return !spec.shownWhen || context.overridden(spec.path) || spec.shownWhen(context)
 }
 
 function normalizedText(value: unknown): string {
@@ -98,21 +112,22 @@ function normalizedText(value: unknown): string {
 
 /** A JMS group of this provider (jms-solace), or a generic jms group whose config names it; any group while none is known. */
 function jmsProviderIs(provider: string): (context: ProtocolOverrideShownContext) => boolean {
-  return ({ effectiveAt, protocols }) => {
+  return ({ effectiveAt, protocols, valuesKnown }) => {
     const known = protocols.map(normalizedText).filter(Boolean)
     if (known.length === 0) return true
-    return known.some(protocol => protocol === `jms-${provider}` || (protocol === 'jms' && normalizedText(effectiveAt('jms.provider')) === provider))
+    return known.some(protocol => protocol === `jms-${provider}`
+      || (protocol === 'jms' && (!valuesKnown || normalizedText(effectiveAt('jms.provider')) === provider)))
   }
 }
 
-/** The effective Event Hubs consumer mode is this one (observer when unset). */
+/** The effective Event Hubs consumer mode is this one (observer when unset); any mode while no group's script is read. */
 function eventHubsModeIs(mode: string): (context: ProtocolOverrideShownContext) => boolean {
-  return ({ effectiveAt }) => (normalizedText(effectiveAt('eventhubs.consumer_mode')) || 'observer') === mode
+  return ({ effectiveAt, valuesKnown }) => !valuesKnown || (normalizedText(effectiveAt('eventhubs.consumer_mode')) || 'observer') === mode
 }
 
-/** The effective network subprotocol is this one. */
+/** The effective network subprotocol is this one; any subprotocol while no group's script is read. */
 function networkSubprotocolIs(subprotocol: string): (context: ProtocolOverrideShownContext) => boolean {
-  return ({ effectiveAt }) => normalizedText(effectiveAt('network.subprotocol')) === subprotocol
+  return ({ effectiveAt, valuesKnown }) => !valuesKnown || normalizedText(effectiveAt('network.subprotocol')) === subprotocol
 }
 
 /** The unit a catalog label leaves out, by path suffix: milliseconds and bytes on every surface. */

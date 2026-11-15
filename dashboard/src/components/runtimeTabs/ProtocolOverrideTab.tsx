@@ -23,6 +23,7 @@ import {
   PROTOCOL_OVERRIDE_TAB_LABELS,
   protocolOverrideNumberIssue,
   protocolOverrideProfileDefault,
+  protocolOverrideSpecShown,
   type ProtocolOverrideFieldSpec,
   type ProtocolOverrideSpecSection,
 } from '../runtime-settings/protocolOverrideFieldSpecs'
@@ -66,6 +67,12 @@ export interface ProtocolOverrideTabProps {
    * shows them all.
    */
   protocols?: readonly string[]
+  /**
+   * Whether effectiveAt reads one group's script config (default). A
+   * scope-wide mount passes false: each member group's script decides its
+   * mode, so mode-specific fields (Event Hubs processor, SMTP) all show.
+   */
+  valuesKnown?: boolean
 }
 
 /** A label or sub-heading without a leading protocol name ("Kafka TLS" → "TLS" inside the Kafka sub-section). */
@@ -136,13 +143,13 @@ function asRecord(value: unknown): Record<string, unknown> {
  * own render, so every renderField call has run before the host lists the
  * section's remaining overrides.
  */
-export function renderProtocolOverrideFields({ section, effectiveAt, inheritedAt, overridden, overrideValue, edit, renderField, paths, groupId, protocols = [] }: ProtocolOverrideTabProps): ReactNode {
+export function renderProtocolOverrideFields({ section, effectiveAt, inheritedAt, overridden, overrideValue, edit, renderField, paths, groupId, protocols = [], valuesKnown = true }: ProtocolOverrideTabProps): ReactNode {
   const specs = PROTOCOL_OVERRIDE_FIELD_SPECS[section]
     .filter(spec => !paths || paths.includes(spec.path))
     .filter(spec => !groupId || protocolOverrideSpecGroup(spec) === groupId)
     // A provider- or mode-specific field shows where it applies, and wherever
     // this layer overrides it (so it can be reset).
-    .filter(spec => !spec.shownWhen || overridden(spec.path) || spec.shownWhen({ effectiveAt, protocols }))
+    .filter(spec => protocolOverrideSpecShown(spec, { effectiveAt, protocols, valuesKnown, overridden }))
   const protocolLabel = PROTOCOL_OVERRIDE_TAB_LABELS[section]
   // Inside the protocol's own sub-section the protocol name is not repeated.
   const fieldLabel = (spec: ProtocolOverrideFieldSpec) => groupId ? withoutProtocolPrefix(protocolOverrideFieldLabel(spec), protocolLabel) : protocolOverrideFieldLabel(spec)
