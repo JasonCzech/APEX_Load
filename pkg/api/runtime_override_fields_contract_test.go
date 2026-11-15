@@ -137,7 +137,7 @@ func TestScenarioWriteResponseNamesIgnoredRuntimeFields(t *testing.T) {
 			OverrideFields: []string{"log.level"},
 		}}},
 	}
-	created := authoringAPIRequest(t, server, http.MethodPost, "/api/v1/scenarios", request, "")
+	created := idempotentCreateRequest(t, server, "/api/v1/scenarios", request, "ignored-fields-scenario")
 	if created.Code != http.StatusCreated {
 		t.Fatalf("create status=%d body=%s", created.Code, created.Body.String())
 	}
@@ -148,6 +148,18 @@ func TestScenarioWriteResponseNamesIgnoredRuntimeFields(t *testing.T) {
 	want := []string{"runtime_settings.base_url", "runtime_settings.think_time.type", "groups[0].runtime_settings.pacing.type", "groups[0].runtime_settings.pacing.delay_ms"}
 	if !sameStringSet(body.IgnoredRuntimeFields, want) {
 		t.Fatalf("ignored_runtime_fields = %v, want %v", body.IgnoredRuntimeFields, want)
+	}
+	// A keyed retry replays the scenario and still names what was ignored.
+	replayed := idempotentCreateRequest(t, server, "/api/v1/scenarios", request, "ignored-fields-scenario")
+	var replayBody StoredScenario
+	if replayed.Code != http.StatusCreated || replayed.Header().Get("Idempotent-Replayed") != "true" {
+		t.Fatalf("replay status=%d replayed=%q body=%s", replayed.Code, replayed.Header().Get("Idempotent-Replayed"), replayed.Body.String())
+	}
+	if err := json.Unmarshal(replayed.Body.Bytes(), &replayBody); err != nil {
+		t.Fatal(err)
+	}
+	if replayBody.ID != body.ID || !sameStringSet(replayBody.IgnoredRuntimeFields, want) {
+		t.Fatalf("replayed id=%q ignored_runtime_fields = %v, want %q %v", replayBody.ID, replayBody.IgnoredRuntimeFields, body.ID, want)
 	}
 	stored, ok := server.runner.GetScenario(body.ID)
 	if !ok || stored.RuntimeSettings == nil {
@@ -197,18 +209,30 @@ func TestRunCreateResponseNamesIgnoredRuntimeFields(t *testing.T) {
 		},
 		Groups: []CreateGroupEntry{{Name: "Group", ScriptID: "ignored-run-script", VUsers: 1}},
 	}
-	created := authoringAPIRequest(t, server, http.MethodPost, "/api/v1/tests", request, "")
-	if created.Code != http.StatusCreated {
-		t.Fatalf("create status=%d body=%s", created.Code, created.Body.String())
-	}
-	var body struct {
+	type runBody struct {
+		ID                   string   `json:"id"`
 		IgnoredRuntimeFields []string `json:"ignored_runtime_fields"`
 	}
-	if err := json.Unmarshal(created.Body.Bytes(), &body); err != nil {
-		t.Fatal(err)
-	}
-	if !reflect.DeepEqual(body.IgnoredRuntimeFields, []string{"runtime_settings.base_url"}) {
-		t.Fatalf("ignored_runtime_fields = %v", body.IgnoredRuntimeFields)
+	// The first create and a keyed retry that replays it both name what was
+	// ignored.
+	var first runBody
+	for attempt, wantReplay := range []string{"", "true"} {
+		created := idempotentCreateRequest(t, server, "/api/v1/tests", request, "ignored-fields-run")
+		if created.Code != http.StatusCreated || created.Header().Get("Idempotent-Replayed") != wantReplay {
+			t.Fatalf("attempt %d status=%d replayed=%q body=%s", attempt, created.Code, created.Header().Get("Idempotent-Replayed"), created.Body.String())
+		}
+		var body runBody
+		if err := json.Unmarshal(created.Body.Bytes(), &body); err != nil {
+			t.Fatal(err)
+		}
+		if !reflect.DeepEqual(body.IgnoredRuntimeFields, []string{"runtime_settings.base_url"}) {
+			t.Fatalf("attempt %d ignored_runtime_fields = %v", attempt, body.IgnoredRuntimeFields)
+		}
+		if attempt == 0 {
+			first = body
+		} else if body.ID != first.ID {
+			t.Fatalf("replay returned run %q, want %q", body.ID, first.ID)
+		}
 	}
 }
 

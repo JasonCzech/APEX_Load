@@ -260,15 +260,21 @@ function namesSchema1Setting(field: string): boolean {
  * added (prepareExecutionPlanEntryRuntimeOverrides in
  * pkg/api/execution_plan_runtime_secrets.go). Saving the plan again stamps
  * the current schema, and the run then applies them. A partial row (one with
- * override_fields) applies only the fields it names, so it ignores nothing
- * here; one naming such a setting is refused (planEntryLegacyRefusedFields).
+ * override_fields) applies only the fields it names, and one naming such a
+ * setting is refused (planEntryLegacyRefusedFields), so it ignores only the
+ * newer java_vuser fields, and only when it names the whole java_vuser section.
  */
 export function planEntryLegacyIgnoredPaths(row: unknown, schema: number | undefined): string[] {
   if ((schema ?? 0) > 0 || !row || typeof row !== 'object' || Array.isArray(row)) return []
-  if (legacyOverrideFields(row).length > 0) return []
+  const fields = legacyOverrideFields(row)
+  const partial = fields.length > 0
+  const listsJavaSection = fields.some(field => /^(config\.)?java_vuser$/i.test(field.trim()))
+  if (partial && !listsJavaSection) return []
   const paths: string[] = []
-  for (const [key, value] of Object.entries(row as Record<string, unknown>)) {
-    if (PROTOCOL_SECTIONS.has(key) && value !== null && value !== undefined) paths.push(key)
+  if (!partial) {
+    for (const [key, value] of Object.entries(row as Record<string, unknown>)) {
+      if (PROTOCOL_SECTIONS.has(key) && value !== null && value !== undefined) paths.push(key)
+    }
   }
   const java = (row as Record<string, unknown>).java_vuser
   if (java && typeof java === 'object' && !Array.isArray(java)) {

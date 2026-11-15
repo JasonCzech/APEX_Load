@@ -62,7 +62,7 @@ func (s *Server) handleCreateTest(w http.ResponseWriter, r *http.Request) {
 	// An Idempotency-Key makes a run create (such as a queued run's revised
 	// copy) retry-safe under receipt contract 1: a retry returns the run the
 	// first attempt created, as it is now.
-	receipt, ok := s.claimTestCreate(w, r, &req)
+	receipt, ok := s.claimTestCreate(w, r, &req, ignoredRuntimeFields)
 	if !ok {
 		return
 	}
@@ -79,7 +79,7 @@ func (s *Server) handleCreateTest(w http.ResponseWriter, r *http.Request) {
 	if err != nil && errors.Is(err, errTestIdentityCollision) && receipt.adoptsExisting() {
 		// An earlier attempt with this key created the run, but its response
 		// (and receipt completion) was lost.
-		s.replayTestCreate(w, r, receipt)
+		s.replayTestCreate(w, r, receipt, ignoredRuntimeFields)
 		return
 	}
 	if err != nil && receipt != nil {
@@ -146,7 +146,7 @@ func (s *Server) handleCreateTest(w http.ResponseWriter, r *http.Request) {
 // claimTestCreate claims a run create's Idempotency-Key, if any, and fixes
 // the run ID to the receipt's. ok is false when a response was written: a
 // refusal, or the replay of an earlier attempt's run.
-func (s *Server) claimTestCreate(w http.ResponseWriter, r *http.Request, req *CreateTestRequest) (*authoringCreateAttempt, bool) {
+func (s *Server) claimTestCreate(w http.ResponseWriter, r *http.Request, req *CreateTestRequest, ignoredRuntimeFields []string) (*authoringCreateAttempt, bool) {
 	if len(r.Header.Values("Idempotency-Key")) > 0 {
 		if version, valid := authoringReceiptVersionRequested(r); valid && version != storage.AuthoringReceiptOutcomeLegacy {
 			writeAuthoringIdempotencyError(w, http.StatusBadRequest, "idempotency_receipt_version_unsupported", "run creates support receipt contract 1 only")
@@ -167,7 +167,7 @@ func (s *Server) claimTestCreate(w http.ResponseWriter, r *http.Request, req *Cr
 	case authoringCreateHandled:
 		return nil, false
 	case authoringCreateReplay:
-		s.replayTestCreate(w, r, attempt)
+		s.replayTestCreate(w, r, attempt, ignoredRuntimeFields)
 		return nil, false
 	}
 	if attempt == nil {
@@ -183,7 +183,7 @@ func (s *Server) claimTestCreate(w http.ResponseWriter, r *http.Request, req *Cr
 	}
 	if attempt.adoptsExisting() {
 		if _, found := s.runner.GetTest(attempt.resourceID()); found {
-			s.replayTestCreate(w, r, attempt)
+			s.replayTestCreate(w, r, attempt, ignoredRuntimeFields)
 			attempt.release()
 			return nil, false
 		}

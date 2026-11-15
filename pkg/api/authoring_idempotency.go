@@ -808,7 +808,10 @@ func (s *Server) replayScriptCreate(w http.ResponseWriter, r *http.Request, atte
 // replayScenarioCreate answers a retried or resumed scenario create with the
 // scenario the original request created. Existence is decided by a durable
 // read, so a replica whose cache has not caught up answers 503, never 410.
-func (s *Server) replayScenarioCreate(w http.ResponseWriter, r *http.Request, attempt *authoringCreateAttempt) {
+// ignored is the retried request's ignored_runtime_fields: the receipt
+// fingerprint makes it the original request's, whose values were not stored,
+// so the replayed body names them as the first response did.
+func (s *Server) replayScenarioCreate(w http.ResponseWriter, r *http.Request, attempt *authoringCreateAttempt, ignored []string) {
 	if attempt.replaysOriginal() {
 		s.replayOriginalAuthoringOutcome(w, r, attempt, s.durableScenarioExists)
 		return
@@ -838,6 +841,7 @@ func (s *Server) replayScenarioCreate(w http.ResponseWriter, r *http.Request, at
 	attempt.complete("")
 	markAuthoringReplay(w, attempt)
 	response := maskStoredScenarioForEditor(scenario)
+	response.IgnoredRuntimeFields = ignored
 	// The replay carries the current validator only when this replica's copy
 	// is the durable state; otherwise the client reads view=authoring first.
 	if reader, supported := s.store.(storage.ScenarioAuthoringStore); s.store != nil && supported {
@@ -849,8 +853,9 @@ func (s *Server) replayScenarioCreate(w http.ResponseWriter, r *http.Request, at
 }
 
 // replayTestCreate answers a retried run create with the run the original
-// request created, as it is now (receipt contract 1).
-func (s *Server) replayTestCreate(w http.ResponseWriter, r *http.Request, attempt *authoringCreateAttempt) {
+// request created, as it is now (receipt contract 1). ignored is the retried
+// (same, by the receipt fingerprint) request's ignored_runtime_fields.
+func (s *Server) replayTestCreate(w http.ResponseWriter, r *http.Request, attempt *authoringCreateAttempt, ignored []string) {
 	test, found := s.runner.GetTest(attempt.resourceID())
 	if !found || test == nil {
 		absent := s.durableTestAbsent(attempt.resourceID())
@@ -867,7 +872,11 @@ func (s *Server) replayTestCreate(w http.ResponseWriter, r *http.Request, attemp
 	}
 	attempt.complete("")
 	markAuthoringReplay(w, attempt)
-	writeJSON(w, http.StatusCreated, maskManagedTest(test))
+	response := maskManagedTest(test)
+	if response != nil {
+		response.IgnoredRuntimeFields = ignored
+	}
+	writeJSON(w, http.StatusCreated, response)
 }
 
 // durableTestAbsent reports true only when the store proves the run does not

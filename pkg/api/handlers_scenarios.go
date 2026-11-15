@@ -40,7 +40,7 @@ func (s *Server) handleCreateScenario(w http.ResponseWriter, r *http.Request) {
 	case authoringCreateHandled:
 		return
 	case authoringCreateReplay:
-		s.replayScenarioCreate(w, r, receipt)
+		s.replayScenarioCreate(w, r, receipt, ignoredRuntimeFields)
 		return
 	}
 	if receipt != nil {
@@ -74,7 +74,7 @@ func (s *Server) handleCreateScenario(w http.ResponseWriter, r *http.Request) {
 			return
 		}
 		if exists {
-			s.replayScenarioCreate(w, r, receipt)
+			s.replayScenarioCreate(w, r, receipt, ignoredRuntimeFields)
 			return
 		}
 	}
@@ -99,7 +99,7 @@ func (s *Server) handleCreateScenario(w http.ResponseWriter, r *http.Request) {
 				return
 			}
 			if exists {
-				s.replayScenarioCreate(w, r, receipt)
+				s.replayScenarioCreate(w, r, receipt, ignoredRuntimeFields)
 				return
 			}
 		}

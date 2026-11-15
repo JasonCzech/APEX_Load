@@ -1294,11 +1294,15 @@ func prepareExecutionPlanEntryRuntimeOverrides(overrides *RuntimeSettingsOverrid
 	}
 	if schema < executionPlanRuntimeOverridesSchema {
 		var unknown []string
+		listsJavaSection := false
 		for _, raw := range overrides.OverrideFields {
 			canonical, err := normalizeOneRuntimeOverrideField(raw)
 			if err != nil {
 				// Refused by the create path exactly as before.
 				continue
+			}
+			if canonical == "java_vuser" {
+				listsJavaSection = true
 			}
 			javaField, isJava := strings.CutPrefix(canonical, "java_vuser.")
 			if isRuntimeProtocolOverrideSection(overrideFieldTopSection(canonical)) ||
@@ -1310,7 +1314,10 @@ func prepareExecutionPlanEntryRuntimeOverrides(overrides *RuntimeSettingsOverrid
 			return nil, fmt.Errorf("entry runtime_overrides override_fields %s were not recognized when this plan entry was saved; save the plan again to use them", strings.Join(unknown, ", "))
 		}
 		// A partial row applies only the paths it lists, and listing one of
-		// these keys was refused above, so only a v1 row loses a value here.
+		// these keys by name was refused above, so a partial row loses a
+		// native section value never and a java_vuser value only when it
+		// lists the whole java_vuser section (which then applied without the
+		// fields schema 1 added). A v1 row loses any value it holds.
 		v1Row := len(overrides.OverrideFields) == 0
 		for _, key := range runtimeProtocolOverrideSections {
 			field := runtimeProtocolOverrideField(overrides, key)
@@ -1319,7 +1326,7 @@ func prepareExecutionPlanEntryRuntimeOverrides(overrides *RuntimeSettingsOverrid
 			}
 			field.Set(reflect.Zero(field.Type()))
 		}
-		if jv := overrides.JavaVuser; jv != nil && v1Row {
+		if jv := overrides.JavaVuser; jv != nil && (v1Row || listsJavaSection) {
 			for name, set := range map[string]bool{
 				"startup_timeout_ms": jv.StartupTimeoutMs != 0,
 				"action_timeout_ms":  jv.ActionTimeoutMs != 0,

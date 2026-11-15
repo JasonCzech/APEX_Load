@@ -273,6 +273,26 @@ func TestBuildPlanEntryCreateRequestLogsKeysDroppedFromSchemaZeroRows(t *testing
 		t.Fatalf("schema-0 partial row that drops nothing logged: %q", logs.String())
 	}
 
+	// A schema-0 partial row that lists the whole java_vuser section applied
+	// that section without the fields schema 1 added, so they are dropped and
+	// named like a v1 row's.
+	logs.Reset()
+	section, err := buildPlanEntryCreateRequest("plan", storage.DefaultProjectID, nil, storage.ExecutionPlanEntry{
+		ScenarioID: "scenario",
+		RuntimeOverrides: json.RawMessage(`{"java_vuser":{"startup_timeout_ms":5000,"param_left_brace":"<<"},` +
+			`"override_fields":["config.java_vuser"]}`),
+	})
+	if err != nil || section.RuntimeSettings == nil || section.RuntimeSettings.JavaVuser == nil {
+		t.Fatalf("schema-0 partial java_vuser row: err=%v settings=%+v", err, section.RuntimeSettings)
+	}
+	if jv := section.RuntimeSettings.JavaVuser; jv.StartupTimeoutMs != 0 || jv.ParamLeftBrace != "" {
+		t.Fatalf("schema-0 partial row kept fields schema 1 added: %+v", jv)
+	}
+	logged = logs.String()
+	if !strings.Contains(logged, "java_vuser.startup_timeout_ms") || !strings.Contains(logged, "java_vuser.param_left_brace") {
+		t.Fatalf("no warning naming the java_vuser fields a whole-section partial row dropped: %q", logged)
+	}
+
 	// A current row drops nothing and logs nothing.
 	logs.Reset()
 	if _, err := buildPlanEntryCreateRequest("plan", storage.DefaultProjectID, nil, storage.ExecutionPlanEntry{
