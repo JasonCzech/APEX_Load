@@ -5564,6 +5564,7 @@ export default function EnterpriseArchiveImport({ initialFiles, projectId, folde
           >
             <ScriptImportReview
             title="Review and resolve"
+            hostAllocationPreview
             existingScripts={selectedItem?.result ? {
               choices: reimportChoicesFor(selectedItem.id, selectedItem.result),
               labels: getEnterpriseArchiveResultScripts(selectedItem.result).map(script => script.name),

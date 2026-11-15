@@ -861,7 +861,7 @@ describe('SampleScriptImport', () => {
     })
     await flushPromises()
 
-    expect(container.textContent).toContain('Import Assets')
+    expect(container.textContent).toContain('Import assets')
     expect(container.textContent).toContain('Missing asset')
     expect(container.textContent).toContain('0/1 ready')
 
@@ -896,6 +896,82 @@ describe('SampleScriptImport', () => {
     expect(container.textContent).toContain('1/1 ready')
     expect(container.textContent).toContain('file:///tmp/upload.bin')
     expect(saveButton?.disabled).toBe(false)
+  })
+
+  it('a placeholder asset offers upload and does not block saving', async () => {
+    apiMock.uploadImportAsset.mockResolvedValue({
+      data_source: {
+        name: 'upload_bin',
+        type: 'file',
+        file_name: 'upload.bin',
+        content_type: 'application/octet-stream',
+        strategy: 'sequential',
+        storage_ref: 'file:///tmp/upload.bin',
+      },
+    })
+    apiMock.importSample.mockResolvedValueOnce({
+      script: {
+        name: 'Placeholder Upload',
+        protocol: 'http',
+        config: { base_url: 'https://api.example.com' },
+        actions: [{ name: 'POST upload', type: 'request', method: 'POST', target: '/upload', body: '{{file.upload_bin}}' }],
+        data_sources: [{
+          name: 'upload_bin',
+          type: 'file',
+          file_name: 'upload.bin',
+          content_type: 'application/octet-stream',
+          strategy: 'sequential',
+          inline_data: '[APEXLOAD_IMPORT_FILE_PLACEHOLDER]',
+          encoding: 'text',
+        }],
+      },
+      warnings: [],
+      unsupported_elements: [],
+      assumptions: [],
+      review_sections: [],
+      repair_suggestions: [],
+      correlations: [],
+      stats: {
+        format: 'har',
+        total_requests: 1,
+        converted_actions: 1,
+        assertions: 0,
+        extractors: 0,
+        correlations_detected: 0,
+      },
+    })
+
+    await act(async () => {
+      root.render(<SampleScriptImport projectId="project-1" />)
+    })
+
+    const convertButton = Array.from(container.querySelectorAll('button')).find(button => button.textContent?.includes('Inspect & review'))!
+    await act(async () => {
+      convertButton.dispatchEvent(new MouseEvent('click', { bubbles: true }))
+    })
+    await flushPromises()
+
+    expect(container.textContent).toContain('Import assets')
+    expect(container.textContent).toContain('Missing asset')
+    expect(container.textContent).toContain('0/1 ready')
+
+    const uploadInput = container.querySelector('input[aria-label="Upload asset for upload_bin"]') as HTMLInputElement | null
+    expect(uploadInput).toBeTruthy()
+    const saveButton = Array.from(container.querySelectorAll('button')).find(button => button.textContent?.includes('Save draft')) as HTMLButtonElement | undefined
+    expect(saveButton?.disabled).toBe(false)
+
+    const file = new File(['abc'], 'upload.bin', { type: 'application/octet-stream' })
+    Object.defineProperty(uploadInput!, 'files', {
+      configurable: true,
+      value: [file],
+    })
+    await act(async () => {
+      uploadInput!.dispatchEvent(new Event('change', { bubbles: true }))
+    })
+    await flushPromises()
+
+    expect(container.textContent).toContain('1/1 ready')
+    expect(container.textContent).toContain('Ready')
   })
 
   it('promotes Java-over-HTTP sample imports into java_http drafts with bounded warnings', async () => {

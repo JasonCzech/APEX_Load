@@ -3,11 +3,14 @@ package api
 import (
 	"bytes"
 	"context"
+	"crypto/sha256"
 	"encoding/base64"
+	"encoding/hex"
 	"encoding/json"
 	"errors"
 	"net/http"
 	"net/http/httptest"
+	"net/url"
 	"os"
 	"path/filepath"
 	"reflect"
@@ -15,7 +18,9 @@ import (
 	"testing"
 	"time"
 
+	"github.com/jasonczech/apexload/pkg/convert/importreview"
 	"github.com/jasonczech/apexload/pkg/dsl"
+	"github.com/jasonczech/apexload/pkg/fileasset"
 	"github.com/jasonczech/apexload/pkg/importartifact"
 	"github.com/jasonczech/apexload/pkg/importsession"
 	"github.com/jasonczech/apexload/pkg/storage"
@@ -2002,4 +2007,65 @@ func TestProtectedImportCandidateClaimHeartbeatPreventsStaleRecovery(t *testing.
 	}
 	lease.stop()
 	server.releaseImportCandidateClaim(claim)
+}
+
+func TestFinalizeImportCommitScriptClearsBoundFileGate(t *testing.T) {
+	t.Parallel()
+	script := &dsl.Script{
+		Name:      "File asset bind",
+		Version:   "1",
+		Protocol:  "http",
+		ProjectID: "project-a",
+		Config:    dsl.ScriptConfig{BaseURL: "https://api.example.test"},
+		Actions: []dsl.Action{{
+			Name:   "Upload document",
+			Type:   "request",
+			Method: "POST",
+			Target: "/upload",
+			Body:   "{{file.upload_doc}}",
+		}},
+	}
+
+	first, _, err := finalizeImportCommitScript(script, "", false)
+	if err != nil {
+		t.Fatalf("initial finalize: %v", err)
+	}
+	if len(first.DataSources) != 1 || first.DataSources[0].Name != "upload_doc" {
+		t.Fatalf("expected upload_doc data source, got %#v", first.DataSources)
+	}
+	if got := first.Actions[0].Metadata["execution_blocker"]; got != "import_missing_file_bindings" {
+		t.Fatalf("expected initial missing-file execution_blocker, got %#v", got)
+	}
+
+	payload := []byte("asset bytes")
+	digestBytes := sha256.Sum256(payload)
+	assetRoot := t.TempDir()
+	if err := fileasset.RegisterProjectRoot(assetRoot); err != nil {
+		t.Fatalf("RegisterProjectRoot: %v", err)
+	}
+	storedPath, err := storeImportAssetCapability(assetRoot, "project-a", "import-1", hex.EncodeToString(digestBytes[:]), payload)
+	if err != nil {
+		t.Fatalf("storeImportAssetCapability: %v", err)
+	}
+	first.DataSources[0].StorageRef = (&url.URL{Scheme: "file", Path: storedPath}).String()
+
+	second, _, err := finalizeImportCommitScript(first, "", false)
+	if err != nil {
+		t.Fatalf("second finalize with bound file asset: %v", err)
+	}
+	if blocker := second.Actions[0].Metadata["execution_blocker"]; blocker == "import_missing_file_bindings" {
+		t.Fatalf("expected import_missing_file_bindings blocker cleared, metadata=%#v", second.Actions[0].Metadata)
+	}
+	if _, ok := second.Actions[0].Metadata["missing_file_bindings"]; ok {
+		t.Fatalf("expected missing_file_bindings cleared, metadata=%#v", second.Actions[0].Metadata)
+	}
+	findings, err := importreview.FindingsFromScript(second)
+	if err != nil {
+		t.Fatalf("FindingsFromScript: %v", err)
+	}
+	for _, finding := range findings {
+		if finding.Code == "import_missing_file_bindings" {
+			t.Fatalf("unexpected import_missing_file_bindings finding after finalize: %#v", finding)
+		}
+	}
 }

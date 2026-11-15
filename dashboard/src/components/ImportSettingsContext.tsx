@@ -298,8 +298,3 @@ export function formatSettingValue(value: unknown): string {
  if (typeof value === 'boolean') return value ? 'Enabled' : 'Disabled'
  return Array.isArray(value) ? value.join(', ') || '(empty list)' : typeof value === 'object' ? JSON.stringify(value) : String(value)
 }
-
-export function ImportDataExtras({ children }: { children: ReactNode }) {
- const context = useImportSettings()
- return <div hidden={!!context && context.dataView !== 'parameters'}>{children}</div>
-}

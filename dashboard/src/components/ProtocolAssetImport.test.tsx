@@ -51,6 +51,7 @@ const apiMock = {
   getBrokerConfigSupportMatrix: vi.fn().mockResolvedValue({ support_matrix: [], notes: [] }),
   applySecretBindings: vi.fn(),
   applyImportParameterization: vi.fn(),
+  uploadImportAsset: vi.fn(),
   excludeImportDraftActions: vi.fn(),
   getProjectSecretStatuses: vi.fn(),
   createProjectSecrets: vi.fn(),
@@ -149,6 +150,24 @@ describe('ProtocolAssetImport', () => {
     apiMock.createProjectSecrets.mockResolvedValue({ project_id: 'project-1', secrets: [], count: 0 })
     apiMock.migrateImportSecrets.mockResolvedValue({ project_id: 'project-1', secrets: [], count: 0 })
     apiMock.discardImportSecretSession.mockResolvedValue(undefined)
+    apiMock.uploadImportAsset.mockResolvedValue({
+      import_id: 'protocol-import',
+      name: 'document',
+      file_name: 'document.pdf',
+      content_type: 'application/pdf',
+      size_bytes: 3,
+      sha256: 'abc123',
+      storage_ref: 'file:///tmp/document.pdf',
+      data_source: {
+        name: 'document',
+        type: 'file',
+        file_name: 'document.pdf',
+        content_type: 'application/pdf',
+        storage_ref: 'file:///tmp/document.pdf',
+        strategy: 'sequential',
+      },
+      uploaded_at: '2026-06-22T00:00:00Z',
+    })
     apiMock.deleteScript.mockResolvedValue(undefined)
     const protocolImportResult = (protocol: string) => ({
       scripts: [],
@@ -1226,6 +1245,137 @@ describe('ProtocolAssetImport', () => {
       scripts: [expect.objectContaining({ id: 'saved-preserved-openapi' })],
     }))
     expect(onEdit).not.toHaveBeenCalled()
+  })
+
+  it('binds file data sources via ImportFileAssets while preserving OpenAPI protected candidate session', async () => {
+    const fileScript = {
+      name: 'Orders Upload API',
+      version: '1.0.0',
+      protocol: 'http',
+      config: { base_url: 'https://api.example.test' },
+      data_sources: [{
+        name: 'document',
+        type: 'file',
+        file_name: 'document.pdf',
+        content_type: 'application/pdf',
+        inline_data: '[APEXLOAD_IMPORT_FILE_PLACEHOLDER]',
+        encoding: 'text',
+        strategy: 'sequential',
+      }],
+      actions: [{
+        name: 'UploadDocument',
+        type: 'request',
+        method: 'POST',
+        target: '/documents',
+        body: '{{file.document}}',
+      }],
+    }
+    apiMock.importOpenAPI.mockResolvedValueOnce({
+      import_session_id: 'openapi-file-session',
+      expires_at: '2099-07-26T12:30:00Z',
+      import_draft_expires_at: '2099-07-26T12:30:00Z',
+      scripts: [],
+      script: fileScript,
+      warnings: [],
+      unsupported_elements: [],
+      assumptions: [],
+      review_sections: [],
+      repair_suggestions: [],
+      correlations: [],
+      stats: { format: 'openapi', converted_actions: 1 },
+      summary: { title: 'Orders Upload API' },
+      secret_binding_requirements: [],
+    })
+    apiMock.uploadImportAsset.mockResolvedValueOnce({
+      import_id: 'Orders Upload API',
+      name: 'document',
+      file_name: 'document.pdf',
+      content_type: 'application/pdf',
+      size_bytes: 7,
+      sha256: 'deadbeef',
+      storage_ref: 'file:///tmp/document.pdf',
+      data_source: {
+        name: 'document',
+        type: 'file',
+        file_name: 'document.pdf',
+        content_type: 'application/pdf',
+        storage_ref: 'file:///tmp/document.pdf',
+        strategy: 'sequential',
+      },
+      uploaded_at: '2026-06-22T00:00:00Z',
+    })
+    apiMock.commitOpenAPIImport.mockResolvedValueOnce({
+      stored_script: {
+        id: 'saved-openapi-file',
+        name: fileScript.name,
+        protocol: 'http',
+        version: '1.0.0',
+        project_id: 'project-1',
+        created_at: '2026-01-01T00:00:00Z',
+        script: {
+          ...fileScript,
+          data_sources: [{
+            name: 'document',
+            type: 'file',
+            file_name: 'document.pdf',
+            content_type: 'application/pdf',
+            storage_ref: 'file:///tmp/document.pdf',
+            strategy: 'sequential',
+          }],
+        },
+      },
+    })
+
+    await act(async () => root.render(<ProtocolAssetImport kind="openapi" projectId="project-1" />))
+    const specInput = container.querySelector<HTMLInputElement>('input[type="file"]')!
+    await act(async () => {
+      Object.defineProperty(specInput, 'files', { configurable: true, value: [new File(['{}'], 'upload.yaml', { type: 'application/yaml' })] })
+      specInput.dispatchEvent(new Event('change', { bubbles: true }))
+    })
+    await act(async () => {
+      Array.from(container.querySelectorAll<HTMLButtonElement>('button'))
+        .find(button => button.textContent?.includes('Inspect & review'))
+        ?.click()
+    })
+    await flushPromises()
+
+    const dataTab = Array.from(container.querySelectorAll<HTMLButtonElement>('[role="tab"]'))
+      .find(tab => tab.textContent?.includes('Data'))
+    if (dataTab) {
+      await act(async () => dataTab.click())
+    }
+
+    const assetInput = container.querySelector<HTMLInputElement>('input[aria-label="Upload asset for document"]')
+    expect(assetInput).toBeTruthy()
+    const uploadedFile = new File(['%PDF-1.4'], 'document.pdf', { type: 'application/pdf' })
+    Object.defineProperty(assetInput!, 'files', { configurable: true, value: [uploadedFile] })
+    await act(async () => {
+      assetInput!.dispatchEvent(new Event('change', { bubbles: true }))
+    })
+    await flushPromises()
+
+    expect(apiMock.uploadImportAsset).toHaveBeenCalledWith(expect.any(String), uploadedFile, expect.objectContaining({
+      project_id: 'project-1',
+      name: 'document',
+      content_type: 'application/pdf',
+    }))
+    expect(container.textContent).toContain('1/1 ready')
+    expect(container.textContent).toContain('file:///tmp/document.pdf')
+
+    const saveButton = Array.from(container.querySelectorAll<HTMLButtonElement>('button'))
+      .find(button => button.textContent?.trim() === 'Save draft')!
+    await act(async () => saveButton.click())
+    await flushPromises()
+
+    expect(apiMock.commitOpenAPIImport).toHaveBeenCalledWith(expect.objectContaining({
+      import_session_id: 'openapi-file-session',
+      script: expect.objectContaining({
+        data_sources: [expect.objectContaining({
+          name: 'document',
+          storage_ref: 'file:///tmp/document.pdf',
+        })],
+      }),
+    }))
   })
 
   it('keeps the Postman protected candidate while forwarding credential overrides', async () => {

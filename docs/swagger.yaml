@@ -68468,6 +68468,205 @@ paths:
       tags:
         - Dsl
       x-handler: handleConfigDefaults
+  /api/v1/dsl/parameter-allocation-preview:
+    post:
+      summary: Preview Parameter Allocation
+      description: '**Access Control:** Requires authentication; global roles: Viewer, Editor, ProjectAdmin, SystemAdmin; service-account scope: write'
+      operationId: handlePreviewParameterAllocation
+      requestBody:
+        required: true
+        content:
+          application/json:
+            schema:
+              type: object
+              properties:
+                data_sources:
+                  type: array
+                  items:
+                    type: object
+                    properties:
+                      columns:
+                        type: array
+                        items:
+                          type: string
+                      content_type:
+                        type: string
+                      delimiter:
+                        type: string
+                      encoding:
+                        type: string
+                      fields:
+                        type: object
+                        additionalProperties:
+                          type: string
+                      file_name:
+                        type: string
+                      first_row_header:
+                        type: boolean
+                      inline_data:
+                        type: string
+                      name:
+                        type: string
+                      path:
+                        type: string
+                      staged_asset:
+                        type: string
+                      storage_ref:
+                        type: string
+                      strategy:
+                        type: string
+                      type:
+                        type: string
+                iterations:
+                  type: integer
+                  format: int64
+                parameters:
+                  type: array
+                  items:
+                    type: object
+                    properties:
+                      auto_allocate:
+                        type: boolean
+                      block_size:
+                        type: integer
+                        format: int64
+                      charset:
+                        type: string
+                      column:
+                        type: string
+                      data_source:
+                        type: string
+                      end:
+                        type: integer
+                        format: int64
+                      format:
+                        type: string
+                      format_dialect:
+                        type: string
+                      length:
+                        type: integer
+                        format: int64
+                      max:
+                        type: integer
+                        format: int64
+                      min:
+                        type: integer
+                        format: int64
+                      name:
+                        type: string
+                      offset_seconds:
+                        type: integer
+                        format: int64
+                      on_exhaustion:
+                        type: string
+                      pad_char:
+                        type: string
+                      pad_width:
+                        type: integer
+                        format: int64
+                      random_algorithm:
+                        type: string
+                      same_line_as:
+                        type: string
+                      scope:
+                        type: string
+                      scope_id:
+                        type: string
+                      seed:
+                        type: integer
+                        format: int64
+                        nullable: true
+                      selection:
+                        type: string
+                      start:
+                        type: integer
+                        format: int64
+                      start_row:
+                        type: integer
+                        format: int64
+                      step:
+                        type: integer
+                        format: int64
+                      timezone:
+                        type: string
+                      type:
+                        type: string
+                      update:
+                        type: string
+                      value_for_each_vuser:
+                        type: boolean
+                      values:
+                        type: array
+                        items:
+                          type: string
+                vusers:
+                  type: integer
+                  format: int64
+      responses:
+        "200":
+          description: OK
+          content:
+            application/json:
+              schema:
+                type: object
+                properties:
+                  allocation:
+                    type: array
+                    items:
+                      type: object
+                      properties:
+                        block_size:
+                          type: integer
+                          format: int64
+                        name:
+                          type: string
+                        population:
+                          type: integer
+                          format: int64
+                        rows:
+                          type: integer
+                          format: int64
+                      required:
+                        - block_size
+                        - name
+                        - population
+                        - rows
+                required:
+                  - allocation
+        "400":
+          description: Bad Request
+          content:
+            application/json:
+              schema:
+                $ref: '#/components/schemas/ErrorResponse'
+        "401":
+          description: Authentication required or invalid.
+          content:
+            application/json:
+              schema:
+                $ref: '#/components/schemas/ErrorResponse'
+              example:
+                error: Authentication required or invalid.
+        "403":
+          description: Authenticated principal lacks the required role or service-account scope.
+          content:
+            application/json:
+              schema:
+                $ref: '#/components/schemas/ErrorResponse'
+              example:
+                error: Insufficient permissions for this operation.
+        "413":
+          description: Request Entity Too Large
+          content:
+            application/json:
+              schema:
+                $ref: '#/components/schemas/ErrorResponse'
+        default:
+          description: Additional handler-defined response.
+      x-roles: 'Requires authentication; global roles: Viewer, Editor, ProjectAdmin, SystemAdmin; service-account scope: write'
+      tags:
+        - Dsl
+      x-handler: handlePreviewParameterAllocation
   /api/v1/dsl/parameter-catalog:
     get:
       summary: Parameter Catalog

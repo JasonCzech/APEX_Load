@@ -8,6 +8,7 @@ import (
 	"strings"
 
 	"github.com/jasonczech/apexload/pkg/convert/importreview"
+	"github.com/jasonczech/apexload/pkg/convert/requestimport"
 	"github.com/jasonczech/apexload/pkg/convert/sample"
 	"github.com/jasonczech/apexload/pkg/dsl"
 )
@@ -298,8 +299,15 @@ func (s *Server) handleCommitGenericImportBatch(w http.ResponseWriter, r *http.R
 				writeError(w, http.StatusConflict, fmt.Sprintf("imported script %d protected candidate is invalid, expired, or already claimed; run the conversion again", index+1))
 				return
 			}
+			sanitizedDraft, boundFileSources, bindErr := s.prepareImportDraftFileAssetAttestation(draft, candidate.Script, draft.ProjectID)
+			if bindErr != nil {
+				clearProtectedImportCandidate(candidate)
+				s.releaseImportCandidateClaim(protectedClaim)
+				writeError(w, http.StatusConflict, fmt.Sprintf("imported script %d file asset binding is invalid", index+1))
+				return
+			}
 			candidateDigest, candidateErr := scriptCorrelationActionGraphDigest(candidate.Script)
-			submittedDigest, submittedErr := scriptCorrelationActionGraphDigest(draft)
+			submittedDigest, submittedErr := scriptCorrelationActionGraphDigest(sanitizedDraft)
 			if candidateErr != nil || submittedErr != nil || candidateDigest != submittedDigest {
 				clearProtectedImportCandidate(candidate)
 				s.releaseImportCandidateClaim(protectedClaim)
@@ -331,6 +339,7 @@ func (s *Server) handleCommitGenericImportBatch(w http.ResponseWriter, r *http.R
 			clearProtectedImportCandidate(candidate)
 			draft = claims[index].Script
 			draft.Name = requestedName
+			applyBoundImportFileDataSources(draft, boundFileSources)
 		}
 		fingerprint, fingerprintErr := fingerprintImportDraftCredentials(draft)
 		if fingerprintErr != nil {
@@ -387,6 +396,12 @@ func (s *Server) handleCommitGenericImportBatch(w http.ResponseWriter, r *http.R
 			writeError(w, http.StatusBadRequest, fmt.Sprintf("script %d: %v", index+1, err))
 			return
 		}
+		priorForPreflight := cloneScriptDefinition(draft)
+		if err := requestimport.ReconcileMissingFileBindings(draft); err != nil {
+			writeError(w, http.StatusBadRequest, fmt.Sprintf("script %d: %v", index+1, err))
+			return
+		}
+		refreshImportReplayPreflightAfterFileBinding(s, draft, priorForPreflight, profile, projectID)
 		persistent, err := preparePersistentImportedLibraryScript(draft, nil, profile)
 		if err != nil {
 			writeError(w, http.StatusBadRequest, fmt.Sprintf("script %d: %v", index+1, err))

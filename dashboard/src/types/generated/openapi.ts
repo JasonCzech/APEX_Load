@@ -157591,6 +157591,102 @@ export interface operations {
       };
     };
   };
+  "handlePreviewParameterAllocation": {
+    parameters?: never;
+    requestBody: {
+      content: {
+        "application/json": {
+          "data_sources"?: Array<{
+            "columns"?: Array<string>;
+            "content_type"?: string;
+            "delimiter"?: string;
+            "encoding"?: string;
+            "fields"?: Record<string, string>;
+            "file_name"?: string;
+            "first_row_header"?: boolean;
+            "inline_data"?: string;
+            "name"?: string;
+            "path"?: string;
+            "staged_asset"?: string;
+            "storage_ref"?: string;
+            "strategy"?: string;
+            "type"?: string;
+          }>;
+          "iterations"?: number;
+          "parameters"?: Array<{
+            "auto_allocate"?: boolean;
+            "block_size"?: number;
+            "charset"?: string;
+            "column"?: string;
+            "data_source"?: string;
+            "end"?: number;
+            "format"?: string;
+            "format_dialect"?: string;
+            "length"?: number;
+            "max"?: number;
+            "min"?: number;
+            "name"?: string;
+            "offset_seconds"?: number;
+            "on_exhaustion"?: string;
+            "pad_char"?: string;
+            "pad_width"?: number;
+            "random_algorithm"?: string;
+            "same_line_as"?: string;
+            "scope"?: string;
+            "scope_id"?: string;
+            "seed"?: (number) | null;
+            "selection"?: string;
+            "start"?: number;
+            "start_row"?: number;
+            "step"?: number;
+            "timezone"?: string;
+            "type"?: string;
+            "update"?: string;
+            "value_for_each_vuser"?: boolean;
+            "values"?: Array<string>;
+          }>;
+          "vusers"?: number;
+        };
+      };
+    };
+    responses: {
+      "200": {
+        content: {
+          "application/json": {
+            "allocation": Array<{
+              "block_size": number;
+              "name": string;
+              "population": number;
+              "rows": number;
+            }>;
+          };
+        };
+      };
+      "400": {
+        content: {
+          "application/json": components["schemas"]["ErrorResponse"];
+        };
+      };
+      "401": {
+        content: {
+          "application/json": components["schemas"]["ErrorResponse"];
+        };
+      };
+      "403": {
+        content: {
+          "application/json": components["schemas"]["ErrorResponse"];
+        };
+      };
+      "413": {
+        content: {
+          "application/json": components["schemas"]["ErrorResponse"];
+        };
+      };
+      "default": {
+        content?: never;
+      };
+    };
+  };
   "handlePreviewPrometheusConnection": {
     parameters: {
       "path": {
@@ -242085,6 +242181,9 @@ export interface paths {
   };
   "/api/v1/dsl/config-defaults": {
     "get": operations["handleConfigDefaults"];
+  };
+  "/api/v1/dsl/parameter-allocation-preview": {
+    "post": operations["handlePreviewParameterAllocation"];
   };
   "/api/v1/dsl/parameter-catalog": {
     "get": operations["handleParameterCatalog"];

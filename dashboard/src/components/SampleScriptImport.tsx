@@ -30,6 +30,8 @@ import { describeAccepted, describeReading, useDropIngestFeedback } from './drop
 import { createJavaHttpDraft } from './scriptDraftFactories'
 import { attachImportCorrelationSuggestions, createReplaySessionId } from './scriptEditorUtils'
 import ScriptImportReview from './ScriptImportReview'
+import ImportFileAssets from './ImportFileAssets'
+import { fileAssetSources, importAssetID } from './importFileAssetUtils'
 import { useImportSaveChoices } from './importReimport'
 import { type SecretBindingReviewHandle } from './SecretBindingReview'
 import SourceMappingReview from './SourceMappingReview'
@@ -81,8 +83,6 @@ type SampleImportOptionsState = {
 type SampleImportOptionsAction =
   | { type: 'update'; field: keyof SampleImportOptions; value: SampleImportOptions[keyof SampleImportOptions] }
   | { type: 'reset' }
-
-type AssetUploadState = Record<string, { pending?: boolean; error?: string; fileName?: string }>
 
 interface Props {
   initialFiles?: File[] | null
@@ -286,49 +286,8 @@ function sourceReviewForSample(result?: SampleImportResult | null, script?: Scri
   return review
 }
 
-function fileAssetSources(script?: ScriptDefinition | null): ScriptDataSource[] {
-  return (script?.data_sources || []).filter(source => source.type === 'file')
-}
-
-function isFileAssetReady(source: ScriptDataSource): boolean {
-  return Boolean(source.storage_ref?.trim() || source.path?.trim() || source.inline_data?.trim())
-}
-
-// assetUploadKey is keyed primarily on the data source's index so that multiple
-// nameless file data sources do not collide onto one key (which would make their
-// upload status and merge target route to the wrong asset).
-function assetUploadKey(source: ScriptDataSource, index: number): string {
-  return `${index}::${source.name || source.file_name || 'file'}`
-}
-
-function importAssetID(script: ScriptDefinition): string {
-  return script.id || script.ref_key || script.name || 'sample-import'
-}
-
-// mergeUploadedFileAsset merges the uploaded asset into the data source at
-// targetIndex (the asset's stable position in data_sources), rather than matching
-// by name — a nameless source would otherwise match the first empty-named entry
-// and mis-target the merge.
-function mergeUploadedFileAsset(script: ScriptDefinition, targetIndex: number, uploaded: ScriptDataSource): ScriptDefinition {
-  const nextSources = [...(script.data_sources || [])]
-  const inRange = targetIndex >= 0 && targetIndex < nextSources.length
-  const existing = inRange ? nextSources[targetIndex] : undefined
-  const merged: ScriptDataSource = {
-    ...(existing || {}),
-    ...uploaded,
-    name: existing?.name || uploaded.name,
-    type: 'file',
-    strategy: uploaded.strategy || existing?.strategy || 'sequential',
-  }
-  if (inRange) {
-    nextSources[targetIndex] = merged
-  } else {
-    nextSources.push(merged)
-  }
-  return {
-    ...script,
-    data_sources: nextSources,
-  }
+function isFileAssetEmpty(source: ScriptDataSource): boolean {
+  return !(source.storage_ref?.trim() || source.path?.trim() || source.inline_data?.trim())
 }
 
 function attachReplayPreflight(script: ScriptDefinition, preflight: ReplayPreflight): ScriptDefinition {
@@ -460,7 +419,8 @@ export default function SampleScriptImport({ initialFiles, projectId, folderId, 
   const convertTask = useAsyncTask<SampleImportResult>()
   const saveTask = useAsyncTask<StoredScript>()
   const [{ values: options, touched: touchedOptions }, dispatchOptions] = useReducer(sampleImportOptionsReducer, initialOptionsState)
-  const [assetUploads, setAssetUploads] = useState<AssetUploadState>({})
+  const [pendingAssetUploads, setPendingAssetUploads] = useState(0)
+  const assetSessionRef = useRef(0)
   const credentialReviewRef = useRef<SecretBindingReviewHandle | null>(null)
   const [settingsEditing, setSettingsEditing] = useState(false)
   const [internalReviewBusy, setInternalReviewBusy] = useState(false)
@@ -492,10 +452,11 @@ export default function SampleScriptImport({ initialFiles, projectId, folderId, 
   const invalidateSampleSource = useCallback(() => {
     sourceSecretSessions.clear('conversion')
     const generation = advanceReviewGeneration()
+    assetSessionRef.current += 1
     resetConvertTask()
     resetSaveTask()
     setMessageError('')
-    setAssetUploads({})
+    setPendingAssetUploads(0)
     return generation
   }, [advanceReviewGeneration, resetConvertTask, resetSaveTask, sourceSecretSessions])
   useEffect(() => () => {
@@ -528,7 +489,7 @@ export default function SampleScriptImport({ initialFiles, projectId, folderId, 
   const saveChoices = useImportSaveChoices(result?.existing_scripts)
   const sourceReview = sourceReviewForSample(result, reviewedScript)
   const importFileAssets = fileAssetSources(reviewedScript)
-  const hasMissingFileAssets = importFileAssets.some(source => !isFileAssetReady(source))
+  const hasMissingFileAssets = importFileAssets.some(isFileAssetEmpty)
   const replayPreflight = reviewedScript ? (result?.preflight || buildLocalReplayPreflight(reviewedScript)) : null
   const editRequiresCredentialPreservingSave = credentialPreservingImportDraftRequiresSave(
     result,
@@ -837,7 +798,7 @@ export default function SampleScriptImport({ initialFiles, projectId, folderId, 
         },
         { clearValue: true },
       )
-      if (requestIsCurrent()) setAssetUploads({})
+      if (requestIsCurrent()) setPendingAssetUploads(0)
     } catch (error: unknown) {
       if (requestIsCurrent()) {
         const message = getErrorMessage(error, 'Sample conversion failed')
@@ -857,7 +818,7 @@ export default function SampleScriptImport({ initialFiles, projectId, folderId, 
     const sourceResult = latestResultRef.current
     const scriptToSave = latestResultRef.current?.script ?? latestResultRef.current?.scripts?.[0]
     if (!scriptToSave) return
-    if (fileAssetSources(scriptToSave).some(source => !isFileAssetReady(source))) {
+    if (fileAssetSources(scriptToSave).some(isFileAssetEmpty)) {
       setMessageError('Upload every imported file asset before saving this script.')
       return
     }
@@ -998,43 +959,15 @@ export default function SampleScriptImport({ initialFiles, projectId, folderId, 
     }
   }
 
-  const handleAssetUpload = async (source: ScriptDataSource, file: File) => {
-    if (!result || !reviewedScript || internalReviewBusy || saving) return
-    const sourceGeneration = advanceReviewGeneration()
-    const sourceProjectId = reviewProjectIdRef.current
-    const targetIndex = (reviewedScript.data_sources || []).indexOf(source)
-    const key = assetUploadKey(source, targetIndex)
-    setMessageError('')
-    setAssetUploads(prev => ({
-      ...prev,
-      [key]: { pending: true, fileName: file.name },
-    }))
-    try {
-      const uploaded = await api.uploadImportAsset(importAssetID(reviewedScript), file, {
-        project_id: projectId,
-        name: source.name,
-        content_type: source.content_type || file.type || undefined,
-      })
-      if (reviewGenerationRef.current !== sourceGeneration || reviewProjectIdRef.current !== sourceProjectId) return
-      const mergedScript = mergeUploadedFileAsset(reviewedScript, targetIndex, uploaded.data_source)
-      const preflight = buildLocalReplayPreflight(mergedScript)
-      const scriptWithPreflight = attachReplayPreflight(mergedScript, preflight)
-      convertTask.setValue(replaceImportResultScript(result, scriptWithPreflight, preflight))
-      setAssetUploads(prev => ({
-        ...prev,
-        [key]: { pending: false, fileName: file.name },
-      }))
-    } catch (error: unknown) {
-      if (reviewGenerationRef.current !== sourceGeneration || reviewProjectIdRef.current !== sourceProjectId) return
-      setAssetUploads(prev => ({
-        ...prev,
-        [key]: {
-          pending: false,
-          fileName: file.name,
-          error: getErrorMessage(error, 'Asset upload failed'),
-        },
-      }))
-    }
+  const handleAssetUploaded = (mergedScript: ScriptDefinition, sourceSession: number, sourceProjectId?: string) => {
+    const currentResult = latestResultRef.current
+    if (!currentResult || assetSessionRef.current !== sourceSession || reviewProjectIdRef.current !== sourceProjectId) return
+    advanceReviewGeneration()
+    const preflight = buildLocalReplayPreflight(mergedScript)
+    const scriptWithPreflight = attachReplayPreflight(mergedScript, preflight)
+    const nextResult = replaceImportResultScript(currentResult, scriptWithPreflight, preflight)
+    latestResultRef.current = nextResult
+    convertTask.setValue(nextResult)
   }
 
   return (
@@ -1306,58 +1239,25 @@ export default function SampleScriptImport({ initialFiles, projectId, folderId, 
         <div className="sample-import-result">
           <ScriptImportReview
             tabbed
-            dataContent={importFileAssets.length > 0 ? <>
-            {importFileAssets.length > 0 && (
-              <div className="sample-import-assets">
-                <div className="sample-import-assets-header">
-                  <div>
-                    <h4>Import Assets</h4>
-                    <p>{hasMissingFileAssets ? 'Upload the captured binary or multipart files before saving this script.' : 'All imported file assets are ready for replay.'}</p>
-                  </div>
-                  <span>{importFileAssets.filter(isFileAssetReady).length}/{importFileAssets.length} ready</span>
-                </div>
-                <div className="sample-import-assets-list">
-                  {importFileAssets.map(source => {
-                    const ready = isFileAssetReady(source)
-                    const fullIndex = (reviewedScript?.data_sources || []).indexOf(source)
-                    const key = assetUploadKey(source, fullIndex)
-                    const uploadState = assetUploads[key]
-                    return (
-                      <div key={key} className={`sample-import-asset-row ${ready ? 'ready' : 'missing'}`}>
-                        <div className="sample-import-asset-main">
-                          <strong>{source.file_name || source.name}</strong>
-                          <small>{source.content_type || 'application/octet-stream'} · {source.name}</small>
-                          {ready && <small>{source.storage_ref || source.path || 'Inline asset data'}</small>}
-                          {uploadState?.error && <small className="sample-import-asset-error">{uploadState.error}</small>}
-                          {uploadState?.fileName && !uploadState.error && <small>Uploaded {uploadState.fileName}</small>}
-                        </div>
-                        <div className="sample-import-asset-controls">
-                          <span className={`sample-import-asset-status ${ready ? 'ready' : 'missing'}`}>{ready ? 'Ready' : 'Missing asset'}</span>
-                          {!ready && (
-                            <label className="btn btn-secondary btn-sm">
-                              {uploadState?.pending ? 'Uploading…' : 'Upload Asset'}
-                              <input
-                                type="file"
-                                aria-label={`Upload asset for ${source.name}`}
-                                disabled={uploadState?.pending || internalReviewBusy || saving}
-                                hidden
-                                onChange={event => {
-                                  const file = event.target.files?.[0]
-                                  event.target.value = ''
-                                  if (file) void handleAssetUpload(source, file)
-                                }}
-                              />
-                            </label>
-                          )}
-                        </div>
-                      </div>
-                    )
-                  })}
-                </div>
-              </div>
-            )}
-
-            </> : undefined}
+            dataContent={importFileAssets.length > 0 ? <ImportFileAssets
+              script={reviewedScript}
+              disabled={internalReviewBusy || saving || pendingAssetUploads > 0}
+              upload={async (source, file) => {
+                setMessageError('')
+                setPendingAssetUploads(count => count + 1)
+                try {
+                  const response = await api.uploadImportAsset(importAssetID(reviewedScript), file, {
+                    project_id: projectId,
+                    name: source.name,
+                    content_type: source.content_type || file.type || undefined,
+                  })
+                  return response.data_source
+                } finally {
+                  setPendingAssetUploads(count => Math.max(0, count - 1))
+                }
+              }}
+              onUploaded={mergedScript => handleAssetUploaded(mergedScript, assetSessionRef.current, projectId)}
+            /> : undefined}
 
             title="3. Review Generated Script"
             reviewGeneration={reviewScope}
@@ -1386,7 +1286,7 @@ export default function SampleScriptImport({ initialFiles, projectId, folderId, 
             importDraftExpiresAt={result.import_draft_expires_at}
             credentialReviewRef={credentialReviewRef}
             saving={saving}
-            reviewBusy={Object.values(assetUploads).some(upload => upload.pending)}
+            reviewBusy={pendingAssetUploads > 0}
             onReviewBusyChange={setInternalReviewBusy}
             saveDisabled={Boolean(savedResult) || hasMissingFileAssets}
             saveLabel={savedResult ? 'Saved to script library' : 'Save draft'}

@@ -28,6 +28,8 @@ import { describeWorking, useDropIngestFeedback } from './dropIngestFeedback'
 import ImportCoverageButton from './ImportCoverageButton'
 import ParameterizationReview from './ParameterizationReview'
 import ScriptImportReview from './ScriptImportReview'
+import ImportFileAssets from './ImportFileAssets'
+import { fileAssetSources, importAssetID } from './importFileAssetUtils'
 import { useImportSaveChoices } from './importReimport'
 import { type SecretBindingReviewHandle } from './SecretBindingReview'
 import SourceMappingReview from './SourceMappingReview'
@@ -139,6 +141,7 @@ export default function JMeterImport({ initialFile, projectId, folderId, onImpor
   const parameterizationApplying = Object.values(parameterizationApplyingByScript).some(Boolean)
   const [settingsEditing, setSettingsEditing] = useState(false)
   const [credentialActionInProgress, setCredentialActionInProgress] = useState(false)
+  const [pendingAssetUploads, setPendingAssetUploads] = useState(0)
   // The batch request that raised credentialActionInProgress. A review reset
   // clears it, so a request that settles after its review was replaced does
   // not unlock a request the newer review started.
@@ -149,7 +152,7 @@ export default function JMeterImport({ initialFile, projectId, folderId, onImpor
     setCredentialActionInProgress(busy)
   }, [])
   const credentialReviewRef = useRef<SecretBindingReviewHandle | null>(null)
-  const operationBusy = workingMode !== null || saving || parameterizationApplying || credentialActionInProgress
+  const operationBusy = workingMode !== null || saving || parameterizationApplying || credentialActionInProgress || pendingAssetUploads > 0
   const sourceMutationLocked = settingsEditing || saving
   const sourceMutationLockedRef = useRef(sourceMutationLocked)
   sourceMutationLockedRef.current = sourceMutationLocked
@@ -437,13 +440,15 @@ export default function JMeterImport({ initialFile, projectId, folderId, onImpor
       if (!prev) return prev
       const scripts = (prev.scripts || []).map((script, index) => (index === scriptIndex ? parameterizedScript : script))
       const primary = scriptIndex === 0 ? parameterizedScript : prev.script
-      return {
+      const next = {
         ...prev,
         ...(refreshedRequirements ? { secret_binding_requirements: replaceSecretBindingRequirementsForScript(prev.secret_binding_requirements, scriptIndex, parameterizedScript, refreshedRequirements.map(requirement => ({ ...requirement, script_index: scriptIndex }))) } : {}),
         scripts,
         script: primary,
         ...(scripts.length === 1 ? { import_draft_expires_at: importDraftExpiresAt } : {}),
       }
+      latestResultRef.current = next
+      return next
     })
   }
 
@@ -954,7 +959,35 @@ export default function JMeterImport({ initialFile, projectId, folderId, onImpor
             showCredentials={!result.batch}
             onCredentialSetup={result.batch && !savedResult ? openCredentialRepair : undefined}
             issueAction={issue => jmeterIssueAction(issue, { batch: Boolean(result.batch), saved: Boolean(savedResult), suggestions: result.repair_suggestions, scripts: result.scripts, openTimestampPolicy, openBatchRepair })}
-            dataContent={!result.batch && (parameterization?.suggestions.length || extractorSummary.length) ? <>
+            dataContent={!result.batch && (Boolean(primaryScript && fileAssetSources(primaryScript).length > 0) || Boolean(parameterization?.suggestions.length) || extractorSummary.length > 0) ? <>
+            {primaryScript && fileAssetSources(primaryScript).length > 0 && (
+              <ImportFileAssets
+                script={primaryScript}
+                disabled={operationBusy || Boolean(savedResult) || Boolean(result.batch)}
+                upload={async (source, uploadFile) => {
+                  setPendingAssetUploads(count => count + 1)
+                  try {
+                    const response = await api.uploadImportAsset(importAssetID(primaryScript), uploadFile, {
+                      project_id: projectId,
+                      name: source.name,
+                      content_type: source.content_type || uploadFile.type || undefined,
+                    })
+                    return response.data_source
+                  } finally {
+                    setPendingAssetUploads(count => Math.max(0, count - 1))
+                  }
+                }}
+                onUploaded={updatedScript => {
+                  handleParameterizationApplied(0)(
+                    updatedScript,
+                    [],
+                    [],
+                    result.import_draft_expires_at,
+                    result.secret_binding_requirements || [],
+                  )
+                }}
+              />
+            )}
             {parameterization && parameterization.suggestions.length > 0 && parameterizationScript && (
               <>
                 {resultScripts.length > 1 && (
@@ -1042,7 +1075,7 @@ export default function JMeterImport({ initialFile, projectId, folderId, onImpor
             importDraftExpiresAt={result.import_draft_expires_at}
             credentialReviewRef={credentialReviewRef}
             saving={saving}
-            reviewBusy={parameterizationApplying}
+            reviewBusy={parameterizationApplying || pendingAssetUploads > 0}
             onReviewBusyChange={setCredentialActionInProgress}
             saveDisabled={Boolean(savedResult)}
             saveDisabledReason={savedResult ? 'These scripts are already saved. Open them above or import more files.' : undefined}
