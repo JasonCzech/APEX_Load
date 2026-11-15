@@ -6,7 +6,7 @@ import { inheritLabel, inheritedPlaceholder, parseIntegerInput } from './runtime
 import { runtimeConfigField } from '../types/generated/runtimeConfigCatalog'
 import { ScriptValueInheritText } from './runtime-settings/inheritedScriptValue'
 import { useInheritedScriptValueAt, useInheritsUnknownScriptValue } from './runtime-settings/inheritedScriptValueState'
-import { DurationHint } from './MillisecondsInput'
+import { RuntimeUnitHint } from './MillisecondsInput'
 import { ParsedDraftTextarea } from './ParsedDraftText'
 
 const TOGGLE_OPTIONS = [{ value: 'true', label: 'Enabled' }, { value: 'false', label: 'Disabled' }] as const
@@ -58,7 +58,7 @@ function replayPolicyFields({ value = {}, inherited, onChange, section, renderFi
   const number = (key: 'receive_buffer_bytes' | 'max_meta_refresh' | 'content_check_error_limit' | 'page_timeout_ms' | 'cache_max_unused_iterations' | 'challenge_delay_ms', label: string, max: number) => wrap(key, label,
     <label key={key} data-inherit-path={`http.${key}`} data-catalog-path={`config.http.${key}`}><span>{label}</span><input className="settings-input" type="number" min={0} max={max} step={1}
       placeholder={inherited ? inheritLabel(inherited[key] ?? 0) : EMPTY_NUMBER_PLACEHOLDERS[key] ?? '0 (disabled)'} value={value[key] ?? ''}
-      onChange={event => onChange({ [key]: parseIntegerInput(event.target.value, 0, max) })} />{key.endsWith('_ms') && <DurationHint valueMs={value[key]} />}</label>,
+      onChange={event => onChange({ [key]: parseIntegerInput(event.target.value, 0, max) })} /><RuntimeUnitHint path={`http.${key}`} value={value[key]} /></label>,
   )
   // A MIME list on an override layer has three states: inherit (erasing the
   // last entry returns here), this layer's entries, or "Override with no

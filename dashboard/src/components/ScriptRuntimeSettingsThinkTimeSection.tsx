@@ -59,10 +59,10 @@ function buildThinkTimeConfigForType(
 
 /**
  * Help for the exponential cap base. Mirrors engine computeThinkTime: the
- * draw is capped at max_ms × 4, then the multiplier applies, then Limit (s).
+ * draw is capped at max_ms × 4, then the multiplier applies, then the limit.
  */
 function exponentialThinkTimeCapHelp(think: { max_ms?: number; multiplier?: number } | undefined): string {
-  const tail = `Min (s) must not exceed this value. Use ${runtimeConfigFieldDisplayLabel('config.think_time.limit_ms')} for a hard maximum.`
+  const tail = `${runtimeConfigFieldDisplayLabel('config.think_time.min_ms')} must not exceed this value. Use ${runtimeConfigFieldDisplayLabel('config.think_time.limit_ms')} for a hard maximum.`
   const stopMs = exponentialThinkTimeStopMs(think)
   if (stopMs <= 0) return `Exponential draws stop at ${EXPONENTIAL_THINK_TIME_CAP_FACTOR} × this value. ${tail}`
   const multiplier = think?.multiplier

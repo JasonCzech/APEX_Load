@@ -9,7 +9,7 @@ import { RUN_EVIDENCE_REDACTION_LABEL, RUN_EVIDENCE_REDACTION_NOTE } from './run
 import { DraftTextInput } from './RuntimeDraftTextInput'
 import { RuntimeSectionIcon } from './RuntimeSectionIcon'
 import { defaultValueLabel } from './runtime-settings/runtimeEffectiveDefaults'
-import { DurationHint } from './MillisecondsInput'
+import { DurationHint, RuntimeUnitHint } from './MillisecondsInput'
 import { isExchangeCaptureApplicable } from './runtimeSettingsModel'
 import { ENGINE_RETRY_DELAY_MS, formatMillisecondsAsSecondsValue } from './runtimeTiming'
 import {
@@ -509,8 +509,8 @@ export function LoggingRuntimeSection({ script, sectionIsActive, onSelectSection
                 <option value="extended">Extended (verbose)</option>
               </select>
             </label>
-            <label data-catalog-path="config.log.error_buffer_bytes"><span>{runtimeConfigFieldDisplayLabel('config.log.error_buffer_bytes')}</span><input type="number" min={0} max={1048576} value={script.config.log?.error_buffer_bytes ?? ''} placeholder="102400 by default" onChange={e => updateField('config.log', { ...script.config.log, error_buffer_bytes: e.target.value === '' ? undefined : Number(e.target.value) })} /></label>
-            <label data-catalog-path="config.log.max_response_bytes"><span>{runtimeConfigFieldDisplayLabel('config.log.max_response_bytes')}</span><input type="number" min={0} max={1048576} aria-label={runtimeConfigFieldDisplayLabel('config.log.max_response_bytes')} value={script.config.log?.max_response_bytes ?? ''} placeholder="Engine bound (4 MiB)" onChange={e => updateField('config.log', { ...script.config.log, max_response_bytes: e.target.value === '' ? undefined : Math.min(1048576, Math.max(0, Number(e.target.value) || 0)) })} /><small>Empty or 0 keeps the engine&apos;s 4 MiB response-evidence bound; a value up to 1 MiB lowers it.</small></label>
+            <label data-catalog-path="config.log.error_buffer_bytes"><span>{runtimeConfigFieldDisplayLabel('config.log.error_buffer_bytes')}</span><input type="number" min={0} max={1048576} value={script.config.log?.error_buffer_bytes ?? ''} placeholder="102400 by default" onChange={e => updateField('config.log', { ...script.config.log, error_buffer_bytes: e.target.value === '' ? undefined : Number(e.target.value) })} /><RuntimeUnitHint path="config.log.error_buffer_bytes" value={script.config.log?.error_buffer_bytes} /></label>
+            <label data-catalog-path="config.log.max_response_bytes"><span>{runtimeConfigFieldDisplayLabel('config.log.max_response_bytes')}</span><input type="number" min={0} max={1048576} aria-label={runtimeConfigFieldDisplayLabel('config.log.max_response_bytes')} value={script.config.log?.max_response_bytes ?? ''} placeholder="Engine bound (4 MiB)" onChange={e => updateField('config.log', { ...script.config.log, max_response_bytes: e.target.value === '' ? undefined : Math.min(1048576, Math.max(0, Number(e.target.value) || 0)) })} /><RuntimeUnitHint path="config.log.max_response_bytes" value={script.config.log?.max_response_bytes} /><small>Empty or 0 keeps the engine&apos;s 4 MiB response-evidence bound; a value up to 1 MiB lowers it.</small></label>
             <div className="logging-checkbox-group runtime-checkbox-list">
               <label data-catalog-path="config.log.on_error_only" className="checkbox-label">
                 <input type="checkbox" checked={script.config.log?.on_error_only || false}

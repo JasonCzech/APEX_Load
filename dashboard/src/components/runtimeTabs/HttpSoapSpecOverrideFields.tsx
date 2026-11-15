@@ -13,7 +13,7 @@ import {
   type HttpSoapOverrideFieldSpec,
   type HttpSoapOverrideTab,
 } from '../runtime-settings/httpSoapOverrideFieldSpecs'
-import { DurationHint } from '../MillisecondsInput'
+import { RuntimeUnitHint } from '../MillisecondsInput'
 
 /** A comma-separated list: trimmed, non-empty entries. */
 const parseCommaEntries = (text: string): string[] => text.split(',').map(entry => entry.trim()).filter(Boolean)
@@ -85,7 +85,7 @@ function specControl({ spec, label, ctx }: SpecControlProps): ReactNode {
               value={typeof value === 'number' && value ? value : ''}
               onChange={event => ctx.setPath(path, zeroInheritsValue(event.target.value))}
               placeholder={overridden && !value ? 'Engine default' : inh(inherited)} />
-            {path.endsWith('_ms') && <DurationHint valueMs={typeof value === 'number' ? value : undefined} />}
+            <RuntimeUnitHint path={path} value={value} />
           </label>
         )
       }
@@ -95,7 +95,7 @@ function specControl({ spec, label, ctx }: SpecControlProps): ReactNode {
             value={typeof value === 'number' ? value : ''}
             onChange={event => ctx.setPath(path, event.target.value === '' ? undefined : Number(event.target.value))}
             placeholder={inh(inherited)} />
-          {path.endsWith('_ms') && <DurationHint valueMs={typeof value === 'number' ? value : undefined} />}
+          <RuntimeUnitHint path={path} value={value} />
         </label>
       )
     case 'select': {

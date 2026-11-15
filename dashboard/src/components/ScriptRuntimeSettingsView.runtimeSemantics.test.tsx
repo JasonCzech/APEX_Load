@@ -200,7 +200,8 @@ describe('ScriptRuntimeSettingsView runtime semantics', () => {
     const help = container.querySelector('[data-testid="exponential-think-cap-help"]')
     expect(help?.textContent).toContain('4 × this value (20 s)')
     // DSL validation rejects min_ms > max_ms, so the help must not imply a minimum may sit between max and 4 × max.
-    expect(help?.textContent).toContain('Min (s) must not exceed this value')
+    expect(help?.textContent).toContain('Minimum delay (ms) must not exceed this value')
+    expect(help?.textContent).not.toContain('(s) must not exceed')
     expect(Array.from(container.querySelectorAll('label span')).some(span => span.textContent === 'Max (s)')).toBe(false)
   })
 
