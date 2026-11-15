@@ -1,9 +1,18 @@
 import { describe, expect, it } from 'vitest'
 import catalogSource from '../../../../pkg/dsl/config_catalog.go?raw'
 import validateSource from '../../../../pkg/dsl/validate.go?raw'
+import dslTypesSource from '../../../../pkg/dsl/types.go?raw'
+import httpLimitsSource from '../../../../pkg/protocol/httpcontract/limits.go?raw'
+import { MAX_THINK_TIME_MULTIPLIER } from '../thinkTimeConfig'
 import {
   LOG_MAX_RESPONSE_BYTES,
   MAX_ARRIVAL_BURSTINESS,
+  MAX_ERROR_RETRIES,
+  MAX_HTTP_CONNS_PER_HOST,
+  MAX_HTTP_REDIRECTS,
+  MAX_HTTP_TIMEOUT_MS,
+  MAX_PROTOCOL_TIMEOUT_MS,
+  MAX_THINK_TIME_PERCENT,
   RETRY_ON_OPTIONS,
   SCENARIO_OVERRIDE_SELECT_OPTIONS,
 } from './scenarioOverrideOptions'
@@ -64,5 +73,21 @@ describe('scenario override options parity with pkg/dsl', () => {
   it('bounds numeric overrides as validation does', () => {
     expect(validateSource).toContain(`config.log.max_response_bytes must be between 0 and ${LOG_MAX_RESPONSE_BYTES}`)
     expect(validateSource).toMatch(new RegExp(`pacing\\.Burstiness > ${MAX_ARRIVAL_BURSTINESS}\\b`))
+  })
+
+  it('bounds HTTP, think-time and retry overrides by the Go limits', () => {
+    const goInt = (source: string, name: string) => {
+      const match = source.match(new RegExp(`\\b${name}\\s*=\\s*([0-9_]+)`))
+      return match ? Number(match[1].replace(/_/g, '')) : undefined
+    }
+    expect(httpLimitsSource).toMatch(/\bMaxConfiguredTimeout\s*=\s*time\.Hour\b/)
+    expect(MAX_HTTP_TIMEOUT_MS).toBe(60 * 60 * 1000)
+    expect(goInt(httpLimitsSource, 'MaxConfiguredConnsPerHost')).toBe(MAX_HTTP_CONNS_PER_HOST)
+    expect(goInt(httpLimitsSource, 'MaxConfiguredRedirects')).toBe(MAX_HTTP_REDIRECTS)
+    expect(goInt(dslTypesSource, 'MaxConfiguredProtocolTimeoutMS')).toBe(MAX_PROTOCOL_TIMEOUT_MS)
+    expect(goInt(dslTypesSource, 'MaxErrorRetries')).toBe(MAX_ERROR_RETRIES)
+    expect(goInt(dslTypesSource, 'MaxThinkTimeMultiplier')).toBe(MAX_THINK_TIME_MULTIPLIER)
+    expect(validateSource).toContain('max: 100 * MaxThinkTimeMultiplier')
+    expect(MAX_THINK_TIME_PERCENT).toBe(100 * MAX_THINK_TIME_MULTIPLIER)
   })
 })

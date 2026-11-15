@@ -19,10 +19,21 @@ export function canonicalGroupSearchFieldMatches(
   group: CanonicalRuntimeGroupDefinition,
   query: string,
   catalogFields?: readonly CanonicalCatalogFieldRef[],
+  searchFields?: readonly CanonicalCatalogFieldRef[],
 ): string[] {
   const needle = query.trim().toLowerCase()
   if (!needle) {
     return []
+  }
+  // A surface that renders only some fields (the debugger's session
+  // overrides) searches those alone, so a pill never stands for a field its
+  // panel cannot show.
+  if (searchFields) {
+    return searchFields
+      .filter(field => field.group === group.id)
+      .filter(field => field.path.toLowerCase().includes(needle) || (field.label ?? '').toLowerCase().includes(needle))
+      .map(field => field.path)
+      .filter((path, index, all) => all.indexOf(path) === index)
   }
   const candidates: Array<{ path: string; label: string }> = group.configPaths.map(path => ({ path, label: '' }))
   for (const field of catalogFields ?? []) {
@@ -44,15 +55,18 @@ export function canonicalGroupMatchesSearch(
   group: CanonicalRuntimeGroupDefinition,
   query: string,
   catalogFields?: readonly CanonicalCatalogFieldRef[],
+  searchFields?: readonly CanonicalCatalogFieldRef[],
 ): boolean {
   const needle = query.trim().toLowerCase()
   if (!needle) {
     return true
   }
-  if ([group.label, group.description].some(text => text.toLowerCase().includes(needle))) {
+  // The description names every field the group has anywhere; a surface
+  // limited to searchFields matches the group by its label alone.
+  if ((searchFields ? [group.label] : [group.label, group.description]).some(text => text.toLowerCase().includes(needle))) {
     return true
   }
-  return canonicalGroupSearchFieldMatches(group, needle, catalogFields).length > 0
+  return canonicalGroupSearchFieldMatches(group, needle, catalogFields, searchFields).length > 0
 }
 
 /** Override-provenance paths per canonical group. */

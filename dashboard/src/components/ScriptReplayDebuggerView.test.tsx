@@ -695,6 +695,8 @@ describe('ScriptReplayDebuggerView', () => {
       const button = buttonByText('Promote session overrides to script')
       expect(button).toBeTruthy()
       await act(async () => { button!.click() })
+      expect(promote).not.toHaveBeenCalled()
+      await act(async () => { buttonByText('Promote 1 setting')!.click() })
       expect(promote).toHaveBeenCalledTimes(1)
       const update = promote.mock.calls[0][0]
       expect(update(SAMPLE_SCRIPT.config)).toEqual({ base_url: 'https://staging.example.test' })

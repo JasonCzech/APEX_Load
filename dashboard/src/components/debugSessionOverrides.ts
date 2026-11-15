@@ -116,8 +116,38 @@ export interface DebugValueLayers {
   engine?: ScriptConfig
 }
 
+/**
+ * The User-Agent the script's browser emulation sends instead of
+ * http.user_agent, or undefined when emulation leaves it alone. The engine
+ * applies config.browser_emulation after the HTTP settings and after the
+ * session overrides (pkg/engine/config_protocols.go
+ * appendBrowserEmulationHTTPConfig): a specific browser, or a custom mode with
+ * a custom User-Agent, owns the header, so a session http.user_agent is never
+ * sent.
+ */
+export function browserEmulationUserAgent(config?: ScriptConfig): { value: string; note: string } | undefined {
+  const emulation = config?.browser_emulation
+  if (!emulation) return undefined
+  const mode = String(emulation.mode || '').trim().toLowerCase()
+  if (mode === 'custom') {
+    const custom = String(emulation.custom_user_agent || '').trim()
+    return custom ? { value: custom, note: 'Browser emulation (custom User-Agent) sets the User-Agent, so a session override here is not sent. Change browser emulation in Runtime settings.' } : undefined
+  }
+  if (mode === 'specific') {
+    const browser = [emulation.browser_type, emulation.browser_version].map(part => String(part || '').trim()).filter(Boolean).join(' ')
+    const platform = String(emulation.platform || '').trim()
+    const described = `Emulated browser${browser || platform ? ` (${[browser, platform].filter(Boolean).join(', ')})` : ''}`
+    return { value: described, note: 'Browser emulation sends the emulated browser’s User-Agent, so a session override here is not sent. Change browser emulation in Runtime settings.' }
+  }
+  return undefined
+}
+
 /** One path resolved session override → script → engine default, with where it came from. */
 export function effectiveDebugValue(path: string, layers: DebugValueLayers): { value: unknown; provenance: RuntimeValueProvenance } {
+  if (canonical(path) === 'http.user_agent') {
+    const emulated = browserEmulationUserAgent(layers.script)
+    if (emulated) return { value: emulated.value, provenance: 'script' }
+  }
   const session = layers.session && sessionOverridePaths(layers.session).length > 0 ? layers.session : undefined
   const resolved = effectiveRuntimeValue(path, { group: isDebugSessionOverridablePath(path) ? session : undefined, script: layers.script, engine: layers.engine })
   return { value: resolved.value, provenance: resolved.provenance === 'group_override' ? 'session_override' : resolved.provenance }

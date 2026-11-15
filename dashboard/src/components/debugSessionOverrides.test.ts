@@ -3,6 +3,7 @@ import { describe, expect, it } from 'vitest'
 import type { ScriptConfig, ScriptDefinition } from '../types/scripts'
 import {
   DEBUG_OPTION_OWNED_PATHS,
+  browserEmulationUserAgent,
   captureOverrideEntries,
   draftSessionRequestBody,
   effectiveDebugValue,
@@ -21,8 +22,10 @@ import {
   DEBUG_OVERRIDE_FIELDS,
   debugOverrideFieldsFor,
   sessionHeaderOverrides,
+  thinkTimeModeUsesField,
   unrenderedSessionOverrides,
 } from './debugSessionOverrideFields'
+import { THINK_TIME_TYPE_OPTIONS } from './runtime-settings/scenarioOverrideOptions'
 import { normalizeRuntimeOverrideFieldPath, setOverrideField } from './runtimeSettingsModel'
 
 const HTTP_SCRIPT: ScriptDefinition = {
@@ -294,5 +297,72 @@ describe('session override fields', () => {
     expect(sessionHeaderOverrides(draft)).toEqual([{ name: 'X-Debug', path: 'http.default_headers.X-Debug', value: '1' }])
     expect(unrenderedSessionOverrides(draft, 'http')).toEqual(['http.page_timeout_ms'])
     expect(unrenderedSessionOverrides(draft, 'browser')).toEqual(['http.default_headers.X-Debug', 'http.page_timeout_ms'])
+  })
+
+  it('gives every think-time type the parameters it reads', () => {
+    const fields = debugOverrideFieldsFor('think_time', 'http')
+    const shown = (type: string) => fields.filter(field => thinkTimeModeUsesField(field, type)).map(field => field.path)
+    // pkg/engine/pacing.go computeThinkTime: the fields each mode reads.
+    const reads: Record<string, string[]> = {
+      none: [],
+      fixed: ['think_time.mean_ms'],
+      recorded: ['think_time.mean_ms'],
+      random_percentage: ['think_time.mean_ms', 'think_time.min_percent', 'think_time.max_percent'],
+      gaussian: ['think_time.mean_ms', 'think_time.std_ms', 'think_time.min_ms', 'think_time.max_ms'],
+      uniform: ['think_time.min_ms', 'think_time.max_ms'],
+      exponential: ['think_time.mean_ms'],
+    }
+    for (const option of THINK_TIME_TYPE_OPTIONS) {
+      expect(reads[option.value], option.value).toBeDefined()
+      for (const path of reads[option.value]) expect(shown(option.value), `${option.value} ${path}`).toContain(path)
+    }
+    expect(shown('fixed')).not.toContain('think_time.std_ms')
+    expect(shown('fixed')).not.toContain('think_time.min_percent')
+  })
+
+  it('bounds every numeric field the server bounds', () => {
+    const unbounded = DEBUG_OVERRIDE_FIELDS.filter(field => field.kind === 'number' && field.max === undefined).map(field => field.path)
+    // Validation sets no upper bound on the WS-Security timestamp lifetime.
+    expect(unbounded).toEqual(['soap.ws_security.timestamp.ttl_seconds'])
+    const max = (path: string) => DEBUG_OVERRIDE_FIELDS.find(field => field.path === path)?.max
+    expect(max('http.max_conns_per_host')).toBe(256)
+    expect(max('http.request_timeout_ms')).toBe(3600000)
+    expect(max('http.max_redirects')).toBe(50)
+    expect(max('think_time.multiplier')).toBe(100)
+  })
+
+  it('offers WS-Security nonce and created to SOAP scripts', () => {
+    const paths = debugOverrideFieldsFor('security_proxy_auth', 'soap').map(field => field.path)
+    expect(paths).toContain('soap.ws_security.username_token.nonce')
+    expect(paths).toContain('soap.ws_security.username_token.created')
+    expect(debugOverrideFieldsFor('security_proxy_auth', 'http').map(field => field.path)).not.toContain('soap.ws_security.username_token.nonce')
+  })
+
+  it('offers base URL only to protocols whose executor reads it', () => {
+    for (const protocol of ['kafka', 'jms', 'database', 'eventhubs']) {
+      expect(debugOverrideFieldsFor('target_identity', protocol).map(field => field.path), protocol).not.toContain('base_url')
+    }
+    for (const protocol of ['http', 'soap', 'grpc', 'websocket', 'browser']) {
+      expect(debugOverrideFieldsFor('target_identity', protocol).map(field => field.path), protocol).toContain('base_url')
+    }
+  })
+})
+
+describe('browser emulation and the session User-Agent', () => {
+  const session = setSessionOverride(undefined, 'http.user_agent', 'SessionAgent/2')
+
+  it('reports the emulation User-Agent as effective, since the engine applies it after the session', () => {
+    const custom: ScriptConfig = { base_url: '', http: { user_agent: 'Script/1' }, browser_emulation: { mode: 'custom', custom_user_agent: 'Custom/9' } }
+    expect(effectiveDebugValue('http.user_agent', { session, script: custom })).toEqual({ value: 'Custom/9', provenance: 'script' })
+    const specific: ScriptConfig = { base_url: '', browser_emulation: { mode: 'specific', browser_type: 'chrome', browser_version: '120', platform: 'windows' } }
+    expect(effectiveDebugValue('http.user_agent', { session, script: specific })).toEqual({ value: 'Emulated browser (chrome 120, windows)', provenance: 'script' })
+  })
+
+  it('leaves the session value effective when emulation does not own the header', () => {
+    for (const emulation of [undefined, { mode: '' as const }, { mode: 'custom' as const, custom_user_agent: ' ' }]) {
+      const config: ScriptConfig = { base_url: '', browser_emulation: emulation }
+      expect(browserEmulationUserAgent(config)).toBeUndefined()
+      expect(effectiveDebugValue('http.user_agent', { session, script: config })).toEqual({ value: 'SessionAgent/2', provenance: 'session_override' })
+    }
   })
 })

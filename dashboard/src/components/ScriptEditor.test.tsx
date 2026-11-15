@@ -7238,6 +7238,7 @@ describe('ScriptEditor', () => {
     // Promote one override (the panel says so), then start a header without adding it.
     await act(async () => { changeInputValue(sessionBaseUrlInput()!, 'https://promoted.example.test') })
     await act(async () => { findButtonByText(panel(), 'Promote session overrides to script')!.click() })
+    await act(async () => { findButtonByText(panel(), 'Promote 1 setting')!.click() })
     await selectGroup('protocol_behavior_session')
     await act(async () => { changeInputValue(headerInput('Header name')!, 'Authorization') })
     await act(async () => { changeInputValue(headerInput('Header value')!, 'Bearer unsent-value') })

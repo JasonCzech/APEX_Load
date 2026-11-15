@@ -38,6 +38,8 @@ export interface CanonicalRuntimeGroupRailProps {
   provenance?: Readonly<Record<string, RuntimeValueProvenance>>
   /** Restricts the rail to these groups (after protocol support), e.g. to the panels a surface has. */
   availableGroupIds?: readonly CanonicalRuntimeGroupId[]
+  /** The only fields a search may hit (a surface that renders a subset, such as the debugger's session overrides). */
+  searchFields?: readonly CanonicalCatalogFieldRef[]
 }
 
 export function CanonicalRuntimeGroupRail({
@@ -50,6 +52,7 @@ export function CanonicalRuntimeGroupRail({
   catalogFields,
   provenance,
   availableGroupIds,
+  searchFields,
 }: CanonicalRuntimeGroupRailProps) {
   const supportedGroups = useMemo(
     () => getCanonicalRuntimeGroupsForProtocol(protocol, mode)
@@ -62,14 +65,14 @@ export function CanonicalRuntimeGroupRail({
     [showProvenance, provenance, catalogFields],
   )
   const visibleGroups = supportedGroups.filter(group =>
-    canonicalGroupMatchesSearch(group, search, catalogFields),
+    canonicalGroupMatchesSearch(group, search, catalogFields, searchFields),
   )
   const currentGroup = getCanonicalRuntimeGroup(currentGroupId)
   // A pill standing for specific fields (search hits, else overridden paths)
   // opens the panel that renders them, not only the group's default panel.
   const focusPathsForGroup = (group: CanonicalRuntimeGroupDefinition): string[] =>
     search.trim()
-      ? canonicalGroupSearchFieldMatches(group, search, catalogFields)
+      ? canonicalGroupSearchFieldMatches(group, search, catalogFields, searchFields)
       : overridePaths[group.id] ?? []
 
   return (

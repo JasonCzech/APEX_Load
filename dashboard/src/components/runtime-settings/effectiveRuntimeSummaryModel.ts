@@ -225,6 +225,8 @@ const FIELD_LABELS: Readonly<Record<string, string>> = {
   'run_logic.workload_model': 'Workload model',
   'think_time.distribution': 'Think time distribution',
   'think_time.std_ms': 'Think time std dev (ms)',
+  'think_time.min_percent': 'Think time min percent',
+  'think_time.max_percent': 'Think time max percent',
   'http.auth.hosts': 'Send credentials only to hosts',
   'http.cache_enabled': 'HTTP cache',
   'http.clear_cookies_per_iteration': 'Clear learned cookies each iteration',
