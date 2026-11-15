@@ -68743,6 +68743,7 @@ paths:
                       runtime_overrides_schema:
                         type: integer
                         format: int64
+                        readOnly: true
                       scenario_id:
                         type: string
                       scenario_name:
@@ -68846,6 +68847,7 @@ paths:
                         runtime_overrides_schema:
                           type: integer
                           format: int64
+                          readOnly: true
                         scenario_id:
                           type: string
                         scenario_name:
@@ -69074,6 +69076,7 @@ paths:
                         runtime_overrides_schema:
                           type: integer
                           format: int64
+                          readOnly: true
                         scenario_id:
                           type: string
                         scenario_name:
@@ -69191,6 +69194,7 @@ paths:
                       runtime_overrides_schema:
                         type: integer
                         format: int64
+                        readOnly: true
                       scenario_id:
                         type: string
                       scenario_name:

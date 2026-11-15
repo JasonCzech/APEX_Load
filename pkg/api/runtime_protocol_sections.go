@@ -292,26 +292,37 @@ func stringMapLeaves(prefix string, kind runtimeCredentialKind, values map[strin
 // capability name and the nested spelling it joins to never share a path and
 // therefore never share a derived runtime secret or a reconcile match.
 func anyMapLeafPath(path, key string) string {
+	return path + anyMapLeafSegment(key)
+}
+
+// anyMapLeafSegment is the path text anyMapLeafPath appends for key.
+func anyMapLeafSegment(key string) string {
 	if strings.ContainsAny(key, `.[]"\`) {
-		return path + "[" + strconv.Quote(key) + "]"
+		return "[" + strconv.Quote(key) + "]"
 	}
-	return path + "." + key
+	return "." + key
 }
 
 // anyMapLeaves walks a map[string]any (Appium capabilities, which nest
 // vendor option objects) and returns every string it holds. fieldPath is the
 // top-level key, the finest path override_fields can address.
+//
+// The walk is linear in the nesting depth: one path buffer and one location
+// stack are shared by every level and copied only when a string is emitted,
+// so a deeply nested stored row costs no more than its size to mask.
 func anyMapLeaves(prefix string, values map[string]any, location ...any) []runtimeCredentialLeaf {
 	var leaves []runtimeCredentialLeaf
-	var walk func(path, fieldPath string, key string, node any, location []any, set func(any), remove func(), inList bool)
-	walk = func(path, fieldPath string, key string, node any, location []any, set func(any), remove func(), inList bool) {
+	path := []byte(prefix)
+	stack := slices.Clone(location)
+	var walk func(fieldPath string, key string, node any, set func(any), remove func(), inList bool)
+	walk = func(fieldPath string, key string, node any, set func(any), remove func(), inList bool) {
 		switch typed := node.(type) {
 		case string:
 			current := typed
 			leaves = append(leaves, runtimeCredentialLeaf{
-				path:      path,
+				path:      string(path),
 				fieldPath: fieldPath,
-				location:  location,
+				location:  slices.Clone(stack),
 				kind:      runtimeCredentialFreeText,
 				key:       key,
 				get:       func() string { return current },
@@ -331,16 +342,26 @@ func anyMapLeaves(prefix string, values map[string]any, location ...any) []runti
 			sort.Strings(keys)
 			for _, childKey := range keys {
 				mapKey := childKey
-				walk(anyMapLeafPath(path, mapKey), fieldPath, mapKey, typed[mapKey], append(slices.Clone(location), executionPlanMapKey(mapKey)),
+				pathLen := len(path)
+				path = append(path, anyMapLeafSegment(mapKey)...)
+				stack = append(stack, executionPlanMapKey(mapKey))
+				walk(fieldPath, mapKey, typed[mapKey],
 					func(next any) { typed[mapKey] = next },
 					func() { delete(typed, mapKey) }, inList)
+				path = path[:pathLen]
+				stack = stack[:len(stack)-1]
 			}
 		case []any:
 			for index := range typed {
 				position := index
-				walk(path+"."+strconv.Itoa(position), fieldPath, key, typed[position], append(slices.Clone(location), position),
+				pathLen := len(path)
+				path = append(append(path, '.'), strconv.Itoa(position)...)
+				stack = append(stack, position)
+				walk(fieldPath, key, typed[position],
 					func(next any) { typed[position] = next },
 					nil, true)
+				path = path[:pathLen]
+				stack = stack[:len(stack)-1]
 			}
 		}
 	}
@@ -351,9 +372,14 @@ func anyMapLeaves(prefix string, values map[string]any, location ...any) []runti
 	sort.Strings(keys)
 	for _, key := range keys {
 		mapKey := key
-		walk(anyMapLeafPath(prefix, mapKey), prefix+"."+mapKey, mapKey, values[mapKey], append(slices.Clone(location), executionPlanMapKey(mapKey)),
+		pathLen := len(path)
+		path = append(path, anyMapLeafSegment(mapKey)...)
+		stack = append(stack, executionPlanMapKey(mapKey))
+		walk(prefix+"."+mapKey, mapKey, values[mapKey],
 			func(next any) { values[mapKey] = next },
 			func() { delete(values, mapKey) }, false)
+		path = path[:pathLen]
+		stack = stack[:len(stack)-1]
 	}
 	return leaves
 }

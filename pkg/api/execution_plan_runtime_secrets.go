@@ -648,7 +648,11 @@ func maskExecutionPlanRuntimeOverridesRow(row json.RawMessage) (json.RawMessage,
 	}
 	var overrides *RuntimeSettingsOverride
 	if err := json.Unmarshal(row, &overrides); err != nil {
-		return row, false
+		// The row no longer decodes into the override struct (a direct
+		// storage write, a field whose type changed), so the scan cannot
+		// say where its credentials are: fail closed, keeping only
+		// references, or null when it is not JSON at all.
+		return redactUndecodableExecutionPlanRow(row), true
 	}
 	credentials := executionPlanTypedCredentials(overrides)
 	// A row that repeats a key (in any letter case) was decoded last-wins,
@@ -682,6 +686,27 @@ func maskExecutionPlanRuntimeOverridesRow(row json.RawMessage) (json.RawMessage,
 		raw = []byte("null")
 	}
 	return raw, true
+}
+
+// redactUndecodableExecutionPlanRow redacts every string of a stored row
+// that does not decode into RuntimeSettingsOverride, except empty values and
+// project credential references; a row that is not valid JSON reads as null.
+func redactUndecodableExecutionPlanRow(row json.RawMessage) json.RawMessage {
+	tree, _, err := decodeExecutionPlanRowTree(row)
+	if err != nil {
+		return json.RawMessage("null")
+	}
+	if text, ok := tree.(string); ok {
+		if strings.TrimSpace(text) != "" && !isExecutionPlanSchemedSecretReference(text) {
+			tree = scrub.Redacted
+		}
+	}
+	redactExecutionPlanRowStrings(tree)
+	out, err := json.Marshal(tree)
+	if err != nil {
+		return json.RawMessage("null")
+	}
+	return out
 }
 
 // maskExecutionPlanOverridesFallback masks a row the JSON walk could not edit
@@ -899,6 +924,36 @@ func executionPlanFoldKey(key string) string {
 // maxExecutionPlanRowDepth matches encoding/json's nesting limit.
 const maxExecutionPlanRowDepth = 10000
 
+// executionPlanRowNestsDeeperThan reports whether raw nests objects or
+// arrays more than limit levels deep (or is not valid JSON, which other
+// checks name), counting delimiters in one linear pass.
+func executionPlanRowNestsDeeperThan(raw json.RawMessage, limit int) bool {
+	decoder := json.NewDecoder(bytes.NewReader(raw))
+	depth := 0
+	for {
+		token, err := decoder.Token()
+		if err != nil {
+			return false
+		}
+		switch token {
+		case json.Delim('{'), json.Delim('['):
+			depth++
+			if depth > limit {
+				return true
+			}
+		case json.Delim('}'), json.Delim(']'):
+			depth--
+		}
+	}
+}
+
+// maxExecutionPlanRowWriteDepth bounds how deeply a plan write may nest an
+// entry row. The typed sections are a few levels deep; only free-form maps
+// (Appium capabilities and their vendor option objects) nest further, and
+// real ones stay well inside this. Reads apply no such limit: a stored row
+// is always masked.
+const maxExecutionPlanRowWriteDepth = 32
+
 // decodeExecutionPlanRowTree decodes a plan entry row token by token, so a
 // key repeated in the same object (exactly, or in another letter case where
 // the object's keys fold: executionPlanRowLevel.foldsKeys), which a map or
@@ -911,16 +966,17 @@ func decodeExecutionPlanRowTree(raw json.RawMessage) (any, []string, error) {
 	decoder := json.NewDecoder(bytes.NewReader(raw))
 	decoder.UseNumber()
 	var duplicates []string
-	var parse func(prefix string, level executionPlanRowLevel, depth int) (any, error)
-	parse = func(prefix string, level executionPlanRowLevel, depth int) (any, error) {
+	// segments is the path of the value being parsed, shared by every level
+	// and joined only to name a repeated key, so the walk stays linear in
+	// the nesting depth.
+	var segments []string
+	var parse func(level executionPlanRowLevel, depth int) (any, error)
+	parse = func(level executionPlanRowLevel, depth int) (any, error) {
 		if depth > maxExecutionPlanRowDepth {
 			return nil, fmt.Errorf("runtime_overrides nests deeper than %d levels", maxExecutionPlanRowDepth)
 		}
 		join := func(key string) string {
-			if prefix == "" {
-				return key
-			}
-			return prefix + "." + key
+			return strings.Join(append(segments[:len(segments):len(segments)], key), ".")
 		}
 		token, err := decoder.Token()
 		if err != nil {
@@ -959,7 +1015,9 @@ func decodeExecutionPlanRowTree(raw json.RawMessage) (any, []string, error) {
 						seen[folded] = key
 					}
 					members[folded] = append(members[folded], key)
-					child, err := parse(join(key), level.member(key), depth+1)
+					segments = append(segments, key)
+					child, err := parse(level.member(key), depth+1)
+					segments = segments[:len(segments)-1]
 					if err != nil {
 						return nil, err
 					}
@@ -999,7 +1057,9 @@ func decodeExecutionPlanRowTree(raw json.RawMessage) (any, []string, error) {
 			case '[':
 				array := []any{}
 				for decoder.More() {
-					child, err := parse(join(strconv.Itoa(len(array))), level.element(), depth+1)
+					segments = append(segments, strconv.Itoa(len(array)))
+					child, err := parse(level.element(), depth+1)
+					segments = segments[:len(segments)-1]
 					if err != nil {
 						return nil, err
 					}
@@ -1015,7 +1075,7 @@ func decodeExecutionPlanRowTree(raw json.RawMessage) (any, []string, error) {
 			return token, nil
 		}
 	}
-	tree, err := parse("", executionPlanRowRoot, 0)
+	tree, err := parse(executionPlanRowRoot, 0)
 	if err != nil {
 		return nil, duplicates, err
 	}
@@ -1161,6 +1221,9 @@ var executionPlanSchema1JavaVuserFields = []string{"startup_timeout_ms", "action
 func prepareExecutionPlanEntryRuntimeOverrides(overrides *RuntimeSettingsOverride, schema int) error {
 	if overrides == nil {
 		return nil
+	}
+	if schema > executionPlanRuntimeOverridesSchema {
+		return fmt.Errorf("entry runtime_overrides were saved under runtime overrides schema %d, newer than the schema %d this controller reads; run the plan on a controller of that version or save the entry again here", schema, executionPlanRuntimeOverridesSchema)
 	}
 	if schema < executionPlanRuntimeOverridesSchema {
 		var unknown []string

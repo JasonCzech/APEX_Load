@@ -123,6 +123,14 @@ func (service *testRunnerExecutionPlanService) Validate(plan *storage.ExecutionP
 			if len(entry.RuntimeOverrides) > maxExecutionPlanRuntimeOverrideBytes {
 				return entryError(fmt.Sprintf("runtime_overrides exceeds the %d-byte limit", maxExecutionPlanRuntimeOverrideBytes))
 			}
+			if executionPlanRowNestsDeeperThan(entry.RuntimeOverrides, maxExecutionPlanRowWriteDepth) {
+				return entryError(fmt.Sprintf("runtime_overrides nests deeper than %d levels", maxExecutionPlanRowWriteDepth))
+			}
+			if entry.RuntimeOverridesSchema > executionPlanRuntimeOverridesSchema {
+				// A newer controller wrote the row; saving it here would
+				// stamp this schema and drop the keys this build ignores.
+				return entryError(fmt.Sprintf("runtime_overrides were saved under runtime overrides schema %d, newer than the schema %d this controller reads; edit the plan on a controller of that version", entry.RuntimeOverridesSchema, executionPlanRuntimeOverridesSchema))
+			}
 			var runtimeOverrides *RuntimeSettingsOverride
 			if err := json.Unmarshal(entry.RuntimeOverrides, &runtimeOverrides); err != nil {
 				return entryError("runtime_overrides must be a valid runtime settings object")
