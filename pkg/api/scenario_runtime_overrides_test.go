@@ -1166,3 +1166,30 @@ func runtimeRowsJSON(v any) string {
 	encoded, _ := json.Marshal(v)
 	return string(encoded)
 }
+
+// A stored row that lists env.KEY without an env entry is accepted at scenario
+// and run writes, and the run sets {{env.KEY}} empty. Only debug and replay
+// session starts refuse such a row (see TestDebugStartRejectsListedEnvKeyWithoutValue).
+func TestStoredRowListingEnvKeyWithoutEntryIsAcceptedAndClearsTheValue(t *testing.T) {
+	server, _ := newRuntimeOverrideTestServer(t)
+	server.runner.StoreScript(httpScript("envkey-script", "Group"))
+	row := func() *RuntimeSettingsOverride {
+		return &RuntimeSettingsOverride{OverrideFields: []string{"env.FOO"}}
+	}
+	groups := []CreateGroupEntry{{Name: "Group", ScriptID: "envkey-script", VUsers: 1}}
+	if _, err := server.runner.StoreScenario(CreateScenarioRequest{Name: "envkey", Duration: "1m", ScenarioMode: "vuser_driven", RuntimeSettings: row(), Groups: groups}); err != nil {
+		t.Fatalf("scenario write with listed env.FOO and no env entry: %v", err)
+	}
+	if _, err := server.runner.CreateTest(CreateTestRequest{Name: "envkey-run", Duration: "1m", RuntimeSettings: row(), Groups: groups}); err != nil {
+		t.Fatalf("run create with listed env.FOO and no env entry: %v", err)
+	}
+
+	script := httpScript("envkey-apply", "Group")
+	script.Config.BaseURL = "https://{{env.FOO}}example.test"
+	if err := applyRuntimeOverrides(script, row()); err != nil {
+		t.Fatal(err)
+	}
+	if script.Config.BaseURL != "https://example.test" {
+		t.Fatalf("base_url = %q, want the listed env.FOO with no entry to set {{env.FOO}} empty", script.Config.BaseURL)
+	}
+}

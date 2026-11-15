@@ -48,8 +48,11 @@ row still wins for its group where it sets a value. A debug or replay session
 row applies over the script, and the explicit start fields (`iterations`,
 `ignore_think_time`, `continue_on_error`) win over it.
 
-When both rows of a pair are v1 rows, a section the upper row gives replaces
-the lower row's section, `env` merges key by key, and the upper row's
+When both rows of a pair are v1 rows, they combine the way a v1 row applies
+over the script (see v1 rows below): a section the upper row gives replaces
+the lower row's section, except that `web_runtime`, `java_vuser`, the compact
+`browser` block and `log` (`redact_run_evidence`) merge, `env` merges key by
+key, a non-empty `base_url` replaces the lower one, and the upper row's
 `redaction_rules` replace the lower row's. When either row has
 `override_fields`, the rows combine path by path: every upper path applies, a
 lower path the upper row does not cover is kept, and a v1 row counts as
@@ -123,8 +126,11 @@ Rules:
 
 - A listed path the row gives no value clears what a lower layer sets there,
   so `{"override_fields": ["http.proxy"]}` runs without the script's proxy.
-- A listed `env.KEY` needs an `env` entry for `KEY` (an empty string clears
-  it); without one the write is refused with 400.
+- A listed `env.KEY` with no `env` entry for `KEY` sets `{{env.KEY}}` empty,
+  like an explicit empty string. Scenario, group, run and plan entry rows
+  accept such a row and the run clears the value; only debug and replay
+  session starts refuse it with 400, so send the value (an empty string
+  clears it) when you mean to keep one.
 - A value at a path the list does not name is ignored and not stored. The
   write still succeeds, and scenario create and save responses and run create
   responses name each such path in `ignored_runtime_fields` (for example
