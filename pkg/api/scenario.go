@@ -280,7 +280,11 @@ func (tr *TestRunner) retireDeletedScenarioRuntimeSecretsLocked(deleted *StoredS
 // scenarioCopySourceLocked returns the stored scenario a create names in
 // source_scenario_id, whose rows the copy's masked credentials restore from.
 // Every script of the copy must be in the source's project, so a copy never
-// reads another project's credentials. The caller holds tr.mu.
+// reads another project's credentials. The source's rows are read from
+// durable storage when there is one: in HA this replica's cache can still
+// hold a version whose credentials another replica has already replaced and
+// retired, and restoring those references would point the copy at deleted
+// values. The caller holds tr.mu.
 func (tr *TestRunner) scenarioCopySourceLocked(req CreateScenarioRequest) (*StoredScenario, error) {
 	id := strings.TrimSpace(req.SourceScenarioID)
 	if id == "" {
@@ -300,7 +304,21 @@ func (tr *TestRunner) scenarioCopySourceLocked(req CreateScenarioRequest) (*Stor
 			return nil, fmt.Errorf("source_scenario_id %q: scenario not found in this project", id)
 		}
 	}
-	return source, nil
+	if tr.scenarioStore == nil {
+		return source, nil
+	}
+	durable, scripts, err := tr.scenarioStore.GetScenario(source.ID)
+	if errors.Is(err, sql.ErrNoRows) || (err == nil && durable == nil) {
+		return nil, fmt.Errorf("source_scenario_id %q: scenario not found", id)
+	}
+	if err != nil {
+		return nil, fmt.Errorf("source_scenario_id %q: read the source scenario: %w", id, err)
+	}
+	current := tr.buildStoredScenarioFromPartsLocked(durable, scripts, source.DataPools, source.Schedules)
+	if current == nil || normalizeProjectID(current.ProjectID) != projectID {
+		return nil, fmt.Errorf("source_scenario_id %q: scenario not found in this project", id)
+	}
+	return current, nil
 }
 
 // scenarioRequestCarriesRedactionMasks reports whether any runtime row of a

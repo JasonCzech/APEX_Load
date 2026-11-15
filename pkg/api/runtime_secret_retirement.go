@@ -27,16 +27,23 @@ func reservedRuntimeSecretNamesIn(names map[string]struct{}, values ...any) erro
 		if err != nil {
 			return fmt.Errorf("inspect runtime secret references: %w", err)
 		}
-		for _, match := range runtimeOverrideSecretReferencePattern.FindAllSubmatch(raw, -1) {
-			if len(match) < 2 {
-				continue
-			}
-			if name, err := engine.NormalizeLogicalSecretName(string(match[1])); err == nil && strings.HasPrefix(name, runtimeOverrideSecretPrefix) {
-				names[name] = struct{}{}
-			}
-		}
+		reservedRuntimeSecretNamesInText(names, raw)
 	}
 	return nil
+}
+
+// reservedRuntimeSecretNamesInText adds the controller-reserved runtime
+// secret names raw text references, whether or not the text decodes as a
+// runtime settings row.
+func reservedRuntimeSecretNamesInText(names map[string]struct{}, raw []byte) {
+	for _, match := range runtimeOverrideSecretReferencePattern.FindAllSubmatch(raw, -1) {
+		if len(match) < 2 {
+			continue
+		}
+		if name, err := engine.NormalizeLogicalSecretName(string(match[1])); err == nil && strings.HasPrefix(name, runtimeOverrideSecretPrefix) {
+			names[name] = struct{}{}
+		}
+	}
 }
 
 // storedScenarioRuntimeSecretNames lists the reserved names a cached scenario's
@@ -49,10 +56,14 @@ func storedScenarioRuntimeSecretNames(scenario *StoredScenario) map[string]struc
 	for name := range heldReservedRuntimeSecretNames(scenario.RuntimeSettings) {
 		names[name] = struct{}{}
 	}
+	// A row this build cannot use is kept as stored (and runs again on a
+	// build that can), so its references are still held.
+	reservedRuntimeSecretNamesInText(names, scenario.unreadableRuntimeSettings)
 	for _, ref := range scenario.Scripts {
 		for name := range heldReservedRuntimeSecretNames(ref.RuntimeSettings) {
 			names[name] = struct{}{}
 		}
+		reservedRuntimeSecretNamesInText(names, ref.unreadableRuntimeSettings)
 	}
 	return names
 }
@@ -67,6 +78,7 @@ func managedTestRuntimeSecretNames(test *ManagedTest) map[string]struct{} {
 	for name := range heldReservedRuntimeSecretNames(test.RuntimeSettings) {
 		names[name] = struct{}{}
 	}
+	reservedRuntimeSecretNamesInText(names, test.unreadableRuntimeSettings)
 	for _, group := range test.Groups {
 		for name := range heldReservedRuntimeSecretNames(group.RuntimeSettings) {
 			names[name] = struct{}{}
@@ -82,13 +94,26 @@ type runtimeTextReferenceTestPersistence interface {
 	ListTestsMentioningRuntimeText(projectID string, needles []string) ([]*storage.TestRecord, error)
 }
 
+// runtimeTextReferenceScenarioPersistence reads only the stored scenario
+// runtime rows (root and group, as stored, decodable or not) that mention
+// given text, so checking a few names does not load every scenario.
+type runtimeTextReferenceScenarioPersistence interface {
+	ListScenarioRuntimeRowsMentioning(needles []string) ([]storage.ScenarioRuntimeRowMention, error)
+}
+
 // runtimeSecretNamesStillReferenced returns the reserved names that any
 // scenario or run of the project still references. The scenario named by
 // excludeScenarioID is read from durable storage instead of the cache, because
 // the caller has just committed (or deleted) it; keep adds the references of
 // that committed row for runners without durable scenario storage. Durable
 // runs are read by the candidate names when the store supports it, so the scan
-// is bounded by the runs that mention them. Any read failure is returned so
+// is bounded by the runs that mention them. Other scenarios are read from
+// durable storage by the candidate names as well, not only from this
+// replica's cache: in HA another replica may have stored a copy that holds
+// the same references (and a kept row this build cannot decode still holds
+// its references). A durable scenario row counts in any project: names are
+// scoped by scenario, so only a copy shares them, and keeping a value is safe
+// where retiring one a scenario needs is not. Any read failure is returned so
 // the caller keeps every candidate.
 func (tr *TestRunner) runtimeSecretNamesStillReferenced(projectID, excludeScenarioID string, keep map[string]struct{}, candidates []string) (map[string]struct{}, error) {
 	projectID = normalizeProjectID(projectID)
@@ -134,6 +159,15 @@ func (tr *TestRunner) runtimeSecretNamesStillReferenced(projectID, excludeScenar
 			if err := reservedRuntimeSecretNamesIn(referenced, record.RuntimeSettings, record.Groups); err != nil {
 				return nil, err
 			}
+		}
+	}
+	if targeted, ok := scenarioStore.(runtimeTextReferenceScenarioPersistence); ok && len(candidates) > 0 {
+		rows, err := targeted.ListScenarioRuntimeRowsMentioning(candidates)
+		if err != nil {
+			return nil, fmt.Errorf("list scenarios for runtime credential references: %w", err)
+		}
+		for _, row := range rows {
+			reservedRuntimeSecretNamesInText(referenced, []byte(row.RuntimeSettings))
 		}
 	}
 	if scenarioStore != nil && excludeScenarioID != "" {
