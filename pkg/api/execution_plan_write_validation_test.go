@@ -41,6 +41,10 @@ func TestValidateExecutionPlanRefusesRowsTheRunCannotApply(t *testing.T) {
 		// drops the section) still fails every browser group the entry runs.
 		{`{"browser_config":{"engine":"firefox"}}`, "config.browser.engine"},
 		{`{"browser_config":{"engine":"firefox"},"override_fields":["browser.engine"]}`, "config.browser.engine"},
+		// The compact browser block sets the same values.
+		{`{"browser":{"orientation":"sideways"}}`, "config.browser.orientation"},
+		{`{"browser":{"device_profile":"Nokia 3310"}}`, "config.browser.device_profile"},
+		{`{"browser_config":{"orientation":"sideways"}}`, "config.browser.orientation"},
 	}
 	for _, tc := range refused {
 		status, message := validateExecutionPlanRawRow(t, tc.row)
@@ -61,6 +65,11 @@ func TestValidateExecutionPlanRefusesRowsTheRunCannotApply(t *testing.T) {
 		`{"http":{"proxy_mode":"custom"},"override_fields":["http.proxy_mode"]}`,
 		`{"web_runtime":{"download_filters":{"mode":"allow_list"}},"override_fields":["web_runtime.download_filters.mode"]}`,
 		`{"web_runtime":{"network_simulation":{"mode":"preset"}},"override_fields":["web_runtime.network_simulation.mode"]}`,
+		// A browser issue that weighs the row's value against a setting the
+		// row does not set (the session strategy a preflight URL needs) is
+		// the scenario's to clear: the run judges it.
+		`{"browser_config":{"session":{"preflight_url":"/lightning"}},"override_fields":["browser.session.preflight_url"]}`,
+		`{"browser":{"orientation":"landscape","device_profile":"pixel_8"}}`,
 		// Unknown top-level keys stay ignored, so a stored row carrying one
 		// can still be saved.
 		`{"think_time_multiplier":2}`,

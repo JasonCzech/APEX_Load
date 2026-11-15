@@ -18,8 +18,10 @@ import (
 
 // runtimeOverrideCompactAliasKeys are the top-level keys a partial row applies
 // without listing them (appendImplicitCompactOverrideFields), plus the env
-// map and redaction rules, which a partial row always applies when present,
-// and the field list itself.
+// map and redaction rules, which a partial row applies when present, and the
+// field list itself. The env map applies whole only while no env path is
+// listed; once one is, only listed keys apply, so its other keys are checked
+// on their own below.
 var runtimeOverrideCompactAliasKeys = map[string]bool{
 	"iterations":        true,
 	"log_level":         true,
@@ -68,6 +70,11 @@ func ignoredRuntimeOverrideValuePaths(row *RuntimeSettingsOverride) []string {
 			if !covered(path) {
 				ignored = append(ignored, path)
 			}
+		}
+	}
+	for key := range row.Env {
+		if path := "env." + key; !covered(path) {
+			ignored = append(ignored, path)
 		}
 	}
 	sort.Strings(ignored)

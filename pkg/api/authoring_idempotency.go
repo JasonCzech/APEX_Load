@@ -631,10 +631,18 @@ func runtimeCredentialReceiptFingerprint(request any, root *RuntimeSettingsOverr
 	const scope = "authoring-receipt"
 	credentials := map[string]string{}
 	collect := func(settings *RuntimeSettingsOverride, group int) (*RuntimeSettingsOverride, error) {
+		// The identity is taken before the create reconciles masked echoes
+		// (a copy restores them from its source, a run from its scenario),
+		// so a masked broker, which the protect step refuses once nothing
+		// could restore it, is held out here and kept verbatim: a mask is
+		// not credential material, and the create itself still refuses one
+		// it cannot restore.
+		settings, maskedBrokers := withoutMaskedRuntimeBrokers(settings)
 		projected, values, _, err := protectLegacyRuntimeOverrideSecrets(scope, group, nil, settings)
 		if err != nil {
 			return nil, err
 		}
+		restoreMaskedRuntimeBrokers(projected, maskedBrokers)
 		for name, value := range values {
 			credentials[name] = value
 		}
@@ -654,6 +662,44 @@ func runtimeCredentialReceiptFingerprint(request any, root *RuntimeSettingsOverr
 		return authoringReceiptFingerprint{request: request}, nil
 	}
 	return authoringReceiptFingerprint{request: rebuild(protectedRoot, protectedGroups), credentials: credentials, legacy: request}, nil
+}
+
+// withoutMaskedRuntimeBrokers returns settings with each masked Kafka broker
+// blanked (a copy when any is), and the masked brokers by list position.
+func withoutMaskedRuntimeBrokers(settings *RuntimeSettingsOverride) (*RuntimeSettingsOverride, map[int]string) {
+	if settings == nil || settings.Kafka == nil {
+		return settings, nil
+	}
+	var masked map[int]string
+	for index, broker := range settings.Kafka.Brokers {
+		if maskedRuntimeBroker(broker) {
+			if masked == nil {
+				masked = map[int]string{}
+			}
+			masked[index] = broker
+		}
+	}
+	if len(masked) == 0 {
+		return settings, nil
+	}
+	cleared := cloneRuntimeSettings(settings)
+	for index := range masked {
+		cleared.Kafka.Brokers[index] = ""
+	}
+	return cleared, masked
+}
+
+// restoreMaskedRuntimeBrokers puts the brokers withoutMaskedRuntimeBrokers
+// held out back at their positions.
+func restoreMaskedRuntimeBrokers(settings *RuntimeSettingsOverride, masked map[int]string) {
+	if len(masked) == 0 || settings == nil || settings.Kafka == nil {
+		return
+	}
+	for index, broker := range masked {
+		if index < len(settings.Kafka.Brokers) {
+			settings.Kafka.Brokers[index] = broker
+		}
+	}
 }
 
 // scenarioCreateReceiptFingerprint is a scenario create's request identity.

@@ -154,7 +154,11 @@ Rules:
   `env.Region` does not answer `env.REGION`). Every write refuses a row
   without one with 400, naming where the row is: scenario and group rows,
   run create, estimate and preflight, Command Center group edits, plan entry
-  rows, and debug and replay session starts. Other listed paths with no value
+  rows, and debug and replay session starts. Library import (and the archive
+  import and remote pull that share it) refuses such a scenario item instead
+  of writing a value for it: the import answers 409 with a conflict naming
+  the item and the row (`groups[0].runtime_settings: override_fields lists
+  ...`), and nothing is stored for that item. Other listed paths with no value
   clear to an engine default, but an env template has none, so a missing
   entry is far more often a forgotten value. Send `""` to clear it on
   purpose. A row stored before this rule still runs (the run blanks the
@@ -366,6 +370,13 @@ cannot edit them safely. Edit blocks in the script's Run Logic. A row that
 already carries a blocks value (one written through the API, for example) keeps
 it, and the editor can reset it. The other run logic fields, such as
 `run_logic.termination_mode` and `run_logic.max_in_flight`, stay editable.
+Apply to groups never copies `run_logic.blocks`, `run_logic.action_sequence`
+or `run_logic.block_scheduling` onto another group. A target that receives a
+run logic section is written as the equivalent partial row (a whole-section row
+lists every path of each section it carries) with those three fields
+unlisted, so the target's script supplies them at run time and later script
+edits still apply; a value the target's own row already set is kept. Its other
+run logic fields copy as usual.
 
 ### New Test run defaults are quick-edit cards
 

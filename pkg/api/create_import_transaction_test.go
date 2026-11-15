@@ -1073,3 +1073,35 @@ func TestStaleDirectReceiptRetryCannotBeDeletedByOldClaimRecovery(t *testing.T) 
 		t.Fatalf("committed retry credential changed: %q", committed.Config.HTTP.Auth.Password)
 	}
 }
+
+// A direct import's scenario is held to the listed-env rule too: a row that
+// lists env.KEY with no env entry is refused before anything is written.
+func TestCreateImportTransactionRefusesAListedEnvKeyWithoutAValue(t *testing.T) {
+	base, err := storage.NewSQLiteStore(filepath.Join(t.TempDir(), "direct-import-listed-env.db"))
+	if err != nil {
+		t.Fatal(err)
+	}
+	defer base.Close()
+	server := NewServer(ServerConfig{Store: base})
+	script := libraryTestScript(uuid.NewString(), "Listed Env Script", storage.DefaultProjectID, "/env")
+	scenarioID := uuid.NewString()
+	scenarioRequest := CreateScenarioRequest{
+		Name: "Listed Env Scenario", Duration: "1m", ScenarioMode: "vuser_driven",
+		Groups: []CreateGroupEntry{{Name: "Users", ScriptID: script.ID, Role: GroupRoleLoad, VUsers: 1, InitStrategy: "at_runtime",
+			RuntimeSettings: &RuntimeSettingsOverride{OverrideFields: []string{"env.REGION"}}}},
+	}
+	transaction, err := newCreateImportTransaction(server, "listed-env-test", []*dsl.Script{script}, scenarioID, &scenarioRequest)
+	if err != nil {
+		t.Fatal(err)
+	}
+	if _, err := transaction.createScript(script); err != nil {
+		t.Fatal(err)
+	}
+	_, err = transaction.createScenario(scenarioID, scenarioRequest)
+	if err == nil || !strings.Contains(err.Error(), `groups[0].runtime_settings: override_fields lists "env.REGION"`) {
+		t.Fatalf("createScenario = %v, want the listed-env refusal naming the row", err)
+	}
+	if _, ok := server.runner.GetScenario(scenarioID); ok {
+		t.Fatal("refused scenario was stored")
+	}
+}

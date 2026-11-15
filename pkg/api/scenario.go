@@ -403,6 +403,19 @@ func (tr *TestRunner) storeScenarioLockedWithSources(id string, req CreateScenar
 		}
 	}
 	keptRootRuntime, keptGroupRuntime := unreadableRuntimeRowsToKeep(req, prior)
+	// A row sent back exactly as the read returned it (its unknown path's
+	// values already dropped by decoding) is the stored row unchanged: it
+	// is kept as stored, as when the save sends none, instead of being
+	// refused for the path this build does not know. An edited row is
+	// still checked, and refused for that path.
+	if len(keptRootRuntime) > 0 && req.RuntimeSettings != nil && runtimeSettingsDecodeTo(keptRootRuntime, req.RuntimeSettings) {
+		req.RuntimeSettings = nil
+	}
+	for index := range req.Groups {
+		if index < len(keptGroupRuntime) && len(keptGroupRuntime[index]) > 0 && req.Groups[index].RuntimeSettings != nil && runtimeSettingsDecodeTo(keptGroupRuntime[index], req.Groups[index].RuntimeSettings) {
+			req.Groups[index].RuntimeSettings = nil
+		}
+	}
 	heldRuntimeRows := storedScenarioRuntimeRows(prior)
 	strippedRoot, err := stripManagedHARArtifactDirOverride(req.RuntimeSettings, heldRuntimeRows)
 	if err != nil {

@@ -1819,7 +1819,7 @@ export default function RuntimeSettingsGroupEditor({
         {applyOpen && (
           <div className="runtime-apply-panel">
             <p>Copy {groupLabel(focusGroup, index)}’s effective runtime to:</p>
-            <p className="form-hint" data-testid="runtime-apply-replace-hint">Each selected group’s runtime overrides are replaced, and values it inherited from the source become group overrides. Env, redaction rules and credentials stay with each group.</p>
+            <p className="form-hint" data-testid="runtime-apply-replace-hint">Each selected group’s runtime overrides are replaced, and values it inherited from the source become group overrides. Env, redaction rules, credentials and run logic blocks stay with each group.</p>
             {groups.map((group, groupIndex) => {
               if (groupIndex === index) return null
               return (

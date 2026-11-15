@@ -1150,6 +1150,12 @@ func (s *Server) importLibraryScenarioReporting(item LibraryBundleItem, projectI
 		action = "updated"
 	}
 	req := completeLibraryScenarioSnapshot(item.Scenario.Request)
+	// The listed-env rule holds on import as on every other write: the
+	// item is refused, naming the row, rather than stored to blank
+	// {{env.KEY}} at run time.
+	if refusal := scenarioRequestListedEnvWithoutValue(req); refusal != "" {
+		return "", "", &LibraryConflict{Kind: "scenario", SourceInstanceID: item.SourceInstanceID, SourceItemID: item.SourceItemID, LocalItemID: localID, Reason: refusal}
+	}
 	// The telemetry acceptance and budget policy choices are the
 	// destination's own: a new scenario uses its project's default and the
 	// system threshold settings, and an updated one keeps its choices,

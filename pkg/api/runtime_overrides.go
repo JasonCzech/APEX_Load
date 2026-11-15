@@ -2036,7 +2036,25 @@ func applyRuntimeOverridesPartial(script *dsl.Script, overrides *RuntimeSettings
 func reconcileDefaultHeaderOverride(dst, src *dsl.HTTPConfig, path string) {
 	switch {
 	case path == "http.default_headers":
+		// Case-variant keys of one header in the override are ambiguous:
+		// they are all kept, beside no script copy, so script validation
+		// refuses the collision rather than one key deleting the other.
+		variants := map[string][]string{}
+		for name := range src.DefaultHeaders {
+			lower := strings.ToLower(strings.TrimSpace(name))
+			variants[lower] = append(variants[lower], name)
+		}
 		for name, value := range src.DefaultHeaders {
+			if names := variants[strings.ToLower(strings.TrimSpace(name))]; len(names) > 1 {
+				removeDefaultHeaderCopies(dst, strings.TrimSpace(name), "")
+				if dst.DefaultHeaders == nil {
+					dst.DefaultHeaders = map[string]string{}
+				}
+				for _, variant := range names {
+					dst.DefaultHeaders[variant] = src.DefaultHeaders[variant]
+				}
+				continue
+			}
 			setDefaultHeaderOverride(dst, name, value, true)
 		}
 	case strings.HasPrefix(path, "http.default_headers."):

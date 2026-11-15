@@ -102,9 +102,10 @@ export function planEntryTypedCredentialPaths(overrides?: PartialRuntimeSettings
     if (value && urlCarriesTypedCredential(value)) paths.push(path)
   }
   // A plain username is an identity and may be typed; it must be a reference
-  // only when it is credential-shaped or the only credential of its block.
+  // only when it is credential-shaped or the only credential of its block,
+  // and then one exact reference (the run refuses "Bearer {{secret.X}}" there).
   const requireIdentityReference = (path: string, value: string | undefined, sole = false) => {
-    if (!value || !value.trim() || isSchemedSecretReference(value)) return
+    if (!value || !value.trim() || isPlanSecretReference(value)) return
     if (sole || isCredentialShapedValue(value)) paths.push(path)
   }
 

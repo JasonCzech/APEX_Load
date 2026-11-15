@@ -1,11 +1,13 @@
 package api
 
 import (
+	"bytes"
 	"encoding/json"
 	"net/http"
 	"net/http/httptest"
 	"strings"
 	"testing"
+	"time"
 
 	"github.com/jasonczech/apexload/pkg/storage"
 )
@@ -43,7 +45,15 @@ func TestRuntimeSettingsWritesRefuseAListedEnvKeyWithoutAValue(t *testing.T) {
 		return body
 	}
 	existing := storeRuntimeRowScenario(t, server, "Existing")
+	test := createQueuedGroupSettingsTest(t, server)
+	view, err := server.runner.GetTestGroupRuntimeSettingsView(test.ID, "Buyers")
+	if err != nil {
+		t.Fatalf("GetTestGroupRuntimeSettingsView: %v", err)
+	}
 	cases := []strictRuntimeRouteCase{
+		{name: "command center group patch", method: http.MethodPatch, path: "/api/v1/tests/" + test.ID + "/groups/Buyers/runtime-settings", body: map[string]any{
+			"runtime_settings": missing, "fields": []string{"env.REGION"}, "expected_revision": view.Revision,
+		}, wantPath: "runtime_settings"},
 		{name: "scenario create root", method: http.MethodPost, path: "/api/v1/scenarios", body: scenarioBody(missing, nil), wantPath: "runtime_settings"},
 		{name: "scenario create group", method: http.MethodPost, path: "/api/v1/scenarios", body: scenarioBody(nil, missing), wantPath: "groups[0].runtime_settings"},
 		{name: "scenario save root", method: http.MethodPut, path: "/api/v1/scenarios/" + existing.ID, body: scenarioBody(missing, nil), wantPath: "runtime_settings"},
@@ -124,7 +134,79 @@ func TestExecutionPlanEntryRowsRefuseAListedEnvKeyWithoutAValue(t *testing.T) {
 	if rec := put(`{"override_fields":["env.REGION"]}`, `{"override_fields":["env.REGION"]}`); rec.Code != http.StatusBadRequest || !strings.Contains(rec.Body.String(), "entry 2 (scn-2): runtime_overrides: "+listedEnvRefusal) {
 		t.Fatalf("update adding the row to the other entry = %d %s, want 400 naming entry 2", rec.Code, rec.Body.String())
 	}
+	// The stored row keeps only the keys it already lists without a value:
+	// an update can neither list another such key behind it, in either
+	// order, nor add a second entry for the scenario carrying it.
+	for _, row := range []string{`{"override_fields":["env.REGION","env.ZONE"]}`, `{"override_fields":["env.ZONE","env.REGION"]}`} {
+		if rec := put(row, `{"http":{"request_timeout_ms":1000}}`); rec.Code != http.StatusBadRequest || !strings.Contains(rec.Body.String(), `entry 1 (scn-1): runtime_overrides: override_fields lists \"env.ZONE\"`) {
+			t.Fatalf("update adding env.ZONE behind the stored row (%s) = %d %s, want 400 naming env.ZONE", row, rec.Code, rec.Body.String())
+		}
+	}
+	current, _ := store.GetExecutionPlan(created.ID)
+	duplicate := timeslotRequest(t, server, http.MethodPut, "/api/v1/execution-plans/"+created.ID, map[string]any{
+		"name": current.Name, "run_mode": current.RunMode, "revision": current.Revision,
+		"entries": []map[string]any{
+			{"order": 0, "scenario_id": "scn-1", "runtime_overrides": json.RawMessage(`{"override_fields":["env.REGION"]}`)},
+			{"order": 1, "scenario_id": "scn-1", "runtime_overrides": json.RawMessage(`{"override_fields":["env.REGION"]}`)},
+		},
+	})
+	if duplicate.Code != http.StatusBadRequest || !strings.Contains(duplicate.Body.String(), "entry 2 (scn-1): runtime_overrides: "+listedEnvRefusal) {
+		t.Fatalf("update adding a second entry with the stored row = %d %s, want 400 naming entry 2", duplicate.Code, duplicate.Body.String())
+	}
 	if rec := put(`{"override_fields":["env.REGION"]}`, `{"http":{"request_timeout_ms":1000}}`); rec.Code != http.StatusOK {
 		t.Fatalf("update sending back the stored row on its own entry = %d %s, want 200", rec.Code, rec.Body.String())
+	}
+}
+
+// Library import (which the archive import and remote pull share) refuses a
+// scenario item whose root or group row lists env.KEY without a value, as
+// every other write does: the item is reported as a conflict naming the row,
+// and nothing is stored for it.
+func TestLibraryImportRefusesAListedEnvKeyWithoutAValue(t *testing.T) {
+	for _, place := range []string{"runtime_settings", "groups[0].runtime_settings"} {
+		t.Run(place, func(t *testing.T) {
+			server, _ := newRuntimeOverrideTestServer(t)
+			server.runner.StoreScript(httpScript("script-a", "Script A"))
+			source := storeRuntimeRowScenario(t, server, "Listed env source")
+			exportResp := httptest.NewRecorder()
+			server.mux.ServeHTTP(exportResp, httptest.NewRequest(http.MethodPost, "/api/v1/library/export", bytes.NewReader(marshalLibraryTestJSON(t, LibraryTransferRequest{Kind: "scenario", ID: source.ID, IncludeDependencies: true}))))
+			if exportResp.Code != http.StatusOK {
+				t.Fatalf("export = %d %s", exportResp.Code, exportResp.Body.String())
+			}
+			var bundle LibraryBundle
+			if err := json.Unmarshal(exportResp.Body.Bytes(), &bundle); err != nil {
+				t.Fatal(err)
+			}
+			listed := &RuntimeSettingsOverride{OverrideFields: []string{"env.REGION"}}
+			found := false
+			for index := range bundle.Items {
+				item := &bundle.Items[index]
+				if item.Scenario == nil {
+					continue
+				}
+				found = true
+				if place == "runtime_settings" {
+					item.Scenario.Request.RuntimeSettings = listed
+				} else {
+					item.Scenario.Request.Groups[0].RuntimeSettings = listed
+				}
+				item.ContentHash = hashCanonical(item.Scenario.Request)
+			}
+			if !found {
+				t.Fatalf("bundle has no scenario item: %s", exportResp.Body.String())
+			}
+			target, targetStore := newRuntimeOverrideTestServer(t)
+			if err := targetStore.SaveProject(&storage.Project{ID: "project-local", Name: "Local", CreatedAt: time.Now().UTC(), UpdatedAt: time.Now().UTC()}); err != nil {
+				t.Fatal(err)
+			}
+			importResp := httptest.NewRecorder()
+			target.mux.ServeHTTP(importResp, httptest.NewRequest(http.MethodPost, "/api/v1/library/import", bytes.NewReader(marshalLibraryTestJSON(t, LibraryImportRequest{Bundle: bundle, ProjectID: "project-local"}))))
+			if importResp.Code != http.StatusConflict || !strings.Contains(importResp.Body.String(), place+": "+listedEnvRefusal) {
+				t.Fatalf("import = %d %s, want 409 naming %s and the env key", importResp.Code, importResp.Body.String(), place)
+			}
+			if scenarios := target.runner.ListScenariosFiltered("project-local"); len(scenarios) != 0 {
+				t.Fatalf("refused import stored scenarios %+v", scenarios)
+			}
+		})
 	}
 }

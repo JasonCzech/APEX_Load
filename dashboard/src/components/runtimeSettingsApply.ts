@@ -91,6 +91,31 @@ export function copyRuntimeSettingsForProtocol(
   return copy
 }
 
+const RUN_LOGIC_SCRIPT_ACTION_PATHS = ['run_logic.blocks', 'run_logic.action_sequence', 'run_logic.block_scheduling'] as const
+
+/**
+ * Like keepTargetRunLogicActions (handlers_scenario_runtime.go): run logic blocks,
+ * action_sequence and block_scheduling name a script's own actions, so a copy
+ * carrying run_logic is written as the equivalent partial row with them
+ * unlisted, and the target's script supplies them (later script edits still
+ * apply). A value the target's own row (prior) already set is kept, listed.
+ */
+function keepTargetRunLogicActions(
+  copy: ScenarioRuntimeSettingsDraft | undefined,
+  prior: ScenarioRuntimeSettingsDraft | undefined,
+): ScenarioRuntimeSettingsDraft | undefined {
+  if (!copy?.run_logic) return copy
+  let partial = upgradeRuntimeDraftToPartial(copy)
+  for (const path of RUN_LOGIC_SCRIPT_ACTION_PATHS) {
+    const own = prior && (!isPartialRuntimeDraft(prior) || runtimeRowCoversPath(prior, path))
+      ? overrideFieldValue(prior, path)
+      : undefined
+    const set = Array.isArray(own) ? own.length > 0 : typeof own === 'string' && own !== ''
+    partial = set ? setOverrideField(partial, path, structuredClone(own)) : resetOverrideField(partial, path)
+  }
+  return partial
+}
+
 const SOAP_CREDENTIAL_FIELD_PATHS = [
   'soap.ws_security.username_token.username',
   'soap.ws_security.username_token.password',
@@ -728,6 +753,7 @@ export function applyEffectiveRuntimeSettingsToGroupsWithReport<T extends Runtim
     if (effectiveSource?.results?.message_detail !== undefined && !isExchangeCaptureApplicable(protocol)) {
       report.exchangeCaptureNotCopiedTargets?.push(groupIndex)
     }
+    runtimeSettings = keepTargetRunLogicActions(runtimeSettings, group.runtimeSettings)
     report.appliedTargets?.push(groupIndex)
     if (withheld.length > 0) report.withheldCredentialTargets?.push({ target: groupIndex, paths: withheld })
     return {
