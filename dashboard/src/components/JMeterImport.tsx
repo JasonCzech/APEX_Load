@@ -956,7 +956,8 @@ export default function JMeterImport({ initialFile, projectId, folderId, onImpor
             tabbed
             existingScripts={{ choices: saveChoices, labels: resultScripts.map(script => script.name) }}
             onSettingsBusyChange={setSettingsEditing}
-            onSettingsApplied={updated => handleParameterizationApplied(settingsScript ? safeSettingsScriptIndex : 0)(updated.script, [], [], updated.import_draft_expires_at, updated.secret_binding_requirements || [])}
+            onSettingsApplied={updated => handleParameterizationApplied(0)(updated.script, [], [], updated.import_draft_expires_at, updated.secret_binding_requirements || [])}
+            onSettingsScriptApplied={updated => handleParameterizationApplied(safeSettingsScriptIndex)(updated.script, [], [], updated.import_draft_expires_at, updated.secret_binding_requirements || [])}
             settingsDisabled={Boolean(savedResult) || Boolean(result.batch)}
             settingsDisabledReason={result.batch && !savedResult ? 'A batch import keeps its generated scripts on the server, so runtime settings are not edited here. Save the batch, then edit each script\'s runtime settings in Author.' : undefined}
             settingsScript={settingsScript}

@@ -1911,6 +1911,48 @@ describe('JMeterImport runtime settings for each generated script', () => {
     }
   })
 
+  it('keeps a Data tab parameter apply on the first script while another script is selected for runtime settings', async () => {
+    const original = clientMocks.request.getMockImplementation()
+    clientMocks.request.mockImplementation(async (endpoint: string, init?: RequestInit) => {
+      if (endpoint !== '/scripts/import/settings') return original?.(endpoint, init)
+      const { script, changes } = JSON.parse(String(init?.body))
+      const updated = structuredClone(script)
+      for (const change of changes) {
+        if (change.parameter) { const p = updated.parameters.find((item: { name: string }) => item.name === change.parameter); p[change.path] = change.value }
+      }
+      return { script: updated, validation_issues: [], findings: [], readiness: { replay_ready: true, promotion_ready: true }, secret_binding_requirements: [] }
+    })
+    apiMock.saveJMeterImport.mockResolvedValue({ count: 3, scripts: [] })
+    try {
+      const withParam = (name: string) => ({ ...generated(name), parameters: [{ name: `${name}_n`, type: 'random_number', min: 1, max: 5 }] })
+      const scripts = [withParam('Browse'), withParam('Search'), withParam('Checkout')]
+      await review({ scripts, script: scripts[0] })
+      await act(async () => button('Show next script')!.click())
+      expect(heading()).toBe('Runtime settings for script 2 of 3: Search')
+      const dataTab = Array.from(container.querySelectorAll<HTMLButtonElement>('[role="tab"]')).find(tab => tab.textContent?.includes('Data & parameters'))!
+      await act(async () => dataTab.click())
+      const editButton = Array.from(container.querySelectorAll<HTMLButtonElement>('.lr-parameter-inventory button')).find(item => item.textContent === 'Edit')!
+      expect(editButton).toBeTruthy()
+      await act(async () => editButton.click())
+      const max = container.querySelector<HTMLInputElement>('[aria-label="Browse_n: max"]')!
+      expect(max).toBeTruthy()
+      await act(async () => {
+        Object.getOwnPropertyDescriptor(HTMLInputElement.prototype, 'value')!.set!.call(max, '9')
+        max.dispatchEvent(new Event('input', { bubbles: true }))
+      })
+      await act(async () => button('Apply random_number')!.click())
+      await flushPromises()
+      const posted = clientMocks.request.mock.calls.filter(call => call[0] === '/scripts/import/settings').map(call => JSON.parse(String(call[1]?.body)))
+      expect(posted.map(body => body.script.name)).toEqual(['Browse'])
+      await act(async () => button(/^Save \d+ drafts?/)!.click())
+      await flushPromises()
+      const saved = apiMock.saveJMeterImport.mock.calls[0][0].scripts.map((s: { name: string; parameters: Array<{ max: number }> }) => `${s.name}:${s.parameters[0].max}`)
+      expect(saved).toEqual(['Browse:9', 'Search:5', 'Checkout:5'])
+    } finally {
+      clientMocks.request.mockImplementation(original!)
+    }
+  })
+
   it('says why a batch import does not edit runtime settings', async () => {
     const scripts = [generated('Browse'), generated('Search')]
     await review({ batch: { id: 'batch-1', revision: 'rev-1' }, scripts })

@@ -264,10 +264,17 @@ export function SettingValue({ category, path, parameter, value, label, type = '
    : type === 'number' || type === 'signed' ? <NumberSettingInput {...props} signed={type === 'signed'} value={currentValue} onChange={change} />
    : <input {...props} type="text" value={String(currentValue ?? '')} placeholder="Default" onChange={e => change(e.target.value === '' ? null : e.target.value)} />}
   {credentialReference && <small className="import-settings-hint">{credentialReferenceHint(path)}</small>}
-  {clearOnly && <small className="import-settings-hint">Embedded java_http does not support this setting, and validation rejects any value. A stored value can only be removed.</small>}
+  {clearOnly && <small className="import-settings-hint">{clearOnlyHint(path)}</small>}
   {!parameter && <SettingResetActions path={path} label={label} draftValue={value} currentValue={pendingValue} onChange={change} disabled={props.disabled} acceptedOptions={clearOnly ? [] : type === 'select' ? nonEmptyOptions : undefined} credentialReference={credentialReference} removeLabel={clearOnly ? 'Remove value' : undefined} />}
   {editor.errors[key] && <span role="alert">{editor.errors[key]}</span>}
  </Shell>
+}
+
+/** Why a clear-only setting takes no new value, for the protocol it belongs to. */
+function clearOnlyHint(path: string): string {
+ if (path.startsWith('config.kafka.')) return 'Raw Kafka client properties are not executable, and validation rejects any value. A stored value can only be removed. Use the typed Kafka settings instead.'
+ if (path.startsWith('config.java_http.')) return 'Embedded java_http does not support this setting, and validation rejects any value. A stored value can only be removed.'
+ return 'Validation rejects any value for this setting. A stored value can only be removed.'
 }
 
 const stringMap = (value: unknown): Record<string, string> | undefined => isPlainObject(value)

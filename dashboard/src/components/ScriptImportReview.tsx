@@ -163,6 +163,12 @@ interface Props {
    * identified by settingsIdentity.
    */
   settingsScript?: ScriptDefinition
+  /**
+   * Receives applies from settingsScript's table. onSettingsApplied keeps
+   * receiving the applies that edit `script` (Data tab parameters, guided
+   * repairs), so each result replaces the script it was made from.
+   */
+  onSettingsScriptApplied?: (result: SettingsResult) => void
   /** Names the script the settings table shows, in its heading. */
   settingsScriptLabel?: string
   /** Shown above the settings table, such as a script selector. */
@@ -288,6 +294,7 @@ export default function ScriptImportReview({
   settingsDisabled = false,
   settingsDisabledReason,
   settingsScript,
+  onSettingsScriptApplied,
   settingsScriptLabel,
   settingsHeader,
   onSettingsBusyChange,
@@ -899,7 +906,7 @@ export default function ScriptImportReview({
       {showOriginalDiagnostics && actionableReviewIssues.length > 0 && <div hidden={tabbed && activeReviewTab !== 'review'}><ImportIssueWorkspace normalizedEvidence={Boolean(normalizedDiagnostics)} issues={actionableReviewIssues} issueAction={issueAction} onNavigate={(tab, issue) => { if (tab === 'source' && issue) focusIssueSource(issue); setActiveReviewTab(tab) }} navigableTabs={credentialsTabHidden ? REVIEW_TABS_WITHOUT_CREDENTIALS : undefined} onSourceSelect={focusIssueSource} /></div>}
       <div hidden={tabbed && activeReviewTab !== 'review'}>{children}</div>
       {tabbed && <div hidden={activeReviewTab !== 'runtime'}>{onTransportApplied && <ImportTransportPanel script={script} diagnostics={transportDiagnostics ?? diagnostics} disabled={credentialEditing || settingsBusy || importDraftExpired || saving || parameterizationApplying || sharedValuesApplying || reviewBusy || credentialAction !== null} onApplyingChange={handleTransportApplyingChange} onApplied={onTransportApplied} />}{runtimeContent}{onSettingsApplied && <>{settingsHeader}{settingsDisabled && settingsDisabledReason && <p className="import-settings-hint" role="note">{settingsDisabledReason}</p>}{settingsScript
-        ? <ImportSettingsProvider script={settingsScript} identity={settingsIdentity} disabled={settingsEditorDisabled} onApplied={onSettingsApplied} onBusyChange={handleSelectedScriptSettingsBusyChange}><ImportRuntimeSettingsTable script={settingsScript} scriptLabel={settingsScriptLabel} /></ImportSettingsProvider>
+        ? <ImportSettingsProvider script={settingsScript} identity={settingsIdentity} disabled={settingsEditorDisabled} onApplied={onSettingsScriptApplied ?? onSettingsApplied} onBusyChange={handleSelectedScriptSettingsBusyChange}><ImportRuntimeSettingsTable script={settingsScript} scriptLabel={settingsScriptLabel} /></ImportSettingsProvider>
         : <ImportRuntimeSettingsTable script={script} scriptLabel={settingsScriptLabel} />}</>}{!runtimeContent && !onSettingsApplied && !onTransportApplied && <p className="import-review-empty">No editable runtime settings were supplied by this importer. Review effective settings in the saved script before debugging.</p>}</div>}
       {!tabbed && runtimeContent}
       {!tabbed && onTransportApplied && <ImportTransportPanel script={script} diagnostics={transportDiagnostics ?? diagnostics} disabled={credentialEditing || settingsBusy || importDraftExpired || saving || parameterizationApplying || sharedValuesApplying || reviewBusy || credentialAction !== null} onApplyingChange={handleTransportApplyingChange} onApplied={onTransportApplied} />}
