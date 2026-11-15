@@ -45,7 +45,15 @@ func TestRuntimeSettingsWritesRefuseAListedEnvKeyWithoutAValue(t *testing.T) {
 		return body
 	}
 	existing := storeRuntimeRowScenario(t, server, "Existing")
+	test := createQueuedGroupSettingsTest(t, server)
+	view, err := server.runner.GetTestGroupRuntimeSettingsView(test.ID, "Buyers")
+	if err != nil {
+		t.Fatalf("GetTestGroupRuntimeSettingsView: %v", err)
+	}
 	cases := []strictRuntimeRouteCase{
+		{name: "command center group patch", method: http.MethodPatch, path: "/api/v1/tests/" + test.ID + "/groups/Buyers/runtime-settings", body: map[string]any{
+			"runtime_settings": missing, "fields": []string{"env.REGION"}, "expected_revision": view.Revision,
+		}, wantPath: "runtime_settings"},
 		{name: "scenario create root", method: http.MethodPost, path: "/api/v1/scenarios", body: scenarioBody(missing, nil), wantPath: "runtime_settings"},
 		{name: "scenario create group", method: http.MethodPost, path: "/api/v1/scenarios", body: scenarioBody(nil, missing), wantPath: "groups[0].runtime_settings"},
 		{name: "scenario save root", method: http.MethodPut, path: "/api/v1/scenarios/" + existing.ID, body: scenarioBody(missing, nil), wantPath: "runtime_settings"},
