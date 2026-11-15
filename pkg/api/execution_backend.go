@@ -398,6 +398,9 @@ func buildRunArchiveProvenance(tr *TestRunner, test *ManagedTest) RunArchiveProv
 	provenance.BusinessKeys = tr.runArchiveBusinessKeys(provenance.ProjectID, snapshot.Groups, groupSpecs)
 	provenance.LiveTables = tr.liveTableArchiveSummaries(snapshot.ID)
 	provenance.ProjectLiveTables = tr.projectLiveTableArchiveSummaries(snapshot.ID)
+	if inputs := tr.boundRunInputsSnapshotFromTest(snapshot); inputs != nil {
+		provenance.Inputs = inputs
+	}
 	return provenance
 }
 
@@ -445,6 +448,11 @@ func buildRunArchiveProvenanceFromSnapshot(snapshot *ManagedTest) RunArchiveProv
 	provenance.DynatraceCapture = cloneDynatraceCaptureConfig(snapshot.DynatraceCapture)
 	provenance.RuntimeSettingsReview = cloneRuntimeSettingsReview(snapshot.RuntimeSettingsReview)
 	provenance.Groups = maskTestGroupsRuntimeSettings(snapshot.Groups)
+	if inputs := runInputsSnapshotFromSnapshot(snapshot); inputs != nil {
+		provenance.Inputs = inputs
+	} else if snapshot.initialArchiveProvenance != nil && snapshot.initialArchiveProvenance.Inputs != nil {
+		provenance.Inputs = maskRunInputsSnapshot(snapshot.initialArchiveProvenance.Inputs)
+	}
 	captureBaselineComparisonMetadata(&provenance, snapshot)
 	provenance.BaselinePinned = snapshot.BaselinePinned
 	provenance.BaselinePinnedAt = snapshot.BaselinePinnedAt

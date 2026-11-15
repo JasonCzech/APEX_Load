@@ -671,6 +671,7 @@ func maskRunArchiveProvenance(provenance RunArchiveProvenance) RunArchiveProvena
 	provenance.ELKCapture = cloneELKCaptureConfig(provenance.ELKCapture)
 	provenance.DynatraceCapture = cloneDynatraceCaptureConfig(provenance.DynatraceCapture)
 	provenance.Groups = maskTestGroupsRuntimeSettings(provenance.Groups)
+	provenance.Inputs = maskRunInputsSnapshot(provenance.Inputs)
 	return provenance
 }
 

@@ -5732,6 +5732,7 @@ export interface operations {
                     "source"?: string;
                   }>;
                 }) | null;
+                "inputs"?: (Record<string, unknown>) | null;
                 "joint_evidence"?: (Record<string, unknown>) | null;
                 "live_tables"?: Array<Record<string, unknown>>;
                 "policy_pins"?: (Array<{
@@ -5922,6 +5923,7 @@ export interface operations {
                     "source"?: string;
                   }>;
                 }) | null;
+                "inputs"?: (Record<string, unknown>) | null;
                 "joint_evidence"?: (Record<string, unknown>) | null;
                 "live_tables"?: Array<Record<string, unknown>>;
                 "policy_pins"?: (Array<{
@@ -72479,6 +72481,289 @@ export interface operations {
       };
     };
   };
+  "handleEvaluateScenarioEffectiveInputs": {
+    parameters?: never;
+    requestBody: {
+      content: {
+        "application/json": {
+          "data_pools"?: Array<{
+            "access_mode"?: string;
+            "alias"?: string;
+            "created_at"?: string;
+            "id"?: string;
+            "live_options"?: ({
+              "columns"?: Array<string>;
+              "durability"?: string;
+              "empty_policy"?: string;
+              "end_mode"?: string;
+              "lease_ttl_ms"?: number;
+              "max_bytes"?: number;
+              "max_delivery_attempts"?: number;
+              "max_lease_lifetime_ms"?: number;
+              "max_receipts"?: number;
+              "max_result_bytes"?: number;
+              "max_rows"?: number;
+              "operation_timeout_ms"?: number;
+              "output_pool_name"?: string;
+              "profile"?: string;
+              "retry_window_ms"?: number;
+              "seed_policy"?: string;
+              "seed_run_id"?: string;
+              "wait_ms"?: number;
+            }) | null;
+            "pool_id"?: string;
+            "pool_name"?: string;
+            "project_table_id"?: string;
+            "scenario_id"?: string;
+            "scope"?: string;
+            "selection_strategy"?: string;
+            "updated_at"?: string;
+          }>;
+          "groups"?: Array<{
+            "name"?: string;
+            "parameter_overrides"?: Record<string, {
+              "auto_allocate"?: (boolean) | null;
+              "block_size"?: (number) | null;
+              "charset"?: (string) | null;
+              "column"?: (string) | null;
+              "data_source"?: (string) | null;
+              "end"?: (number) | null;
+              "format"?: (string) | null;
+              "format_dialect"?: (string) | null;
+              "length"?: (number) | null;
+              "max"?: (number) | null;
+              "min"?: (number) | null;
+              "offset_seconds"?: (number) | null;
+              "on_exhaustion"?: (string) | null;
+              "pad_char"?: (string) | null;
+              "pad_width"?: (number) | null;
+              "same_line_as"?: (string) | null;
+              "seed"?: (number) | null;
+              "selection"?: (string) | null;
+              "start"?: (number) | null;
+              "start_row"?: (number) | null;
+              "step"?: (number) | null;
+              "timezone"?: (string) | null;
+              "update"?: (string) | null;
+              "value_for_each_vuser"?: (boolean) | null;
+              "values"?: (Array<string>) | null;
+            }>;
+            "script_id"?: string;
+          }>;
+          "plan_entry"?: ({
+            "data_pools"?: Array<{
+              "access_mode"?: string;
+              "alias"?: string;
+              "created_at"?: string;
+              "id"?: string;
+              "live_options"?: ({
+                "columns"?: Array<string>;
+                "durability"?: string;
+                "empty_policy"?: string;
+                "end_mode"?: string;
+                "lease_ttl_ms"?: number;
+                "max_bytes"?: number;
+                "max_delivery_attempts"?: number;
+                "max_lease_lifetime_ms"?: number;
+                "max_receipts"?: number;
+                "max_result_bytes"?: number;
+                "max_rows"?: number;
+                "operation_timeout_ms"?: number;
+                "output_pool_name"?: string;
+                "profile"?: string;
+                "retry_window_ms"?: number;
+                "seed_policy"?: string;
+                "seed_run_id"?: string;
+                "wait_ms"?: number;
+              }) | null;
+              "pool_id"?: string;
+              "pool_name"?: string;
+              "project_table_id"?: string;
+              "scenario_id"?: string;
+              "scope"?: string;
+              "selection_strategy"?: string;
+              "updated_at"?: string;
+            }>;
+            "parameter_overrides"?: Record<string, Record<string, {
+              "auto_allocate"?: (boolean) | null;
+              "block_size"?: (number) | null;
+              "charset"?: (string) | null;
+              "column"?: (string) | null;
+              "data_source"?: (string) | null;
+              "end"?: (number) | null;
+              "format"?: (string) | null;
+              "format_dialect"?: (string) | null;
+              "length"?: (number) | null;
+              "max"?: (number) | null;
+              "min"?: (number) | null;
+              "offset_seconds"?: (number) | null;
+              "on_exhaustion"?: (string) | null;
+              "pad_char"?: (string) | null;
+              "pad_width"?: (number) | null;
+              "same_line_as"?: (string) | null;
+              "seed"?: (number) | null;
+              "selection"?: (string) | null;
+              "start"?: (number) | null;
+              "start_row"?: (number) | null;
+              "step"?: (number) | null;
+              "timezone"?: (string) | null;
+              "update"?: (string) | null;
+              "value_for_each_vuser"?: (boolean) | null;
+              "values"?: (Array<string>) | null;
+            }>>;
+          }) | null;
+          "project_id"?: string;
+          "run"?: ({
+            "data_pools"?: Array<{
+              "access_mode"?: string;
+              "alias"?: string;
+              "created_at"?: string;
+              "id"?: string;
+              "live_options"?: ({
+                "columns"?: Array<string>;
+                "durability"?: string;
+                "empty_policy"?: string;
+                "end_mode"?: string;
+                "lease_ttl_ms"?: number;
+                "max_bytes"?: number;
+                "max_delivery_attempts"?: number;
+                "max_lease_lifetime_ms"?: number;
+                "max_receipts"?: number;
+                "max_result_bytes"?: number;
+                "max_rows"?: number;
+                "operation_timeout_ms"?: number;
+                "output_pool_name"?: string;
+                "profile"?: string;
+                "retry_window_ms"?: number;
+                "seed_policy"?: string;
+                "seed_run_id"?: string;
+                "wait_ms"?: number;
+              }) | null;
+              "pool_id"?: string;
+              "pool_name"?: string;
+              "project_table_id"?: string;
+              "scenario_id"?: string;
+              "scope"?: string;
+              "selection_strategy"?: string;
+              "updated_at"?: string;
+            }>;
+            "parameter_overrides"?: Record<string, Record<string, {
+              "auto_allocate"?: (boolean) | null;
+              "block_size"?: (number) | null;
+              "charset"?: (string) | null;
+              "column"?: (string) | null;
+              "data_source"?: (string) | null;
+              "end"?: (number) | null;
+              "format"?: (string) | null;
+              "format_dialect"?: (string) | null;
+              "length"?: (number) | null;
+              "max"?: (number) | null;
+              "min"?: (number) | null;
+              "offset_seconds"?: (number) | null;
+              "on_exhaustion"?: (string) | null;
+              "pad_char"?: (string) | null;
+              "pad_width"?: (number) | null;
+              "same_line_as"?: (string) | null;
+              "seed"?: (number) | null;
+              "selection"?: (string) | null;
+              "start"?: (number) | null;
+              "start_row"?: (number) | null;
+              "step"?: (number) | null;
+              "timezone"?: (string) | null;
+              "update"?: (string) | null;
+              "value_for_each_vuser"?: (boolean) | null;
+              "values"?: (Array<string>) | null;
+            }>>;
+          }) | null;
+          "scenario_id"?: string;
+        };
+      };
+    };
+    responses: {
+      "200": {
+        content: {
+          "application/json": ({
+            "editable": boolean;
+            "fingerprint"?: string;
+            "groups": Array<{
+              "data": Array<{
+                "alias": string;
+                "available_columns"?: Array<string>;
+                "columns"?: Array<string>;
+                "layer"?: string;
+                "pool_id"?: string;
+                "pool_name"?: string;
+                "project_table_id"?: string;
+                "reads_each_iteration"?: boolean;
+                "replaces_script_source"?: boolean;
+                "source": string;
+                "strategy"?: string;
+                "uses_table_steps"?: boolean;
+              }>;
+              "group_index": number;
+              "name": string;
+              "parameters": Array<{
+                "effective": Record<string, unknown>;
+                "name": string;
+                "overridden_fields"?: Record<string, string>;
+                "script"?: (Record<string, unknown>) | null;
+              }>;
+              "revision"?: string;
+              "script_id": string;
+              "script_name"?: string;
+              "script_version"?: string;
+            }>;
+            "issues"?: Array<{
+              "alias"?: string;
+              "code": string;
+              "field"?: string;
+              "group"?: string;
+              "layer"?: string;
+              "message": string;
+              "parameter"?: string;
+              "severity": string;
+            }>;
+            "snapshot"?: boolean;
+            "status"?: string;
+            "test_id"?: string;
+          }) | null;
+        };
+      };
+      "400": {
+        content: {
+          "application/json": components["schemas"]["ErrorResponse"];
+        };
+      };
+      "401": {
+        content: {
+          "application/json": components["schemas"]["ErrorResponse"];
+        };
+      };
+      "403": {
+        content: {
+          "application/json": components["schemas"]["ErrorResponse"];
+        };
+      };
+      "404": {
+        content: {
+          "application/json": components["schemas"]["ErrorResponse"];
+        };
+      };
+      "413": {
+        content: {
+          "application/json": components["schemas"]["ErrorResponse"];
+        };
+      };
+      "500": {
+        content: {
+          "application/json": components["schemas"]["ErrorResponse"];
+        };
+      };
+      "default": {
+        content?: never;
+      };
+    };
+  };
   "handleEventHubsCaptureSupportMatrix": {
     parameters?: never;
     requestBody?: never;
@@ -94989,6 +95274,20 @@ export interface operations {
                   "source": string;
                 }>;
               }) | null;
+              "inputs"?: ({
+                "captured_at": string;
+                "groups": Array<{
+                  "data": Array<Record<string, unknown>>;
+                  "group_index": number;
+                  "name": string;
+                  "parameters": Array<Record<string, unknown>>;
+                  "revision"?: string;
+                  "script_id": string;
+                  "script_name"?: string;
+                  "script_version"?: string;
+                }>;
+                "truncated"?: boolean;
+              }) | null;
               "joint_evidence"?: ({
                 "dimensions": Array<string>;
                 "population": string;
@@ -96194,6 +96493,20 @@ export interface operations {
                   "region"?: string;
                   "source": string;
                 }>;
+              }) | null;
+              "inputs"?: ({
+                "captured_at": string;
+                "groups": Array<{
+                  "data": Array<Record<string, unknown>>;
+                  "group_index": number;
+                  "name": string;
+                  "parameters": Array<Record<string, unknown>>;
+                  "revision"?: string;
+                  "script_id": string;
+                  "script_name"?: string;
+                  "script_version"?: string;
+                }>;
+                "truncated"?: boolean;
               }) | null;
               "joint_evidence"?: ({
                 "dimensions": Array<string>;
@@ -102971,6 +103284,11 @@ export interface operations {
                     "source": string;
                   }>;
                 }) | null;
+                "inputs"?: ({
+                  "captured_at": string;
+                  "groups": Array<Record<string, unknown>>;
+                  "truncated"?: boolean;
+                }) | null;
                 "joint_evidence"?: ({
                   "dimensions": Array<string>;
                   "population": string;
@@ -103518,6 +103836,11 @@ export interface operations {
                     "region"?: string;
                     "source": string;
                   }>;
+                }) | null;
+                "inputs"?: ({
+                  "captured_at": string;
+                  "groups": Array<Record<string, unknown>>;
+                  "truncated"?: boolean;
                 }) | null;
                 "joint_evidence"?: ({
                   "dimensions": Array<string>;
@@ -121803,6 +122126,93 @@ export interface operations {
       };
     };
   };
+  "handleGetTestInputs": {
+    parameters: {
+      "path": {
+        "id": string;
+      };
+    };
+    requestBody?: never;
+    responses: {
+      "200": {
+        content: {
+          "application/json": ({
+            "editable": boolean;
+            "fingerprint"?: string;
+            "groups": Array<{
+              "data": Array<{
+                "alias": string;
+                "available_columns"?: Array<string>;
+                "columns"?: Array<string>;
+                "layer"?: string;
+                "pool_id"?: string;
+                "pool_name"?: string;
+                "project_table_id"?: string;
+                "reads_each_iteration"?: boolean;
+                "replaces_script_source"?: boolean;
+                "source": string;
+                "strategy"?: string;
+                "uses_table_steps"?: boolean;
+              }>;
+              "group_index": number;
+              "name": string;
+              "parameters": Array<{
+                "effective": Record<string, unknown>;
+                "name": string;
+                "overridden_fields"?: Record<string, string>;
+                "script"?: (Record<string, unknown>) | null;
+              }>;
+              "revision"?: string;
+              "script_id": string;
+              "script_name"?: string;
+              "script_version"?: string;
+            }>;
+            "issues"?: Array<{
+              "alias"?: string;
+              "code": string;
+              "field"?: string;
+              "group"?: string;
+              "layer"?: string;
+              "message": string;
+              "parameter"?: string;
+              "severity": string;
+            }>;
+            "snapshot"?: boolean;
+            "status"?: string;
+            "test_id"?: string;
+          }) | null;
+        };
+      };
+      "401": {
+        content: {
+          "application/json": components["schemas"]["ErrorResponse"];
+        };
+      };
+      "403": {
+        content: {
+          "application/json": components["schemas"]["ErrorResponse"];
+        };
+      };
+      "404": {
+        content: {
+          "application/json": components["schemas"]["ErrorResponse"];
+        };
+      };
+      "409": {
+        content: {
+          "application/json": components["schemas"]["ErrorResponse"];
+        };
+      };
+      "500": {
+        content: {
+          "application/json": components["schemas"]["ErrorResponse"];
+        };
+      };
+      "default": {
+        content?: never;
+      };
+    };
+  };
   "handleGetTestManifest": {
     parameters: {
       "path": {
@@ -122082,6 +122492,20 @@ export interface operations {
                 "transaction_response_time_sla_ms"?: (number) | null;
                 "vusers": number;
               }>;
+              "inputs"?: ({
+                "captured_at": string;
+                "groups": Array<{
+                  "data": Array<Record<string, unknown>>;
+                  "group_index": number;
+                  "name": string;
+                  "parameters": Array<Record<string, unknown>>;
+                  "revision"?: string;
+                  "script_id": string;
+                  "script_name"?: string;
+                  "script_version"?: string;
+                }>;
+                "truncated"?: boolean;
+              }) | null;
               "resource_baseline"?: boolean;
               "runtime_settings"?: ({
                 "appium"?: ({
@@ -122782,6 +123206,20 @@ export interface operations {
                 "transaction_response_time_sla_ms"?: (number) | null;
                 "vusers": number;
               }>;
+              "inputs"?: ({
+                "captured_at": string;
+                "groups": Array<{
+                  "data": Array<Record<string, unknown>>;
+                  "group_index": number;
+                  "name": string;
+                  "parameters": Array<Record<string, unknown>>;
+                  "revision"?: string;
+                  "script_id": string;
+                  "script_name"?: string;
+                  "script_version"?: string;
+                }>;
+                "truncated"?: boolean;
+              }) | null;
               "resource_baseline"?: boolean;
               "runtime_settings"?: ({
                 "appium"?: ({
@@ -123230,6 +123668,20 @@ export interface operations {
               "immutable": boolean;
               "source": string;
             };
+            "inputs"?: ({
+              "captured_at": string;
+              "groups": Array<{
+                "data": Array<Record<string, unknown>>;
+                "group_index": number;
+                "name": string;
+                "parameters": Array<Record<string, unknown>>;
+                "revision"?: string;
+                "script_id": string;
+                "script_name"?: string;
+                "script_version"?: string;
+              }>;
+              "truncated"?: boolean;
+            }) | null;
             "load_generators": {
               "assignment"?: ({
                 "failover_policy"?: string;
@@ -242307,6 +242759,9 @@ export interface paths {
   "/api/v1/scenarios/csv-driven/derive": {
     "post": operations["handleDeriveCSVDriven"];
   };
+  "/api/v1/scenarios/effective-inputs": {
+    "post": operations["handleEvaluateScenarioEffectiveInputs"];
+  };
   "/api/v1/scenarios/load-models/support-matrix": {
     "get": operations["handleLoadModelSupportMatrix"];
   };
@@ -243089,6 +243544,9 @@ export interface paths {
   "/api/v1/tests/{id}/groups/{group}/runtime-settings": {
     "get": operations["handleGetTestGroupRuntimeSettings"];
     "patch": operations["handleUpdateTestGroupRuntimeSettings"];
+  };
+  "/api/v1/tests/{id}/inputs": {
+    "get": operations["handleGetTestInputs"];
   };
   "/api/v1/tests/{id}/interrupted-stop/resolve": {
     "post": operations["handleResolveInterruptedRun"];

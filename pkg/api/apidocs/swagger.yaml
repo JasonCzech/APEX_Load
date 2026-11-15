@@ -15936,6 +15936,10 @@ paths:
                                       source:
                                         type: string
                               nullable: true
+                            inputs:
+                              type: object
+                              additionalProperties: true
+                              nullable: true
                             joint_evidence:
                               type: object
                               additionalProperties: true
@@ -16458,6 +16462,10 @@ paths:
                                         type: string
                                       source:
                                         type: string
+                              nullable: true
+                            inputs:
+                              type: object
+                              additionalProperties: true
                               nullable: true
                             joint_evidence:
                               type: object
@@ -229375,6 +229383,739 @@ paths:
       tags:
         - Scenarios
       x-handler: handleDeriveCSVDriven
+  /api/v1/scenarios/effective-inputs:
+    post:
+      summary: Evaluate Scenario Effective Inputs
+      description: '**Access Control:** Requires authentication; global roles: Viewer, Editor, ProjectAdmin, SystemAdmin; project roles: Viewer, Editor, ProjectAdmin; service-account scope: tests:run'
+      operationId: handleEvaluateScenarioEffectiveInputs
+      requestBody:
+        required: true
+        content:
+          application/json:
+            schema:
+              type: object
+              properties:
+                data_pools:
+                  type: array
+                  items:
+                    type: object
+                    properties:
+                      access_mode:
+                        type: string
+                      alias:
+                        type: string
+                      created_at:
+                        type: string
+                        format: date-time
+                      id:
+                        type: string
+                      live_options:
+                        type: object
+                        properties:
+                          columns:
+                            type: array
+                            items:
+                              type: string
+                          durability:
+                            type: string
+                          empty_policy:
+                            type: string
+                          end_mode:
+                            type: string
+                          lease_ttl_ms:
+                            type: integer
+                            format: int64
+                          max_bytes:
+                            type: integer
+                            format: int64
+                          max_delivery_attempts:
+                            type: integer
+                            format: int64
+                          max_lease_lifetime_ms:
+                            type: integer
+                            format: int64
+                          max_receipts:
+                            type: integer
+                            format: int64
+                          max_result_bytes:
+                            type: integer
+                            format: int64
+                          max_rows:
+                            type: integer
+                            format: int64
+                          operation_timeout_ms:
+                            type: integer
+                            format: int64
+                          output_pool_name:
+                            type: string
+                          profile:
+                            type: string
+                          retry_window_ms:
+                            type: integer
+                            format: int64
+                          seed_policy:
+                            type: string
+                          seed_run_id:
+                            type: string
+                          wait_ms:
+                            type: integer
+                            format: int64
+                        nullable: true
+                      pool_id:
+                        type: string
+                      pool_name:
+                        type: string
+                      project_table_id:
+                        type: string
+                      scenario_id:
+                        type: string
+                      scope:
+                        type: string
+                      selection_strategy:
+                        type: string
+                      updated_at:
+                        type: string
+                        format: date-time
+                groups:
+                  type: array
+                  items:
+                    type: object
+                    properties:
+                      name:
+                        type: string
+                      parameter_overrides:
+                        type: object
+                        additionalProperties:
+                          type: object
+                          properties:
+                            auto_allocate:
+                              type: boolean
+                              nullable: true
+                            block_size:
+                              type: integer
+                              format: int64
+                              nullable: true
+                            charset:
+                              type: string
+                              nullable: true
+                            column:
+                              type: string
+                              nullable: true
+                            data_source:
+                              type: string
+                              nullable: true
+                            end:
+                              type: integer
+                              format: int64
+                              nullable: true
+                            format:
+                              type: string
+                              nullable: true
+                            format_dialect:
+                              type: string
+                              nullable: true
+                            length:
+                              type: integer
+                              format: int64
+                              nullable: true
+                            max:
+                              type: integer
+                              format: int64
+                              nullable: true
+                            min:
+                              type: integer
+                              format: int64
+                              nullable: true
+                            offset_seconds:
+                              type: integer
+                              format: int64
+                              nullable: true
+                            on_exhaustion:
+                              type: string
+                              nullable: true
+                            pad_char:
+                              type: string
+                              nullable: true
+                            pad_width:
+                              type: integer
+                              format: int64
+                              nullable: true
+                            same_line_as:
+                              type: string
+                              nullable: true
+                            seed:
+                              type: integer
+                              format: int64
+                              nullable: true
+                            selection:
+                              type: string
+                              nullable: true
+                            start:
+                              type: integer
+                              format: int64
+                              nullable: true
+                            start_row:
+                              type: integer
+                              format: int64
+                              nullable: true
+                            step:
+                              type: integer
+                              format: int64
+                              nullable: true
+                            timezone:
+                              type: string
+                              nullable: true
+                            update:
+                              type: string
+                              nullable: true
+                            value_for_each_vuser:
+                              type: boolean
+                              nullable: true
+                            values:
+                              type: array
+                              items:
+                                type: string
+                              nullable: true
+                      script_id:
+                        type: string
+                plan_entry:
+                  type: object
+                  properties:
+                    data_pools:
+                      type: array
+                      items:
+                        type: object
+                        properties:
+                          access_mode:
+                            type: string
+                          alias:
+                            type: string
+                          created_at:
+                            type: string
+                            format: date-time
+                          id:
+                            type: string
+                          live_options:
+                            type: object
+                            properties:
+                              columns:
+                                type: array
+                                items:
+                                  type: string
+                              durability:
+                                type: string
+                              empty_policy:
+                                type: string
+                              end_mode:
+                                type: string
+                              lease_ttl_ms:
+                                type: integer
+                                format: int64
+                              max_bytes:
+                                type: integer
+                                format: int64
+                              max_delivery_attempts:
+                                type: integer
+                                format: int64
+                              max_lease_lifetime_ms:
+                                type: integer
+                                format: int64
+                              max_receipts:
+                                type: integer
+                                format: int64
+                              max_result_bytes:
+                                type: integer
+                                format: int64
+                              max_rows:
+                                type: integer
+                                format: int64
+                              operation_timeout_ms:
+                                type: integer
+                                format: int64
+                              output_pool_name:
+                                type: string
+                              profile:
+                                type: string
+                              retry_window_ms:
+                                type: integer
+                                format: int64
+                              seed_policy:
+                                type: string
+                              seed_run_id:
+                                type: string
+                              wait_ms:
+                                type: integer
+                                format: int64
+                            nullable: true
+                          pool_id:
+                            type: string
+                          pool_name:
+                            type: string
+                          project_table_id:
+                            type: string
+                          scenario_id:
+                            type: string
+                          scope:
+                            type: string
+                          selection_strategy:
+                            type: string
+                          updated_at:
+                            type: string
+                            format: date-time
+                    parameter_overrides:
+                      type: object
+                      additionalProperties:
+                        type: object
+                        additionalProperties:
+                          type: object
+                          properties:
+                            auto_allocate:
+                              type: boolean
+                              nullable: true
+                            block_size:
+                              type: integer
+                              format: int64
+                              nullable: true
+                            charset:
+                              type: string
+                              nullable: true
+                            column:
+                              type: string
+                              nullable: true
+                            data_source:
+                              type: string
+                              nullable: true
+                            end:
+                              type: integer
+                              format: int64
+                              nullable: true
+                            format:
+                              type: string
+                              nullable: true
+                            format_dialect:
+                              type: string
+                              nullable: true
+                            length:
+                              type: integer
+                              format: int64
+                              nullable: true
+                            max:
+                              type: integer
+                              format: int64
+                              nullable: true
+                            min:
+                              type: integer
+                              format: int64
+                              nullable: true
+                            offset_seconds:
+                              type: integer
+                              format: int64
+                              nullable: true
+                            on_exhaustion:
+                              type: string
+                              nullable: true
+                            pad_char:
+                              type: string
+                              nullable: true
+                            pad_width:
+                              type: integer
+                              format: int64
+                              nullable: true
+                            same_line_as:
+                              type: string
+                              nullable: true
+                            seed:
+                              type: integer
+                              format: int64
+                              nullable: true
+                            selection:
+                              type: string
+                              nullable: true
+                            start:
+                              type: integer
+                              format: int64
+                              nullable: true
+                            start_row:
+                              type: integer
+                              format: int64
+                              nullable: true
+                            step:
+                              type: integer
+                              format: int64
+                              nullable: true
+                            timezone:
+                              type: string
+                              nullable: true
+                            update:
+                              type: string
+                              nullable: true
+                            value_for_each_vuser:
+                              type: boolean
+                              nullable: true
+                            values:
+                              type: array
+                              items:
+                                type: string
+                              nullable: true
+                  nullable: true
+                project_id:
+                  type: string
+                run:
+                  type: object
+                  properties:
+                    data_pools:
+                      type: array
+                      items:
+                        type: object
+                        properties:
+                          access_mode:
+                            type: string
+                          alias:
+                            type: string
+                          created_at:
+                            type: string
+                            format: date-time
+                          id:
+                            type: string
+                          live_options:
+                            type: object
+                            properties:
+                              columns:
+                                type: array
+                                items:
+                                  type: string
+                              durability:
+                                type: string
+                              empty_policy:
+                                type: string
+                              end_mode:
+                                type: string
+                              lease_ttl_ms:
+                                type: integer
+                                format: int64
+                              max_bytes:
+                                type: integer
+                                format: int64
+                              max_delivery_attempts:
+                                type: integer
+                                format: int64
+                              max_lease_lifetime_ms:
+                                type: integer
+                                format: int64
+                              max_receipts:
+                                type: integer
+                                format: int64
+                              max_result_bytes:
+                                type: integer
+                                format: int64
+                              max_rows:
+                                type: integer
+                                format: int64
+                              operation_timeout_ms:
+                                type: integer
+                                format: int64
+                              output_pool_name:
+                                type: string
+                              profile:
+                                type: string
+                              retry_window_ms:
+                                type: integer
+                                format: int64
+                              seed_policy:
+                                type: string
+                              seed_run_id:
+                                type: string
+                              wait_ms:
+                                type: integer
+                                format: int64
+                            nullable: true
+                          pool_id:
+                            type: string
+                          pool_name:
+                            type: string
+                          project_table_id:
+                            type: string
+                          scenario_id:
+                            type: string
+                          scope:
+                            type: string
+                          selection_strategy:
+                            type: string
+                          updated_at:
+                            type: string
+                            format: date-time
+                    parameter_overrides:
+                      type: object
+                      additionalProperties:
+                        type: object
+                        additionalProperties:
+                          type: object
+                          properties:
+                            auto_allocate:
+                              type: boolean
+                              nullable: true
+                            block_size:
+                              type: integer
+                              format: int64
+                              nullable: true
+                            charset:
+                              type: string
+                              nullable: true
+                            column:
+                              type: string
+                              nullable: true
+                            data_source:
+                              type: string
+                              nullable: true
+                            end:
+                              type: integer
+                              format: int64
+                              nullable: true
+                            format:
+                              type: string
+                              nullable: true
+                            format_dialect:
+                              type: string
+                              nullable: true
+                            length:
+                              type: integer
+                              format: int64
+                              nullable: true
+                            max:
+                              type: integer
+                              format: int64
+                              nullable: true
+                            min:
+                              type: integer
+                              format: int64
+                              nullable: true
+                            offset_seconds:
+                              type: integer
+                              format: int64
+                              nullable: true
+                            on_exhaustion:
+                              type: string
+                              nullable: true
+                            pad_char:
+                              type: string
+                              nullable: true
+                            pad_width:
+                              type: integer
+                              format: int64
+                              nullable: true
+                            same_line_as:
+                              type: string
+                              nullable: true
+                            seed:
+                              type: integer
+                              format: int64
+                              nullable: true
+                            selection:
+                              type: string
+                              nullable: true
+                            start:
+                              type: integer
+                              format: int64
+                              nullable: true
+                            start_row:
+                              type: integer
+                              format: int64
+                              nullable: true
+                            step:
+                              type: integer
+                              format: int64
+                              nullable: true
+                            timezone:
+                              type: string
+                              nullable: true
+                            update:
+                              type: string
+                              nullable: true
+                            value_for_each_vuser:
+                              type: boolean
+                              nullable: true
+                            values:
+                              type: array
+                              items:
+                                type: string
+                              nullable: true
+                  nullable: true
+                scenario_id:
+                  type: string
+      responses:
+        "200":
+          description: OK
+          content:
+            application/json:
+              schema:
+                type: object
+                properties:
+                  editable:
+                    type: boolean
+                  fingerprint:
+                    type: string
+                  groups:
+                    type: array
+                    items:
+                      type: object
+                      properties:
+                        data:
+                          type: array
+                          items:
+                            type: object
+                            properties:
+                              alias:
+                                type: string
+                              available_columns:
+                                type: array
+                                items:
+                                  type: string
+                              columns:
+                                type: array
+                                items:
+                                  type: string
+                              layer:
+                                type: string
+                              pool_id:
+                                type: string
+                              pool_name:
+                                type: string
+                              project_table_id:
+                                type: string
+                              reads_each_iteration:
+                                type: boolean
+                              replaces_script_source:
+                                type: boolean
+                              source:
+                                type: string
+                              strategy:
+                                type: string
+                              uses_table_steps:
+                                type: boolean
+                            required:
+                              - alias
+                              - source
+                        group_index:
+                          type: integer
+                          format: int64
+                        name:
+                          type: string
+                        parameters:
+                          type: array
+                          items:
+                            type: object
+                            properties:
+                              effective:
+                                type: object
+                                additionalProperties: true
+                              name:
+                                type: string
+                              overridden_fields:
+                                type: object
+                                additionalProperties:
+                                  type: string
+                              script:
+                                type: object
+                                additionalProperties: true
+                                nullable: true
+                            required:
+                              - effective
+                              - name
+                        revision:
+                          type: string
+                        script_id:
+                          type: string
+                        script_name:
+                          type: string
+                        script_version:
+                          type: string
+                      required:
+                        - data
+                        - group_index
+                        - name
+                        - parameters
+                        - script_id
+                  issues:
+                    type: array
+                    items:
+                      type: object
+                      properties:
+                        alias:
+                          type: string
+                        code:
+                          type: string
+                        field:
+                          type: string
+                        group:
+                          type: string
+                        layer:
+                          type: string
+                        message:
+                          type: string
+                        parameter:
+                          type: string
+                        severity:
+                          type: string
+                      required:
+                        - code
+                        - message
+                        - severity
+                  snapshot:
+                    type: boolean
+                  status:
+                    type: string
+                  test_id:
+                    type: string
+                required:
+                  - editable
+                  - groups
+                nullable: true
+        "400":
+          description: Bad Request
+          content:
+            application/json:
+              schema:
+                $ref: '#/components/schemas/ErrorResponse'
+        "401":
+          description: Authentication required or invalid.
+          content:
+            application/json:
+              schema:
+                $ref: '#/components/schemas/ErrorResponse'
+              example:
+                error: Authentication required or invalid.
+        "403":
+          description: Authenticated principal lacks the required role or service-account scope.
+          content:
+            application/json:
+              schema:
+                $ref: '#/components/schemas/ErrorResponse'
+              example:
+                error: Insufficient permissions for this operation.
+        "404":
+          description: Not Found
+          content:
+            application/json:
+              schema:
+                $ref: '#/components/schemas/ErrorResponse'
+        "413":
+          description: Request Entity Too Large
+          content:
+            application/json:
+              schema:
+                $ref: '#/components/schemas/ErrorResponse'
+        "500":
+          description: Internal Server Error
+          content:
+            application/json:
+              schema:
+                $ref: '#/components/schemas/ErrorResponse'
+        default:
+          description: Additional handler-defined response.
+      x-roles: 'Requires authentication; global roles: Viewer, Editor, ProjectAdmin, SystemAdmin; project roles: Viewer, Editor, ProjectAdmin; service-account scope: tests:run'
+      tags:
+        - Scenarios
+      x-handler: handleEvaluateScenarioEffectiveInputs
   /api/v1/scenarios/load-models/support-matrix:
     get:
       summary: Load Model Support Matrix
@@ -491087,6 +491828,54 @@ paths:
                         required:
                           - policy
                         nullable: true
+                      inputs:
+                        type: object
+                        properties:
+                          captured_at:
+                            type: string
+                            format: date-time
+                          groups:
+                            type: array
+                            items:
+                              type: object
+                              properties:
+                                data:
+                                  type: array
+                                  items:
+                                    type: object
+                                    description: 'Go type: EffectiveDataNeed'
+                                    additionalProperties: true
+                                group_index:
+                                  type: integer
+                                  format: int64
+                                name:
+                                  type: string
+                                parameters:
+                                  type: array
+                                  items:
+                                    type: object
+                                    description: 'Go type: EffectiveParameter'
+                                    additionalProperties: true
+                                revision:
+                                  type: string
+                                script_id:
+                                  type: string
+                                script_name:
+                                  type: string
+                                script_version:
+                                  type: string
+                              required:
+                                - data
+                                - group_index
+                                - name
+                                - parameters
+                                - script_id
+                          truncated:
+                            type: boolean
+                        required:
+                          - captured_at
+                          - groups
+                        nullable: true
                       joint_evidence:
                         type: object
                         properties:
@@ -494670,6 +495459,54 @@ paths:
                                 - source
                         required:
                           - policy
+                        nullable: true
+                      inputs:
+                        type: object
+                        properties:
+                          captured_at:
+                            type: string
+                            format: date-time
+                          groups:
+                            type: array
+                            items:
+                              type: object
+                              properties:
+                                data:
+                                  type: array
+                                  items:
+                                    type: object
+                                    description: 'Go type: EffectiveDataNeed'
+                                    additionalProperties: true
+                                group_index:
+                                  type: integer
+                                  format: int64
+                                name:
+                                  type: string
+                                parameters:
+                                  type: array
+                                  items:
+                                    type: object
+                                    description: 'Go type: EffectiveParameter'
+                                    additionalProperties: true
+                                revision:
+                                  type: string
+                                script_id:
+                                  type: string
+                                script_name:
+                                  type: string
+                                script_version:
+                                  type: string
+                              required:
+                                - data
+                                - group_index
+                                - name
+                                - parameters
+                                - script_id
+                          truncated:
+                            type: boolean
+                        required:
+                          - captured_at
+                          - groups
                         nullable: true
                       joint_evidence:
                         type: object
@@ -517830,6 +518667,24 @@ paths:
                             required:
                               - policy
                             nullable: true
+                          inputs:
+                            type: object
+                            properties:
+                              captured_at:
+                                type: string
+                                format: date-time
+                              groups:
+                                type: array
+                                items:
+                                  type: object
+                                  description: 'Go type: EffectiveInputsGroup'
+                                  additionalProperties: true
+                              truncated:
+                                type: boolean
+                            required:
+                              - captured_at
+                              - groups
+                            nullable: true
                           joint_evidence:
                             type: object
                             properties:
@@ -519585,6 +520440,24 @@ paths:
                                     - source
                             required:
                               - policy
+                            nullable: true
+                          inputs:
+                            type: object
+                            properties:
+                              captured_at:
+                                type: string
+                                format: date-time
+                              groups:
+                                type: array
+                                items:
+                                  type: object
+                                  description: 'Go type: EffectiveInputsGroup'
+                                  additionalProperties: true
+                              truncated:
+                                type: boolean
+                            required:
+                              - captured_at
+                              - groups
                             nullable: true
                           joint_evidence:
                             type: object
@@ -597667,6 +598540,185 @@ paths:
       tags:
         - Tests
       x-handler: handleUpdateTestGroupRuntimeSettings
+  /api/v1/tests/{id}/inputs:
+    get:
+      summary: Get Test Inputs
+      description: '**Access Control:** Requires authentication; global roles: Viewer, Editor, ProjectAdmin, SystemAdmin; project roles: Viewer, Editor, ProjectAdmin; service-account scope: results:read'
+      operationId: handleGetTestInputs
+      responses:
+        "200":
+          description: OK
+          content:
+            application/json:
+              schema:
+                type: object
+                properties:
+                  editable:
+                    type: boolean
+                  fingerprint:
+                    type: string
+                  groups:
+                    type: array
+                    items:
+                      type: object
+                      properties:
+                        data:
+                          type: array
+                          items:
+                            type: object
+                            properties:
+                              alias:
+                                type: string
+                              available_columns:
+                                type: array
+                                items:
+                                  type: string
+                              columns:
+                                type: array
+                                items:
+                                  type: string
+                              layer:
+                                type: string
+                              pool_id:
+                                type: string
+                              pool_name:
+                                type: string
+                              project_table_id:
+                                type: string
+                              reads_each_iteration:
+                                type: boolean
+                              replaces_script_source:
+                                type: boolean
+                              source:
+                                type: string
+                              strategy:
+                                type: string
+                              uses_table_steps:
+                                type: boolean
+                            required:
+                              - alias
+                              - source
+                        group_index:
+                          type: integer
+                          format: int64
+                        name:
+                          type: string
+                        parameters:
+                          type: array
+                          items:
+                            type: object
+                            properties:
+                              effective:
+                                type: object
+                                additionalProperties: true
+                              name:
+                                type: string
+                              overridden_fields:
+                                type: object
+                                additionalProperties:
+                                  type: string
+                              script:
+                                type: object
+                                additionalProperties: true
+                                nullable: true
+                            required:
+                              - effective
+                              - name
+                        revision:
+                          type: string
+                        script_id:
+                          type: string
+                        script_name:
+                          type: string
+                        script_version:
+                          type: string
+                      required:
+                        - data
+                        - group_index
+                        - name
+                        - parameters
+                        - script_id
+                  issues:
+                    type: array
+                    items:
+                      type: object
+                      properties:
+                        alias:
+                          type: string
+                        code:
+                          type: string
+                        field:
+                          type: string
+                        group:
+                          type: string
+                        layer:
+                          type: string
+                        message:
+                          type: string
+                        parameter:
+                          type: string
+                        severity:
+                          type: string
+                      required:
+                        - code
+                        - message
+                        - severity
+                  snapshot:
+                    type: boolean
+                  status:
+                    type: string
+                  test_id:
+                    type: string
+                required:
+                  - editable
+                  - groups
+                nullable: true
+        "401":
+          description: Authentication required or invalid.
+          content:
+            application/json:
+              schema:
+                $ref: '#/components/schemas/ErrorResponse'
+              example:
+                error: Authentication required or invalid.
+        "403":
+          description: Authenticated principal lacks the required role or service-account scope.
+          content:
+            application/json:
+              schema:
+                $ref: '#/components/schemas/ErrorResponse'
+              example:
+                error: Insufficient permissions for this operation.
+        "404":
+          description: Not Found
+          content:
+            application/json:
+              schema:
+                $ref: '#/components/schemas/ErrorResponse'
+        "409":
+          description: Conflict
+          content:
+            application/json:
+              schema:
+                $ref: '#/components/schemas/ErrorResponse'
+        "500":
+          description: Internal Server Error
+          content:
+            application/json:
+              schema:
+                $ref: '#/components/schemas/ErrorResponse'
+        default:
+          description: Additional handler-defined response.
+      x-roles: 'Requires authentication; global roles: Viewer, Editor, ProjectAdmin, SystemAdmin; project roles: Viewer, Editor, ProjectAdmin; service-account scope: results:read'
+      parameters:
+        - name: id
+          in: path
+          required: true
+          schema:
+            type: string
+      tags:
+        - Tests
+      x-handler: handleGetTestInputs
   /api/v1/tests/{id}/interrupted-stop/resolve:
     post:
       summary: Resolve Interrupted Run
@@ -622503,6 +623555,54 @@ paths:
                             - script_id
                             - script_name
                             - vusers
+                      inputs:
+                        type: object
+                        properties:
+                          captured_at:
+                            type: string
+                            format: date-time
+                          groups:
+                            type: array
+                            items:
+                              type: object
+                              properties:
+                                data:
+                                  type: array
+                                  items:
+                                    type: object
+                                    description: 'Go type: EffectiveDataNeed'
+                                    additionalProperties: true
+                                group_index:
+                                  type: integer
+                                  format: int64
+                                name:
+                                  type: string
+                                parameters:
+                                  type: array
+                                  items:
+                                    type: object
+                                    description: 'Go type: EffectiveParameter'
+                                    additionalProperties: true
+                                revision:
+                                  type: string
+                                script_id:
+                                  type: string
+                                script_name:
+                                  type: string
+                                script_version:
+                                  type: string
+                              required:
+                                - data
+                                - group_index
+                                - name
+                                - parameters
+                                - script_id
+                          truncated:
+                            type: boolean
+                        required:
+                          - captured_at
+                          - groups
+                        nullable: true
                       resource_baseline:
                         type: boolean
                       runtime_settings:
@@ -624506,6 +625606,54 @@ paths:
                             - script_id
                             - script_name
                             - vusers
+                      inputs:
+                        type: object
+                        properties:
+                          captured_at:
+                            type: string
+                            format: date-time
+                          groups:
+                            type: array
+                            items:
+                              type: object
+                              properties:
+                                data:
+                                  type: array
+                                  items:
+                                    type: object
+                                    description: 'Go type: EffectiveDataNeed'
+                                    additionalProperties: true
+                                group_index:
+                                  type: integer
+                                  format: int64
+                                name:
+                                  type: string
+                                parameters:
+                                  type: array
+                                  items:
+                                    type: object
+                                    description: 'Go type: EffectiveParameter'
+                                    additionalProperties: true
+                                revision:
+                                  type: string
+                                script_id:
+                                  type: string
+                                script_name:
+                                  type: string
+                                script_version:
+                                  type: string
+                              required:
+                                - data
+                                - group_index
+                                - name
+                                - parameters
+                                - script_id
+                          truncated:
+                            type: boolean
+                        required:
+                          - captured_at
+                          - groups
+                        nullable: true
                       resource_baseline:
                         type: boolean
                       runtime_settings:
@@ -625722,6 +626870,52 @@ paths:
                     required:
                       - immutable
                       - source
+                  inputs:
+                    type: object
+                    properties:
+                      captured_at:
+                        type: string
+                        format: date-time
+                      groups:
+                        type: array
+                        items:
+                          type: object
+                          properties:
+                            data:
+                              type: array
+                              items:
+                                type: object
+                                additionalProperties: true
+                            group_index:
+                              type: integer
+                              format: int64
+                            name:
+                              type: string
+                            parameters:
+                              type: array
+                              items:
+                                type: object
+                                additionalProperties: true
+                            revision:
+                              type: string
+                            script_id:
+                              type: string
+                            script_name:
+                              type: string
+                            script_version:
+                              type: string
+                          required:
+                            - data
+                            - group_index
+                            - name
+                            - parameters
+                            - script_id
+                      truncated:
+                        type: boolean
+                    required:
+                      - captured_at
+                      - groups
+                    nullable: true
                   load_generators:
                     type: object
                     properties:

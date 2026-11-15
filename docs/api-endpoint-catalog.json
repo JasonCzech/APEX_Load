@@ -4636,6 +4636,16 @@
       "access": "Requires authentication; global roles: Editor, ProjectAdmin, SystemAdmin; project roles: Editor, ProjectAdmin; service-account scope: tests:run"
     },
     {
+      "method": "POST",
+      "path": "/api/v1/scenarios/effective-inputs",
+      "operationId": "handleEvaluateScenarioEffectiveInputs",
+      "summary": "Evaluate Scenario Effective Inputs",
+      "category": "Test Execution",
+      "public": false,
+      "authenticated": true,
+      "access": "Requires authentication; global roles: Viewer, Editor, ProjectAdmin, SystemAdmin; project roles: Viewer, Editor, ProjectAdmin; service-account scope: tests:run"
+    },
+    {
       "method": "GET",
       "path": "/api/v1/scenarios/load-models/support-matrix",
       "operationId": "handleLoadModelSupportMatrix",
@@ -7484,6 +7494,16 @@
       "public": false,
       "authenticated": true,
       "access": "Requires authentication; global roles: Editor, ProjectAdmin, SystemAdmin; project roles: Editor, ProjectAdmin; service-account scope: tests:run"
+    },
+    {
+      "method": "GET",
+      "path": "/api/v1/tests/{id}/inputs",
+      "operationId": "handleGetTestInputs",
+      "summary": "Get Test Inputs",
+      "category": "Test Execution",
+      "public": false,
+      "authenticated": true,
+      "access": "Requires authentication; global roles: Viewer, Editor, ProjectAdmin, SystemAdmin; project roles: Viewer, Editor, ProjectAdmin; service-account scope: results:read"
     },
     {
       "method": "POST",

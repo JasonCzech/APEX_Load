@@ -511,3 +511,11 @@ async def test_expanded_file_importers_and_validators(tmp_path: Path, importer: 
     result = json.loads(await run_file_import_tool(importer, str(sample), validate_only=validate_only, confirm=not validate_only, client=client))
     assert result["ok"] is True
     assert seen == [expected_path]
+
+
+def test_inputs_tools_registered():
+    by_name = {tool.name: tool for tool in ENDPOINT_TOOLS}
+    assert by_name["scenario_effective_inputs"].method == "POST"
+    assert by_name["scenario_effective_inputs"].path == "/scenarios/effective-inputs"
+    assert by_name["run_inputs_get"].method == "GET"
+    assert by_name["run_inputs_get"].path == "/tests/{id}/inputs"

@@ -1628,3 +1628,90 @@ func TestUpdateTestGroupParametersStaleHTTPClientGetsConflict(t *testing.T) {
 		t.Fatalf("stale update = %d, want 409 body=%s", secondRec.Code, secondRec.Body.String())
 	}
 }
+
+func TestUpdateTestGroupParametersStampsRunLayer(t *testing.T) {
+	server, store := newRuntimeOverrideTestServer(t)
+	test := createQueuedGroupSettingsTest(t, server)
+
+	// Seed an initial scenario-layer source for Region.values so we verify both
+	// preserving untouched scenario sources and overwriting edited fields with "run".
+	server.runner.mu.Lock()
+	server.runner.tests[test.ID].Groups[0].ParameterOverrideSources = map[string]map[string]string{
+		"Region": {"selection": parameterPatchLayerScenario, "values": parameterPatchLayerScenario},
+	}
+	server.runner.mu.Unlock()
+
+	view, err := server.runner.GetTestGroupParametersView(test.ID, "Buyers")
+	if err != nil {
+		t.Fatalf("GetTestGroupParametersView: %v", err)
+	}
+	next := cloneScriptParameters(view.Parameters)
+	next[1].Selection = "sequential"
+	next[1].Update = "each_iteration"
+	// Added parameter must not be stamped as run-layer override.
+	next = append(next, dsl.Parameter{Name: "AddedRunParam", Type: "list", Values: []string{"1"}, Selection: "sequential"})
+
+	if _, err := server.runner.UpdateTestGroupParameters(test.ID, "Buyers", view.Revision, next); err != nil {
+		t.Fatalf("UpdateTestGroupParameters: %v", err)
+	}
+
+	record, err := store.GetTest(test.ID)
+	if err != nil {
+		t.Fatalf("store.GetTest: %v", err)
+	}
+	storedGroups := decodeStoredGroups(record.Groups)
+	if len(storedGroups) != 1 {
+		t.Fatalf("storedGroups = %d, want 1", len(storedGroups))
+	}
+	sources := storedGroups[0].ParameterOverrideSources
+	if sources["Region"]["selection"] != parameterPatchLayerRun || sources["Region"]["update"] != parameterPatchLayerRun || sources["Region"]["values"] != parameterPatchLayerScenario {
+		t.Fatalf("Region ParameterOverrideSources = %+v, want selection=run update=run values=scenario", sources["Region"])
+	}
+	if _, hasAdded := sources["AddedRunParam"]; hasAdded {
+		t.Fatalf("added parameter unexpectedly stamped in sources: %+v", sources)
+	}
+
+	// Verify rollback restores previous ParameterOverrideSources when persistence fails.
+	failingStore := &failingSaveTestStore{testPersistence: store, failErr: errors.New("disk full")}
+	server.runner.testStore = failingStore
+	latestView, err := server.runner.GetTestGroupParametersView(test.ID, "Buyers")
+	if err != nil {
+		t.Fatalf("GetTestGroupParametersView latest: %v", err)
+	}
+	rollbackNext := cloneScriptParameters(latestView.Parameters)
+	rollbackNext[1].Update = "each_occurrence"
+	if _, err := server.runner.UpdateTestGroupParameters(test.ID, "Buyers", latestView.Revision, rollbackNext); err == nil {
+		t.Fatal("expected persistence failure")
+	}
+	afterRollback, _ := server.runner.GetTest(test.ID)
+	if got := afterRollback.Groups[0].ParameterOverrideSources["Region"]["update"]; got != parameterPatchLayerRun {
+		t.Fatalf("after rollback update source = %q, want run", got)
+	}
+}
+
+type failingSaveTestStore struct {
+	testPersistence
+	failErr error
+}
+
+func (f *failingSaveTestStore) SaveTest(*storage.TestRecord) error {
+	return f.failErr
+}
+
+func TestStampRunParameterSourcesIgnoresNonOverridableFields(t *testing.T) {
+	before := []dsl.Parameter{{
+		Name:      "user",
+		Type:      "list",
+		Values:    []string{"a"},
+		Selection: "sequential",
+	}}
+	after := []dsl.Parameter{{
+		Name:      "user",
+		Type:      "random",
+		Values:    []string{"a"},
+		Selection: "sequential",
+	}}
+	if got := stampRunParameterSources(nil, before, after); got != nil {
+		t.Fatalf("stampRunParameterSources for Type change = %+v, want nil", got)
+	}
+}

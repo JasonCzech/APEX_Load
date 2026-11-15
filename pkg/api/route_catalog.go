@@ -85,6 +85,7 @@ var legacyRouteCatalogAuthRules = []apiRouteAuthRule{
 
 	routeAuth(http.MethodPost, "/api/v1/tests/preflight", accessRequirement{GlobalRoles: []string{RoleEditor, RoleProjectAdmin, RoleSystemAdmin}, ProjectRoles: []string{RoleEditor, RoleProjectAdmin}, ProjectLookup: resolveTestCreateProjectID}),
 	routeAuth(http.MethodPost, "/api/v1/scenarios/validate-load-model", accessRequirement{GlobalRoles: []string{RoleEditor, RoleProjectAdmin, RoleSystemAdmin}, ProjectRoles: []string{RoleEditor, RoleProjectAdmin}, ProjectLookup: resolveScenarioCreateProjectID}),
+	routeAuth(http.MethodPost, "/api/v1/scenarios/effective-inputs", viewerProjectAccessWithBodyLimit(resolveEffectiveInputsProjectID, 1<<20)),
 	routeAuth(http.MethodPost, "/api/v1/scenarios/size-from-goal", accessRequirement{GlobalRoles: []string{RoleEditor, RoleProjectAdmin, RoleSystemAdmin}, ProjectRoles: []string{RoleEditor, RoleProjectAdmin}, ProjectLookup: resolveGoalSizingBaselineProjectID}),
 	routeAuth(http.MethodGet, "/api/v1/scenarios/traffic-profile/sources", viewerGlobalAccess()),
 	routeAuth(http.MethodPost, "/api/v1/scenarios/traffic-profile/analyze", withDomainFeature(editorImportAccess(resolveImportProjectIDFromJSONOrForm, trafficProfileUploadMaxBytes), workloadShapeFeatureID(productionReplayShapeID))),
@@ -99,6 +100,7 @@ var legacyRouteCatalogAuthRules = []apiRouteAuthRule{
 	routeAuth(http.MethodPatch, "/api/v1/tests/{id}/groups/{group}/runtime-settings", editorProjectAccessWithBodyLimit(resolveTestProjectID, 1<<20)),
 	routeAuth(http.MethodGet, "/api/v1/tests/{id}/groups/{group}/parameters", viewerProjectAccess(resolveTestProjectID)),
 	routeAuth(http.MethodPut, "/api/v1/tests/{id}/groups/{group}/parameters", editorProjectAccessWithBodyLimit(resolveTestProjectID, 2<<20)),
+	routeAuth(http.MethodGet, "/api/v1/tests/{id}/inputs", viewerProjectAccess(resolveTestProjectID)),
 	routeAuth(http.MethodGet, "/api/v1/tests/{id}/notes", viewerProjectAccess(resolveTestProjectID)),
 	routeAuth(http.MethodPost, "/api/v1/tests/{id}/notes", editorImportAccess(resolveTestProjectID, 262144)),
 	routeAuth(http.MethodPatch, "/api/v1/tests/{id}/notes/{note_id}", editorImportAccess(resolveTestProjectID, 262144)),

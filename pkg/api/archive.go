@@ -310,6 +310,7 @@ type RunArchiveProvenance struct {
 	DynatraceCapture      *DynatraceCaptureConfig             `json:"dynatrace_capture,omitempty"`
 	RuntimeSettingsReview *RuntimeSettingsReview              `json:"runtime_settings_review,omitempty"`
 	Groups                []TestGroup                         `json:"groups,omitempty"`
+	Inputs                *RunInputsSnapshot                  `json:"inputs,omitempty"`
 	BaselinePinned        bool                                `json:"baseline_pinned,omitempty"`
 	BaselinePinnedAt      *time.Time                          `json:"baseline_pinned_at,omitempty"`
 	ExecutionSettings     RunArchiveExecutionSettingsSnapshot `json:"execution_settings"`

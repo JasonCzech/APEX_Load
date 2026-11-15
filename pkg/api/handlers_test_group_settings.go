@@ -963,11 +963,13 @@ func (tr *TestRunner) UpdateTestGroupParameters(id string, groupName string, exp
 
 	previousScript := group.script
 	previousBase := group.baseScript
+	previousParameterSources := cloneParameterOverrideSources(group.ParameterOverrideSources)
 	previousStartAuthorization := cloneQueuedStartAuthorization(test.StartAuthorization)
 	previousValidatedShakeoutPass := test.validatedScriptShakeoutPass
 	previousValidatedShakeoutTerm := test.validatedScriptShakeoutTerm
 	var previousSpecScript *dsl.Script
 	group.script = newScript
+	group.ParameterOverrideSources = stampRunParameterSources(previousParameterSources, previousScript.Parameters, next)
 	if newBase != nil {
 		group.baseScript = newBase
 	}
@@ -979,6 +981,7 @@ func (tr *TestRunner) UpdateTestGroupParameters(id string, groupName string, exp
 	if err := tr.saveManagedTestRecord(test); err != nil {
 		group.script = previousScript
 		group.baseScript = previousBase
+		group.ParameterOverrideSources = previousParameterSources
 		if index < len(test.groupSpecs) {
 			test.groupSpecs[index].Script = previousSpecScript
 		}
@@ -1015,6 +1018,114 @@ func (tr *TestRunner) UpdateTestGroupParameters(id string, groupName string, exp
 		ProjectID:  test.ProjectID,
 		TestName:   test.Name,
 	}, nil
+}
+
+type overridableParameterField struct {
+	index    int
+	jsonName string
+}
+
+var overridableParameterFields = computeOverridableParameterFields()
+
+func computeOverridableParameterFields() []overridableParameterField {
+	overridable := make(map[string]bool)
+	for _, field := range dsl.ParameterCatalog().Fields {
+		if field.Overridable {
+			overridable[field.Name] = true
+		}
+	}
+	paramType := reflect.TypeOf(dsl.Parameter{})
+	var fields []overridableParameterField
+	for i := 0; i < paramType.NumField(); i++ {
+		sf := paramType.Field(i)
+		tag := sf.Tag.Get("json")
+		if tag == "" || tag == "-" {
+			continue
+		}
+		jsonName := strings.Split(tag, ",")[0]
+		if overridable[jsonName] {
+			fields = append(fields, overridableParameterField{
+				index:    i,
+				jsonName: jsonName,
+			})
+		}
+	}
+	return fields
+}
+
+func parameterFieldEqual(a, b reflect.Value) bool {
+	if a.Kind() == reflect.Slice && a.Type().Elem().Kind() == reflect.String {
+		return slices.Equal(a.Interface().([]string), b.Interface().([]string))
+	}
+	if a.Kind() == reflect.Ptr && a.Type().Elem().Kind() == reflect.Int64 {
+		pa := a.Interface().(*int64)
+		pb := b.Interface().(*int64)
+		if pa == nil || pb == nil {
+			return pa == pb
+		}
+		return *pa == *pb
+	}
+	return reflect.DeepEqual(a.Interface(), b.Interface())
+}
+
+// stampRunParameterSources marks every overridable field the edit changed
+// as set by the run layer. Added parameters are not stamped.
+func stampRunParameterSources(sources map[string]map[string]string, before, after []dsl.Parameter) map[string]map[string]string {
+	out := cloneParameterOverrideSources(sources)
+	beforeByLower := make(map[string]dsl.Parameter, len(before))
+	for _, param := range before {
+		key := strings.ToLower(strings.TrimSpace(param.Name))
+		if key != "" {
+			if _, exists := beforeByLower[key]; !exists {
+				beforeByLower[key] = param
+			}
+		}
+	}
+	for _, afterParam := range after {
+		lowerName := strings.ToLower(strings.TrimSpace(afterParam.Name))
+		if lowerName == "" {
+			continue
+		}
+		beforeParam, existed := beforeByLower[lowerName]
+		if !existed {
+			continue
+		}
+		vBefore := reflect.ValueOf(beforeParam)
+		vAfter := reflect.ValueOf(afterParam)
+		for _, field := range overridableParameterFields {
+			if parameterFieldEqual(vBefore.Field(field.index), vAfter.Field(field.index)) {
+				continue
+			}
+			if out == nil {
+				out = make(map[string]map[string]string)
+			}
+			targetKey := matchingParameterSourceKey(out, strings.TrimSpace(afterParam.Name))
+			if out[targetKey] == nil {
+				out[targetKey] = make(map[string]string)
+			}
+			out[targetKey][field.jsonName] = parameterPatchLayerRun
+		}
+	}
+	if len(out) == 0 {
+		return nil
+	}
+	return out
+}
+
+func matchingParameterSourceKey(sources map[string]map[string]string, name string) string {
+	if _, ok := sources[name]; ok {
+		return name
+	}
+	var matched string
+	for k := range sources {
+		if strings.EqualFold(k, name) && (matched == "" || k < matched) {
+			matched = k
+		}
+	}
+	if matched != "" {
+		return matched
+	}
+	return name
 }
 
 // validateTestGroupParameterIdentity enforces the run-edit contract: existing

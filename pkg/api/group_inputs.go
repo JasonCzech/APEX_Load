@@ -291,32 +291,33 @@ func validateGroupParameterOverridesForSave(index int, groupName string, script 
 	if len(overrides) == 0 || script == nil {
 		return nil, nil
 	}
-	if scriptRequiresJavaVuserAuthoringApproval(script) {
-		return nil, fmt.Errorf(
-			"group[%d]: %q runs an approval-gated Java Vuser script; parameter overrides alter the approved content — change the parameters in the script and re-approve it",
-			index, groupName,
-		)
+	res, err := evaluateGroupInputs(evaluateGroupInputsSpec{
+		GroupIndex:     index,
+		GroupName:      groupName,
+		Script:         script,
+		Layers:         []dsl.ParameterPatchLayer{{Name: parameterPatchLayerScenario, Patches: overrides}},
+		BindingAliases: bindingAliases,
+		CheckBindings:  false,
+	})
+	if err != nil {
+		return nil, fmt.Errorf("group[%d]: parameter override is invalid: %w", index, err)
 	}
-	patched, issues := dsl.ApplyParameterPatches(script.Parameters, overrides)
-	for _, issue := range issues {
-		if issue.Code == dsl.ParameterPatchUnknownParameter {
-			warnings = append(warnings, EffectiveInputsIssue{
-				Severity:  "warning",
-				Code:      dsl.ParameterPatchUnknownParameter,
-				Group:     groupName,
-				Parameter: issue.Parameter,
-				Layer:     "scenario",
-				Message:   fmt.Sprintf("Override for %q is not applied: the script no longer defines that parameter.", issue.Parameter),
-			})
+	for _, issue := range res.Issues {
+		if issue.Severity == effectiveInputsSeverityWarning {
+			if issue.Code == dsl.ParameterPatchUnknownParameter {
+				issue.Message = fmt.Sprintf("Override for %q is not applied: the script no longer defines that parameter.", issue.Parameter)
+			}
+			warnings = append(warnings, issue)
 			continue
 		}
-		return nil, fmt.Errorf("group[%d]: parameter override: %s", index, issue.Message)
-	}
-	if err := rejectCredentialShapedParameterEditsFrom(script.Parameters, patched, "parameter overrides"); err != nil {
-		return nil, fmt.Errorf("group[%d]: %w", index, err)
-	}
-	if err := validatePatchedParametersWithProbe(script, script.Parameters, patched, bindingAliases); err != nil {
-		return nil, fmt.Errorf("group[%d]: parameter override is invalid: %w", index, err)
+		switch issue.Code {
+		case effectiveInputsIssueJavaVuser, effectiveInputsIssueCred:
+			return nil, fmt.Errorf("group[%d]: %s", index, issue.Message)
+		case effectiveInputsIssueInvalid:
+			return nil, fmt.Errorf("group[%d]: parameter override is invalid: %s", index, issue.Message)
+		default:
+			return nil, fmt.Errorf("group[%d]: parameter override: %s", index, issue.Message)
+		}
 	}
 	return warnings, nil
 }
@@ -607,139 +608,29 @@ func checkScenarioBindingReplacement(poolStore dataPoolPersistence, projectID, g
 	if script == nil || len(bindings) == 0 {
 		return nil, nil
 	}
-	_, replaced, err := replaceBoundScriptDataSources(script.DataSources, bindings, nil)
-	if err != nil {
-		return nil, err
+	layered := make([]layeredDataBinding, len(bindings))
+	for i, binding := range bindings {
+		layered[i] = layeredDataBinding{layer: parameterPatchLayerScenario, binding: binding}
 	}
-
-	replacedByLower := make(map[string]string, len(replaced))
-	for _, name := range replaced {
-		if lower := strings.ToLower(strings.TrimSpace(name)); lower != "" {
-			replacedByLower[lower] = name
+	_, allIssues := evaluateBindingDataNeeds(
+		poolStore,
+		projectID,
+		groupName,
+		script,
+		parameters,
+		layered,
+		nil,
+		false,
+		false,
+	)
+	var warnings []EffectiveInputsIssue
+	for _, issue := range allIssues {
+		if issue.Severity == effectiveInputsSeverityError {
+			return nil, errors.New(issue.Message)
 		}
+		warnings = append(warnings, issue)
 	}
-
-	bindingByLower := make(map[string]storage.ScenarioDataPoolBinding, len(bindings))
-	for _, binding := range bindings {
-		if alias := strings.TrimSpace(binding.Alias); alias != "" {
-			lower := strings.ToLower(alias)
-			if _, exists := bindingByLower[lower]; !exists {
-				bindingByLower[lower] = binding
-			}
-		}
-	}
-
-	type cachedColumns struct {
-		cols          []string
-		known         bool
-		resolvedHints bool
-		checkedExact  bool
-	}
-	cache := make(map[string]*cachedColumns, len(bindingByLower))
-	getHintCols := func(lower string, binding storage.ScenarioDataPoolBinding) *cachedColumns {
-		entry := cache[lower]
-		if entry == nil {
-			entry = &cachedColumns{}
-			cache[lower] = entry
-		}
-		if !entry.resolvedHints {
-			entry.cols, entry.known = boundColumnsForBinding(poolStore, projectID, binding)
-			entry.resolvedHints = true
-		}
-		return entry
-	}
-	confirmExactForReadOnly := func(entry *cachedColumns, binding storage.ScenarioDataPoolBinding) {
-		if binding.Scope == "project" || binding.AccessMode == "live" || entry.checkedExact {
-			return
-		}
-		entry.checkedExact = true
-		if exactCols, exactKnown := exactDataPoolColumns(poolStore, binding.PoolID); exactKnown {
-			entry.cols = exactCols
-			entry.known = true
-		}
-	}
-
-	for _, param := range parameters {
-		canonicalType := dsl.CanonicalParameterType(param.Type)
-		if canonicalType != "file" && canonicalType != "list" {
-			continue
-		}
-		ds := strings.TrimSpace(param.DataSource)
-		if ds == "" {
-			continue
-		}
-		lower := strings.ToLower(ds)
-		binding, isBound := bindingByLower[lower]
-		if !isBound {
-			continue
-		}
-		alias := strings.TrimSpace(binding.Alias)
-		if binding.AccessMode == "live" {
-			return nil, fmt.Errorf(
-				"parameter %q reads %q as a %s parameter, but the data binding %q is a live table; bind a read-only data pool or read the table with {{data.%s.<column>}}",
-				param.Name, param.DataSource, canonicalType, alias, alias,
-			)
-		}
-		col := strings.TrimSpace(param.Column)
-		if col == "" {
-			continue
-		}
-		entry := getHintCols(lower, binding)
-		if !entry.known || !containsColumnFold(entry.cols, col) {
-			confirmExactForReadOnly(entry, binding)
-		}
-		if entry.known && !containsColumnFold(entry.cols, col) {
-			return nil, fmt.Errorf(
-				"data binding %q has no column %q, which parameter %q reads (columns: %s)",
-				alias, param.Column, param.Name, strings.Join(entry.cols, ", "),
-			)
-		}
-	}
-
-	scriptForRefs := *script
-	scriptForRefs.Parameters = parameters
-	var issues []EffectiveInputsIssue
-	for _, ref := range dsl.ScriptDataReferences(&scriptForRefs) {
-		if !ref.ReadsEachIteration {
-			continue
-		}
-		lower := strings.ToLower(strings.TrimSpace(ref.Alias))
-		binding, isBound := bindingByLower[lower]
-		if !isBound {
-			continue
-		}
-		alias := strings.TrimSpace(binding.Alias)
-		entry := getHintCols(lower, binding)
-		if !entry.known {
-			confirmExactForReadOnly(entry, binding)
-		}
-		if !entry.known {
-			continue
-		}
-		for _, column := range ref.Columns {
-			if containsColumnFold(entry.cols, column) {
-				continue
-			}
-			confirmExactForReadOnly(entry, binding)
-			if containsColumnFold(entry.cols, column) {
-				continue
-			}
-			if replacedSource, isReplaced := replacedByLower[lower]; isReplaced {
-				return nil, fmt.Errorf(
-					"data binding %q replaces script data source %q but has no column %q, which the script reads as {{data.%s.%s}} (columns: %s)",
-					alias, replacedSource, column, ref.Alias, column, strings.Join(entry.cols, ", "),
-				)
-			}
-			issues = append(issues, EffectiveInputsIssue{
-				Severity: "warning",
-				Code:     "binding_missing_column",
-				Group:    groupName,
-				Alias:    alias,
-				Message:  fmt.Sprintf("%s has no column %q, which the script reads as {{data.%s.%s}}.", alias, column, ref.Alias, column),
-			})
-		}
-	}
-	return issues, nil
+	return warnings, nil
 }
 
 // planEntryParameterOverrideError checks a plan entry's overrides against
@@ -794,30 +685,28 @@ func (tr *TestRunner) planEntryParameterOverrideError(entry storage.ExecutionPla
 		if target.script == nil {
 			return fmt.Errorf("entry parameter_overrides for group %q: script %s not found", target.name, target.ref.ScriptID)
 		}
-		if scriptRequiresJavaVuserAuthoringApproval(target.script) {
-			return fmt.Errorf(
-				"entry parameter_overrides for group %q: %q runs an approval-gated Java Vuser script; parameter overrides alter the approved content — change the parameters in the script and re-approve it",
-				target.name, target.name,
-			)
+		res, err := evaluateGroupInputs(evaluateGroupInputsSpec{
+			GroupName: target.name,
+			ScriptID:  target.ref.ScriptID,
+			Script:    target.script,
+			Layers: []dsl.ParameterPatchLayer{
+				{Name: parameterPatchLayerScenario, Patches: target.ref.ParameterOverrides},
+				{Name: parameterPatchLayerPlanEntry, Patches: entry.ParameterOverrides[key]},
+			},
+			BindingAliases: combinedAliases,
+			CheckBindings:  false,
+		})
+		if err != nil {
+			return fmt.Errorf("entry parameter_overrides for group %q: %w", target.name, err)
 		}
-
-		scenarioResult := dsl.ApplyParameterPatchLayers(target.script.Parameters, []dsl.ParameterPatchLayer{
-			{Name: "scenario", Patches: target.ref.ParameterOverrides},
-		})
-		combinedResult := dsl.ApplyParameterPatchLayers(target.script.Parameters, []dsl.ParameterPatchLayer{
-			{Name: "scenario", Patches: target.ref.ParameterOverrides},
-			{Name: "plan_entry", Patches: entry.ParameterOverrides[key]},
-		})
-		for _, issue := range combinedResult.Issues {
-			if issue.Layer == "plan_entry" {
-				return fmt.Errorf("entry parameter_overrides for group %q: %s", target.name, issue.Message)
+		for _, issue := range res.Issues {
+			if issue.Layer != parameterPatchLayerPlanEntry {
+				continue
 			}
-		}
-		if err := rejectCredentialShapedParameterEditsFrom(scenarioResult.Parameters, combinedResult.Parameters, "parameter overrides"); err != nil {
-			return fmt.Errorf("entry parameter_overrides for group %q: %w", target.name, err)
-		}
-		if err := validatePatchedParametersWithProbe(target.script, scenarioResult.Parameters, combinedResult.Parameters, combinedAliases); err != nil {
-			return fmt.Errorf("entry parameter_overrides for group %q: %w", target.name, err)
+			if issue.Severity != effectiveInputsSeverityError && issue.Code != dsl.ParameterPatchUnknownParameter {
+				continue
+			}
+			return fmt.Errorf("entry parameter_overrides for group %q: %s", target.name, issue.Message)
 		}
 	}
 	return nil
