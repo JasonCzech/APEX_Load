@@ -405,3 +405,40 @@ func TestScenarioDraftsRefuseATypedCredentialBesideAMaskInOneString(t *testing.T
 		})
 	}
 }
+
+// A draft of a scenario whose Java VM parameters and env values are all
+// masked echoes them as placeholders; that echo saves, while a typed VM
+// parameter is still refused.
+func TestScenarioDraftsKeepAMaskedJavaVMParameterAndEnvEcho(t *testing.T) {
+	stored := &RuntimeSettingsOverride{
+		JavaVuser: &RuntimeJavaVuserOverride{AdditionalVMParameters: []string{"-Dapi.token=stored-token-1"}},
+		Env:       map[string]string{"API_TOKEN": "stored-env-token-1"},
+	}
+	encodedMask, err := json.Marshal(maskRuntimeSettingsForEditor(stored))
+	if err != nil {
+		t.Fatal(err)
+	}
+	if strings.Contains(string(encodedMask), "stored-") {
+		t.Fatalf("precondition: masked row %s still holds a value", encodedMask)
+	}
+	document := func(edit func(row map[string]any)) map[string]any {
+		var row map[string]any
+		if err := json.Unmarshal(encodedMask, &row); err != nil {
+			t.Fatal(err)
+		}
+		if edit != nil {
+			edit(row)
+		}
+		return map[string]any{"version": 3, "form": map[string]any{"name": "edit", "groups": []any{map[string]any{"name": "g", "runtimeSettings": row}}}}
+	}
+	if problem := scenarioDraftCredentialProblem(document(nil), true); problem != "" {
+		t.Fatalf("unchanged masked echo refused: %s (row %s)", problem, encodedMask)
+	}
+	typed := document(func(row map[string]any) {
+		java := row["java_vuser"].(map[string]any)
+		java["additional_vm_parameters"] = append(java["additional_vm_parameters"].([]any), "-Dother.token=typed-secret-3")
+	})
+	if problem := scenarioDraftCredentialProblem(typed, true); problem == "" {
+		t.Fatal("a typed VM parameter beside the masked one was accepted")
+	}
+}

@@ -333,6 +333,15 @@ describe('draft credential guard on builder runtime rows', () => {
     expect(JSON.stringify(parsed?.form)).not.toContain('typed-secret-1')
   })
 
+  it('keeps a masked Java VM parameter and env echo of the scenario a draft edits', () => {
+    const masked = { java_vuser: { additional_vm_parameters: ['[REDACTED]'] }, env: { API_TOKEN: '[REDACTED]' } }
+    const edit = (row: Record<string, unknown>) => ({ ...withRow('group', row), editingId: 'scenario-1' })
+    expect(() => saveScenarioAuthoringDraft(edit(masked))).not.toThrow()
+    localStorage.clear()
+    const typed = { ...masked, java_vuser: { additional_vm_parameters: ['[REDACTED]', '-Dother.token=typed-secret-3'] } }
+    expect(() => saveScenarioAuthoringDraft(edit(typed))).toThrow()
+  })
+
   it('opens a draft saved before the guard with its typed credentials removed and named', () => {
     const stored = withRow('group', { kafka: { sasl_password: 'typed-3', brokers: ['b:9092'] }, http: { default_header_list: [{ name: 'X-Api-Key', value: 'typed-4' }] } })
     const parsed = parseScenarioDraftCheckpoint({ ...JSON.parse(JSON.stringify(stored)), withheldCredentials: ['form.runtime_settings.database.dsn'] }, 'project-a')

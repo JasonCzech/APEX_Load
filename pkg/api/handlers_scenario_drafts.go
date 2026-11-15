@@ -305,7 +305,9 @@ func scenarioDraftInlineCredential(value any) string {
 							continue
 						}
 					}
-					if list, isList := child.([]any); isList && len(list) == 0 {
+					// A list whose entries are all blank (a masked echo with
+					// its placeholders removed) holds nothing.
+					if list, isList := child.([]any); isList && blankList(list) {
 						continue
 					}
 					return "drafts are visible to the whole project, so they cannot hold inline runtime credentials or environment values; use project-secret references"
@@ -331,6 +333,15 @@ func scenarioDraftInlineCredential(value any) string {
 		}
 	}
 	return ""
+}
+
+func blankList(values []any) bool {
+	for _, value := range values {
+		if value != nil && value != "" {
+			return false
+		}
+	}
+	return true
 }
 
 func onlySecretReferences(values map[string]any) bool {

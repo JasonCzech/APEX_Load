@@ -229,7 +229,9 @@ function assertNoNamedInlineCredentials(value: unknown): void {
       if (child == null || child === '') continue
       const reference = typeof child === 'string' && SECRET_REFERENCE.test(child)
       if (/^(env|headers|extra_http_headers|cookies|storage_state|additional_vm_parameters|password|token|authorization|client_secret|private_key)$/i.test(name)
-        && !reference && (typeof child !== 'object' || Object.keys(child).length > 0)) {
+        // A list whose entries are all blank (a masked echo with its
+        // placeholders removed) holds nothing.
+        && !reference && (typeof child !== 'object' || (Array.isArray(child) ? child.some(entry => entry != null && entry !== '') : Object.keys(child).length > 0))) {
         // Environment maps containing only named secret references are retained.
         if (name === 'env' && record(child) && Object.values(child).every(v => typeof v === 'string' && SECRET_REFERENCE.test(v))) continue
         throw new Error('This draft contains inline runtime credentials or environment values. Use project-secret references before saving; your edits remain here.')
