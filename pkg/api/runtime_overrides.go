@@ -286,6 +286,22 @@ func protectRuntimeOverrideSecretsSealingIdentities(scope, sealScope string, gro
 		}
 		return active || rule.envValue(value)
 	}
+	// protectCatalogSecrets seals the catalog Secret fields of one typed
+	// section (runtimeCatalogSecretFields) under their catalog seal path.
+	protectCatalogSecrets := func(section string, value any) error {
+		for _, field := range runtimeCatalogSecretFieldsOf(section) {
+			leaf := field.in(value)
+			if leaf == nil {
+				continue
+			}
+			sealed, err := protect(field.sealPath, *leaf, true)
+			if err != nil {
+				return err
+			}
+			*leaf = sealed
+		}
+		return nil
+	}
 	// Each carrier is classified by the rule the execution-plan write check
 	// uses (execution_plan_runtime_secrets.go), so a value holding only
 	// project references ("Bearer {{secret.T}}", a Cookie of references, a
@@ -316,14 +332,6 @@ func protectRuntimeOverrideSecretsSealingIdentities(scope, sealScope string, gro
 		if err != nil {
 			return nil, nil, false, err
 		}
-		http.Auth.Password, err = protect("http.auth.password", http.Auth.Password, true)
-		if err != nil {
-			return nil, nil, false, err
-		}
-		http.Auth.Token, err = protect("http.auth.token", http.Auth.Token, true)
-		if err != nil {
-			return nil, nil, false, err
-		}
 		http.Proxy.URL, err = protect("http.proxy.url", http.Proxy.URL, runtimeRootURLCarriesTypedCredentialUnder(rule, http.Proxy.URL))
 		if err != nil {
 			return nil, nil, false, err
@@ -340,8 +348,7 @@ func protectRuntimeOverrideSecretsSealingIdentities(scope, sealScope string, gro
 		if err != nil {
 			return nil, nil, false, err
 		}
-		http.Proxy.Password, err = protect("http.proxy.password", http.Proxy.Password, true)
-		if err != nil {
+		if err := protectCatalogSecrets("http", http); err != nil {
 			return nil, nil, false, err
 		}
 		for name, value := range http.DefaultHeaders {
@@ -373,19 +380,14 @@ func protectRuntimeOverrideSecretsSealingIdentities(scope, sealScope string, gro
 		if err != nil {
 			return nil, nil, false, err
 		}
-		token.Password, err = protect("soap.ws_security.username_token.password", token.Password, true)
-		if err != nil {
-			return nil, nil, false, err
-		}
+	}
+	if err := protectCatalogSecrets("soap", protected.SOAP); err != nil {
+		return nil, nil, false, err
 	}
 	if protected.BrowserConfig != nil {
 		browser := protected.BrowserConfig
 		credentialsActive := browser.HTTPCredentials.Username != "" || browser.HTTPCredentials.Password != ""
 		browser.HTTPCredentials.Username, err = protect("browser.http_credentials.username", browser.HTTPCredentials.Username, identity(browser.HTTPCredentials.Username, credentialsActive))
-		if err != nil {
-			return nil, nil, false, err
-		}
-		browser.HTTPCredentials.Password, err = protect("browser.http_credentials.password", browser.HTTPCredentials.Password, true)
 		if err != nil {
 			return nil, nil, false, err
 		}
@@ -397,23 +399,15 @@ func protectRuntimeOverrideSecretsSealingIdentities(scope, sealScope string, gro
 		if err != nil {
 			return nil, nil, false, err
 		}
-		browser.Proxy.Password, err = protect("browser.proxy.password", browser.Proxy.Password, true)
-		if err != nil {
-			return nil, nil, false, err
-		}
+		// List elements have no catalog entry of their own (the catalog
+		// lists client_certificates and session.identities whole), so their
+		// credentials are named here.
 		for index := range browser.ClientCertificates {
 			path := fmt.Sprintf("browser.client_certificates.%d.passphrase", index)
 			browser.ClientCertificates[index].Passphrase, err = protect(path, browser.ClientCertificates[index].Passphrase, true)
 			if err != nil {
 				return nil, nil, false, err
 			}
-		}
-		// Playwright session state and the session strategy's credentials
-		// are catalog Secret leaves: seal them like the passwords above so
-		// a run registers them as platform secrets.
-		browser.StorageState, err = protect("browser.storage_state", browser.StorageState, true)
-		if err != nil {
-			return nil, nil, false, err
 		}
 		if session := browser.Session; session != nil {
 			for index := range session.Identities {
@@ -427,12 +421,12 @@ func protectRuntimeOverrideSecretsSealingIdentities(scope, sealScope string, gro
 					return nil, nil, false, err
 				}
 			}
-			if session.JWT != nil {
-				session.JWT.PrivateKey, err = protect("browser.session.jwt.private_key", session.JWT.PrivateKey, true)
-				if err != nil {
-					return nil, nil, false, err
-				}
-			}
+		}
+		// The passwords, Playwright session state and session JWT key are
+		// catalog Secret fields: sealing them lets a run register them as
+		// platform secrets.
+		if err := protectCatalogSecrets("browser_config", browser); err != nil {
+			return nil, nil, false, err
 		}
 	}
 	if err := protectRuntimeProtocolSecrets(protected, rule, literalIdentities, protect); err != nil {

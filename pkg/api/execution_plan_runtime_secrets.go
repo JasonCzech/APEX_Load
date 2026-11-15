@@ -323,17 +323,25 @@ func executionPlanTypedCredentials(overrides *RuntimeSettingsOverride) []executi
 		}
 	}
 
+	// requireCatalogSecrets holds the catalog Secret fields of one typed
+	// section (runtimeCatalogSecretFields) to the reference rule.
+	requireCatalogSecrets := func(section string, value any) {
+		for _, field := range runtimeCatalogSecretFieldsOf(section) {
+			if leaf := field.in(value); leaf != nil {
+				requireReference(field.path, *leaf, slices.Clone(field.location)...)
+			}
+		}
+	}
+
 	if soap := overrides.SOAP; soap != nil && soap.WSSecurity != nil && soap.WSSecurity.UsernameToken != nil {
 		requireIdentityReference("soap.ws_security.username_token.username", soap.WSSecurity.UsernameToken.Username, false, "soap", "ws_security", "username_token", "username")
-		requireReference("soap.ws_security.username_token.password", soap.WSSecurity.UsernameToken.Password, "soap", "ws_security", "username_token", "password")
 	}
+	requireCatalogSecrets("soap", overrides.SOAP)
 	if http := overrides.HTTP; http != nil {
 		soleUsername := httpAuthUsernameIsSoleCredential(http.Auth) && !executionPlanRowInheritsHTTPAuthCredential(overrides.OverrideFields)
 		requireIdentityReference("http.auth.username", http.Auth.Username, soleUsername, "http", "auth", "username")
 		requireIdentityReference("http.proxy.username", http.Proxy.Username, false, "http", "proxy", "username")
-		requireReference("http.auth.password", http.Auth.Password, "http", "auth", "password")
-		requireReference("http.auth.token", http.Auth.Token, "http", "auth", "token")
-		requireReference("http.proxy.password", http.Proxy.Password, "http", "proxy", "password")
+		requireCatalogSecrets("http", http)
 		requireCleanURL("http.proxy.url", http.Proxy.URL, "http", "proxy", "url")
 		requireCleanURL("http.proxy.pac_url", http.Proxy.PACURL, "http", "proxy", "pac_url")
 		for name, value := range http.DefaultHeaders {
@@ -351,10 +359,9 @@ func executionPlanTypedCredentials(overrides *RuntimeSettingsOverride) []executi
 	if browser := overrides.BrowserConfig; browser != nil {
 		requireIdentityReference("browser_config.http_credentials.username", browser.HTTPCredentials.Username, false, "browser_config", "http_credentials", "username")
 		requireIdentityReference("browser_config.proxy.username", browser.Proxy.Username, false, "browser_config", "proxy", "username")
-		requireReference("browser_config.http_credentials.password", browser.HTTPCredentials.Password, "browser_config", "http_credentials", "password")
-		requireReference("browser_config.proxy.password", browser.Proxy.Password, "browser_config", "proxy", "password")
-		// A Playwright cookies/localStorage snapshot is a session credential.
-		requireReference("browser_config.storage_state", browser.StorageState, "browser_config", "storage_state")
+		// The passwords, the Playwright cookies/localStorage snapshot and
+		// the session JWT key are catalog Secret fields.
+		requireCatalogSecrets("browser_config", browser)
 		requireCleanURL("browser_config.proxy.server", browser.Proxy.Server, "browser_config", "proxy", "server")
 		for index, certificate := range browser.ClientCertificates {
 			requireReference("browser_config.client_certificates."+strconv.Itoa(index)+".passphrase", certificate.Passphrase, "browser_config", "client_certificates", index, "passphrase")
@@ -363,9 +370,6 @@ func executionPlanTypedCredentials(overrides *RuntimeSettingsOverride) []executi
 			for index, identity := range session.Identities {
 				requireReference("browser_config.session.identities."+strconv.Itoa(index)+".password", identity.Password, "browser_config", "session", "identities", index, "password")
 				requireReference("browser_config.session.identities."+strconv.Itoa(index)+".storage_state", identity.StorageState, "browser_config", "session", "identities", index, "storage_state")
-			}
-			if session.JWT != nil {
-				requireReference("browser_config.session.jwt.private_key", session.JWT.PrivateKey, "browser_config", "session", "jwt", "private_key")
 			}
 		}
 	}

@@ -441,3 +441,43 @@ func TestFollowerScenarioChangeDefersCredentialRetirementToTheLeader(t *testing.
 		}
 	}
 }
+
+// The leader retires a follower's superseded credential only while no
+// mutation of the project (a run being created from the previous version)
+// is in flight: a busy project keeps the name and its journal for a later
+// sweep, which retires it once the mutation has ended.
+func TestDeferredCredentialRetirementWaitsForTheProjectsMutations(t *testing.T) {
+	f := newRotationFixture(t, "script-a")
+	scenario, err := f.server.runner.StoreScenario(rotationScenario(tokenGroup("Group A", "script-a", "old-secret")))
+	if err != nil {
+		t.Fatalf("StoreScenario: %v", err)
+	}
+	oldName, _ := f.groupCredential(scenario.ID, "Group A", envToken)
+	f.server.runner.leadership = newExecutionLeadership(f.records.(*storage.SQLiteStore), "follower")
+	f.update(scenario.ID, rotationScenario(tokenGroup("Group A", "script-a", "new-secret")))
+	f.server.runner.leadership = nil
+	afterGrace := time.Now().UTC().Add(runtimeOverrideSecretRetirementGrace + time.Second)
+
+	releaseRunCreation := f.server.runner.acquireProjectTestMutation(storage.DefaultProjectID)
+	err = f.server.runner.reconcileExpiredRuntimeOverrideSecretAttempts(afterGrace)
+	releaseRunCreation()
+	if err != nil {
+		t.Fatalf("reconcile while a project mutation is in flight: %v", err)
+	}
+	if value, ok := f.governed()[oldName]; !ok || value != "old-secret" {
+		t.Fatalf("retired while a project mutation was in flight: %q, %v", value, ok)
+	}
+	if attempts, err := f.records.(*storage.SQLiteStore).ListRuntimeSecretProvisioningAttempts(); err != nil || len(attempts) != 1 {
+		t.Fatalf("deferred retirement journal = %#v, %v, want it kept for the next sweep", attempts, err)
+	}
+
+	if err := f.server.runner.reconcileExpiredRuntimeOverrideSecretAttempts(afterGrace); err != nil {
+		t.Fatalf("reconcile after the mutation: %v", err)
+	}
+	if _, ok := f.governed()[oldName]; ok {
+		t.Fatal("superseded credential kept after the project mutation ended")
+	}
+	if attempts, err := f.records.(*storage.SQLiteStore).ListRuntimeSecretProvisioningAttempts(); err != nil || len(attempts) != 0 {
+		t.Fatalf("deferred retirement journal left behind: %#v, %v", attempts, err)
+	}
+}

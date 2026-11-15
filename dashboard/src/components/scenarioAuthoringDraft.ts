@@ -208,8 +208,9 @@ const SECRET_REFERENCE = /^\s*\{\{\s*secret\.[\w.-]+\s*\}\}\s*$/
  */
 export function assertDraftHasNoInlineCredentials(value: unknown, options: { allowMasks?: boolean } = {}): void {
   const checked = options.allowMasks ? withoutRedactionMasks(value) : value
-  // The typed-credential check first: it names the fields.
-  const typed = draftTypedCredentialPaths(scenarioFormRuntimeRows(checked))
+  // The typed-credential check first: it names the fields. A masked
+  // credential stands for the stored one while the rows are classified.
+  const typed = draftTypedCredentialPaths(scenarioFormRuntimeRows(value), { allowMasks: options.allowMasks })
   if (typed.length > 0) {
     throw new Error(`Drafts can't keep typed credentials: ${typed.join(', ')}. Use {{secret.NAME}} references to project credentials before saving; your edits remain here.`)
   }

@@ -687,6 +687,7 @@ func TestRuntimeOverrideCredentialsMatchControllerLeafInventory(t *testing.T) {
 	for _, path := range inventory.CatalogSecrets {
 		overrides, err := parseRuntimeOverridesJSON(runtimeLeafRow(path, typed))
 		if err != nil {
+			t.Errorf("%s: a typed catalog secret is refused instead of listed: %v", path, err)
 			continue
 		}
 		listed := false

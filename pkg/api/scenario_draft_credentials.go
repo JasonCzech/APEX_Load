@@ -161,6 +161,32 @@ func withoutRedactionMasks(value any) any {
 	}
 }
 
+// scenarioDraftStoredCredentialStandIn takes the place of a masked http.auth
+// password or token when a row is classified without its placeholders: the
+// placeholder stands for a stored credential, so the block's username is not
+// its only credential (httpAuthUsernameIsSoleCredential).
+const scenarioDraftStoredCredentialStandIn = "{{secret.REDACTED}}"
+
+// scenarioDraftRowWithoutMasks is withoutRedactionMasks of one runtime
+// override row for the credential classifier: a masked http.auth password or
+// token is kept as a reference stand-in instead of dropped.
+func scenarioDraftRowWithoutMasks(row map[string]any) map[string]any {
+	stripped, _ := withoutRedactionMasks(row).(map[string]any)
+	httpSection, _ := row["http"].(map[string]any)
+	auth, _ := httpSection["auth"].(map[string]any)
+	strippedHTTP, _ := stripped["http"].(map[string]any)
+	strippedAuth, _ := strippedHTTP["auth"].(map[string]any)
+	if auth == nil || strippedAuth == nil {
+		return stripped
+	}
+	for _, key := range []string{"password", "token"} {
+		if text, isString := auth[key].(string); isString && containsRedactionSentinel(text) {
+			strippedAuth[key] = scenarioDraftStoredCredentialStandIn
+		}
+	}
+	return stripped
+}
+
 // scenarioDraftTypedCredentialPaths lists the typed credentials of a draft
 // document's runtime override rows, as document paths.
 func scenarioDraftTypedCredentialPaths(document any) []string {
@@ -183,7 +209,18 @@ func scenarioDraftCredentialProblem(document any, editsScenario bool) string {
 		checked = withoutRedactionMasks(document)
 	}
 	// The typed check first: it names the fields.
-	if paths := scenarioDraftTypedCredentialPaths(checked); len(paths) > 0 {
+	var paths []string
+	if editsScenario {
+		for _, row := range scenarioDraftRuntimeRows(document) {
+			for _, credential := range scenarioDraftRowCredentials(scenarioDraftRowWithoutMasks(row.object)) {
+				paths = append(paths, row.path+"."+credential.path)
+			}
+		}
+		sort.Strings(paths)
+	} else {
+		paths = scenarioDraftTypedCredentialPaths(checked)
+	}
+	if len(paths) > 0 {
 		return fmt.Sprintf("drafts are visible to the whole project, so they cannot hold typed credentials (%s); use {{secret.NAME}} references to project credentials", strings.Join(paths, ", "))
 	}
 	return scenarioDraftInlineCredential(checked)
@@ -205,7 +242,7 @@ func withholdScenarioDraftCredentials(document string) string {
 	var withheld []string
 	for _, row := range scenarioDraftRuntimeRows(object) {
 		// Placeholders are not credentials; their places are left as they are.
-		for _, credential := range scenarioDraftRowCredentials(withoutRedactionMasks(row.object).(map[string]any)) {
+		for _, credential := range scenarioDraftRowCredentials(scenarioDraftRowWithoutMasks(row.object)) {
 			if setExecutionPlanRowValue(row.object, credential.location, "") {
 				withheld = append(withheld, row.path+"."+credential.path)
 			}

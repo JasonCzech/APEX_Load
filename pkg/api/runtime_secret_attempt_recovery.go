@@ -208,7 +208,19 @@ func (tr *TestRunner) reconcileRuntimeOverrideSecretAttempt(record *storage.Runt
 	if resourceType == "scenario_retirement" {
 		// A follower's deferred retirement (deferRuntimeOverrideSecretRetirement):
 		// the leader retires the names nothing references now, and runs
-		// created from the previous scenario version keep theirs.
+		// created from the previous scenario version keep theirs. The scan
+		// and delete hold the project's mutation gate exclusively, so a run
+		// this leader is creating (which holds the gate shared through its
+		// durable insert) either stored its reference before the scan or
+		// starts after the delete. The gate is only tried: a sweep may run
+		// inside a project mutation, and must not wait behind a project
+		// deletion; a busy project keeps the journal for the next sweep.
+		release, acquired := tr.projectDeletionGates.tryAcquireExclusive(record.ProjectID)
+		if !acquired {
+			tr.scheduleRuntimeOverrideSecretAttempt(record.ID, time.Now().Add(runtimeOverrideSecretRecoveryRetry))
+			return nil
+		}
+		defer release()
 		names := append([]string(nil), record.SecretNames...)
 		sort.Strings(names)
 		tr.retireRuntimeOverrideSecretNames(record.ProjectID, names, "scenario", strings.TrimSpace(record.RefKey), attempt.AuditActor, "deferred_scenario_retirement", nil)

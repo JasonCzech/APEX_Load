@@ -306,7 +306,23 @@ func maskSOAPSecrets(soap *dsl.SOAPConfig, showReferences bool) {
 			sensitiveEnvValue(token.Username)) {
 		maskCredentialLeaf(&token.Username, showReferences)
 	}
-	maskCredentialLeaf(&token.Password, showReferences)
+	maskCatalogSecretFields("soap", soap, showReferences)
+}
+
+// maskCatalogSecretFields redacts the catalog Secret fields of one typed
+// section in place (runtimeCatalogSecretFields).
+func maskCatalogSecretFields(section string, value any, showReferences bool) {
+	for _, field := range runtimeCatalogSecretFieldsOf(section) {
+		leaf := field.in(value)
+		if leaf == nil {
+			continue
+		}
+		if field.referenceOnly {
+			maskBrowserSessionLeaf(leaf)
+			continue
+		}
+		maskCredentialLeaf(leaf, showReferences)
+	}
 }
 
 func maskJavaVuserRuntimeSecrets(java *RuntimeJavaVuserOverride) {
@@ -333,10 +349,8 @@ func maskHTTPSecrets(http *dsl.HTTPConfig, showReferences bool, rule runtimeCred
 			rule.envValue(http.Auth.Username)) {
 		maskCredentialLeaf(&http.Auth.Username, showReferences)
 	}
-	maskCredentialLeaf(&http.Auth.Password, showReferences)
-	maskCredentialLeaf(&http.Auth.Token, showReferences)
 	maskCredentialLeaf(&http.Proxy.Username, showReferences)
-	maskCredentialLeaf(&http.Proxy.Password, showReferences)
+	maskCatalogSecretFields("http", http, showReferences)
 	http.Proxy.URL = rule.maskURL(http.Proxy.URL)
 	if rule == runtimeCredentialRuleCurrent || textHasReservedRuntimeSecretReference(http.Proxy.PACURL) {
 		http.Proxy.PACURL = rule.maskURL(http.Proxy.PACURL)
@@ -440,10 +454,11 @@ func maskBrowserSecrets(browser *dsl.BrowserConfig, showReferences bool, rule ru
 		return
 	}
 	maskCredentialLeaf(&browser.HTTPCredentials.Username, showReferences)
-	maskCredentialLeaf(&browser.HTTPCredentials.Password, showReferences)
 	maskCredentialLeaf(&browser.Proxy.Username, showReferences)
-	maskCredentialLeaf(&browser.Proxy.Password, showReferences)
 	browser.Proxy.Server = rule.maskURL(browser.Proxy.Server)
+	// List elements have no catalog entry of their own (the catalog lists
+	// client_certificates and session.identities whole), so their
+	// credentials are named here.
 	for index := range browser.ClientCertificates {
 		maskCredentialLeaf(&browser.ClientCertificates[index].Passphrase, showReferences)
 	}
@@ -452,17 +467,14 @@ func maskBrowserSecrets(browser *dsl.BrowserConfig, showReferences bool, rule ru
 	// byte-identical in every form: library hashes of stored content do not
 	// change and an export keeps its binding. A controller-owned sealed
 	// reference, or anything else, is redacted.
-	maskBrowserSessionLeaf(&browser.StorageState)
 	if session := browser.Session; session != nil {
 		for index := range session.Identities {
 			identity := &session.Identities[index]
 			maskBrowserSessionLeaf(&identity.Password)
 			maskBrowserSessionLeaf(&identity.StorageState)
 		}
-		if session.JWT != nil {
-			maskBrowserSessionLeaf(&session.JWT.PrivateKey)
-		}
 	}
+	maskCatalogSecretFields("browser_config", browser, showReferences)
 }
 
 func maskBrowserSessionLeaf(value *string) {
@@ -1096,19 +1108,14 @@ func reconcileHTTPSecrets(incoming, prior *dsl.HTTPConfig, report *runtimeReconc
 	if incoming == nil {
 		return
 	}
-	priorAuthUsername, priorAuthPassword, priorAuthToken, priorProxyUsername, priorProxyPassword := "", "", "", "", ""
+	priorAuthUsername, priorProxyUsername := "", ""
 	if prior != nil {
 		priorAuthUsername = prior.Auth.Username
-		priorAuthPassword = prior.Auth.Password
-		priorAuthToken = prior.Auth.Token
 		priorProxyUsername = prior.Proxy.Username
-		priorProxyPassword = prior.Proxy.Password
 	}
 	restoreSecret(&incoming.Auth.Username, priorAuthUsername, "http.auth.username", report)
-	restoreSecret(&incoming.Auth.Password, priorAuthPassword, "http.auth.password", report)
-	restoreSecret(&incoming.Auth.Token, priorAuthToken, "http.auth.token", report)
 	restoreSecret(&incoming.Proxy.Username, priorProxyUsername, "http.proxy.username", report)
-	restoreSecret(&incoming.Proxy.Password, priorProxyPassword, "http.proxy.password", report)
+	restoreCatalogSecretFields("http", incoming, prior, report)
 	priorProxyURL, priorPACURL := "", ""
 	if prior != nil {
 		priorProxyURL, priorPACURL = prior.Proxy.URL, prior.Proxy.PACURL
@@ -1220,13 +1227,29 @@ func reconcileSOAPSecrets(incoming, prior *dsl.SOAPConfig, report *runtimeReconc
 	if incoming == nil || incoming.WSSecurity == nil || incoming.WSSecurity.UsernameToken == nil {
 		return
 	}
-	priorUsername, priorPassword := "", ""
+	priorUsername := ""
 	if prior != nil && prior.WSSecurity != nil && prior.WSSecurity.UsernameToken != nil {
 		priorUsername = prior.WSSecurity.UsernameToken.Username
-		priorPassword = prior.WSSecurity.UsernameToken.Password
 	}
 	restoreSecret(&incoming.WSSecurity.UsernameToken.Username, priorUsername, "soap.ws_security.username_token.username", report)
-	restoreSecret(&incoming.WSSecurity.UsernameToken.Password, priorPassword, "soap.ws_security.username_token.password", report)
+	restoreCatalogSecretFields("soap", incoming, prior, report)
+}
+
+// restoreCatalogSecretFields restores the catalog Secret fields of one typed
+// section (runtimeCatalogSecretFields) from the prior section. incoming and
+// prior are pointers to the section struct; prior may be nil.
+func restoreCatalogSecretFields(section string, incoming, prior any, report *runtimeReconcileReport) {
+	for _, field := range runtimeCatalogSecretFieldsOf(section) {
+		leaf := field.in(incoming)
+		if leaf == nil {
+			continue
+		}
+		priorValue := ""
+		if priorLeaf := field.in(prior); priorLeaf != nil {
+			priorValue = *priorLeaf
+		}
+		restoreSecret(leaf, priorValue, field.path, report)
+	}
 }
 
 // restoreSecret replaces a sentinel leaf with its prior value, recording the
@@ -1371,14 +1394,12 @@ func reconcileBrowserSecrets(incoming, prior *dsl.BrowserConfig, report *runtime
 	}
 	var priorHTTPCredentials dsl.BrowserHTTPCredentials
 	var priorProxy dsl.BrowserProxyConfig
-	priorStorageState := ""
 	if prior != nil {
-		priorHTTPCredentials, priorProxy, priorStorageState = prior.HTTPCredentials, prior.Proxy, prior.StorageState
+		priorHTTPCredentials, priorProxy = prior.HTTPCredentials, prior.Proxy
 	}
 	restoreSecret(&incoming.HTTPCredentials.Username, priorHTTPCredentials.Username, "browser_config.http_credentials.username", report)
-	restoreSecret(&incoming.HTTPCredentials.Password, priorHTTPCredentials.Password, "browser_config.http_credentials.password", report)
 	restoreSecret(&incoming.Proxy.Username, priorProxy.Username, "browser_config.proxy.username", report)
-	restoreSecret(&incoming.Proxy.Password, priorProxy.Password, "browser_config.proxy.password", report)
+	restoreCatalogSecretFields("browser_config", incoming, prior, report)
 	restoreURL(&incoming.Proxy.Server, priorProxy.Server, "browser_config.proxy.server", report)
 	for index := range incoming.ClientCertificates {
 		if !isRedactionSentinel(incoming.ClientCertificates[index].Passphrase) {
@@ -1390,7 +1411,6 @@ func reconcileBrowserSecrets(incoming, prior *dsl.BrowserConfig, report *runtime
 		}
 		restoreSecret(&incoming.ClientCertificates[index].Passphrase, priorPassphrase, fmt.Sprintf("browser_config.client_certificates.%d.passphrase", index), report)
 	}
-	restoreSecret(&incoming.StorageState, priorStorageState, "browser_config.storage_state", report)
 	reconcileBrowserSessionSecrets(incoming.Session, priorBrowserSession(prior), report)
 }
 
@@ -1419,13 +1439,8 @@ func reconcileBrowserSessionSecrets(incoming, prior *dsl.BrowserSessionConfig, r
 		restoreSecret(&identity.Password, priorPassword, fmt.Sprintf("browser_config.session.identities.%d.password", index), report)
 		restoreSecret(&identity.StorageState, priorStorageState, fmt.Sprintf("browser_config.session.identities.%d.storage_state", index), report)
 	}
-	if incoming.JWT != nil {
-		priorPrivateKey := ""
-		if prior != nil && prior.JWT != nil {
-			priorPrivateKey = prior.JWT.PrivateKey
-		}
-		restoreSecret(&incoming.JWT.PrivateKey, priorPrivateKey, "browser_config.session.jwt.private_key", report)
-	}
+	// The JWT private key is a catalog Secret field, restored with the
+	// browser section's others (restoreCatalogSecretFields).
 }
 
 func matchingPriorBrowserIdentity(prior *dsl.BrowserSessionConfig, username string) *dsl.BrowserIdentity {

@@ -257,6 +257,13 @@ func TestScenarioDraftsOfAScenarioKeepItsMaskedCredentials(t *testing.T) {
 	if linked := scenarioDraftTestCall(t, s, http.MethodPost, "/api/v1/projects/draft-p/scenario-drafts", map[string]any{"name": "edit", "scenario_id": scenario.ID, "document": document}); linked.Code != http.StatusCreated {
 		t.Fatalf("draft of the scenario with its masked credentials: %d %s", linked.Code, linked.Body)
 	}
+	// Reading it back keeps the username beside the masked password: the
+	// placeholder stands for the stored password, so the username is not
+	// the block's only credential.
+	encoded, _ := json.Marshal(document)
+	if read := withholdScenarioDraftCredentials(string(encoded)); strings.Contains(read, scenarioDraftWithheldCredentialsKey) || !strings.Contains(read, `"username":"u"`) {
+		t.Fatalf("read of the masked draft withheld its username: %s", read)
+	}
 	// A new scenario's draft has no stored values behind a placeholder.
 	if unlinked := scenarioDraftTestCall(t, s, http.MethodPost, "/api/v1/projects/draft-p/scenario-drafts", map[string]any{"name": "new", "document": document}); unlinked.Code != http.StatusBadRequest {
 		t.Fatalf("new scenario draft with placeholders: %d %s", unlinked.Code, unlinked.Body)

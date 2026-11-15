@@ -33,6 +33,31 @@ export function withoutRedactionMasks<T>(value: T): T {
   return out as T
 }
 
+/**
+ * Stands in for a masked http.auth password or token when a row is classified
+ * without its placeholders: the placeholder stands for a stored credential, so
+ * the block's username is not its only credential (server:
+ * scenarioDraftStoredCredentialStandIn).
+ */
+const STORED_CREDENTIAL_STAND_IN = '{{secret.REDACTED}}'
+
+/**
+ * withoutRedactionMasks of one runtime override row for the credential
+ * classifier: a masked http.auth password or token is kept as a reference
+ * stand-in instead of dropped (server: scenarioDraftRowWithoutMasks).
+ */
+export function rowWithoutRedactionMasks(row: Record<string, unknown>): Record<string, unknown> {
+  const stripped = withoutRedactionMasks(row)
+  const auth = record(row.http) && record(row.http.auth) ? row.http.auth : undefined
+  const strippedAuth = record(stripped.http) && record(stripped.http.auth) ? stripped.http.auth : undefined
+  if (!auth || !strippedAuth) return stripped
+  for (const key of ['password', 'token']) {
+    const value = auth[key]
+    if (typeof value === 'string' && MASK.test(value)) strippedAuth[key] = STORED_CREDENTIAL_STAND_IN
+  }
+  return stripped
+}
+
 /** The rows a scenario form keeps: the scenario's and each group's. */
 export function scenarioFormRuntimeRows(form: unknown): DraftRuntimeRow[] {
   if (!record(form)) return []
@@ -62,7 +87,7 @@ export function runtimeRowTypedCredentialPaths(row: Record<string, unknown>): st
 export function draftTypedCredentialPaths(rows: DraftRuntimeRow[], options: { allowMasks?: boolean } = {}): string[] {
   const found: string[] = []
   for (const { path, row } of rows) {
-    const checked = options.allowMasks ? withoutRedactionMasks(row) : row
+    const checked = options.allowMasks ? rowWithoutRedactionMasks(row) : row
     for (const leaf of runtimeRowTypedCredentialPaths(checked)) found.push(`${leaf} (${path})`)
   }
   return found
@@ -112,7 +137,7 @@ export function clearRuntimeRowPath(row: Record<string, unknown>, path: string):
 export function withholdDraftTypedCredentials(rows: DraftRuntimeRow[]): string[] {
   const withheld: string[] = []
   for (const { path, row } of rows) {
-    for (const leaf of runtimeRowTypedCredentialPaths(withoutRedactionMasks(row))) {
+    for (const leaf of runtimeRowTypedCredentialPaths(rowWithoutRedactionMasks(row))) {
       if (clearRuntimeRowPath(row, leaf)) withheld.push(`${leaf} (${path})`)
     }
   }
