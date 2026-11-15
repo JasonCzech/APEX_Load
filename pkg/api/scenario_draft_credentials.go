@@ -3,6 +3,7 @@ package api
 import (
 	"encoding/json"
 	"fmt"
+	"regexp"
 	"sort"
 	"strconv"
 	"strings"
@@ -167,11 +168,63 @@ func withoutRedactionMasks(value any) any {
 // its only credential (httpAuthUsernameIsSoleCredential).
 const scenarioDraftStoredCredentialStandIn = "{{secret.REDACTED}}"
 
+// scenarioDraftMaskPattern matches the redaction placeholder inside a string,
+// raw or percent-encoded, in any case (containsRedactionSentinel).
+var scenarioDraftMaskPattern = regexp.MustCompile(`(?i)\[REDACTED\]|%5BREDACTED%5D`)
+
+// withPartialMasksAsReferences copies a decoded row with each placeholder
+// inside a longer string (a masked URL userinfo or query value, a masked
+// cookie pair) replaced by a reference stand-in, so the rest of the string,
+// which the user may have typed into, is still classified. A string that is
+// only the placeholder is dropped as withoutRedactionMasks drops it.
+func withPartialMasksAsReferences(value any) any {
+	partial := func(text string) (string, bool) {
+		if !containsRedactionSentinel(text) {
+			return text, false
+		}
+		replaced := scenarioDraftMaskPattern.ReplaceAllString(text, scenarioDraftStoredCredentialStandIn)
+		if strings.TrimSpace(replaced) == scenarioDraftStoredCredentialStandIn || containsRedactionSentinel(replaced) {
+			return "", true
+		}
+		return replaced, false
+	}
+	switch typed := value.(type) {
+	case map[string]any:
+		out := make(map[string]any, len(typed))
+		for key, child := range typed {
+			if text, isString := child.(string); isString {
+				replaced, drop := partial(text)
+				if !drop {
+					out[key] = replaced
+				}
+				continue
+			}
+			out[key] = withPartialMasksAsReferences(child)
+		}
+		return out
+	case []any:
+		out := make([]any, len(typed))
+		for index, child := range typed {
+			if text, isString := child.(string); isString {
+				replaced, _ := partial(text)
+				out[index] = replaced
+				continue
+			}
+			out[index] = withPartialMasksAsReferences(child)
+		}
+		return out
+	default:
+		return value
+	}
+}
+
 // scenarioDraftRowWithoutMasks is withoutRedactionMasks of one runtime
 // override row for the credential classifier: a masked http.auth password or
-// token is kept as a reference stand-in instead of dropped.
+// token is kept as a reference stand-in instead of dropped, and a
+// placeholder inside a longer string is replaced by one
+// (withPartialMasksAsReferences), so a typed credential beside it is found.
 func scenarioDraftRowWithoutMasks(row map[string]any) map[string]any {
-	stripped, _ := withoutRedactionMasks(row).(map[string]any)
+	stripped, _ := withPartialMasksAsReferences(row).(map[string]any)
 	httpSection, _ := row["http"].(map[string]any)
 	auth, _ := httpSection["auth"].(map[string]any)
 	strippedHTTP, _ := stripped["http"].(map[string]any)

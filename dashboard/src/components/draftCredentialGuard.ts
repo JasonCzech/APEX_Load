@@ -41,13 +41,48 @@ export function withoutRedactionMasks<T>(value: T): T {
  */
 const STORED_CREDENTIAL_STAND_IN = '{{secret.REDACTED}}'
 
+const MASK_ALL = /\[REDACTED\]|%5BREDACTED%5D/gi
+
+/**
+ * The string with each placeholder inside it replaced by a reference stand-in,
+ * or undefined when the string is only the placeholder (dropped, as
+ * withoutRedactionMasks drops it).
+ */
+function partialMaskAsReference(text: string): string | undefined {
+  const replaced = text.replace(MASK_ALL, STORED_CREDENTIAL_STAND_IN)
+  return replaced.trim() === STORED_CREDENTIAL_STAND_IN ? undefined : replaced
+}
+
+/**
+ * A copy of a row with each placeholder inside a longer string (a masked URL
+ * user info or query value, a masked cookie pair) replaced by a reference
+ * stand-in, so the rest of the string, which the user may have typed into,
+ * is still classified (server: withPartialMasksAsReferences).
+ */
+function withPartialMasksAsReferences<T>(value: T): T {
+  if (Array.isArray(value)) return value.map(item => typeof item === 'string' && MASK.test(item) ? partialMaskAsReference(item) ?? '' : withPartialMasksAsReferences(item)) as T
+  if (!record(value)) return value
+  const out: Record<string, unknown> = {}
+  for (const [name, child] of Object.entries(value)) {
+    if (typeof child === 'string' && MASK.test(child)) {
+      const replaced = partialMaskAsReference(child)
+      if (replaced !== undefined) out[name] = replaced
+      continue
+    }
+    out[name] = withPartialMasksAsReferences(child)
+  }
+  return out as T
+}
+
 /**
  * withoutRedactionMasks of one runtime override row for the credential
  * classifier: a masked http.auth password or token is kept as a reference
- * stand-in instead of dropped (server: scenarioDraftRowWithoutMasks).
+ * stand-in instead of dropped, and a placeholder inside a longer string is
+ * replaced by one, so a typed credential beside it is found (server:
+ * scenarioDraftRowWithoutMasks).
  */
 export function rowWithoutRedactionMasks(row: Record<string, unknown>): Record<string, unknown> {
-  const stripped = withoutRedactionMasks(row)
+  const stripped = withPartialMasksAsReferences(row)
   const auth = record(row.http) && record(row.http.auth) ? row.http.auth : undefined // runtime-row-v1-write: every carried auth leaf is classified, listed or not
   const strippedAuth = record(stripped.http) && record(stripped.http.auth) ? stripped.http.auth : undefined
   if (!auth || !strippedAuth) return stripped
