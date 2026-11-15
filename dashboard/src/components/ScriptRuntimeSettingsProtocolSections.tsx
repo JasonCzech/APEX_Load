@@ -1,10 +1,10 @@
 import { type RunLogicBlock, type ScriptDefinition } from '../types/scripts'
-import { runtimeConfigFieldDisplayLabel } from '../types/generated/runtimeConfigCatalog'
+import { runtimeConfigField, runtimeConfigFieldDisplayLabel } from '../types/generated/runtimeConfigCatalog'
 import { useState } from 'react'
 import { RuntimeSectionIcon } from './RuntimeSectionIcon'
 import { CanonicalSubGroup } from './runtime-settings/CanonicalSubGroup'
 import MillisecondsInput from './MillisecondsInput'
-import SecondsFromMillisecondsInput from './SecondsFromMillisecondsInput'
+import { parseIntegerInput } from './runtimeFieldParsers'
 import NetworkProfileRows from './runtimeTabs/NetworkProfileRows'
 import ContentCheckRows from './runtimeTabs/ContentCheckRows'
 import { ParsedDraftTextarea } from './ParsedDraftText'
@@ -40,6 +40,9 @@ import SoapInactiveBadge, { SoapNamespacesBodyModeBadge } from './runtime-settin
  * caller keeps the protocol guard (isSoapScript, isJavaHttpScript, ...) so the nav
  * and the detail pane stay driven by one capability lookup.
  */
+
+const STREAMING_BUFFER_FIELD = runtimeConfigField('config.web_runtime.streaming.buffer_size_seconds')
+
 export interface RuntimeSettingsSectionProps {
   script: ScriptDefinition
   sectionIsActive: (section: RuntimeSettingsSectionId) => boolean
@@ -756,12 +759,16 @@ export function WebRuntimeCompatibilitySection({ script, sectionIsActive, onSele
               </label>
               <label data-catalog-path="config.web_runtime.streaming.buffer_size_seconds">
                 <span>{runtimeConfigFieldDisplayLabel('config.web_runtime.streaming.buffer_size_seconds')}</span>
-                <SecondsFromMillisecondsInput valueMs={(script.config.web_runtime?.streaming?.buffer_size_seconds || 0) * 1000}
-                  onChangeMs={value => updateField('config.web_runtime', {
+                {/* A whole number of seconds (Go int), bounded by the catalog. */}
+                <input type="number" step={1}
+                  min={STREAMING_BUFFER_FIELD?.min ?? 0} max={STREAMING_BUFFER_FIELD?.max}
+                  aria-label={runtimeConfigFieldDisplayLabel('config.web_runtime.streaming.buffer_size_seconds')}
+                  value={script.config.web_runtime?.streaming?.buffer_size_seconds ?? ''}
+                  onChange={e => updateField('config.web_runtime', {
                     ...script.config.web_runtime,
                     streaming: {
                       ...script.config.web_runtime?.streaming,
-                      buffer_size_seconds: (value ?? 0) / 1000,
+                      buffer_size_seconds: parseIntegerInput(e.target.value, STREAMING_BUFFER_FIELD?.min ?? 0, STREAMING_BUFFER_FIELD?.max),
                     },
                   })} />
               </label>

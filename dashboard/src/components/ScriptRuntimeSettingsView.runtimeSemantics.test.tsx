@@ -205,6 +205,19 @@ describe('ScriptRuntimeSettingsView runtime semantics', () => {
     expect(Array.from(container.querySelectorAll('label span')).some(span => span.textContent === 'Max (s)')).toBe(false)
   })
 
+  it('stores the streaming buffer as a whole number of seconds within the catalog bounds', () => {
+    render(httpScript({ web_runtime: { streaming: { mode: 'adaptive', buffer_size_seconds: 8 } } }), 'web_runtime')
+    const input = container.querySelector<HTMLInputElement>('[data-catalog-path="config.web_runtime.streaming.buffer_size_seconds"] input')
+    if (!input) throw new Error('streaming buffer input missing')
+    expect(input.value).toBe('8')
+    expect(input.step).toBe('1')
+    expect(input.max).toBe('3600')
+    typeInto(input, '2.5')
+    expect(latest?.config.web_runtime?.streaming?.buffer_size_seconds).toBe(2)
+    typeInto(input, '99999')
+    expect(latest?.config.web_runtime?.streaming?.buffer_size_seconds).toBe(3600)
+  })
+
   it('keeps a quota visible and editable after the pacing mode changes', () => {
     const llmScript = httpScript({ pacing: { type: 'none' } }, {
       actions: [{ name: 'Chat', type: 'http_request', target: '/v1/chat', params: { llm_dialect: 'openai' } }],
