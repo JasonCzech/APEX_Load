@@ -275,9 +275,10 @@ func TestCommandCenterRecompileAccountsForEveryCreateGroupEntryField(t *testing.
 		"runtimeSecretScope": true, "iterationCompletion": true, "literalRuntimeIdentities": true,
 	}
 	exempt := map[string]string{
-		"RevisionSourceGroupIndex": "the recompile passes the prior group itself, not a revision request index",
-		"RevisionNewGroup":         "the edited group always exists in the run",
-		"preserveJMeterDraft":      "set only while saving a scenario, never for run compilation",
+		"RevisionSourceGroupIndex":  "the recompile passes the prior group itself, not a revision request index",
+		"RevisionNewGroup":          "the edited group always exists in the run",
+		"preserveJMeterDraft":       "set only while saving a scenario, never for run compilation",
+		"unreadableRuntimeSettings": "a run whose stored group row cannot be read is refused before it starts and cannot be restored for execution, so a started group never carries one into a recompile",
 	}
 	entryType := reflect.TypeOf(CreateGroupEntry{})
 	for i := 0; i < entryType.NumField(); i++ {

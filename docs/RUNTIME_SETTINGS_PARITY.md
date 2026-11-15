@@ -334,8 +334,8 @@ or high-entropy token in that text shows as `[REDACTED]`, whatever its source.
 With the setting on, exact script literals and credential-like `--env` values
 are also hidden wherever they appear. With it off, such a value printed bare
 (not in one of those shapes) is shown, unless the value itself is a JWT or a
-high-entropy token, which the shape pass still hides. Secret-store values are
-always hidden. This text lands in
+high-entropy token, which the shape pass still hides. As everywhere,
+secret-store values are always hidden. This text lands in
 shared CI logs and mixes script content with controller and transport error
 text that is not script-authored, so apexctl keeps the stricter pass for it.
 
