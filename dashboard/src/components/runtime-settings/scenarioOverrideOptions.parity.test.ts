@@ -4,6 +4,9 @@ import { runtimeConfigField } from '../../types/generated/runtimeConfigCatalog'
 import dslTypesSource from '../../../../pkg/dsl/types.go?raw'
 import httpLimitsSource from '../../../../pkg/protocol/httpcontract/limits.go?raw'
 import { MAX_THINK_TIME_MULTIPLIER } from '../thinkTimeConfig'
+import groupEditorSource from '../RuntimeSettingsGroupEditor.tsx?raw'
+import { HTTP_VERSION_OPTIONS } from '../httpVersionModel'
+import * as overrideOptions from './scenarioOverrideOptions'
 import {
   LOG_MAX_RESPONSE_BYTES,
   MAX_ARRIVAL_BURSTINESS,
@@ -34,6 +37,10 @@ const NOT_OFFERED: Record<string, string[]> = {
   // The empty proxy mode and auth scheme are the editors' Inherit / explicit None.
   'config.http.proxy_mode': [''],
   'config.http.auth.type': [''],
+  // An empty device profile or orientation is the editor's Inherit.
+  'config.browser.device_profile': [''],
+  'config.browser.orientation': [''],
+  'config.browser_emulation.mode': [''],
 }
 
 describe('scenario override options parity with pkg/dsl', () => {
@@ -82,5 +89,26 @@ describe('scenario override options parity with pkg/dsl', () => {
     expect(goInt(dslTypesSource, 'MaxThinkTimeMultiplier')).toBe(MAX_THINK_TIME_MULTIPLIER)
     expect(validateSource).toContain('max: 100 * MaxThinkTimeMultiplier')
     expect(MAX_THINK_TIME_PERCENT).toBe(100 * MAX_THINK_TIME_MULTIPLIER)
+  })
+
+  it('offers the catalog HTTP versions, the empty one as its Auto-negotiate entry', () => {
+    expect(HTTP_VERSION_OPTIONS.map(option => option.value)).toEqual(catalogOptions('config.http.version'))
+  })
+
+  // A select whose options the group editor writes out by hand escapes the
+  // checks above; every option list it maps must be one they cover.
+  it('builds every group editor select from a list the parity checks cover', () => {
+    // Tri-state booleans (Inherit, true, false) are not enum-backed.
+    const literalValues = [...groupEditorSource.matchAll(/<option\s+value="([^"]+)"/g)].map(match => match[1])
+      .filter(value => value !== 'true' && value !== 'false')
+    expect(literalValues).toEqual([])
+    const covered = new Set<unknown>([...Object.values(SCENARIO_OVERRIDE_SELECT_OPTIONS), HTTP_VERSION_OPTIONS])
+    const lists = new Set([...groupEditorSource.matchAll(/\b([A-Z][A-Z0-9_]*_OPTIONS)\b/g)].map(match => match[1]))
+    expect(lists.size).toBeGreaterThan(0)
+    const uncovered = [...lists].filter(name => {
+      const list = name === 'HTTP_VERSION_OPTIONS' ? HTTP_VERSION_OPTIONS : (overrideOptions as Record<string, unknown>)[name]
+      return !covered.has(list)
+    })
+    expect(uncovered).toEqual([])
   })
 })

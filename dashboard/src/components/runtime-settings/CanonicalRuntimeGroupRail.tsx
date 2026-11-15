@@ -11,6 +11,7 @@ import {
   type CanonicalRuntimeGroupDefinition,
   type CanonicalRuntimeGroupId,
   type RuntimeSettingsEditorMode,
+  type RuntimeSettingsSurfaceMode,
   type RuntimeValueProvenance,
 } from './canonicalRuntimeTaxonomy'
 import {
@@ -44,7 +45,7 @@ function catalogContentKey(fields?: readonly CanonicalCatalogFieldRef[]): string
 }
 
 export interface CanonicalRuntimeGroupRailProps {
-  mode: RuntimeSettingsEditorMode
+  mode: RuntimeSettingsSurfaceMode
   /** Normalized protocol; decides which groups the rail offers. */
   protocol: string
   currentGroupId: CanonicalRuntimeGroupId

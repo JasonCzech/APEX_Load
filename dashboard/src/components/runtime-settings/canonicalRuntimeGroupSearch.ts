@@ -6,6 +6,7 @@ import {
   type CanonicalRuntimeGroupDefinition,
   type CanonicalRuntimeGroupId,
   type RuntimeSettingsEditorMode,
+  type RuntimeSettingsSurfaceMode,
   type RuntimeValueProvenance,
 } from './canonicalRuntimeTaxonomy'
 
@@ -141,9 +142,8 @@ export function countOverridesByCanonicalGroup(
   return counts
 }
 
-export const RUNTIME_EDITOR_MODE_LABELS: Readonly<Record<RuntimeSettingsEditorMode, string>> = {
+export const RUNTIME_EDITOR_MODE_LABELS: Readonly<Record<RuntimeSettingsSurfaceMode, string>> = {
   author: 'Author VUsers runtime settings',
-  import: 'Imported VUsers runtime settings',
   debug: 'Debug VUsers session overrides',
   scenario: 'Scenario VUsers runtime overrides',
 }

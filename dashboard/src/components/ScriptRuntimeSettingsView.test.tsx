@@ -5,7 +5,8 @@ import { createRoot, type Root } from 'react-dom/client'
 import { afterEach, beforeEach, describe, expect, it, vi } from 'vitest'
 
 import type { ScriptDefinition } from '../types/scripts'
-import type { RuntimeSettingsSectionId } from './scriptEditorRuntimeSettingsModel'
+import type { HTTPTransportTabId, RuntimeSettingsSectionId } from './scriptEditorRuntimeSettingsModel'
+import { runtimeConfigFieldDisplayLabel } from '../types/generated/runtimeConfigCatalog'
 import { ScriptRuntimeSettingsSidebar, ScriptRuntimeSettingsView } from './ScriptRuntimeSettingsView'
 
 ;(globalThis as typeof globalThis & { IS_REACT_ACT_ENVIRONMENT?: boolean }).IS_REACT_ACT_ENVIRONMENT = true
@@ -1057,11 +1058,11 @@ describe('ScriptRuntimeSettingsView extracted protocol sections', () => {
     container.remove()
   })
 
-  function renderView(script: ScriptDefinition, activeSection: 'soap' | 'java_http' | 'web_runtime', onUpdateField = vi.fn()) {
+  function renderView(script: ScriptDefinition, activeSection: 'soap' | 'java_http' | 'web_runtime' | 'http', onUpdateField = vi.fn(), activeHTTPTransportTab: HTTPTransportTabId = 'timeouts') {
     act(() => {
       root.render(
         <ScriptRuntimeSettingsView
-          activeHTTPTransportTab="timeouts"
+          activeHTTPTransportTab={activeHTTPTransportTab}
           activeSection={activeSection}
           canEditProtocol={false}
           onSave={vi.fn()}
@@ -1268,9 +1269,8 @@ describe('ScriptRuntimeSettingsView extracted protocol sections', () => {
     expect(webHeader.querySelector('[data-runtime-section-icon="web_runtime"]')).not.toBeNull()
     // httpProxySummary is derived by the view and passed into the extracted section.
     expect(webHeader.querySelector('.section-summary')?.textContent).toBe('Proxy configured')
-    const proxyURL = Array.from(container.querySelectorAll<HTMLInputElement>('input'))
-      .find(input => input.closest('label')?.textContent?.includes('Proxy server URL'))
-    expect(proxyURL?.value).toBe('http://proxy.example.test:8080')
+    // The proxy editor lives on HTTP Transport > Proxy; this section points there.
+    expect(container.querySelector('select[aria-label="Proxy mode"]')).toBeNull()
     expect(container.querySelector('[data-testid="web-runtime-canonical-proxy-note"]')?.textContent)
       .toContain('Security, proxy & auth')
 
@@ -1303,8 +1303,9 @@ describe('ScriptRuntimeSettingsView extracted protocol sections', () => {
       config: { base_url: 'https://shop.example.test', http: { proxy: { url: 'http://proxy.example.test:8080' } } },
       actions: [],
     }
-    const onUpdateField = renderView(script, 'web_runtime')
+    renderView(script, 'web_runtime')
     expect(sectionHeader('Web HTTP/HTML Compatibility').querySelector('.section-summary')?.textContent).toBe('Proxy configured')
+    const onUpdateField = renderView(script, 'http', vi.fn(), 'proxy')
     const mode = container.querySelector<HTMLSelectElement>('select[aria-label="Proxy mode"]')!
     expect(mode.value).toBe('custom')
     expect(Array.from(container.querySelectorAll('label')).some(label => label.textContent?.startsWith('Proxy username'))).toBe(true)
@@ -2629,5 +2630,90 @@ describe('ScriptRuntimeSettingsView canonical HTTP & SOAP gaps', () => {
 
     // Script-level force is ignored at runtime, so no control authors it.
     expect(container.querySelector('input[aria-label="Force exact think time"]')).toBeNull()
+  })
+})
+
+describe('ScriptRuntimeSettingsView section placement', () => {
+  let container: HTMLDivElement
+  let root: Root
+
+  beforeEach(() => {
+    container = document.createElement('div')
+    document.body.appendChild(container)
+    root = createRoot(container)
+  })
+
+  afterEach(() => {
+    act(() => root.unmount())
+    container.remove()
+  })
+
+  function render(script: ScriptDefinition, activeSection: RuntimeSettingsSectionId, extra: Partial<Parameters<typeof ScriptRuntimeSettingsView>[0]> = {}) {
+    act(() => {
+      root.render(
+        <ScriptRuntimeSettingsView
+          activeHTTPTransportTab="request_defaults"
+          activeSection={activeSection}
+          onSelectHTTPTransportTab={vi.fn()}
+          onSelectSection={vi.fn()}
+          onUpdateField={vi.fn()}
+          script={script}
+          {...extra}
+        />,
+      )
+    })
+  }
+
+  // The broker URL and destination inputs, found by the catalog paths they write.
+  const inputsFor = (path: string) => Array.from(container.querySelectorAll('label')).filter(label => label.textContent?.includes(runtimeConfigFieldDisplayLabel(path) ?? path) && label.querySelector('input')).length
+
+  it('edits each JMS connection field in the JMS section only', () => {
+    const script: ScriptDefinition = {
+      name: 'Solace order feed',
+      version: '1.0.0',
+      protocol: 'jms-solace',
+      config: { base_url: '', jms: { provider: 'solace', broker_url: 'tcps://broker.example.com:55443', destination: 'orders.in', message_vpn: 'default' } },
+      actions: [],
+    }
+    render(script, 'script_config')
+    expect(inputsFor('config.jms.broker_url')).toBe(0)
+    expect(inputsFor('config.jms.destination')).toBe(0)
+    expect(inputsFor('config.jms.message_vpn')).toBe(0)
+    render(script, 'jms')
+    expect(inputsFor('config.jms.broker_url')).toBe(1)
+    expect(inputsFor('config.jms.destination')).toBe(1)
+    expect(inputsFor('config.jms.message_vpn')).toBe(1)
+  })
+
+  it('shows the proxy editor on the HTTP proxy tab and only points to it from Web HTTP/HTML compatibility', () => {
+    const script: ScriptDefinition = {
+      name: 'Shop',
+      version: '1.0.0',
+      protocol: 'http',
+      config: { base_url: 'https://shop.example.test', http: { proxy_mode: 'custom', proxy: { url: 'http://proxy.example.test:8080' } } },
+      actions: [],
+    }
+    render(script, 'web_runtime')
+    expect(container.querySelector('select[aria-label="Proxy mode"]')).toBeNull()
+    expect(container.querySelector('[data-testid="web-runtime-canonical-proxy-note"]')).toBeTruthy()
+    render(script, 'http', { activeHTTPTransportTab: 'proxy' })
+    expect(container.querySelector('#http-transport-panel-proxy select[aria-label="Proxy mode"]')).toBeTruthy()
+  })
+
+  it('marks Errors modified only when its transaction rules differ from the saved script', () => {
+    const rules = [{ transaction: 'Checkout', metric: 'p95_duration_ms', comparator: 'lte', threshold: 500, severity: 'fail' }] as NonNullable<ScriptDefinition['goal_config']>['transaction_rules']
+    const script: ScriptDefinition = {
+      name: 'Shop',
+      version: '1.0.0',
+      protocol: 'http',
+      config: { base_url: 'https://shop.example.test' },
+      goal_config: { transaction_rules: rules },
+      actions: [],
+    }
+    const errorsSummary = () => container.querySelector('#runtime-settings-tab-errors .runtime-settings-tab-summary')?.textContent
+    render(script, 'errors', { baselineConfig: script.config, baselineGoalConfig: { transaction_rules: rules } })
+    expect(errorsSummary()).toBe('Saved / default')
+    render(script, 'errors', { baselineConfig: script.config, baselineGoalConfig: {} })
+    expect(errorsSummary()).toBe('Modified')
   })
 })

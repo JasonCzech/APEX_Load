@@ -106,10 +106,21 @@ import {
   TriStateOverrideSelect,
 } from './runtime-settings/ScenarioOverrideFields'
 import { provenanceLabel } from './runtime-settings/scenarioOverrideValues'
+import { AfterInlineFields } from './runtime-settings/AfterInlineFields'
+import { createInlineOverridePaths } from './runtime-settings/inlineOverridePaths'
+import { useCanonicalGroupPin } from './runtime-settings/useCanonicalGroupPin'
 import { RUN_EVIDENCE_REDACTION_LABEL, RUN_EVIDENCE_REDACTION_NOTE } from './runEvidenceRedactionCopy'
 import {
   ARRIVAL_PROCESS_OPTIONS,
   AUTH_TYPE_OPTIONS,
+  AUTO_TRANSACTIONS_OPTIONS,
+  BROWSER_CAPTURE_SCREENSHOTS_OPTIONS,
+  BROWSER_DEVICE_PROFILE_OPTIONS,
+  BROWSER_DOWNLOAD_RESOURCES_OPTIONS,
+  BROWSER_EMULATION_MODE_OPTIONS,
+  BROWSER_ENGINE_OPTIONS,
+  BROWSER_ORIENTATION_OPTIONS,
+  BROWSER_QUIC_OPTIONS,
   LOG_LEVEL_OPTIONS,
   LOG_MAX_RESPONSE_BYTES,
   MAX_ARRIVAL_BURSTINESS,
@@ -124,6 +135,7 @@ import {
   THINK_TIME_DISTRIBUTION_OPTIONS,
   THINK_TIME_TYPE_OPTIONS,
   TLS_VERSION_OPTIONS,
+  WORKLOAD_MODEL_OPTIONS,
 } from './runtime-settings/scenarioOverrideOptions'
 import { editorRuntimeFieldLabel as catalogLabel } from './runtime-settings/effectiveRuntimeSummaryModel'
 
@@ -506,9 +518,8 @@ export default function RuntimeSettingsGroupEditor({
   const [rawActiveTab, setRawActiveTab] = useState<RuntimeTabId>(initialTab ?? 'summary')
   const [rawHttpSubTab, setRawHttpSubTab] = useState<HttpSubTabId>(initialHttpSubTab ?? 'request_defaults')
   const [resetAllPending, setResetAllPending] = useState(false)
-  // The canonical group pill the user clicked and the tab it opened; it stays
-  // active while that tab is shown (a tab shared by two groups keeps the pill).
-  const [railPin, setRailPin] = useState<{ groupId: CanonicalRuntimeGroupId; tab: RuntimeTabId; sub: HttpSubTabId } | null>(null)
+  // The canonical group pill the user clicked and the tab it opened.
+  const railPin = useCanonicalGroupPin<{ tab: RuntimeTabId; sub: HttpSubTabId }>()
   // The config paths a clicked pill stood for (search hits, else overridden
   // paths); once the tab they live on renders, the first one's control takes focus.
   const [railFocusPaths, setRailFocusPaths] = useState<string[] | null>(null)
@@ -805,9 +816,7 @@ export default function RuntimeSettingsGroupEditor({
   }
   // Paths a tab renders with its own control; the tab's panel list shows the
   // rest of its overridden fields, so every override has a reset action.
-  const inlinePaths = new Set<string>()
-  // Controls that also render every path under theirs (key-by-key map editors).
-  const inlinePrefixes = new Set<string>()
+  const inlinePaths = createInlineOverridePaths()
   /** `alsoPaths` are further override paths the control writes: the field reads
    *  as overridden (with this layer's provenance) when any of them is listed. */
   const field = (path: string, label: string, control: ReactNode, wide?: boolean, onReset?: () => void, alsoPaths: string[] = []) => {
@@ -1292,10 +1301,8 @@ export default function RuntimeSettingsGroupEditor({
 
   // Canonical 7-group rail. Each pill opens the tab (and HTTP sub-tab) holding
   // its fields; the active pill follows the tab shown.
-  const railPinActive = railPin && railPin.tab === activeTab && (activeTab !== 'http_transport' || railPin.sub === httpSubTab)
-  const railGroupId: CanonicalRuntimeGroupId = railPinActive
-    ? railPin.groupId
-    : getCanonicalGroupForSection(TAB_SECTION[activeTab], activeTab === 'http_transport' ? HTTP_SUBTAB_TRANSPORT[httpSubTab] : undefined)
+  const railGroupId: CanonicalRuntimeGroupId = railPin.pinnedGroup(pinned => pinned.tab === activeTab && (activeTab !== 'http_transport' || pinned.sub === httpSubTab))
+    ?? getCanonicalGroupForSection(TAB_SECTION[activeTab], activeTab === 'http_transport' ? HTTP_SUBTAB_TRANSPORT[httpSubTab] : undefined)
   // config.base_url reads as the Author view names it for the script's
   // protocol (WebSocket URL, gRPC target); a mount spanning protocols that name
   // it differently uses the catalog's Base URL.
@@ -1322,31 +1329,35 @@ export default function RuntimeSettingsGroupEditor({
     const sub = tab === 'http_transport' ? httpSubTabForTransport(destination.httpTransportTab) : httpSubTab
     setRawActiveTab(tab)
     if (tab === 'http_transport') setRawHttpSubTab(sub)
-    setRailPin({ groupId, tab, sub })
+    railPin.pinGroup(groupId, { tab, sub })
     setRailFocusPaths(focusPaths.length > 0 ? focusPaths : null)
     setRailFocusGroup(focusPaths.length === 0 && isSharedRuntimePanel(destination) ? groupId : null)
   }
 
   // The tab's overridden paths that no control on it shows (sub-editor fields,
-  // checkbox cards, whole v1 sections), each with its own reset action. Rendered
-  // last in a tab, after the tab's own field() calls have run.
-  const panelOverrides = (tab: RuntimeTabId) => {
-    const roots = TAB_PATH_ROOTS[tab] ?? []
-    const entries = listedPaths
-      .filter(path => roots.some(root => pathUnder(path, root)))
-      .filter(path => !(tab === 'http_transport' && pathUnder(path, 'browser_emulation')))
-      .filter(path => {
-        if (tab !== 'http_transport') return true
-        const location = pathUnder(path, 'browser') ? 'browser_emulation' : httpSubTabForTransport(getRuntimeFieldLocation(path, 'http')?.httpTransportTab)
-        return location === httpSubTab
-      })
-      .filter(path => !inlinePaths.has(path) && ![...inlinePrefixes].some(prefix => pathUnder(path, prefix)))
-      .map(path => ({ path, value: overrideValue(path) }))
-    return <RuntimeOverridePanelList entries={entries} provenance={groupProvenance} badgeLabel={groupBadgeLabel} onReset={path => resetPaths(path)} />
-  }
+  // checkbox cards, whole v1 sections), each with its own reset action. The
+  // list is built when React renders it, after every field() call of this
+  // render, so it may sit anywhere in a tab.
+  const panelOverrides = (tab: RuntimeTabId) => (
+    <AfterInlineFields>
+      {() => {
+        const roots = TAB_PATH_ROOTS[tab] ?? []
+        const entries = listedPaths
+          .filter(path => roots.some(root => pathUnder(path, root)))
+          .filter(path => {
+            if (tab !== 'http_transport') return true
+            const location = pathUnder(path, 'browser') ? 'browser_emulation' : httpSubTabForTransport(getRuntimeFieldLocation(path, 'http')?.httpTransportTab)
+            return location === httpSubTab
+          })
+          .filter(path => !inlinePaths.has(path))
+          .map(path => ({ path, value: overrideValue(path) }))
+        return <RuntimeOverridePanelList entries={entries} provenance={groupProvenance} badgeLabel={groupBadgeLabel} onReset={path => resetPaths(path)} />
+      }}
+    </AfterInlineFields>
+  )
 
   const protocolField = (path: string, label: string, control: ReactNode, wide?: boolean, onReset?: () => void, ownsChildren?: boolean) => {
-    if (ownsChildren) inlinePrefixes.add(path)
+    if (ownsChildren) inlinePaths.addPrefix(path)
     return field(path, label, control, wide, onReset)
   }
   const protocolTab = (section: RuntimeProtocolSectionKey | 'websocket') => (
@@ -1485,15 +1496,6 @@ export default function RuntimeSettingsGroupEditor({
             </thead>
             <tbody>
               {SUMMARY_FIELDS.filter(field => fieldApplicable(field)).map(field => {
-                const applicable = fieldApplicable(field)
-                if (!applicable) {
-                  return (
-                    <tr key={field} className="runtime-override-row not-applicable">
-                      <td>{FIELD_LABELS[field]}</td>
-                      <td colSpan={3}><span className="runtime-source-badge muted">Not applicable for {focusGroup.protocol ? formatScriptProtocolLabel(focusGroup.protocol) : 'this'} protocol</span></td>
-                    </tr>
-                  )
-                }
                 const effective = summaryField(field)
                 return (
                   <tr key={field} className="runtime-override-row">
@@ -1894,9 +1896,7 @@ export default function RuntimeSettingsGroupEditor({
                   <span>{catalogLabel('run_logic.auto_transactions')}</span>
                   <select className="settings-input" value={draft.run_logic?.auto_transactions ?? draft.auto_transactions ?? ''} onChange={event => patchRunLogic({ auto_transactions: event.target.value || undefined })}>
                     <option value="">Inherit</option>
-                    <option value="none">None</option>
-                    <option value="per_action">Per action</option>
-                    <option value="per_iteration">Per iteration</option>
+                    {AUTO_TRANSACTIONS_OPTIONS.map(option => <option key={option.value} value={option.value}>{option.label}</option>)}
                   </select>
                 </label>
               ))}
@@ -1905,8 +1905,7 @@ export default function RuntimeSettingsGroupEditor({
                   <span>{catalogLabel('run_logic.workload_model')}</span>
                   <select className="settings-input" value={draft.run_logic?.workload_model || ''} onChange={event => setWorkloadModel(event.target.value || undefined)}>
                     <option value="">Inherit</option>
-                    <option value="closed">Closed</option>
-                    <option value="open">Open</option>
+                    {WORKLOAD_MODEL_OPTIONS.map(option => <option key={option.value} value={option.value}>{option.label}</option>)}
                   </select>
                 </label>
               ))}
@@ -2423,12 +2422,7 @@ export default function RuntimeSettingsGroupEditor({
                       <span>{catalogLabel('browser.device_profile')}</span>
                       <select className="settings-input" value={draft.browser_config?.device_profile ?? draft.browser?.device_profile ?? ''} onChange={event => patchBrowserConfig({ device_profile: event.target.value || undefined })}>
                         <option value="">Inherit</option>
-                        <option value="desktop_1080p">desktop_1080p</option>
-                        <option value="galaxy_s24">galaxy_s24</option>
-                        <option value="pixel_8">pixel_8</option>
-                        <option value="ipad_air">ipad_air (WebKit)</option>
-                        <option value="iphone_15_pro">iphone_15_pro (WebKit)</option>
-                        <option value="iphone_se">iphone_se (WebKit)</option>
+                        {BROWSER_DEVICE_PROFILE_OPTIONS.map(option => <option key={option.value} value={option.value}>{option.label}</option>)}
                       </select>
                     </label>
                     ))}
@@ -2437,8 +2431,7 @@ export default function RuntimeSettingsGroupEditor({
                       <span>{catalogLabel('browser.orientation')}</span>
                       <select className="settings-input" value={draft.browser_config?.orientation ?? draft.browser?.orientation ?? ''} onChange={event => patchBrowserConfig({ orientation: event.target.value || undefined })}>
                         <option value="">Inherit</option>
-                        <option value="portrait">Portrait</option>
-                        <option value="landscape">Landscape</option>
+                        {BROWSER_ORIENTATION_OPTIONS.map(option => <option key={option.value} value={option.value}>{option.label}</option>)}
                       </select>
                     </label>
                     ))}
@@ -2467,10 +2460,9 @@ export default function RuntimeSettingsGroupEditor({
                       <span>{catalogLabel('browser.engine')}</span>
                       <select className="settings-input" value={draft.browser_config?.engine || ''} onChange={event => patchBrowserConfig({ engine: event.target.value || undefined })}>
                         <option value="">Inherit</option>
-                        <option value="chromium">Chromium</option>
-                        <option value="webkit">WebKit</option>
+                        {BROWSER_ENGINE_OPTIONS.map(option => <option key={option.value} value={option.value}>{option.label}</option>)}
                         {/* Script validation accepts only Chromium and WebKit; a stored Firefox override stays visible so it can be changed. */}
-                        {draft.browser_config?.engine && !['chromium', 'webkit'].includes(draft.browser_config.engine) && (
+                        {draft.browser_config?.engine && !BROWSER_ENGINE_OPTIONS.some(option => option.value === draft.browser_config?.engine) && (
                           <option value={draft.browser_config.engine}>{`Unsupported engine (${draft.browser_config.engine})`}</option>
                         )}
                       </select>
@@ -2487,9 +2479,7 @@ export default function RuntimeSettingsGroupEditor({
                       <span>{catalogLabel('browser.capture_screenshots')}</span>
                       <select className="settings-input" value={draft.browser_config?.capture_screenshots || ''} onChange={event => patchBrowserConfig({ capture_screenshots: event.target.value || undefined })}>
                         <option value="">{inheritedBrowser.capture_screenshots ? `Inherit (${inheritedBrowser.capture_screenshots})` : 'Inherit'}</option>
-                        <option value="off">Off</option>
-                        <option value="on_error">On error</option>
-                        <option value="per_action">Per action</option>
+                        {BROWSER_CAPTURE_SCREENSHOTS_OPTIONS.map(option => <option key={option.value} value={option.value}>{option.label}</option>)}
                       </select>
                     </label>
                     ))}
@@ -2498,9 +2488,7 @@ export default function RuntimeSettingsGroupEditor({
                       <span>{catalogLabel('browser.download_resources')}</span>
                       <select className="settings-input" value={draft.browser_config?.download_resources || ''} onChange={event => patchBrowserConfig({ download_resources: event.target.value || undefined })}>
                         <option value="">{inheritedBrowser.download_resources ? `Inherit (${inheritedBrowser.download_resources})` : 'Inherit'}</option>
-                        <option value="none">HTML only</option>
-                        <option value="recorded">Recorded resources</option>
-                        <option value="all">All resources</option>
+                        {BROWSER_DOWNLOAD_RESOURCES_OPTIONS.map(option => <option key={option.value} value={option.value}>{option.label}</option>)}
                       </select>
                     </label>
                     ))}
@@ -2509,8 +2497,7 @@ export default function RuntimeSettingsGroupEditor({
                       <span>{catalogLabel('browser.quic')}</span>
                       <select className="settings-input" value={draft.browser_config?.quic || ''} onChange={event => patchBrowserConfig({ quic: event.target.value === 'auto' || event.target.value === 'off' ? event.target.value : undefined })}>
                         <option value="">{inheritedBrowser.quic === 'off' ? 'Inherit (off)' : 'Inherit (browser default)'}</option>
-                        <option value="auto">Browser default</option>
-                        <option value="off">Off (launch with QUIC disabled)</option>
+                        {BROWSER_QUIC_OPTIONS.map(option => <option key={option.value} value={option.value}>{option.label}</option>)}
                       </select>
                     </label>
                     ))}
@@ -2624,8 +2611,7 @@ export default function RuntimeSettingsGroupEditor({
                 >
                   <option value="">Inherit{inheritedBrowserEmulation.mode ? ` (${inheritedBrowserEmulation.mode})` : ''}</option>
                   {modeOverriddenEmpty && <option value={ENGINE_DEFAULT_MODE_OPTION}>None (engine default)</option>}
-                  <option value="specific">Specific browser</option>
-                  <option value="custom">Custom browser</option>
+                  {BROWSER_EMULATION_MODE_OPTIONS.map(option => <option key={option.value} value={option.value}>{option.label}</option>)}
                 </select>
               </label>
               ))}

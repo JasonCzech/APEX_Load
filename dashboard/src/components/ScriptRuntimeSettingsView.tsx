@@ -19,7 +19,6 @@ import { runtimeConfigFieldDisplayLabel } from '../types/generated/runtimeConfig
 import type { QuotaPacingConfig, ScriptActionDefinition, ScriptDefinition, ScriptConfig } from '../types/scripts'
 import { validateGoalConfig } from './goalConfigValidation'
 import { useBrowserEmulationCatalog } from '../hooks/useBrowserEmulationCatalog'
-import { jmsProviderForProtocol } from './scriptEditorHelpers'
 import { JavaEnvSettingsFields } from './JavaEnvSettingsFields'
 import { readImportedJavaVMParameters } from './scriptEditorImportModel'
 import { RuntimeSectionIcon } from './RuntimeSectionIcon'
@@ -28,6 +27,7 @@ import { appiumDeviceSummary } from './appiumRuntimeModel'
 import {
   ImportedSourceRuntimeSection,
   JavaHTTPRuntimeSection,
+  JmsRuntimeSection,
   SoapRuntimeSection,
   WebRuntimeCompatibilitySection,
 } from './ScriptRuntimeSettingsProtocolSections'
@@ -93,7 +93,7 @@ import {
   runtimeSearchMatches,
   hasIgnoredSoapConfigOnHttpScript,
   hasReadOnlyScheduleCompatibility,
-  type RuntimeSettingsEditorMode,
+  type RuntimeSettingsSurfaceMode,
 } from './runtime-settings'
 import { ENGINE_RETRY_DELAY_MS, formatMillisecondsAsSecondsValue, formatPacingTiming } from './runtimeTiming'
 import { scriptUsesWebSocketSteps } from './runtimeSettingsModel'
@@ -111,7 +111,6 @@ import {
   countPinnedCookieErrors,
   formatHTTPSettingsSummary,
 } from './httpRequestDefaultsModel'
-import { JMS_MESSAGE_VPN_HELP } from './runtime-settings/protocolOverrideFieldSpecs'
 
 const WEBKIT_INSTALL_ADVISORY = 'WebKit execution requires Playwright WebKit assets installed on the controller host. Run go run github.com/playwright-community/playwright-go/cmd/playwright@v0.5700.1 install webkit before running browser tests or replay sessions.'
 
@@ -239,11 +238,10 @@ export function ScriptRuntimeSettingsSidebar({
 export interface ScriptRuntimeSettingsViewProps {
   debugContext?: DebugRuntimeContext
   baselineConfig?: ScriptConfig
+  /** The saved script's goal config, so its transaction rules read as modified only when they differ. */
+  baselineGoalConfig?: ScriptDefinition['goal_config']
   hideSave?: boolean
-  embeddedInCanonicalEditor?: boolean
-  editorMode?: RuntimeSettingsEditorMode
-  /** The canonical editor's settings search, when this view is embedded in it. */
-  search?: string
+  editorMode?: RuntimeSettingsSurfaceMode
   activeHTTPTransportTab: HTTPTransportTabId
   activeSection: RuntimeSettingsSectionId
   canEditProtocol?: boolean
@@ -354,8 +352,8 @@ function applyFieldPathToScript(prev: ScriptDefinition, path: string, value: unk
 export function ScriptRuntimeSettingsView({
   debugContext,
   baselineConfig,
+  baselineGoalConfig,
   hideSave = false,
-  embeddedInCanonicalEditor = false,
   editorMode,
   activeHTTPTransportTab,
   activeSection,
@@ -372,12 +370,10 @@ export function ScriptRuntimeSettingsView({
   saveTitle,
   saving = false,
   script,
-  search: embeddedSearch,
 }: ScriptRuntimeSettingsViewProps) {
   // One search box (the canonical rail's) filters both the group pills and the
   // section list below them.
-  const [ownSearch, setSearch] = useState('')
-  const search = embeddedSearch ?? ownSearch
+  const [search, setSearch] = useState('')
   const [modifiedOnly, setModifiedOnly] = useState(false)
   const timingIssues = runtimeTimingIssues(script.config)
   const httpVersionSettings = scriptHTTPVersionSettings(script.protocol, script.config.http?.version)
@@ -411,7 +407,6 @@ export function ScriptRuntimeSettingsView({
     webSocket: isWebSocketScript,
     webSocketSettings: hasWebSocketSettings,
   } = capabilities
-  const jmsProvider = jmsProviderForProtocol(script.protocol)
   const eventHubsSummary = script.config.eventhubs?.mock
     ? 'Mock broker'
     : script.config.eventhubs?.namespace
@@ -594,7 +589,9 @@ export function ScriptRuntimeSettingsView({
   const categoryModified = (category: typeof RUNTIME_WORKSPACE_CATEGORIES[number]) => category.id === 'imported_source'
     ? ['block_scheduling', 'action_sequence', 'blocks'].some(field => JSON.stringify(script.config.run_logic?.[field as keyof NonNullable<ScriptConfig['run_logic']>]) !== JSON.stringify(baselineConfig?.run_logic?.[field as keyof NonNullable<ScriptConfig['run_logic']>]))
     : category.fields.some(field => JSON.stringify(script.config[field]) !== JSON.stringify(baselineConfig?.[field]))
-      || (category.id === 'errors' && transactionRules.length > 0)
+      || (category.id === 'errors' && (baselineConfig
+        ? JSON.stringify(transactionRules) !== JSON.stringify(baselineGoalConfig?.transaction_rules || [])
+        : transactionRules.length > 0))
   // A section matches the search by its own name, group and keywords, or by
   // the on-screen (catalog) label of a setting it holds.
   const searchCatalogFields = catalogFieldsForProtocol(script.protocol, editorMode ?? (debugContext ? 'debug' : 'author'))
@@ -715,25 +712,6 @@ export function ScriptRuntimeSettingsView({
               <label data-catalog-path="config.network.port">
                 <span>{runtimeConfigFieldDisplayLabel('config.network.port')}</span>
                 <input type="number" value={script.config.network?.port || 0} onChange={e => updateField('config.network.port', Number(e.target.value) || undefined)} placeholder="443" />
-              </label>
-            </>
-          )}
-          {isJmsScript && (
-            <>
-              <label>
-                <span>{runtimeConfigFieldDisplayLabel('config.jms.broker_url')}</span>
-                <input value={script.config.jms?.broker_url || ''} onChange={e => updateField('config.jms.broker_url', e.target.value)} placeholder="tcps://broker.example.com:55443" />
-              </label>
-              {jmsProvider === 'solace' && (
-                <label>
-                  <span>{runtimeConfigFieldDisplayLabel('config.jms.message_vpn')}</span>
-                  <input value={script.config.jms?.message_vpn || ''} onChange={e => updateField('config.jms.message_vpn', e.target.value)} placeholder="default" />
-                  <small className="form-hint">{JMS_MESSAGE_VPN_HELP}</small>
-                </label>
-              )}
-              <label>
-                <span>{runtimeConfigFieldDisplayLabel('config.jms.destination')}</span>
-                <input value={script.config.jms?.destination || ''} onChange={e => updateField('config.jms.destination', e.target.value)} placeholder="orders.in" />
               </label>
             </>
           )}
@@ -1685,98 +1663,12 @@ export function ScriptRuntimeSettingsView({
   </div>
 
   {isJmsScript && (
-    <div className={`settings-section ${runtimeSectionIsActive('jms') ? 'open' : ''}`}>
-      <button className="section-toggle" onClick={() => selectRuntimeSettingsSection('jms')}>
-        <RuntimeSectionIcon section="jms" />
-        <span className="section-label">{formatScriptProtocolLabel(script.protocol)}</span>
-        <span className="section-summary">
-          {script.config.jms?.mock ? 'Mock broker' : script.config.jms?.broker_url ? 'Broker configured' : 'Not configured'}
-        </span>
-        <span className="chevron">{runtimeSectionIsActive('jms') ? '▾' : '▸'}</span>
-      </button>
-      {runtimeSectionIsActive('jms') && (
-        <div className="section-body">
-          <div className="settings-sub-group">
-            <h5>Connection</h5>
-            <div className="form-grid">
-              <label className="full-width"><span>{runtimeConfigFieldDisplayLabel('config.jms.broker_url')}</span>
-                <input value={script.config.jms?.broker_url || ''} placeholder="tcps://broker.example.com:55443"
-                  onChange={e => updateField('config.jms', { ...script.config.jms, provider: jmsProvider || script.config.jms?.provider, broker_url: e.target.value })} /></label>
-              <label><span>{runtimeConfigFieldDisplayLabel('config.jms.client_id')}</span>
-                <input value={script.config.jms?.client_id || ''} placeholder="apexload-{{fn.uuid()}}"
-                  onChange={e => updateField('config.jms', { ...script.config.jms, provider: jmsProvider || script.config.jms?.provider, client_id: e.target.value })} /></label>
-              {jmsProvider === 'solace' && (
-                <label><span>{runtimeConfigFieldDisplayLabel('config.jms.message_vpn')}</span>
-                  <input value={script.config.jms?.message_vpn || ''} placeholder="default"
-                    onChange={e => updateField('config.jms', { ...script.config.jms, provider: jmsProvider, message_vpn: e.target.value })} />
-                  <small className="form-hint">{JMS_MESSAGE_VPN_HELP}</small></label>
-              )}
-              <label><span>{runtimeConfigFieldDisplayLabel('config.jms.username')}</span>
-                <input value={script.config.jms?.username || ''}
-                  onChange={e => updateField('config.jms', { ...script.config.jms, provider: jmsProvider || script.config.jms?.provider, username: e.target.value })} /></label>
-              <CredentialField label="Password" path="config.jms.password" value={script.config.jms?.password}
-                onChange={value => updateField('config.jms', { ...script.config.jms, provider: jmsProvider || script.config.jms?.provider, password: value })} />
-              <label className="checkbox-label">
-                {/* The JMS adapter treats an unset mock as off (real broker). */}
-                <input type="checkbox" checked={script.config.jms?.mock ?? false}
-                  onChange={e => updateField('config.jms', { ...script.config.jms, provider: jmsProvider || script.config.jms?.provider, mock: e.target.checked })} />
-                <span>{runtimeConfigFieldDisplayLabel('config.jms.mock')}</span>
-              </label>
-              <label><span>{runtimeConfigFieldDisplayLabel('config.jms.tls.ca_cert_secret')}</span>
-                <input autoComplete="off" spellCheck={false} value={script.config.jms?.tls?.ca_cert_secret || ''} placeholder="jms-broker-ca"
-                  onChange={e => updateField('config.jms', { ...script.config.jms, provider: jmsProvider || script.config.jms?.provider, tls: { ...script.config.jms?.tls, ca_cert_secret: e.target.value } })} /></label>
-              <label><span>{runtimeConfigFieldDisplayLabel('config.jms.tls.trust_store_ref')}</span>
-                <input value={script.config.jms?.tls?.trust_store_ref || ''} placeholder="truststore.jks"
-                  onChange={e => updateField('config.jms', { ...script.config.jms, provider: jmsProvider || script.config.jms?.provider, tls: { ...script.config.jms?.tls, trust_store_ref: e.target.value } })} /></label>
-              <label className="checkbox-label">
-                <input type="checkbox" checked={script.config.jms?.tls?.insecure_skip_verify ?? false}
-                  onChange={e => updateField('config.jms', { ...script.config.jms, provider: jmsProvider || script.config.jms?.provider, tls: { ...script.config.jms?.tls, insecure_skip_verify: e.target.checked } })} />
-                <span>{runtimeConfigFieldDisplayLabel('config.jms.tls.insecure_skip_verify')}</span>
-              </label>
-            </div>
-          </div>
-          <div className="settings-sub-group">
-            <h5>Defaults</h5>
-            <div className="form-grid">
-              <label><span>{runtimeConfigFieldDisplayLabel('config.jms.destination')}</span>
-                <input value={script.config.jms?.destination || ''} placeholder="orders.in"
-                  onChange={e => updateField('config.jms', { ...script.config.jms, provider: jmsProvider || script.config.jms?.provider, destination: e.target.value })} /></label>
-              <SelectField label="Destination type" path="config.jms.destination_type" value={script.config.jms?.destination_type} defaultValue="queue"
-                onChange={value => updateField('config.jms', { ...script.config.jms, provider: jmsProvider || script.config.jms?.provider, destination_type: value })} />
-              <label><span>{runtimeConfigFieldDisplayLabel('config.jms.reply_to')}</span>
-                <input value={script.config.jms?.reply_to || ''} placeholder="orders.reply"
-                  onChange={e => updateField('config.jms', { ...script.config.jms, provider: jmsProvider || script.config.jms?.provider, reply_to: e.target.value })} /></label>
-              {jmsProvider === 'servicebus' && (
-                <label><span>{runtimeConfigFieldDisplayLabel('config.jms.subscription')}</span>
-                  <input value={script.config.jms?.subscription || ''} placeholder="orders-workers"
-                    onChange={e => updateField('config.jms', { ...script.config.jms, provider: jmsProvider, subscription: e.target.value })} /></label>
-              )}
-              <label><span>Timeout (s)</span>
-                <SecondsFromMillisecondsInput valueMs={script.config.jms?.timeout_ms} fallbackMs={5000}
-                  onChangeMs={value => updateField('config.jms', { ...script.config.jms, provider: jmsProvider || script.config.jms?.provider, timeout_ms: value ?? 0 })} /></label>
-              <SelectField label="Acknowledgement" path="config.jms.acknowledgement" value={script.config.jms?.acknowledgement} defaultValue="auto"
-                onChange={value => updateField('config.jms', { ...script.config.jms, provider: jmsProvider || script.config.jms?.provider, acknowledgement: value })} />
-              <SelectField label="Delivery mode" path="config.jms.delivery_mode" value={script.config.jms?.delivery_mode} defaultValue="persistent"
-                onChange={value => updateField('config.jms', { ...script.config.jms, provider: jmsProvider || script.config.jms?.provider, delivery_mode: value })} />
-            </div>
-          </div>
-          <KeyValueMapField
-            label="JMS connection properties"
-            path="config.jms.properties"
-            value={script.config.jms?.properties}
-            keyPlaceholder="Property name"
-            valuePlaceholder="Value"
-            addLabel="Add property"
-            onChange={properties => updateField('config.jms', { ...script.config.jms, provider: jmsProvider || script.config.jms?.provider, properties })}
-          />
-          <div className="parameter-empty-state" style={{ marginTop: 12 }}>
-            {jmsProvider === 'ibmmq'
-              ? 'IBM MQ supports mock replay only; real-mode validation fails closed until a governed MQI adapter is present.'
-              : `${formatScriptProtocolLabel(script.protocol)} real execution requires a build that includes its provider adapter; use mock replay for local shakeout.`}
-          </div>
-        </div>
-      )}
-    </div>
+    <JmsRuntimeSection
+      script={script}
+      sectionIsActive={runtimeSectionIsActive}
+      onSelectSection={selectRuntimeSettingsSection}
+      onUpdateField={updateField}
+    />
   )}
 
   {isKafkaScript && (
@@ -2148,9 +2040,8 @@ export function ScriptRuntimeSettingsView({
       </span>
       <span className="chevron">{runtimeSectionIsActive('http') ? '▾' : '▸'}</span>
     </button>
-    {(runtimeSectionIsActive('http') || runtimeSectionIsActive('web_runtime')) && (
+    {runtimeSectionIsActive('http') && (
       <div className="section-body">
-        {runtimeSectionIsActive('http') && (
           <>
         <div className="http-settings-persistent-summary" role="status">
           <strong>Effective HTTP settings</strong>
@@ -2358,12 +2249,12 @@ export function ScriptRuntimeSettingsView({
           </div>
         </div>}
           </>
-        )}
-        {((runtimeSectionIsActive('http') && effectiveHTTPTransportTab === 'proxy') || runtimeSectionIsActive('web_runtime')) && (
+        {effectiveHTTPTransportTab === 'proxy' && (
           <div
             id="http-transport-panel-proxy"
             className="settings-sub-group http-transport-tab-panel"
-            {...(runtimeSectionIsActive('http') ? { role: 'tabpanel', 'aria-labelledby': 'http-transport-tab-proxy' } : {})}
+            role="tabpanel"
+            aria-labelledby="http-transport-tab-proxy"
           >
             <h5>Proxy</h5>
             <div className="form-grid">
@@ -2991,10 +2882,6 @@ export function ScriptRuntimeSettingsView({
 </section>
   )
 
-  if (embeddedInCanonicalEditor) {
-    return workspaceBody
-  }
-
   return (
     <RuntimeSettingsEditor
       mode={editorMode ?? (debugContext ? 'debug' : 'author')}
@@ -3002,8 +2889,6 @@ export function ScriptRuntimeSettingsView({
       onSearchChange={setSearch}
       protocol={script.protocol}
       script={script}
-      baselineConfig={baselineConfig}
-      debugContext={debugContext}
       activeSection={activeSection}
       activeHTTPTransportTab={effectiveHTTPTransportTab}
       onSelectSection={selectRuntimeSettingsSection}

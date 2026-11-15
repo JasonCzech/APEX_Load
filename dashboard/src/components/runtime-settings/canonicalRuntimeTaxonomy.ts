@@ -14,7 +14,15 @@ import type {
 /** The canonical group ids, generated from pkg/dsl/config_catalog.go. */
 export type CanonicalRuntimeGroupId = RuntimeConfigGroupId
 
+/** The catalog scopes a runtime setting can appear in (pkg/dsl config catalog Scopes). */
 export type RuntimeSettingsEditorMode = 'author' | 'import' | 'debug' | 'scenario'
+
+/**
+ * The surfaces that mount the canonical editor shell or its group rail. Import
+ * review is a catalog scope with its own grouped table, not a rail surface.
+ */
+export const RUNTIME_SETTINGS_SURFACE_MODES = ['author', 'debug', 'scenario'] as const satisfies readonly RuntimeSettingsEditorMode[]
+export type RuntimeSettingsSurfaceMode = (typeof RUNTIME_SETTINGS_SURFACE_MODES)[number]
 
 /** Where an effective runtime value comes from on the scenario and debug surfaces. */
 export type RuntimeValueProvenance =

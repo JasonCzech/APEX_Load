@@ -316,6 +316,7 @@ import {
 } from './scriptEditorParameterDataModel'
 import { useEditorDialogRef } from './useEditorDialogRef'
 import { ScriptRuntimeSettingsSidebar, ScriptRuntimeSettingsView } from './ScriptRuntimeSettingsView'
+import { withScriptFieldValue } from './scriptFieldPath'
 import type { HTTPRuntimeActionType } from './HttpRequestDefaultsEditor'
 import {
   transitionScriptProtocol,
@@ -3035,19 +3036,7 @@ export default function ScriptEditor({ scriptId, initialScript, initialAuthoring
   useWebSocket({ onMessage: handleReplaySocketMessage, projectId })
 
   const updateField = (path: string, value: unknown) => {
-    setScript(prev => {
-      const next = JSON.parse(JSON.stringify(prev)) as ScriptData
-      const keys = path.split('.')
-      let obj: Record<string, unknown> = next as unknown as Record<string, unknown>
-      for (let i = 0; i < keys.length - 1; i++) {
-        const key = keys[i]
-        const current = obj[key]
-        if (!current || typeof current !== 'object' || Array.isArray(current)) obj[key] = {}
-        obj = obj[key] as Record<string, unknown>
-      }
-      obj[keys[keys.length - 1]] = value
-      return next
-    })
+    setScript(prev => withScriptFieldValue(prev, path, value))
   }
 
   const updateProtocol = (protocol: string) => {
@@ -10215,7 +10204,7 @@ export default function ScriptEditor({ scriptId, initialScript, initialAuthoring
               <ScriptRuntimeSettingsView
                 hideSave
                 debugContext={replayOptions}
-                baselineConfig={(() => { const parsed = parseScriptJsonDraft(baselineJsonRef.current); return parsed.ok ? parsed.script.config : undefined })()}
+                {...(() => { const parsed = parseScriptJsonDraft(baselineJsonRef.current); return parsed.ok ? { baselineConfig: parsed.script.config, baselineGoalConfig: parsed.script.goal_config } : {} })()}
                 activeHTTPTransportTab={activeHTTPTransportTab}
                 activeSection={activeRuntimeSettingsSection}
                 canEditProtocol={canEditProtocol}

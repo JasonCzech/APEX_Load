@@ -107,6 +107,62 @@ export const LOG_LEVEL_OPTIONS: readonly OverrideOption[] = [
   { value: 'extended', label: 'Extended' },
 ]
 
+/** Automatic transaction wrapping; the editor's Inherit is the empty value. */
+export const AUTO_TRANSACTIONS_OPTIONS: readonly OverrideOption[] = [
+  { value: 'none', label: 'None' },
+  { value: 'per_action', label: 'Per action' },
+  { value: 'per_iteration', label: 'Per iteration' },
+]
+
+export const WORKLOAD_MODEL_OPTIONS: readonly OverrideOption[] = [
+  { value: 'closed', label: 'Closed' },
+  { value: 'open', label: 'Open' },
+]
+
+/** Browser device presets; the WebKit-only devices say so. */
+export const BROWSER_DEVICE_PROFILE_OPTIONS: readonly OverrideOption[] = [
+  { value: 'desktop_1080p', label: 'desktop_1080p' },
+  { value: 'galaxy_s24', label: 'galaxy_s24' },
+  { value: 'pixel_8', label: 'pixel_8' },
+  { value: 'ipad_air', label: 'ipad_air (WebKit)' },
+  { value: 'iphone_15_pro', label: 'iphone_15_pro (WebKit)' },
+  { value: 'iphone_se', label: 'iphone_se (WebKit)' },
+]
+
+export const BROWSER_ORIENTATION_OPTIONS: readonly OverrideOption[] = [
+  { value: 'portrait', label: 'Portrait' },
+  { value: 'landscape', label: 'Landscape' },
+]
+
+/** Script validation accepts only Chromium and WebKit. */
+export const BROWSER_ENGINE_OPTIONS: readonly OverrideOption[] = [
+  { value: 'chromium', label: 'Chromium' },
+  { value: 'webkit', label: 'WebKit' },
+]
+
+export const BROWSER_CAPTURE_SCREENSHOTS_OPTIONS: readonly OverrideOption[] = [
+  { value: 'off', label: 'Off' },
+  { value: 'on_error', label: 'On error' },
+  { value: 'per_action', label: 'Per action' },
+]
+
+export const BROWSER_DOWNLOAD_RESOURCES_OPTIONS: readonly OverrideOption[] = [
+  { value: 'none', label: 'HTML only' },
+  { value: 'recorded', label: 'Recorded resources' },
+  { value: 'all', label: 'All resources' },
+]
+
+/** HTTP-transport browser emulation; the empty mode is the engine default. */
+export const BROWSER_EMULATION_MODE_OPTIONS: readonly OverrideOption[] = [
+  { value: 'specific', label: 'Specific browser' },
+  { value: 'custom', label: 'Custom browser' },
+]
+
+export const BROWSER_QUIC_OPTIONS: readonly OverrideOption[] = [
+  { value: 'auto', label: 'Browser default' },
+  { value: 'off', label: 'Off (launch with QUIC disabled)' },
+]
+
 /** pkg/dsl validate: config.log.max_response_bytes must be between 0 and 1048576. */
 export const LOG_MAX_RESPONSE_BYTES = 1048576
 /** pkg/protocol/httpcontract MaxConfiguredTimeout (1 h): config.http.*_timeout_ms upper bound. */
@@ -139,6 +195,16 @@ export const SCENARIO_OVERRIDE_SELECT_OPTIONS: Readonly<Record<string, readonly 
   'config.soap.ws_security.username_token.password_type': SOAP_PASSWORD_TYPE_OPTIONS,
   'config.http.proxy_mode': PROXY_MODE_OPTIONS,
   'config.http.auth.type': AUTH_TYPE_OPTIONS,
+  'config.log.level': LOG_LEVEL_OPTIONS,
+  'config.run_logic.auto_transactions': AUTO_TRANSACTIONS_OPTIONS,
+  'config.run_logic.workload_model': WORKLOAD_MODEL_OPTIONS,
+  'config.browser.device_profile': BROWSER_DEVICE_PROFILE_OPTIONS,
+  'config.browser.orientation': BROWSER_ORIENTATION_OPTIONS,
+  'config.browser.engine': BROWSER_ENGINE_OPTIONS,
+  'config.browser.capture_screenshots': BROWSER_CAPTURE_SCREENSHOTS_OPTIONS,
+  'config.browser.download_resources': BROWSER_DOWNLOAD_RESOURCES_OPTIONS,
+  'config.browser.quic': BROWSER_QUIC_OPTIONS,
+  'config.browser_emulation.mode': BROWSER_EMULATION_MODE_OPTIONS,
 }
 
 const SELECT_OPTION_LABELS: ReadonlyMap<string, string> = new Map(

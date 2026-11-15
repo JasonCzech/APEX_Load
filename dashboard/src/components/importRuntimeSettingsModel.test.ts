@@ -1,6 +1,6 @@
 import { afterEach, describe, expect, it, vi } from 'vitest'
 import type { ScriptDefinition } from '../types/scripts'
-import { getCanonicalGroupForPath } from './runtime-settings/canonicalRuntimeTaxonomy'
+import { CANONICAL_RUNTIME_GROUPS, getCanonicalGroupForPath } from './runtime-settings/canonicalRuntimeTaxonomy'
 import { runtimeSettingEffects } from './importRuntimeSettingNotes'
 import { RUN_EVIDENCE_REDACTION_LABEL } from './runEvidenceRedactionCopy'
 import {
@@ -97,6 +97,9 @@ describe('importRuntimeSettingsModel', () => {
    'Errors, logging & diagnostics',
   ])
   expect(Object.keys(IMPORT_RUNTIME_GROUP_ID_BY_LABEL)).toEqual([...IMPORT_RUNTIME_GROUP_LABELS])
+  // Import review names its groups as the rail on every other surface does.
+  expect(IMPORT_RUNTIME_GROUP_LABELS).toEqual(CANONICAL_RUNTIME_GROUPS.map(group => group.label))
+  expect(Object.entries(IMPORT_RUNTIME_GROUP_ID_BY_LABEL)).toEqual(CANONICAL_RUNTIME_GROUPS.map(group => [group.label, group.id]))
   expect(resolveCanonicalRuntimeGroup('Run logic')).toBe('Run logic & pacing')
   expect(resolveCanonicalRuntimeGroup('Pacing')).toBe('Run logic & pacing')
   expect(resolveCanonicalRuntimeGroup('Think time')).toBe('Think time')

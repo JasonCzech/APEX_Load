@@ -1211,6 +1211,10 @@ describe('ScriptEditor', () => {
     await act(async () => {
       Array.from(container.querySelectorAll('button')).find(button => button.textContent?.includes('Web HTTP/HTML Compatibility'))?.dispatchEvent(new MouseEvent('click', { bubbles: true }))
     })
+    // Web HTTP/HTML compatibility points to the one proxy editor, on HTTP Transport > Proxy.
+    await act(async () => {
+      Array.from(container.querySelectorAll('button')).find(button => button.textContent?.includes('Open canonical Proxy settings'))?.dispatchEvent(new MouseEvent('click', { bubbles: true }))
+    })
     const proxyModeSelect = () => Array.from(container.querySelectorAll('select')).find(select =>
       Array.from(select.options).some(option => option.value === 'system' && option.textContent?.includes('environment proxy')),
     ) as HTMLSelectElement | undefined
@@ -1268,6 +1272,10 @@ describe('ScriptEditor', () => {
     })
     await act(async () => {
       Array.from(container.querySelectorAll('button')).find(button => button.textContent?.includes('Web HTTP/HTML Compatibility'))?.dispatchEvent(new MouseEvent('click', { bubbles: true }))
+    })
+    // Web HTTP/HTML compatibility points to the one proxy editor, on HTTP Transport > Proxy.
+    await act(async () => {
+      Array.from(container.querySelectorAll('button')).find(button => button.textContent?.includes('Open canonical Proxy settings'))?.dispatchEvent(new MouseEvent('click', { bubbles: true }))
     })
     const chooseMode = async (mode: string) => {
       const select = Array.from(container.querySelectorAll('select')).find(candidate =>
@@ -11671,6 +11679,11 @@ describe('ScriptEditor', () => {
     expect(container.textContent).toContain('Proxy Mode')
     expect(container.textContent).toContain('Bypass Hosts')
 
+    // The panel names the proxy settings and opens the one editor for them.
+    await act(async () => {
+      Array.from(container.querySelectorAll('button')).find(button => button.textContent?.includes('Open canonical Proxy settings'))?.dispatchEvent(new MouseEvent('click', { bubbles: true }))
+    })
+
     const proxyModeSelect = Array.from(container.querySelectorAll('select')).find(select =>
       Array.from(select.options).some(option => option.value === 'system' && option.textContent?.includes('environment proxy')),
     ) as HTMLSelectElement | undefined
@@ -15845,6 +15858,9 @@ describe('ScriptEditor', () => {
           compatibilityToggle.dispatchEvent(new MouseEvent('click', { bubbles: true }))
         })
       }
+      await act(async () => {
+        Array.from(container.querySelectorAll('button')).find(button => button.textContent?.includes('Open canonical Proxy settings'))?.dispatchEvent(new MouseEvent('click', { bubbles: true }))
+      })
 
       const proxyModeSelect = () => Array.from(container.querySelectorAll('select')).find(select =>
         Array.from(select.options).some(option => option.value === 'system' && option.textContent?.includes('environment proxy')),

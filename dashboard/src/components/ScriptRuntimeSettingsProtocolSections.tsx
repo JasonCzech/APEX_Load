@@ -5,13 +5,16 @@ import { RuntimeSectionIcon } from './RuntimeSectionIcon'
 import SecondsFromMillisecondsInput from './SecondsFromMillisecondsInput'
 import NetworkProfileRows from './runtimeTabs/NetworkProfileRows'
 import { effectiveNetworkSimulationMode } from './runtimeTabs/networkProfileModel'
-import { KeyValueMapField, SelectField, UnsupportedStoredValue } from './RuntimeConfigFieldControls'
+import { CredentialField, KeyValueMapField, SelectField, UnsupportedStoredValue } from './RuntimeConfigFieldControls'
+import { jmsProviderForProtocol } from './scriptEditorHelpers'
+import { JMS_MESSAGE_VPN_HELP } from './runtime-settings/protocolOverrideFieldSpecs'
 import {
   formatContentChecks,
   formatDFEChain,
   formatKeyValueLines,
   formatLineList,
   formatRuntimeDispositionLabel,
+  formatScriptProtocolLabel,
   parseContentChecks,
   parseDFEChain,
   parseKeyValueLines,
@@ -319,6 +322,113 @@ export function JavaHTTPRuntimeSection({ script, sectionIsActive, onSelectSectio
             addLabel="Add mapping"
             onChange={updateResponseMapping}
           />
+        </div>
+      )}
+    </div>
+  )
+}
+
+/**
+ * The JMS section (Solace, IBM MQ, Azure Service Bus): broker connection,
+ * TLS, destination defaults and connection properties. Every field writes the
+ * whole config.jms block through one patch that keeps the provider the
+ * protocol names.
+ */
+export function JmsRuntimeSection({ script, sectionIsActive, onSelectSection, onUpdateField }: RuntimeSettingsSectionProps) {
+  const jmsProvider = jmsProviderForProtocol(script.protocol)
+  const patchJms = (patch: Partial<NonNullable<ScriptDefinition['config']['jms']>>) => {
+    onUpdateField('config.jms', { ...script.config.jms, provider: jmsProvider || script.config.jms?.provider, ...patch })
+  }
+  return (
+    <div className={`settings-section ${sectionIsActive('jms') ? 'open' : ''}`}>
+      <button className="section-toggle" onClick={() => onSelectSection('jms')}>
+        <RuntimeSectionIcon section="jms" />
+        <span className="section-label">{formatScriptProtocolLabel(script.protocol)}</span>
+        <span className="section-summary">
+          {script.config.jms?.mock ? 'Mock broker' : script.config.jms?.broker_url ? 'Broker configured' : 'Not configured'}
+        </span>
+        <span className="chevron">{sectionIsActive('jms') ? '▾' : '▸'}</span>
+      </button>
+      {sectionIsActive('jms') && (
+        <div className="section-body">
+          <div className="settings-sub-group">
+            <h5>Connection</h5>
+            <div className="form-grid">
+              <label className="full-width"><span>{runtimeConfigFieldDisplayLabel('config.jms.broker_url')}</span>
+                <input value={script.config.jms?.broker_url || ''} placeholder="tcps://broker.example.com:55443"
+                  onChange={e => patchJms({ broker_url: e.target.value })} /></label>
+              <label><span>{runtimeConfigFieldDisplayLabel('config.jms.client_id')}</span>
+                <input value={script.config.jms?.client_id || ''} placeholder="apexload-{{fn.uuid()}}"
+                  onChange={e => patchJms({ client_id: e.target.value })} /></label>
+              {jmsProvider === 'solace' && (
+                <label><span>{runtimeConfigFieldDisplayLabel('config.jms.message_vpn')}</span>
+                  <input value={script.config.jms?.message_vpn || ''} placeholder="default"
+                    onChange={e => patchJms({ message_vpn: e.target.value })} />
+                  <small className="form-hint">{JMS_MESSAGE_VPN_HELP}</small></label>
+              )}
+              <label><span>{runtimeConfigFieldDisplayLabel('config.jms.username')}</span>
+                <input value={script.config.jms?.username || ''}
+                  onChange={e => patchJms({ username: e.target.value })} /></label>
+              <CredentialField label="Password" path="config.jms.password" value={script.config.jms?.password}
+                onChange={value => patchJms({ password: value })} />
+              <label className="checkbox-label">
+                {/* The JMS adapter treats an unset mock as off (real broker). */}
+                <input type="checkbox" checked={script.config.jms?.mock ?? false}
+                  onChange={e => patchJms({ mock: e.target.checked })} />
+                <span>{runtimeConfigFieldDisplayLabel('config.jms.mock')}</span>
+              </label>
+              <label><span>{runtimeConfigFieldDisplayLabel('config.jms.tls.ca_cert_secret')}</span>
+                <input autoComplete="off" spellCheck={false} value={script.config.jms?.tls?.ca_cert_secret || ''} placeholder="jms-broker-ca"
+                  onChange={e => patchJms({ tls: { ...script.config.jms?.tls, ca_cert_secret: e.target.value } })} /></label>
+              <label><span>{runtimeConfigFieldDisplayLabel('config.jms.tls.trust_store_ref')}</span>
+                <input value={script.config.jms?.tls?.trust_store_ref || ''} placeholder="truststore.jks"
+                  onChange={e => patchJms({ tls: { ...script.config.jms?.tls, trust_store_ref: e.target.value } })} /></label>
+              <label className="checkbox-label">
+                <input type="checkbox" checked={script.config.jms?.tls?.insecure_skip_verify ?? false}
+                  onChange={e => patchJms({ tls: { ...script.config.jms?.tls, insecure_skip_verify: e.target.checked } })} />
+                <span>{runtimeConfigFieldDisplayLabel('config.jms.tls.insecure_skip_verify')}</span>
+              </label>
+            </div>
+          </div>
+          <div className="settings-sub-group">
+            <h5>Defaults</h5>
+            <div className="form-grid">
+              <label><span>{runtimeConfigFieldDisplayLabel('config.jms.destination')}</span>
+                <input value={script.config.jms?.destination || ''} placeholder="orders.in"
+                  onChange={e => patchJms({ destination: e.target.value })} /></label>
+              <SelectField label="Destination type" path="config.jms.destination_type" value={script.config.jms?.destination_type} defaultValue="queue"
+                onChange={value => patchJms({ destination_type: value })} />
+              <label><span>{runtimeConfigFieldDisplayLabel('config.jms.reply_to')}</span>
+                <input value={script.config.jms?.reply_to || ''} placeholder="orders.reply"
+                  onChange={e => patchJms({ reply_to: e.target.value })} /></label>
+              {jmsProvider === 'servicebus' && (
+                <label><span>{runtimeConfigFieldDisplayLabel('config.jms.subscription')}</span>
+                  <input value={script.config.jms?.subscription || ''} placeholder="orders-workers"
+                    onChange={e => patchJms({ subscription: e.target.value })} /></label>
+              )}
+              <label><span>Timeout (s)</span>
+                <SecondsFromMillisecondsInput valueMs={script.config.jms?.timeout_ms} fallbackMs={5000}
+                  onChangeMs={value => patchJms({ timeout_ms: value ?? 0 })} /></label>
+              <SelectField label="Acknowledgement" path="config.jms.acknowledgement" value={script.config.jms?.acknowledgement} defaultValue="auto"
+                onChange={value => patchJms({ acknowledgement: value })} />
+              <SelectField label="Delivery mode" path="config.jms.delivery_mode" value={script.config.jms?.delivery_mode} defaultValue="persistent"
+                onChange={value => patchJms({ delivery_mode: value })} />
+            </div>
+          </div>
+          <KeyValueMapField
+            label="JMS connection properties"
+            path="config.jms.properties"
+            value={script.config.jms?.properties}
+            keyPlaceholder="Property name"
+            valuePlaceholder="Value"
+            addLabel="Add property"
+            onChange={properties => patchJms({ properties })}
+          />
+          <div className="parameter-empty-state" style={{ marginTop: 12 }}>
+            {jmsProvider === 'ibmmq'
+              ? 'IBM MQ supports mock replay only; real-mode validation fails closed until a governed MQI adapter is present.'
+              : `${formatScriptProtocolLabel(script.protocol)} real execution requires a build that includes its provider adapter; use mock replay for local shakeout.`}
+          </div>
         </div>
       )}
     </div>

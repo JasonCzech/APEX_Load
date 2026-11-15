@@ -116,6 +116,19 @@ describe('RuntimeSettingsGroupEditor canonical rail', () => {
     expect(scrolled.some(element => element.getAttribute('data-canonical-group') === 'security_proxy_auth' && element.tagName !== 'BUTTON')).toBe(true)
   })
 
+  it('clears a pinned pill once the user moves away, so coming back shows the derived group', () => {
+    mount({ groups: [{ name: 'Orders', scriptId: 'k1', protocol: 'kafka' }] })
+    const pill = (id: string) => container.querySelector<HTMLButtonElement>(`[data-testid="runtime-settings-canonical-group-${id}"]`)!
+    const tab = (label: string) => Array.from(container.querySelectorAll<HTMLButtonElement>('[role="tab"]')).find(button => (button.textContent || '').trim() === label)!
+    act(() => pill('security_proxy_auth').click())
+    expect(selectedTab()).toBe('Kafka')
+    expect(pill('security_proxy_auth').getAttribute('aria-pressed')).toBe('true')
+    act(() => tab('Summary').click())
+    act(() => tab('Kafka').click())
+    expect(pill('transport_connections').getAttribute('aria-pressed')).toBe('true')
+    expect(pill('security_proxy_auth').getAttribute('aria-pressed')).toBe('false')
+  })
+
   // Summary is the opening tab; the protocol tabs resolve every field through
   // the layered resolver, so each must read the row once, not once per field.
   it.each(['Summary', 'HTTP Transport', 'JMS', 'Kafka', 'gRPC'])('reads the row once per render however many paths it lists (%s)', (tabLabel) => {
