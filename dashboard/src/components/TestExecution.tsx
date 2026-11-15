@@ -33,7 +33,6 @@ import { useExecutionViewState } from './useExecutionViewState'
 import TestExecutionCharts from './TestExecutionCharts'
 import TestExecutionHeroMetrics from './TestExecutionHeroMetrics'
 import TestExecutionLiveControls from './TestExecutionLiveControls'
-import TestExecutionInputsCard from './TestExecutionInputsCard'
 import TestExecutionManifestCard from './TestExecutionManifestCard'
 import TestExecutionScenarioOverview from './TestExecutionScenarioOverview'
 import GenerateReportModal from './GenerateReportModal'
@@ -79,6 +78,19 @@ const TestExecutionArchive = lazy(() => import('./TestExecutionArchive'))
 const ReportComposer = lazy(() => import('./ReportComposer'))
 // Connection health is one optional workspace panel: it loads when shown.
 const TestExecutionConnectionHealth = lazy(() => import('./TestExecutionConnectionHealth'))
+// The Inputs card brings the inputs panel, its data-source editors and the run
+// inputs dialog; it loads when the card is shown.
+const TestExecutionInputsCard = lazy(() => import('./TestExecutionInputsCard'))
+
+function LazyTestExecutionInputsCard(props: { testId: string; status: string; canManage: boolean }) {
+  return (
+    <LazyLoadBoundary title="Run inputs could not be loaded.">
+      <Suspense fallback={<LoadingState what="run inputs" inline />}>
+        <TestExecutionInputsCard {...props} />
+      </Suspense>
+    </LazyLoadBoundary>
+  )
+}
 
 const GROUP_COLORS = [
   'var(--chart-1)', 'var(--chart-2)', 'var(--chart-3)',
@@ -734,7 +746,7 @@ export default function TestExecution({
       category: 'Run Overview',
       description: 'The data and parameter values each group runs with, and where each came from.',
       defaultWidth: 'full',
-      render: () => <TestExecutionInputsCard testId={testId} status={test.status} canManage={canManageTests} />,
+      render: () => <LazyTestExecutionInputsCard testId={testId} status={test.status} canManage={canManageTests} />,
     },
     ...(showLiveControls ? [liveControlsCard] : []),
     {
@@ -1120,7 +1132,7 @@ export default function TestExecution({
       category: 'Evidence',
       description: 'The data and parameter values each group runs with, and where each came from.',
       defaultWidth: 'full',
-      render: () => <TestExecutionInputsCard testId={testId} status={test.status} canManage={canManageTests} />,
+      render: () => <LazyTestExecutionInputsCard testId={testId} status={test.status} canManage={canManageTests} />,
     },
     {
       id: 'infrastructure',

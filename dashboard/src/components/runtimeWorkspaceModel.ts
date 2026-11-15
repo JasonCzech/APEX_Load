@@ -3,7 +3,8 @@ import type { RuntimeSettingsSectionId } from './scriptEditorRuntimeSettingsMode
 import { getCanonicalGroupForSection, type CanonicalRuntimeGroupId } from './runtime-settings/canonicalRuntimeTaxonomy'
 import { runtimeConfigGroupLabel } from '../types/generated/runtimeConfigCatalog'
 import { effectiveThinkTimeMode } from './thinkTimeConfig'
-import { formatMillisecondsRangeWithHint, formatMillisecondsWithHint, formatThinkTimeMean } from './runtimeTiming'
+
+export { effectiveThinkTimeLabel } from './thinkTimeConfig'
 
 /** The engine caps an exponential think-time draw at this multiple of max_ms. */
 export const EXPONENTIAL_THINK_TIME_CAP_FACTOR = 4
@@ -152,15 +153,6 @@ export function runtimeTimingIssueEntries(config: ScriptConfig): RuntimeTimingIs
   if (!think?.ignore && (think?.max_ms ?? 0) > 0 && (think?.max_ms ?? 0) < (think?.min_ms ?? 0)) push('think', thinkIsExponential ? 'Cap base must be at least the minimum think time.' : 'Maximum think time must be at least the minimum think time.')
   if (thinkMode === 'random_percentage' && think && ((think.min_percent ?? 0) < 0 || (think.max_percent ?? 0) > 10000 || (think.max_percent ?? 0) < (think.min_percent ?? 0))) push('think', 'Think-time percentages must satisfy 0 ≤ minimum ≤ maximum ≤ 10000.')
   return issues
-}
-
-export function effectiveThinkTimeLabel(config: ScriptConfig): string {
-  const think = config.think_time
-  // The mode the engine samples: an empty, none or unknown type runs no delay.
-  const effectiveType = effectiveThinkTimeMode(think)
-  if (!think || think.ignore || effectiveType === 'none') return 'No think-time delay'
-  const base = effectiveType === 'random_percentage' ? `${think.min_percent ?? 0}–${think.max_percent ?? 0}% of recorded action delays` : effectiveType === 'recorded' ? 'Recorded action delays' : effectiveType === 'uniform' ? `Uniform · ${formatMillisecondsRangeWithHint(think.min_ms, think.max_ms)}` : formatThinkTimeMean(effectiveType, think?.mean_ms)
-  return `${base} × ${think?.multiplier || 1}${think?.limit_ms ? `, capped at ${formatMillisecondsWithHint(think.limit_ms)}` : ''}`
 }
 
 export const RUNTIME_SEARCH_TERMS: Partial<Record<RuntimeSettingsSectionId, string>> = {

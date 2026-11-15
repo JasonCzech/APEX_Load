@@ -266,20 +266,53 @@ const mib = (value) => value * 1024 * 1024
 // execution route guard to 520 KiB gzip (~2% headroom each); per-asset, CSS
 // gzip, the Initial shell and Scripts route guards and every forbidden asset
 // stay unchanged.
+//
+// 2026-11-15 Parameters and data remediation (PR #377). Merged without the
+// bundle check, it measured (e948f1f27) a 665.58 KiB gzip Test execution
+// route that imported the shell entry and vendor-virtual, a 252.24 KiB
+// Scripts route, ScriptEditor at 266.25 KiB gzip, and aggregate JS of
+// 10,999,456 B / 3,187,026 B gzip and CSS of 208.83 KiB gzip. The route and
+// per-asset regressions were fixed rather than budgeted:
+// - The execution route's Inputs card (the inputs panel with its data-source
+//   editors, shared assets page, import dropzone and the run inputs dialog)
+//   loads when the card is shown. Its import dropzone reached the desktop
+//   drop modules the shell also holds, so the route had imported the entry.
+// - The live tables panel loads the row grid (and vendor-virtual) only for a
+//   requested preview.
+// - The run manifest formats a selection strategy from dataSelectionStrategy.ts
+//   instead of the binding model and its script data-usage scanning; run
+//   payloads check parameter patches with parameterPatch.ts instead of the
+//   inputs model and the parameter catalog; the runtime summaries' think-time
+//   label lives in thinkTimeConfig.ts.
+// - The Scripts library loads the shared assets dialog on use.
+// - ScriptEditor loads the Data and parameters document
+//   (ScriptEditorParameterDataDialog.tsx, with the dataset workspace and the
+//   allocation preview) on demand, preloading it on mount like Runtime
+//   Settings, and the move-to-data-pool dialog on use.
+// The fixed build measures Initial shell 206.20 KiB, Scripts route 194.22 KiB
+// and Test execution route 517.96 KiB gzip (518.30 KiB at 860c6d2ec), and
+// ScriptEditor 886.94 KiB raw / 254.82 KiB gzip. What remains over is
+// shipped feature code in deferred chunks, which the totals count: aggregate
+// JS 11,034,797 B (10.52 MiB) raw / 3,203,655 B (3.06 MiB) gzip against
+// 10,873,979 B / 3,143,195 B at 860c6d2ec, and CSS 1131.72 KiB raw /
+// 208.05 KiB gzip (207.68 KiB at 860c6d2ec). Move aggregate JS to 10.75 MiB
+// raw / 3.12 MiB gzip and the aggregate CSS gzip total to 212 KiB (~2%
+// headroom); per-asset, CSS raw and every route and startup guard stay
+// unchanged.
 export const DEFAULT_BUNDLE_BUDGETS = Object.freeze({
   '.js': Object.freeze({
     label: 'JavaScript',
     maxAssetBytes: kib(955),
     maxAssetGzipBytes: kib(260),
-    maxTotalBytes: mib(10.5),
-    maxTotalGzipBytes: mib(3.03),
+    maxTotalBytes: mib(10.75),
+    maxTotalGzipBytes: mib(3.12),
   }),
   '.css': Object.freeze({
     label: 'CSS',
     maxAssetBytes: kib(236),
     maxAssetGzipBytes: kib(38),
     maxTotalBytes: kib(1150),
-    maxTotalGzipBytes: kib(208),
+    maxTotalGzipBytes: kib(212),
   }),
 })
 

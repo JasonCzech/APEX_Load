@@ -1,7 +1,7 @@
 // @vitest-environment jsdom
 import { act } from 'react'
 import { createRoot, type Root } from 'react-dom/client'
-import { afterEach, beforeEach, expect, it, vi } from 'vitest'
+import { afterEach, beforeAll, beforeEach, expect, it, vi } from 'vitest'
 import LiveTablesPanel, { type LiveTableSummary } from './LiveTablesPanel'
 const { request, apiFetch, downloadBlob } = vi.hoisted(() => ({ request: vi.fn(), apiFetch: vi.fn(), downloadBlob: vi.fn() }))
 const socket = vi.hoisted(() => ({ state: 'connected', options: {} as { onOpen?: () => void; onMessage?: (message: { type: string; test_id?: string; event_index?: number }) => void } }))
@@ -9,6 +9,9 @@ vi.mock('../hooks/useWebSocket', () => ({ useWebSocket: (options: typeof socket.
 vi.mock('../hooks/apiClient', () => ({ request, apiFetch }))
 vi.mock('../utils/fileUtils', () => ({ downloadBlob }))
 let container: HTMLDivElement; let root: Root
+// The panel loads the row grid on demand. Load it up front so a preview shows
+// its rows after one act, whatever test runs first.
+beforeAll(async () => { await import('./ux/DataRowGrid') })
 const table: LiveTableSummary = { id: 't', alias: 'customers', profile: 'native_queue', durability: 'memory', state: 'running', revision: 1, counts: { available: 2, leased: 1 } }
 beforeEach(() => { vi.useFakeTimers(); socket.state = 'connected'; request.mockReset(); apiFetch.mockReset(); downloadBlob.mockReset(); container = document.createElement('div'); document.body.appendChild(container); root = createRoot(container) })
 afterEach(async () => { await act(async () => root.unmount()); container.remove(); vi.useRealTimers() })

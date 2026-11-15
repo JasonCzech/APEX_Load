@@ -583,11 +583,12 @@ function heldDebugSession(revision = '10', value = 'held-value') {
     } } }
 }
 
-// The editor loads the Runtime Settings document on demand. Load the module up
-// front so a test that opens the tab sees the document after one act, whatever
-// test runs first.
+// The editor loads the Runtime Settings and Data and parameters documents on
+// demand. Load the modules up front so a test that opens either tab sees the
+// document after one act, whatever test runs first.
 beforeAll(async () => {
   await import('./ScriptRuntimeSettingsView')
+  await import('./ScriptEditorParameterDataDialog')
 })
 
 describe('ScriptEditor', () => {

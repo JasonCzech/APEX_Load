@@ -27,7 +27,6 @@ import type { ScriptsBuilderCategory, ScriptsBuilderWorkflow, ScriptsPageStep, S
 import type { ScriptImportLauncherDescriptor } from '../scriptImportLaunchers'
 import { getErrorMessage } from '../utils/errorUtils'
 import { useHasTopbarContributionProvider, useTopbarContribution } from '../hooks/TopbarContributionProvider'
-import SharedAssetsDialog from './SharedAssetsDialog'
 import StoredScriptSecretBindingsDialog from './StoredScriptSecretBindingsDialog'
 import { requestSettingsFocus } from './settingsSectionLayout'
 import {
@@ -49,6 +48,9 @@ function isHostedDesktopSurface(): boolean {
 }
 
 const GitHubSyncModal = lazy(() => import('./GitHubSyncModal'))
+// The shared assets dialog (secrets, data pools and live tables, with the row
+// grid) opens only from a script's secret status, so it loads on use.
+const SharedAssetsDialog = lazy(() => import('./SharedAssetsDialog'))
 
 interface Props {
   onScriptSaved?: (script: StoredScript, handoff?: { keepAuthoringOpen: true }) => void
@@ -1525,11 +1527,15 @@ export default function ScriptsPage({ onScriptSaved, initialCreateWorkflow, appl
           />
         </Suspense>
       )}
-      {sharedSecretsFor && <SharedAssetsDialog projectId={sharedSecretsFor.projectId} section="secrets" onClose={() => {
-        setSharedSecretsFor(null)
-        // Back in the library: the script's secrets as they are now.
-        retryScriptSecretStatus(sharedSecretsFor.script)
-      }} />}
+      {sharedSecretsFor && (
+        <Suspense fallback={null}>
+          <SharedAssetsDialog projectId={sharedSecretsFor.projectId} section="secrets" onClose={() => {
+            setSharedSecretsFor(null)
+            // Back in the library: the script's secrets as they are now.
+            retryScriptSecretStatus(sharedSecretsFor.script)
+          }} />
+        </Suspense>
+      )}
       {secretDialogScript?.script && activeProjectId && (
         <StoredScriptSecretBindingsDialog key={`${activeProjectId}:${secretDialogScript.id}`}
           stored={secretDialogScript} projectId={activeProjectId} canCreateSecrets={canManageScripts}
