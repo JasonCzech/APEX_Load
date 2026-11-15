@@ -1545,6 +1545,9 @@ UpdateValueOn=Each Iteration
 	assertReviewSection(t, result.ReviewSections, "runtime_settings_parity", "info", "Executed: HTTP / Timeouts, redirects, and connection reuse [default.cfg]")
 	assertReviewSection(t, result.ReviewSections, "runtime_settings_migration_readiness", "info", "Score: 100%")
 	assertRepairSuggestion(t, result.RepairSuggestions, "runtime", "info", "Review preserved runtime settings")
+	// Section titles are sentence case like every other dashboard label.
+	assertReviewSectionTitle(t, result.ReviewSections, "runtime_settings_parity", "Runtime settings parity")
+	assertReviewSectionTitle(t, result.ReviewSections, "runtime_settings_migration_readiness", "Runtime settings coverage")
 	if got := result.Summary["project_file"]; got != "Demo.usr" {
 		t.Fatalf("summary.project_file = %#v, want Demo.usr", got)
 	}
@@ -6512,6 +6515,26 @@ func assertRepairSuggestionActionContains(t *testing.T, suggestions any, wantCat
 		}
 	}
 	t.Fatalf("repair_suggestions = %#v, want category=%q title=%q with action containing %q", suggestions, wantCategory, wantTitle, wantActionPart)
+}
+
+func assertReviewSectionTitle(t *testing.T, sections any, wantKey string, wantTitle string) {
+	t.Helper()
+
+	value := reflect.ValueOf(sections)
+	if value.Kind() != reflect.Slice {
+		t.Fatalf("review sections = %#v, want slice", sections)
+	}
+	for i := 0; i < value.Len(); i++ {
+		section := value.Index(i)
+		if key := section.FieldByName("Key"); !key.IsValid() || key.String() != wantKey {
+			continue
+		}
+		if title := section.FieldByName("Title"); title.String() != wantTitle {
+			t.Fatalf("review section %s title = %q, want %q", wantKey, title.String(), wantTitle)
+		}
+		return
+	}
+	t.Fatalf("review section %s not found in %#v", wantKey, sections)
 }
 
 func assertReviewSection(t *testing.T, sections any, wantKey string, wantSeverity string, wantItem string) {

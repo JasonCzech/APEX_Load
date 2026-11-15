@@ -207,7 +207,7 @@ function readinessArchiveResult(script: Record<string, unknown>, extra: Record<s
     warnings: [LEGACY_TLS_WARNING, LEGACY_TLS_WARNING, ASSERTION_WARNING],
     review_sections: [
       { key: 'warnings', title: 'Conversion Warnings', severity: 'warning', summary: 'Review converter warnings.', items: [LEGACY_TLS_WARNING, LEGACY_TLS_WARNING, ASSERTION_WARNING] },
-      { key: 'runtime_settings_parity', title: 'Runtime Settings Parity', severity: 'warning', summary: 'One runtime setting differs.', items: ['Partial: Logging'] },
+      { key: 'runtime_settings_parity', title: 'Runtime settings parity', severity: 'warning', summary: 'One runtime setting differs.', items: ['Partial: Logging'] },
       { key: 'detected_protocol', title: 'Detected Source Protocol', severity: 'warning', summary: 'Web HTTP/HTML', items: ['Conflict: none'] },
       { key: 'preserved_metadata', title: 'Preserved Source Metadata', severity: 'info', summary: 'Kept.', items: ['Project file: Shop.usr'] },
     ],
