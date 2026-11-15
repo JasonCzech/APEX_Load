@@ -313,11 +313,11 @@ export function isExchangeCaptureApplicable(protocol?: string): boolean {
   return protocols.includes(runtimeProtocolFamily(protocol))
 }
 
-// config.base_url's catalog protocols (pkg/dsl protoBaseURL): the adapters
-// that target it. Messaging, database, network, Appium and Java VUser scripts
-// have none, and the server drops a base URL override for them
-// (fieldApplicableForProtocol("base_url")).
-const BASE_URL_PROTOCOLS: ReadonlySet<string> = new Set(['http', 'soap', 'java_http', 'websocket', 'grpc', 'browser'])
+// config.base_url's catalog protocols (pkg/dsl protoBaseURL), by protocol
+// family: the adapters that target it. Messaging, database, network, Appium
+// and Java VUser scripts have none, and the server drops a base URL override
+// for them (fieldApplicableForProtocol("base_url")).
+const BASE_URL_PROTOCOLS: ReadonlySet<string> = new Set((runtimeConfigField('config.base_url')?.protocols ?? []).map(protocol => runtimeProtocolFamily(protocol)))
 
 /**
  * Whether a base URL override applies to a script protocol, as the catalog
