@@ -1629,13 +1629,16 @@ func dropUnresolvedRuntimeSentinels(req *CreateScenarioRequest, existing *Stored
 			return row
 		}
 		// A v1 row would let its section replace the script's credentials
-		// with the cleared leaf, so it becomes a partial row listing the
-		// settings it sets; either way the unresolved paths stop being
-		// listed and the script's own values apply.
+		// with the cleared leaf, so it becomes a partial row listing what
+		// the v1 row overrides (each whole section, which
+		// overrideFieldsWithoutPaths expands to every path below it but
+		// the unresolved ones, so the row still resets what its sections
+		// reset); either way the unresolved paths stop being listed and
+		// the script's own values apply there.
 		fields := reconciled.OverrideFields
 		convertedV1 := len(fields) == 0
 		if convertedV1 {
-			fields = setOverrideFieldPaths(reconciled, effectiveLegacyOverrideFields(reconciled))
+			fields = effectiveLegacyOverrideFields(reconciled)
 		} else if normalized, err := normalizeRuntimeOverrideFields(fields); err == nil {
 			fields = normalized
 		}
@@ -1655,7 +1658,7 @@ func dropUnresolvedRuntimeSentinels(req *CreateScenarioRequest, existing *Stored
 		}
 		note := fmt.Sprintf("%s: masked credential %s was not imported; re-enter it", owner, strings.Join(report.unresolved, ", "))
 		if convertedV1 && reconciled != nil {
-			note += ". The row's other settings were imported as the settings it sets; the ones it left empty now come from the script"
+			note += ". The row's other settings were imported, and the rest of each section it replaced is still reset; the script's own value applies only where the credential was"
 		}
 		if len(lists) > 0 {
 			// A list element cannot be left out on its own, so the list's
@@ -1670,67 +1673,6 @@ func dropUnresolvedRuntimeSentinels(req *CreateScenarioRequest, existing *Stored
 		req.Groups[i].RuntimeSettings = drop(req.Groups[i].RuntimeSettings, existingGroupRuntime(existing, req.Groups, i), runtimeReconcileGroupOwner(req.Groups[i].Name, i))
 	}
 	return notes
-}
-
-// setOverrideFieldPaths narrows the whole sections a v1 row overrides
-// (fields, from effectiveLegacyOverrideFields) to the paths the row sets in
-// them: non-zero leaves, non-nil pointers, non-empty maps and lists, so a
-// converted row lists what it says instead of every path of each section. A
-// section the row gives no value in at all stays listed whole (it reset that
-// section). Fields that are not sections pass through.
-func setOverrideFieldPaths(row *RuntimeSettingsOverride, fields []string) []string {
-	cfg := reflect.ValueOf(overrideToScriptConfig(row))
-	out := make([]string, 0, len(fields))
-	var walk func(field string, value reflect.Value) []string
-	walk = func(field string, value reflect.Value) []string {
-		var set []string
-		for i := 0; i < value.NumField(); i++ {
-			sf := value.Type().Field(i)
-			tag := jsonTagName(sf)
-			if sf.PkgPath != "" || tag == "" {
-				continue
-			}
-			child := field + "." + tag
-			if _, err := normalizeRuntimeOverrideFields([]string{child}); err != nil {
-				continue
-			}
-			leaf := value.Field(i)
-			if leaf.Kind() == reflect.Pointer {
-				if leaf.IsNil() {
-					continue
-				}
-				if leaf.Elem().Kind() != reflect.Struct {
-					set = append(set, child)
-					continue
-				}
-				leaf = leaf.Elem()
-			}
-			if leaf.Kind() == reflect.Struct {
-				set = append(set, walk(child, leaf)...)
-				continue
-			}
-			if !leaf.IsZero() {
-				set = append(set, child)
-			}
-		}
-		return set
-	}
-	for _, field := range fields {
-		value := configFieldValue(cfg, field)
-		for value.IsValid() && value.Kind() == reflect.Pointer && !value.IsNil() {
-			value = value.Elem()
-		}
-		if field == "env" || strings.HasPrefix(field, "java_vuser") || !value.IsValid() || value.Kind() != reflect.Struct {
-			out = append(out, field)
-			continue
-		}
-		if set := walk(field, value); len(set) > 0 {
-			out = append(out, set...)
-			continue
-		}
-		out = append(out, field)
-	}
-	return out
 }
 
 // overrideFieldsWithoutPaths returns fields with every reconcile report path
