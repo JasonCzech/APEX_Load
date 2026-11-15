@@ -182,47 +182,14 @@ function normalizeOptionalString(value: unknown): string | undefined {
   return normalized || undefined
 }
 
-export function inferDelimiter(source: DataSourceConfig): string {
-  const detected = detectInlineDataDelimiter(source.inline_data || '')
-  const rawDelimiter = source.delimiter || ''
-  const delimiter = rawDelimiter === '\t' ? '\t' : rawDelimiter.trim()
-  if (delimiter.length > 0) {
-    const normalized = delimiter.toLowerCase()
-    if (normalized === 'auto') return detected || (source.type === 'dat' ? '\t' : ',')
-    if (delimiter === '\t' || delimiter === '\\t' || normalized === 'tab') return '\t'
-    if (normalized === 'comma') return ','
-    if (delimiter === ',' && detected === '\t') return '\t'
-    return delimiter
-  }
-  return detected || (source.type === 'dat' ? '\t' : ',')
-}
-
-export function detectInlineDataDelimiter(raw: string): string | null {
-  const lines = raw.split(/\r?\n/).map(line => line.trim()).filter(Boolean).slice(0, 20)
-  if (lines.length === 0) return null
-
-  const score = (delimiter: string) => lines.reduce((total, line) => {
-    const count = line.split(delimiter).length - 1
-    return total + (count > 0 ? count + 1 : 0)
-  }, 0)
-
-  const commaScore = score(',')
-  const tabScore = score('\t')
-  if (tabScore === 0 && commaScore === 0) return null
-  if (tabScore > commaScore) return '\t'
-  return ','
-}
-
-export function summarizeInlineData(source: DataSourceConfig): { rows: number; columns: number } {
-  const raw = source.inline_data || ''
-  if (!raw.trim()) return { rows: 0, columns: 0 }
-  const lines = raw.split(/\r?\n/).filter(line => line.trim().length > 0)
-  if (lines.length === 0) return { rows: 0, columns: 0 }
-  const delimiter = inferDelimiter(source)
-  const width = lines.reduce((max, line) => Math.max(max, line.split(delimiter).length), 0)
-  const dataRows = source.first_row_header === false ? lines.length : Math.max(lines.length - 1, 0)
-  return { rows: dataRows, columns: width }
-}
+export {
+  detectInlineDataDelimiter,
+  parseInlineData,
+  resolveInlineDataDelimiter as inferDelimiter,
+  stringifyInlineData,
+  summarizeInlineData,
+  validateInlineData,
+} from './inlineDataCodec'
 
 export function countUniqueColumnValues(
   parsed: { columns: string[]; rows: string[][] } | null | undefined,
@@ -237,103 +204,6 @@ export function countUniqueColumnValues(
     seen.add(values.join(''))
   }
   return seen.size
-}
-
-export function parseInlineData(source: DataSourceConfig): { columns: string[]; rows: string[][] } {
-  const raw = source.inline_data || ''
-  const delimiter = inferDelimiter(source)
-  const lines = raw.split(/\r?\n/).filter(line => line.trim().length > 0)
-  if (lines.length === 0) {
-    const fallbackCols = source.columns && source.columns.length > 0 ? [...source.columns] : ['col_1']
-    return { columns: fallbackCols, rows: [] }
-  }
-
-  const split = (line: string) => line.split(delimiter).map(value => value.trim())
-  if (source.first_row_header !== false) {
-    const header = split(lines[0]).filter(Boolean)
-    const columns = header.length > 0 ? header : ['col_1']
-    const rows = lines.slice(1).map(line => {
-      const parts = split(line)
-      const normalized = [...parts]
-      while (normalized.length < columns.length) normalized.push('')
-      return normalized.slice(0, columns.length)
-    })
-    return { columns, rows }
-  }
-
-  const declared = source.columns && source.columns.length > 0 ? [...source.columns] : []
-  const inferredWidth = lines.reduce((max, line) => Math.max(max, split(line).length), 0)
-  const width = Math.max(declared.length, inferredWidth, 1)
-  const columns = declared.length > 0 ? declared : Array.from({ length: width }, (_, i) => `col_${i + 1}`)
-  const rows = lines.map(line => {
-    const parts = split(line)
-    const normalized = [...parts]
-    while (normalized.length < columns.length) normalized.push('')
-    return normalized.slice(0, columns.length)
-  })
-  return { columns, rows }
-}
-
-export function stringifyInlineData(source: DataSourceConfig, columns: string[], rows: string[][]): string {
-  const delimiter = inferDelimiter(source)
-  const escaped = (value: string) => {
-    if (value.includes('"') || value.includes('\n') || value.includes(delimiter)) {
-      return `"${value.replace(/"/g, '""')}"`
-    }
-    return value
-  }
-  const normalizedRows = rows
-    .map(row => columns.map((_, idx) => escaped((row[idx] || '').trim())))
-    .map(row => row.join(delimiter))
-
-  if (source.first_row_header !== false) {
-    return [columns.map(escaped).join(delimiter), ...normalizedRows].join('\n')
-  }
-  return normalizedRows.join('\n')
-}
-
-export function validateInlineData(source: DataSourceConfig): string[] {
-  const warnings: string[] = []
-  const raw = source.inline_data || ''
-  const delimiter = inferDelimiter(source)
-  const lines = raw.split(/\r?\n/).filter(line => line.trim().length > 0)
-  const split = (line: string) => line.split(delimiter)
-  const { columns } = parseInlineData(source)
-
-  if (source.first_row_header !== false) {
-    const emptyHeaders = columns.filter(name => !name.trim()).length
-    if (emptyHeaders > 0) {
-      warnings.push(`Header row has ${emptyHeaders} empty column name${emptyHeaders > 1 ? 's' : ''}.`)
-    }
-
-    const seen = new Set<string>()
-    const duplicates = new Set<string>()
-    columns.forEach(name => {
-      const key = name.trim().toLowerCase()
-      if (!key) return
-      if (seen.has(key)) duplicates.add(name.trim())
-      seen.add(key)
-    })
-    if (duplicates.size > 0) {
-      warnings.push(`Duplicate header name(s): ${Array.from(duplicates).join(', ')}.`)
-    }
-  }
-
-  const expectedWidth = columns.length
-  if (expectedWidth > 0 && lines.length > 0) {
-    const startIdx = source.first_row_header !== false ? 1 : 0
-    const badRows: number[] = []
-    for (let i = startIdx; i < lines.length; i++) {
-      if (split(lines[i]).length !== expectedWidth) badRows.push(i + 1)
-    }
-    if (badRows.length > 0) {
-      warnings.push(
-        `Row width mismatch on line${badRows.length > 1 ? 's' : ''} ${badRows.slice(0, 6).join(', ')}${badRows.length > 6 ? ', ...' : ''}. Expected ${expectedWidth} value${expectedWidth === 1 ? '' : 's'} per row.`,
-      )
-    }
-  }
-
-  return warnings
 }
 
 export function normalizeHeaders(columns: string[]): string[] {

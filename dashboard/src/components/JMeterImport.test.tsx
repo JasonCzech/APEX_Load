@@ -20,6 +20,7 @@ const apiMock = {
   migrateImportSecrets: vi.fn(),
   discardImportSecretSession: vi.fn(),
   applyImportParameterization: vi.fn(),
+  uploadImportAsset: vi.fn(),
   createScenarioDraft: vi.fn(),
   repairJMeterBatch: vi.fn(),
 }
@@ -114,6 +115,24 @@ describe('JMeterImport', () => {
     apiMock.createProjectSecrets.mockResolvedValue({ project_id: 'project-1', secrets: [], count: 0 })
     apiMock.migrateImportSecrets.mockResolvedValue({ project_id: 'project-1', secrets: [], count: 0 })
     apiMock.discardImportSecretSession.mockResolvedValue(undefined)
+    apiMock.uploadImportAsset.mockResolvedValue({
+      import_id: 'jmeter-import',
+      name: 'upload_doc',
+      file_name: 'payload.bin',
+      content_type: 'application/octet-stream',
+      size_bytes: 3,
+      sha256: 'abc123',
+      storage_ref: 'file:///tmp/payload.bin',
+      data_source: {
+        name: 'upload_doc',
+        type: 'file',
+        file_name: 'payload.bin',
+        content_type: 'application/octet-stream',
+        storage_ref: 'file:///tmp/payload.bin',
+        strategy: 'sequential',
+      },
+      uploaded_at: '2026-06-22T00:00:00Z',
+    })
     apiMock.applyImportParameterization.mockImplementation(async ({ script }: { script: { actions?: Array<{ target?: string }> } }) => ({
       script: { ...script, actions: (script.actions || []).map(action => ({ ...action, target: `${action.target}?parameterized=true` })) },
       diffs: [],
@@ -689,6 +708,152 @@ describe('JMeterImport', () => {
     expect(onEdit).not.toHaveBeenCalled()
   })
 
+  it('renders ImportFileAssets for single-script JMeter imports with missing file sources and hides it for batch drafts', async () => {
+    const fileScript = {
+      name: 'JMeter_Upload',
+      version: '1.0.0',
+      protocol: 'http',
+      config: { base_url: 'https://api.example.test' },
+      actions: [{
+        name: 'Upload',
+        type: 'request',
+        method: 'POST',
+        target: '/upload',
+        body: '{{file.upload_doc}}',
+      }],
+      data_sources: [{
+        name: 'upload_doc',
+        type: 'file',
+        file_name: 'payload.bin',
+        content_type: 'application/octet-stream',
+        inline_data: '[APEXLOAD_IMPORT_FILE_PLACEHOLDER]',
+        encoding: 'text',
+        strategy: 'sequential',
+      }],
+    }
+    const baseStats = {
+      thread_groups: 1,
+      samplers: 1,
+      total_samplers: 1,
+      skipped_samplers: 0,
+      converted_actions: 1,
+      headers: 0,
+      variables: 0,
+      csv_sources: 0,
+      assertions: 0,
+      timers: 0,
+      unsupported: 0,
+    }
+
+    apiMock.validateJMeterImport.mockResolvedValueOnce({
+      scripts: [fileScript],
+      script: fileScript,
+      warnings: [],
+      unsupported_elements: [],
+      assumptions: [],
+      review_sections: [],
+      repair_suggestions: [],
+      stats: baseStats,
+      summary: { file_name: 'upload.jmx' },
+      secret_binding_requirements: [],
+    })
+    apiMock.saveJMeterImport.mockResolvedValueOnce({
+      count: 1,
+      scripts: [{
+        id: 'jmeter-upload-saved',
+        name: fileScript.name,
+        protocol: 'http',
+        version: '1.0.0',
+        created_at: '2026-05-17T00:00:00Z',
+      }],
+    })
+
+    await act(async () => root.render(<JMeterImport projectId="project-1" />))
+    await flushPromises()
+    const jmxInput = container.querySelector<HTMLInputElement>('input[type="file"]')!
+    await act(async () => {
+      Object.defineProperty(jmxInput, 'files', {
+        configurable: true,
+        value: [new File(['<jmeterTestPlan />'], 'upload.jmx', { type: 'application/xml' })],
+      })
+      jmxInput.dispatchEvent(new Event('change', { bubbles: true }))
+    })
+    const validateButton = Array.from(container.querySelectorAll<HTMLButtonElement>('button'))
+      .find(button => button.textContent?.includes('Validate Only'))!
+    await act(async () => validateButton.click())
+    await flushPromises()
+
+    const dataTab = Array.from(container.querySelectorAll<HTMLButtonElement>('[role="tab"]'))
+      .find(tab => tab.textContent?.includes('Data'))
+    if (dataTab) {
+      await act(async () => dataTab.click())
+    }
+    const assetInput = container.querySelector<HTMLInputElement>('input[aria-label="Upload asset for upload_doc"]')
+    expect(assetInput).toBeTruthy()
+    const payloadFile = new File(['abc'], 'payload.bin', { type: 'application/octet-stream' })
+    Object.defineProperty(assetInput!, 'files', { configurable: true, value: [payloadFile] })
+    await act(async () => {
+      assetInput!.dispatchEvent(new Event('change', { bubbles: true }))
+    })
+    await flushPromises()
+
+    expect(apiMock.uploadImportAsset).toHaveBeenCalledWith(expect.any(String), payloadFile, expect.objectContaining({
+      project_id: 'project-1',
+      name: 'upload_doc',
+      content_type: 'application/octet-stream',
+    }))
+    expect(container.textContent).toContain('1/1 ready')
+    expect(container.textContent).toContain('file:///tmp/payload.bin')
+
+    const saveButton = Array.from(container.querySelectorAll<HTMLButtonElement>('button'))
+      .find(button => button.textContent?.includes('Save 1 draft'))!
+    await act(async () => saveButton.click())
+    await flushPromises()
+
+    expect(apiMock.saveJMeterImport).toHaveBeenCalledWith(expect.objectContaining({
+      scripts: [expect.objectContaining({
+        data_sources: [expect.objectContaining({
+          name: 'upload_doc',
+          storage_ref: 'file:///tmp/payload.bin',
+        })],
+      })],
+    }))
+    expect(container.querySelector('.sample-import-assets')).toBeNull()
+
+    // Batch JMeter drafts omit client-side ImportFileAssets uploads.
+    apiMock.validateJMeterImport.mockResolvedValueOnce({
+      batch: { id: 'batch-1', revision: 'rev-1' },
+      scripts: [fileScript],
+      script: fileScript,
+      warnings: [],
+      unsupported_elements: [],
+      assumptions: [],
+      review_sections: [],
+      repair_suggestions: [],
+      stats: baseStats,
+      summary: { file_name: 'batch-upload.jmx' },
+      secret_binding_requirements: [],
+    })
+    await act(async () => root.unmount())
+    root = createRoot(container)
+    await act(async () => root.render(<JMeterImport projectId="project-1" />))
+    await flushPromises()
+    const batchJmxInput = container.querySelector<HTMLInputElement>('input[type="file"]')
+    expect(batchJmxInput).not.toBeNull()
+    await act(async () => {
+      Object.defineProperty(batchJmxInput!, 'files', {
+        configurable: true,
+        value: [new File(['<jmeterTestPlan />'], 'batch-upload.jmx', { type: 'application/xml' })],
+      })
+      batchJmxInput!.dispatchEvent(new Event('change', { bubbles: true }))
+    })
+    const reValidateButton = Array.from(container.querySelectorAll<HTMLButtonElement>('button'))
+      .find(button => button.textContent?.includes('Validate Only'))!
+    await act(async () => reValidateButton.click())
+    await flushPromises()
+    expect(container.querySelector('input[aria-label="Upload asset for upload_doc"]')).toBeNull()
+  })
+
   it('resolves a redacted credential on the correct script before saving a multi-script import', async () => {
     const firstScript = {
       name: 'Orders HTTP',
@@ -789,6 +954,139 @@ describe('JMeterImport', () => {
         }),
       ],
     }))
+  })
+
+  it('preserves second script secret_binding_requirements script_index when uploading a file asset on script 0', async () => {
+    const firstScript = {
+      name: 'Upload HTTP',
+      version: '1.0.0',
+      protocol: 'http',
+      config: { base_url: 'https://api.example.test' },
+      actions: [{
+        name: 'Upload',
+        type: 'request',
+        method: 'POST',
+        target: '/upload',
+        body: '{{file.upload_doc}}',
+      }],
+      data_sources: [{
+        name: 'upload_doc',
+        type: 'file',
+        file_name: 'payload.bin',
+        content_type: 'application/octet-stream',
+        inline_data: '[APEXLOAD_IMPORT_FILE_PLACEHOLDER]',
+        encoding: 'text',
+        strategy: 'sequential',
+      }],
+    }
+    const redactedSecondScript = {
+      name: 'Orders Database',
+      version: '1.0.0',
+      protocol: 'database',
+      config: { base_url: '', database: { dsn: '[REDACTED]' } },
+      actions: [{ name: 'Select Orders', type: 'db_query', target: 'SELECT * FROM orders' }],
+    }
+    const resolvedSecondScript = {
+      ...redactedSecondScript,
+      config: { base_url: '', database: { dsn: '{{secret.ORDERS_DSN}}' } },
+    }
+    apiMock.validateJMeterImport.mockResolvedValueOnce({
+      scripts: [firstScript, redactedSecondScript],
+      script: firstScript,
+      warnings: [],
+      unsupported_elements: [],
+      assumptions: [],
+      review_sections: [],
+      repair_suggestions: [],
+      stats: {
+        thread_groups: 2,
+        samplers: 2,
+        total_samplers: 2,
+        skipped_samplers: 0,
+        converted_actions: 2,
+        headers: 0,
+        variables: 0,
+        csv_sources: 0,
+        assertions: 0,
+        timers: 0,
+        unsupported: 0,
+      },
+      summary: { file_name: 'upload-and-db.jmx' },
+      secret_binding_requirements: [{
+        id: 'database-dsn',
+        path: '/config/database/dsn',
+        label: 'Orders Database — DSN',
+        context: 'Database connection credential',
+        suggested_name: 'ORDERS_DSN',
+        script_index: 1,
+        script_name: 'Orders Database',
+      }],
+    })
+    apiMock.uploadImportAsset.mockResolvedValueOnce({
+      asset_id: 'asset-2',
+      name: 'upload_doc',
+      file_name: 'payload.bin',
+      content_type: 'application/octet-stream',
+      size_bytes: 3,
+      sha256: 'deadbeef',
+      storage_ref: 'file:///tmp/payload.bin',
+      data_source: {
+        name: 'upload_doc',
+        type: 'file',
+        file_name: 'payload.bin',
+        content_type: 'application/octet-stream',
+        storage_ref: 'file:///tmp/payload.bin',
+        strategy: 'sequential',
+      },
+      uploaded_at: '2026-06-22T00:00:00Z',
+    })
+    apiMock.applySecretBindings.mockResolvedValueOnce({
+      script: resolvedSecondScript,
+      secret_binding_requirements: [],
+    })
+    apiMock.saveJMeterImport.mockResolvedValueOnce({
+      count: 2,
+      scripts: [
+        { id: 'saved-upload', name: 'Upload HTTP', protocol: 'http', version: '1.0.0', created_at: '2026-01-01T00:00:00Z' },
+        { id: 'saved-db', name: 'Orders Database', protocol: 'database', version: '1.0.0', created_at: '2026-01-01T00:00:00Z' },
+      ],
+    })
+
+    await act(async () => root.render(<JMeterImport projectId="project-1" />))
+    await flushPromises()
+    const fileInput = container.querySelector<HTMLInputElement>('input[type="file"]')!
+    const file = new File(['<jmeterTestPlan />'], 'upload-and-db.jmx', { type: 'application/xml' })
+    await act(async () => {
+      Object.defineProperty(fileInput, 'files', { configurable: true, value: [file] })
+      fileInput.dispatchEvent(new Event('change', { bubbles: true }))
+    })
+    const validateButton = Array.from(container.querySelectorAll<HTMLButtonElement>('button')).find(button => button.textContent?.includes('Validate Only'))!
+    await act(async () => validateButton.click())
+    await flushPromises()
+
+    const dataTab = Array.from(container.querySelectorAll<HTMLButtonElement>('[role="tab"]'))
+      .find(tab => tab.textContent?.includes('Data'))
+    if (dataTab) {
+      await act(async () => dataTab.click())
+    }
+    const assetInput = container.querySelector<HTMLInputElement>('input[aria-label="Upload asset for upload_doc"]')!
+    const payloadFile = new File(['abc'], 'payload.bin', { type: 'application/octet-stream' })
+    Object.defineProperty(assetInput, 'files', { configurable: true, value: [payloadFile] })
+    await act(async () => {
+      assetInput.dispatchEvent(new Event('change', { bubbles: true }))
+    })
+    await flushPromises()
+
+    const saveButton = Array.from(container.querySelectorAll<HTMLButtonElement>('button')).find(button => /^Save \d+ drafts?/.test(button.textContent || ''))!
+    await act(async () => saveButton.click())
+    await flushPromises()
+    await flushPromises()
+
+    expect(apiMock.applySecretBindings).toHaveBeenCalledWith({
+      script: redactedSecondScript,
+      script_index: 1,
+      bindings: [{ requirement_id: 'database-dsn', secret_name: 'ORDERS_DSN' }],
+    })
   })
 
   it('reuses a configured project secret when an atomic JMeter script save is retried', async () => {
@@ -1973,7 +2271,7 @@ describe('JMeterImport runtime settings for each generated script', () => {
       const editButton = Array.from(container.querySelectorAll<HTMLButtonElement>('.lr-parameter-inventory button')).find(item => item.textContent === 'Edit')!
       expect(editButton).toBeTruthy()
       await act(async () => editButton.click())
-      const max = container.querySelector<HTMLInputElement>('[aria-label="Browse_n: max"]')!
+      const max = container.querySelector<HTMLInputElement>('[aria-label="Maximum for Browse_n"]')!
       expect(max).toBeTruthy()
       await act(async () => {
         Object.getOwnPropertyDescriptor(HTMLInputElement.prototype, 'value')!.set!.call(max, '9')

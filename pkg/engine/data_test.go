@@ -6,6 +6,7 @@ import (
 	"net/url"
 	"os"
 	"path/filepath"
+	"reflect"
 	"strings"
 	"testing"
 
@@ -676,5 +677,106 @@ func TestDataProvider_JSONL(t *testing.T) {
 	row1 := dp.GetRow("prompts", 0)
 	if row1["prompts.prompt_id"] != "p-2" {
 		t.Fatalf("unexpected row1: %#v", row1)
+	}
+}
+
+func TestDataProviderMatchesSourceNamesCaseInsensitively(t *testing.T) {
+	dp, err := NewDataProvider([]dsl.DataSource{
+		{Name: "Users", Type: "csv", InlineData: "email\na@example.test\nb@example.test\n", FirstRowHeader: true},
+		{Name: "Avatar", Type: "file", InlineData: "png-bytes"},
+	})
+	if err != nil {
+		t.Fatalf("NewDataProvider: %v", err)
+	}
+	if row := dp.GetRow("users", 0); !reflect.DeepEqual(row, map[string]string{"Users.email": "a@example.test"}) {
+		t.Fatalf("GetRow(users, 0) = %#v", row)
+	}
+	if vals, ok := dp.GetColumnValues("USERS", "email"); !ok || !reflect.DeepEqual(vals, []string{"a@example.test", "b@example.test"}) {
+		t.Fatalf("GetColumnValues(USERS, email) = %#v, %v", vals, ok)
+	}
+	if _, ok := dp.GetColumnValues("users", "Email"); ok {
+		t.Fatal("GetColumnValues matched column case-insensitively")
+	}
+	if rows := dp.GetAllRows(" uSeRs "); len(rows) != 2 {
+		t.Fatalf("len(GetAllRows) = %d, want 2", len(rows))
+	}
+	if content, ok := dp.GetFileContent("avatar"); !ok || content != "png-bytes" {
+		t.Fatalf("GetFileContent(avatar) = %q, %v", content, ok)
+	}
+	if names := dp.SourceNames(); !reflect.DeepEqual(names, []string{"Users"}) {
+		t.Fatalf("SourceNames = %#v, want [\"Users\"]", names)
+	}
+	for _, dup := range [][]dsl.DataSource{
+		{{Name: "users", Type: "csv", InlineData: "a\n1\n", FirstRowHeader: true}, {Name: "Users", Type: "csv", InlineData: "a\n2\n", FirstRowHeader: true}},
+		{{Name: "users", Type: "csv", InlineData: "a\n1\n", FirstRowHeader: true}, {Name: "USERS", Type: "file", InlineData: "x"}},
+	} {
+		if _, err := NewDataProvider(dup); err == nil || !strings.Contains(err.Error(), "duplicate data source") {
+			t.Fatalf("expected duplicate data source error, got %v", err)
+		}
+	}
+	runtime := NewParameterRuntime([]dsl.Parameter{{Name: "mail", Type: "file", DataSource: "USERS", Column: "email"}}, dp, 0)
+	runtime.Prime()
+	if got, ok := runtime.ResolveNamed("mail"); !ok || got != "a@example.test" {
+		t.Fatalf("ResolveNamed(mail) = %q, %v", got, ok)
+	}
+}
+
+func TestLoadDataSourceTabDelimitedKeepsEmptyCells(t *testing.T) {
+	dp, err := NewDataProvider([]dsl.DataSource{{
+		Name:           "tsv",
+		Type:           "csv",
+		Delimiter:      "tab",
+		FirstRowHeader: true,
+		InlineData:     "a\tb\tc\n\tmid\t\n1\t\t3\n",
+	}})
+	if err != nil {
+		t.Fatalf("tab-delimited loadDataSource failed: %v", err)
+	}
+	r0 := dp.GetRow("tsv", 0)
+	if r0["tsv.a"] != "" || r0["tsv.b"] != "mid" || r0["tsv.c"] != "" {
+		t.Fatalf("row 0 = %#v, want empty first and last cells preserved", r0)
+	}
+	r1 := dp.GetRow("tsv", 0)
+	if r1["tsv.a"] != "1" || r1["tsv.b"] != "" || r1["tsv.c"] != "3" {
+		t.Fatalf("row 1 = %#v, want empty middle cell preserved", r1)
+	}
+}
+
+func TestLoadDataSourceCommaStillTrimsLeadingSpace(t *testing.T) {
+	dp, err := NewDataProvider([]dsl.DataSource{{
+		Name:           "csv",
+		Type:           "csv",
+		FirstRowHeader: true,
+		InlineData:     "first, second\na, b\n",
+	}})
+	if err != nil {
+		t.Fatalf("comma loadDataSource failed: %v", err)
+	}
+	row := dp.GetRow("csv", 0)
+	if row["csv.first"] != "a" || row["csv.second"] != "b" {
+		t.Fatalf("row = %#v, want leading spaces trimmed cleanly", row)
+	}
+}
+
+func TestDataSourceStrategyOptionsLoad(t *testing.T) {
+	for _, strategy := range dsl.DataSourceStrategyOptions() {
+		if _, err := NewDataProvider([]dsl.DataSource{{
+			Name:           "d",
+			Type:           "csv",
+			InlineData:     "id\n1\n",
+			FirstRowHeader: true,
+			Strategy:       strategy,
+		}}); err != nil {
+			t.Fatalf("strategy %q rejected by NewDataProvider: %v", strategy, err)
+		}
+	}
+	if _, err := NewDataProvider([]dsl.DataSource{{
+		Name:           "d",
+		Type:           "csv",
+		InlineData:     "id\n1\n",
+		FirstRowHeader: true,
+		Strategy:       "roundrobin",
+	}}); err == nil || !strings.Contains(err.Error(), "unsupported data source strategy") {
+		t.Fatalf("err = %v, want unsupported data source strategy", err)
 	}
 }

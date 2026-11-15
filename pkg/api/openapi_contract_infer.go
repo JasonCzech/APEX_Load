@@ -188,10 +188,43 @@ func inferRouteContracts(serverGoPath string, routes []discoveredRoute) (map[str
 		applyObjectActivityContract(route, &contract)
 		applySharedAssetUsageContract(route, &contract)
 		applyScenarioDraftDeleteContract(route, &contract)
+		applyRunAndEffectiveInputsDataPoolsContract(route, &contract)
 		applyAPIReferenceExamples(route, &contract, typeDefinitions)
 		contracts[route.Method+" "+route.Path] = contract
 	}
 	return contracts, nil
+}
+
+func applyRunAndEffectiveInputsDataPoolsContract(route discoveredRoute, contract *inferredRouteContract) {
+	if contract == nil || route.Method != http.MethodPost || contract.RequestBody == nil {
+		return
+	}
+	mediaType, ok := contract.RequestBody.Content["application/json"]
+	if !ok || mediaType.Schema.Properties == nil {
+		return
+	}
+	switch route.Path {
+	case "/api/v1/tests":
+		if prop, exists := mediaType.Schema.Properties["data_pools"]; exists {
+			prop.Description = "Complete list of data-pool and live-table bindings for the run. When non-null (including []), this list replaces any bindings inherited from scenario_id; omit or pass null to inherit the scenario bindings."
+			mediaType.Schema.Properties["data_pools"] = prop
+			contract.RequestBody.Content["application/json"] = mediaType
+		}
+	case "/api/v1/scenarios/effective-inputs":
+		if prop, exists := mediaType.Schema.Properties["data_pools"]; exists {
+			prop.Description = "Base scenario data-pool bindings. Supplies draft bindings when scenario_id is omitted, or replaces the saved scenario's base bindings when non-null (including [] to clear base bindings for preview)."
+			mediaType.Schema.Properties["data_pools"] = prop
+		}
+		if prop, exists := mediaType.Schema.Properties["plan_entry"]; exists {
+			prop.Description = "Optional execution-plan entry overlay layer. plan_entry.data_pools overlays base bindings by alias for preview."
+			mediaType.Schema.Properties["plan_entry"] = prop
+		}
+		if prop, exists := mediaType.Schema.Properties["run"]; exists {
+			prop.Description = "Optional run-level overlay layer. Unlike POST /api/v1/tests (where non-null data_pools replaces scenario bindings wholesale), run.data_pools overlays scenario and plan-entry bindings by alias for preview convenience."
+			mediaType.Schema.Properties["run"] = prop
+		}
+		contract.RequestBody.Content["application/json"] = mediaType
+	}
 }
 
 func applyGenericImportBatchContract(route discoveredRoute, contract *inferredRouteContract) {

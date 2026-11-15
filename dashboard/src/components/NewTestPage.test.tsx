@@ -14,6 +14,8 @@ import { readNewTestDraft, saveNewTestDraft } from './newTestDraft'
 import { persistNewTestQueueAttempt } from './newTestQueueAttempt'
 import { NavigationGuardProvider } from '../hooks/NavigationGuardRoot'
 import { useNavigationGuardRunner } from '../hooks/NavigationGuardProvider'
+import { invalidateDataPools } from './useDataPools'
+import type { EffectiveInputsResponse } from '../types/inputs'
 
 ;(globalThis as typeof globalThis & { IS_REACT_ACT_ENVIRONMENT?: boolean }).IS_REACT_ACT_ENVIRONMENT = true
 
@@ -43,6 +45,9 @@ const apiMock = {
   listTimeslots: vi.fn(),
   bindTimeslot: vi.fn(),
   listDataPools: vi.fn(),
+  getDataPool: vi.fn(),
+  getScenarioEffectiveInputs: vi.fn(),
+  listProjectLiveTables: vi.fn(),
 }
 const projectMock = vi.hoisted(() => ({
   activeProject: { id: 'project-1', name: 'Checkout', created_at: '', updated_at: '' } as {
@@ -81,6 +86,29 @@ vi.mock('../hooks/useProject', () => ({
   useProject: () => ({
     activeProject: projectMock.activeProject,
   }),
+}))
+
+vi.mock('./dslParameterCatalog', () => ({
+  useDslParameterCatalog: () => ({
+    catalog: {
+      types: [{ type: 'list', label: 'Custom list', description: 'List values' }],
+      fields: [{ name: 'selection', label: 'Selection', description: 'Row selection', kind: 'enum', group: 'selection', types: ['list'], overridable: true }],
+      data_source_fields: [],
+    },
+    status: 'ready' as const,
+    retry: vi.fn(),
+  }),
+  parameterTypeMeta: (type: string) => (type === 'list' ? { type: 'list', label: 'Custom list' } : null),
+}))
+
+vi.mock('./ParameterForm', () => ({
+  default: (props: { onChange: (delta: Record<string, unknown>) => void }) => (
+    <div data-testid="mock-parameter-form">
+      <button type="button" onClick={() => props.onChange({ selection: 'unique' })}>
+        stub change
+      </button>
+    </div>
+  ),
 }))
 
 vi.mock('recharts', () => ({
@@ -157,6 +185,9 @@ describe('NewTestPage', () => {
     apiMock.listApplications.mockResolvedValue({ applications: [{ id: 'app-1', name: 'ACC', project_id: 'project-1' }] })
     apiMock.listScripts.mockResolvedValue({ scripts: [] })
     apiMock.listDataPools.mockResolvedValue({ data_pools: [{ id: 'pool-customers', name: 'Customers' }], count: 1 })
+    apiMock.getDataPool.mockResolvedValue({ rows: [], total: 0 })
+    apiMock.listProjectLiveTables.mockResolvedValue({ tables: [] })
+    apiMock.getScenarioEffectiveInputs.mockResolvedValue({ editable: true, groups: [] } satisfies EffectiveInputsResponse)
     apiMock.listReleases.mockResolvedValue({ releases: [{ id: 'release-1', name: 'PI29', application_id: 'app-1' }] })
     apiMock.listScenarios.mockResolvedValue({
       scenarios: [
@@ -500,6 +531,8 @@ describe('NewTestPage', () => {
       root.unmount()
     })
     container.remove()
+    document.querySelectorAll('.ux-dialog-layer').forEach(node => node.remove())
+    invalidateDataPools('project-1')
     consoleErrorSpy.mockRestore()
     window.localStorage.clear()
     window.sessionStorage.clear()
@@ -549,7 +582,7 @@ describe('NewTestPage', () => {
       setInputValue(maximum, '750')
     })
     const save = Array.from(modal.querySelectorAll('button'))
-      .find(button => button.textContent === 'Save run override')
+      .find(button => button.textContent === 'Apply to this run')
     await act(async () => save?.dispatchEvent(new MouseEvent('click', { bubbles: true })))
 
     expect(pacingCard?.textContent).toContain('Random delay · 250–750 ms')
@@ -901,7 +934,7 @@ describe('NewTestPage', () => {
     })
     expect(durationInput?.getAttribute('aria-invalid')).toBe('true')
     await act(async () => {
-      Array.from(durationModal.querySelectorAll<HTMLButtonElement>('button')).find(button => button.textContent === 'Save run override')?.click()
+      Array.from(durationModal.querySelectorAll<HTMLButtonElement>('button')).find(button => button.textContent === 'Apply to this run')?.click()
     })
     expect(document.querySelector('.run-default-modal')).toBe(durationModal)
     expect(container.textContent).toContain('Run duration must be a positive Go duration')
@@ -919,7 +952,7 @@ describe('NewTestPage', () => {
     })
     expect(rampUp?.getAttribute('aria-invalid')).toBe('true')
     await act(async () => {
-      Array.from(groupModal.querySelectorAll<HTMLButtonElement>('button')).find(button => button.textContent === 'Save for this run')?.click()
+      Array.from(groupModal.querySelectorAll<HTMLButtonElement>('button')).find(button => button.textContent === 'Apply to this run')?.click()
     })
     expect(document.querySelector('.run-group-modal')).toBe(groupModal)
     expect(container.textContent).toContain('Ramp up must be a non-negative Go duration')
@@ -930,7 +963,7 @@ describe('NewTestPage', () => {
     })
     expect(rampUp?.getAttribute('aria-invalid')).toBe('false')
     await act(async () => {
-      Array.from(groupModal.querySelectorAll<HTMLButtonElement>('button')).find(button => button.textContent === 'Save for this run')?.click()
+      Array.from(groupModal.querySelectorAll<HTMLButtonElement>('button')).find(button => button.textContent === 'Apply to this run')?.click()
     })
     expect(document.querySelector('.run-group-modal')).toBeNull()
   })
@@ -1654,7 +1687,7 @@ describe('NewTestPage', () => {
     })
 
     expect(container.textContent).toContain('Edit Log level')
-    expect(container.textContent).toContain('Saved changes apply only to the run created from this page')
+    expect(container.textContent).toContain('Changes apply only to the run created from this page')
     expect(container.textContent).toContain('Scenario default')
     expect(container.textContent).toContain('standard')
 
@@ -1668,7 +1701,7 @@ describe('NewTestPage', () => {
       setSelectValue(logLevelSelect, 'extended')
     })
 
-    const saveButton = Array.from(container.querySelectorAll('button')).find(button => button.textContent === 'Save run override')
+    const saveButton = Array.from(container.querySelectorAll('button')).find(button => button.textContent === 'Apply to this run')
     await act(async () => {
       saveButton?.dispatchEvent(new MouseEvent('click', { bubbles: true }))
     })
@@ -1892,7 +1925,7 @@ describe('NewTestPage', () => {
     const modal = document.querySelector('.run-group-modal') as HTMLElement | null
     expect(modal).toBeTruthy()
     if (!modal) return
-    expect(modal.textContent).toContain('Saved changes apply only to the run created from this page')
+    expect(modal.textContent).toContain('Changes apply only to the run created from this page')
 
     const vusersInput = findControlByLabel<HTMLInputElement>(modal, 'VUsers', 'input')
     const iterationsInput = findControlByLabel<HTMLInputElement>(modal, 'Iterations', 'input')
@@ -1907,7 +1940,7 @@ describe('NewTestPage', () => {
     expect(logLevelSelect.value).toBe('')
     expect(logLevelSelect.options[logLevelSelect.selectedIndex]?.textContent).toBe('Inherit (Standard)')
     expect(pacingSelect.options[pacingSelect.selectedIndex]?.textContent).toBe('Script timing')
-    const initiallyDisabledSaveButton = Array.from(modal.querySelectorAll('button')).find(button => button.textContent === 'Save for this run') as HTMLButtonElement | undefined
+    const initiallyDisabledSaveButton = Array.from(modal.querySelectorAll('button')).find(button => button.textContent === 'Apply to this run') as HTMLButtonElement | undefined
     expect(initiallyDisabledSaveButton?.disabled).toBe(true)
     expect(modal.textContent).not.toContain('Use default')
 
@@ -1929,7 +1962,7 @@ describe('NewTestPage', () => {
     })
     expect(pacingAmountInput.closest('label')?.querySelector('[data-duration-hint]')).toBeNull()
 
-    const saveButton = Array.from(modal.querySelectorAll('button')).find(button => button.textContent === 'Save for this run')
+    const saveButton = Array.from(modal.querySelectorAll('button')).find(button => button.textContent === 'Apply to this run')
     await act(async () => {
       saveButton?.dispatchEvent(new MouseEvent('click', { bubbles: true }))
     })
@@ -2019,7 +2052,7 @@ describe('NewTestPage', () => {
       expect(select.options[select.selectedIndex]?.textContent).toBe(expectedLabel)
     }
 
-    const saveButton = Array.from(modal.querySelectorAll('button')).find(button => button.textContent === 'Save for this run') as HTMLButtonElement | undefined
+    const saveButton = Array.from(modal.querySelectorAll('button')).find(button => button.textContent === 'Apply to this run') as HTMLButtonElement | undefined
     expect(saveButton?.disabled).toBe(true)
 
     await act(async () => {
@@ -2126,7 +2159,7 @@ describe('NewTestPage', () => {
     await act(async () => {
       setSelectValue(snapshotSelect, 'true')
     })
-    const saveButton = Array.from(modal.querySelectorAll('button')).find(button => button.textContent === 'Save for this run') as HTMLButtonElement | undefined
+    const saveButton = Array.from(modal.querySelectorAll('button')).find(button => button.textContent === 'Apply to this run') as HTMLButtonElement | undefined
     expect(saveButton?.disabled).toBe(false)
     await act(async () => {
       saveButton?.dispatchEvent(new MouseEvent('click', { bubbles: true }))
@@ -2215,7 +2248,7 @@ describe('NewTestPage', () => {
     await act(async () => {
       setSelectValue(snapshotSelect, 'true')
     })
-    const saveButton = Array.from(modal.querySelectorAll('button')).find(button => button.textContent === 'Save for this run') as HTMLButtonElement | undefined
+    const saveButton = Array.from(modal.querySelectorAll('button')).find(button => button.textContent === 'Apply to this run') as HTMLButtonElement | undefined
     expect(saveButton?.disabled).toBe(false)
     await act(async () => {
       saveButton?.dispatchEvent(new MouseEvent('click', { bubbles: true }))
@@ -2311,7 +2344,7 @@ describe('NewTestPage', () => {
       setSelectValue(continueSelect, '')
       setSelectValue(snapshotSelect, '')
     })
-    const saveButton = Array.from(modal.querySelectorAll('button')).find(button => button.textContent === 'Save for this run') as HTMLButtonElement | undefined
+    const saveButton = Array.from(modal.querySelectorAll('button')).find(button => button.textContent === 'Apply to this run') as HTMLButtonElement | undefined
     expect(saveButton?.disabled).toBe(false)
     await act(async () => {
       saveButton?.dispatchEvent(new MouseEvent('click', { bubbles: true }))
@@ -2483,7 +2516,7 @@ describe('NewTestPage', () => {
     await act(async () => {
       setSelectValue(headless, '')
     })
-    const saveButton = Array.from(modal.querySelectorAll('button')).find(button => button.textContent === 'Save for this run') as HTMLButtonElement | undefined
+    const saveButton = Array.from(modal.querySelectorAll('button')).find(button => button.textContent === 'Apply to this run') as HTMLButtonElement | undefined
     expect(saveButton?.disabled).toBe(false)
     await act(async () => {
       saveButton?.dispatchEvent(new MouseEvent('click', { bubbles: true }))
@@ -2584,7 +2617,7 @@ describe('NewTestPage', () => {
     await act(async () => {
       setInputValue(deviceProfile, 'iphone')
     })
-    const saveButton = Array.from(modal.querySelectorAll('button')).find(button => button.textContent === 'Save for this run') as HTMLButtonElement | undefined
+    const saveButton = Array.from(modal.querySelectorAll('button')).find(button => button.textContent === 'Apply to this run') as HTMLButtonElement | undefined
     await act(async () => {
       saveButton?.dispatchEvent(new MouseEvent('click', { bubbles: true }))
     })
@@ -2677,7 +2710,7 @@ describe('NewTestPage', () => {
       expect(logLevel?.value).toBe('extended')
       expect(logLevel?.querySelector('option[value=""]')?.textContent).toBe('Inherit (Disabled)')
       await act(async () => { if (logLevel) setSelectValue(logLevel, '') })
-      const save = Array.from(modal.querySelectorAll('button')).find(button => button.textContent === 'Save for this run')
+      const save = Array.from(modal.querySelectorAll('button')).find(button => button.textContent === 'Apply to this run')
       await act(async () => { save?.dispatchEvent(new MouseEvent('click', { bubbles: true })) })
       const groupRow = await createAndReadGroupRow()
       // The v1 section is upgraded without changing meaning: every other log leaf stays pinned
@@ -2712,7 +2745,7 @@ describe('NewTestPage', () => {
       await act(async () => { apply?.dispatchEvent(new MouseEvent('click', { bubbles: true })) })
       expect(document.querySelector('[data-testid="run-group-runtime-editor"]')).toBeNull()
       expect(findControlByLabel<HTMLSelectElement>(modal, 'Log level', 'select')?.value).toBe('extended')
-      expect((Array.from(modal.querySelectorAll('button')).find(button => button.textContent === 'Save for this run') as HTMLButtonElement).disabled).toBe(true)
+      expect((Array.from(modal.querySelectorAll('button')).find(button => button.textContent === 'Apply to this run') as HTMLButtonElement).disabled).toBe(true)
       const close = Array.from(modal.querySelectorAll('button')).find(button => button.textContent === 'Close')
       await act(async () => { close?.dispatchEvent(new MouseEvent('click', { bubbles: true })) })
       const groupRow = await createAndReadGroupRow()
@@ -2940,7 +2973,7 @@ describe('NewTestPage', () => {
       reset?.dispatchEvent(new MouseEvent('click', { bubbles: true }))
     })
     expect(modal.querySelector('[data-testid="group-hidden-think-time"]')).toBeNull()
-    const saveButton = Array.from(modal.querySelectorAll('button')).find(button => button.textContent === 'Save for this run') as HTMLButtonElement | undefined
+    const saveButton = Array.from(modal.querySelectorAll('button')).find(button => button.textContent === 'Apply to this run') as HTMLButtonElement | undefined
     await act(async () => {
       saveButton?.dispatchEvent(new MouseEvent('click', { bubbles: true }))
     })
@@ -3033,7 +3066,7 @@ describe('NewTestPage', () => {
     await act(async () => {
       setSelectValue(headless, '')
     })
-    const saveButton = Array.from(modal.querySelectorAll('button')).find(button => button.textContent === 'Save for this run') as HTMLButtonElement | undefined
+    const saveButton = Array.from(modal.querySelectorAll('button')).find(button => button.textContent === 'Apply to this run') as HTMLButtonElement | undefined
     expect(saveButton?.disabled).toBe(false)
     await act(async () => {
       saveButton?.dispatchEvent(new MouseEvent('click', { bubbles: true }))
@@ -3208,7 +3241,7 @@ describe('NewTestPage', () => {
     await act(async () => {
       setSelectValue(snapshotSelect, '')
     })
-    const saveButton = Array.from(modal.querySelectorAll('button')).find(button => button.textContent === 'Save for this run') as HTMLButtonElement | undefined
+    const saveButton = Array.from(modal.querySelectorAll('button')).find(button => button.textContent === 'Apply to this run') as HTMLButtonElement | undefined
     expect(saveButton?.disabled).toBe(false)
     await act(async () => {
       saveButton?.dispatchEvent(new MouseEvent('click', { bubbles: true }))
@@ -3301,7 +3334,7 @@ describe('NewTestPage', () => {
     expect(continueSelect.value).toBe('')
     expect(snapshotSelect.value).toBe('')
 
-    const saveButton = Array.from(modal.querySelectorAll('button')).find(button => button.textContent === 'Save for this run') as HTMLButtonElement | undefined
+    const saveButton = Array.from(modal.querySelectorAll('button')).find(button => button.textContent === 'Apply to this run') as HTMLButtonElement | undefined
     expect(saveButton?.disabled).toBe(false)
     await act(async () => {
       saveButton?.dispatchEvent(new MouseEvent('click', { bubbles: true }))
@@ -3389,7 +3422,7 @@ describe('NewTestPage', () => {
     expect(continueSelect.value).toBe('')
     expect(snapshotSelect.value).toBe('false')
 
-    const saveButton = Array.from(modal.querySelectorAll('button')).find(button => button.textContent === 'Save for this run') as HTMLButtonElement | undefined
+    const saveButton = Array.from(modal.querySelectorAll('button')).find(button => button.textContent === 'Apply to this run') as HTMLButtonElement | undefined
     expect(saveButton?.disabled).toBe(false)
     await act(async () => {
       saveButton?.dispatchEvent(new MouseEvent('click', { bubbles: true }))
@@ -3480,7 +3513,7 @@ describe('NewTestPage', () => {
     // The inherit option carries no mean, so the field goes away with the value it held.
     expect(findControlByLabel<HTMLInputElement>(modal, 'Think time mean (ms)', 'input')).toBeNull()
 
-    const saveButton = Array.from(modal.querySelectorAll('button')).find(button => button.textContent === 'Save for this run') as HTMLButtonElement | undefined
+    const saveButton = Array.from(modal.querySelectorAll('button')).find(button => button.textContent === 'Apply to this run') as HTMLButtonElement | undefined
     expect(saveButton?.disabled).toBe(false)
     await act(async () => {
       saveButton?.dispatchEvent(new MouseEvent('click', { bubbles: true }))
@@ -3717,7 +3750,7 @@ describe('NewTestPage', () => {
     }
     expect(inheritControls().every(control => control.value === '')).toBe(true)
 
-    const saveButton = Array.from(modal.querySelectorAll('button')).find(button => button.textContent === 'Save for this run') as HTMLButtonElement | undefined
+    const saveButton = Array.from(modal.querySelectorAll('button')).find(button => button.textContent === 'Apply to this run') as HTMLButtonElement | undefined
     expect(saveButton?.disabled).toBe(false)
     await act(async () => {
       saveButton?.dispatchEvent(new MouseEvent('click', { bubbles: true }))
@@ -3800,7 +3833,7 @@ describe('NewTestPage', () => {
     await act(async () => {
       setSelectValue(pacingSelect, '')
     })
-    const saveButton = Array.from(modal.querySelectorAll('button')).find(button => button.textContent === 'Save for this run') as HTMLButtonElement | undefined
+    const saveButton = Array.from(modal.querySelectorAll('button')).find(button => button.textContent === 'Apply to this run') as HTMLButtonElement | undefined
     expect(saveButton?.disabled).toBe(false)
     await act(async () => {
       saveButton?.dispatchEvent(new MouseEvent('click', { bubbles: true }))
@@ -3883,7 +3916,7 @@ describe('NewTestPage', () => {
     })
     expect(minimum.closest('label')?.querySelector('[data-duration-hint]')?.textContent).toBe('2.5 s')
     const save = Array.from(modal.querySelectorAll('button'))
-      .find(button => button.textContent === 'Save for this run')
+      .find(button => button.textContent === 'Apply to this run')
     await act(async () => save?.dispatchEvent(new MouseEvent('click', { bubbles: true })))
 
     expect(container.querySelector('.new-test-script-table')?.textContent)
@@ -4034,7 +4067,7 @@ describe('NewTestPage', () => {
     expect(modal).toBeTruthy()
     if (!modal) return
     const vusersInput = findControlByLabel<HTMLInputElement>(modal, 'VUsers', 'input')
-    const saveButton = Array.from(modal.querySelectorAll<HTMLButtonElement>('button')).find(button => button.textContent === 'Save for this run')
+    const saveButton = Array.from(modal.querySelectorAll<HTMLButtonElement>('button')).find(button => button.textContent === 'Apply to this run')
     expect(vusersInput?.max).toBe('10')
     expect(saveButton).toBeTruthy()
     expect(vusersInput).toBeTruthy()
@@ -4126,7 +4159,7 @@ describe('NewTestPage', () => {
     expect(modal.textContent).toContain('Sharded: 2 hosts, capacity weighted')
     expect(modal.textContent).toContain('300 selected VUser capacity')
 
-    const saveButton = Array.from(modal.querySelectorAll('button')).find(button => button.textContent === 'Save for this run')
+    const saveButton = Array.from(modal.querySelectorAll('button')).find(button => button.textContent === 'Apply to this run')
     await act(async () => {
       saveButton?.dispatchEvent(new MouseEvent('click', { bubbles: true }))
     })
@@ -4232,7 +4265,7 @@ describe('NewTestPage', () => {
       autoRadio?.dispatchEvent(new MouseEvent('click', { bubbles: true }))
     })
 
-    const saveButton = Array.from(modal?.querySelectorAll('button') || []).find(button => button.textContent === 'Save for this run')
+    const saveButton = Array.from(modal?.querySelectorAll('button') || []).find(button => button.textContent === 'Apply to this run')
     await act(async () => {
       saveButton?.dispatchEvent(new MouseEvent('click', { bubbles: true }))
     })
@@ -5470,7 +5503,7 @@ describe('NewTestPage', () => {
     // New Test shows the review once, folded to a one-line summary.
     expect(review.tagName).toBe('DETAILS')
     expect((review as HTMLDetailsElement).open).toBe(false)
-    expect(review.querySelector('summary')?.textContent).toBe('Run readiness1 script · no response-time SLA · no data pools')
+    expect(review.querySelector('summary')?.textContent).toBe('Run readiness1 script · no response-time SLA · no data bindings')
   })
 
   it('folds capture options under Monitoring for this run and keeps archive and history in More', async () => {
@@ -5680,6 +5713,339 @@ describe('NewTestPage', () => {
       analysis_policy_selections: {},
       expected_revision: 4,
     }))
+  })
+
+  it('run inputs feed the create request', async () => {
+    const catalog = await apiMock.listScenarios('project-1')
+    apiMock.listScenarios.mockResolvedValue({
+      ...catalog,
+      scenarios: catalog.scenarios.map((scenario: Record<string, unknown>) => ({
+        ...scenario,
+        data_pools: [
+          { id: 'bind-1', scenario_id: 'scenario-1', alias: 'users', pool_id: 'pool-old', access_mode: 'read_only', selection_strategy: 'sequential' },
+          { id: 'bind-2', scenario_id: 'scenario-1', alias: 'orders', pool_id: 'pool-orders', access_mode: 'read_only', selection_strategy: 'unique' },
+        ],
+      })),
+    })
+    apiMock.listDataPools.mockResolvedValue({
+      data_pools: [
+        { id: 'pool-old', name: 'Old Users', columns: ['email'] },
+        { id: 'pool-customers', name: 'Customers', columns: ['email'] },
+        { id: 'pool-orders', name: 'Orders', columns: ['id'] },
+      ],
+      count: 3,
+    })
+    apiMock.getScenarioEffectiveInputs.mockResolvedValue({
+      editable: true,
+      groups: [
+        {
+          name: 'Checkout',
+          group_index: 0,
+          script_id: 'script-1',
+          script_name: 'Checkout Script',
+          data: [
+            {
+              alias: 'users',
+              columns: ['email'],
+              available_columns: ['email'],
+              source: 'data_pool',
+              pool_id: 'pool-old',
+              pool_name: 'Old Users',
+              replaces_script_source: true,
+              layer: 'scenario',
+              strategy: 'sequential',
+            },
+          ],
+          parameters: [
+            {
+              name: 'user',
+              script: { name: 'user', type: 'list', values: ['alice', 'bob'], selection: 'sequential' },
+              effective: { name: 'user', type: 'list', values: ['alice', 'bob'], selection: 'sequential' },
+              overridden_fields: {},
+            },
+          ],
+        },
+      ],
+    } satisfies EffectiveInputsResponse)
+
+    await renderAuditPage()
+    const inputsSection = container.querySelector('.new-test-inputs') as HTMLElement
+    await act(async () => {
+      inputsSection.querySelector<HTMLElement>('summary')?.click()
+    })
+    await flushPromises()
+
+    await act(async () => {
+      inputsSection.querySelector<HTMLButtonElement>('button[aria-label="Edit user"]')?.click()
+    })
+    await flushPromises()
+    const overrideDialog = document.querySelector('[data-testid="mock-parameter-form"]')?.closest('[role="dialog"]') as HTMLElement
+    await act(async () => {
+      Array.from(overrideDialog.querySelectorAll<HTMLButtonElement>('button')).find(button => button.textContent === 'stub change')?.click()
+    })
+    await flushPromises()
+    await act(async () => {
+      Array.from(overrideDialog.querySelectorAll<HTMLButtonElement>('button')).find(button => button.textContent === 'Apply')?.click()
+    })
+    await flushPromises()
+
+    await act(async () => {
+      inputsSection.querySelector<HTMLButtonElement>('button[aria-label="Bind users"]')?.click()
+    })
+    await flushPromises()
+    const poolSelect = Array.from(inputsSection.querySelectorAll('label'))
+      .find(label => label.querySelector('span')?.textContent === 'Data pool')
+      ?.querySelector('select') as HTMLSelectElement
+    await act(async () => {
+      setSelectValue(poolSelect, 'pool-customers')
+    })
+    await selectLaunchRelease()
+    await act(async () => {
+      await new Promise(resolve => window.setTimeout(resolve, 650))
+    })
+    await flushPromises()
+
+    await act(async () => {
+      auditButton('Start now')?.click()
+    })
+    await flushPromises()
+
+    expect(apiMock.createTest).toHaveBeenCalledTimes(1)
+    const createPayload = apiMock.createTest.mock.calls[0][0] as {
+      data_pools?: Array<{ alias: string; pool_id: string }>
+      groups?: Array<{ script_id?: string; parameter_overrides?: unknown }>
+    }
+    expect(createPayload.data_pools).toHaveLength(2)
+    expect(createPayload.data_pools).toEqual(expect.arrayContaining([
+      expect.objectContaining({ alias: 'orders', pool_id: 'pool-orders' }),
+      expect.objectContaining({ alias: 'users', pool_id: 'pool-customers' }),
+    ]))
+    expect(createPayload.groups).toEqual([
+      expect.objectContaining({
+        script_id: 'script-1',
+        parameter_overrides: { user: { selection: 'unique' } },
+      }),
+    ])
+  })
+
+  it('a blocking input issue disables launch', async () => {
+    const baseResponse: EffectiveInputsResponse = {
+      editable: true,
+      groups: [
+        {
+          name: 'Checkout',
+          group_index: 0,
+          script_id: 'script-1',
+          script_name: 'Checkout Script',
+          data: [],
+          parameters: [
+            {
+              name: 'user',
+              script: { name: 'user', type: 'list', values: ['alice', 'bob'], selection: 'sequential' },
+              effective: { name: 'user', type: 'list', values: ['alice', 'bob'], selection: 'sequential' },
+              overridden_fields: {},
+            },
+          ],
+        },
+      ],
+    }
+    apiMock.getScenarioEffectiveInputs.mockImplementation((req: { run?: unknown }) => Promise.resolve(
+      req.run
+        ? {
+            ...baseResponse,
+            issues: [{
+              severity: 'error',
+              code: 'insufficient_values',
+              group: 'Checkout',
+              parameter: 'user',
+              message: 'Unique parameter lacks enough values for this workload',
+            }],
+          }
+        : baseResponse,
+    ))
+
+    await renderAuditPage()
+    await flushDebouncedPreflight()
+    expect(auditButton('Start now')?.disabled).toBe(false)
+
+    const inputsSection = container.querySelector('.new-test-inputs') as HTMLElement
+    await act(async () => {
+      inputsSection.querySelector<HTMLElement>('summary')?.click()
+    })
+    await flushPromises()
+    await act(async () => {
+      inputsSection.querySelector<HTMLButtonElement>('button[aria-label="Edit user"]')?.click()
+    })
+    await flushPromises()
+    const overrideDialog = document.querySelector('[data-testid="mock-parameter-form"]')?.closest('[role="dialog"]') as HTMLElement
+    await act(async () => {
+      Array.from(overrideDialog.querySelectorAll<HTMLButtonElement>('button')).find(button => button.textContent === 'stub change')?.click()
+    })
+    await flushPromises()
+    await act(async () => {
+      Array.from(overrideDialog.querySelectorAll<HTMLButtonElement>('button')).find(button => button.textContent === 'Apply')?.click()
+    })
+    await act(async () => {
+      await new Promise(resolve => window.setTimeout(resolve, 650))
+    })
+    await flushPromises()
+
+    expect(container.textContent).toContain('Unique parameter lacks enough values for this workload')
+    expect(container.textContent).toContain('Fix the run inputs')
+    expect(auditButton('Start now')?.disabled).toBe(true)
+  })
+
+  it('unchanged inputs send neither data_pools nor parameter_overrides', async () => {
+    const catalog = await apiMock.listScenarios('project-1')
+    apiMock.listScenarios.mockResolvedValue({
+      ...catalog,
+      scenarios: catalog.scenarios.map((scenario: Record<string, unknown>) => ({
+        ...scenario,
+        data_pools: [
+          { id: 'bind-1', scenario_id: 'scenario-1', alias: 'orders', pool_id: 'pool-orders', access_mode: 'read_only', selection_strategy: 'unique' },
+        ],
+      })),
+    })
+
+    await renderAuditPage()
+    await flushDebouncedPreflight()
+    await act(async () => {
+      auditButton('Start now')?.click()
+    })
+    await flushPromises()
+
+    expect(apiMock.createTest).toHaveBeenCalledTimes(1)
+    const createPayload = apiMock.createTest.mock.calls[0][0] as Record<string, unknown>
+    expect(createPayload.data_pools).toBeUndefined()
+    expect(createPayload.groups).toBeUndefined()
+  })
+
+  it('keeps scenario group parameter overrides alongside distinct run overrides in readiness preview', async () => {
+    const catalog = await apiMock.listScenarios('project-1')
+    apiMock.listScenarios.mockResolvedValue({
+      ...catalog,
+      scenarios: catalog.scenarios.map((scenario: Record<string, unknown>) => ({
+        ...scenario,
+        scripts: ((scenario.scripts as Array<Record<string, unknown>>) || []).map((group, index) => (
+          index === 0 ? { ...group, parameter_overrides: { env: { values: ['staging'] } } } : group
+        )),
+      })),
+    })
+    apiMock.getScenarioEffectiveInputs.mockResolvedValue({
+      editable: true,
+      groups: [
+        {
+          name: 'Checkout',
+          group_index: 0,
+          script_id: 'script-1',
+          script_name: 'Checkout Script',
+          data: [],
+          parameters: [
+            {
+              name: 'user',
+              script: { name: 'user', type: 'list', values: ['alice', 'bob'], selection: 'sequential' },
+              effective: { name: 'user', type: 'list', values: ['alice', 'bob'], selection: 'sequential' },
+              overridden_fields: {},
+            },
+            {
+              name: 'env',
+              script: { name: 'env', type: 'list', values: ['prod'], selection: 'sequential' },
+              effective: { name: 'env', type: 'list', values: ['staging'], selection: 'sequential' },
+              overridden_fields: { values: 'scenario' },
+            },
+          ],
+        },
+      ],
+    })
+
+    await renderAuditPage()
+    const inputsSection = container.querySelector('.new-test-inputs') as HTMLElement
+    await act(async () => {
+      inputsSection.querySelector<HTMLElement>('summary')?.click()
+    })
+    await flushPromises()
+    await act(async () => {
+      inputsSection.querySelector<HTMLButtonElement>('button[aria-label="Edit user"]')?.click()
+    })
+    await flushPromises()
+    const overrideDialog = document.querySelector('[data-testid="mock-parameter-form"]')?.closest('[role="dialog"]') as HTMLElement
+    await act(async () => {
+      Array.from(overrideDialog.querySelectorAll<HTMLButtonElement>('button')).find(button => button.textContent === 'stub change')?.click()
+    })
+    await flushPromises()
+    await act(async () => {
+      Array.from(overrideDialog.querySelectorAll<HTMLButtonElement>('button')).find(button => button.textContent === 'Apply')?.click()
+    })
+    await flushPromises()
+
+    expect(container.textContent).toContain('2 parameter overrides applied on top of the scripts.')
+  })
+
+  it('blocks launch and offers Retry check when validating modified run inputs fails', async () => {
+    const baseResponse: EffectiveInputsResponse = {
+      editable: true,
+      groups: [
+        {
+          name: 'Checkout',
+          group_index: 0,
+          script_id: 'script-1',
+          script_name: 'Checkout Script',
+          data: [],
+          parameters: [
+            {
+              name: 'user',
+              script: { name: 'user', type: 'list', values: ['alice', 'bob'], selection: 'sequential' },
+              effective: { name: 'user', type: 'list', values: ['alice', 'bob'], selection: 'sequential' },
+              overridden_fields: {},
+            },
+          ],
+        },
+      ],
+    }
+    apiMock.getScenarioEffectiveInputs.mockImplementation((req: { run?: unknown }) => (
+      req.run
+        ? Promise.reject(new Error('Input check unavailable'))
+        : Promise.resolve(baseResponse)
+    ))
+
+    await renderAuditPage()
+    await selectLaunchRelease()
+    await flushDebouncedPreflight()
+
+    const inputsSection = container.querySelector('.new-test-inputs') as HTMLElement
+    await act(async () => {
+      inputsSection.querySelector<HTMLElement>('summary')?.click()
+    })
+    await flushPromises()
+    await act(async () => {
+      inputsSection.querySelector<HTMLButtonElement>('button[aria-label="Edit user"]')?.click()
+    })
+    await flushPromises()
+    const overrideDialog = document.querySelector('[data-testid="mock-parameter-form"]')?.closest('[role="dialog"]') as HTMLElement
+    await act(async () => {
+      Array.from(overrideDialog.querySelectorAll<HTMLButtonElement>('button')).find(button => button.textContent === 'stub change')?.click()
+    })
+    await flushPromises()
+    await act(async () => {
+      Array.from(overrideDialog.querySelectorAll<HTMLButtonElement>('button')).find(button => button.textContent === 'Apply')?.click()
+    })
+    await act(async () => {
+      await new Promise(resolve => window.setTimeout(resolve, 650))
+    })
+    await flushPromises()
+
+    expect(inputsSection.textContent).toContain('Could not verify run inputs')
+    expect(inputsSection.textContent).toContain('Input check unavailable')
+    expect(auditButton('Start now')?.disabled).toBe(true)
+
+    apiMock.getScenarioEffectiveInputs.mockResolvedValue(baseResponse)
+    await act(async () => {
+      auditButton('Retry check')?.click()
+    })
+    await flushPromises()
+
+    expect(inputsSection.textContent).not.toContain('Could not verify run inputs')
+    expect(auditButton('Start now')?.disabled).toBe(false)
   })
 
 })

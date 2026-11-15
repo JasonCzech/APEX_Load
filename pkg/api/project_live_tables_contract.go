@@ -11,6 +11,14 @@ import (
 
 const projectLiveTableServiceTimeout = 15 * time.Second
 
+// projectTableSeedError is a seed data pool problem the caller can fix. Its
+// message is value-free and is returned to the client with status 400.
+type projectTableSeedError struct {
+	message string
+}
+
+func (e *projectTableSeedError) Error() string { return e.message }
+
 // HTTP adapters perform principal checks and supply value-free audit events.
 // The service enforces current execution ownership and the table state machine.
 type ProjectLiveTableCreateInput struct {

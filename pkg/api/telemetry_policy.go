@@ -209,6 +209,14 @@ func ValidateTelemetryBudgetPolicy(policy *TelemetryBudgetPolicy) bool {
 // A policy-only initial object would suppress later configuration capture and
 // is deliberately never used. Existing write-once receipts remain authoritative.
 func (tr *TestRunner) telemetryAdmissionProvenanceLocked(test *ManagedTest) (*RunArchiveProvenance, error) {
+	return tr.telemetryAdmissionProvenanceWithInputsLocked(test, true)
+}
+
+func (tr *TestRunner) telemetryAdmissionProvenanceWithoutInputsLocked(test *ManagedTest) (*RunArchiveProvenance, error) {
+	return tr.telemetryAdmissionProvenanceWithInputsLocked(test, false)
+}
+
+func (tr *TestRunner) telemetryAdmissionProvenanceWithInputsLocked(test *ManagedTest, includeInputs bool) (*RunArchiveProvenance, error) {
 	if test.initialArchiveProvenance != nil {
 		value := maskRunArchiveProvenance(*test.initialArchiveProvenance)
 		return &value, nil
@@ -219,7 +227,7 @@ func (tr *TestRunner) telemetryAdmissionProvenanceLocked(test *ManagedTest) (*Ru
 	prospective.PendingReason = ""
 	prospective.QueuePosition = 0
 	prospective.Error = ""
-	initial := buildRunArchiveProvenanceFromSnapshot(&prospective)
+	initial := buildRunArchiveProvenanceFromSnapshotWithInputs(&prospective, includeInputs)
 	initial.RunIncarnation = uuid.NewString()
 	initial.RequestedAt = archiveRunTimestamp(test.CreatedAt, tr.testStore)
 	settings := cloneSystemSettings(tr.settings)

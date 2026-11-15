@@ -8,6 +8,7 @@ import (
 	"regexp"
 	"strconv"
 	"strings"
+	"unicode"
 
 	"github.com/jasonczech/apexload/pkg/convert/credentialpolicy"
 	"github.com/jasonczech/apexload/pkg/dsl"
@@ -463,7 +464,7 @@ func parseCredentialDataSourceWithDelimiter(
 	reader.Comma = delimiter
 	reader.FieldsPerRecord = -1
 	reader.LazyQuotes = true
-	reader.TrimLeadingSpace = true
+	reader.TrimLeadingSpace = !unicode.IsSpace(delimiter)
 
 	records := make([][]string, 0, 16)
 	cellCount := 0
@@ -647,7 +648,7 @@ func filterCredentialDataSourceColumns(
 	reader.Comma = delimiter
 	reader.FieldsPerRecord = -1
 	reader.LazyQuotes = true
-	reader.TrimLeadingSpace = true
+	reader.TrimLeadingSpace = !unicode.IsSpace(delimiter)
 	var output bytes.Buffer
 	writer := csv.NewWriter(&output)
 	writer.Comma = delimiter

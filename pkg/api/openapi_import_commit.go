@@ -9,6 +9,7 @@ import (
 	"regexp"
 	"sort"
 	"strings"
+	"unicode"
 
 	"github.com/jasonczech/apexload/pkg/dsl"
 	"github.com/jasonczech/apexload/pkg/fileasset"
@@ -264,18 +265,19 @@ func mergeImportDataSources(existing, imported []dsl.DataSource) ([]dsl.DataSour
 	out := append([]dsl.DataSource(nil), existing...)
 	index := make(map[string]int, len(out))
 	for i, ds := range out {
-		index[ds.Name] = i
+		index[strings.ToLower(strings.TrimSpace(ds.Name))] = i
 	}
 	var newColumns []string
 	for _, imp := range imported {
-		if i, ok := index[imp.Name]; ok {
+		key := strings.ToLower(strings.TrimSpace(imp.Name))
+		if i, ok := index[key]; ok {
 			merged, added := mergeCSVDataSource(out[i], imp)
 			out[i] = merged
 			newColumns = append(newColumns, added...)
 			continue
 		}
 		out = append(out, imp)
-		index[imp.Name] = len(out) - 1
+		index[key] = len(out) - 1
 	}
 	return out, newColumns
 }
@@ -484,7 +486,7 @@ func readGovernedExternalCSVFirstRecord(projectID string, source dsl.DataSource)
 	csvReader.Comma = dsl.ResolveDataSourceDelimiter(source, string(content))
 	csvReader.FieldsPerRecord = -1
 	csvReader.LazyQuotes = true
-	csvReader.TrimLeadingSpace = true
+	csvReader.TrimLeadingSpace = !unicode.IsSpace(csvReader.Comma)
 	record, err := csvReader.Read()
 	if err != nil {
 		return nil, fmt.Errorf("read governed CSV header record: %w", err)
@@ -656,7 +658,7 @@ func parseCSVDataSource(source dsl.DataSource) ([]string, [][]string) {
 	reader.Comma = dsl.ResolveDataSourceDelimiter(source, source.InlineData)
 	reader.FieldsPerRecord = -1
 	reader.LazyQuotes = true
-	reader.TrimLeadingSpace = true
+	reader.TrimLeadingSpace = !unicode.IsSpace(reader.Comma)
 	records, err := reader.ReadAll()
 	if err != nil || len(records) == 0 {
 		return nil, nil

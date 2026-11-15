@@ -280,3 +280,60 @@ func TestHandleUpdateScenarioDataPoolsRefreshesRunnerSnapshot(t *testing.T) {
 		t.Fatalf("returned scenario aliases runner state: %+v", again.DataPools)
 	}
 }
+
+func TestUpdateScenarioDataPoolsRejectsFileSourceReplacement(t *testing.T) {
+	store, err := storage.NewSQLiteStore(t.TempDir() + "/apexload.db")
+	if err != nil {
+		t.Fatalf("NewSQLiteStore returned error: %v", err)
+	}
+	defer store.Close()
+
+	now := time.Now().UTC()
+	project := &storage.Project{ID: "project-file-binding", Name: "File Binding", CreatedAt: now, UpdatedAt: now}
+	if err := store.SaveProject(project); err != nil {
+		t.Fatal(err)
+	}
+	script := &dsl.Script{
+		ID:        "script-file-binding",
+		Name:      "Upload",
+		Protocol:  "http",
+		Version:   "1.0.0",
+		ProjectID: project.ID,
+		DataSources: []dsl.DataSource{{
+			Name:       "payload",
+			Type:       "file",
+			InlineData: "x",
+		}},
+		Actions: []dsl.Action{{Name: "Post", Type: "POST", Target: "/upload", Body: "{{file.payload}}"}},
+	}
+	if err := store.SaveScript(script); err != nil {
+		t.Fatal(err)
+	}
+	scenario := &storage.Scenario{ID: "scenario-file-binding", Name: "Upload", Duration: "1m", CreatedAt: now, UpdatedAt: now}
+	if err := store.SaveScenario(scenario, []storage.ScenarioScript{{ScenarioID: scenario.ID, Order: 0, ScriptID: script.ID, VUsers: 1}}); err != nil {
+		t.Fatal(err)
+	}
+	pool := &storage.SharedDataPool{ID: "pool-file-binding", Name: "Payload Pool", ProjectID: project.ID, CreatedAt: now, UpdatedAt: now}
+	if err := store.SaveDataPool(pool); err != nil {
+		t.Fatal(err)
+	}
+
+	server := NewServer(ServerConfig{Store: store, MaxConcurrent: 2, Addr: ":8080"})
+	body := bytes.NewBufferString(`{"data_pools":[{"pool_id":"pool-file-binding","alias":"payload","access_mode":"read_only","selection_strategy":"sequential"}]}`)
+	req := httptest.NewRequest(http.MethodPut, "/api/v1/scenarios/"+scenario.ID+"/data-pools", body)
+	req.Header.Set("Content-Type", "application/json")
+	resp := httptest.NewRecorder()
+	server.mux.ServeHTTP(resp, req)
+	if resp.Code != http.StatusBadRequest {
+		t.Fatalf("status = %d, want %d body=%s", resp.Code, http.StatusBadRequest, resp.Body.String())
+	}
+	var errPayload struct {
+		Error string `json:"error"`
+	}
+	if err := json.Unmarshal(resp.Body.Bytes(), &errPayload); err != nil {
+		t.Fatalf("decode error body %q: %v", resp.Body.String(), err)
+	}
+	if !strings.Contains(errPayload.Error, `cannot replace script data source "payload"`) {
+		t.Fatalf("error = %q, want file source replacement error", errPayload.Error)
+	}
+}

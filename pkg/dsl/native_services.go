@@ -29,8 +29,8 @@ func ScriptNativeServiceRequirements(script *Script) ([]NativeLiveTableRequireme
 		return nil, nil
 	}
 	declared := script.Config.NativeServices.LiveTables
-	if len(declared) > 16 {
-		return nil, fmt.Errorf("config.native_services supports at most 16 live table aliases")
+	if len(declared) > MaxLiveTableBindings {
+		return nil, fmt.Errorf("config.native_services supports at most %d live table aliases", MaxLiveTableBindings)
 	}
 	seen := map[string]bool{}
 	result := make([]NativeLiveTableRequirement, 0, len(declared))

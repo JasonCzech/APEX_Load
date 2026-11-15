@@ -6,6 +6,7 @@ import (
 	"sort"
 	"strings"
 	"testing"
+	"time"
 
 	"github.com/jasonczech/apexload/pkg/dsl"
 	"github.com/jasonczech/apexload/pkg/engine"
@@ -204,6 +205,34 @@ func TestUpdateTestGroupRuntimeSettingsLeavesNonRuntimeGroupFieldsUnchanged(t *t
 			server.runner.StoreScript(script)
 			return CreateTestRequest{Name: "Detail", Duration: "5m", Groups: []CreateGroupEntry{{Name: "Buyers", ScriptID: "script-a", VUsers: 2}}}
 		}},
+		{"parameter overrides and data bindings", func(t *testing.T, server *Server, store storage.Store) CreateTestRequest {
+			now := time.Now().UTC()
+			if err := store.SaveDataPool(&storage.SharedDataPool{
+				ID: "pool-accounts", Name: "Pool accounts", ProjectID: storage.DefaultProjectID,
+				CreatedAt: now, UpdatedAt: now,
+			}); err != nil {
+				t.Fatalf("SaveDataPool: %v", err)
+			}
+			if err := store.SaveDataPoolRow(&storage.SharedDataPoolRow{
+				ID: "pool-accounts-row-1", PoolID: "pool-accounts", Data: map[string]string{"user": "p1", "region": "central"},
+				CreatedAt: now, UpdatedAt: now,
+			}); err != nil {
+				t.Fatalf("SaveDataPoolRow: %v", err)
+			}
+			server.runner.StoreScript(parameterizedHTTPScript("script-a", "Checkout"))
+			eachIter := "each_iteration"
+			return CreateTestRequest{
+				Name:     "Inputs",
+				Duration: "5m",
+				DataPools: []storage.ScenarioDataPoolBinding{{
+					PoolID: "pool-accounts", Alias: "accounts", AccessMode: "read_only", SelectionStrategy: "sequential",
+				}},
+				Groups: []CreateGroupEntry{{
+					Name: "Buyers", ScriptID: "script-a", VUsers: 2,
+					ParameterOverrides: map[string]dsl.ParameterPatch{"Region": {Update: &eachIter}},
+				}},
+			}
+		}},
 	} {
 		t.Run(tc.name, func(t *testing.T) {
 			server, store := newRuntimeOverrideTestServer(t)
@@ -259,6 +288,12 @@ func TestUpdateTestGroupRuntimeSettingsLeavesNonRuntimeGroupFieldsUnchanged(t *t
 			for _, name := range changedExportedFields(beforeScript.Config, afterScript.Config) {
 				t.Errorf("compiled script config.%s changed on a pacing-only edit", name)
 			}
+			if !reflect.DeepEqual(beforeScript.Parameters, afterScript.Parameters) {
+				t.Errorf("compiled script parameters changed on a pacing-only edit")
+			}
+			if !reflect.DeepEqual(beforeScript.DataSources, afterScript.DataSources) {
+				t.Errorf("compiled script data sources changed on a pacing-only edit")
+			}
 		})
 	}
 }
@@ -271,14 +306,18 @@ func TestCommandCenterRecompileAccountsForEveryCreateGroupEntryField(t *testing.
 	carried := map[string]bool{
 		"Name": true, "ScriptID": true, "Role": true, "VUsers": true, "RampUp": true, "RampDown": true,
 		"StartOffset": true, "Stages": true, "Iterations": true, "RuntimeSettings": true, "Assignment": true,
-		"InitStrategy": true, "TransactionResponseTimeSLAMs": true,
+		"InitStrategy": true, "TransactionResponseTimeSLAMs": true, "dataBindings": true,
 		"runtimeSecretScope": true, "iterationCompletion": true, "literalRuntimeIdentities": true,
 	}
 	exempt := map[string]string{
-		"RevisionSourceGroupIndex":  "the recompile passes the prior group itself, not a revision request index",
-		"RevisionNewGroup":          "the edited group always exists in the run",
-		"preserveJMeterDraft":       "set only while saving a scenario, never for run compilation",
-		"unreadableRuntimeSettings": "a run whose stored group row cannot be read is refused before it starts and cannot be restored for execution, so a started group never carries one into a recompile",
+		"RevisionSourceGroupIndex":    "the recompile passes the prior group itself, not a revision request index",
+		"RevisionNewGroup":            "the edited group always exists in the run",
+		"ParameterOverrides":          "creation and pre-start parameter edits bake effective parameters into baseScript and revisionGroup carries ParameterOverrides and ParameterOverrideSources forward",
+		"scenarioParameterOverrides":  "creation bakes scenario parameter overrides into baseScript and revisionGroup carries provenance forward",
+		"planEntryParameterOverrides": "creation bakes execution-plan parameter overrides into baseScript and revisionGroup carries provenance forward",
+		"deferParameterOverrides":     "set only while saving a scenario or validating a load model, never for run compilation",
+		"preserveJMeterDraft":         "set only while saving a scenario, never for run compilation",
+		"unreadableRuntimeSettings":   "a run whose stored group row cannot be read is refused before it starts and cannot be restored for execution, so a started group never carries one into a recompile",
 	}
 	entryType := reflect.TypeOf(CreateGroupEntry{})
 	for i := 0; i < entryType.NumField(); i++ {

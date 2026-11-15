@@ -493,8 +493,3 @@ export function formatSettingValue(value: unknown, path?: string): string {
 
 const entryCount = (count: number) => `${count} ${count === 1 ? 'entry' : 'entries'}`
 const previewList = (items: string[]) => items.slice(0, 3).join(', ') + (items.length > 3 ? ', …' : '')
-
-export function ImportDataExtras({ children }: { children: ReactNode }) {
- const context = useImportSettings()
- return <div hidden={!!context && context.dataView !== 'parameters'}>{children}</div>
-}

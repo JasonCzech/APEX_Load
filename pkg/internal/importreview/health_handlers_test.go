@@ -126,3 +126,39 @@ func TestValidationPreflightCountsOnlyTheCallersIssues(t *testing.T) {
 		}
 	}
 }
+
+func TestValidationResponseReportsInapplicableParameterFields(t *testing.T) {
+	withExtra := &dsl.Script{
+		Name:       "inapplicable check",
+		Version:    "1.0.0",
+		Protocol:   "http",
+		Config:     dsl.DefaultScriptConfig(),
+		Parameters: []dsl.Parameter{{Name: "n", Type: "random_number", Min: 1, Max: 9, Format: "x"}},
+		Actions:    []dsl.Action{{Name: "a", Type: "request", Method: "GET", Target: "https://example.test/"}},
+	}
+	clean := &dsl.Script{
+		Name:       "inapplicable check",
+		Version:    "1.0.0",
+		Protocol:   "http",
+		Config:     dsl.DefaultScriptConfig(),
+		Parameters: []dsl.Parameter{{Name: "n", Type: "random_number", Min: 1, Max: 9}},
+		Actions:    []dsl.Action{{Name: "a", Type: "request", Method: "GET", Target: "https://example.test/"}},
+	}
+
+	gotExtra := BuildDraftScriptValidationResponseWithVariables("", withExtra, nil)
+	gotClean := BuildDraftScriptValidationResponseWithVariables("", clean, nil)
+
+	if gotExtra.Valid != gotClean.Valid ||
+		!slices.Equal(gotExtra.Issues, gotClean.Issues) ||
+		!slices.Equal(gotExtra.Warnings, gotClean.Warnings) ||
+		gotExtra.AuthoringHealth.Score != gotClean.AuthoringHealth.Score ||
+		gotExtra.AuthoringHealth.Status != gotClean.AuthoringHealth.Status {
+		t.Fatalf("inapplicable field changed validation/health:\nextra=%+v\nclean=%+v", gotExtra, gotClean)
+	}
+	if len(gotClean.ParameterFieldIssues) != 0 {
+		t.Fatalf("clean ParameterFieldIssues = %+v, want empty", gotClean.ParameterFieldIssues)
+	}
+	if len(gotExtra.ParameterFieldIssues) != 1 || gotExtra.ParameterFieldIssues[0].Field != "format" {
+		t.Fatalf("extra ParameterFieldIssues = %+v, want single format issue", gotExtra.ParameterFieldIssues)
+	}
+}

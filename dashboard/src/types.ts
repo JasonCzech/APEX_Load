@@ -1,5 +1,6 @@
 export type { TelemetryBudgetPolicy, TelemetryPolicyEvidence } from './types/telemetryPolicy'
 export type { RunAnalysisPolicySelection, RunAnalysisPolicySelections } from './types/analysisPolicies'
+export * from './types/inputs'
 export * from './types/timeAnatomy'
 // Compatibility barrel for dashboard domain contracts. New API/domain code
 // should import from ./types/<domain>; existing consumers can migrate without a
@@ -1149,6 +1150,7 @@ export interface TestRunManifestConfiguration {
   runtime_settings?: RuntimeSettingsOverride
   runtime_settings_review?: RuntimeSettingsReview
   groups?: TestGroup[]
+  inputs?: import('./types/inputs').RunInputsSnapshot
   vuser_ramps?: Record<string, VUserRampStatus>
   baseline_pinned?: boolean
   baseline_pinned_at?: string
@@ -1266,6 +1268,7 @@ export interface TestRunManifest {
   // intentionally treated as non-immutable by preview consumers.
   initial_configuration_provenance?: TestRunManifestConfigurationProvenance
   current_configuration: TestRunManifestConfiguration
+  inputs?: import('./types/inputs').RunInputsSnapshot
   scripts?: TestRunManifestScript[]
   load_generators: TestRunManifestLoadGenerators
   runtime_changes?: TestRunManifestRuntimeChange[]
@@ -2838,6 +2841,8 @@ export interface ScenarioDraftGroup {
   assignment?: GeneratorAssignmentSettings
 	/** Optional group override; omitted values inherit the scenario default. */
 	transactionResponseTimeSlaMs?: number
+  parameterOverrides?: import('./types/inputs').ParameterOverrides
+  parameterOverridesScriptId?: string
   /** Without runtime settings of its own, the save sends an empty row to discard the unusable stored one. */
   discardStoredRuntimeSettings?: boolean
 }

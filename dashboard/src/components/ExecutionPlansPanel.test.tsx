@@ -5,6 +5,7 @@ import { createRoot, Root } from 'react-dom/client'
 import { afterEach, beforeEach, describe, expect, it, vi } from 'vitest'
 
 import ExecutionPlansPanel from './ExecutionPlansPanel'
+import { invalidateDataPools } from './useDataPools'
 import { allRuntimePanelLabels, findInRuntimeGroups, runtimeLabelVariants, runtimePanelButton } from './runtimeTabs/groupEditorTestNavigation'
 import { planEntryServerCredentialRefusal } from './executionPlanRuntimeSecrets'
 import { ApiError } from '../hooks/apiClient'
@@ -12,6 +13,7 @@ import { ExecutionPlan } from '../types'
 import { NavigationGuardProvider } from '../hooks/NavigationGuardRoot'
 import { ApplicationContext, type ApplicationContextValue } from '../hooks/applicationContext'
 import type { ExecutionPlanRunView } from '../types/executionPlans'
+import type { EffectiveInputsResponse } from '../types/inputs'
 
 ;(globalThis as typeof globalThis & { IS_REACT_ACT_ENVIRONMENT?: boolean }).IS_REACT_ACT_ENVIRONMENT = true
 
@@ -54,6 +56,44 @@ vi.mock('../hooks/api/useApplicationApi', () => ({
   useApplicationApi: () => applicationApiMock,
 }))
 
+const sharedApiMock = vi.hoisted(() => ({
+  listDataPools: vi.fn(),
+  listProjectLiveTables: vi.fn(),
+  getDataPool: vi.fn(),
+  listScripts: vi.fn(),
+  getScript: vi.fn(),
+  getScenarioEffectiveInputs: vi.fn(),
+  getAuthEffectiveAccess: vi.fn(),
+}))
+
+vi.mock('../hooks/useApi', () => ({
+  useApi: () => sharedApiMock,
+  useOptionalApi: () => sharedApiMock,
+}))
+
+vi.mock('./dslParameterCatalog', () => ({
+  useDslParameterCatalog: () => ({
+    catalog: {
+      types: [{ type: 'list', label: 'Custom list', description: 'List values' }],
+      fields: [{ name: 'selection', label: 'Selection', description: 'Row selection', kind: 'enum', group: 'selection', types: ['list'], overridable: true }],
+      data_source_fields: [],
+    },
+    status: 'ready' as const,
+    retry: vi.fn(),
+  }),
+  parameterTypeMeta: (type: string) => (type === 'list' ? { type: 'list', label: 'Custom list' } : null),
+}))
+
+vi.mock('./ParameterForm', () => ({
+  default: (props: { onChange: (delta: Record<string, unknown>) => void }) => (
+    <div data-testid="mock-parameter-form">
+      <button type="button" onClick={() => props.onChange({ selection: 'unique' })}>
+        stub change
+      </button>
+    </div>
+  ),
+}))
+
 let container: HTMLElement
 let root: Root
 
@@ -61,11 +101,23 @@ beforeEach(() => {
   container = document.createElement('div')
   document.body.appendChild(container)
   root = createRoot(container)
+  invalidateDataPools('proj-a')
+  sharedApiMock.listDataPools.mockResolvedValue({
+    data_pools: [{ id: 'pool-1', name: 'Orders', columns: ['id', 'email'], created_at: '', updated_at: '' }],
+  })
+  sharedApiMock.listProjectLiveTables.mockResolvedValue({ tables: [] })
+  sharedApiMock.getDataPool.mockResolvedValue({ rows: [], total: 0 })
+  sharedApiMock.listScripts.mockResolvedValue({ scripts: [] })
+  sharedApiMock.getScript.mockResolvedValue({})
+  sharedApiMock.getScenarioEffectiveInputs.mockResolvedValue({ editable: true, groups: [] } satisfies EffectiveInputsResponse)
+  sharedApiMock.getAuthEffectiveAccess.mockResolvedValue({ resources: [] })
 })
 
 afterEach(() => {
   act(() => root.unmount())
   container.remove()
+  document.querySelectorAll('.ux-dialog-layer').forEach(node => node.remove())
+  invalidateDataPools('proj-a')
   vi.clearAllMocks()
 })
 
@@ -216,13 +268,24 @@ describe('ExecutionPlansPanel', () => {
       ] }]} />)
     })
     await flush()
+    expect(document.querySelector('[data-testid="plan-entry-0-inputs-badge"]')?.textContent).toBe('1 data binding')
     await act(async () => {
       Array.from(container.querySelectorAll<HTMLButtonElement>('button')).find(button => button.textContent === 'Edit')?.click()
     })
-    const editor = document.querySelector('[aria-labelledby="execution-plan-editor-title"]')
-    expect(editor?.textContent).toContain('work — live table, this run only')
-    expect(editor?.textContent).toContain("The scenario's live tables: jobs (this run only).")
-    expect(editor?.textContent).toContain('rows do not pass from one entry to the next')
+    await flush()
+    expect(document.querySelector('[data-testid="entry-1-inputs-badge"]')?.textContent).toBe('1 data binding')
+    await act(async () => {
+      ;(document.querySelector('[data-testid="entry-1-inputs"]') as HTMLButtonElement).click()
+    })
+    await flush()
+    const inputsDialog = document.querySelector('[data-testid="plan-entry-inputs-dialog"]')
+    expect(inputsDialog?.textContent).toContain('work — live table, this run only')
+    expect(inputsDialog?.textContent).toContain("The scenario's live tables: jobs (this run only).")
+    expect(inputsDialog?.textContent).toContain('rows do not pass from one entry to the next')
+    await act(async () => {
+      Array.from(inputsDialog?.querySelectorAll<HTMLButtonElement>('button') || []).find(button => button.textContent === 'Cancel')?.click()
+    })
+    await flush()
     await act(async () => setValue(container.querySelector('input[placeholder="e.g. nightly regression"]'), 'renamed'))
     await act(async () => {
       Array.from(container.querySelectorAll<HTMLButtonElement>('.pp-modal-actions button')).find(button => button.textContent === 'Save')?.click()
@@ -230,6 +293,26 @@ describe('ExecutionPlansPanel', () => {
     await flush()
     const saved = plansApiMock.updateExecutionPlan.mock.calls[0][1]
     expect(saved.entries[0].data_pools).toEqual([live])
+  })
+
+  it('saves a read-only override back with the strategy it was saved with', async () => {
+    const uniqueOverride = { pool_id: 'pool-1', pool_name: 'Customers', alias: 'customers', access_mode: 'read_only' as const, selection_strategy: 'unique' as const }
+    const existing = plan({ entries: [{ order: 0, scenario_id: 's1', enabled: true, data_pools: [uniqueOverride] }] })
+    plansApiMock.listExecutionPlans.mockResolvedValue({ execution_plans: [existing], count: 1 })
+    plansApiMock.updateExecutionPlan.mockResolvedValue(existing)
+    await act(async () => {
+      root.render(<ExecutionPlansPanel projectId="proj-a" canManage />)
+    })
+    await flush()
+    await act(async () => {
+      Array.from(container.querySelectorAll<HTMLButtonElement>('button')).find(button => button.textContent === 'Edit')?.click()
+    })
+    await act(async () => setValue(container.querySelector('input[placeholder="e.g. nightly regression"]'), 'renamed'))
+    await act(async () => {
+      Array.from(container.querySelectorAll<HTMLButtonElement>('.pp-modal-actions button')).find(button => button.textContent === 'Save')?.click()
+    })
+    await flush()
+    expect(plansApiMock.updateExecutionPlan.mock.calls[0][1].entries[0].data_pools).toEqual([uniqueOverride])
   })
 
   it('shows a refused save inside the open editor', async () => {
@@ -363,14 +446,29 @@ describe('ExecutionPlansPanel', () => {
       setValue(container.querySelector('input[placeholder="optional timeslot id"]'), 'slot-1')
     })
     await flush()
-    const addPoolBtn = [...container.querySelectorAll('button')].find(b => b.textContent === '+ Add data pool')
     await act(async () => {
-      ;(addPoolBtn as HTMLElement).click()
+      ;(document.querySelector('[data-testid="entry-1-inputs"]') as HTMLButtonElement).click()
+    })
+    await flush()
+    const inputsDialog = document.querySelector('[data-testid="plan-entry-inputs-dialog"]') as HTMLElement
+    const addBindingBtn = [...inputsDialog.querySelectorAll('button')].find(b => b.textContent === 'Add data binding')
+    await act(async () => {
+      addBindingBtn?.click()
+    })
+    await flush()
+    const poolSelect = [...inputsDialog.querySelectorAll('label')].find(l => l.querySelector('span')?.textContent === 'Data pool')?.querySelector('select') as HTMLSelectElement
+    const aliasInput = [...inputsDialog.querySelectorAll('label')].find(l => l.querySelector('span')?.textContent === 'Alias')?.querySelector('input') as HTMLInputElement
+    await act(async () => {
+      poolSelect.value = 'pool-1'
+      poolSelect.dispatchEvent(new Event('change', { bubbles: true }))
     })
     await flush()
     await act(async () => {
-      setValue(container.querySelector('input[placeholder="pool id"]'), 'pool-1')
-      setValue(container.querySelector('input[placeholder="alias"]'), 'users')
+      setValue(aliasInput, 'users')
+    })
+    await flush()
+    await act(async () => {
+      ;[...inputsDialog.querySelectorAll<HTMLButtonElement>('button')].find(b => b.textContent === 'Apply to entry')?.click()
     })
     await flush()
     const createBtn = [...container.querySelectorAll('button')].find(b => b.textContent === 'Create')
@@ -384,6 +482,121 @@ describe('ExecutionPlansPanel', () => {
     }
     expect(payload.entries[0].timeslot_id).toBe('slot-1')
     expect(payload.entries[0].data_pools?.[0]).toMatchObject({ pool_id: 'pool-1', alias: 'users' })
+  })
+
+  it('authors a strategy for a read-only override', async () => {
+    plansApiMock.listExecutionPlans.mockResolvedValue({ execution_plans: [], count: 0 })
+    plansApiMock.createExecutionPlan.mockResolvedValue(plan({}))
+    await act(async () => {
+      root.render(<ExecutionPlansPanel projectId="proj-a" canManage />)
+    })
+    await flush()
+    const newBtn = [...container.querySelectorAll('button')].find(b => b.textContent === 'New execution plan')
+    await act(async () => {
+      ;(newBtn as HTMLElement).click()
+    })
+    await flush()
+    await act(async () => {
+      setValue(container.querySelector('input[placeholder="e.g. nightly regression"]'), 'plan x')
+      setValue(container.querySelector('input[placeholder="scenario id"]'), 's1')
+    })
+    await flush()
+    await act(async () => {
+      ;(document.querySelector('[data-testid="entry-1-inputs"]') as HTMLButtonElement).click()
+    })
+    await flush()
+    const inputsDialog = document.querySelector('[data-testid="plan-entry-inputs-dialog"]') as HTMLElement
+    const addBindingBtn = [...inputsDialog.querySelectorAll('button')].find(b => b.textContent === 'Add data binding')
+    await act(async () => {
+      addBindingBtn?.click()
+    })
+    await flush()
+    const poolSelect = [...inputsDialog.querySelectorAll('label')].find(l => l.querySelector('span')?.textContent === 'Data pool')?.querySelector('select') as HTMLSelectElement
+    const aliasInput = [...inputsDialog.querySelectorAll('label')].find(l => l.querySelector('span')?.textContent === 'Alias')?.querySelector('input') as HTMLInputElement
+    await act(async () => {
+      poolSelect.value = 'pool-1'
+      poolSelect.dispatchEvent(new Event('change', { bubbles: true }))
+    })
+    await flush()
+    await act(async () => {
+      setValue(aliasInput, 'users')
+    })
+    await flush()
+    const strategySelect = [...inputsDialog.querySelectorAll('label')].find(l => l.querySelector('span')?.textContent === 'Selection strategy')?.querySelector('select') as HTMLSelectElement
+    expect([...strategySelect.options].map(option => option.textContent)).toEqual(['Sequential rows', 'Random rows', 'Unique rows', 'Each row once'])
+    await act(async () => {
+      strategySelect.value = 'pop'
+      strategySelect.dispatchEvent(new Event('change', { bubbles: true }))
+    })
+    await flush()
+    await act(async () => {
+      ;[...inputsDialog.querySelectorAll<HTMLButtonElement>('button')].find(b => b.textContent === 'Apply to entry')?.click()
+    })
+    await flush()
+    const createBtn = [...container.querySelectorAll('button')].find(b => b.textContent === 'Create')
+    await act(async () => {
+      ;(createBtn as HTMLElement).click()
+    })
+    await flush()
+    const payload = plansApiMock.createExecutionPlan.mock.calls[0][0] as {
+      entries: { data_pools?: unknown[] }[]
+    }
+    expect(payload.entries[0].data_pools?.[0]).toEqual({ pool_id: 'pool-1', alias: 'users', access_mode: 'read_only', selection_strategy: 'pop' })
+  })
+
+  it('blocks applying an entry binding while it is incomplete', async () => {
+    plansApiMock.listExecutionPlans.mockResolvedValue({ execution_plans: [], count: 0 })
+    plansApiMock.createExecutionPlan.mockResolvedValue(plan({}))
+    await act(async () => {
+      root.render(<ExecutionPlansPanel projectId="proj-a" canManage />)
+    })
+    await flush()
+    const newBtn = [...container.querySelectorAll('button')].find(b => b.textContent === 'New execution plan')
+    await act(async () => {
+      ;(newBtn as HTMLElement).click()
+    })
+    await flush()
+    await act(async () => {
+      setValue(container.querySelector('input[placeholder="e.g. nightly regression"]'), 'plan x')
+      setValue(container.querySelector('input[placeholder="scenario id"]'), 's1')
+    })
+    await flush()
+    await act(async () => {
+      ;(document.querySelector('[data-testid="entry-1-inputs"]') as HTMLButtonElement).click()
+    })
+    await flush()
+    const inputsDialog = document.querySelector('[data-testid="plan-entry-inputs-dialog"]') as HTMLElement
+    await act(async () => {
+      ;[...inputsDialog.querySelectorAll<HTMLButtonElement>('button')].find(b => b.textContent === 'Add data binding')?.click()
+    })
+    await flush()
+    const aliasInput = [...inputsDialog.querySelectorAll('label')].find(l => l.querySelector('span')?.textContent === 'Alias')?.querySelector('input') as HTMLInputElement
+    await act(async () => {
+      setValue(aliasInput, 'users')
+    })
+    await flush()
+    const applyBtn = [...inputsDialog.querySelectorAll<HTMLButtonElement>('button')].find(b => b.textContent === 'Apply to entry') as HTMLButtonElement
+    expect(applyBtn.disabled).toBe(true)
+    expect(inputsDialog.textContent).toContain('select a data pool')
+
+    const poolSelect = [...inputsDialog.querySelectorAll('label')].find(l => l.querySelector('span')?.textContent === 'Data pool')?.querySelector('select') as HTMLSelectElement
+    await act(async () => {
+      poolSelect.value = 'pool-1'
+      poolSelect.dispatchEvent(new Event('change', { bubbles: true }))
+    })
+    await flush()
+    expect(applyBtn.disabled).toBe(false)
+    await act(async () => {
+      applyBtn.click()
+    })
+    await flush()
+    const createBtn = [...container.querySelectorAll('button')].find(b => b.textContent === 'Create')
+    await act(async () => {
+      ;(createBtn as HTMLElement).click()
+    })
+    await flush()
+    expect(plansApiMock.createExecutionPlan).toHaveBeenCalledTimes(1)
+    expect(plansApiMock.createExecutionPlan.mock.calls[0][0].entries[0].data_pools).toHaveLength(1)
   })
 
   it('opens the schedules modal for a plan', async () => {
@@ -1550,6 +1763,304 @@ describe('ExecutionPlansPanel', () => {
       await clickIn(dialog, 'Apply to entry')
       const saved = await savePlan()
       expect(saved.entries[0].runtime_overrides).toEqual({ websocket: { callback_interval_ms: 250 }, override_fields: ['websocket.callback_interval_ms'] })
+    })
+  })
+
+  describe('entry inputs dialog', () => {
+    const effectiveResponse: EffectiveInputsResponse = {
+      editable: true,
+      groups: [
+        {
+          name: 'Buyers',
+          group_index: 0,
+          script_id: 'script-1',
+          script_name: 'Checkout',
+          data: [
+            {
+              alias: 'orders',
+              columns: ['id'],
+              source: 'missing',
+              reads_each_iteration: true,
+            },
+          ],
+          parameters: [
+            {
+              name: 'user',
+              script: { name: 'user', type: 'list', values: ['a', 'b'], selection: 'sequential' },
+              effective: { name: 'user', type: 'list', values: ['a', 'b'], selection: 'sequential' },
+              overridden_fields: {},
+            },
+          ],
+        },
+      ],
+    }
+
+    it('entry inputs dialog saves bindings and parameter overrides', async () => {
+      sharedApiMock.getScenarioEffectiveInputs.mockResolvedValue(effectiveResponse)
+      plansApiMock.listExecutionPlans.mockResolvedValue({ execution_plans: [plan({ revision: 2 })], count: 1 })
+      plansApiMock.updateExecutionPlan.mockResolvedValue(plan({ revision: 3 }))
+      await act(async () => {
+        root.render(<ExecutionPlansPanel projectId="proj-a" canManage scenarioOptions={[{ id: 's1', name: 'Checkout' }]} />)
+      })
+      await flush()
+      await act(async () => {
+        Array.from(container.querySelectorAll<HTMLButtonElement>('button')).find(button => button.textContent === 'Edit')?.click()
+      })
+      await flush()
+      await act(async () => {
+        ;(document.querySelector('[data-testid="entry-1-inputs"]') as HTMLButtonElement).click()
+      })
+      await flush()
+      const inputsDialog = document.querySelector('[data-testid="plan-entry-inputs-dialog"]') as HTMLElement
+      await act(async () => {
+        inputsDialog.querySelector<HTMLButtonElement>('button[aria-label="Edit user"]')?.click()
+      })
+      await flush()
+      const overrideDialog = document.querySelector('[data-testid="mock-parameter-form"]')?.closest('[role="dialog"]') as HTMLElement
+      await act(async () => {
+        Array.from(overrideDialog.querySelectorAll<HTMLButtonElement>('button')).find(button => button.textContent === 'stub change')?.click()
+      })
+      await flush()
+      await act(async () => {
+        Array.from(overrideDialog.querySelectorAll<HTMLButtonElement>('button')).find(button => button.textContent === 'Apply')?.click()
+      })
+      await flush()
+      await act(async () => {
+        inputsDialog.querySelector<HTMLButtonElement>('button[aria-label="Bind orders"]')?.click()
+      })
+      await flush()
+      const poolSelect = [...inputsDialog.querySelectorAll('label')].find(l => l.querySelector('span')?.textContent === 'Data pool')?.querySelector('select') as HTMLSelectElement
+      await act(async () => {
+        poolSelect.value = 'pool-1'
+        poolSelect.dispatchEvent(new Event('change', { bubbles: true }))
+      })
+      await flush()
+      const strategySelect = [...inputsDialog.querySelectorAll('label')].find(l => l.querySelector('span')?.textContent === 'Selection strategy')?.querySelector('select') as HTMLSelectElement
+      await act(async () => {
+        strategySelect.value = 'unique'
+        strategySelect.dispatchEvent(new Event('change', { bubbles: true }))
+      })
+      await flush()
+      await act(async () => {
+        Array.from(inputsDialog.querySelectorAll<HTMLButtonElement>('button')).find(button => button.textContent === 'Apply to entry')?.click()
+      })
+      await flush()
+      expect(document.querySelector('[data-testid="entry-1-inputs-badge"]')?.textContent).toBe('1 data binding · 1 parameter override')
+      await act(async () => {
+        Array.from(container.querySelectorAll<HTMLButtonElement>('.pp-modal-actions button')).find(button => button.textContent === 'Save')?.click()
+      })
+      await flush()
+      const saved = plansApiMock.updateExecutionPlan.mock.calls[0][1] as { entries: ExecutionPlan['entries'] }
+      expect(saved.entries[0].parameter_overrides).toEqual({ Buyers: { user: { selection: 'unique' } } })
+      expect(saved.entries[0].data_pools).toEqual([
+        { pool_id: 'pool-1', alias: 'orders', access_mode: 'read_only', selection_strategy: 'unique' },
+      ])
+    })
+
+    it('the old data pool override rows are gone', async () => {
+      plansApiMock.listExecutionPlans.mockResolvedValue({ execution_plans: [plan({ revision: 2 })], count: 1 })
+      await act(async () => {
+        root.render(<ExecutionPlansPanel projectId="proj-a" canManage scenarioOptions={[{ id: 's1', name: 'Checkout' }]} />)
+      })
+      await flush()
+      await act(async () => {
+        Array.from(container.querySelectorAll<HTMLButtonElement>('button')).find(button => button.textContent === 'Edit')?.click()
+      })
+      await flush()
+      const editor = document.querySelector('[aria-labelledby="execution-plan-editor-title"]') as HTMLElement
+      expect(editor.textContent).not.toContain('Data pool overrides')
+      expect([...editor.querySelectorAll('button')].some(button => button.textContent?.trim() === '+ Add data pool')).toBe(false)
+    })
+
+    it('changing the scenario clears parameter overrides', async () => {
+      const liveBinding = { pool_id: 'pool-1', alias: 'orders', access_mode: 'read_only' as const, selection_strategy: 'sequential' as const }
+      const existing = plan({
+        revision: 2,
+        entries: [{
+          order: 0,
+          scenario_id: 's1',
+          enabled: true,
+          data_pools: [liveBinding],
+          parameter_overrides: { Buyers: { user: { selection: 'unique' } } },
+        }],
+      })
+      plansApiMock.listExecutionPlans.mockResolvedValue({ execution_plans: [existing], count: 1 })
+      plansApiMock.updateExecutionPlan.mockResolvedValue(existing)
+      await act(async () => {
+        root.render(<ExecutionPlansPanel projectId="proj-a" canManage scenarioOptions={[{ id: 's1', name: 'Checkout' }, { id: 's2', name: 'Browse' }]} />)
+      })
+      await flush()
+      await act(async () => {
+        Array.from(container.querySelectorAll<HTMLButtonElement>('button')).find(button => button.textContent === 'Edit')?.click()
+      })
+      await flush()
+      const scenarioSelect = container.querySelector<HTMLSelectElement>('select[aria-label="Entry 1 scenario"]')!
+      await act(async () => {
+        scenarioSelect.value = 's2'
+        scenarioSelect.dispatchEvent(new Event('change', { bubbles: true }))
+      })
+      await flush()
+      expect(container.querySelector('[role="status"]')?.textContent).toBe('Parameter overrides for entry 1 were removed because its scenario changed.')
+      expect(document.querySelector('[data-testid="entry-1-inputs-badge"]')?.textContent).toBe('1 data binding')
+      await act(async () => {
+        Array.from(container.querySelectorAll<HTMLButtonElement>('.pp-modal-actions button')).find(button => button.textContent === 'Save')?.click()
+      })
+      await flush()
+      const saved = plansApiMock.updateExecutionPlan.mock.calls[0][1] as { entries: ExecutionPlan['entries'] }
+      expect(saved.entries[0].parameter_overrides).toBeUndefined()
+      expect(saved.entries[0].data_pools).toEqual([liveBinding])
+    })
+
+    it('live binding on an entry is kept as saved', async () => {
+      const liveBinding = {
+        pool_id: '',
+        alias: 'work',
+        access_mode: 'live' as const,
+        selection_strategy: 'lease' as const,
+        scope: 'run' as const,
+        live_options: { profile: 'native_queue' as const, seed_policy: 'empty' as const, columns: ['job_id'] },
+      }
+      const existing = plan({ revision: 2, entries: [{ order: 0, scenario_id: 's1', enabled: true, data_pools: [liveBinding] }] })
+      plansApiMock.listExecutionPlans.mockResolvedValue({ execution_plans: [existing], count: 1 })
+      plansApiMock.updateExecutionPlan.mockResolvedValue(existing)
+      await act(async () => {
+        root.render(<ExecutionPlansPanel projectId="proj-a" canManage scenarioOptions={[{ id: 's1', name: 'Checkout' }]} />)
+      })
+      await flush()
+      await act(async () => {
+        Array.from(container.querySelectorAll<HTMLButtonElement>('button')).find(button => button.textContent === 'Edit')?.click()
+      })
+      await flush()
+      await act(async () => {
+        Array.from(container.querySelectorAll<HTMLButtonElement>('.pp-modal-actions button')).find(button => button.textContent === 'Save')?.click()
+      })
+      await flush()
+      const saved = plansApiMock.updateExecutionPlan.mock.calls[0][1] as { entries: ExecutionPlan['entries'] }
+      expect(saved.entries[0].data_pools).toEqual([liveBinding])
+    })
+
+    it('clearing existing parameter overrides removes them when applied and saved', async () => {
+      sharedApiMock.getScenarioEffectiveInputs.mockResolvedValue(effectiveResponse)
+      const existing = plan({
+        revision: 2,
+        entries: [{
+          order: 0,
+          scenario_id: 's1',
+          enabled: true,
+          parameter_overrides: { Buyers: { user: { selection: 'unique' } } },
+        }],
+      })
+      plansApiMock.listExecutionPlans.mockResolvedValue({ execution_plans: [existing], count: 1 })
+      plansApiMock.updateExecutionPlan.mockResolvedValue(plan({ revision: 3 }))
+      await act(async () => {
+        root.render(<ExecutionPlansPanel projectId="proj-a" canManage scenarioOptions={[{ id: 's1', name: 'Checkout' }]} />)
+      })
+      await flush()
+      await act(async () => {
+        Array.from(container.querySelectorAll<HTMLButtonElement>('button')).find(button => button.textContent === 'Edit')?.click()
+      })
+      await flush()
+      expect(document.querySelector('[data-testid="entry-1-inputs-badge"]')?.textContent).toBe('1 parameter override')
+      await act(async () => {
+        ;(document.querySelector('[data-testid="entry-1-inputs"]') as HTMLButtonElement).click()
+      })
+      await flush()
+      const inputsDialog = document.querySelector('[data-testid="plan-entry-inputs-dialog"]') as HTMLElement
+      await act(async () => {
+        inputsDialog.querySelector<HTMLButtonElement>('button[aria-label="Reset user"]')?.click()
+      })
+      await flush()
+      await act(async () => {
+        Array.from(inputsDialog.querySelectorAll<HTMLButtonElement>('button')).find(button => button.textContent === 'Apply to entry')?.click()
+      })
+      await flush()
+      expect(document.querySelector('[data-testid="entry-1-inputs-badge"]')).toBeNull()
+      await act(async () => {
+        Array.from(container.querySelectorAll<HTMLButtonElement>('.pp-modal-actions button')).find(button => button.textContent === 'Save')?.click()
+      })
+      await flush()
+      const saved = plansApiMock.updateExecutionPlan.mock.calls[0][1] as { entries: ExecutionPlan['entries'] }
+      expect(saved.entries[0].parameter_overrides).toBeUndefined()
+    })
+
+    it('shows checked.error with Retry and disables Apply when validation fails, and gates pool management via useCanManageDataPools', async () => {
+      sharedApiMock.getAuthEffectiveAccess.mockResolvedValue({
+        resources: [{ operations: [{ id: 'manage_data_pools', allowed: false }] }],
+      })
+      sharedApiMock.getScenarioEffectiveInputs
+        .mockResolvedValueOnce(effectiveResponse)
+        .mockRejectedValueOnce(new Error('More than 10000 values in override'))
+      plansApiMock.listExecutionPlans.mockResolvedValue({ execution_plans: [plan({ revision: 2 })], count: 1 })
+
+      await act(async () => {
+        root.render(<ExecutionPlansPanel projectId="proj-a" canManage canAdmin scenarioOptions={[{ id: 's1', name: 'Checkout' }]} />)
+      })
+      await flush()
+      await act(async () => {
+        Array.from(container.querySelectorAll<HTMLButtonElement>('button')).find(button => button.textContent === 'Edit')?.click()
+      })
+      await flush()
+      await act(async () => {
+        ;(document.querySelector('[data-testid="entry-1-inputs"]') as HTMLButtonElement).click()
+      })
+      await flush()
+
+      const inputsDialog = document.querySelector('[data-testid="plan-entry-inputs-dialog"]') as HTMLElement
+      // Bind "orders" -> opens pool preview & import fieldset gated by manage_data_pools: false
+      await act(async () => {
+        inputsDialog.querySelector<HTMLButtonElement>('button[aria-label="Bind orders"]')?.click()
+      })
+      await flush()
+      const poolSelect = [...inputsDialog.querySelectorAll('label')].find(l => l.querySelector('span')?.textContent === 'Data pool')?.querySelector('select') as HTMLSelectElement
+      await act(async () => {
+        poolSelect.value = 'pool-1'
+        poolSelect.dispatchEvent(new Event('change', { bubbles: true }))
+      })
+      await flush()
+      const preview = [...inputsDialog.querySelectorAll('summary')].find(el => el.textContent === 'Preview rows and import CSV')!.parentElement as HTMLDetailsElement
+      await act(async () => {
+        preview.open = true
+        preview.dispatchEvent(new Event('toggle'))
+      })
+      await flush()
+      const csvFieldset = preview.querySelector('fieldset') as HTMLFieldSetElement
+      expect(csvFieldset.disabled).toBe(true)
+      expect(preview.textContent).toContain('Importing rows requires data-pool management permission.')
+
+      // Trigger debounced validation call that fails -> error Notice + Retry + disabled Apply to entry
+      vi.useFakeTimers()
+      try {
+        await act(async () => {
+          inputsDialog.querySelector<HTMLButtonElement>('button[aria-label="Edit user"]')?.click()
+        })
+        const overrideDialog = document.querySelector('[data-testid="mock-parameter-form"]')?.closest('[role="dialog"]') as HTMLElement
+        await act(async () => {
+          Array.from(overrideDialog.querySelectorAll<HTMLButtonElement>('button')).find(button => button.textContent === 'stub change')?.click()
+        })
+        await act(async () => {
+          Array.from(overrideDialog.querySelectorAll<HTMLButtonElement>('button')).find(button => button.textContent === 'Apply')?.click()
+        })
+        await act(async () => {
+          await vi.advanceTimersByTimeAsync(650)
+          await Promise.resolve()
+          await Promise.resolve()
+        })
+      } finally {
+        vi.useRealTimers()
+      }
+
+      const checkNotice = inputsDialog.querySelector('.ux-notice-error[role="alert"]')
+      expect(checkNotice?.textContent).toContain('More than 10000 values in override')
+      const applyBtn = Array.from(inputsDialog.querySelectorAll<HTMLButtonElement>('button')).find(button => button.textContent === 'Apply to entry')!
+      expect(applyBtn.disabled).toBe(true)
+
+      sharedApiMock.getScenarioEffectiveInputs.mockResolvedValueOnce(effectiveResponse)
+      await act(async () => {
+        Array.from(checkNotice!.querySelectorAll<HTMLButtonElement>('button')).find(b => b.textContent === 'Retry')?.click()
+      })
+      await flush()
+      expect(inputsDialog.querySelector('.ux-notice-error')).toBeNull()
+      expect(applyBtn.disabled).toBe(false)
     })
   })
 })

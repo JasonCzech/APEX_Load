@@ -3537,7 +3537,7 @@ describe('CommandCenterPrototype', () => {
     expect(menu).not.toBeNull()
     expect(menu.tabIndex).toBe(-1)
     const menuItems = Array.from(menu.querySelectorAll('button')).map(button => button.textContent?.trim())
-    expect(menuItems).toEqual(['Runtime settings', 'Parameters'])
+    expect(menuItems).toEqual(['Runtime settings', 'Inputs'])
 
     await click(buttonWithin(menu, 'Runtime settings'))
     await flush()
@@ -3604,23 +3604,31 @@ describe('CommandCenterPrototype', () => {
     expect(document.activeElement?.textContent).toContain('Runtime settings')
   })
 
-  it('opens the Parameters dialog from the group context menu', async () => {
+  it('opens the Inputs dialog from the group context menu', async () => {
     vi.spyOn(globalThis, 'fetch').mockImplementation(async (input) => {
       const url = requestUrl(input)
-      if (url.includes('/groups/Live%20Checkout/parameters')) {
+      if (url.includes('/api/v1/tests/live-vuser-1/inputs')) {
         return jsonResponse({
           test_id: 'live-vuser-1',
-          group: 'Live Checkout',
-          group_index: 0,
-          script_name: 'Live Checkout Script',
-          protocol: 'http',
           status: 'RUNNING',
           editable: false,
-          editable_reason: 'run is RUNNING; settings were locked when the run left the pre-start queue',
-          parameters: [
-            { name: 'Region', type: 'list', values: ['east', 'west'], update: 'once', selection: 'random' },
+          groups: [
+            {
+              name: 'Live Checkout',
+              group_index: 0,
+              script_id: 'script-1',
+              script_name: 'Live Checkout Script',
+              data: [
+                { alias: 'accounts', columns: ['user', 'region'], source: 'script' },
+              ],
+              parameters: [
+                {
+                  name: 'Region',
+                  effective: { name: 'Region', type: 'list', values: ['east', 'west'], update: 'once', selection: 'random' },
+                },
+              ],
+            },
           ],
-          data_sources: [{ name: 'accounts', type: 'csv', columns: ['user', 'region'], row_count: 2 }],
         })
       }
       return jsonResponse({})
@@ -3634,15 +3642,15 @@ describe('CommandCenterPrototype', () => {
       groupRow.dispatchEvent(new MouseEvent('contextmenu', { bubbles: true, cancelable: true, clientX: 90, clientY: 100 }))
     })
     const menu = document.querySelector('.command-group-context-menu') as HTMLElement
-    await click(buttonWithin(menu, 'Parameters'))
+    await click(buttonWithin(menu, 'Inputs'))
     await flush()
 
     const dialog = document.querySelector('.group-run-settings-dialog') as HTMLElement
     expect(dialog).not.toBeNull()
-    expect(dialog.textContent).toContain('Parameters — Live Checkout')
+    expect(dialog.textContent).toContain('Inputs — run live-vuser-1')
     expect(dialog.textContent).toContain('Region')
     expect(dialog.textContent).toContain('east, west')
-    expect(dialog.textContent).toContain('Data sources: accounts (2 rows): user, region')
+    expect(dialog.textContent).toContain('accounts')
   })
 
   it('does not offer the group context menu for the local prototype', async () => {

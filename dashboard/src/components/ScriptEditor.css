@@ -1133,9 +1133,6 @@
   gap: 8px;
   min-height: 34px;
 }
-.parameter-info-file-controls {
-  margin-top: 12px;
-}
 .parameter-detail-tabs {
   display: flex;
   align-items: center;
@@ -1819,118 +1816,11 @@
   justify-content: space-between;
   flex-wrap: wrap;
 }
-.parameter-grid-action-buttons,
-.parameter-grid-filters {
+.parameter-grid-action-buttons {
   display: flex;
   align-items: center;
   gap: 8px;
   flex-wrap: wrap;
-}
-.parameter-grid-filters label {
-  display: flex;
-  align-items: center;
-  gap: 6px;
-  color: var(--text-muted);
-  font-size: 12px;
-  font-weight: 600;
-}
-.parameter-grid-filters input,
-.parameter-grid-filters select {
-  min-width: 150px;
-  background: var(--bg-secondary);
-  border: 1px solid var(--border);
-  border-radius: 6px;
-  color: var(--text-primary);
-  font-size: 12px;
-  padding: 6px 8px;
-}
-.parameter-grid-filters input:focus,
-.parameter-grid-filters select:focus {
-  border-color: var(--accent);
-  outline: none;
-}
-.parameter-grid-filter-count {
-  color: var(--text-muted);
-  font-size: 12px;
-  white-space: nowrap;
-}
-.parameter-grid-scroll {
-  overflow: auto;
-  /* Natural height while the rows fit, down to the page's bottom when they
-     don't (useRoomToPaneBottom); never shorter than the original cap. */
-  max-height: max(min(440px, 45vh), var(--room-to-pane-bottom, 0px));
-  border: 1px solid var(--border);
-  border-radius: 8px;
-}
-.parameter-grid {
-  width: 100%;
-  border-collapse: collapse;
-  min-width: 760px;
-}
-.parameter-grid th,
-.parameter-grid td {
-  border-bottom: 1px solid var(--border);
-  border-right: 1px solid var(--border);
-  padding: 6px;
-  vertical-align: middle;
-  background: var(--bg-card);
-}
-.parameter-grid th:last-child,
-.parameter-grid td:last-child {
-  border-right: none;
-}
-.parameter-grid thead th {
-  position: sticky;
-  top: 0;
-  z-index: 2;
-  background: var(--bg-primary);
-  font-size: 12px;
-}
-.parameter-grid-row-action {
-  width: 36px;
-  min-width: 36px;
-  text-align: center;
-}
-.parameter-grid-row-action .btn-icon {
-  margin: 0 auto;
-}
-.parameter-grid-head {
-  display: flex;
-  align-items: center;
-  gap: 6px;
-}
-.parameter-grid-head-actions {
-  display: inline-flex;
-  align-items: center;
-  gap: 2px;
-}
-.parameter-grid-sort.active {
-  background: var(--bg-hover);
-  color: var(--accent-text);
-}
-.parameter-grid-head input,
-.parameter-grid td input {
-  width: 100%;
-  background: var(--bg-secondary);
-  border: 1px solid var(--border);
-  border-radius: 4px;
-  padding: 6px 8px;
-  color: var(--text-primary);
-  font-size: 12px;
-}
-.parameter-grid-index {
-  width: 42px;
-  min-width: 42px;
-  white-space: nowrap;
-  text-align: center;
-  color: var(--text-secondary);
-  font-size: 12px;
-}
-.parameter-grid-empty {
-  text-align: center;
-  color: var(--text-muted);
-  font-size: 12px;
-  padding: 14px;
 }
 .parameter-table input,
 .parameter-table select {
@@ -7879,21 +7769,25 @@ button.debugger-problem-row:hover {
 .parameter-workspace-toolbar h3 { margin: 0 0 6px; }
 .parameter-workspace-toolbar p { color: var(--text-secondary); margin: 0 0 12px; }
 .parameter-workspace-actions { display: flex; flex-wrap: wrap; align-items: center; gap: 10px; }
-.parameter-workspace-actions [aria-pressed="true"] { border-color: var(--accent); background: var(--bg-hover); }
 .parameter-workspace-layout { display: grid; grid-template-columns: minmax(180px, 230px) minmax(0, 1fr); min-height: 0; flex: 1; overflow: hidden; }
 .parameter-workspace-nav { padding: 16px; overflow-y: auto; border-right: 1px solid var(--border); }
+.parameter-workspace-nav nav + nav { margin-top: 16px; }
+.parameter-workspace-nav h4 { display: flex; justify-content: space-between; margin: 0 0 8px; font-size: 13px; }
+.data-workspace-count { color: var(--text-secondary); font-variant-numeric: tabular-nums; }
 .parameter-workspace-nav label { display: grid; gap: 8px; margin-bottom: 12px; }
 .parameter-workspace-nav button { display: grid; gap: 5px; width: 100%; text-align: left; padding: 12px; margin-bottom: 6px; border: 1px solid var(--border); border-radius: 6px; background: var(--bg-secondary); color: var(--text-primary); }
 .parameter-workspace-nav button[aria-current="true"] { border-color: var(--accent); background: var(--bg-hover); }
 .parameter-workspace-nav small { color: var(--text-secondary); overflow-wrap: anywhere; }
+.dataset-read-explainer { margin: 12px 0; padding: 12px 16px; border: 1px solid var(--border); border-radius: 8px; background: var(--bg-secondary); }
+.dataset-read-explainer dt { font-weight: 600; margin-top: 8px; }
+.dataset-read-explainer dd { margin: 4px 0 0; }
+.parameter-allocation-preview { margin: 12px 0; padding: 12px 16px; border: 1px solid var(--border); border-radius: 8px; background: var(--bg-secondary); }
 .parameter-workspace-detail { overflow: auto; min-width: 0; }
 .parameter-data-selected-heading .panel-title, .parameter-data-selected-heading .cell-mono { text-transform: none; }
 .parameter-workspace-detail .editor-dialog-body { overflow: visible; }
 .parameter-scope-note { padding: 12px; border-left: 3px solid var(--accent); background: var(--bg-secondary); color: var(--text-secondary); }
 .dataset-workspace { padding: 20px; overflow: auto; min-height: 0; flex: 1; }
 .dataset-usage { display: flex; flex-wrap: wrap; gap: 12px; margin: 12px 0; }
-.parameter-grid th:not(:first-child):not(:nth-child(2)) { min-width: 180px; }
-.parameter-grid thead { position: sticky; top: 0; z-index: 1; background: var(--bg-secondary); }
 .parameter-grid-action-buttons label { display: flex; align-items: center; gap: 8px; }
 .parameter-grid-action-buttons input { width: 90px; }
 .parameter-rename-control p { color: var(--text-secondary); }
@@ -7978,7 +7872,6 @@ button.debugger-problem-row:hover {
 .imported-runtime-file .imported-runtime-table { min-width: 0; }
 .imported-runtime-file .imported-runtime-disposition { max-width: 100%; overflow-wrap: anywhere; white-space: normal; line-height: 1.3; }
 
-.parameter-grid .mapped-column { background: color-mix(in srgb, var(--accent) 12%, var(--bg-secondary)); border-inline: 1px solid var(--accent); }
 .parameter-raw-editor textarea { min-height: 320px; width: 100%; }
 .runtime-timing-issues { color: var(--warning-text); padding: 10px 30px; }
 .runtime-effective-summary select { margin-left: 12px; }
@@ -8038,9 +7931,6 @@ button.debugger-problem-row:hover {
 .parameter-workspace-actions .btn, .parameter-grid-action-buttons .btn { min-height: 32px; }
 .parameter-workspace-actions .btn-secondary { color: var(--text-primary); }
 .parameter-workspace-actions button[aria-pressed="true"] { color: var(--text-primary); background: var(--accent-soft); border: 1px solid var(--accent); }
-.parameter-grid-head { min-width: 200px; width: 240px; padding-right: 20px; box-sizing: border-box; resize: horizontal; overflow: auto; }
-.parameter-grid-head input { min-width: 0; flex: 1 1 0; }
-.parameter-grid-head-actions { flex: 0 0 auto; }
 
 /* Sidebar ownership: navigation, document, selected-item inspector. */
 .script-action-navigator { padding: 12px; overflow: auto; min-height: 180px; }
@@ -8846,6 +8736,7 @@ button.debugger-problem-row:hover {
 .debug-outline-parameter:hover, .debug-outline-parameter.selected { background: var(--bg-hover); }
 .debug-outline-parameter.selected { box-shadow: inset 3px 0 var(--accent); }
 .debug-outline-parameter:focus-visible { outline: 2px solid var(--focus-ring); outline-offset: -2px; }
+.debug-outline-parameter-edit { margin: 4px 6px 0 22px; }
 /* Debug: a breakpoint dot in the gutter of each row that takes one, and each row's run status. */
 .script-outline-gutter { display: inline-flex; flex: 0 0 16px; align-items: center; justify-content: center; width: 16px; height: 100%; padding: 0; border: 0; background: transparent; cursor: pointer; }
 span.script-outline-gutter { cursor: inherit; }
@@ -8946,3 +8837,32 @@ span.script-outline-gutter { cursor: inherit; }
 .add-parameter-section-header, .add-parameter-import-summary, .add-parameter-scan-section { display: flex; align-items: center; justify-content: space-between; gap: 10px; flex-wrap: wrap; }
 .add-parameter-import-box { display: grid; gap: 8px; padding: 10px 12px; border: 1px dashed var(--border); border-radius: 6px; background: var(--bg-primary); font-size: 12px; }
 .add-parameter-dialog-footer { display: flex; align-items: center; justify-content: flex-end; gap: 8px; padding: 12px 16px; border-top: 1px solid var(--border); }
+
+.debug-readonly-banner {
+  display: flex;
+  flex-wrap: wrap;
+  align-items: center;
+  gap: 8px 16px;
+  padding: 10px 16px;
+  border-bottom: 1px solid var(--border);
+  background: var(--subtle-fill);
+}
+
+.debug-readonly-banner p {
+  margin: 0;
+}
+
+.debug-readonly-note {
+  flex-basis: 100%;
+  color: var(--text-secondary);
+  font-size: 13px;
+}
+
+.runtime-settings-detail fieldset.runtime-readonly-fieldset:disabled {
+  opacity: 1;
+}
+
+.replay-variables-table { width: 100%; border-collapse: collapse; }
+.replay-variables-table th, .replay-variables-table td { padding: 4px 8px 4px 0; text-align: left; vertical-align: top; }
+.replay-variables-table input { width: 100%; }
+.replay-variables-table small { display: block; margin-top: 2px; color: var(--text-secondary); }

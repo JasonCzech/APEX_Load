@@ -10,6 +10,8 @@ import { getErrorMessage } from '../utils/errorUtils'
 import { isValidSecretBindingName } from './secretBindingUtils'
 import './ProjectSecretsPanel.css'
 import { formatDateTime } from '../utils/dateTime'
+import EmptyState from './ux/EmptyState'
+import LoadingState from './ux/LoadingState'
 
 interface Props {
   projectId: string
@@ -426,7 +428,7 @@ export default function ProjectSecretsPanel({
       <div className="settings-subsection">
         <div className="settings-manager-summary">
           <div>
-            <span className="setting-label">{applicationId ? 'Application Secret Vault' : 'Project Secret Vault'}</span>
+            <span className="setting-label">{applicationId ? 'Application secret vault' : 'Project secret vault'}</span>
             <span className="setting-desc">
               Inventory, provider health, consumers, orphaned entries, and administrative rotation for {scopeName}. Values are never returned to the browser. {applicationId ? 'Scripts in this application share its secret names and fall back to project values.' : 'Scripts in this project can use these values.'}
             </span>
@@ -446,7 +448,7 @@ export default function ProjectSecretsPanel({
             <p className="settings-error-inline" role="alert">{error}</p>
             {error.toLowerCase().includes('timed out') && (
               <p className="new-test-inline-note" role="status">
-                Secret operation timed out. The request was canceled to avoid hanging on Creating....
+                Secret operation timed out. The request was canceled so it does not stay on “Creating…”.
                 Confirm the controller is healthy, then retry.
               </p>
             )}
@@ -472,7 +474,7 @@ export default function ProjectSecretsPanel({
             )}
           </div>
         )}
-        {loading && <p className="new-test-inline-note" role="status">Loading secret metadata…</p>}
+        {loading && <LoadingState what="secret metadata" className="new-test-inline-note" inline />}
 
         {!loading && secrets.length > 0 ? (
           <div className="project-secret-list">
@@ -586,7 +588,7 @@ export default function ProjectSecretsPanel({
             ))}
           </div>
         ) : !loading ? (
-          <p className="new-test-inline-note">No managed secrets yet. Scripts can reference secrets supplied by the configured provider.</p>
+          <EmptyState compact title="No managed secrets yet." hint="Scripts can reference secrets supplied by the configured provider." />
         ) : null}
       </div>
 

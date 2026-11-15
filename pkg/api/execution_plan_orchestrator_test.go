@@ -4,6 +4,7 @@ import (
 	"encoding/json"
 	"errors"
 	"path/filepath"
+	"reflect"
 	"sync"
 	"testing"
 	"time"
@@ -705,4 +706,64 @@ func TestAdvanceExecutionPlanIgnoresNonPlanTest(t *testing.T) {
 	runner, _, _ := newPlanTestRunner(t)
 	// Should be a no-op and not panic for a test that is not part of any plan run.
 	runner.advanceExecutionPlanForTest(&ManagedTest{ID: "orphan-test"}, "COMPLETE")
+}
+
+func TestExecutionPlanRunEntrySnapshotKeepsParameterOverrides(t *testing.T) {
+	sel := "unique"
+	entry := storage.ExecutionPlanEntry{
+		Order:        0,
+		ScenarioID:   "scn-1",
+		ScenarioName: "Smoke",
+		ParameterOverrides: map[string]map[string]dsl.ParameterPatch{
+			"Buyers": {
+				"user": {Selection: &sel},
+			},
+		},
+	}
+
+	snapshot := executionPlanRunEntrySnapshot(entry, "run-1", "", "", nil, nil)
+	if !reflect.DeepEqual(snapshot.ParameterOverrides, entry.ParameterOverrides) {
+		t.Fatalf("snapshot ParameterOverrides = %#v, want %#v", snapshot.ParameterOverrides, entry.ParameterOverrides)
+	}
+
+	*entry.ParameterOverrides["Buyers"]["user"].Selection = "random"
+	if got := *snapshot.ParameterOverrides["Buyers"]["user"].Selection; got != "unique" {
+		t.Fatalf("mutating original entry leaked into snapshot: got %q, want unique", got)
+	}
+
+	roundTripped := executionPlanEntryFromRunEntry(snapshot)
+	if !reflect.DeepEqual(roundTripped.ParameterOverrides, snapshot.ParameterOverrides) {
+		t.Fatalf("round-tripped ParameterOverrides = %#v, want %#v", roundTripped.ParameterOverrides, snapshot.ParameterOverrides)
+	}
+
+	*roundTripped.ParameterOverrides["Buyers"]["user"].Selection = "sequential"
+	if got := *snapshot.ParameterOverrides["Buyers"]["user"].Selection; got != "unique" {
+		t.Fatalf("mutating round-tripped entry leaked into snapshot: got %q, want unique", got)
+	}
+}
+
+func TestBuildPlanEntryCreateRequestCarriesParameterOverrides(t *testing.T) {
+	sel := "random"
+	entry := storage.ExecutionPlanEntry{
+		Order:      0,
+		ScenarioID: "scn-1",
+		ParameterOverrides: map[string]map[string]dsl.ParameterPatch{
+			"Buyers": {
+				"user": {Selection: &sel},
+			},
+		},
+	}
+
+	req, err := buildPlanEntryCreateRequest("Nightly", "proj-a", nil, entry)
+	if err != nil {
+		t.Fatalf("buildPlanEntryCreateRequest: %v", err)
+	}
+	if !reflect.DeepEqual(req.planEntryParameterOverrides, entry.ParameterOverrides) {
+		t.Fatalf("planEntryParameterOverrides = %#v, want %#v", req.planEntryParameterOverrides, entry.ParameterOverrides)
+	}
+
+	*entry.ParameterOverrides["Buyers"]["user"].Selection = "unique"
+	if got := *req.planEntryParameterOverrides["Buyers"]["user"].Selection; got != "random" {
+		t.Fatalf("mutating source entry aliased request map: got %q, want random", got)
+	}
 }

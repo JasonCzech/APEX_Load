@@ -830,6 +830,81 @@ describe('TestExecutionArchive', () => {
     expect(container.textContent).toContain('—')
   })
 
+  it('shows the run inputs and live table outcomes with the archive metadata', async () => {
+    const withTables: RunArchiveReport = {
+      ...archiveReport,
+      manifest: {
+        ...archiveReport.manifest,
+        provenance: {
+          ...archiveReport.manifest.provenance!,
+          live_tables: [{
+            table_id: 't1',
+            alias: 'work',
+            profile: 'native_queue',
+            durability: 'memory',
+            state: 'closed',
+            revision: 3,
+            data_bytes: 0,
+            counts: {},
+            end_mode: 'discard',
+          }],
+        },
+      },
+    }
+    await act(async () => {
+      root.render(
+        <TestExecutionArchive
+          view="report-metadata"
+          hasArchive={true}
+          test={test}
+          archiveError=""
+          archiveLoading={false}
+          archiveReport={withTables}
+          runInputs={{
+            groups: [{
+              name: 'Checkout',
+              group_index: 0,
+              script_id: 'script-1',
+              data: [{ alias: 'work', source: 'live_table', strategy: 'lease' }],
+              parameters: [],
+            }],
+          }}
+          onDownloadBrowserDiagnostics={vi.fn()}
+          onDownloadArchiveArtifact={vi.fn()}
+          archiveActionEntries={[]}
+          archiveSOAPOperationEntries={[]}
+          selectedArchiveAction=""
+          onSelectedArchiveActionChange={vi.fn()}
+          selectedArchiveSOAPOperation=""
+          onSelectedArchiveSOAPOperationChange={vi.fn()}
+          archiveGroups={[]}
+          selectedArchiveGroup=""
+          onSelectedArchiveGroupChange={vi.fn()}
+          archiveErrorsOnly={false}
+          onArchiveErrorsOnlyChange={vi.fn()}
+          archiveTransactionsLoading={false}
+          archiveTransactionsTotal={0}
+          archivePageStart={0}
+          archivePageEnd={0}
+          archiveTransactionsOffset={0}
+          archivePageSize={50}
+          onPageSizeChange={vi.fn()}
+          onPreviousPage={vi.fn()}
+          onNextPage={vi.fn()}
+          archiveTransactions={[]}
+          expandedArchiveEvent={null}
+          onExpandedArchiveEventChange={vi.fn()}
+        />,
+      )
+    })
+
+    const text = container.textContent || ''
+    expect(text).toContain('Inputs')
+    expect(text).toContain('Live table for this run')
+    expect(text).toContain('Live data tables')
+    expect(text).toContain('Record reconciliation for work')
+  })
+
   it('renders transaction drill-down column sort and filter controls', async () => {
     const onSort = vi.fn()
     const onFilterChange = vi.fn()

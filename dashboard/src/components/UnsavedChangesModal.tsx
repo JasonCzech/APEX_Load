@@ -6,6 +6,8 @@ interface Props {
   label: string
   /** False hides Save: the work can only be kept (stay) or discarded. */
   canSave?: boolean
+  /** Shown in place of the default sentence. */
+  description?: string
   saving?: boolean
   error?: string | null
   onSave: () => void
@@ -16,6 +18,7 @@ interface Props {
 export default function UnsavedChangesModal({
   label,
   canSave = true,
+  description,
   saving = false,
   error,
   onSave,
@@ -55,7 +58,7 @@ export default function UnsavedChangesModal({
           <div>
             <h3 id={titleId}>Unsaved changes</h3>
             <p id={descriptionId} className="page-subtitle">
-              {canSave ? `${label} has unsaved changes. Save them before leaving, discard them, or keep editing.` : `${label} has work that is not saved yet. Leaving discards it; keep editing to finish it first.`}
+              {description ?? (canSave ? `${label} has unsaved changes. Save them before leaving, discard them, or keep editing.` : `${label} has work that is not saved yet. Leaving discards it; keep editing to finish it first.`)}
             </p>
           </div>
           <button type="button" className="btn btn-secondary btn-sm" aria-label="Close unsaved changes dialog" onClick={requestCancel} disabled={saving}>Close</button>

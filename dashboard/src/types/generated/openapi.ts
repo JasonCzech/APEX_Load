@@ -1558,6 +1558,13 @@ export interface operations {
               }) | null;
               "issues": Array<string>;
               "migration_readiness"?: (Record<string, unknown>) | null;
+              "parameter_field_issues"?: Array<{
+                "field": string;
+                "index": number;
+                "message": string;
+                "parameter": string;
+                "type": string;
+              }>;
               "preflight"?: ({
                 "action_count": number;
                 "blocking_variables"?: Array<string>;
@@ -5734,6 +5741,7 @@ export interface operations {
                     "source"?: string;
                   }>;
                 }) | null;
+                "inputs"?: (Record<string, unknown>) | null;
                 "joint_evidence"?: (Record<string, unknown>) | null;
                 "live_tables"?: Array<Record<string, unknown>>;
                 "policy_pins"?: (Array<{
@@ -5924,6 +5932,7 @@ export interface operations {
                     "source"?: string;
                   }>;
                 }) | null;
+                "inputs"?: (Record<string, unknown>) | null;
                 "joint_evidence"?: (Record<string, unknown>) | null;
                 "live_tables"?: Array<Record<string, unknown>>;
                 "policy_pins"?: (Array<{
@@ -8186,6 +8195,7 @@ export interface operations {
               "initialization"?: string;
               "iterations"?: (number) | null;
               "name"?: string;
+              "parameter_overrides"?: Record<string, Record<string, unknown>>;
               "ramp_down"?: string;
               "ramp_up"?: string;
               "revision_new_group"?: boolean;
@@ -11059,6 +11069,13 @@ export interface operations {
               }) | null;
               "issues": Array<string>;
               "migration_readiness"?: (Record<string, unknown>) | null;
+              "parameter_field_issues"?: Array<{
+                "field": string;
+                "index": number;
+                "message": string;
+                "parameter": string;
+                "type": string;
+              }>;
               "preflight"?: ({
                 "action_count": number;
                 "blocking_variables"?: Array<string>;
@@ -22782,6 +22799,16 @@ export interface operations {
               }) | null;
               "id": string;
               "ignored_runtime_fields"?: Array<string>;
+              "input_warnings"?: Array<{
+                "alias"?: string;
+                "code": string;
+                "field"?: string;
+                "group"?: string;
+                "layer"?: string;
+                "message": string;
+                "parameter"?: string;
+                "severity": string;
+              }>;
               "joint_evidence"?: ({
                 "dimensions": Array<string>;
                 "population": string;
@@ -23224,6 +23251,7 @@ export interface operations {
                 "iterations"?: (number) | null;
                 "name"?: string;
                 "order": number;
+                "parameter_overrides"?: Record<string, Record<string, unknown>>;
                 "protocol"?: string;
                 "ramp_down"?: string;
                 "ramp_up"?: string;
@@ -25359,6 +25387,13 @@ export interface operations {
               }) | null;
               "issues": Array<string>;
               "migration_readiness"?: (Record<string, unknown>) | null;
+              "parameter_field_issues"?: Array<{
+                "field": string;
+                "index": number;
+                "message": string;
+                "parameter": string;
+                "type": string;
+              }>;
               "preflight"?: ({
                 "action_count": number;
                 "blocking_variables"?: Array<string>;
@@ -27132,6 +27167,7 @@ export interface operations {
                   "initialization"?: string;
                   "iterations"?: (number) | null;
                   "name": string;
+                  "parameter_overrides"?: Record<string, Record<string, unknown>>;
                   "ramp_down"?: string;
                   "ramp_up"?: string;
                   "role"?: string;
@@ -27346,6 +27382,16 @@ export interface operations {
             }) | null;
             "id": string;
             "ignored_runtime_fields"?: Array<string>;
+            "input_warnings"?: Array<{
+              "alias"?: string;
+              "code": string;
+              "field"?: string;
+              "group"?: string;
+              "layer"?: string;
+              "message": string;
+              "parameter"?: string;
+              "severity": string;
+            }>;
             "joint_evidence"?: ({
               "dimensions": Array<string>;
               "population": string;
@@ -27987,6 +28033,33 @@ export interface operations {
               "iterations"?: (number) | null;
               "name"?: string;
               "order": number;
+              "parameter_overrides"?: Record<string, {
+                "auto_allocate"?: (boolean) | null;
+                "block_size"?: (number) | null;
+                "charset"?: (string) | null;
+                "column"?: (string) | null;
+                "data_source"?: (string) | null;
+                "end"?: (number) | null;
+                "format"?: (string) | null;
+                "format_dialect"?: (string) | null;
+                "length"?: (number) | null;
+                "max"?: (number) | null;
+                "min"?: (number) | null;
+                "offset_seconds"?: (number) | null;
+                "on_exhaustion"?: (string) | null;
+                "pad_char"?: (string) | null;
+                "pad_width"?: (number) | null;
+                "same_line_as"?: (string) | null;
+                "seed"?: (number) | null;
+                "selection"?: (string) | null;
+                "start"?: (number) | null;
+                "start_row"?: (number) | null;
+                "step"?: (number) | null;
+                "timezone"?: (string) | null;
+                "update"?: (string) | null;
+                "value_for_each_vuser"?: (boolean) | null;
+                "values"?: (Array<string>) | null;
+              }>;
               "protocol"?: string;
               "ramp_down"?: string;
               "ramp_up"?: string;
@@ -28660,6 +28733,7 @@ export interface operations {
                   "initialization"?: string;
                   "iterations"?: (number) | null;
                   "name": string;
+                  "parameter_overrides"?: Record<string, Record<string, unknown>>;
                   "ramp_down"?: string;
                   "ramp_up"?: string;
                   "role"?: string;
@@ -28874,6 +28948,16 @@ export interface operations {
             }) | null;
             "id": string;
             "ignored_runtime_fields"?: Array<string>;
+            "input_warnings"?: Array<{
+              "alias"?: string;
+              "code": string;
+              "field"?: string;
+              "group"?: string;
+              "layer"?: string;
+              "message": string;
+              "parameter"?: string;
+              "severity": string;
+            }>;
             "joint_evidence"?: ({
               "dimensions": Array<string>;
               "population": string;
@@ -29515,6 +29599,33 @@ export interface operations {
               "iterations"?: (number) | null;
               "name"?: string;
               "order": number;
+              "parameter_overrides"?: Record<string, {
+                "auto_allocate"?: (boolean) | null;
+                "block_size"?: (number) | null;
+                "charset"?: (string) | null;
+                "column"?: (string) | null;
+                "data_source"?: (string) | null;
+                "end"?: (number) | null;
+                "format"?: (string) | null;
+                "format_dialect"?: (string) | null;
+                "length"?: (number) | null;
+                "max"?: (number) | null;
+                "min"?: (number) | null;
+                "offset_seconds"?: (number) | null;
+                "on_exhaustion"?: (string) | null;
+                "pad_char"?: (string) | null;
+                "pad_width"?: (number) | null;
+                "same_line_as"?: (string) | null;
+                "seed"?: (number) | null;
+                "selection"?: (string) | null;
+                "start"?: (number) | null;
+                "start_row"?: (number) | null;
+                "step"?: (number) | null;
+                "timezone"?: (string) | null;
+                "update"?: (string) | null;
+                "value_for_each_vuser"?: (boolean) | null;
+                "values"?: (Array<string>) | null;
+              }>;
               "protocol"?: string;
               "ramp_down"?: string;
               "ramp_up"?: string;
@@ -42688,6 +42799,33 @@ export interface operations {
             "enabled"?: (boolean) | null;
             "failure_policy"?: string;
             "order"?: number;
+            "parameter_overrides"?: Record<string, Record<string, {
+              "auto_allocate"?: (boolean) | null;
+              "block_size"?: (number) | null;
+              "charset"?: (string) | null;
+              "column"?: (string) | null;
+              "data_source"?: (string) | null;
+              "end"?: (number) | null;
+              "format"?: (string) | null;
+              "format_dialect"?: (string) | null;
+              "length"?: (number) | null;
+              "max"?: (number) | null;
+              "min"?: (number) | null;
+              "offset_seconds"?: (number) | null;
+              "on_exhaustion"?: (string) | null;
+              "pad_char"?: (string) | null;
+              "pad_width"?: (number) | null;
+              "same_line_as"?: (string) | null;
+              "seed"?: (number) | null;
+              "selection"?: (string) | null;
+              "start"?: (number) | null;
+              "start_row"?: (number) | null;
+              "step"?: (number) | null;
+              "timezone"?: (string) | null;
+              "update"?: (string) | null;
+              "value_for_each_vuser"?: (boolean) | null;
+              "values"?: (Array<string>) | null;
+            }>>;
             "runtime_overrides"?: unknown;
             "runtime_overrides_schema"?: number;
             "scenario_id"?: string;
@@ -42732,6 +42870,33 @@ export interface operations {
               "enabled"?: (boolean) | null;
               "failure_policy"?: string;
               "order": number;
+              "parameter_overrides"?: Record<string, Record<string, {
+                "auto_allocate"?: (boolean) | null;
+                "block_size"?: (number) | null;
+                "charset"?: (string) | null;
+                "column"?: (string) | null;
+                "data_source"?: (string) | null;
+                "end"?: (number) | null;
+                "format"?: (string) | null;
+                "format_dialect"?: (string) | null;
+                "length"?: (number) | null;
+                "max"?: (number) | null;
+                "min"?: (number) | null;
+                "offset_seconds"?: (number) | null;
+                "on_exhaustion"?: (string) | null;
+                "pad_char"?: (string) | null;
+                "pad_width"?: (number) | null;
+                "same_line_as"?: (string) | null;
+                "seed"?: (number) | null;
+                "selection"?: (string) | null;
+                "start"?: (number) | null;
+                "start_row"?: (number) | null;
+                "step"?: (number) | null;
+                "timezone"?: (string) | null;
+                "update"?: (string) | null;
+                "value_for_each_vuser"?: (boolean) | null;
+                "values"?: (Array<string>) | null;
+              }>>;
               "runtime_overrides"?: unknown;
               "runtime_overrides_schema"?: number;
               "scenario_id": string;
@@ -44615,6 +44780,7 @@ export interface operations {
             "initialization"?: string;
             "iterations"?: (number) | null;
             "name"?: string;
+            "parameter_overrides"?: Record<string, Record<string, unknown>>;
             "ramp_down"?: string;
             "ramp_up"?: string;
             "revision_new_group"?: boolean;
@@ -45201,6 +45367,7 @@ export interface operations {
               "initialization"?: string;
               "iterations"?: (number) | null;
               "name"?: string;
+              "parameter_overrides"?: Record<string, Record<string, unknown>>;
               "ramp_down"?: string;
               "ramp_up"?: string;
               "revision_new_group"?: boolean;
@@ -46156,6 +46323,9 @@ export interface operations {
                   "vusers_per_jvm"?: number;
                   "warnings"?: Array<string>;
                 }) | null;
+                "parameter_offset"?: number;
+                "parameter_population"?: number;
+                "parameter_span"?: number;
                 "runtime_resource_admission"?: (Record<string, unknown>) | null;
                 "runtime_resource_claim"?: (Record<string, unknown>) | null;
                 "shard_count"?: number;
@@ -46291,9 +46461,11 @@ export interface operations {
                 "iteration_override_known"?: boolean;
                 "iterations"?: (number) | null;
                 "name": string;
+                "parameter_override_sources"?: Record<string, Record<string, string>>;
                 "protocol": string;
                 "ramp_down"?: string;
                 "ramp_up"?: string;
+                "replaced_script_sources"?: Array<string>;
                 "role"?: string;
                 "run_logic_goals"?: ({
                   "global_iterations"?: number;
@@ -49292,6 +49464,33 @@ export interface operations {
             "initialization"?: string;
             "iterations"?: (number) | null;
             "name"?: string;
+            "parameter_overrides"?: Record<string, {
+              "auto_allocate"?: (boolean) | null;
+              "block_size"?: (number) | null;
+              "charset"?: (string) | null;
+              "column"?: (string) | null;
+              "data_source"?: (string) | null;
+              "end"?: (number) | null;
+              "format"?: (string) | null;
+              "format_dialect"?: (string) | null;
+              "length"?: (number) | null;
+              "max"?: (number) | null;
+              "min"?: (number) | null;
+              "offset_seconds"?: (number) | null;
+              "on_exhaustion"?: (string) | null;
+              "pad_char"?: (string) | null;
+              "pad_width"?: (number) | null;
+              "same_line_as"?: (string) | null;
+              "seed"?: (number) | null;
+              "selection"?: (string) | null;
+              "start"?: (number) | null;
+              "start_row"?: (number) | null;
+              "step"?: (number) | null;
+              "timezone"?: (string) | null;
+              "update"?: (string) | null;
+              "value_for_each_vuser"?: (boolean) | null;
+              "values"?: (Array<string>) | null;
+            }>;
             "ramp_down"?: string;
             "ramp_up"?: string;
             "revision_new_group"?: boolean;
@@ -50431,6 +50630,7 @@ export interface operations {
                   "initialization"?: string;
                   "iterations"?: (number) | null;
                   "name": string;
+                  "parameter_overrides"?: Record<string, Record<string, unknown>>;
                   "ramp_down"?: string;
                   "ramp_up"?: string;
                   "role"?: string;
@@ -50645,6 +50845,16 @@ export interface operations {
             }) | null;
             "id": string;
             "ignored_runtime_fields"?: Array<string>;
+            "input_warnings"?: Array<{
+              "alias"?: string;
+              "code": string;
+              "field"?: string;
+              "group"?: string;
+              "layer"?: string;
+              "message": string;
+              "parameter"?: string;
+              "severity": string;
+            }>;
             "joint_evidence"?: ({
               "dimensions": Array<string>;
               "population": string;
@@ -51286,6 +51496,33 @@ export interface operations {
               "iterations"?: (number) | null;
               "name"?: string;
               "order": number;
+              "parameter_overrides"?: Record<string, {
+                "auto_allocate"?: (boolean) | null;
+                "block_size"?: (number) | null;
+                "charset"?: (string) | null;
+                "column"?: (string) | null;
+                "data_source"?: (string) | null;
+                "end"?: (number) | null;
+                "format"?: (string) | null;
+                "format_dialect"?: (string) | null;
+                "length"?: (number) | null;
+                "max"?: (number) | null;
+                "min"?: (number) | null;
+                "offset_seconds"?: (number) | null;
+                "on_exhaustion"?: (string) | null;
+                "pad_char"?: (string) | null;
+                "pad_width"?: (number) | null;
+                "same_line_as"?: (string) | null;
+                "seed"?: (number) | null;
+                "selection"?: (string) | null;
+                "start"?: (number) | null;
+                "start_row"?: (number) | null;
+                "step"?: (number) | null;
+                "timezone"?: (string) | null;
+                "update"?: (string) | null;
+                "value_for_each_vuser"?: (boolean) | null;
+                "values"?: (Array<string>) | null;
+              }>;
               "protocol"?: string;
               "ramp_down"?: string;
               "ramp_up"?: string;
@@ -54415,6 +54652,33 @@ export interface operations {
             "initialization"?: string;
             "iterations"?: (number) | null;
             "name"?: string;
+            "parameter_overrides"?: Record<string, {
+              "auto_allocate"?: (boolean) | null;
+              "block_size"?: (number) | null;
+              "charset"?: (string) | null;
+              "column"?: (string) | null;
+              "data_source"?: (string) | null;
+              "end"?: (number) | null;
+              "format"?: (string) | null;
+              "format_dialect"?: (string) | null;
+              "length"?: (number) | null;
+              "max"?: (number) | null;
+              "min"?: (number) | null;
+              "offset_seconds"?: (number) | null;
+              "on_exhaustion"?: (string) | null;
+              "pad_char"?: (string) | null;
+              "pad_width"?: (number) | null;
+              "same_line_as"?: (string) | null;
+              "seed"?: (number) | null;
+              "selection"?: (string) | null;
+              "start"?: (number) | null;
+              "start_row"?: (number) | null;
+              "step"?: (number) | null;
+              "timezone"?: (string) | null;
+              "update"?: (string) | null;
+              "value_for_each_vuser"?: (boolean) | null;
+              "values"?: (Array<string>) | null;
+            }>;
             "ramp_down"?: string;
             "ramp_up"?: string;
             "revision_new_group"?: boolean;
@@ -56493,6 +56757,9 @@ export interface operations {
                 "vusers_per_jvm"?: number;
                 "warnings"?: Array<string>;
               }) | null;
+              "parameter_offset"?: number;
+              "parameter_population"?: number;
+              "parameter_span"?: number;
               "runtime_resource_admission"?: (Record<string, unknown>) | null;
               "runtime_resource_claim"?: (Record<string, unknown>) | null;
               "shard_count"?: number;
@@ -56653,9 +56920,11 @@ export interface operations {
               "iteration_override_known"?: boolean;
               "iterations"?: (number) | null;
               "name": string;
+              "parameter_override_sources"?: Record<string, Record<string, string>>;
               "protocol": string;
               "ramp_down"?: string;
               "ramp_up"?: string;
+              "replaced_script_sources"?: Array<string>;
               "role"?: string;
               "run_logic_goals"?: ({
                 "global_iterations"?: number;
@@ -65128,6 +65397,7 @@ export interface operations {
               "initialization"?: string;
               "iterations"?: (number) | null;
               "name"?: string;
+              "parameter_overrides"?: Record<string, Record<string, unknown>>;
               "ramp_down"?: string;
               "ramp_up"?: string;
               "revision_new_group"?: boolean;
@@ -66014,6 +66284,7 @@ export interface operations {
                 "initialization"?: string;
                 "iterations"?: (number) | null;
                 "name": string;
+                "parameter_overrides"?: Record<string, Record<string, unknown>>;
                 "ramp_down"?: string;
                 "ramp_up"?: string;
                 "revision_new_group"?: boolean;
@@ -66804,6 +67075,7 @@ export interface operations {
               "initialization"?: string;
               "iterations"?: (number) | null;
               "name"?: string;
+              "parameter_overrides"?: Record<string, Record<string, unknown>>;
               "ramp_down"?: string;
               "ramp_up"?: string;
               "revision_new_group"?: boolean;
@@ -67690,6 +67962,7 @@ export interface operations {
                 "initialization"?: string;
                 "iterations"?: (number) | null;
                 "name": string;
+                "parameter_overrides"?: Record<string, Record<string, unknown>>;
                 "ramp_down"?: string;
                 "ramp_up"?: string;
                 "revision_new_group"?: boolean;
@@ -70365,6 +70638,33 @@ export interface operations {
             "initialization"?: string;
             "iterations"?: (number) | null;
             "name"?: string;
+            "parameter_overrides"?: Record<string, {
+              "auto_allocate"?: (boolean) | null;
+              "block_size"?: (number) | null;
+              "charset"?: (string) | null;
+              "column"?: (string) | null;
+              "data_source"?: (string) | null;
+              "end"?: (number) | null;
+              "format"?: (string) | null;
+              "format_dialect"?: (string) | null;
+              "length"?: (number) | null;
+              "max"?: (number) | null;
+              "min"?: (number) | null;
+              "offset_seconds"?: (number) | null;
+              "on_exhaustion"?: (string) | null;
+              "pad_char"?: (string) | null;
+              "pad_width"?: (number) | null;
+              "same_line_as"?: (string) | null;
+              "seed"?: (number) | null;
+              "selection"?: (string) | null;
+              "start"?: (number) | null;
+              "start_row"?: (number) | null;
+              "step"?: (number) | null;
+              "timezone"?: (string) | null;
+              "update"?: (string) | null;
+              "value_for_each_vuser"?: (boolean) | null;
+              "values"?: (Array<string>) | null;
+            }>;
             "ramp_down"?: string;
             "ramp_up"?: string;
             "revision_new_group"?: boolean;
@@ -71507,9 +71807,11 @@ export interface operations {
               "iteration_override_known"?: boolean;
               "iterations"?: (number) | null;
               "name": string;
+              "parameter_override_sources"?: Record<string, Record<string, string>>;
               "protocol": string;
               "ramp_down"?: string;
               "ramp_up"?: string;
+              "replaced_script_sources"?: Array<string>;
               "role"?: string;
               "run_logic_goals"?: ({
                 "global_iterations"?: number;
@@ -72046,6 +72348,9 @@ export interface operations {
                 "group": string;
                 "java_host"?: (Record<string, unknown>) | null;
                 "java_vm"?: (Record<string, unknown>) | null;
+                "parameter_offset"?: number;
+                "parameter_population"?: number;
+                "parameter_span"?: number;
                 "runtime_resource_admission"?: (Record<string, unknown>) | null;
                 "runtime_resource_claim"?: (Record<string, unknown>) | null;
                 "shard_count"?: number;
@@ -72170,6 +72475,289 @@ export interface operations {
         };
       };
       "413": {
+        content: {
+          "application/json": components["schemas"]["ErrorResponse"];
+        };
+      };
+      "default": {
+        content?: never;
+      };
+    };
+  };
+  "handleEvaluateScenarioEffectiveInputs": {
+    parameters?: never;
+    requestBody: {
+      content: {
+        "application/json": {
+          "data_pools"?: Array<{
+            "access_mode"?: string;
+            "alias"?: string;
+            "created_at"?: string;
+            "id"?: string;
+            "live_options"?: ({
+              "columns"?: Array<string>;
+              "durability"?: string;
+              "empty_policy"?: string;
+              "end_mode"?: string;
+              "lease_ttl_ms"?: number;
+              "max_bytes"?: number;
+              "max_delivery_attempts"?: number;
+              "max_lease_lifetime_ms"?: number;
+              "max_receipts"?: number;
+              "max_result_bytes"?: number;
+              "max_rows"?: number;
+              "operation_timeout_ms"?: number;
+              "output_pool_name"?: string;
+              "profile"?: string;
+              "retry_window_ms"?: number;
+              "seed_policy"?: string;
+              "seed_run_id"?: string;
+              "wait_ms"?: number;
+            }) | null;
+            "pool_id"?: string;
+            "pool_name"?: string;
+            "project_table_id"?: string;
+            "scenario_id"?: string;
+            "scope"?: string;
+            "selection_strategy"?: string;
+            "updated_at"?: string;
+          }>;
+          "groups"?: Array<{
+            "name"?: string;
+            "parameter_overrides"?: Record<string, {
+              "auto_allocate"?: (boolean) | null;
+              "block_size"?: (number) | null;
+              "charset"?: (string) | null;
+              "column"?: (string) | null;
+              "data_source"?: (string) | null;
+              "end"?: (number) | null;
+              "format"?: (string) | null;
+              "format_dialect"?: (string) | null;
+              "length"?: (number) | null;
+              "max"?: (number) | null;
+              "min"?: (number) | null;
+              "offset_seconds"?: (number) | null;
+              "on_exhaustion"?: (string) | null;
+              "pad_char"?: (string) | null;
+              "pad_width"?: (number) | null;
+              "same_line_as"?: (string) | null;
+              "seed"?: (number) | null;
+              "selection"?: (string) | null;
+              "start"?: (number) | null;
+              "start_row"?: (number) | null;
+              "step"?: (number) | null;
+              "timezone"?: (string) | null;
+              "update"?: (string) | null;
+              "value_for_each_vuser"?: (boolean) | null;
+              "values"?: (Array<string>) | null;
+            }>;
+            "script_id"?: string;
+          }>;
+          "plan_entry"?: ({
+            "data_pools"?: Array<{
+              "access_mode"?: string;
+              "alias"?: string;
+              "created_at"?: string;
+              "id"?: string;
+              "live_options"?: ({
+                "columns"?: Array<string>;
+                "durability"?: string;
+                "empty_policy"?: string;
+                "end_mode"?: string;
+                "lease_ttl_ms"?: number;
+                "max_bytes"?: number;
+                "max_delivery_attempts"?: number;
+                "max_lease_lifetime_ms"?: number;
+                "max_receipts"?: number;
+                "max_result_bytes"?: number;
+                "max_rows"?: number;
+                "operation_timeout_ms"?: number;
+                "output_pool_name"?: string;
+                "profile"?: string;
+                "retry_window_ms"?: number;
+                "seed_policy"?: string;
+                "seed_run_id"?: string;
+                "wait_ms"?: number;
+              }) | null;
+              "pool_id"?: string;
+              "pool_name"?: string;
+              "project_table_id"?: string;
+              "scenario_id"?: string;
+              "scope"?: string;
+              "selection_strategy"?: string;
+              "updated_at"?: string;
+            }>;
+            "parameter_overrides"?: Record<string, Record<string, {
+              "auto_allocate"?: (boolean) | null;
+              "block_size"?: (number) | null;
+              "charset"?: (string) | null;
+              "column"?: (string) | null;
+              "data_source"?: (string) | null;
+              "end"?: (number) | null;
+              "format"?: (string) | null;
+              "format_dialect"?: (string) | null;
+              "length"?: (number) | null;
+              "max"?: (number) | null;
+              "min"?: (number) | null;
+              "offset_seconds"?: (number) | null;
+              "on_exhaustion"?: (string) | null;
+              "pad_char"?: (string) | null;
+              "pad_width"?: (number) | null;
+              "same_line_as"?: (string) | null;
+              "seed"?: (number) | null;
+              "selection"?: (string) | null;
+              "start"?: (number) | null;
+              "start_row"?: (number) | null;
+              "step"?: (number) | null;
+              "timezone"?: (string) | null;
+              "update"?: (string) | null;
+              "value_for_each_vuser"?: (boolean) | null;
+              "values"?: (Array<string>) | null;
+            }>>;
+          }) | null;
+          "project_id"?: string;
+          "run"?: ({
+            "data_pools"?: Array<{
+              "access_mode"?: string;
+              "alias"?: string;
+              "created_at"?: string;
+              "id"?: string;
+              "live_options"?: ({
+                "columns"?: Array<string>;
+                "durability"?: string;
+                "empty_policy"?: string;
+                "end_mode"?: string;
+                "lease_ttl_ms"?: number;
+                "max_bytes"?: number;
+                "max_delivery_attempts"?: number;
+                "max_lease_lifetime_ms"?: number;
+                "max_receipts"?: number;
+                "max_result_bytes"?: number;
+                "max_rows"?: number;
+                "operation_timeout_ms"?: number;
+                "output_pool_name"?: string;
+                "profile"?: string;
+                "retry_window_ms"?: number;
+                "seed_policy"?: string;
+                "seed_run_id"?: string;
+                "wait_ms"?: number;
+              }) | null;
+              "pool_id"?: string;
+              "pool_name"?: string;
+              "project_table_id"?: string;
+              "scenario_id"?: string;
+              "scope"?: string;
+              "selection_strategy"?: string;
+              "updated_at"?: string;
+            }>;
+            "parameter_overrides"?: Record<string, Record<string, {
+              "auto_allocate"?: (boolean) | null;
+              "block_size"?: (number) | null;
+              "charset"?: (string) | null;
+              "column"?: (string) | null;
+              "data_source"?: (string) | null;
+              "end"?: (number) | null;
+              "format"?: (string) | null;
+              "format_dialect"?: (string) | null;
+              "length"?: (number) | null;
+              "max"?: (number) | null;
+              "min"?: (number) | null;
+              "offset_seconds"?: (number) | null;
+              "on_exhaustion"?: (string) | null;
+              "pad_char"?: (string) | null;
+              "pad_width"?: (number) | null;
+              "same_line_as"?: (string) | null;
+              "seed"?: (number) | null;
+              "selection"?: (string) | null;
+              "start"?: (number) | null;
+              "start_row"?: (number) | null;
+              "step"?: (number) | null;
+              "timezone"?: (string) | null;
+              "update"?: (string) | null;
+              "value_for_each_vuser"?: (boolean) | null;
+              "values"?: (Array<string>) | null;
+            }>>;
+          }) | null;
+          "scenario_id"?: string;
+        };
+      };
+    };
+    responses: {
+      "200": {
+        content: {
+          "application/json": ({
+            "editable": boolean;
+            "fingerprint"?: string;
+            "groups": Array<{
+              "data": Array<{
+                "alias": string;
+                "available_columns"?: Array<string>;
+                "columns"?: Array<string>;
+                "layer"?: string;
+                "pool_id"?: string;
+                "pool_name"?: string;
+                "project_table_id"?: string;
+                "reads_each_iteration"?: boolean;
+                "replaces_script_source"?: boolean;
+                "source": string;
+                "strategy"?: string;
+                "uses_table_steps"?: boolean;
+              }>;
+              "group_index": number;
+              "name": string;
+              "parameters": Array<{
+                "effective": Record<string, unknown>;
+                "name": string;
+                "overridden_fields"?: Record<string, string>;
+                "script"?: (Record<string, unknown>) | null;
+              }>;
+              "revision"?: string;
+              "script_id": string;
+              "script_name"?: string;
+              "script_version"?: string;
+            }>;
+            "issues"?: Array<{
+              "alias"?: string;
+              "code": string;
+              "field"?: string;
+              "group"?: string;
+              "layer"?: string;
+              "message": string;
+              "parameter"?: string;
+              "severity": string;
+            }>;
+            "snapshot"?: boolean;
+            "status"?: string;
+            "test_id"?: string;
+          }) | null;
+        };
+      };
+      "400": {
+        content: {
+          "application/json": components["schemas"]["ErrorResponse"];
+        };
+      };
+      "401": {
+        content: {
+          "application/json": components["schemas"]["ErrorResponse"];
+        };
+      };
+      "403": {
+        content: {
+          "application/json": components["schemas"]["ErrorResponse"];
+        };
+      };
+      "404": {
+        content: {
+          "application/json": components["schemas"]["ErrorResponse"];
+        };
+      };
+      "413": {
+        content: {
+          "application/json": components["schemas"]["ErrorResponse"];
+        };
+      };
+      "500": {
         content: {
           "application/json": components["schemas"]["ErrorResponse"];
         };
@@ -81394,6 +81982,33 @@ export interface operations {
               "enabled"?: (boolean) | null;
               "failure_policy"?: string;
               "order": number;
+              "parameter_overrides"?: Record<string, Record<string, {
+                "auto_allocate"?: (boolean) | null;
+                "block_size"?: (number) | null;
+                "charset"?: (string) | null;
+                "column"?: (string) | null;
+                "data_source"?: (string) | null;
+                "end"?: (number) | null;
+                "format"?: (string) | null;
+                "format_dialect"?: (string) | null;
+                "length"?: (number) | null;
+                "max"?: (number) | null;
+                "min"?: (number) | null;
+                "offset_seconds"?: (number) | null;
+                "on_exhaustion"?: (string) | null;
+                "pad_char"?: (string) | null;
+                "pad_width"?: (number) | null;
+                "same_line_as"?: (string) | null;
+                "seed"?: (number) | null;
+                "selection"?: (string) | null;
+                "start"?: (number) | null;
+                "start_row"?: (number) | null;
+                "step"?: (number) | null;
+                "timezone"?: (string) | null;
+                "update"?: (string) | null;
+                "value_for_each_vuser"?: (boolean) | null;
+                "values"?: (Array<string>) | null;
+              }>>;
               "runtime_overrides"?: unknown;
               "runtime_overrides_schema"?: number;
               "scenario_id": string;
@@ -90155,6 +90770,9 @@ export interface operations {
                   "vusers_per_jvm"?: number;
                   "warnings"?: Array<string>;
                 }) | null;
+                "parameter_offset"?: number;
+                "parameter_population"?: number;
+                "parameter_span"?: number;
                 "runtime_resource_admission"?: (Record<string, unknown>) | null;
                 "runtime_resource_claim"?: (Record<string, unknown>) | null;
                 "shard_count"?: number;
@@ -90290,9 +90908,11 @@ export interface operations {
                 "iteration_override_known"?: boolean;
                 "iterations"?: (number) | null;
                 "name": string;
+                "parameter_override_sources"?: Record<string, Record<string, string>>;
                 "protocol": string;
                 "ramp_down"?: string;
                 "ramp_up"?: string;
+                "replaced_script_sources"?: Array<string>;
                 "role"?: string;
                 "run_logic_goals"?: ({
                   "global_iterations"?: number;
@@ -94421,6 +95041,9 @@ export interface operations {
                   "vusers_per_jvm"?: number;
                   "warnings"?: Array<string>;
                 }) | null;
+                "parameter_offset"?: number;
+                "parameter_population"?: number;
+                "parameter_span"?: number;
                 "runtime_resource_admission"?: (Record<string, unknown>) | null;
                 "runtime_resource_claim"?: (Record<string, unknown>) | null;
                 "shard_count"?: number;
@@ -94583,9 +95206,11 @@ export interface operations {
                 "iteration_override_known"?: boolean;
                 "iterations"?: (number) | null;
                 "name": string;
+                "parameter_override_sources"?: Record<string, Record<string, string>>;
                 "protocol": string;
                 "ramp_down"?: string;
                 "ramp_up"?: string;
+                "replaced_script_sources"?: Array<string>;
                 "role"?: string;
                 "run_logic_goals"?: ({
                   "global_iterations"?: number;
@@ -94654,6 +95279,20 @@ export interface operations {
                   "region"?: string;
                   "source": string;
                 }>;
+              }) | null;
+              "inputs"?: ({
+                "captured_at": string;
+                "groups": Array<{
+                  "data": Array<Record<string, unknown>>;
+                  "group_index": number;
+                  "name": string;
+                  "parameters": Array<Record<string, unknown>>;
+                  "revision"?: string;
+                  "script_id": string;
+                  "script_name"?: string;
+                  "script_version"?: string;
+                }>;
+                "truncated"?: boolean;
               }) | null;
               "joint_evidence"?: ({
                 "dimensions": Array<string>;
@@ -95622,6 +96261,9 @@ export interface operations {
                   "vusers_per_jvm"?: number;
                   "warnings"?: Array<string>;
                 }) | null;
+                "parameter_offset"?: number;
+                "parameter_population"?: number;
+                "parameter_span"?: number;
                 "runtime_resource_admission"?: (Record<string, unknown>) | null;
                 "runtime_resource_claim"?: (Record<string, unknown>) | null;
                 "shard_count"?: number;
@@ -95784,9 +96426,11 @@ export interface operations {
                 "iteration_override_known"?: boolean;
                 "iterations"?: (number) | null;
                 "name": string;
+                "parameter_override_sources"?: Record<string, Record<string, string>>;
                 "protocol": string;
                 "ramp_down"?: string;
                 "ramp_up"?: string;
+                "replaced_script_sources"?: Array<string>;
                 "role"?: string;
                 "run_logic_goals"?: ({
                   "global_iterations"?: number;
@@ -95855,6 +96499,20 @@ export interface operations {
                   "region"?: string;
                   "source": string;
                 }>;
+              }) | null;
+              "inputs"?: ({
+                "captured_at": string;
+                "groups": Array<{
+                  "data": Array<Record<string, unknown>>;
+                  "group_index": number;
+                  "name": string;
+                  "parameters": Array<Record<string, unknown>>;
+                  "revision"?: string;
+                  "script_id": string;
+                  "script_name"?: string;
+                  "script_version"?: string;
+                }>;
+                "truncated"?: boolean;
               }) | null;
               "joint_evidence"?: ({
                 "dimensions": Array<string>;
@@ -102532,6 +103190,9 @@ export interface operations {
                   "group": string;
                   "java_host"?: (Record<string, unknown>) | null;
                   "java_vm"?: (Record<string, unknown>) | null;
+                  "parameter_offset"?: number;
+                  "parameter_population"?: number;
+                  "parameter_span"?: number;
                   "runtime_resource_admission"?: (Record<string, unknown>) | null;
                   "runtime_resource_claim"?: (Record<string, unknown>) | null;
                   "shard_count"?: number;
@@ -102594,9 +103255,11 @@ export interface operations {
                   "iteration_override_known"?: boolean;
                   "iterations"?: (number) | null;
                   "name": string;
+                  "parameter_override_sources"?: Record<string, Record<string, string>>;
                   "protocol": string;
                   "ramp_down"?: string;
                   "ramp_up"?: string;
+                  "replaced_script_sources"?: Array<string>;
                   "role"?: string;
                   "run_logic_goals"?: (Record<string, unknown>) | null;
                   "runtime_settings"?: (Record<string, unknown>) | null;
@@ -102632,6 +103295,11 @@ export interface operations {
                     "region"?: string;
                     "source": string;
                   }>;
+                }) | null;
+                "inputs"?: ({
+                  "captured_at": string;
+                  "groups": Array<Record<string, unknown>>;
+                  "truncated"?: boolean;
                 }) | null;
                 "joint_evidence"?: ({
                   "dimensions": Array<string>;
@@ -103075,6 +103743,9 @@ export interface operations {
                   "group": string;
                   "java_host"?: (Record<string, unknown>) | null;
                   "java_vm"?: (Record<string, unknown>) | null;
+                  "parameter_offset"?: number;
+                  "parameter_population"?: number;
+                  "parameter_span"?: number;
                   "runtime_resource_admission"?: (Record<string, unknown>) | null;
                   "runtime_resource_claim"?: (Record<string, unknown>) | null;
                   "shard_count"?: number;
@@ -103137,9 +103808,11 @@ export interface operations {
                   "iteration_override_known"?: boolean;
                   "iterations"?: (number) | null;
                   "name": string;
+                  "parameter_override_sources"?: Record<string, Record<string, string>>;
                   "protocol": string;
                   "ramp_down"?: string;
                   "ramp_up"?: string;
+                  "replaced_script_sources"?: Array<string>;
                   "role"?: string;
                   "run_logic_goals"?: (Record<string, unknown>) | null;
                   "runtime_settings"?: (Record<string, unknown>) | null;
@@ -103175,6 +103848,11 @@ export interface operations {
                     "region"?: string;
                     "source": string;
                   }>;
+                }) | null;
+                "inputs"?: ({
+                  "captured_at": string;
+                  "groups": Array<Record<string, unknown>>;
+                  "truncated"?: boolean;
                 }) | null;
                 "joint_evidence"?: ({
                   "dimensions": Array<string>;
@@ -105916,6 +106594,7 @@ export interface operations {
                   "initialization"?: string;
                   "iterations"?: (number) | null;
                   "name": string;
+                  "parameter_overrides"?: Record<string, Record<string, unknown>>;
                   "ramp_down"?: string;
                   "ramp_up"?: string;
                   "role"?: string;
@@ -106130,6 +106809,16 @@ export interface operations {
             }) | null;
             "id": string;
             "ignored_runtime_fields"?: Array<string>;
+            "input_warnings"?: Array<{
+              "alias"?: string;
+              "code": string;
+              "field"?: string;
+              "group"?: string;
+              "layer"?: string;
+              "message": string;
+              "parameter"?: string;
+              "severity": string;
+            }>;
             "joint_evidence"?: ({
               "dimensions": Array<string>;
               "population": string;
@@ -106771,6 +107460,33 @@ export interface operations {
               "iterations"?: (number) | null;
               "name"?: string;
               "order": number;
+              "parameter_overrides"?: Record<string, {
+                "auto_allocate"?: (boolean) | null;
+                "block_size"?: (number) | null;
+                "charset"?: (string) | null;
+                "column"?: (string) | null;
+                "data_source"?: (string) | null;
+                "end"?: (number) | null;
+                "format"?: (string) | null;
+                "format_dialect"?: (string) | null;
+                "length"?: (number) | null;
+                "max"?: (number) | null;
+                "min"?: (number) | null;
+                "offset_seconds"?: (number) | null;
+                "on_exhaustion"?: (string) | null;
+                "pad_char"?: (string) | null;
+                "pad_width"?: (number) | null;
+                "same_line_as"?: (string) | null;
+                "seed"?: (number) | null;
+                "selection"?: (string) | null;
+                "start"?: (number) | null;
+                "start_row"?: (number) | null;
+                "step"?: (number) | null;
+                "timezone"?: (string) | null;
+                "update"?: (string) | null;
+                "value_for_each_vuser"?: (boolean) | null;
+                "values"?: (Array<string>) | null;
+              }>;
               "protocol"?: string;
               "ramp_down"?: string;
               "ramp_up"?: string;
@@ -107391,6 +108107,7 @@ export interface operations {
                 "initialization"?: string;
                 "iterations"?: (number) | null;
                 "name": string;
+                "parameter_overrides"?: Record<string, Record<string, unknown>>;
                 "ramp_down"?: string;
                 "ramp_up"?: string;
                 "role"?: string;
@@ -113119,6 +113836,9 @@ export interface operations {
                 "vusers_per_jvm"?: number;
                 "warnings"?: Array<string>;
               }) | null;
+              "parameter_offset"?: number;
+              "parameter_population"?: number;
+              "parameter_span"?: number;
               "runtime_resource_admission"?: (Record<string, unknown>) | null;
               "runtime_resource_claim"?: (Record<string, unknown>) | null;
               "shard_count"?: number;
@@ -113279,9 +113999,11 @@ export interface operations {
               "iteration_override_known"?: boolean;
               "iterations"?: (number) | null;
               "name": string;
+              "parameter_override_sources"?: Record<string, Record<string, string>>;
               "protocol": string;
               "ramp_down"?: string;
               "ramp_up"?: string;
+              "replaced_script_sources"?: Array<string>;
               "role"?: string;
               "run_logic_goals"?: ({
                 "global_iterations"?: number;
@@ -121401,6 +122123,93 @@ export interface operations {
       };
     };
   };
+  "handleGetTestInputs": {
+    parameters: {
+      "path": {
+        "id": string;
+      };
+    };
+    requestBody?: never;
+    responses: {
+      "200": {
+        content: {
+          "application/json": ({
+            "editable": boolean;
+            "fingerprint"?: string;
+            "groups": Array<{
+              "data": Array<{
+                "alias": string;
+                "available_columns"?: Array<string>;
+                "columns"?: Array<string>;
+                "layer"?: string;
+                "pool_id"?: string;
+                "pool_name"?: string;
+                "project_table_id"?: string;
+                "reads_each_iteration"?: boolean;
+                "replaces_script_source"?: boolean;
+                "source": string;
+                "strategy"?: string;
+                "uses_table_steps"?: boolean;
+              }>;
+              "group_index": number;
+              "name": string;
+              "parameters": Array<{
+                "effective": Record<string, unknown>;
+                "name": string;
+                "overridden_fields"?: Record<string, string>;
+                "script"?: (Record<string, unknown>) | null;
+              }>;
+              "revision"?: string;
+              "script_id": string;
+              "script_name"?: string;
+              "script_version"?: string;
+            }>;
+            "issues"?: Array<{
+              "alias"?: string;
+              "code": string;
+              "field"?: string;
+              "group"?: string;
+              "layer"?: string;
+              "message": string;
+              "parameter"?: string;
+              "severity": string;
+            }>;
+            "snapshot"?: boolean;
+            "status"?: string;
+            "test_id"?: string;
+          }) | null;
+        };
+      };
+      "401": {
+        content: {
+          "application/json": components["schemas"]["ErrorResponse"];
+        };
+      };
+      "403": {
+        content: {
+          "application/json": components["schemas"]["ErrorResponse"];
+        };
+      };
+      "404": {
+        content: {
+          "application/json": components["schemas"]["ErrorResponse"];
+        };
+      };
+      "409": {
+        content: {
+          "application/json": components["schemas"]["ErrorResponse"];
+        };
+      };
+      "500": {
+        content: {
+          "application/json": components["schemas"]["ErrorResponse"];
+        };
+      };
+      "default": {
+        content?: never;
+      };
+    };
+  };
   "handleGetTestManifest": {
     parameters: {
       "path": {
@@ -121497,6 +122306,9 @@ export interface operations {
                   "vusers_per_jvm"?: number;
                   "warnings"?: Array<string>;
                 }) | null;
+                "parameter_offset"?: number;
+                "parameter_population"?: number;
+                "parameter_span"?: number;
                 "runtime_resource_admission"?: (Record<string, unknown>) | null;
                 "runtime_resource_claim"?: (Record<string, unknown>) | null;
                 "shard_count"?: number;
@@ -121627,9 +122439,11 @@ export interface operations {
                 "iteration_override_known"?: boolean;
                 "iterations"?: (number) | null;
                 "name": string;
+                "parameter_override_sources"?: Record<string, Record<string, string>>;
                 "protocol": string;
                 "ramp_down"?: string;
                 "ramp_up"?: string;
+                "replaced_script_sources"?: Array<string>;
                 "role"?: string;
                 "run_logic_goals"?: ({
                   "global_iterations"?: number;
@@ -121675,6 +122489,20 @@ export interface operations {
                 "transaction_response_time_sla_ms"?: (number) | null;
                 "vusers": number;
               }>;
+              "inputs"?: ({
+                "captured_at": string;
+                "groups": Array<{
+                  "data": Array<Record<string, unknown>>;
+                  "group_index": number;
+                  "name": string;
+                  "parameters": Array<Record<string, unknown>>;
+                  "revision"?: string;
+                  "script_id": string;
+                  "script_name"?: string;
+                  "script_version"?: string;
+                }>;
+                "truncated"?: boolean;
+              }) | null;
               "resource_baseline"?: boolean;
               "runtime_settings"?: ({
                 "appium"?: ({
@@ -122192,6 +123020,9 @@ export interface operations {
                   "vusers_per_jvm"?: number;
                   "warnings"?: Array<string>;
                 }) | null;
+                "parameter_offset"?: number;
+                "parameter_population"?: number;
+                "parameter_span"?: number;
                 "runtime_resource_admission"?: (Record<string, unknown>) | null;
                 "runtime_resource_claim"?: (Record<string, unknown>) | null;
                 "shard_count"?: number;
@@ -122322,9 +123153,11 @@ export interface operations {
                 "iteration_override_known"?: boolean;
                 "iterations"?: (number) | null;
                 "name": string;
+                "parameter_override_sources"?: Record<string, Record<string, string>>;
                 "protocol": string;
                 "ramp_down"?: string;
                 "ramp_up"?: string;
+                "replaced_script_sources"?: Array<string>;
                 "role"?: string;
                 "run_logic_goals"?: ({
                   "global_iterations"?: number;
@@ -122370,6 +123203,20 @@ export interface operations {
                 "transaction_response_time_sla_ms"?: (number) | null;
                 "vusers": number;
               }>;
+              "inputs"?: ({
+                "captured_at": string;
+                "groups": Array<{
+                  "data": Array<Record<string, unknown>>;
+                  "group_index": number;
+                  "name": string;
+                  "parameters": Array<Record<string, unknown>>;
+                  "revision"?: string;
+                  "script_id": string;
+                  "script_name"?: string;
+                  "script_version"?: string;
+                }>;
+                "truncated"?: boolean;
+              }) | null;
               "resource_baseline"?: boolean;
               "runtime_settings"?: ({
                 "appium"?: ({
@@ -122818,6 +123665,20 @@ export interface operations {
               "immutable": boolean;
               "source": string;
             };
+            "inputs"?: ({
+              "captured_at": string;
+              "groups": Array<{
+                "data": Array<Record<string, unknown>>;
+                "group_index": number;
+                "name": string;
+                "parameters": Array<Record<string, unknown>>;
+                "revision"?: string;
+                "script_id": string;
+                "script_name"?: string;
+                "script_version"?: string;
+              }>;
+              "truncated"?: boolean;
+            }) | null;
             "load_generators": {
               "assignment"?: ({
                 "failover_policy"?: string;
@@ -122997,6 +123858,9 @@ export interface operations {
                   "vusers_per_jvm"?: number;
                   "warnings"?: Array<string>;
                 }) | null;
+                "parameter_offset"?: number;
+                "parameter_population"?: number;
+                "parameter_span"?: number;
                 "runtime_resource_admission"?: (Record<string, unknown>) | null;
                 "runtime_resource_claim"?: (Record<string, unknown>) | null;
                 "shard_count"?: number;
@@ -137854,6 +138718,59 @@ export interface operations {
       };
     };
   };
+  "handleParameterCatalog": {
+    parameters?: never;
+    requestBody?: never;
+    responses: {
+      "200": {
+        content: {
+          "application/json": {
+            "data_source_fields": Array<{
+              "description": string;
+              "group": string;
+              "kind": string;
+              "label": string;
+              "name": string;
+              "options"?: Array<string>;
+              "types": Array<string>;
+            }>;
+            "fields": Array<{
+              "advanced": boolean;
+              "description": string;
+              "group": string;
+              "kind": string;
+              "label": string;
+              "name": string;
+              "options"?: Array<string>;
+              "overridable": boolean;
+              "type_options"?: Record<string, Array<string>>;
+              "types": Array<string>;
+            }>;
+            "types": Array<{
+              "aliases"?: Array<string>;
+              "data_backed": boolean;
+              "label": string;
+              "summary": string;
+              "type": string;
+            }>;
+          };
+        };
+      };
+      "401": {
+        content: {
+          "application/json": components["schemas"]["ErrorResponse"];
+        };
+      };
+      "403": {
+        content: {
+          "application/json": components["schemas"]["ErrorResponse"];
+        };
+      };
+      "default": {
+        content?: never;
+      };
+    };
+  };
   "handlePatchDashboardDefinition": {
     parameters: {
       "path": {
@@ -141825,6 +142742,9 @@ export interface operations {
                 "vusers_per_jvm"?: number;
                 "warnings"?: Array<string>;
               }) | null;
+              "parameter_offset"?: number;
+              "parameter_population"?: number;
+              "parameter_span"?: number;
               "runtime_resource_admission"?: (Record<string, unknown>) | null;
               "runtime_resource_claim"?: (Record<string, unknown>) | null;
               "shard_count"?: number;
@@ -141985,9 +142905,11 @@ export interface operations {
               "iteration_override_known"?: boolean;
               "iterations"?: (number) | null;
               "name": string;
+              "parameter_override_sources"?: Record<string, Record<string, string>>;
               "protocol": string;
               "ramp_down"?: string;
               "ramp_up"?: string;
+              "replaced_script_sources"?: Array<string>;
               "role"?: string;
               "run_logic_goals"?: ({
                 "global_iterations"?: number;
@@ -148374,6 +149296,7 @@ export interface operations {
             "initialization"?: string;
             "iterations"?: (number) | null;
             "name"?: string;
+            "parameter_overrides"?: Record<string, Record<string, unknown>>;
             "ramp_down"?: string;
             "ramp_up"?: string;
             "revision_new_group"?: boolean;
@@ -157050,6 +157973,102 @@ export interface operations {
       };
     };
   };
+  "handlePreviewParameterAllocation": {
+    parameters?: never;
+    requestBody: {
+      content: {
+        "application/json": {
+          "data_sources"?: Array<{
+            "columns"?: Array<string>;
+            "content_type"?: string;
+            "delimiter"?: string;
+            "encoding"?: string;
+            "fields"?: Record<string, string>;
+            "file_name"?: string;
+            "first_row_header"?: boolean;
+            "inline_data"?: string;
+            "name"?: string;
+            "path"?: string;
+            "staged_asset"?: string;
+            "storage_ref"?: string;
+            "strategy"?: string;
+            "type"?: string;
+          }>;
+          "iterations"?: number;
+          "parameters"?: Array<{
+            "auto_allocate"?: boolean;
+            "block_size"?: number;
+            "charset"?: string;
+            "column"?: string;
+            "data_source"?: string;
+            "end"?: number;
+            "format"?: string;
+            "format_dialect"?: string;
+            "length"?: number;
+            "max"?: number;
+            "min"?: number;
+            "name"?: string;
+            "offset_seconds"?: number;
+            "on_exhaustion"?: string;
+            "pad_char"?: string;
+            "pad_width"?: number;
+            "random_algorithm"?: string;
+            "same_line_as"?: string;
+            "scope"?: string;
+            "scope_id"?: string;
+            "seed"?: (number) | null;
+            "selection"?: string;
+            "start"?: number;
+            "start_row"?: number;
+            "step"?: number;
+            "timezone"?: string;
+            "type"?: string;
+            "update"?: string;
+            "value_for_each_vuser"?: boolean;
+            "values"?: Array<string>;
+          }>;
+          "vusers"?: number;
+        };
+      };
+    };
+    responses: {
+      "200": {
+        content: {
+          "application/json": {
+            "allocation": Array<{
+              "block_size": number;
+              "name": string;
+              "population": number;
+              "rows": number;
+            }>;
+          };
+        };
+      };
+      "400": {
+        content: {
+          "application/json": components["schemas"]["ErrorResponse"];
+        };
+      };
+      "401": {
+        content: {
+          "application/json": components["schemas"]["ErrorResponse"];
+        };
+      };
+      "403": {
+        content: {
+          "application/json": components["schemas"]["ErrorResponse"];
+        };
+      };
+      "413": {
+        content: {
+          "application/json": components["schemas"]["ErrorResponse"];
+        };
+      };
+      "default": {
+        content?: never;
+      };
+    };
+  };
   "handlePreviewPrometheusConnection": {
     parameters: {
       "path": {
@@ -159260,6 +160279,13 @@ export interface operations {
               }) | null;
               "issues": Array<string>;
               "migration_readiness"?: (Record<string, unknown>) | null;
+              "parameter_field_issues"?: Array<{
+                "field": string;
+                "index": number;
+                "message": string;
+                "parameter": string;
+                "type": string;
+              }>;
               "preflight"?: ({
                 "action_count": number;
                 "blocking_variables"?: Array<string>;
@@ -163646,6 +164672,9 @@ export interface operations {
                   "vusers_per_jvm"?: number;
                   "warnings"?: Array<string>;
                 }) | null;
+                "parameter_offset"?: number;
+                "parameter_population"?: number;
+                "parameter_span"?: number;
                 "runtime_resource_admission"?: (Record<string, unknown>) | null;
                 "runtime_resource_claim"?: (Record<string, unknown>) | null;
                 "shard_count"?: number;
@@ -163781,9 +164810,11 @@ export interface operations {
                 "iteration_override_known"?: boolean;
                 "iterations"?: (number) | null;
                 "name": string;
+                "parameter_override_sources"?: Record<string, Record<string, string>>;
                 "protocol": string;
                 "ramp_down"?: string;
                 "ramp_up"?: string;
+                "replaced_script_sources"?: Array<string>;
                 "role"?: string;
                 "run_logic_goals"?: ({
                   "global_iterations"?: number;
@@ -166538,6 +167569,9 @@ export interface operations {
                   "vusers_per_jvm"?: number;
                   "warnings"?: Array<string>;
                 }) | null;
+                "parameter_offset"?: number;
+                "parameter_population"?: number;
+                "parameter_span"?: number;
                 "runtime_resource_admission"?: (Record<string, unknown>) | null;
                 "runtime_resource_claim"?: (Record<string, unknown>) | null;
                 "shard_count"?: number;
@@ -166673,9 +167707,11 @@ export interface operations {
                 "iteration_override_known"?: boolean;
                 "iterations"?: (number) | null;
                 "name": string;
+                "parameter_override_sources"?: Record<string, Record<string, string>>;
                 "protocol": string;
                 "ramp_down"?: string;
                 "ramp_up"?: string;
+                "replaced_script_sources"?: Array<string>;
                 "role"?: string;
                 "run_logic_goals"?: ({
                   "global_iterations"?: number;
@@ -169430,6 +170466,9 @@ export interface operations {
                   "vusers_per_jvm"?: number;
                   "warnings"?: Array<string>;
                 }) | null;
+                "parameter_offset"?: number;
+                "parameter_population"?: number;
+                "parameter_span"?: number;
                 "runtime_resource_admission"?: (Record<string, unknown>) | null;
                 "runtime_resource_claim"?: (Record<string, unknown>) | null;
                 "shard_count"?: number;
@@ -169565,9 +170604,11 @@ export interface operations {
                 "iteration_override_known"?: boolean;
                 "iterations"?: (number) | null;
                 "name": string;
+                "parameter_override_sources"?: Record<string, Record<string, string>>;
                 "protocol": string;
                 "ramp_down"?: string;
                 "ramp_up"?: string;
+                "replaced_script_sources"?: Array<string>;
                 "role"?: string;
                 "run_logic_goals"?: ({
                   "global_iterations"?: number;
@@ -172322,6 +173363,9 @@ export interface operations {
                   "vusers_per_jvm"?: number;
                   "warnings"?: Array<string>;
                 }) | null;
+                "parameter_offset"?: number;
+                "parameter_population"?: number;
+                "parameter_span"?: number;
                 "runtime_resource_admission"?: (Record<string, unknown>) | null;
                 "runtime_resource_claim"?: (Record<string, unknown>) | null;
                 "shard_count"?: number;
@@ -172457,9 +173501,11 @@ export interface operations {
                 "iteration_override_known"?: boolean;
                 "iterations"?: (number) | null;
                 "name": string;
+                "parameter_override_sources"?: Record<string, Record<string, string>>;
                 "protocol": string;
                 "ramp_down"?: string;
                 "ramp_up"?: string;
+                "replaced_script_sources"?: Array<string>;
                 "role"?: string;
                 "run_logic_goals"?: ({
                   "global_iterations"?: number;
@@ -175214,6 +176260,9 @@ export interface operations {
                   "vusers_per_jvm"?: number;
                   "warnings"?: Array<string>;
                 }) | null;
+                "parameter_offset"?: number;
+                "parameter_population"?: number;
+                "parameter_span"?: number;
                 "runtime_resource_admission"?: (Record<string, unknown>) | null;
                 "runtime_resource_claim"?: (Record<string, unknown>) | null;
                 "shard_count"?: number;
@@ -175349,9 +176398,11 @@ export interface operations {
                 "iteration_override_known"?: boolean;
                 "iterations"?: (number) | null;
                 "name": string;
+                "parameter_override_sources"?: Record<string, Record<string, string>>;
                 "protocol": string;
                 "ramp_down"?: string;
                 "ramp_up"?: string;
+                "replaced_script_sources"?: Array<string>;
                 "role"?: string;
                 "run_logic_goals"?: ({
                   "global_iterations"?: number;
@@ -181703,6 +182754,9 @@ export interface operations {
                 "vusers_per_jvm"?: number;
                 "warnings"?: Array<string>;
               }) | null;
+              "parameter_offset"?: number;
+              "parameter_population"?: number;
+              "parameter_span"?: number;
               "runtime_resource_admission"?: (Record<string, unknown>) | null;
               "runtime_resource_claim"?: (Record<string, unknown>) | null;
               "shard_count"?: number;
@@ -181863,9 +182917,11 @@ export interface operations {
               "iteration_override_known"?: boolean;
               "iterations"?: (number) | null;
               "name": string;
+              "parameter_override_sources"?: Record<string, Record<string, string>>;
               "protocol": string;
               "ramp_down"?: string;
               "ramp_up"?: string;
+              "replaced_script_sources"?: Array<string>;
               "role"?: string;
               "run_logic_goals"?: ({
                 "global_iterations"?: number;
@@ -195496,6 +196552,7 @@ export interface operations {
                 "initialization"?: string;
                 "iterations"?: (number) | null;
                 "name": string;
+                "parameter_overrides"?: Record<string, Record<string, unknown>>;
                 "ramp_down"?: string;
                 "ramp_up"?: string;
                 "revision_new_group"?: boolean;
@@ -215782,6 +216839,9 @@ export interface operations {
                 "vusers_per_jvm"?: number;
                 "warnings"?: Array<string>;
               }) | null;
+              "parameter_offset"?: number;
+              "parameter_population"?: number;
+              "parameter_span"?: number;
               "runtime_resource_admission"?: (Record<string, unknown>) | null;
               "runtime_resource_claim"?: (Record<string, unknown>) | null;
               "shard_count"?: number;
@@ -215942,9 +217002,11 @@ export interface operations {
               "iteration_override_known"?: boolean;
               "iterations"?: (number) | null;
               "name": string;
+              "parameter_override_sources"?: Record<string, Record<string, string>>;
               "protocol": string;
               "ramp_down"?: string;
               "ramp_up"?: string;
+              "replaced_script_sources"?: Array<string>;
               "role"?: string;
               "run_logic_goals"?: ({
                 "global_iterations"?: number;
@@ -224915,6 +225977,7 @@ export interface operations {
             "enabled"?: (boolean) | null;
             "failure_policy"?: string;
             "order"?: number;
+            "parameter_overrides"?: Record<string, Record<string, Record<string, unknown>>>;
             "runtime_overrides"?: unknown;
             "runtime_overrides_schema"?: number;
             "scenario_id"?: string;
@@ -226981,6 +228044,33 @@ export interface operations {
             "initialization"?: string;
             "iterations"?: (number) | null;
             "name"?: string;
+            "parameter_overrides"?: Record<string, {
+              "auto_allocate"?: (boolean) | null;
+              "block_size"?: (number) | null;
+              "charset"?: (string) | null;
+              "column"?: (string) | null;
+              "data_source"?: (string) | null;
+              "end"?: (number) | null;
+              "format"?: (string) | null;
+              "format_dialect"?: (string) | null;
+              "length"?: (number) | null;
+              "max"?: (number) | null;
+              "min"?: (number) | null;
+              "offset_seconds"?: (number) | null;
+              "on_exhaustion"?: (string) | null;
+              "pad_char"?: (string) | null;
+              "pad_width"?: (number) | null;
+              "same_line_as"?: (string) | null;
+              "seed"?: (number) | null;
+              "selection"?: (string) | null;
+              "start"?: (number) | null;
+              "start_row"?: (number) | null;
+              "step"?: (number) | null;
+              "timezone"?: (string) | null;
+              "update"?: (string) | null;
+              "value_for_each_vuser"?: (boolean) | null;
+              "values"?: (Array<string>) | null;
+            }>;
             "ramp_down"?: string;
             "ramp_up"?: string;
             "revision_new_group"?: boolean;
@@ -228118,6 +229208,7 @@ export interface operations {
                   "initialization"?: string;
                   "iterations"?: (number) | null;
                   "name": string;
+                  "parameter_overrides"?: Record<string, Record<string, unknown>>;
                   "ramp_down"?: string;
                   "ramp_up"?: string;
                   "role"?: string;
@@ -228332,6 +229423,16 @@ export interface operations {
             }) | null;
             "id": string;
             "ignored_runtime_fields"?: Array<string>;
+            "input_warnings"?: Array<{
+              "alias"?: string;
+              "code": string;
+              "field"?: string;
+              "group"?: string;
+              "layer"?: string;
+              "message": string;
+              "parameter"?: string;
+              "severity": string;
+            }>;
             "joint_evidence"?: ({
               "dimensions": Array<string>;
               "population": string;
@@ -228973,6 +230074,33 @@ export interface operations {
               "iterations"?: (number) | null;
               "name"?: string;
               "order": number;
+              "parameter_overrides"?: Record<string, {
+                "auto_allocate"?: (boolean) | null;
+                "block_size"?: (number) | null;
+                "charset"?: (string) | null;
+                "column"?: (string) | null;
+                "data_source"?: (string) | null;
+                "end"?: (number) | null;
+                "format"?: (string) | null;
+                "format_dialect"?: (string) | null;
+                "length"?: (number) | null;
+                "max"?: (number) | null;
+                "min"?: (number) | null;
+                "offset_seconds"?: (number) | null;
+                "on_exhaustion"?: (string) | null;
+                "pad_char"?: (string) | null;
+                "pad_width"?: (number) | null;
+                "same_line_as"?: (string) | null;
+                "seed"?: (number) | null;
+                "selection"?: (string) | null;
+                "start"?: (number) | null;
+                "start_row"?: (number) | null;
+                "step"?: (number) | null;
+                "timezone"?: (string) | null;
+                "update"?: (string) | null;
+                "value_for_each_vuser"?: (boolean) | null;
+                "values"?: (Array<string>) | null;
+              }>;
               "protocol"?: string;
               "ramp_down"?: string;
               "ramp_up"?: string;
@@ -238278,6 +239406,13 @@ export interface operations {
             }) | null;
             "issues": Array<string>;
             "migration_readiness"?: (Record<string, unknown>) | null;
+            "parameter_field_issues"?: Array<{
+              "field": string;
+              "index": number;
+              "message": string;
+              "parameter": string;
+              "type": string;
+            }>;
             "preflight"?: ({
               "action_count": number;
               "blocking_variables"?: Array<string>;
@@ -238750,6 +239885,33 @@ export interface operations {
             "initialization"?: string;
             "iterations"?: (number) | null;
             "name"?: string;
+            "parameter_overrides"?: Record<string, {
+              "auto_allocate"?: (boolean) | null;
+              "block_size"?: (number) | null;
+              "charset"?: (string) | null;
+              "column"?: (string) | null;
+              "data_source"?: (string) | null;
+              "end"?: (number) | null;
+              "format"?: (string) | null;
+              "format_dialect"?: (string) | null;
+              "length"?: (number) | null;
+              "max"?: (number) | null;
+              "min"?: (number) | null;
+              "offset_seconds"?: (number) | null;
+              "on_exhaustion"?: (string) | null;
+              "pad_char"?: (string) | null;
+              "pad_width"?: (number) | null;
+              "same_line_as"?: (string) | null;
+              "seed"?: (number) | null;
+              "selection"?: (string) | null;
+              "start"?: (number) | null;
+              "start_row"?: (number) | null;
+              "step"?: (number) | null;
+              "timezone"?: (string) | null;
+              "update"?: (string) | null;
+              "value_for_each_vuser"?: (boolean) | null;
+              "values"?: (Array<string>) | null;
+            }>;
             "ramp_down"?: string;
             "ramp_up"?: string;
             "revision_new_group"?: boolean;
@@ -239947,6 +241109,13 @@ export interface operations {
             }) | null;
             "issues": Array<string>;
             "migration_readiness"?: (Record<string, unknown>) | null;
+            "parameter_field_issues"?: Array<{
+              "field": string;
+              "index": number;
+              "message": string;
+              "parameter": string;
+              "type": string;
+            }>;
             "preflight"?: ({
               "action_count": number;
               "blocking_variables"?: Array<string>;
@@ -242406,6 +243575,12 @@ export interface paths {
   "/api/v1/dsl/config-defaults": {
     "get": operations["handleConfigDefaults"];
   };
+  "/api/v1/dsl/parameter-allocation-preview": {
+    "post": operations["handlePreviewParameterAllocation"];
+  };
+  "/api/v1/dsl/parameter-catalog": {
+    "get": operations["handleParameterCatalog"];
+  };
   "/api/v1/dsl/parameter-preview": {
     "post": operations["handlePreviewParameter"];
   };
@@ -243075,6 +244250,9 @@ export interface paths {
   };
   "/api/v1/scenarios/csv-driven/derive": {
     "post": operations["handleDeriveCSVDriven"];
+  };
+  "/api/v1/scenarios/effective-inputs": {
+    "post": operations["handleEvaluateScenarioEffectiveInputs"];
   };
   "/api/v1/scenarios/load-models/support-matrix": {
     "get": operations["handleLoadModelSupportMatrix"];
@@ -243858,6 +245036,9 @@ export interface paths {
   "/api/v1/tests/{id}/groups/{group}/runtime-settings": {
     "get": operations["handleGetTestGroupRuntimeSettings"];
     "patch": operations["handleUpdateTestGroupRuntimeSettings"];
+  };
+  "/api/v1/tests/{id}/inputs": {
+    "get": operations["handleGetTestInputs"];
   };
   "/api/v1/tests/{id}/interrupted-stop/resolve": {
     "post": operations["handleResolveInterruptedRun"];

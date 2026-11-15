@@ -12,6 +12,7 @@ import { dialogBackdropProps } from './dialogBackdropProps'
 import { SharedAssetSection, type SharedAssetsPermissions } from './SharedAssetsPage'
 import { SHARED_ASSET_SECTIONS, sharedAssetsHref, type SharedAssetsSection } from './sharedAssetsNavigation'
 import DialogLayer from './ux/DialogLayer'
+import LoadingState from './ux/LoadingState'
 import './SharedAssetsDialog.css'
 
 export interface SharedAssetsDialogProps {
@@ -73,7 +74,7 @@ function SharedAssetsDialogBody({ projectId, section, resourceId, onClose, pageR
         {permissions
           ? <NavigationGuardRegisterContext.Provider value={register}><SharedAssetSection section={section} project={project} applications={applications || []} resourceId={resourceId} permissions={permissions} /></NavigationGuardRegisterContext.Provider>
           // Until access is known, do not tell an editor they cannot change anything.
-          : <p role="status">Checking access…</p>}
+          : <LoadingState what="access" inline />}
       </div>
       <footer className="shared-assets-dialog-footer">
         {/* An ordinary link: leaving asks about the dialog's unsaved work and the page's. */}

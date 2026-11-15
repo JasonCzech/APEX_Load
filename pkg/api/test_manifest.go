@@ -38,6 +38,7 @@ type TestRunManifest struct {
 	InitialConfiguration           TestRunManifestConfiguration           `json:"initial_configuration"`
 	InitialConfigurationProvenance TestRunManifestConfigurationProvenance `json:"initial_configuration_provenance"`
 	CurrentConfiguration           TestRunManifestConfiguration           `json:"current_configuration"`
+	Inputs                         *RunInputsSnapshot                     `json:"inputs,omitempty"`
 	Scripts                        []TestRunManifestScript                `json:"scripts,omitempty"`
 	LoadGenerators                 TestRunManifestLoadGenerators          `json:"load_generators"`
 	RuntimeChanges                 []TestRunManifestRuntimeChange         `json:"runtime_changes,omitempty"`
@@ -117,6 +118,7 @@ type TestRunManifestConfiguration struct {
 	DynatraceCapture      *DynatraceCaptureConfig      `json:"dynatrace_capture,omitempty"`
 	RuntimeSettingsReview *RuntimeSettingsReview       `json:"runtime_settings_review,omitempty"`
 	Groups                []TestGroup                  `json:"groups,omitempty"`
+	Inputs                *RunInputsSnapshot           `json:"inputs,omitempty"`
 	VUserRamps            map[string]VUserRampStatus   `json:"vuser_ramps,omitempty"`
 	BaselinePinned        bool                         `json:"baseline_pinned,omitempty"`
 	BaselinePinnedAt      *time.Time                   `json:"baseline_pinned_at,omitempty"`
@@ -203,6 +205,7 @@ func maskTestRunManifest(manifest *TestRunManifest) *TestRunManifest {
 	masked.Archive = maskTestRunManifestArchive(manifest.Archive)
 	masked.InitialConfiguration = maskTestRunManifestConfiguration(masked.InitialConfiguration)
 	masked.CurrentConfiguration = maskTestRunManifestConfiguration(masked.CurrentConfiguration)
+	masked.Inputs = maskRunInputsSnapshot(masked.Inputs)
 	for i := range masked.Scripts {
 		masked.Scripts[i].RuntimeSettings = maskRuntimeSettings(masked.Scripts[i].RuntimeSettings)
 		masked.Scripts[i].ScriptConfig = maskGroupScriptRuntimeConfig(masked.Scripts[i].Protocol, masked.Scripts[i].ScriptConfig)
@@ -269,6 +272,7 @@ func maskTestRunManifestConfiguration(configuration TestRunManifestConfiguration
 	configuration.TrafficProfile = cloneTrafficProfile(configuration.TrafficProfile)
 	configuration.RuntimeSettings = maskRuntimeSettings(configuration.RuntimeSettings)
 	configuration.Groups = maskTestGroupsRuntimeSettings(configuration.Groups)
+	configuration.Inputs = maskRunInputsSnapshot(configuration.Inputs)
 	return configuration
 }
 
@@ -350,7 +354,7 @@ func (tr *TestRunner) buildTestManifestForManagedTest(test *ManagedTest, request
 
 	initial, initialProvenance, initialWarnings := tr.initialManifestConfiguration(test, archiveManifest)
 	warnings = append(warnings, initialWarnings...)
-	current := manifestConfigurationFromManagedTest(test)
+	current := manifestConfigurationFromManagedTestWithoutInputs(test)
 	current.Status = status
 	if current.EndedAt == nil && !completedAt.IsZero() {
 		current.EndedAt = &completedAt
@@ -359,8 +363,16 @@ func (tr *TestRunner) buildTestManifestForManagedTest(test *ManagedTest, request
 	var provenance RunArchiveProvenance
 	if archiveManifest != nil {
 		provenance = archiveManifest.Provenance
+		if !anyGroupScriptMissing(test.Groups) {
+			if resolved := tr.boundRunInputsSnapshotFromTest(test); resolved != nil {
+				current.Inputs = maskRunInputsSnapshot(resolved)
+			}
+		}
 	} else {
 		provenance = buildRunArchiveProvenance(tr, test)
+	}
+	if current.Inputs == nil {
+		current.Inputs = maskRunInputsSnapshot(provenance.Inputs)
 	}
 
 	runtimeChanges, auditWarnings := tr.testManifestRuntimeChanges(test.ID, test.RefKey, requestedID)
@@ -381,6 +393,21 @@ func (tr *TestRunner) buildTestManifestForManagedTest(test *ManagedTest, request
 			policyInitial = decodeStoredInitialProvenance(record.InitialProvenance)
 		}
 	}
+	var manifestInputs *RunInputsSnapshot
+	switch {
+	case archiveManifest != nil && archiveManifest.InitialProvenance != nil && archiveManifest.InitialProvenance.Inputs != nil:
+		manifestInputs = archiveManifest.InitialProvenance.Inputs
+	case test.initialArchiveProvenance != nil && test.initialArchiveProvenance.Inputs != nil:
+		manifestInputs = test.initialArchiveProvenance.Inputs
+	case policyInitial != nil && policyInitial.Inputs != nil:
+		manifestInputs = policyInitial.Inputs
+	case provenance.Inputs != nil:
+		manifestInputs = provenance.Inputs
+	case current.Inputs != nil:
+		manifestInputs = current.Inputs
+	default:
+		manifestInputs = initial.Inputs
+	}
 	manifest := &TestRunManifest{
 		TelemetryPolicy:                telemetryPolicyEvidenceFromProvenance(policyInitial),
 		SchemaVersion:                  testRunManifestSchemaVersion,
@@ -394,6 +421,7 @@ func (tr *TestRunner) buildTestManifestForManagedTest(test *ManagedTest, request
 		InitialConfiguration:           initial,
 		InitialConfigurationProvenance: initialProvenance,
 		CurrentConfiguration:           current,
+		Inputs:                         maskRunInputsSnapshot(manifestInputs),
 		Scripts:                        manifestScriptsFromGroups(current.Groups),
 		LoadGenerators:                 manifestLoadGeneratorsFromProvenance(provenance),
 		RuntimeChanges:                 runtimeChanges,
@@ -490,12 +518,24 @@ func manifestIdentityFromTest(test *ManagedTest, completedAt time.Time) TestRunM
 }
 
 func manifestConfigurationFromManagedTest(test *ManagedTest) TestRunManifestConfiguration {
+	return manifestConfigurationFromManagedTestWithInputs(test, true)
+}
+
+func manifestConfigurationFromManagedTestWithoutInputs(test *ManagedTest) TestRunManifestConfiguration {
+	return manifestConfigurationFromManagedTestWithInputs(test, false)
+}
+
+func manifestConfigurationFromManagedTestWithInputs(test *ManagedTest, includeInputs bool) TestRunManifestConfiguration {
 	if test == nil {
 		return TestRunManifestConfiguration{}
 	}
 	activeVUsers := int64(0)
 	if test.LiveMetrics != nil {
 		activeVUsers = test.LiveMetrics.ActiveVUsers
+	}
+	var inputs *RunInputsSnapshot
+	if includeInputs {
+		inputs = maskRunInputsSnapshot(runInputsSnapshotFromSnapshot(test))
 	}
 	return TestRunManifestConfiguration{
 		Status:                test.Status,
@@ -515,6 +555,7 @@ func manifestConfigurationFromManagedTest(test *ManagedTest) TestRunManifestConf
 		DynatraceCapture:      cloneDynatraceCaptureConfig(test.DynatraceCapture),
 		RuntimeSettingsReview: cloneRuntimeSettingsReview(test.RuntimeSettingsReview),
 		Groups:                maskTestGroupsRuntimeSettings(test.Groups),
+		Inputs:                inputs,
 		VUserRamps:            cloneVUserRampStatusMap(test.VUserRamps),
 		BaselinePinned:        test.BaselinePinned,
 		BaselinePinnedAt:      cloneTimePtr(test.BaselinePinnedAt),
@@ -527,6 +568,7 @@ func manifestConfigurationFromTestRecord(record *storage.TestRecord) TestRunMani
 	if record == nil {
 		return TestRunManifestConfiguration{}
 	}
+	groups := maskTestGroupsRuntimeSettings(decodeStoredGroups(record.Groups))
 	return TestRunManifestConfiguration{
 		Status:           record.Status,
 		Duration:         durationString(time.Duration(record.Duration), ""),
@@ -541,7 +583,8 @@ func manifestConfigurationFromTestRecord(record *storage.TestRecord) TestRunMani
 		RuntimeSettings:  maskRuntimeSettings(decodeStoredRuntimeSettings(record.RuntimeSettings)),
 		ELKCapture:       cloneELKCaptureConfig(decodeStoredELKCapture(record.ELKCapture)),
 		DynatraceCapture: cloneDynatraceCaptureConfig(decodeStoredDynatraceCapture(record.DynatraceCapture)),
-		Groups:           maskTestGroupsRuntimeSettings(decodeStoredGroups(record.Groups)),
+		Groups:           groups,
+		Inputs:           maskRunInputsSnapshot(runInputsSnapshotFromTestRecord(record, groups)),
 		BaselinePinned:   record.BaselinePinned,
 		BaselinePinnedAt: cloneTimePtr(record.BaselinePinnedAt),
 		StartedAt:        cloneTimePtr(record.StartedAt),
@@ -571,6 +614,7 @@ func manifestConfigurationFromProvenance(provenance RunArchiveProvenance, status
 		DynatraceCapture:      cloneDynatraceCaptureConfig(provenance.DynatraceCapture),
 		RuntimeSettingsReview: cloneRuntimeSettingsReview(provenance.RuntimeSettingsReview),
 		Groups:                maskTestGroupsRuntimeSettings(provenance.Groups),
+		Inputs:                maskRunInputsSnapshot(provenance.Inputs),
 		BaselinePinned:        provenance.BaselinePinned,
 		BaselinePinnedAt:      cloneTimePtr(provenance.BaselinePinnedAt),
 		StartedAt:             cloneTimePtr(provenance.StartedAt),

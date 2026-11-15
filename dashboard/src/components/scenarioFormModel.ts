@@ -1,6 +1,7 @@
 import type {
   GeneratorAssignmentSettings,
   GoalConfig,
+  ParameterOverrides,
   RuntimeSettingsOverride,
   ScenarioRuntimeSettingsDraft,
   StoredScenario,
@@ -95,6 +96,83 @@ export function ensureScenarioGroups(groups: ScenarioFormGroup[]): ScenarioFormG
     initialization: group.initialization || 'at_runtime',
     assignment: group.assignment,
   }))
+}
+
+/**
+ * A copied scenario laid over a draft whose scripts the author keeps: the
+ * copy's load model and settings, the draft's scripts and the data bindings
+ * those scripts read.
+ */
+function hasParameterOverrides(overrides?: ParameterOverrides): boolean {
+  return Boolean(overrides && Object.values(overrides).some(patch => patch && Object.values(patch).some(value => value !== undefined)))
+}
+
+export interface MergeCloneResult {
+  form: ScenarioFormState
+  /** Groups whose copied parameter overrides were not applied (another script). */
+  droppedOverrideGroups: string[]
+  /** Groups whose masked stored credentials were cleared for re-entry. */
+  credentialsCleared: string[]
+}
+
+/**
+ * Copy from scenario with "Keep my scripts": the copy's groups keep the
+ * author's script, name, initialization and role by position. A group's
+ * runtime row comes from the source group with the same script and name, the
+ * one the server restores its masked credentials from; with none, the row at
+ * its position is used without its masked credentials, so a group never
+ * carries one source group's settings with another's credentials. Parameter
+ * overrides apply only where the script is the same.
+ */
+
+export function mergeCloneWithScriptSelections(current: ScenarioFormState, cloned: ScenarioFormState): MergeCloneResult {
+  const droppedOverrideGroups: string[] = []
+  const credentialsCleared: string[] = []
+  const groups = cloned.groups.map((clonedGroup, index) => {
+    const authoredGroup = current.groups[index]
+    if (!authoredGroup?.script_id) return clonedGroup
+    const sameScript = authoredGroup.script_id === clonedGroup.script_id
+    if (!sameScript && hasParameterOverrides(clonedGroup.parameterOverrides)) {
+      droppedOverrideGroups.push(authoredGroup.name || clonedGroup.name || `Group ${index + 1}`)
+    }
+    const parameterOverrides = sameScript && hasParameterOverrides(clonedGroup.parameterOverrides)
+      ? clonedGroup.parameterOverrides
+      : (hasParameterOverrides(authoredGroup.parameterOverrides) ? authoredGroup.parameterOverrides : undefined)
+    const parameterOverridesScriptId = parameterOverrides
+      ? (authoredGroup.parameterOverridesScriptId || authoredGroup.script_id)
+      : undefined
+    const baseCloned = { ...clonedGroup }
+    delete baseCloned.parameterOverrides
+    delete baseCloned.parameterOverridesScriptId
+    const merged: ScenarioFormGroup = {
+      ...baseCloned,
+      name: authoredGroup.name,
+      script_id: authoredGroup.script_id,
+      initialization: authoredGroup.initialization,
+      role: authoredGroup.role,
+      ...(parameterOverrides ? { parameterOverrides, ...(parameterOverridesScriptId ? { parameterOverridesScriptId } : {}) } : {}),
+    }
+    const sameGroup = cloned.groups.find(group => group.script_id === authoredGroup.script_id && group.name === authoredGroup.name)
+    if (sameGroup) {
+      return { ...merged, runtimeSettings: sameGroup.runtimeSettings ? structuredClone(sameGroup.runtimeSettings) : undefined }
+    }
+    const { group, cleared } = scenarioGroupWithoutMaskedCredentials(merged)
+    if (cleared) credentialsCleared.push(group.name || `Group ${index + 1}`)
+    return group
+  })
+  for (const authoredGroup of current.groups.slice(cloned.groups.length)) {
+    if (authoredGroup.script_id) groups.push(authoredGroup)
+  }
+  return {
+    form: {
+      ...cloned,
+      name: current.name.trim() ? current.name : cloned.name,
+      groups: ensureScenarioGroups(groups),
+      data_pools: current.data_pools,
+    },
+    droppedOverrideGroups,
+    credentialsCleared,
+  }
 }
 
 /**
@@ -534,9 +612,13 @@ function scenarioFormGroupFromStored(
   group: StoredScenario['scripts'][number],
   fallbackScriptId: string,
 ): ScenarioFormGroup {
+  const scriptId = group.script_id || fallbackScriptId
+  const parameterOverrides = hasParameterOverrides(group.parameter_overrides)
+    ? structuredClone(group.parameter_overrides)
+    : undefined
   return {
     name: group.name || '',
-    script_id: group.script_id || fallbackScriptId,
+    script_id: scriptId,
     role: group.role,
     vusers: group.vusers ?? 10,
     ramp_up: group.ramp_up || '',
@@ -548,6 +630,7 @@ function scenarioFormGroupFromStored(
     runtimeSettings: scenarioGroupRuntimeDraftFromStored(group),
     assignment: cloneAssignment(group.assignment),
 		transactionResponseTimeSlaMs: group.transaction_response_time_sla_ms,
+    ...(parameterOverrides ? { parameterOverrides, ...(scriptId ? { parameterOverridesScriptId: scriptId } : {}) } : {}),
   }
 }
 
@@ -581,48 +664,6 @@ export function copiedMaskedCredentialNotice(scenario: StoredScenario): string {
 export function scenarioGroupWithoutMaskedCredentials(group: ScenarioFormGroup): { group: ScenarioFormGroup, cleared: boolean } {
   if (!group.runtimeSettings || !carriesRedactionMask(JSON.stringify(group.runtimeSettings))) return { group, cleared: false }
   return { group: { ...group, runtimeSettings: withoutRedactionMasks(group.runtimeSettings) }, cleared: true }
-}
-
-/**
- * Copy from scenario with "Keep my scripts": the copy's groups keep the
- * author's script, name, initialization and role by position. A group's
- * runtime row comes from the source group with the same script and name,
- * the one the server restores its masked credentials from; with none, the
- * row at its position is used without its masked credentials, so a group never
- * carries one source group's settings with another's credentials.
- * credentialsCleared names the groups whose masked credentials were cleared.
- */
-export function mergeCloneWithScriptSelections(current: ScenarioFormState, cloned: ScenarioFormState): { form: ScenarioFormState, credentialsCleared: string[] } {
-  const credentialsCleared: string[] = []
-  const groups = cloned.groups.map((clonedGroup, index) => {
-    const authoredGroup = current.groups[index]
-    if (!authoredGroup?.script_id) return clonedGroup
-    const merged: ScenarioFormGroup = {
-      ...clonedGroup,
-      name: authoredGroup.name,
-      script_id: authoredGroup.script_id,
-      initialization: authoredGroup.initialization,
-      role: authoredGroup.role,
-    }
-    const sameGroup = cloned.groups.find(group => group.script_id === authoredGroup.script_id && group.name === authoredGroup.name)
-    if (sameGroup) {
-      return { ...merged, runtimeSettings: sameGroup.runtimeSettings ? structuredClone(sameGroup.runtimeSettings) : undefined }
-    }
-    const { group, cleared } = scenarioGroupWithoutMaskedCredentials(merged)
-    if (cleared) credentialsCleared.push(group.name || `Group ${index + 1}`)
-    return group
-  })
-  for (const authoredGroup of current.groups.slice(cloned.groups.length)) {
-    if (authoredGroup.script_id) groups.push(authoredGroup)
-  }
-  return {
-    form: {
-      ...cloned,
-      name: current.name.trim() ? current.name : cloned.name,
-      groups: ensureScenarioGroups(groups),
-    },
-    credentialsCleared,
-  }
 }
 
 /** What a copy says about the groups whose masked credentials it cleared. */

@@ -315,6 +315,7 @@ type RunArchiveProvenance struct {
 	DynatraceCapture      *DynatraceCaptureConfig             `json:"dynatrace_capture,omitempty"`
 	RuntimeSettingsReview *RuntimeSettingsReview              `json:"runtime_settings_review,omitempty"`
 	Groups                []TestGroup                         `json:"groups,omitempty"`
+	Inputs                *RunInputsSnapshot                  `json:"inputs,omitempty"`
 	BaselinePinned        bool                                `json:"baseline_pinned,omitempty"`
 	BaselinePinnedAt      *time.Time                          `json:"baseline_pinned_at,omitempty"`
 	ExecutionSettings     RunArchiveExecutionSettingsSnapshot `json:"execution_settings"`
@@ -1322,6 +1323,9 @@ func cloneArchiveTestGroups(groups []TestGroup) []TestGroup {
 		cloned[i].Assignment = cloneGeneratorAssignmentSettings(groups[i].Assignment)
 		cloned[i].RunLogicGoals = cloneRunLogicGoalSnapshot(groups[i].RunLogicGoals)
 		cloned[i].TransactionResponseTimeSLAMs = cloneFloat64Ptr(groups[i].TransactionResponseTimeSLAMs)
+		cloned[i].ParameterOverrides = dsl.CloneParameterPatches(groups[i].ParameterOverrides)
+		cloned[i].ParameterOverrideSources = cloneParameterOverrideSources(groups[i].ParameterOverrideSources)
+		cloned[i].ReplacedScriptSources = append([]string(nil), groups[i].ReplacedScriptSources...)
 		cloned[i].runtimeSecretValues = nil
 	}
 	return cloned

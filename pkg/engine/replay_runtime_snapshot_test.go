@@ -256,6 +256,8 @@ func TestReplayRuntimeSnapshotOriginalParameterRowOrdinals(t *testing.T) {
 		{"per-vuser", dsl.Parameter{Type: "file", ValueForEachVUser: true}, 2, false, "r6", 6},
 		{"allocated unique unsharded", dsl.Parameter{Type: "file", Selection: "unique", BlockSize: 2, StartRow: 2}, 1, true, "r4", 4},
 		{"inline list start block", dsl.Parameter{Type: "List", Values: []string{"r1", "r2", "r3", "r4", "r5"}, StartRow: 2, BlockSize: 1}, 2, false, "r4", 4},
+		{"allocated per-vuser unsharded", dsl.Parameter{Type: "file", ValueForEachVUser: true}, 5, true, "r6", 6},
+		{"allocated non-unique block unsharded", dsl.Parameter{Type: "file", BlockSize: 2}, 2, true, "r5", 5},
 	}
 	for _, tc := range cases {
 		t.Run(tc.name, func(t *testing.T) {

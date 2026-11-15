@@ -132,3 +132,69 @@ func (s *Server) handlePreviewParameter(w http.ResponseWriter, r *http.Request) 
 	}
 	writeJSON(w, http.StatusOK, parameterPreviewResponse{Value: value, Resolved: resolved, Masked: false, Note: "Engine preview for one isolated virtual user in an unsharded dataset. Time and unseeded random values vary; concurrent row reservations and earlier each-occurrence references are not simulated."})
 }
+
+// The allocation preview accepts only caller-supplied inline data, like the
+// value preview: it never opens host paths, storage references or secrets.
+type parameterAllocationPreviewRequest struct {
+	Parameters  []dsl.Parameter  `json:"parameters"`
+	DataSources []dsl.DataSource `json:"data_sources"`
+	VUsers      int              `json:"vusers"`
+	Iterations  int              `json:"iterations"` // 0 = duration run
+}
+
+type parameterAllocationPreviewResponse struct {
+	Allocation []engine.ParameterAllocationPreview `json:"allocation"`
+}
+
+func (s *Server) handlePreviewParameterAllocation(w http.ResponseWriter, r *http.Request) {
+	r.Body = http.MaxBytesReader(w, r.Body, 8<<20)
+	var req parameterAllocationPreviewRequest
+	if !decodeJSONBody(w, r, &req) {
+		return
+	}
+	if req.VUsers < 1 || req.VUsers > 100000 || req.Iterations < 0 || req.Iterations > 1000000 || len(req.Parameters) > 4096 || len(req.DataSources) > 1024 {
+		writeError(w, http.StatusBadRequest, "Allocation preview supports 1–100000 virtual users, 0–1000000 iterations, and up to 4096 parameters and 1024 sources.")
+		return
+	}
+	sourceNames := make(map[string]bool)
+	for i := range req.Parameters {
+		req.Parameters[i].Type = dsl.CanonicalParameterType(req.Parameters[i].Type)
+		if dsl.AllocatesUniqueRows(req.Parameters[i]) && len(req.Parameters[i].Values) == 0 {
+			if name := strings.ToLower(strings.TrimSpace(req.Parameters[i].DataSource)); name != "" {
+				sourceNames[name] = true
+			}
+		}
+	}
+	sources := make([]dsl.DataSource, 0, len(sourceNames))
+	for _, source := range req.DataSources {
+		if !sourceNames[strings.ToLower(strings.TrimSpace(source.Name))] {
+			continue
+		}
+		if strings.TrimSpace(source.InlineData) == "" {
+			writeError(w, http.StatusBadRequest, "Allocation preview requires embedded data rows.")
+			return
+		}
+		switch strings.ToLower(strings.TrimSpace(source.Type)) {
+		case "", "csv", "dat", "jsonl":
+		default:
+			writeError(w, http.StatusBadRequest, "Only inline CSV, DAT and JSONL sources can be previewed.")
+			return
+		}
+		source.Path, source.StorageRef, source.StagedAsset = "", "", ""
+		sources = append(sources, source)
+	}
+	provider, err := engine.NewDataProvider(sources)
+	if err != nil {
+		writeError(w, http.StatusBadRequest, "Dataset could not be parsed for allocation preview.")
+		return
+	}
+	_, preview, err := engine.CompileParameterAllocation(req.Parameters, provider, engine.ParameterAllocation{Population: req.VUsers, Iterations: req.Iterations})
+	if err != nil {
+		writeError(w, http.StatusBadRequest, err.Error())
+		return
+	}
+	if preview == nil {
+		preview = []engine.ParameterAllocationPreview{}
+	}
+	writeJSON(w, http.StatusOK, parameterAllocationPreviewResponse{Allocation: preview})
+}

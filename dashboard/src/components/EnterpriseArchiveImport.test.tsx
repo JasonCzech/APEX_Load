@@ -6,6 +6,10 @@ import { afterEach, beforeEach, describe, expect, it, vi } from 'vitest'
 
 import { ApiError } from '../hooks/apiClient'
 import EnterpriseArchiveImport from './EnterpriseArchiveImport'
+import { setCachedDslParameterCatalog } from './dslParameterCatalog'
+import { FALLBACK_DSL_PARAMETER_CATALOG } from './dslParameterCatalogFallback'
+
+setCachedDslParameterCatalog(FALLBACK_DSL_PARAMETER_CATALOG)
 
 ;(globalThis as typeof globalThis & { IS_REACT_ACT_ENVIRONMENT?: boolean }).IS_REACT_ACT_ENVIRONMENT = true
 
@@ -287,6 +291,7 @@ describe('EnterpriseArchiveImport', () => {
   let root: Root
 
   beforeEach(() => {
+    setCachedDslParameterCatalog(FALLBACK_DSL_PARAMETER_CATALOG)
     container = document.createElement('div')
     document.body.appendChild(container)
     root = createRoot(container)

@@ -358,7 +358,7 @@ test('actual held-run serialization and an API-seeded queued copy preserve compl
   await page.getByRole('button', { name: 'Edit settings for orders', exact: true }).click()
   const editor = page.getByRole('dialog', { name: 'Edit orders', exact: true })
   await editor.getByRole('spinbutton', { name: /^VUsers/ }).fill('4')
-  await editor.getByRole('button', { name: 'Save for this run', exact: true }).click()
+  await editor.getByRole('button', { name: 'Apply to this run', exact: true }).click()
   await page.getByRole('textbox', { name: 'Run name', exact: true }).fill('Held fidelity serializer')
   await page.getByLabel('Release', { exact: true }).selectOption(workspace.releaseId)
   const created = page.waitForResponse(response => response.request().method() === 'POST' && new URL(response.url()).pathname === '/api/v1/tests')

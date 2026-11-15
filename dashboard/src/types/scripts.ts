@@ -1,4 +1,7 @@
 import type { GoalConfig } from './goals'
+import type { JsonSuccessResponseBody } from './generated/openapi'
+
+type GeneratedStoredScript = NonNullable<NonNullable<JsonSuccessResponseBody<'handleUpdateScript', '200'>>['script']>
 
 export interface ScriptWaitCondition {
   type?: string
@@ -1028,56 +1031,11 @@ export interface GRPCConfig {
   authority?: string
 }
 
-export interface ScriptDataSource {
-  name: string
-  type: string
-  path?: string
-  inline_data?: string
-  encoding?: string
-  file_name?: string
-  content_type?: string
-  storage_ref?: string
-  staged_asset?: string
-  strategy: string
-  delimiter?: string
-  first_row_header?: boolean
-  columns?: string[]
-}
+/** dsl.DataSource as the API returns it. Generated; do not redeclare fields here. */
+export type ScriptDataSource = NonNullable<GeneratedStoredScript['data_sources']>[number]
 
-export interface ScriptParameterDefinition {
-  name: string
-  type: string
-  // The source scope a generated parameter came from (a JMeter config
-  // element's tree position, say): one element attached to several scripts
-  // carries the same scope_id in each.
-  scope?: string
-  scope_id?: string
-  update?: string
-  selection?: string
-  on_exhaustion?: string
-  same_line_as?: string
-  data_source?: string
-  column?: string
-  start_row?: number
-  auto_allocate?: boolean
-  block_size?: number
-  value_for_each_vuser?: boolean
-  format?: string
-  format_dialect?: 'java_simple_date_format' | 'loadrunner_strftime'
-  timezone?: string
-  offset_seconds?: number
-  min?: number
-  max?: number
-  start?: number
-  end?: number
-  step?: number
-  length?: number
-  charset?: string
-  pad_width?: number
-  pad_char?: string
-  values?: string[]
-  seed?: number
-}
+/** dsl.Parameter as the API returns it. Generated; do not redeclare fields here. */
+export type ScriptParameterDefinition = NonNullable<GeneratedStoredScript['parameters']>[number]
 
 export interface ScriptDefinition {
   archived_at?: string
@@ -1376,11 +1334,20 @@ export interface ReplayPreflight {
   checks?: ReplayPreflightCheck[]
 }
 
+export interface ParameterFieldIssue {
+  index: number
+  parameter: string
+  type: string
+  field: string
+  message: string
+}
+
 export interface ScriptValidationResponse {
   script_id: string
   valid: boolean
   issues: string[]
   warnings?: string[]
+  parameter_field_issues?: ParameterFieldIssue[]
   preflight?: ReplayPreflight
   runtime_settings_parity?: ScriptValidationRuntimeSettingParity[]
   runtime_settings_status_counts?: Record<string, number>

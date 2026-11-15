@@ -13,6 +13,7 @@ import { openSearchPanel } from '@codemirror/search'
 import type { ScriptActionDefinition, ScriptDefinition, ScriptParameterDefinition } from '../types/scripts'
 import type { ActionEditorParameterDraft } from './scriptEditorState'
 import { apexCodeMirrorTheme } from './codeMirrorTheme'
+import { dataSourceColumns } from './inlineDataCodec'
 import { sanitizeVarName } from './scriptEditorUtils'
 import { BODY_ENCODING_OPTIONS, knownBodyEncoding } from './bodyEncodings'
 import { MultipartPartsEditor } from './MultipartPartsEditor'
@@ -59,7 +60,7 @@ export function ActionBodyWorkspace({ action, index, path, parameters, script, o
     ? scope.items.map(item => ({ label: item.expression, detail: item.mayBeUnset ? 'may be unset here' : undefined, info: item.detail, type: 'variable', apply: `${item.expression}}}` }))
     : Array.from(new Set([
       ...parameters.map(p => `param.${p.name}`),
-      ...(script?.data_sources || []).flatMap(source => (source.columns || []).map(column => `data.${source.name}.${column}`)),
+      ...(script?.data_sources || []).flatMap(source => dataSourceColumns(source).filter(Boolean).map(column => `data.${source.name}.${column}`)),
       ...extractedBodyReferences(script ? [...(script.init || []), ...script.actions, ...(script.teardown || [])] : [action]),
       ...bodyTemplateReferences(JSON.stringify(script || action)),
       ...['fn.uuid()', 'fn.timestamp.iso8601()', 'fake.email()'],

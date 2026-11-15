@@ -8,6 +8,8 @@ export interface NavigationGuard {
   discard: () => void
   /** False when the work cannot be saved from the leave prompt (e.g. an import review awaiting decisions). */
   canSave?: boolean
+  /** Replaces the prompt's sentence when the default wording would not say what leaving loses. */
+  description?: string
 }
 
 export interface RegisteredNavigationGuard extends NavigationGuard {
@@ -66,7 +68,7 @@ export function useNavigationGuardRunner() {
  * isDirty, when given, reads the work's live state, which can change before
  * the page renders again (a draft saved and navigated away from in one turn).
  */
-export function useUnsavedWorkGuard(id: string, label: string, dirty: boolean, discard: () => void, isDirty?: () => boolean) {
+export function useUnsavedWorkGuard(id: string, label: string, dirty: boolean, discard: () => void, isDirty?: () => boolean, description?: string) {
   const discardRef = useRef(discard)
   discardRef.current = discard
   const dirtyRef = useRef(dirty)
@@ -76,10 +78,11 @@ export function useUnsavedWorkGuard(id: string, label: string, dirty: boolean, d
   const guard = useMemo<NavigationGuard>(() => ({
     id,
     label,
+    description,
     canSave: false,
     isDirty: () => isDirtyRef.current ? isDirtyRef.current() : dirtyRef.current,
     save: () => false,
     discard: () => discardRef.current(),
-  }), [id, label])
+  }), [id, label, description])
   useNavigationGuard(guard, dirty)
 }

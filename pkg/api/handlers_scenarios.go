@@ -146,12 +146,45 @@ func (s *Server) handleCreateScenario(w http.ResponseWriter, r *http.Request) {
 	s.recordAuditEvent(r, "scenario.create", "success", "scenario", scenario.ID, scenario.ProjectID, map[string]any{"name": scenario.Name, "duration": scenario.Duration})
 	markAuthoringReceiptVersion(w, receipt)
 	response := maskStoredScenarioForEditor(scenario)
+	response.InputWarnings = s.scenarioInputWarnings(scenario)
 	response.IgnoredRuntimeFields = ignoredRuntimeFields
 	// The created baseline and its strong tag let an editor save next without
 	// a separate authoring read. Both come from the snapshot read inside the
 	// create transaction, so a later writer cannot pair this body with its tag.
 	attachScenarioAuthoringValidator(w, response, scenario, committed)
 	writeJSON(w, http.StatusCreated, response)
+}
+
+func (s *Server) scenarioInputWarnings(scenario *StoredScenario) []EffectiveInputsIssue {
+	if s == nil || s.runner == nil || scenario == nil {
+		return nil
+	}
+	aliases := dataBindingAliases(scenario.DataPools)
+	var warnings []EffectiveInputsIssue
+	total := len(scenario.Scripts)
+	for i, ref := range scenario.Scripts {
+		if len(ref.ParameterOverrides) == 0 {
+			continue
+		}
+		stored, ok := s.runner.GetScript(ref.ScriptID)
+		if !ok || stored == nil || stored.Script == nil {
+			continue
+		}
+		groupName := effectiveGroupName(ref.Name, stored.Name, i, total)
+		issues, err := collectGroupParameterOverrideIssues(i, groupName, ref.ScriptID, stored.Script, ref.ParameterOverrides, aliases)
+		if err != nil {
+			warnings = append(warnings, EffectiveInputsIssue{
+				Severity: effectiveInputsSeverityError,
+				Code:     effectiveInputsIssueInvalid,
+				Group:    groupName,
+				Layer:    parameterPatchLayerScenario,
+				Message:  err.Error(),
+			})
+			continue
+		}
+		warnings = append(warnings, issues...)
+	}
+	return warnings
 }
 
 func (s *Server) handleListScenarios(w http.ResponseWriter, r *http.Request) {
@@ -216,6 +249,7 @@ func (s *Server) handleGetScenario(w http.ResponseWriter, r *http.Request) {
 		return
 	}
 	response := maskStoredScenarioForEditor(scenario)
+	response.InputWarnings = s.scenarioInputWarnings(scenario)
 	if snapshot != nil {
 		attachScenarioAuthoringValidator(w, response, scenario, snapshot)
 	}
@@ -355,6 +389,7 @@ func (s *Server) handleUpdateScenario(w http.ResponseWriter, r *http.Request) {
 		return
 	}
 	response := maskStoredScenarioForEditor(scenario)
+	response.InputWarnings = s.scenarioInputWarnings(scenario)
 	response.IgnoredRuntimeFields = ignoredRuntimeFields
 	if committed != nil {
 		// The committed snapshot was read in the write transaction, so the new

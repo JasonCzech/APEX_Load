@@ -1735,3 +1735,30 @@ describe('stored v1 runtime rows round-trip through the scenario form', () => {
     expect(payload.runtime_settings).toEqual(row)
   })
 })
+
+describe('group parameter_overrides in scenario payloads', () => {
+  it('serializes non-empty parameterOverrides and omits absent or empty ones', () => {
+    const groups = buildScenarioGroupPayloads([
+      {
+        name: 'Checkout',
+        scriptId: 'script-a',
+        vusers: 10,
+        rampUp: '',
+        rampDown: '',
+        initialization: 'at_runtime',
+        parameterOverrides: { env: { values: ['staging'], selection: 'random' } },
+      },
+      {
+        name: 'Browse',
+        scriptId: 'script-b',
+        vusers: 5,
+        rampUp: '',
+        rampDown: '',
+        initialization: 'at_runtime',
+        parameterOverrides: {},
+      },
+    ])
+    expect(groups[0].parameter_overrides).toEqual({ env: { values: ['staging'], selection: 'random' } })
+    expect(groups[1]).not.toHaveProperty('parameter_overrides')
+  })
+})

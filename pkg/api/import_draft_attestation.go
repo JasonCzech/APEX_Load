@@ -406,14 +406,27 @@ func (s *Server) claimImportDraftAttestationWithJavaReview(
 	}
 	_, actor, _ := s.resolveAuditActor(r)
 	var requestedAssets []dsl.JavaClasspathAsset
-	transform := &importreview.DraftClaimTransform{JavaReview: javaReview,
+	var boundFileSources map[int]dsl.DataSource
+	transform := &importreview.DraftClaimTransform{
+		JavaReview: javaReview,
 		Prepare: func(submitted, baseline *dsl.Script) (*dsl.Script, error) {
 			var err error
-			submitted, requestedAssets, err = s.prepareAuthoringJavaClasspathAttestation(submitted, baseline)
+			submitted, boundFileSources, err = s.prepareImportDraftFileAssetAttestation(submitted, baseline)
+			if err != nil {
+				return nil, err
+			}
+			if javaReview && baseline != nil && strings.EqualFold(strings.TrimSpace(baseline.Protocol), "java_vuser") {
+				submitted, requestedAssets, err = s.prepareAuthoringJavaClasspathAttestation(submitted, baseline)
+			}
 			return submitted, err
 		},
 		Verify: verifyAuthoringJavaClasspathBaseline,
-		Finish: func(restored *dsl.Script) { restored.Config.JavaVuser.ClasspathAssets = requestedAssets },
+		Finish: func(restored *dsl.Script) {
+			applyBoundImportFileDataSources(restored, boundFileSources)
+			if javaReview && restored != nil && strings.EqualFold(strings.TrimSpace(restored.Protocol), "java_vuser") {
+				restored.Config.JavaVuser.ClasspathAssets = requestedAssets
+			}
+		},
 	}
 	claim, err := s.memoryImportDraftOwner().Claim(importreview.DraftScope{Actor: actor, ProjectID: script.ProjectID}, script, transform)
 	if err != nil {
@@ -483,6 +496,11 @@ func (s *Server) claimProtectedImportDraftAttestationWithJavaReview(
 		if err != nil {
 			return nil, err
 		}
+	}
+	var boundFileSources map[int]dsl.DataSource
+	script, boundFileSources, err = s.prepareImportDraftFileAssetAttestation(script, candidate.Script)
+	if err != nil {
+		return nil, err
 	}
 	recordingSessionID, recordingSnapshotDigest, lineageDigest, recordingBaseline := takeProtectedImportDraftRecordingLineage(
 		candidate.Script,
@@ -558,6 +576,7 @@ func (s *Server) claimProtectedImportDraftAttestationWithJavaReview(
 	if javaReviewDraft {
 		restored.Config.JavaVuser.ClasspathAssets = requestedAssets
 	}
+	applyBoundImportFileDataSources(restored, boundFileSources)
 	lease := s.startImportCandidateClaimLease(protectedClaim)
 	if err := lease.assertOwned(); err != nil {
 		lease.stop()

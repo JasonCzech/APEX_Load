@@ -24,7 +24,7 @@ import { formatRunClock, isValidDurationInput, parseDurationToSeconds } from '..
 import { runActiveSeconds } from './runReport/executionPresentation'
 import { isCompletedTestStatus, isLiveTestStatus, isPendingTestStatus, resolveTestStatus } from '../utils/testStatusUtils'
 import { useRunActionConfirmation } from './useRunActionConfirmation'
-import type { BrowserReplaySnapshot, ImportedDashboardResult, IntervalSummaryRecord, LiveErrorEvidence, LiveMetrics, MetricsHistoryPoint, PrometheusGraph, TestGroup, TestGroupParametersUpdateResult, TestGroupRuntimeSettingsUpdateResult, TestStatus, TestSummary, TransactionEvent, TxMetrics, VUserRampStatus } from '../types'
+import type { BrowserReplaySnapshot, ImportedDashboardResult, IntervalSummaryRecord, LiveErrorEvidence, LiveMetrics, MetricsHistoryPoint, PrometheusGraph, TestGroup, TestGroupRuntimeSettingsUpdateResult, TestStatus, TestSummary, TransactionEvent, TxMetrics, VUserRampStatus } from '../types'
 import { getErrorMessage } from '../utils/errorUtils'
 import TestExecutionCharts, { type GraphCursorState, type GraphGroupTabId, type UnderLoadDisplayMode } from './TestExecutionCharts'
 import { executionChartMaxMinutesForSchedule, type ExecutionChartTimeRange, type ExecutionChartZoomAnchor } from './testExecutionChartZoomModel'
@@ -44,7 +44,7 @@ import SnapshotTextPreview from './SnapshotTextPreview'
 import ConfirmRunActionModal from './ConfirmRunActionModal'
 import { pauseDurationNote } from './runActionConfirmation'
 import TestNotesDialog from './TestNotesDialog'
-import GroupParametersDialog from './GroupParametersDialog'
+import RunInputsDialog from './RunInputsDialog'
 import GroupRuntimeSettingsDialog from './GroupRuntimeSettingsDialog'
 import RuntimeAdjustmentDialog from './RuntimeAdjustmentDialog'
 import { queuedRunRevisionScope, useQueuedRunRevision } from './useQueuedRunRevision'
@@ -1434,13 +1434,13 @@ export default function CommandCenterPrototype({
     }))
   }, [])
 
-  const handleGroupParametersSaved = useCallback((result: TestGroupParametersUpdateResult) => {
+  const handleRunInputsSaved = useCallback((summary: { groups: string[]; changed: string[] }) => {
     setGroupSettingsDialog(null)
     setState(prev => ({
       ...prev,
-      feedback: result.no_changes
-        ? `Parameters for ${result.group} are unchanged.`
-        : `Parameters saved to this run for ${result.group} (${result.changed.join(', ')}). The change is recorded in the run's change history.`,
+      feedback: summary.changed.length === 0
+        ? 'Run inputs are unchanged.'
+        : `Parameters saved to this run for ${summary.groups.join(', ')} (${summary.changed.join(', ')}). The change is recorded in the run's change history.`,
     }))
   }, [])
 
@@ -1862,12 +1862,13 @@ export default function CommandCenterPrototype({
         />
       )}
       {visibleGroupSettingsDialog && testId && liveMode && visibleGroupSettingsDialog.kind === 'parameters' && (
-        <GroupParametersDialog
+        <RunInputsDialog
           testId={testId}
-          groupName={visibleGroupSettingsDialog.group}
+          focusGroup={visibleGroupSettingsDialog.group}
+          canManage={canManageTests}
           returnFocusSelector={groupActionsSelector(visibleGroupSettingsDialog.group)}
           onClose={() => setGroupSettingsDialog(null)}
-          onSaved={handleGroupParametersSaved}
+          onSaved={handleRunInputsSaved}
         />
       )}
       {historicalRun && (
@@ -4671,7 +4672,7 @@ function GroupLoadTable({
             Runtime settings
           </button>
           <button type="button" className="btn btn-ghost" role="menuitem" onClick={() => selectGroupMenuItem('parameters')}>
-            Parameters
+            Inputs
           </button>
         </div>,
         document.body,

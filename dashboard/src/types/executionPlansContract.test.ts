@@ -100,6 +100,7 @@ const PLAN_ENTRY_CONTRACT = {
     'enabled',
     'failure_policy',
     'order',
+    'parameter_overrides',
     'runtime_overrides',
     'runtime_overrides_schema',
     'scenario_id',

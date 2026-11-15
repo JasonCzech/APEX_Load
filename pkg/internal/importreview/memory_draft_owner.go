@@ -221,7 +221,7 @@ func (o *MemoryDraftOwner) Claim(scope DraftScope, script *dsl.Script, transform
 	if javaReview {
 		baseline = CloneScriptDefinition(record.Script)
 	}
-	if javaReview && transform.Prepare != nil {
+	if transform != nil && transform.Prepare != nil {
 		var err error
 		script, err = transform.Prepare(script, baseline)
 		if err != nil {
@@ -257,7 +257,7 @@ func (o *MemoryDraftOwner) Claim(scope DraftScope, script *dsl.Script, transform
 	if !credentials && !lineage {
 		return nil, ErrDraftAttestationInvalid
 	}
-	if javaReview && transform.Finish != nil {
+	if transform != nil && transform.Finish != nil {
 		transform.Finish(restored)
 	}
 	record.Claimed = true

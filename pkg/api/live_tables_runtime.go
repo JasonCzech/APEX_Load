@@ -155,11 +155,52 @@ func (tr *TestRunner) liveTableBudgetError(projectID string, additional int64, e
 
 func liveCoreLimits(o *storage.LiveTableOptions) livetable.Limits {
 	return livetable.Limits{
-		MaxBytes: o.MaxBytes, MaxRows: o.MaxRows, MaxFields: 100000, MaxColumns: 128, MaxFieldBytes: 16 << 10, MaxRequestBytes: 256 << 10, MaxEntryBytes: 2 << 20, MaxResultBytes: o.MaxResultBytes,
+		MaxBytes: o.MaxBytes, MaxRows: o.MaxRows, MaxFields: 100000, MaxColumns: maxLiveTableColumns, MaxFieldBytes: 16 << 10, MaxRequestBytes: 256 << 10, MaxEntryBytes: 2 << 20, MaxResultBytes: o.MaxResultBytes,
 		MaxReceipts: o.MaxReceipts, MaxReceiptBytes: 2 << 20, MaxClients: 16384, MaxWaiters: 256, MaxScanCells: 100000, MaxSnapshotBytes: int(liveTableReservation(o)),
 		ReceiptRetention: time.Duration(o.RetryWindowMS) * time.Millisecond, MaxWait: 60 * time.Second, DefaultLeaseDuration: time.Duration(o.LeaseTTLMS) * time.Millisecond,
 		MaxLeaseDuration: time.Duration(o.LeaseTTLMS) * time.Millisecond, MaxLeaseLifetime: time.Duration(o.MaxLeaseLifetimeMS) * time.Millisecond, MaxDeliveryAttempts: uint32(o.MaxDeliveryAttempts),
 	}
+}
+func liveSeedRowsAndColumns(declared []string, seed *storage.LiveDataPoolSeed) ([]livetable.Row, []string) {
+	columns := append([]string(nil), declared...)
+	if seed == nil {
+		return nil, columns
+	}
+	known := map[string]bool{}
+	for _, c := range columns {
+		known[c] = true
+	}
+	extra := map[string]bool{}
+	var rows []livetable.Row // stays nil for an empty seed: the run-scoped seed digest depends on it
+	for _, row := range seed.Rows {
+		values := map[string]string{}
+		for k, v := range row.Data {
+			values[k] = fmt.Sprint(v)
+			if !known[k] {
+				extra[k] = true
+			}
+		}
+		rows = append(rows, livetable.Row{ID: row.ID, Version: uint64(max(1, row.Version)), Values: values})
+	}
+	for c := range seed.Identity.Schema {
+		if !known[c] {
+			extra[c] = true
+		}
+	}
+	// The pool's own column order first, then anything else sorted.
+	for _, c := range seed.Columns {
+		if extra[c] {
+			columns = append(columns, c)
+			delete(extra, c)
+		}
+	}
+	keys := make([]string, 0, len(extra))
+	for k := range extra {
+		keys = append(keys, k)
+	}
+	sort.Strings(keys)
+	columns = append(columns, keys...)
+	return rows, columns
 }
 func liveEngineBinding(b storage.ScenarioDataPoolBinding, id string, columns []string) engine.LiveTableBinding {
 	o := b.LiveOptions
@@ -274,39 +315,7 @@ func (tr *TestRunner) prepareLiveTables(ctx context.Context, test *ManagedTest) 
 				return fmt.Errorf("seed live table %q: %w", b.Alias, err)
 			}
 			manifest.Identity = seed.Identity
-			known := map[string]bool{}
-			for _, c := range manifest.Columns {
-				known[c] = true
-			}
-			extra := map[string]bool{}
-			for _, row := range seed.Rows {
-				values := map[string]string{}
-				for k, v := range row.Data {
-					values[k] = fmt.Sprint(v)
-					if !known[k] {
-						extra[k] = true
-					}
-				}
-				manifest.Rows = append(manifest.Rows, livetable.Row{ID: row.ID, Version: uint64(max(1, row.Version)), Values: values})
-			}
-			for c := range seed.Identity.Schema {
-				if !known[c] {
-					extra[c] = true
-				}
-			}
-			// The pool's own column order first, then anything else sorted.
-			for _, c := range seed.Columns {
-				if extra[c] {
-					manifest.Columns = append(manifest.Columns, c)
-					delete(extra, c)
-				}
-			}
-			keys := make([]string, 0, len(extra))
-			for k := range extra {
-				keys = append(keys, k)
-			}
-			sort.Strings(keys)
-			manifest.Columns = append(manifest.Columns, keys...)
+			manifest.Rows, manifest.Columns = liveSeedRowsAndColumns(manifest.Columns, seed)
 		}
 		if o.EndMode == "write_back" && manifest.Identity.PoolID != b.PoolID {
 			return errors.New("live table writeback must use its original source pool")

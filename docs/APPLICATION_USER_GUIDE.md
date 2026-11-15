@@ -165,7 +165,7 @@ sub-transaction around one request folds into that request's row, under the name
 of what it measures (Salesforce Aura calls read as `Class.method`), and a script
 with more than 200 steps opens with its transactions collapsed. The editor opens on the first problem, or on the first action when
 there is none. Rename the script in place in the top bar. **DSL**, **Runtime
-Settings**, **Parameters**, and, for imports, **Source Mapping** are always available
+Settings**, **Data and parameters** (which holds the script's data sources, parameters, and the **Data this script uses** list), and, for imports, **Source Mapping** are always available
 as tabs above the editor. **Overview & bulk** exposes multi-step selection and reusable
 block tools. **Add Action** stages a new action or block: choose its phase and
 place it before, after, inside a supported block, or at the end of the phase.
@@ -432,7 +432,7 @@ the default.
 Instead of hard-coding values, use template namespaces so a script behaves like a
 real, varied user population. Templates expand in supported string fields at runtime:
 
-- **Runtime & data state**: `{{run.id}}` (active run or debug session ID), `{{var.name}}` (extractor output, falling back to a named parameter), `{{param.name}}` (declared `parameters` entry only), `{{data.source.column}}` (current data-source or data-pool row), and `{{file.name}}` (file data-source bytes).
+- **Runtime & data state**: `{{run.id}}` (active run or debug session ID), `{{var.name}}` (extractor output, falling back to a named parameter), `{{param.name}}` (declared `parameters` entry only — including `vuser_id` parameters, which resolve a dense `1..N` ordinal within each group's script across load generators in closed workloads (open-workload workers keep their sparse worker ID, and live scale-up above the planned count can repeat ordinals), honor `pad_width` and `pad_char`, and share that ordinal with `value_for_each_vuser` and non-unique `block_size` allocation), `{{data.source.column}}` (current data-source or data-pool row), and `{{file.name}}` (file data-source bytes).
 - **Secrets & operator environment**: `{{secret.NAME}}` resolves application or project secrets (always redacted from UI and run output). `{{env.KEY}}` is **default-deny**: it resolves only operator environment keys explicitly listed in `APEXLOAD_SCRIPT_ENV_ALLOWLIST` (there is no `-env` CLI flag, and cloud/credential names such as `AWS_*`, `AZURE_*`, `*SECRET*`, and `*TOKEN*` are unconditionally blocked).
 - **Built-in generators (`{{fn.*}}` / `{{fake.*}}`)**: `fn.uuid()`, `fn.timestamp.unix()`, `fn.timestamp.unix_ms()`, `fn.timestamp.iso8601()` (`fn.timestamp.rfc3339()`), `fn.random(min,max)`, `fn.random_string(n)`, and `fake.email()`. Put richer synthetic data (names, addresses, order numbers) in a CSV data pool; unknown `fn.*` / `fake.*` tokens stay unexpanded.
 - **Fail-closed safety**: Unresolved `{{run.*}}`, `{{param.*}}`, `{{secret.*}}`, and `{{file.*}}` placeholders fail execution rather than transmitting raw templates (unless an operator explicitly sets `APEXLOAD_ALLOW_UNRESOLVED_SECRETS` or `APEXLOAD_ALLOW_UNRESOLVED_FILES`).
@@ -443,9 +443,16 @@ For the complete namespace table, generator signatures, and per-protocol unresol
 
 A **data source** is declared inside the script; a **data pool** is a project-scoped,
 reusable set of rows managed under [Shared assets → Test data](#/shared-assets?section=test-data) and bound to a scenario.
-Editors and project admins create pools and change their rows there; viewers see and
+Editors and project admins create data pools and change their rows there; viewers see and
 export them.
 Both are addressed the same way from a script: `{{data.name.column}}`.
+
+When a binding's alias equals a script data source's name (compared case-insensitively),
+the binding replaces that source for the run. The save or run is refused when the script
+source is a `file` source or when a `file` parameter reads a column the bound table lacks.
+The run's **Inputs** view marks the alias `"replaces the script's data source"`.
+Data source names, binding aliases, and parameter `data_source` references are unique and
+matched case-insensitively.
 
 The `strategy` field decides how VUsers walk the rows:
 
@@ -453,13 +460,15 @@ The `strategy` field decides how VUsers walk the rows:
 - `random` — each access picks a row at random.
 - `unique` — selects a row by VUser within its assigned data partition; wraps if
   users outnumber available rows, so exclusive accounts require enough rows.
-- `pop` — rows are consumed and not reused.
+- `pop` (**Each row once**) — each row is used once; when the rows run out an
+  iteration that needs a row fails, and scenario validation flags a load model that draws
+  more rows than the data pool holds.
 
 Rows can be overridden per execution-plan entry. A run receives an immutable, read-only
 snapshot of the selected rows; execution does not update or consume rows in the shared
-pool, so a rerun sees exactly the same data.
+data pool, so a rerun sees exactly the same data.
 
-A pool's rows are a table with one column per parameter, in the order of the file
+A data pool's rows are a table with one column per parameter, in the order of the file
 they were imported from. Edit a cell and press Enter, or move to another cell, to
 save it; each cell saves as its own row update, so another person's edits to other
 cells of the row are kept. If someone changed the row first, the list reloads and
@@ -467,7 +476,7 @@ your value stays in the cell until you press Enter to save it over theirs or Esc
 to drop it. Type in the last line to add a row, or paste rows copied from a
 spreadsheet there: when the pasted first line names the columns, values go to those
 columns. Paste adds nothing if values would fall past the last column, or if the
-pasted header names a column the pool doesn't have, so add those columns first.
+pasted header names a column the data pool doesn't have, so add those columns first.
 **Add column** adds a parameter; rows leave it unset until filled in. Column names
 use letters, numbers, underscores and hyphens, so scripts can reference them as
 `{{data.alias.column}}`. Once every row is loaded, columns no row sets are listed
@@ -476,14 +485,15 @@ A dash marks a cell the row doesn't set. **Show row details** adds each row's st
 version and last update, and rows that runs skip (consumed, disabled and the like)
 say so beside their number. CSV export writes the columns in the same order.
 
-In a scenario's Data step, **Data the scripts need** lists every alias the scenario's
-scripts read or change: its columns, its table steps, and whether a step reads a row
-each iteration (`{{data.alias.column}}`). An alias no binding supplies has **Bind**,
+In a scenario's Data step (**Test data and parameters**), each group lists its **Data**
+(every alias the script reads or changes, its columns, its table steps, and whether a step
+reads a row each iteration (`{{data.alias.column}}`)) and **Parameters** above **Data bindings**. An alias no binding supplies has **Bind**,
 which adds a binding with that alias: a read-only snapshot, or a live table for this
 run when the scripts run table steps on it. **Add data binding** adds an empty one;
-picking its pool names the alias after the pool (`Customer accounts` becomes
-`customer_accounts`) unless you typed one. Each binding's **Table** is a read-only
-snapshot (the default; the pool's rows are copied when the run starts), a live table
+picking its data pool names the alias after the data pool (`Customer accounts` becomes
+`customer_accounts`) unless you typed one. Clearing a binding's data pool keeps the binding
+row so you can pick another without losing its alias or strategy. Each binding's **Table** is a read-only
+snapshot (the default; the data pool's rows are copied when the run starts), a live table
 for this run, or a project live table that keeps its rows after the run. A live
 table's columns are chips in table order: add one by name, move it, or remove it.
 Before launch the step flags what a binding cannot give its scripts: table steps on a
@@ -508,14 +518,27 @@ process, acknowledge** the update or acknowledgment sits in a block that runs on
 a row was got (**When the row was read**, **When a row was leased**), and your steps go
 in that block before it. A failed iteration leaves the lease to expire, and the row is
 delivered again. A block you save from selected steps keeps its links,
-and inserting it again gives its table steps new result names. The **Parameters** tab
-shows **Data this script uses**: each alias with its columns, table steps, whether it
-expects a row each iteration, and which saved scenarios bind it, or "Bind in a
-scenario before running".
+and inserting it again gives its table steps new result names. The **Data and parameters** tab
+shows **Data this script uses** (each script data source with its columns and which saved
+scenarios bind it) and **Shared data the script reads** (each alias with its columns, table
+steps, whether it expects a row each iteration, and which saved scenarios bind it, or "Bind in
+a scenario before running").
 
 The replay debugger's isolated live tables can be edited as tables, one per alias, or
 as JSON; use JSON to rename a table or change its behavior. **Create tables from this
 script** adds a table for each alias the script's table steps use, with their columns.
+
+### Parameter Overrides
+
+A scenario group, execution plan entry, or run request can carry sparse per-field overrides
+for a named script parameter (`parameter_overrides`): unnamed fields keep the script's
+definition. Overrides merge in order — script, then scenario group, then execution plan
+entry, then run request (**New run**) — with later layers winning per field. Identity and
+algorithm fields (`name`, `type`, `scope`, `scope_id`, `random_algorithm`) cannot be
+overridden. Overriding a parameter missing from the script warns when saving the scenario
+and fails when starting a run; credential-shaped names and literal credential values are
+refused as in the script editor. For an already queued run, **Edit inputs** opens the
+queued-run inputs dialog (**Save to run**), which edits full parameter lists separately.
 
 ### Secrets
 
@@ -1011,9 +1034,14 @@ its recommended variant, another variant can be picked instead, and **Next** mov
 Goal-Driven asks for its targets in a sizing dialog, and Traffic Profile for its
 demand source. **Run settings** has one row of tabs for target load, ramp pattern, run
 phases, advanced settings, the browser and script runtime, and generator assignment;
-then come **Data** and **Review**. Every step it has been through is marked done,
-and **Save scenario** is on every step. The builder warns, without stopping you, when
-another scenario already has the name you type.
+then come **Data** (**Test data and parameters**) and **Review**. Every step it has
+been through is marked done, and **Save scenario** is on every step. The builder
+warns, without stopping you, when another scenario already has the name you type.
+
+On the **Data** step, the **Inputs** panel pairs scenario data bindings with
+per-group parameter overrides (**Edit** and **Reset**). Creating a new data pool
+or importing rows via **Create a data pool without leaving this draft** requires data-pool
+management permission.
 
 There is one Save. A complete scenario saves to the project's scenarios. Anything
 not complete yet (no load model chosen, no name, a group without a script, a blocked
@@ -1145,17 +1173,21 @@ scenario).
    off. A run in your workspace's application starts at your workspace's release,
    unless the scenario is assigned to other releases of that application; then you
    choose, with the assigned ones marked.
-3. Apply any run-time overrides (base URL, environment values, data-pool selections).
-   Global run settings has quick-edit cards for the run defaults; every other runtime
-   setting is under **All runtime settings** in a group's **Edit settings** (see
+3. Apply any run-time overrides (base URL, environment values, data-pool selections,
+   and per-group parameter overrides). The **Inputs** panel shows per-group data needs
+   with their effective sources alongside each parameter and the layer that set any
+   overridden field; override dialogs apply changes with **Apply to this run** so the
+   scenario default stays unchanged. Global run settings has quick-edit cards for the
+   run defaults; every other runtime setting is under **All runtime settings** in a
+   group's **Edit settings** (see
    [scope decisions](RUNTIME_SETTINGS_PARITY.md#new-test-run-defaults-are-quick-edit-cards)).
    Monitor bindings, criteria, Elastic and Dynatrace capture and trace context are
    under **Monitoring for this run**, folded unless one needs attention.
 4. Choose to start now or schedule a start time. If something blocks the launch, each
    reason you can fix on the page links to its field. The launch review lists each
-   data binding: a read-only pool, or a live table with where it starts and what
-   happens to it at the end. A live table that writes back to its pool is flagged,
-   because that run changes the pool. When Start now is unavailable, the reason sits
+   data binding: a read-only data pool, or a live table with where it starts and what
+   happens to it at the end. A live table that writes back to its data pool is flagged,
+   because that run changes the data pool. When Start now is unavailable, the reason sits
    right under it. If other runs are only using the capacity for now, **Create Queued
    Run** starts this one as soon as capacity frees up. A run larger on its own than the
    project's VUser limit (or its pool's quota) can never start, so it can't be queued
@@ -1380,9 +1412,13 @@ week's load at a glance and spot two teams booked onto the same environment.
 When one scenario is not enough — say you want a baseline, then a spike, then a soak,
 in order — use an **execution plan**. Manage plans from the **Scenarios** page.
 
-A plan groups several scenario entries with per-entry runtime and data-pool overrides
-and a run mode (**In parallel** or **One after another**), and runs them as one
-coordinated unit. A typical release-qualification plan runs one after another:
+A plan groups several scenario entries with per-entry runtime, data-pool, and parameter
+overrides and a run mode (**In parallel** or **One after another**), and runs them as
+one coordinated unit. Clicking **Inputs** on an entry opens its overrides dialog
+(**Apply to entry**) for per-entry data bindings and parameter overrides: a read-only
+data pool override picks a strategy (**Sequential rows**, **Random rows**,
+**Unique rows**, or **Each row once**), and any incomplete override row blocks **Apply to entry** in that dialog.
+A typical release-qualification plan runs one after another:
 
 - **Baseline** — the standard scenario at last release's VUser count, to produce a
   comparable number.
@@ -1519,6 +1555,16 @@ For baseline comparisons, hold target environment, release context, script versi
 The run's validity verdict does that check: `suspect` when a load generator stayed saturated at a steady load, `invalid` when results were lost (an OOM-killed generator, dropped results, shed arrivals), and `unknown` when generator statistics are missing. A closed-model run whose throughput falls while latency rises stays valid; that is the system under test, reported as an anomaly. See [run validity](ROOT_CAUSE_ANALYSIS.md#run-validity) for the rules.
 
 When a generator is lost mid-run, the run fails, and its error names the generator, its region, its groups and how far into the run it was lost. The report still keeps what the other generators collected: **Archive evidence needs review** lists every generator with its region and groups, marks the lost one "Not collected", and says which groups the surviving measurements cover. If the run used live tables, leases the lost generator still held may be redelivered once they expire, and pops it had in flight may have unknown outcomes.
+
+### Inputs
+
+The run's Execution view, the Configuration / Test Manifest card, and the archive
+metadata display an **Inputs** section recorded from the run manifest. For each group,
+it lists data aliases with their source, columns, and row selection, plus each script
+parameter with its type, source, and any overridden fields with the layer that supplied
+them. Secret, parameter, and row values are never shown; runs created before the
+snapshot existed show "No inputs recorded." Archive metadata also includes
+**Live data tables** outcomes for the run.
 
 ### Report audiences
 
@@ -1660,9 +1706,9 @@ Shared assets.
 
 **Shared assets** (under Build in the sidebar) holds what a project's scripts and
 scenarios share, one section per kind. What you can change there follows your role:
-editors and project admins create and change pools, live tables, correlation rules and
+editors and project admins create and change data pools, live tables, correlation rules and
 object repositories, delete saved blocks, and add secrets; project admins also rotate
-secrets; viewers see everything and can export pools.
+secrets; viewers see everything and can export data pools.
 
 - **Test data** holds the data pools: rows that scenarios bind by alias and scripts read
   as `{{data.alias.column}}`. Edit a row in place, paste rows from a spreadsheet, or
@@ -1685,23 +1731,24 @@ secrets; viewers see everything and can export pools.
   block has no users to list, and deleting it changes no script. A domain's feature
   policy can turn saved blocks off.
 
-Each row says what uses it, and each user is a link: the scenarios that bind a pool or
-live table (opening at their Data step, where the binding is changed), the scripts that
+Each row says what uses it, and each user is a link: the scenarios that bind a data pool
+or live table (opening at their Data step, where the binding is changed), the scripts that
 point at an object repository or read a secret, and the script a correlation rule set was
-learned from and the scripts it was applied to. A pool or repository that something uses
-cannot be deleted; its Delete lists what to change first. Applying a rule set copies its
-rules into the script, so deleting the set changes no script. Rotating a secret lists the
-scripts and connections whose value changes before it runs, and a lifecycle change to a
+learned from and the scripts it was applied to. A data pool or repository that something
+uses cannot be deleted; its Delete lists what to change first. Applying a rule set copies
+its rules into the script, so deleting the set changes no script. Rotating a secret lists
+the scripts and connections whose value changes before it runs, and a lifecycle change to a
 live table lists the scenarios whose runs it affects.
 
 Where a script or scenario uses one of these, the asset opens in Shared assets over the
-page, which keeps its place: **Edit this pool's rows** at the scenario Data step, **Open
-pool** or **Open live table** beside a binding in the script editor's **Data this script
-uses**, **Manage saved blocks** in the Insert dialog, and **Open Secrets** in an import's
-credential review. **Done** closes it, asking first about anything left unsaved there, and
-the page underneath shows the asset as it is now: the pool's rows, the blocks that are
-left, the secrets the import still needs. **Open in Shared assets** leaves for the full
-page instead.
+page, which keeps its place: **Edit this data pool's rows** at the scenario Data step,
+**Open data pool** or **Open live table** beside a binding in the script editor's **Data
+this script uses**, **Manage saved blocks** in the Insert dialog, and **Open Secrets**
+in an import's credential review. **Done** closes it — asking first about unsaved work
+such as a typed data-pool draft, a live-table definition, a row edit, a lifecycle
+reason, or a pending command whose outcome is unknown — and the page underneath shows the
+asset as it is now: the data pool's rows, the blocks that are left, the secrets the
+import still needs. **Open in Shared assets** leaves for the full page instead.
 
 Old addresses for these (Repository › Shared test data and Live tables, Project
 secrets, the Scripts page's Shared assets tab) open the matching section.

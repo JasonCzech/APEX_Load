@@ -4,6 +4,7 @@ import { useActionParameterMenu } from './useActionParameterMenu'
 import { OpenActionBody } from './actionInspectorContext'
 import type { HTTP3ScriptContext } from './httpQUICModel'
 import { useState, useEffect, createContext, useContext, useId, type ReactNode } from 'react'
+import { useForEachSources } from './forEachSourceContext'
 import TabList from './ux/TabList'
 import type { ScriptActionDefinition, ScriptAssertionDefinition, ScriptParameterDefinition, ScriptValidationResponse } from '../types/scripts'
 import type { ActionEditorParameterDraft } from './scriptEditorState'
@@ -633,7 +634,65 @@ interface ControlFlowFieldsProps {
   depth?: number
 }
 
+function ForEachSourceField({ value, onChange }: { value: string; onChange: (value: string) => void }) {
+  const options = useForEachSources()
+  const datasetOptions = options.filter(option => option.group === 'dataset')
+  const sharedOptions = options.filter(option => option.group === 'shared')
+  const trimmed = value.trim()
+  const matched = trimmed ? options.find(option => option.name.toLowerCase() === trimmed.toLowerCase()) : undefined
+  const [customSelected, setCustomSelected] = useState(false)
+  const customMode = customSelected || (Boolean(trimmed) && !matched)
+  const selectValue = customMode ? '__custom__' : matched ? matched.name : ''
+  return (
+    <>
+      <label>
+        <span>Data source</span>
+        <select
+          aria-label="Data source"
+          value={selectValue}
+          onChange={e => {
+            const next = e.target.value
+            if (next === '__custom__') {
+              setCustomSelected(true)
+              return
+            }
+            setCustomSelected(false)
+            onChange(next)
+          }}
+        >
+          <option value="">Select a data source…</option>
+          {datasetOptions.length > 0 && (
+            <optgroup label="Datasets in this script">
+              {datasetOptions.map(option => <option key={`ds:${option.name}`} value={option.name}>{option.label}</option>)}
+            </optgroup>
+          )}
+          {sharedOptions.length > 0 && (
+            <optgroup label="Shared data">
+              {sharedOptions.map(option => <option key={`shared:${option.name}`} value={option.name}>{option.label}</option>)}
+            </optgroup>
+          )}
+          <option value="__custom__">Other name…</option>
+        </select>
+      </label>
+      {customMode && (
+        <>
+          <label>
+            <span>Data source name</span>
+            <input aria-label="Data source name" value={value} onChange={e => onChange(e.target.value)} placeholder="users" />
+          </label>
+          {Boolean(trimmed) && !matched && (
+            <p className="new-test-inline-note" role="status">
+              No dataset or shared alias has this name yet. Until one is added or bound, the loop runs no rows.
+            </p>
+          )}
+        </>
+      )}
+    </>
+  )
+}
+
 export function ControlFlowFields({ action, index, onUpdate, depth = 0 }: ControlFlowFieldsProps) {
+  const forEachOptions = useForEachSources()
   const control = (action.control || {}) as Record<string, any>
   const condition = (control.condition || {}) as Record<string, any>
 	const isLoop = action.type === 'control_loop'
@@ -644,6 +703,11 @@ export function ControlFlowFields({ action, index, onUpdate, depth = 0 }: Contro
   const loopMode = loopModeOf(control)
   const forEach = (control.for_each || {}) as Record<string, any>
   const forEachCondition = (forEach.condition || {}) as Record<string, any>
+  const forEachSourceName = String(forEach.source || '').trim()
+  const matchedForEachOption = forEachSourceName
+    ? forEachOptions.find(option => option.name.toLowerCase() === forEachSourceName.toLowerCase())
+    : undefined
+  const forEachRowVar = String(forEach.var || 'row').trim() || 'row'
 
   const updateControl = (patch: Record<string, unknown>) => {
     onUpdate(index, 'control', { ...control, ...patch })
@@ -763,15 +827,16 @@ export function ControlFlowFields({ action, index, onUpdate, depth = 0 }: Contro
 
         {isLoop && loopMode === 'foreach' && (
           <>
+            <ForEachSourceField value={forEach.source || ''} onChange={source => updateForEach({ source })} />
             <label>
-              <span>Data Source</span>
-              <input value={forEach.source || ''} onChange={e => updateForEach({ source: e.target.value })} placeholder="users" />
-            </label>
-            <label>
-              <span>Row Variable</span>
+              <span>Row variable</span>
               <input value={forEach.var || ''} onChange={e => updateForEach({ var: e.target.value })} placeholder="row" />
             </label>
-            <div className="control-foreach-hint full-width">Each row binds as {`{{var.${forEach.var || 'row'}.<column>}}`} for the loop body.</div>
+            <div className="control-foreach-hint full-width">
+              {matchedForEachOption?.columns?.length
+                ? `Each row binds ${matchedForEachOption.columns.slice(0, 6).map(column => `{{var.${forEachRowVar}.${column}}}`).join(', ')}${matchedForEachOption.columns.length > 6 ? ` (+${matchedForEachOption.columns.length - 6} more)` : ''} for the loop body.`
+                : `Each row binds as {{var.${forEachRowVar}.<column>}} for the loop body.`}
+            </div>
             <ConditionEditor condition={forEachCondition} onChange={updateForEachCondition} leftLabel="Stop-when Left (optional)" />
           </>
         )}

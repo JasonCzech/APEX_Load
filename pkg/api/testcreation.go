@@ -1394,6 +1394,7 @@ func (tr *TestRunner) buildManagedTestLocked(req CreateTestRequest, id string, s
 		return nil, err
 	}
 	scenarioProjectID := ""
+	var scenarioDataPools []storage.ScenarioDataPoolBinding
 	if revisionSource != nil {
 		// The queued run is a complete execution snapshot. Do not depend on a fresh
 		// in-memory scenario-cache entry while revising it; supported scenario
@@ -1402,6 +1403,12 @@ func (tr *TestRunner) buildManagedTestLocked(req CreateTestRequest, id string, s
 		req.ScenarioID = strings.TrimSpace(revisionSource.ScenarioID)
 		if req.ScenarioID != "" {
 			scenarioProjectID = normalizeProjectID(revisionSource.ProjectID)
+		}
+		scenarioDataPools = cloneScenarioDataPoolBindings(revisionSource.scenarioDataPools)
+		if len(scenarioDataPools) == 0 && req.ScenarioID != "" {
+			if sc, ok := tr.scenarios[req.ScenarioID]; ok && sc != nil {
+				scenarioDataPools = cloneScenarioDataPoolBindings(sc.DataPools)
+			}
 		}
 		req = createTestRequestFromScenarioRevision(req, nil, revisionSource)
 		if req.runtimeSecretReconcileErr != nil {
@@ -1417,6 +1424,7 @@ func (tr *TestRunner) buildManagedTestLocked(req CreateTestRequest, id string, s
 			return nil, err
 		}
 		scenarioProjectID = normalizeProjectID(scenario.ProjectID)
+		scenarioDataPools = cloneScenarioDataPoolBindings(scenario.DataPools)
 		req = createTestRequestFromScenarioRevision(req, scenario, revisionSource)
 		if req.runtimeSecretReconcileErr != nil {
 			return nil, req.runtimeSecretReconcileErr
@@ -1515,6 +1523,13 @@ func (tr *TestRunner) buildManagedTestLocked(req CreateTestRequest, id string, s
 		return nil, err
 	}
 	for index := range groups {
+		normalizedOverrides, err := normalizeParameterOverrides(fmt.Sprintf("group[%d]", index), groups[index].ParameterOverrides)
+		if err != nil {
+			return nil, err
+		}
+		groups[index].ParameterOverrides = normalizedOverrides
+		groups[index].planEntryParameterOverrides = req.planEntryParameterOverrides
+		groups[index].dataBindings = req.DataPools
 		groups[index].runtimeSecretScope = id
 		groups[index].iterationCompletion = req.TerminationMode == dsl.TerminationIterations
 		groups[index].literalRuntimeIdentities = req.planEntryRuntimeSettings
@@ -1643,6 +1658,7 @@ func (tr *TestRunner) buildManagedTestLocked(req CreateTestRequest, id string, s
 		if hasSnapshotDataPools(req.DataPools) && !snapshotAvailable && !allRevisionGroupsHaveRuntimeSnapshots(revisionSource, groups) {
 			return nil, fmt.Errorf("revision source test lacks an immutable shared data snapshot for newly added groups")
 		}
+		hydrateDataPoolBindingNamesFromSnapshot(req.DataPools, revisionSource.DataPools)
 	} else {
 		if err := tr.validateDataPoolProjectsLocked(projectID, req.DataPools); err != nil {
 			return nil, err
@@ -1651,9 +1667,13 @@ func (tr *TestRunner) buildManagedTestLocked(req CreateTestRequest, id string, s
 		if err != nil {
 			return nil, err
 		}
+		tr.hydrateDataPoolBindingNamesLocked(req.DataPools)
 	}
 
 	testGroups, engineGroups, totalVUsers, err := tr.compileManagedTestGroupsForModeWithRevisionLocked(groups, req.RuntimeSettings, sharedDataSources, scenarioMode, revisionSource, revisionDataPoolsChanged, projectQuota)
+	if err == nil && len(req.planEntryParameterOverrides) > 0 {
+		err = unmatchedPlanEntryParameterOverrideError(req.planEntryParameterOverrides, testGroups)
+	}
 	if err == nil {
 		err = validateJointEvidenceCategories(jointEvidence, testGroups)
 		// A revised copy may keep a projection its source run was admitted
@@ -1749,6 +1769,7 @@ func (tr *TestRunner) buildManagedTestLocked(req CreateTestRequest, id string, s
 		ProjectID:                    projectID,
 		FolderID:                     req.FolderID,
 		DataPools:                    cloneScenarioDataPoolBindings(req.DataPools),
+		scenarioDataPools:            scenarioDataPools,
 		Groups:                       testGroups,
 		Assignment:                   cloneGeneratorAssignmentSettings(req.Assignment),
 		CapacityAdvisory:             tr.estimateCapacityAdvisoryForAssignment(projectID, testGroups, capacityVUsers, dur, req.ResourceBaseline, effectiveRuntimeSettings, req.Assignment),
@@ -2334,6 +2355,11 @@ func createTestRequestFromScenarioRevision(req CreateTestRequest, scenario *Stor
 		// not an identity: callers may reorder groups, and one script may legitimately
 		// appear more than once with distinct runtime credentials.
 		for i := range req.Groups {
+			if revisionSource == nil && scenario != nil {
+				if ref := existingScenarioGroupRef(scenario, req.Groups[i]); ref != nil {
+					req.Groups[i].scenarioParameterOverrides = dsl.CloneParameterPatches(ref.ParameterOverrides)
+				}
+			}
 			if req.Groups[i].RuntimeSettings == nil {
 				continue
 			}
@@ -2394,6 +2420,7 @@ func createGroupEntriesFromStoredScenario(scenario *StoredScenario) []CreateGrou
 			RuntimeSettings:              cloneRuntimeSettings(script.RuntimeSettings),
 			Assignment:                   cloneGeneratorAssignmentSettings(script.Assignment),
 			TransactionResponseTimeSLAMs: cloneFloat64Ptr(script.TransactionResponseTimeSLAMs),
+			scenarioParameterOverrides:   dsl.CloneParameterPatches(script.ParameterOverrides),
 		})
 	}
 	return groups
@@ -3053,7 +3080,8 @@ func (tr *TestRunner) compileManagedTestGroupsForModeWithRevisionLocked(groups [
 			revisionGroup.script != nil &&
 			!revisionDataPoolsChanged &&
 			runtimeSettingsUnchanged &&
-			iterationOverrideUnchanged
+			iterationOverrideUnchanged &&
+			len(group.ParameterOverrides) == 0
 		if revisionGroup != nil && !revisionGroup.IterationOverrideKnown && !runtimeAlreadyApplied &&
 			(group.Iterations == nil || intPointersEqual(group.Iterations, revisionGroup.Iterations)) {
 			return nil, nil, 0, fmt.Errorf("group[%d]: revision source lacks iteration-override provenance; create a fresh queued source before changing inherited runtime or data-pool settings", i)
@@ -3099,7 +3127,7 @@ func (tr *TestRunner) compileManagedTestGroupForModeWithRevisionLocked(index int
 		runtimeScript := revisionGroup.script
 		if !runtimeAlreadyApplied {
 			if revisionGroup.baseScript == nil {
-				return TestGroup{}, engine.GroupConfig{}, fmt.Errorf("group[%d]: revision source lacks an immutable base script required for runtime or data-pool edits", index)
+				return TestGroup{}, engine.GroupConfig{}, fmt.Errorf("group[%d]: revision source lacks an immutable base script required for runtime, data-pool or parameter edits", index)
 			}
 			runtimeScript = revisionGroup.baseScript
 		}
@@ -3239,11 +3267,8 @@ func (tr *TestRunner) compileManagedTestGroupForModeWithRevisionLocked(index int
 	}
 
 	name := group.Name
-	if name == "" {
-		name = script.Name
-		if totalGroups > 1 {
-			name = fmt.Sprintf("%s (#%d)", script.Name, index+1)
-		}
+	if strings.TrimSpace(name) == "" {
+		name = effectiveGroupName("", script.Name, index, totalGroups)
 	}
 
 	initStrategy := strings.ToLower(strings.TrimSpace(group.InitStrategy))
@@ -3343,9 +3368,49 @@ func (tr *TestRunner) compileManagedTestGroupForModeWithRevisionLocked(index int
 			}
 		}
 	}
-	if !runtimeAlreadyApplied && len(sharedDataSources) > 0 {
-		scriptCopy.DataSources = append(cloneDataSources(scriptCopy.DataSources), sharedDataSources...)
+	if !runtimeAlreadyApplied {
+		if len(sharedDataSources) > 0 || len(group.dataBindings) > 0 {
+			kept, replaced, err := replaceBoundScriptDataSources(scriptCopy.DataSources, group.dataBindings, sharedDataSources)
+			if err != nil {
+				return TestGroup{}, engine.GroupConfig{}, fmt.Errorf("group[%d]: %w", index, err)
+			}
+			scriptCopy.DataSources = append(kept, sharedDataSources...)
+			testGroup.ReplacedScriptSources = replaced
+		}
+	} else if revisionGroup != nil {
+		testGroup.ReplacedScriptSources = append([]string(nil), revisionGroup.ReplacedScriptSources...)
 	}
+	overridesApplied := false
+	if !runtimeAlreadyApplied && !group.deferParameterOverrides {
+		outcome, err := applyGroupParameterOverrides(index, name, group, &scriptCopy)
+		if err != nil {
+			return TestGroup{}, engine.GroupConfig{}, err
+		}
+		if outcome.Applied {
+			scriptCopy.Parameters = outcome.Parameters
+			overridesApplied = true
+			// Bake the overrides into the revision base too: the pre-start
+			// parameter edit and a revised copy both start from it.
+			if baseScriptSnapshot != nil {
+				baseScriptSnapshot.Parameters = cloneScriptParameters(outcome.Parameters)
+			}
+			testGroup.ParameterOverrides = outcome.Merged
+			testGroup.ParameterOverrideSources = outcome.Sources
+		}
+	}
+	if revisionGroup != nil {
+		testGroup.ParameterOverrides = mergeInheritedParameterOverrides(revisionGroup.ParameterOverrides, testGroup.ParameterOverrides)
+		testGroup.ParameterOverrideSources = mergeInheritedParameterOverrideSources(revisionGroup.ParameterOverrideSources, testGroup.ParameterOverrideSources)
+	}
+	if !runtimeAlreadyApplied && (len(group.dataBindings) > 0 || len(sharedDataSources) > 0) {
+		if err := validateBoundParameterColumns(scriptCopy.Parameters, group.dataBindings, sharedDataSources); err != nil {
+			return TestGroup{}, engine.GroupConfig{}, fmt.Errorf("group[%d]: %w", index, err)
+		}
+		if err := validateBoundForEachSources(&scriptCopy, group.dataBindings); err != nil {
+			return TestGroup{}, engine.GroupConfig{}, fmt.Errorf("group[%d]: %w", index, err)
+		}
+	}
+	mergedByInputs := !runtimeAlreadyApplied && (overridesApplied || len(testGroup.ReplacedScriptSources) > 0 || len(sharedDataSources) > 0)
 	runtimeScope := strings.TrimSpace(group.runtimeSecretScope)
 	if runtimeScope == "" {
 		runtimeScope = "ephemeral:" + strings.TrimSpace(group.ScriptID)
@@ -3391,6 +3456,13 @@ func (tr *TestRunner) compileManagedTestGroupForModeWithRevisionLocked(index int
 		}
 		if issues := validateStoredExecutionScript(&scriptCopy); len(issues) > 0 {
 			return TestGroup{}, engine.GroupConfig{}, fmt.Errorf("group[%d]: %s", index, strings.Join(issues, "; "))
+		}
+	}
+	if mergedByInputs && executionRuntimeSettings == nil {
+		if issues := validateStoredExecutionScript(&scriptCopy); len(issues) > 0 {
+			if introduced := introducedValidationIssues(validateStoredExecutionScript(script.Script), issues); len(introduced) > 0 {
+				return TestGroup{}, engine.GroupConfig{}, fmt.Errorf("group[%d]: %s", index, strings.Join(introduced, "; "))
+			}
 		}
 	}
 	// Re-pin the managed HAR directory after the overrides: a whole-section
@@ -3527,8 +3599,10 @@ func (tr *TestRunner) compileManagedTestGroupForModeWithRevisionLocked(index int
 	// the executable surface (lifecycle actions, or the code-selecting
 	// classpath / JDK / additional VM parameters) must NOT be re-blessed under
 	// the reviewer's approval; it is rejected here so the change goes back
-	// through authoring review. dsl.ValidateScriptIssues above only checks
-	// syntax (no classpath allowlist), so it cannot be the governance boundary.
+	// through authoring review. validateStoredExecutionScript above runs when
+	// runtime settings, shared data sources, or parameter overrides changed
+	// the script, and only checks syntax (no classpath allowlist), so it
+	// cannot be the governance boundary.
 	// The metadata tree is deep-cloned first because scriptCopy shares the
 	// stored script's Metadata pointer and stamping in place would corrupt the
 	// stored approval.
@@ -3629,6 +3703,61 @@ func scriptRequestsControlParallel(script *dsl.Script) bool {
 		}
 	}
 	return false
+}
+
+func hydrateDataPoolBindingNamesFromSnapshot(bindings, snapshot []storage.ScenarioDataPoolBinding) {
+	if len(bindings) == 0 || len(snapshot) == 0 {
+		return
+	}
+	byAliasAndPool := make(map[string]string, len(snapshot))
+	byPoolID := make(map[string]string, len(snapshot))
+	for _, src := range snapshot {
+		name := strings.TrimSpace(src.PoolName)
+		poolID := strings.TrimSpace(src.PoolID)
+		if name == "" || poolID == "" {
+			continue
+		}
+		alias := strings.ToLower(strings.TrimSpace(src.Alias))
+		if alias != "" {
+			byAliasAndPool[alias+"\x00"+poolID] = name
+		}
+		if _, exists := byPoolID[poolID]; !exists {
+			byPoolID[poolID] = name
+		}
+	}
+	for i := range bindings {
+		if strings.TrimSpace(bindings[i].PoolName) != "" {
+			continue
+		}
+		poolID := strings.TrimSpace(bindings[i].PoolID)
+		if poolID == "" {
+			continue
+		}
+		alias := strings.ToLower(strings.TrimSpace(bindings[i].Alias))
+		if name, ok := byAliasAndPool[alias+"\x00"+poolID]; ok {
+			bindings[i].PoolName = name
+		} else if name, ok := byPoolID[poolID]; ok {
+			bindings[i].PoolName = name
+		}
+	}
+}
+
+func (tr *TestRunner) hydrateDataPoolBindingNamesLocked(bindings []storage.ScenarioDataPoolBinding) {
+	if tr == nil || tr.dataPoolStore == nil || len(bindings) == 0 {
+		return
+	}
+	for i := range bindings {
+		if strings.TrimSpace(bindings[i].PoolName) != "" {
+			continue
+		}
+		poolID := strings.TrimSpace(bindings[i].PoolID)
+		if poolID == "" {
+			continue
+		}
+		if pool, err := tr.dataPoolStore.GetDataPool(poolID); err == nil && pool != nil && strings.TrimSpace(pool.Name) != "" {
+			bindings[i].PoolName = pool.Name
+		}
+	}
 }
 
 func (tr *TestRunner) buildSharedDataSourcesLocked(bindings []storage.ScenarioDataPoolBinding) ([]dsl.DataSource, error) {
@@ -3769,7 +3898,7 @@ func validateDataPoolsNotArchived(poolStore dataPoolPersistence, bindings []stor
 	return nil
 }
 
-func inlineCSVFromDataPoolRows(rows []*storage.SharedDataPoolRow) (string, []string, error) {
+func dataPoolRowColumns(rows []*storage.SharedDataPoolRow) ([]string, error) {
 	columnSet := map[string]struct{}{}
 	for _, row := range rows {
 		for key := range row.Data {
@@ -3780,13 +3909,21 @@ func inlineCSVFromDataPoolRows(rows []*storage.SharedDataPoolRow) (string, []str
 		}
 	}
 	if len(columnSet) == 0 {
-		return "", nil, fmt.Errorf("data pool rows must include at least one column")
+		return nil, fmt.Errorf("data pool rows must include at least one column")
 	}
 	columns := make([]string, 0, len(columnSet))
 	for key := range columnSet {
 		columns = append(columns, key)
 	}
 	sort.Strings(columns)
+	return columns, nil
+}
+
+func inlineCSVFromDataPoolRows(rows []*storage.SharedDataPoolRow) (string, []string, error) {
+	columns, err := dataPoolRowColumns(rows)
+	if err != nil {
+		return "", nil, err
+	}
 
 	var buf bytes.Buffer
 	writer := csv.NewWriter(&buf)

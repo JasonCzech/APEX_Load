@@ -51,3 +51,51 @@ it('creates the script’s tables beside the seeds it already has', async () => 
   await act(async () => root.render(<LiveTableSandboxEditor value={change.mock.lastCall![0]} usage={usage} onChange={change} />))
   expect([...container.querySelectorAll('button')].find(button => button.textContent === 'Create tables from this script')!.hasAttribute('disabled')).toBe(true)
 })
+
+it('renames a sandbox table from its alias field', async () => {
+  const change = vi.fn()
+  const seeds = [{ alias: 'work', profile: 'native_queue', columns: ['id'], rows: [{ values: { id: 'a' } }] }]
+  await act(async () => root.render(<LiveTableSandboxEditor value={JSON.stringify(seeds)} onChange={change} />))
+  const aliasInput = container.querySelector<HTMLInputElement>('input[aria-label="Alias of sandbox table work"]')!
+  await act(async () => { aliasInput.focus() })
+  await act(async () => { Object.getOwnPropertyDescriptor(HTMLInputElement.prototype, 'value')!.set!.call(aliasInput, 'jobs'); aliasInput.dispatchEvent(new Event('input', { bubbles: true })) })
+  await act(async () => { aliasInput.blur() })
+  expect(JSON.parse(change.mock.lastCall![0])[0]).toEqual({ alias: 'jobs', profile: 'native_queue', columns: ['id'], rows: [{ values: { id: 'a' } }] })
+})
+
+it('refuses an alias another table uses and keeps the typed text', async () => {
+  const change = vi.fn()
+  const seeds = [
+    { alias: 'work', profile: 'native_queue', columns: ['id'], rows: [] },
+    { alias: 'audit', profile: 'native_queue', columns: ['id'], rows: [] },
+  ]
+  await act(async () => root.render(<LiveTableSandboxEditor value={JSON.stringify(seeds)} onChange={change} />))
+  const aliasInput = container.querySelector<HTMLInputElement>('input[aria-label="Alias of sandbox table audit"]')!
+  await act(async () => { Object.getOwnPropertyDescriptor(HTMLInputElement.prototype, 'value')!.set!.call(aliasInput, 'Work'); aliasInput.dispatchEvent(new Event('input', { bubbles: true })) })
+  await act(async () => { aliasInput.dispatchEvent(new KeyboardEvent('keydown', { key: 'Enter', bubbles: true })) })
+  expect(change).not.toHaveBeenCalled()
+  expect(container.querySelector('[role="alert"]')?.textContent).toContain('distinct sandbox aliases')
+  expect(aliasInput.value).toBe('Work')
+  expect(aliasInput.getAttribute('aria-invalid')).toBe('true')
+  await act(async () => { aliasInput.dispatchEvent(new KeyboardEvent('keydown', { key: 'Escape', bubbles: true })) })
+  expect(aliasInput.value).toBe('audit')
+  expect(container.querySelector('[role="alert"]')).toBeNull()
+})
+
+it('changes a table\'s kind with the shared labels', async () => {
+  const change = vi.fn()
+  const seeds = [{ alias: 'work', profile: 'native_queue', columns: ['id'], rows: [] }]
+  await act(async () => root.render(<LiveTableSandboxEditor value={JSON.stringify(seeds)} onChange={change} />))
+  const kindSelect = container.querySelector<HTMLSelectElement>('select[aria-label="Kind of sandbox table work"]')!
+  expect([...kindSelect.options].map(option => option.textContent)).toEqual(['Work queue', 'Shared columns'])
+  await act(async () => { Object.getOwnPropertyDescriptor(HTMLSelectElement.prototype, 'value')!.set!.call(kindSelect, 'vts_columns'); kindSelect.dispatchEvent(new Event('change', { bubbles: true })) })
+  expect(JSON.parse(change.mock.lastCall![0])[0].profile).toBe('vts_columns')
+})
+
+it('says when the kind does not match what the script\'s steps need', async () => {
+  const change = vi.fn()
+  const usage = [{ alias: 'work', columns: ['id'], operations: ['lease'], nativeOperations: [], mutates: true, kinds: ['native_queue' as const], readsEachIteration: false, suppliedByScript: false, steps: [] }]
+  const seeds = [{ alias: 'work', profile: 'vts_columns', columns: ['id'], rows: [] }]
+  await act(async () => root.render(<LiveTableSandboxEditor value={JSON.stringify(seeds)} usage={usage} onChange={change} />))
+  expect(container.querySelector('[role="status"]')?.textContent).toContain('need a work queue table')
+})

@@ -1987,6 +1987,26 @@
     },
     {
       "method": "POST",
+      "path": "/api/v1/dsl/parameter-allocation-preview",
+      "operationId": "handlePreviewParameterAllocation",
+      "summary": "Preview Parameter Allocation",
+      "category": "Script Authoring",
+      "public": false,
+      "authenticated": true,
+      "access": "Requires authentication; global roles: Viewer, Editor, ProjectAdmin, SystemAdmin; service-account scope: write"
+    },
+    {
+      "method": "GET",
+      "path": "/api/v1/dsl/parameter-catalog",
+      "operationId": "handleParameterCatalog",
+      "summary": "Parameter Catalog",
+      "category": "Script Authoring",
+      "public": false,
+      "authenticated": true,
+      "access": "Requires authentication; global roles: Viewer, Editor, ProjectAdmin, SystemAdmin; service-account scope: read"
+    },
+    {
+      "method": "POST",
       "path": "/api/v1/dsl/parameter-preview",
       "operationId": "handlePreviewParameter",
       "summary": "Preview Parameter",
@@ -4624,6 +4644,16 @@
       "public": false,
       "authenticated": true,
       "access": "Requires authentication; global roles: Editor, ProjectAdmin, SystemAdmin; project roles: Editor, ProjectAdmin; service-account scope: tests:run"
+    },
+    {
+      "method": "POST",
+      "path": "/api/v1/scenarios/effective-inputs",
+      "operationId": "handleEvaluateScenarioEffectiveInputs",
+      "summary": "Evaluate Scenario Effective Inputs",
+      "category": "Test Execution",
+      "public": false,
+      "authenticated": true,
+      "access": "Requires authentication; global roles: Viewer, Editor, ProjectAdmin, SystemAdmin; project roles: Viewer, Editor, ProjectAdmin; service-account scope: tests:run"
     },
     {
       "method": "GET",
@@ -7474,6 +7504,16 @@
       "public": false,
       "authenticated": true,
       "access": "Requires authentication; global roles: Editor, ProjectAdmin, SystemAdmin; project roles: Editor, ProjectAdmin; service-account scope: tests:run"
+    },
+    {
+      "method": "GET",
+      "path": "/api/v1/tests/{id}/inputs",
+      "operationId": "handleGetTestInputs",
+      "summary": "Get Test Inputs",
+      "category": "Test Execution",
+      "public": false,
+      "authenticated": true,
+      "access": "Requires authentication; global roles: Viewer, Editor, ProjectAdmin, SystemAdmin; project roles: Viewer, Editor, ProjectAdmin; service-account scope: results:read"
     },
     {
       "method": "POST",

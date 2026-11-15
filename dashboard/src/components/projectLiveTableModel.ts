@@ -9,6 +9,11 @@ export function projectTableCreateErrors(value: ProjectLiveTableCreate): string[
   return errors
 }
 
+/** The column names typed as "id, email": trimmed, without the empty names a blank field or a trailing comma leaves. */
+export function parseTableColumns(text: string): string[] {
+  return text.split(',').map(column => column.trim()).filter(Boolean)
+}
+
 export function projectTableLifecycleBlock(table: ProjectLiveTableView, action: 'reset' | 'archive'): string | null {
   if (!table.permissions.can_admin) return `${action === 'reset' ? 'Resetting' : 'Archiving'} a table requires project-administrator permission.`
   if (table.state !== 'quiesced') return 'Quiesce this table and wait for all runs to detach first.'

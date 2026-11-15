@@ -341,7 +341,7 @@ describe('scriptEditorUtils replay handoff helpers', () => {
     expect(detectInlineDataDelimiter('username\nalice')).toBeNull()
   })
 
-  it('uses auto delimiter detection while preserving manual overrides', () => {
+  it('resolves the delimiter the way the engine does', () => {
     const tabData = 'username\tpassword\nalice\tsecret'
 
     expect(inferDelimiter({
@@ -350,6 +350,7 @@ describe('scriptEditorUtils replay handoff helpers', () => {
       path: '',
       strategy: 'sequential',
       delimiter: 'auto',
+      first_row_header: true,
       inline_data: tabData,
     })).toBe('\t')
 
@@ -361,7 +362,7 @@ describe('scriptEditorUtils replay handoff helpers', () => {
       delimiter: ',',
       first_row_header: true,
       inline_data: tabData,
-    }).columns).toEqual(['username', 'password'])
+    }).columns).toEqual(['username\tpassword'])
 
     expect(parseInlineData({
       name: 'users',
@@ -372,6 +373,14 @@ describe('scriptEditorUtils replay handoff helpers', () => {
       first_row_header: true,
       inline_data: tabData,
     }).columns).toEqual(['username\tpassword'])
+  })
+
+  it('treats a missing first_row_header as no header', () => {
+    const missing = parseInlineData({ name: 'u', type: 'csv', strategy: 'sequential', delimiter: 'comma', inline_data: 'a,b\n1,2' } as never)
+    expect(missing).toEqual({ columns: ['col_1', 'col_2'], rows: [['a', 'b'], ['1', '2']] })
+
+    const explicit = parseInlineData({ name: 'u', type: 'csv', strategy: 'sequential', delimiter: 'comma', first_row_header: true, inline_data: 'a,b\n1,2' })
+    expect(explicit).toEqual({ columns: ['a', 'b'], rows: [['1', '2']] })
   })
 })
 

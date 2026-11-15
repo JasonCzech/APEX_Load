@@ -1,7 +1,9 @@
 import { countLabel as formatCount } from '../utils/numberFormat'
 import { GeneratorAssignmentSettings, RuntimeSettingsOverride, StoredScenario, SystemInventoryGenerator, TrafficProfile } from '../types'
+import { type ParameterOverrides } from '../types/inputs'
 import { type PartialRuntimeSettingsOverride } from '../types/runtimeSettings'
 import { type ScriptConfig } from '../types/scripts'
+import { hasParameterPatch } from './inputsModel'
 import { parseDurationToSeconds } from '../utils/timeUtils'
 import { normalizeRequiredLabels } from './assignmentLabels'
 import { INHERIT_SCRIPT_VALUE } from './runtime-settings/inheritedScriptValueState'
@@ -87,6 +89,7 @@ export type GroupRunOverride = {
   ramp_down?: string
   initialization?: 'at_runtime' | 'at_once'
   runtime_settings?: RuntimeSettingsOverride
+  parameter_overrides?: ParameterOverrides
   assignment?: GeneratorAssignmentSettings
 }
 
@@ -232,6 +235,7 @@ export function hasGroupOverrideValues(override?: GroupRunOverride) {
     || hasOwnKey(override, 'ramp_down')
     || hasOwnKey(override, 'initialization')
     || hasRuntimeSettingsInstructions(override.runtime_settings)
+    || Boolean(override.parameter_overrides && Object.values(override.parameter_overrides).some(hasParameterPatch))
     || hasGroupAssignmentValues(override.assignment)
 }
 
@@ -1393,6 +1397,8 @@ export function buildGroupsForRunPayload(scenario: StoredScenario | undefined, o
     const override = overrides[key]
     const effective = applyGroupOverride(group, override)
     const { iterations, runtimeSettings } = groupRunIterations(group.iterations, mergeRuntimeSettingsForRun(group.runtime_settings, override?.runtime_settings))
+    const parameterOverrides = override?.parameter_overrides
+    const hasParamOverrides = Boolean(parameterOverrides && Object.values(parameterOverrides).some(hasParameterPatch))
     const assignment = override?.assignment || group.assignment
     return {
       name: effective.name || effective.script_name || `Group ${effective.order + 1}`,
@@ -1407,6 +1413,7 @@ export function buildGroupsForRunPayload(scenario: StoredScenario | undefined, o
       iterations,
       initialization: effective.initialization || 'at_runtime',
       ...(runtimeSettings ? { runtime_settings: runtimeSettings } : {}),
+      ...(hasParamOverrides ? { parameter_overrides: parameterOverrides } : {}),
       ...(assignment ? { assignment } : {}),
     }
   })

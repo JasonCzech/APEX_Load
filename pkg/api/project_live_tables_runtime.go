@@ -140,13 +140,12 @@ func (s *projectLiveTableService) Create(ctx context.Context, input ProjectLiveT
 		if err != nil {
 			return nil, err
 		}
-		for _, row := range seed.Rows {
-			values := map[string]string{}
-			for k, v := range row.Data {
-				values[k] = fmt.Sprint(v)
-			}
-			rows = append(rows, livetable.Row{ID: row.ID, Version: uint64(max(1, row.Version)), Values: values})
+		seedRows, columns := liveSeedRowsAndColumns(config.Columns, seed)
+		if len(columns) > maxLiveTableColumns {
+			return nil, &projectTableSeedError{message: fmt.Sprintf("seed data pool has %d columns beyond the %d declared; a project table holds at most %d columns", len(columns)-len(config.Columns), len(config.Columns), maxLiveTableColumns)}
 		}
+		rows = append(rows, seedRows...)
+		config.Columns = columns
 	}
 	cipher, err := newLiveTableCipher(ctx, s.tr.continuityKeyWrapper, instance)
 	if err != nil {
@@ -615,8 +614,18 @@ func projectGroupRequirements(script *dsl.Script, bindings []storage.ScenarioDat
 	if _, err := dsl.ScriptLiveTableAliases(script); err != nil {
 		return nil, err
 	}
+	canonicalAlias := make(map[string]string, len(bindings))
+	for _, b := range bindings {
+		key := strings.ToLower(strings.TrimSpace(b.Alias))
+		if key != "" {
+			canonicalAlias[key] = b.Alias
+		}
+	}
 	sets := map[string]map[string]bool{}
 	add := func(alias, op string) {
+		if declared, ok := canonicalAlias[strings.ToLower(strings.TrimSpace(alias))]; ok {
+			alias = declared
+		}
 		if sets[alias] == nil {
 			sets[alias] = map[string]bool{}
 		}

@@ -252,3 +252,39 @@ func TestLiveTableCatalogFixtureIsFresh(t *testing.T) {
 		t.Fatalf("%s is stale; set APEXLOAD_UPDATE_LIVE_TABLE_FIXTURE=1 and rerun", path)
 	}
 }
+
+func TestLiveTableClearAcceptsRecordIdentityOrPosition(t *testing.T) {
+	base := map[string]any{"alias": "orders", "operation": "clear"}
+	merge := func(extra map[string]any) map[string]any {
+		out := map[string]any{"alias": base["alias"], "operation": base["operation"]}
+		for k, v := range extra {
+			out[k] = v
+		}
+		return out
+	}
+	for _, valid := range []map[string]any{
+		{"position": 1},
+		{"position": 1, "columns": []string{"status"}, "expected": map[string]string{"status": "new"}, "on_condition": "skip"},
+		{"record_id": "r1", "expected_version": "1"},
+		{"record_id": "{{var.row.record_id}}", "expected_version": "{{var.row.record_version}}", "columns": []string{"status"}},
+	} {
+		if _, err := ParseLiveTableAction(merge(valid)); err != nil {
+			t.Fatalf("valid clear %#v rejected: %v", valid, err)
+		}
+	}
+	for _, tc := range []struct {
+		params map[string]any
+		want   string
+	}{
+		{map[string]any{}, "exactly one of record_id or position"},
+		{map[string]any{"record_id": "r1", "position": 1, "expected_version": "1"}, "exactly one of record_id or position"},
+		{map[string]any{"record_id": "r1"}, "expected_version"},
+		{map[string]any{"position": 1, "expected_version": "1"}, "expected_version"},
+		{map[string]any{"position": 1, "values": map[string]string{"status": "x"}}, "does not accept values"},
+	} {
+		_, err := ParseLiveTableAction(merge(tc.params))
+		if err == nil || !strings.Contains(err.Error(), tc.want) {
+			t.Fatalf("clear %#v err = %v, want %q", tc.params, err, tc.want)
+		}
+	}
+}

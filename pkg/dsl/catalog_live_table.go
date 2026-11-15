@@ -25,7 +25,7 @@ func liveTableActionSpecs() []ActionSpec {
 			{Name: "params.columns", Kind: FieldKindArray, Label: "Columns", Widget: FieldWidgetColumns, Doc: "Distinct static column identifiers. Required for column operations."},
 			{Name: "params.values", Kind: FieldKindObject, Label: "Values", Widget: FieldWidgetValues, Doc: "Column-to-string values. Missing keys remain absent; empty strings remain present. Managed secrets are prohibited."},
 			{Name: "params.expected", Kind: FieldKindObject, Label: "Only when the row has", Widget: FieldWidgetValues, Doc: "Expected column values for supported conditional operations."},
-			{Name: "params.expected_version", Kind: FieldKindString, Label: "Expected version", Widget: FieldWidgetOutputRef, OutputKind: "record_version", Doc: "Required native update version as a positive decimal string or template."},
+			{Name: "params.expected_version", Kind: FieldKindString, Label: "Expected version", Widget: FieldWidgetOutputRef, OutputKind: "record_version", Doc: "Required native update or clear version as a positive decimal string or template."},
 			{Name: "params.delta", Kind: FieldKindInt64, Label: "Add", Widget: FieldWidgetInt64, Placeholder: "1", Doc: "Signed 64-bit increment, as a number or a decimal string; overflow and nonnumeric cells fail."},
 			{Name: "params.lease_ref", Kind: FieldKindString, Label: "Lease", Widget: FieldWidgetOutputRef, OutputKind: "lease", Doc: "Private lease reference created by an earlier lease action's result_prefix. Tokens are never exposed as variables."},
 			{Name: "params.lease_ms", Kind: FieldKindInt, Maximum: 300000, Label: "Lease for", Widget: FieldWidgetDurationMS, Advanced: true, Doc: "Lease/renew duration, at most 300000 ms; zero uses the admitted binding duration."},
@@ -93,9 +93,9 @@ func liveTableVariants() []ActionVariant {
 		},
 		{
 			Value: "clear", Label: "Clear cells in a row", Group: "Change", Mutates: true,
-			Summary:  "Removes the given cells (or all of them) from the row at a position.",
-			Required: []string{"params.position"},
-			Allowed:  allowed("params.position", "params.columns", "params.expected", "params.on_condition"),
+			Summary: "Blanks the given cells (or every cell) of a row, if it still has the version (or, by position, the cells) you expect. The cells stay in the row with empty values.",
+			Choices: [][]string{{"params.record_id", "params.expected_version"}, {"params.position"}},
+			Allowed: allowed("params.record_id", "params.position", "params.columns", "params.expected", "params.expected_version", "params.on_condition"),
 		},
 		{
 			Value: "pop", Label: "Remove the next row", Group: "Take work", Mutates: true,

@@ -261,6 +261,13 @@ describe('a scenario draft built from imported scripts', () => {
     const draft = scenarioAuthoringDraftFromScripts('project-a', 'Users', [{ id: 's1', name: 'Get user' }, { id: 's2', name: 'Get user' }, { id: 's3', name: 'get user' }])
     expect(draft.form.groups.map(group => group.name)).toEqual(['Get user', 'Get user (#2)', 'get user (#3)'])
   })
+
+  it('keeps a read-only binding that takes each row once through a checkpoint', () => {
+    const value = draft()
+    value.form.data_pools = [{ pool_id: 'pool', alias: 'vouchers', access_mode: 'read_only', selection_strategy: 'pop' }]
+    saveScenarioAuthoringDraft(value)
+    expect(readScenarioDraftCheckpoint('project-a')?.form.data_pools).toEqual([{ pool_id: 'pool', alias: 'vouchers', access_mode: 'read_only', selection_strategy: 'pop' }])
+  })
 })
 
 interface DraftCredentialRow { name: string, row: Record<string, unknown>, path: string, reference?: Record<string, unknown> }

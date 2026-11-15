@@ -284,3 +284,96 @@ func assertLoadModelValidationItem(t *testing.T, items []LoadModelValidationItem
 	}
 	t.Fatalf("items = %#v, want dimension %q with status %q", items, dimension, status)
 }
+
+func TestValidateScenarioLoadModelReportsReplacedSourceAndColumnGap(t *testing.T) {
+	store, err := storage.NewSQLiteStore(t.TempDir() + "/apexload.db")
+	if err != nil {
+		t.Fatalf("NewSQLiteStore: %v", err)
+	}
+	defer store.Close()
+
+	now := time.Now().UTC()
+	if err := store.SaveDataPool(&storage.SharedDataPool{
+		ID:        "pool-users",
+		Name:      "Users",
+		Columns:   []string{"id"},
+		CreatedAt: now,
+		UpdatedAt: now,
+	}); err != nil {
+		t.Fatalf("SaveDataPool: %v", err)
+	}
+	if err := store.SaveDataPoolRow(&storage.SharedDataPoolRow{
+		ID:        "row-1",
+		PoolID:    "pool-users",
+		Data:      map[string]string{"id": "1"},
+		CreatedAt: now,
+		UpdatedAt: now,
+	}); err != nil {
+		t.Fatalf("SaveDataPoolRow: %v", err)
+	}
+
+	server := NewServer(ServerConfig{Store: store, MaxConcurrent: 2, Addr: ":8080"})
+	server.runner.StoreScript(&dsl.Script{
+		ID:       "script-replace-col-gap",
+		Name:     "Users Reader",
+		Protocol: "http",
+		Version:  "1.0.0",
+		DataSources: []dsl.DataSource{{
+			Name:           "users",
+			Type:           "csv",
+			FirstRowHeader: true,
+			InlineData:     "email\nx@example.test\n",
+		}},
+		Actions: []dsl.Action{{Name: "Open", Type: "GET", Target: "/?e={{data.users.email}}"}},
+	})
+
+	req := CreateScenarioRequest{
+		Name:     "Column gap validation",
+		Duration: "1m",
+		DataPools: []storage.ScenarioDataPoolBinding{{
+			PoolID:            "pool-users",
+			Alias:             "users",
+			AccessMode:        "read_only",
+			SelectionStrategy: "sequential",
+		}},
+		Groups: []CreateGroupEntry{{Name: "buyers", ScriptID: "script-replace-col-gap", VUsers: 1}},
+	}
+	report, err := server.runner.ValidateScenarioLoadModel(req)
+	if err != nil {
+		t.Fatalf("ValidateScenarioLoadModel: %v", err)
+	}
+	var foundBlocked bool
+	for _, item := range report.Items {
+		if item.Dimension == "data_source_fit" && item.Status == "blocked" && strings.Contains(item.Summary, `replaces script data source "users" but has no column "email"`) {
+			foundBlocked = true
+		}
+		if strings.Contains(item.Summary, "duplicate data source") || strings.Contains(item.Summary, "duplicate name") {
+			t.Fatalf("unexpected duplicate data source item: %#v", item)
+		}
+	}
+	if !foundBlocked {
+		t.Fatalf("report items = %#v, want blocked data_source_fit item for missing column", report.Items)
+	}
+
+	if err := store.SaveDataPoolRow(&storage.SharedDataPoolRow{
+		ID:        "row-2",
+		PoolID:    "pool-users",
+		Data:      map[string]string{"id": "2", "email": "b@example.test"},
+		CreatedAt: now,
+		UpdatedAt: now,
+	}); err != nil {
+		t.Fatalf("SaveDataPoolRow second row: %v", err)
+	}
+	reportAfter, err := server.runner.ValidateScenarioLoadModel(req)
+	if err != nil {
+		t.Fatalf("ValidateScenarioLoadModel after adding column: %v", err)
+	}
+	for _, item := range reportAfter.Items {
+		if item.Dimension == "data_source_fit" && item.Status == "blocked" {
+			t.Fatalf("unexpected blocked data_source_fit item after adding column: %#v", item)
+		}
+		if strings.Contains(item.Summary, "duplicate data source") || strings.Contains(item.Summary, "duplicate name") {
+			t.Fatalf("unexpected duplicate data source item after adding column: %#v", item)
+		}
+	}
+}

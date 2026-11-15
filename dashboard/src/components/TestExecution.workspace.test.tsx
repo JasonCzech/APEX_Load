@@ -18,6 +18,7 @@ vi.mock('../hooks/apiClient', async importOriginal => ({ ...await importOriginal
 
 vi.mock('./TestExecutionRunState', () => ({ default: () => <div>Run State Content</div> }))
 vi.mock('./TestExecutionInfrastructure', () => ({ default: () => <div>Infrastructure Content</div> }))
+vi.mock('./TestExecutionInputsCard', () => ({ default: () => <div>Run Inputs Content</div> }))
 vi.mock('./TestExecutionManifestCard', () => ({ default: ({ compact }: { compact?: boolean }) => <div>Configuration Content {compact ? 'compact' : 'full'}</div> }))
 vi.mock('./TestExecutionCharts', () => ({ default: () => <div>Diagnostics Graphs Content</div> }))
 vi.mock('./TestExecutionStatusPanels', () => ({ default: () => <div>Telemetry Capacity Content</div> }))
@@ -101,6 +102,7 @@ describe('TestExecution advanced details', () => {
     expect(container.textContent).toContain('Telemetry Capacity Content')
     await clickTab('Configuration')
     expect(container.textContent).toContain('Configuration Content compact')
+    expect(container.textContent).toContain('Run Inputs Content')
     await clickTab('Infrastructure')
     expect(container.textContent).toContain('Infrastructure Content')
   })
@@ -203,6 +205,41 @@ describe('TestExecution advanced details', () => {
     expect(conditionLabels?.textContent).toContain('boundary_unscored')
     expect(conditionLabels?.textContent).toContain('source_gap')
     expect(conditionLabels?.textContent).toContain('overload_shed')
+  })
+
+  it('default configuration tab includes the inputs card', async () => {
+    await render()
+    await clickTab('Configuration')
+    const content = container.textContent || ''
+    expect(content).toContain('Configuration Content compact')
+    expect(content).toContain('Run Inputs Content')
+    expect(content.indexOf('Configuration Content compact')).toBeLessThan(content.indexOf('Run Inputs Content'))
+
+    // Even when an older stored workspace profile lacks run-inputs, Configuration renders it after test-manifest.
+    await act(async () => root.unmount())
+    root = createRoot(container)
+    window.localStorage.setItem(
+      'apexload.execution.workspaceProfiles.v1',
+      JSON.stringify([
+        {
+          id: 'default',
+          name: 'Advanced run details',
+          activeTabId: 'configuration',
+          tabs: [
+            { id: 'overview', label: 'Run state', cardIds: ['run-state'] },
+            { id: 'diagnostics', label: 'Diagnostics', cardIds: ['runtime-graphs', 'connection-health', 'status-panels'] },
+            { id: 'configuration', label: 'Configuration', cardIds: ['test-manifest'] },
+            { id: 'infrastructure', label: 'Infrastructure', cardIds: ['infrastructure'] },
+          ],
+          unassignedCardIds: [],
+        },
+      ]),
+    )
+    await render()
+    await clickTab('Configuration')
+    const migrated = container.textContent || ''
+    expect(migrated).toContain('Run Inputs Content')
+    expect(migrated.indexOf('Configuration Content compact')).toBeLessThan(migrated.indexOf('Run Inputs Content'))
   })
 
   async function render(props: Partial<Parameters<typeof TestExecution>[0]> = {}) {

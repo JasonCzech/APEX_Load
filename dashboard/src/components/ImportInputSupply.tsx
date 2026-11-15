@@ -1,6 +1,7 @@
+import { useState } from 'react'
 import type { SharedDataPool } from '../types/dataPools'
 import { brunoInputBindingComplete, type BrunoInputBinding as ImportInputBinding } from './brunoReviewState'
-import { aliasForPool, dataPoolColumnNames } from './scenarioDataBindingModel'
+import { aliasForPool, dataPoolColumnNames, poolForImportAlias } from './scenarioDataBindingModel'
 import './ImportInputSupply.css'
 
 // How a re-import's earlier scripts supplied an input.
@@ -41,13 +42,15 @@ export default function ImportInputSupply({ variable, value, binding, previous, 
   onMode: (mode: SupplyMode) => void
   onBinding: (binding: ImportInputBinding) => void
 }) {
+  // The pool picked in this form: undefined until the user picks, '' for "name the alias and column myself".
+  const [poolChoice, setPoolChoice] = useState<string | undefined>(undefined)
   const mode: SupplyMode = binding?.mode ?? 'value'
   const secretReference = binding?.mode === 'secret' ? `{{secret.${binding.secret || 'NAME'}}}` : ''
   // A name the project already holds sends that secret's value; the earlier
   // import of these scripts choosing it is the operator's own choice.
   const readsExistingSecret = binding?.mode === 'secret' && !!binding.secret && projectSecrets.includes(binding.secret)
     && previous?.reference !== secretReference
-  const pool = binding?.mode === 'data' ? pools.find(item => aliasForPool(item.name, []) === binding.alias) : undefined
+  const pool = binding?.mode === 'data' ? poolForImportAlias(pools, binding.alias, binding.column, poolChoice) : undefined
   const fromLastImport = previous && (previous.mode === 'value'
     ? previous.value === value && mode === 'value'
     : previous.mode === mode && previous.alias === binding?.alias && previous.column === binding?.column && previous.generator === binding?.generator
@@ -73,6 +76,7 @@ export default function ImportInputSupply({ variable, value, binding, previous, 
     {mode === 'data' && binding && <>
       <label>Data pool for {variable}
         <select disabled={disabled} value={pool?.id || ''} onChange={event => {
+          setPoolChoice(event.target.value)
           const chosen = pools.find(item => item.id === event.target.value)
           onBinding(chosen
             ? { mode: 'data', alias: aliasForPool(chosen.name, []), column: dataPoolColumnNames(chosen)[0] || '' }
@@ -89,10 +93,10 @@ export default function ImportInputSupply({ variable, value, binding, previous, 
           </select>
         </label>
         : <>
-          <label>Alias for {variable}<input disabled={disabled} value={binding.alias || ''} onChange={event => onBinding({ ...binding, alias: event.target.value.trim() })} /></label>
+          <label>Alias for {variable}<input disabled={disabled} value={binding.alias || ''} onChange={event => { setPoolChoice(''); onBinding({ ...binding, alias: event.target.value.trim() }) }} /></label>
           <label>Column for {variable}<input disabled={disabled} value={binding.column || ''} onChange={event => onBinding({ ...binding, column: event.target.value.trim() })} /></label>
         </>}
-      <small>Reads <code>{`{{data.${binding.alias || 'alias'}.${binding.column || 'column'}}}`}</code>. Bind the alias to a pool in the scenario&apos;s Data step.</small>
+      <small>Reads <code>{`{{data.${binding.alias || 'alias'}.${binding.column || 'column'}}}`}</code>. Bind the alias to a data pool in the scenario&apos;s Data step.</small>
     </>}
     {mode === 'generated' && binding && <>
       <label>Generate for {variable}

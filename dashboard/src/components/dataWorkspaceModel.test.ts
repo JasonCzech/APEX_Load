@@ -1,0 +1,197 @@
+import { describe, expect, it } from 'vitest'
+import type { ScriptDefinition } from '../types/scripts'
+import { scriptDataUsage } from './scriptDataUsageModel'
+import {
+  buildDataWorkspaceNav,
+  filterDataWorkspaceNav,
+  forEachSourceOptions,
+  resolveDataWorkspaceSelection,
+  sharedDataUsage,
+} from './dataWorkspaceModel'
+
+const baseScript: ScriptDefinition = {
+  name: 'workspace-model-test',
+  version: '1',
+  protocol: 'http',
+  config: { base_url: 'https://example.test' },
+  data_sources: [
+    {
+      name: 'users',
+      type: 'csv',
+      strategy: 'sequential',
+      delimiter: 'comma',
+      first_row_header: true,
+      inline_data: 'username,role\nalice,admin\nbob,viewer',
+    },
+    {
+      name: 'payload',
+      type: 'file',
+      strategy: 'sequential',
+      first_row_header: false,
+      file_name: 'payload.bin',
+    },
+  ],
+  parameters: [
+    { name: 'user', type: 'file', data_source: 'users', column: 'username' },
+    { name: 'orphan', type: 'file', data_source: 'missing_ds', column: 'id' },
+    { name: 'req_id', type: 'uuid' },
+  ],
+  actions: [
+    { name: 'Lookup', type: 'http', target: '/users/{{data.users.username}}' },
+    { name: 'TakeWork', type: 'live_table', params: { alias: 'work', operation: 'pop' }, target: '' },
+    { name: 'ReadOrders', type: 'http', target: '/orders/{{data.orders.id}}' },
+  ],
+}
+
+describe('dataWorkspaceModel', () => {
+  it('filters sharedDataUsage to aliases not supplied by script or using live-table steps', () => {
+    const allUsage = scriptDataUsage(baseScript)
+    const shared = sharedDataUsage(allUsage)
+    expect(shared.map(item => item.alias)).toEqual(['work', 'orders'])
+
+    const withTableOnSupplied = scriptDataUsage({
+      ...baseScript,
+      actions: [
+        ...baseScript.actions,
+        { name: 'PushUser', type: 'live_table', params: { alias: 'users', operation: 'push' }, target: '' },
+      ],
+    })
+    expect(sharedDataUsage(withTableOnSupplied).map(item => item.alias)).toEqual(['work', 'users', 'orders'])
+  })
+
+  it('builds counts and missing dataset, unreviewed raw changes, and unbound alias badges', () => {
+    const shared = sharedDataUsage(scriptDataUsage(baseScript))
+    const nav = buildDataWorkspaceNav({
+      script: baseScript,
+      sharedUsage: shared,
+      unreviewedRawDatasets: new Set([0]),
+      unboundAliases: new Set(['orders']),
+    })
+
+    expect(nav.counts).toEqual({ parameters: 3, datasets: 2, shared: 2 })
+    expect(nav.parameters[0].badge).toBeUndefined()
+    expect(nav.parameters[0].subtitle).toBe('file · 0 references · users · username')
+    expect(nav.parameters[1].badge).toBe('Missing dataset')
+    expect(nav.parameters[2].subtitle).toBe('uuid · 0 references')
+    expect(nav.datasets[0].badge).toBe('Unreviewed raw changes')
+    expect(nav.datasets[1].badge).toBeUndefined()
+    expect(nav.shared.find(item => item.alias === 'orders')?.badge).toBe('Not bound')
+    expect(nav.shared.find(item => item.alias === 'orders')?.subtitle).toBe('Read each iteration · 1 col')
+    expect(nav.shared.find(item => item.alias === 'work')?.badge).toBeUndefined()
+    expect(nav.shared.find(item => item.alias === 'work')?.subtitle).toBe('Live table · pop')
+  })
+
+  it('includes reference count on parameters and binding mismatch + also-a-dataset badges case-insensitively', () => {
+    const withRefs: ScriptDefinition = {
+      ...baseScript,
+      actions: [
+        ...baseScript.actions,
+        { name: 'Call', type: 'http', target: '/hello?u={{param.user}}&r={{param.req_id}}&r2={{param.req_id}}' },
+        { name: 'PushUser', type: 'live_table', params: { alias: 'users', operation: 'push' }, target: '' },
+      ],
+    }
+    const shared = sharedDataUsage(scriptDataUsage(withRefs))
+    const nav = buildDataWorkspaceNav({
+      script: withRefs,
+      sharedUsage: shared,
+      unboundAliases: new Set(['ORDERS']),
+      mismatchAliases: new Set(['USERS', 'work']),
+    })
+
+    expect(nav.parameters[0].subtitle).toBe('file · 1 reference · users · username')
+    expect(nav.parameters[2].subtitle).toBe('uuid · 2 references')
+
+    const usersNav = nav.shared.find(item => item.alias === 'users')
+    expect(usersNav?.badges).toEqual(['Binding mismatch', 'Also a dataset in this script'])
+    expect(usersNav?.badgeTone).toBe('warning')
+    expect(nav.shared.find(item => item.alias === 'orders')?.badge).toBe('Not bound')
+    expect(nav.shared.find(item => item.alias === 'work')?.badge).toBe('Binding mismatch')
+  })
+
+  it('filters sections case-insensitively across labels, subtitles, and badges', () => {
+    const shared = sharedDataUsage(scriptDataUsage(baseScript))
+    const nav = buildDataWorkspaceNav({
+      script: baseScript,
+      sharedUsage: shared,
+      unboundAliases: new Set(['orders']),
+    })
+
+    const filtered = filterDataWorkspaceNav(nav, 'not bound')
+    expect(filtered.parameters).toHaveLength(0)
+    expect(filtered.datasets).toHaveLength(0)
+    expect(filtered.shared.map(item => item.alias)).toEqual(['orders'])
+    expect(filtered.counts).toEqual({ parameters: 0, datasets: 0, shared: 1 })
+  })
+
+  it('resolves workspace selections when items are removed or empty', () => {
+    const shared = sharedDataUsage(scriptDataUsage(baseScript))
+    const nav = buildDataWorkspaceNav({ script: baseScript, sharedUsage: shared })
+
+    expect(
+      resolveDataWorkspaceSelection(
+        { section: 'datasets', parameterIndex: 10, datasetIndex: 5, sharedAlias: 'missing' },
+        nav,
+      ),
+    ).toEqual({ section: 'datasets', parameterIndex: 0, datasetIndex: 0, sharedAlias: 'work' })
+
+    const sharedOnlyNav = buildDataWorkspaceNav({
+      script: { ...baseScript, parameters: [], data_sources: [] },
+      sharedUsage: shared,
+    })
+    expect(
+      resolveDataWorkspaceSelection(
+        { section: 'parameters', parameterIndex: null, datasetIndex: null, sharedAlias: null },
+        sharedOnlyNav,
+        { preferNonEmpty: true },
+      ),
+    ).toEqual({ section: 'shared', parameterIndex: null, datasetIndex: null, sharedAlias: 'work' })
+
+    const emptyNav = buildDataWorkspaceNav({
+      script: { ...baseScript, parameters: [], data_sources: [] },
+      sharedUsage: [],
+    })
+    expect(
+      resolveDataWorkspaceSelection(
+        { section: 'parameters', parameterIndex: 0, datasetIndex: 0, sharedAlias: 'orders' },
+        emptyNav,
+      ),
+    ).toEqual({ section: 'parameters', parameterIndex: null, datasetIndex: null, sharedAlias: null })
+
+    const multiShared = sharedDataUsage(
+      scriptDataUsage({
+        ...baseScript,
+        actions: [{ name: 'Use both', type: 'http', target: '/{{data.jobs.id}}/{{data.orders.id}}' }],
+      }),
+    )
+    const multiSharedNav = buildDataWorkspaceNav({
+      script: { ...baseScript, actions: [{ name: 'Use both', type: 'http', target: '/{{data.jobs.id}}/{{data.orders.id}}' }] },
+      sharedUsage: multiShared,
+    })
+    expect(
+      resolveDataWorkspaceSelection(
+        { section: 'shared', parameterIndex: 0, datasetIndex: 0, sharedAlias: 'ORDERS' },
+        multiSharedNav,
+      ),
+    ).toEqual({ section: 'shared', parameterIndex: 0, datasetIndex: 0, sharedAlias: 'orders' })
+  })
+
+  it('collects forEachSourceOptions excluding file assets and live-table aliases, deduplicating case-insensitively, and grouping dataset vs shared', () => {
+    const mixedScript: ScriptDefinition = {
+      ...baseScript,
+      data_sources: [
+        { name: 'Users', type: 'csv', strategy: 'sequential', first_row_header: true },
+        { name: 'cert_pem', type: 'file', strategy: 'sequential', first_row_header: false },
+      ],
+      actions: [
+        { name: 'Lookup', type: 'http', target: '/u/{{data.users.name}}/{{data.cert_pem.content}}/{{data.orders.id}}/{{data.jobs.id}}' },
+        { name: 'Lease', type: 'live_table', target: '', params: { alias: 'jobs', operation: 'lease' } },
+        { name: 'Push', type: 'live_table', target: '', params: { alias: 'queue_out', operation: 'push', values: { id: '1' } } },
+      ],
+    }
+    const usage = scriptDataUsage(mixedScript)
+    expect(forEachSourceOptions(mixedScript, usage)).toEqual([
+      { name: 'Users', group: 'dataset', label: 'Users', columns: [] },
+      { name: 'orders', group: 'shared', label: 'orders', columns: ['id'] },
+    ])
+  })
+})

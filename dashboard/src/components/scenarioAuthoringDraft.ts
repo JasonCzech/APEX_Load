@@ -328,7 +328,7 @@ export function parseScenarioDraftCheckpoint(parsed: unknown, project: string): 
       }, ...retained.slice(1)] : retained.slice(1)
     }
     for (const name of ['data_pool_id','data_pool_alias','data_pool_access_mode','data_pool_selection_strategy']) delete f[name]
-    if (f.data_pools !== undefined && (!Array.isArray(f.data_pools) || !f.data_pools.every(binding => record(binding) && typeof binding.pool_id === 'string' && typeof binding.alias === 'string' && (binding.access_mode === 'live' ? ['manual', 'next', 'pop', 'lease'] : ['sequential', 'random', 'unique']).includes(String(binding.selection_strategy))))) return null
+    if (f.data_pools !== undefined && (!Array.isArray(f.data_pools) || !f.data_pools.every(binding => record(binding) && typeof binding.pool_id === 'string' && typeof binding.alias === 'string' && (binding.access_mode === 'live' ? ['manual', 'next', 'pop', 'lease'] : ['sequential', 'random', 'unique', 'pop']).includes(String(binding.selection_strategy))))) return null
     if (['runtime_settings', 'goal_config', 'traffic_profile', 'joint_evidence', 'assignment'].some(name => f[name] !== undefined && !record(f[name]))) return null
     // A joint evidence projection the builder could not edit is not a usable draft.
     const joint = f.joint_evidence

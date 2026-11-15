@@ -17,6 +17,7 @@ import {
   switchOperation,
 } from './catalogActionFormModel'
 import { LIVE_TABLE_SPEC } from './catalogActionFormFixture'
+import type { AliasBinding } from './useScriptScenarioBindings'
 
 const action = (raw: Record<string, unknown>) => ({ name: 'step', target: '', ...raw }) as unknown as ScriptActionDefinition
 const liveTable = (params: Record<string, unknown>) => action({ type: 'live_table', params })
@@ -117,6 +118,43 @@ describe('liveTableFormContext', () => {
       record_version: ['{{var.job.record_version}}', '{{var.row.record_version}}', '{{var.added.record_version}}'],
       lease: ['job'],
     })
+  })
+
+  it('offers {{data.<alias>.record_id}} and record_version for live non-manual native queues and omits manual or vts_columns', () => {
+    const script = {
+      name: 's',
+      protocol: 'http',
+      config: {},
+      init: [],
+      actions: [
+        { name: 'useWork', type: 'GET', target: '/{{data.work.id}}' },
+        { name: 'useManual', type: 'GET', target: '/{{data.manualq.id}}' },
+        { name: 'useShared', type: 'GET', target: '/{{data.shared.id}}' },
+        { name: 'useUnlinked', type: 'GET', target: '/{{data.unlinked.id}}' },
+        { name: 'clearUnlinked', type: 'live_table', params: { alias: 'unlinked', operation: 'clear', record_id: '{{data.unlinked.record_id}}' } },
+        { name: 'target', type: 'live_table', params: { alias: 'work', operation: 'update' } },
+      ],
+      teardown: [],
+    } as unknown as ScriptDefinition
+    const makeBinding = (alias: string, selection_strategy: string, kind?: 'native_queue' | 'vts_columns'): AliasBinding => ({
+      scenarioId: 'sc-1',
+      scenarioName: 'Demo',
+      choice: 'run',
+      kind,
+      binding: {
+        alias,
+        pool_id: 'pool-1',
+        selection_strategy,
+      } as AliasBinding['binding'],
+    })
+    const bindings = new Map<string, AliasBinding[]>([
+      ['work', [makeBinding('work', 'next', 'native_queue')]],
+      ['manualq', [makeBinding('manualq', 'manual', 'native_queue')]],
+      ['shared', [makeBinding('shared', 'pop', 'vts_columns')]],
+    ])
+    const context = liveTableFormContext(script, { phase: 'action', position: 'before', anchor: { phase: 'action', actionIndex: 5 } }, bindings)
+    expect(context.outputs.record_id).toEqual(['{{data.unlinked.record_id}}', '{{data.work.record_id}}'])
+    expect(context.outputs.record_version).toEqual(['{{data.unlinked.record_version}}', '{{data.work.record_version}}'])
   })
 })
 

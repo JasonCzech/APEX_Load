@@ -5,7 +5,7 @@ import { metricHeader } from '../metricLabels'
 import './LiveTables.css'
 
 export function LiveTableFinalizationOutcome({ finalization, mode }: { finalization: RunArchiveLiveTableSummary['finalization']; mode?: string }) {
-  if (finalization?.state === 'pending' && finalization.reason === 'output_limits') return <span> Final output exceeds data-pool execution limits. Export it and reduce its size before importing it into a pool.</span>
+  if (finalization?.state === 'pending' && finalization.reason === 'output_limits') return <span> Final output exceeds data-pool execution limits. Export it and reduce its size before importing it into a data pool.</span>
   if (finalization?.state === 'pending' && finalization.reason === 'reconciliation_required') return <span> Finalization was not recorded. Review the retained output before saving it as a new data pool.</span>
   if (finalization?.state !== 'complete' || !finalization.output_pool_id) return null
   const completedMode = finalization.mode || mode
@@ -42,7 +42,7 @@ export default function LiveTableReportSummary({ tables, projectTables, projectI
     <p>Retained metadata and finalization outcomes. Row values and lease capabilities are excluded.</p>
     <ProjectLiveTableReferences tables={projectTables} projectId={projectId} />
     {tables?.map(table => <article key={table.table_id}><h3>{table.alias}</h3>
-      <p>{table.profile === 'native_queue' ? 'Native work queue' : table.profile === 'vts_columns' ? 'Shared columns' : table.profile} · {table.durability === 'durable' ? 'Durable recovery' : 'Memory only'} · {table.state} · Revision {table.state === 'unavailable' ? 'Unknown' : table.revision} · End policy: {({ discard: 'Discard runtime changes', save_as_new: 'Save as a new data pool', write_back: 'Write back to the source pool' } as Record<string, string>)[table.end_mode] || table.end_mode}</p>
+      <p>{table.profile === 'native_queue' ? 'Work queue' : table.profile === 'vts_columns' ? 'Shared columns' : table.profile} · {table.durability === 'durable' ? 'Durable recovery' : 'Memory only'} · {table.state} · Revision {table.state === 'unavailable' ? 'Unknown' : table.revision} · End policy: {({ discard: 'Discard runtime changes', save_as_new: 'Save as a new data pool', write_back: 'Write back to the source data pool' } as Record<string, string>)[table.end_mode] || table.end_mode}</p>
       <p>Lease redeliveries: {table.counts?.redeliveries ?? 'Not recorded'}.</p>
       <div className="data-table"><table className="report-table"><caption>Record reconciliation for {table.alias}</caption><thead><tr>{['Seeded', 'Added', 'Available', 'Leased', 'Acknowledged', 'Removed', 'Quarantined', 'Discarded', 'Delivery attempts'].map(label => <th key={label} scope="col">{label}</th>)}</tr></thead>
         <tbody><tr>{(['seeded', 'pushed', 'available', 'leased', 'acknowledged', 'popped', 'quarantined', 'discarded', 'delivery_attempts'] as const).map(key => <td key={key}>{table.state === 'unavailable' ? 'Unknown' : table.counts?.[key] ?? 'Unknown'}</td>)}</tr></tbody>

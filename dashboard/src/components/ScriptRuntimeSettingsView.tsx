@@ -108,6 +108,7 @@ export interface ScriptRuntimeSettingsViewProps {
   canEditProtocol?: boolean
   draftScope?: string
   onSave?: () => void
+  onOpenDataAlias?: (alias: string) => void
   onAddHTTPRuntimeAction?: (type: HTTPRuntimeActionType) => void
   onSelectHTTPTransportTab: (tab: HTTPTransportTabId) => void
   onSelectSection: (section: RuntimeSettingsSectionId) => void
@@ -118,6 +119,12 @@ export interface ScriptRuntimeSettingsViewProps {
   saveTitle?: string
   saving?: boolean
   script: ScriptDefinition
+  /** Show the script's settings without changing them (Debug). */
+  readOnly?: boolean
+}
+
+function ReadOnlyFieldset({ readOnly, children }: { readOnly: boolean; children: ReactNode }) {
+  return readOnly ? <fieldset disabled className="runtime-readonly-fieldset">{children}</fieldset> : <>{children}</>
 }
 
 export function ScriptRuntimeSettingsView({
@@ -131,6 +138,7 @@ export function ScriptRuntimeSettingsView({
   canEditProtocol = false,
   draftScope,
   onSave = () => {},
+  onOpenDataAlias,
   onAddHTTPRuntimeAction,
   onSelectHTTPTransportTab,
   onSelectSection,
@@ -141,6 +149,7 @@ export function ScriptRuntimeSettingsView({
   saveTitle,
   saving = false,
   script,
+  readOnly = false,
 }: ScriptRuntimeSettingsViewProps) {
   // One search box (the canonical rail's) filters both the group pills and the
   // section list below them.
@@ -175,6 +184,7 @@ export function ScriptRuntimeSettingsView({
   const selectRuntimeSettingsSection = onSelectSection
   const setActiveHTTPTransportTab = onSelectHTTPTransportTab
   const updateField = (path: string, value: unknown) => {
+    if (readOnly) return
     if (onUpdateField) {
       onUpdateField(path, value)
       return
@@ -185,6 +195,7 @@ export function ScriptRuntimeSettingsView({
     }
   }
   const updateProtocol = (protocol: string) => {
+    if (readOnly) return
     if (onUpdateProtocol) {
       onUpdateProtocol(protocol)
       return
@@ -306,7 +317,7 @@ export function ScriptRuntimeSettingsView({
     const renderSection = (section: RuntimeSettingsSectionId): ReactNode => {
       switch (section) {
         case 'script_config':
-          return <ScriptConfigRuntimeSection {...sectionProps} canEditProtocol={canEditProtocol} onUpdateProtocol={updateProtocol} />
+          return <ScriptConfigRuntimeSection {...sectionProps} canEditProtocol={canEditProtocol} onUpdateProtocol={updateProtocol} onOpenDataAlias={onOpenDataAlias} />
         case 'imported_source':
           return (
             <ImportedSourceRuntimeSection
@@ -335,7 +346,7 @@ export function ScriptRuntimeSettingsView({
         case 'appium': return isAppiumScript ? <AppiumRuntimeSection {...sectionProps} /> : null
         case 'http':
           return isHttpTransportScript
-            ? <HttpTransportRuntimeSection {...sectionProps} httpTransportTabs={httpTabs} onAddHTTPRuntimeAction={onAddHTTPRuntimeAction} />
+            ? <HttpTransportRuntimeSection {...sectionProps} httpTransportTabs={httpTabs} onAddHTTPRuntimeAction={readOnly ? undefined : onAddHTTPRuntimeAction} />
             : null
         case 'browser_emulation':
           return supportsBrowserEmulation
@@ -379,9 +390,11 @@ export function ScriptRuntimeSettingsView({
             No settings in this group match. Clear the search or turn off Modified only.
           </p>
         )}
-        <CanonicalGroupFilterContext.Provider value={groupId}>
-          {sections.map(section => subsection(section, renderSection(section)))}
-        </CanonicalGroupFilterContext.Provider>
+        <ReadOnlyFieldset readOnly={readOnly}>
+          <CanonicalGroupFilterContext.Provider value={groupId}>
+            {sections.map(section => subsection(section, renderSection(section)))}
+          </CanonicalGroupFilterContext.Provider>
+        </ReadOnlyFieldset>
         {pointers.map(pointer => {
           const label = pointer.section === 'http' && pointer.httpTransportTab ? HTTP_TRANSPORT_PANEL_HEADINGS[pointer.httpTransportTab] : RUNTIME_SUBSECTION_HEADINGS[pointer.section]
           const home = getCanonicalRuntimeGroup(getCanonicalGroupForSection(pointer.section, pointer.httpTransportTab))
@@ -402,14 +415,14 @@ export function ScriptRuntimeSettingsView({
 
   const workspaceBody = (groupId: CanonicalRuntimeGroupId) => (
 <section className="center-document runtime-settings config-panel center-document-runtime" style={{ padding: 0 }} aria-label="Runtime settings">
-  {!hideSave && <div className="center-document-header runtime-settings-save-header">
+  {!(hideSave || readOnly) && <div className="center-document-header runtime-settings-save-header">
     <div className="runtime-settings-header-actions">
       <button type="button" className="btn btn-primary" onClick={handleSave} disabled={saveScriptDisabled} title={saveScriptTitle}>
         {saving ? 'Saving…' : 'Save Script'}
       </button>
     </div>
   </div>}
-  <RuntimeContextSummary script={script} debug={debugContext}>
+  <RuntimeContextSummary script={script} debug={debugContext} readOnly={readOnly}>
     <label className="checkbox-label runtime-settings-modified-toggle"><input type="checkbox" checked={modifiedOnly} onChange={event => setModifiedOnly(event.target.checked)} />Modified only</label>
   </RuntimeContextSummary>
   {ignoredSoapOnHttpNotice && (

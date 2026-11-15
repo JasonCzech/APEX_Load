@@ -138,9 +138,9 @@ export function scriptDataUsage(script: ScriptDefinition): DataAliasUsage[] {
       }
     }
   }
-  const sources = new Set((script.data_sources || []).map(source => source.name))
+  const sources = new Set((script.data_sources || []).map(source => source.name.trim().toLowerCase()))
   for (const usage of byAlias.values()) {
-    usage.suppliedByScript = sources.has(usage.alias)
+    usage.suppliedByScript = sources.has(usage.alias.trim().toLowerCase())
     const operations = [...usage.operations, ...usage.nativeOperations]
     usage.mutates = operations.some(operation => LIVE_TABLE_OPERATIONS[operation]?.mutates)
     usage.kinds = [...new Set(operations.map(operation => LIVE_TABLE_OPERATIONS[operation]?.kind).filter((kind): kind is LiveTableKind => Boolean(kind)))]

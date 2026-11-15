@@ -1,13 +1,19 @@
 package api
 
 import (
+	"bytes"
 	"encoding/json"
+	"fmt"
+	"net/http"
+	"net/http/httptest"
 	"os"
 	"path/filepath"
 	"strings"
 	"testing"
 	"time"
 
+	"github.com/jasonczech/apexload/pkg/dsl"
+	"github.com/jasonczech/apexload/pkg/scrub"
 	"github.com/jasonczech/apexload/pkg/storage"
 )
 
@@ -387,4 +393,416 @@ func containsWarning(warnings []string, fragment string) bool {
 		}
 	}
 	return false
+}
+
+func TestGetTestManifestIncludesLiveInputsAndReflectsPreStartPut(t *testing.T) {
+	server, _ := newRuntimeOverrideTestServer(t)
+	test := createQueuedGroupSettingsTest(t, server)
+
+	view, err := server.runner.GetTestGroupParametersView(test.ID, "Buyers")
+	if err != nil {
+		t.Fatalf("GetTestGroupParametersView: %v", err)
+	}
+	next := cloneScriptParameters(view.Parameters)
+	next[1].Selection = "sequential"
+	body, err := json.Marshal(map[string]any{
+		"expected_revision": view.Revision,
+		"parameters":        next,
+	})
+	if err != nil {
+		t.Fatalf("marshal PUT body: %v", err)
+	}
+	req := httptest.NewRequest(http.MethodPut, "/api/v1/tests/"+test.ID+"/groups/Buyers/parameters", bytes.NewReader(body))
+	req.Header.Set("Content-Type", "application/json")
+	rec := httptest.NewRecorder()
+	server.mux.ServeHTTP(rec, req)
+	if rec.Code != http.StatusOK {
+		t.Fatalf("PUT parameters = %d, body=%s", rec.Code, rec.Body.String())
+	}
+
+	manifest, err := server.runner.GetTestManifest(test.ID)
+	if err != nil {
+		t.Fatalf("GetTestManifest: %v", err)
+	}
+	if manifest.Inputs == nil || manifest.CurrentConfiguration.Inputs == nil {
+		t.Fatalf("expected live manifest and current_configuration inputs, got top=%v current=%v", manifest.Inputs, manifest.CurrentConfiguration.Inputs)
+	}
+	if len(manifest.Inputs.Groups) != 1 {
+		t.Fatalf("manifest.Inputs.Groups = %d, want 1", len(manifest.Inputs.Groups))
+	}
+	var region *EffectiveParameter
+	for i := range manifest.Inputs.Groups[0].Parameters {
+		if manifest.Inputs.Groups[0].Parameters[i].Name == "Region" {
+			region = &manifest.Inputs.Groups[0].Parameters[i]
+			break
+		}
+	}
+	if region == nil {
+		t.Fatalf("Region missing from manifest.Inputs.Groups[0].Parameters: %+v", manifest.Inputs.Groups[0].Parameters)
+	}
+	if region.Effective.Selection != "sequential" {
+		t.Fatalf("Region effective selection = %q, want sequential", region.Effective.Selection)
+	}
+	if region.OverriddenFields["selection"] != parameterPatchLayerRun {
+		t.Fatalf("Region OverriddenFields[selection] = %q, want run", region.OverriddenFields["selection"])
+	}
+}
+
+func TestGetTestManifestFreezesInitialInputsAfterStart(t *testing.T) {
+	store, err := storage.NewSQLiteStore(filepath.Join(t.TempDir(), "apexload.db"))
+	if err != nil {
+		t.Fatalf("NewSQLiteStore: %v", err)
+	}
+	defer store.Close()
+
+	runner := NewTestRunner(2, NewHub(), store)
+	now := time.Date(2026, 6, 8, 10, 0, 0, 0, time.UTC)
+	if err := store.SaveProject(&storage.Project{ID: "project-1", Name: "Project 1", CreatedAt: now, UpdatedAt: now}); err != nil {
+		t.Fatalf("SaveProject: %v", err)
+	}
+	script := &dsl.Script{
+		Parameters: []dsl.Parameter{{
+			Name:      "Region",
+			Type:      "list",
+			Values:    []string{"us-east", "eu-west"},
+			Selection: "random",
+		}},
+	}
+	test := &ManagedTest{
+		ID:          "test-frozen-inputs",
+		Name:        "Frozen Inputs",
+		Status:      "RUNNING",
+		ProjectID:   "project-1",
+		TotalVUsers: 5,
+		Duration:    time.Minute,
+		DurationStr: "1m0s",
+		CreatedAt:   now,
+		StartedAt:   &now,
+		Groups: []TestGroup{{
+			Name:       "Buyers",
+			ScriptID:   "script-1",
+			ScriptName: "Buyers Script",
+			Protocol:   "http",
+			VUsers:     5,
+			script:     script,
+			ParameterOverrideSources: map[string]map[string]string{
+				"Region": {"selection": parameterPatchLayerScenario},
+			},
+		}},
+	}
+	initialProv := buildRunArchiveProvenance(runner, test)
+	test.initialArchiveProvenance = &initialProv
+	saveStoredManifestTest(t, store, test)
+
+	// Simulate post-start mutation on the live ManagedTest.
+	test.Groups[0].script = cloneScriptWithParameters(script, []dsl.Parameter{{
+		Name:      "Region",
+		Type:      "list",
+		Values:    []string{"ap-south"},
+		Selection: "sequential",
+	}})
+	test.Groups[0].ParameterOverrideSources = map[string]map[string]string{
+		"Region": {"selection": parameterPatchLayerRun},
+	}
+
+	runner.mu.Lock()
+	runner.tests[test.ID] = test
+	runner.mu.Unlock()
+
+	manifest, err := runner.GetTestManifest(test.ID)
+	if err != nil {
+		t.Fatalf("GetTestManifest: %v", err)
+	}
+	if manifest.Inputs == nil || manifest.InitialConfiguration.Inputs == nil {
+		t.Fatalf("expected frozen inputs on manifest and initial configuration")
+	}
+	gotFrozen := manifest.Inputs.Groups[0].Parameters[0]
+	if gotFrozen.Effective.Selection != "random" || gotFrozen.OverriddenFields["selection"] != parameterPatchLayerScenario {
+		t.Fatalf("manifest.Inputs mutated after start: effective=%+v sources=%+v", gotFrozen.Effective, gotFrozen.OverriddenFields)
+	}
+	if gotInit := manifest.InitialConfiguration.Inputs.Groups[0].Parameters[0]; gotInit.Effective.Selection != "random" {
+		t.Fatalf("initial configuration inputs mutated after start: %+v", gotInit.Effective)
+	}
+	if gotCurrent := manifest.CurrentConfiguration.Inputs.Groups[0].Parameters[0]; gotCurrent.Effective.Selection != "sequential" {
+		t.Fatalf("current configuration selection = %q, want sequential", gotCurrent.Effective.Selection)
+	}
+}
+
+func TestMaskTestRunManifestRedactsAndBoundsInputs(t *testing.T) {
+	makeLargeSnapshot := func() *RunInputsSnapshot {
+		buildGroup := func(name string) EffectiveInputsGroup {
+			params := make([]EffectiveParameter, 0, maxManifestInputsParameters+15)
+			params = append(params, EffectiveParameter{
+				Name: "api_token",
+				Script: &dsl.Parameter{
+					Name:   "api_token",
+					Type:   "list",
+					Values: []string{"super-secret-value-123"},
+				},
+				Effective: dsl.Parameter{
+					Name:   "api_token",
+					Type:   "list",
+					Values: []string{"super-secret-value-123"},
+				},
+			})
+			params = append(params, EffectiveParameter{
+				Name: "auth_header",
+				Effective: dsl.Parameter{
+					Name:   "auth_header",
+					Type:   "list",
+					Values: []string{"Bearer topsecret.jwt.token"},
+				},
+			})
+			params = append(params, EffectiveParameter{
+				Name: "oversized",
+				Effective: dsl.Parameter{
+					Name:   "oversized",
+					Type:   "list",
+					Values: []string{strings.Repeat("x", maxManifestInlinePreviewLen+50)},
+				},
+			})
+			manyValues := make([]string, maxManifestParameterValues+30)
+			for i := range manyValues {
+				manyValues[i] = fmt.Sprintf("val-%02d", i)
+			}
+			params = append(params, EffectiveParameter{
+				Name: "many_values",
+				Effective: dsl.Parameter{
+					Name:   "many_values",
+					Type:   "list",
+					Values: manyValues,
+				},
+			})
+			for i := len(params); i < maxManifestInputsParameters+15; i++ {
+				params = append(params, EffectiveParameter{
+					Name: fmt.Sprintf("p_%03d", i),
+					Effective: dsl.Parameter{
+						Name: "p",
+						Type: "list",
+					},
+				})
+			}
+			dataNeeds := make([]EffectiveDataNeed, 0, maxManifestInputsDataNeeds+10)
+			for i := 0; i < maxManifestInputsDataNeeds+10; i++ {
+				dataNeeds = append(dataNeeds, EffectiveDataNeed{
+					Alias:  fmt.Sprintf("ds_%03d", i),
+					Source: "script",
+				})
+			}
+			return EffectiveInputsGroup{
+				Name:       name,
+				ScriptID:   "script-1",
+				Data:       dataNeeds,
+				Parameters: params,
+			}
+		}
+		return &RunInputsSnapshot{
+			Groups: []EffectiveInputsGroup{
+				buildGroup("Buyers"),
+				buildGroup("Sellers"),
+			},
+		}
+	}
+
+	bound := boundRunInputsSnapshot(makeLargeSnapshot())
+	if bound == nil || !bound.Truncated {
+		t.Fatalf("boundRunInputsSnapshot Truncated = %v, want true", bound)
+	}
+	if len(bound.Groups) != 2 {
+		t.Fatalf("len(bound.Groups) = %d, want 2", len(bound.Groups))
+	}
+	for gi, grp := range bound.Groups {
+		if len(grp.Parameters) != maxManifestInputsParameters {
+			t.Fatalf("bound.Groups[%d] len(Parameters)=%d, want %d", gi, len(grp.Parameters), maxManifestInputsParameters)
+		}
+		if len(grp.Data) != maxManifestInputsDataNeeds {
+			t.Fatalf("bound.Groups[%d] len(Data)=%d, want %d", gi, len(grp.Data), maxManifestInputsDataNeeds)
+		}
+		for pi, p := range grp.Parameters {
+			if p.Script != nil {
+				t.Fatalf("bound.Groups[%d].Parameters[%d].Script = %+v, want nil", gi, pi, p.Script)
+			}
+		}
+		if got := len(grp.Parameters[3].Effective.Values); got != maxManifestParameterValues {
+			t.Fatalf("bound.Groups[%d] many_values len=%d, want %d", gi, got, maxManifestParameterValues)
+		}
+		if got := len(grp.Parameters[2].Effective.Values[0]); got > maxManifestInlinePreviewLen {
+			t.Fatalf("bound.Groups[%d] oversized preview length=%d, want <= %d", gi, got, maxManifestInlinePreviewLen)
+		}
+	}
+
+	raw := &TestRunManifest{
+		TestID: "test-mask-bounds",
+		InitialConfiguration: TestRunManifestConfiguration{
+			Inputs: makeLargeSnapshot(),
+		},
+		CurrentConfiguration: TestRunManifestConfiguration{
+			Inputs: makeLargeSnapshot(),
+		},
+		Inputs: makeLargeSnapshot(),
+	}
+	masked := maskTestRunManifest(raw)
+
+	for _, snap := range []*RunInputsSnapshot{masked.Inputs, masked.InitialConfiguration.Inputs, masked.CurrentConfiguration.Inputs} {
+		if snap == nil {
+			t.Fatal("expected non-nil masked inputs snapshot")
+		}
+		if !snap.Truncated {
+			t.Fatalf("Truncated=%v, want true", snap.Truncated)
+		}
+		if len(snap.Groups) != 2 {
+			t.Fatalf("len(snap.Groups)=%d, want 2", len(snap.Groups))
+		}
+		for gi := range snap.Groups {
+			if len(snap.Groups[gi].Parameters) != maxManifestInputsParameters {
+				t.Fatalf("group[%d] len(Parameters)=%d, want %d", gi, len(snap.Groups[gi].Parameters), maxManifestInputsParameters)
+			}
+			if len(snap.Groups[gi].Data) != maxManifestInputsDataNeeds {
+				t.Fatalf("group[%d] len(Data)=%d, want %d", gi, len(snap.Groups[gi].Data), maxManifestInputsDataNeeds)
+			}
+			if got := snap.Groups[gi].Parameters[0].Effective.Values[0]; got != scrub.Redacted {
+				t.Fatalf("group[%d] api_token effective value = %q, want %q", gi, got, scrub.Redacted)
+			}
+			if snap.Groups[gi].Parameters[0].Script != nil {
+				t.Fatalf("group[%d] api_token script = %+v, want nil in masked manifest snapshot", gi, snap.Groups[gi].Parameters[0].Script)
+			}
+			if got := snap.Groups[gi].Parameters[1].Effective.Values[0]; got != scrub.Redacted {
+				t.Fatalf("group[%d] auth_header effective value = %q, want %q", gi, got, scrub.Redacted)
+			}
+			if got := len(snap.Groups[gi].Parameters[2].Effective.Values[0]); got > maxManifestInlinePreviewLen {
+				t.Fatalf("group[%d] oversized preview length = %d, want <= %d", gi, got, maxManifestInlinePreviewLen)
+			}
+			if got := len(snap.Groups[gi].Parameters[3].Effective.Values); got != maxManifestParameterValues {
+				t.Fatalf("group[%d] many_values len = %d, want %d", gi, got, maxManifestParameterValues)
+			}
+		}
+	}
+}
+
+func TestGetTestManifestLegacyNilScriptOmitsInputs(t *testing.T) {
+	store, err := storage.NewSQLiteStore(filepath.Join(t.TempDir(), "apexload.db"))
+	if err != nil {
+		t.Fatalf("NewSQLiteStore: %v", err)
+	}
+	defer store.Close()
+
+	runner := NewTestRunner(2, NewHub(), store)
+	completedAt := time.Date(2026, 6, 9, 12, 0, 0, 0, time.UTC)
+	if err := store.SaveProject(&storage.Project{ID: "project-1", Name: "Project 1", CreatedAt: completedAt, UpdatedAt: completedAt}); err != nil {
+		t.Fatalf("SaveProject: %v", err)
+	}
+	test := &ManagedTest{
+		ID:          "test-legacy-no-script",
+		Name:        "Legacy Run",
+		Status:      "COMPLETE",
+		ProjectID:   "project-1",
+		TotalVUsers: 10,
+		Duration:    time.Minute,
+		DurationStr: "1m0s",
+		CreatedAt:   completedAt.Add(-time.Minute),
+		EndedAt:     &completedAt,
+		Groups: []TestGroup{{
+			Name:       "Legacy",
+			ScriptID:   "script-legacy",
+			ScriptName: "Legacy Script",
+			Protocol:   "http",
+			VUsers:     10,
+		}},
+	}
+	saveStoredManifestTest(t, store, test)
+	runner.mu.Lock()
+	runner.tests[test.ID] = test
+	runner.mu.Unlock()
+
+	manifest, err := runner.GetTestManifest(test.ID)
+	if err != nil {
+		t.Fatalf("GetTestManifest: %v", err)
+	}
+	if manifest.Inputs != nil || manifest.CurrentConfiguration.Inputs != nil {
+		t.Fatalf("expected legacy nil-script manifest to omit inputs, got top=%+v current=%+v", manifest.Inputs, manifest.CurrentConfiguration.Inputs)
+	}
+	if containsWarning(manifest.Warnings, "inputs") {
+		t.Fatalf("unexpected inputs warning for legacy record: %+v", manifest.Warnings)
+	}
+	encoded, err := json.Marshal(manifest)
+	if err != nil {
+		t.Fatalf("json.Marshal(manifest): %v", err)
+	}
+	if strings.Contains(string(encoded), `"inputs"`) {
+		t.Fatalf("expected marshaled legacy manifest JSON to omit inputs key: %s", encoded)
+	}
+}
+
+func TestGetTestManifestAndProvenancePreserveFrozenInputsWhenScriptUnloaded(t *testing.T) {
+	store, err := storage.NewSQLiteStore(filepath.Join(t.TempDir(), "apexload.db"))
+	if err != nil {
+		t.Fatalf("NewSQLiteStore: %v", err)
+	}
+	defer store.Close()
+
+	runner := NewTestRunner(2, NewHub(), store)
+	completedAt := time.Date(2026, 6, 10, 9, 0, 0, 0, time.UTC)
+	if err := store.SaveProject(&storage.Project{ID: "project-1", Name: "Project 1", CreatedAt: completedAt, UpdatedAt: completedAt}); err != nil {
+		t.Fatalf("SaveProject: %v", err)
+	}
+	script := &dsl.Script{
+		Parameters: []dsl.Parameter{{
+			Name:      "Region",
+			Type:      "list",
+			Values:    []string{"us-east"},
+			Selection: "random",
+		}},
+	}
+	test := &ManagedTest{
+		ID:          "test-unloaded-script-preserves-inputs",
+		Name:        "Unloaded Script Run",
+		Status:      "COMPLETE",
+		ProjectID:   "project-1",
+		TotalVUsers: 5,
+		Duration:    time.Minute,
+		DurationStr: "1m0s",
+		CreatedAt:   completedAt.Add(-time.Minute),
+		StartedAt:   &completedAt,
+		EndedAt:     &completedAt,
+		Groups: []TestGroup{{
+			Name:       "Buyers",
+			ScriptID:   "script-1",
+			ScriptName: "Buyers Script",
+			Protocol:   "http",
+			VUsers:     5,
+			script:     script,
+			ParameterOverrideSources: map[string]map[string]string{
+				"Region": {"selection": parameterPatchLayerScenario},
+			},
+		}},
+	}
+	initialProv := buildRunArchiveProvenance(runner, test)
+	test.initialArchiveProvenance = &initialProv
+	// Unload in-memory scripts (e.g. post-completion compaction), leaving frozen provenance intact.
+	test.Groups[0].script = nil
+	test.Groups[0].baseScript = nil
+	saveStoredManifestTest(t, store, test)
+
+	runner.mu.Lock()
+	runner.tests[test.ID] = test
+	runner.mu.Unlock()
+
+	prov := buildRunArchiveProvenance(runner, test)
+	if prov.Inputs == nil || len(prov.Inputs.Groups) != 1 || len(prov.Inputs.Groups[0].Parameters) != 1 {
+		t.Fatalf("buildRunArchiveProvenance clobbered Inputs on unloaded script: %+v", prov.Inputs)
+	}
+	if prov.Inputs.Groups[0].Parameters[0].Effective.Selection != "random" {
+		t.Fatalf("provenance effective selection = %q, want random", prov.Inputs.Groups[0].Parameters[0].Effective.Selection)
+	}
+
+	manifest, err := runner.GetTestManifest(test.ID)
+	if err != nil {
+		t.Fatalf("GetTestManifest: %v", err)
+	}
+	if manifest.Inputs == nil || manifest.CurrentConfiguration.Inputs == nil {
+		t.Fatalf("expected manifest and current_configuration inputs preserved, got top=%+v current=%+v", manifest.Inputs, manifest.CurrentConfiguration.Inputs)
+	}
+	if got := manifest.CurrentConfiguration.Inputs.Groups[0].Parameters[0].Effective.Selection; got != "random" {
+		t.Fatalf("current configuration inputs selection = %q, want random", got)
+	}
 }

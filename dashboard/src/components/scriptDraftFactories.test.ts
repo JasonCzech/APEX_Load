@@ -160,7 +160,7 @@ describe('scriptDraftFactories', () => {
           { name: 'Health Check', type: 'request', method: 'GET', target: '/health' },
           { name: 'Lookup Entity', type: 'request', method: 'GET', target: '/api/entities/1' },
         ],
-        data_sources: [{ name: 'users', type: 'csv', path: 'users.csv', strategy: 'unique' }],
+        data_sources: [{ name: 'users', type: 'csv', path: 'users.csv', strategy: 'unique', first_row_header: true }],
         parameters: [{ name: 'username', type: 'file', data_source: 'users', column: 'username' }],
       }
 
@@ -275,7 +275,7 @@ describe('scriptDraftFactories', () => {
         name: 'Shared User Data Pool',
         protocols: ['*'],
         summary: 'CSV-backed data.',
-        data_sources: [{ name: 'users', type: 'csv', path: 'users.csv', strategy: 'unique' }],
+        data_sources: [{ name: 'users', type: 'csv', path: 'users.csv', strategy: 'unique', first_row_header: true }],
       }
 
       const draft = composeComponentDraft(component)

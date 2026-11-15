@@ -33,6 +33,7 @@ import { useExecutionViewState } from './useExecutionViewState'
 import TestExecutionCharts from './TestExecutionCharts'
 import TestExecutionHeroMetrics from './TestExecutionHeroMetrics'
 import TestExecutionLiveControls from './TestExecutionLiveControls'
+import TestExecutionInputsCard from './TestExecutionInputsCard'
 import TestExecutionManifestCard from './TestExecutionManifestCard'
 import TestExecutionScenarioOverview from './TestExecutionScenarioOverview'
 import GenerateReportModal from './GenerateReportModal'
@@ -91,7 +92,7 @@ const EXECUTION_WORKSPACE_DEFAULT_PROFILE: DashboardWorkspaceProfile = {
   tabs: [
     { id: 'overview', label: 'Run state', cardIds: ['run-state'] },
     { id: 'diagnostics', label: 'Diagnostics', cardIds: ['runtime-graphs', 'connection-health', 'status-panels'] },
-    { id: 'configuration', label: 'Configuration', cardIds: ['test-manifest'] },
+    { id: 'configuration', label: 'Configuration', cardIds: ['test-manifest', 'run-inputs'] },
     { id: 'infrastructure', label: 'Infrastructure', cardIds: ['infrastructure'] },
   ],
   unassignedCardIds: [],
@@ -100,6 +101,7 @@ const EXECUTION_WORKSPACE_DEFAULT_PROFILE: DashboardWorkspaceProfile = {
 // Saved profiles from before a card existed get it once, in its default place.
 const EXECUTION_WORKSPACE_CARD_INSERTIONS: DashboardWorkspaceDefaultCardInsertion[] = [
   { key: 'apexload.execution.workspaceInsert.connectionHealth.v1', profileId: 'default', tabId: 'diagnostics', cardId: 'connection-health', afterCardId: 'runtime-graphs' },
+  { key: 'apexload.execution.workspaceInsert.runInputs.v1', profileId: 'default', tabId: 'configuration', cardId: 'run-inputs', afterCardId: 'test-manifest' },
 ]
 
 function formatRunStartTime(startedAt?: string) {
@@ -594,6 +596,7 @@ export default function TestExecution({
           archiveError={archiveError}
           archiveLoading={archiveLoading}
           archiveReport={archiveReport}
+          runInputs={manifest?.inputs}
           manifest={manifest}
           archiveAnalysis={archiveAnalysis}
           archiveAnalysisLoading={archiveAnalysisLoading}
@@ -724,6 +727,14 @@ export default function TestExecution({
           onReload={reloadManifest}
         />
       ),
+    },
+    {
+      id: 'run-inputs',
+      title: 'Inputs',
+      category: 'Run Overview',
+      description: 'The data and parameter values each group runs with, and where each came from.',
+      defaultWidth: 'full',
+      render: () => <TestExecutionInputsCard testId={testId} status={test.status} canManage={canManageTests} />,
     },
     ...(showLiveControls ? [liveControlsCard] : []),
     {
@@ -1102,6 +1113,14 @@ export default function TestExecution({
           compact
         />
       ),
+    },
+    {
+      id: 'run-inputs',
+      title: 'Inputs',
+      category: 'Evidence',
+      description: 'The data and parameter values each group runs with, and where each came from.',
+      defaultWidth: 'full',
+      render: () => <TestExecutionInputsCard testId={testId} status={test.status} canManage={canManageTests} />,
     },
     {
       id: 'infrastructure',

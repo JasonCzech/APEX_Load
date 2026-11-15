@@ -164,19 +164,20 @@ ENDPOINT_TOOLS: tuple[EndpointTool, ...] = (
     EndpointTool("github_script_status", "GET", "/scripts/{id}/github/status", f"{READ} Get GitHub link and drift status for a saved script."),
 
     EndpointTool("scenario_list", "GET", "/scenarios", f"{READ} List scenarios.", default_project=True),
-    EndpointTool("scenario_create", "POST", "/scenarios", f"{WRITE} Create a scenario. payload.runtime_settings is the scenario's row and payload.groups[].runtime_settings each group's. {RUNTIME_ROW_HINT}", True, False, True),
+    EndpointTool("scenario_create", "POST", "/scenarios", f"{WRITE} Create a scenario. Supply per-group parameter overrides at groups[].parameter_overrides as {{param: patch}} (sparse dsl.ParameterPatch map). A data binding whose alias matches a non-file script data source replaces it (file sources cannot be replaced). Use scenario_effective_inputs to preview each group's data sources and effective parameters across layers before saving. payload.runtime_settings is the scenario's row and payload.groups[].runtime_settings each group's. {RUNTIME_ROW_HINT}", True, False, True),
     EndpointTool("scenario_validate_load_model", "POST", "/scenarios/validate-load-model", "Validate a scenario load model without saving."),
+    EndpointTool("scenario_effective_inputs", "POST", "/scenarios/effective-inputs", f"{READ} Preview each group's data sources and effective parameters for a scenario draft, with optional plan_entry and run layers. Note: run.data_pools (and plan_entry.data_pools) overlay base bindings by alias for preview convenience, whereas POST /tests payload.data_pools (when non-nil, including []) replaces the scenario's complete binding list."),
     EndpointTool("scenario_archive", "POST", "/scenarios/{id}/archive", f"{WRITE} Archive a scenario; provide its current updated_at in body.", True),
     EndpointTool("scenario_restore", "POST", "/scenarios/{id}/restore", f"{WRITE} Restore a scenario; provide its current updated_at in body.", True),
     EndpointTool("scenario_get", "GET", "/scenarios/{id}", f"{READ} Get a scenario. Use query.view=authoring to read its editable projection and response etag for a conditional save."),
-    EndpointTool("scenario_update", "PUT", "/scenarios/{id}", f"{WRITE} Update a scenario. Pass if_match with the etag from scenario_get(query.view=authoring); required when the project requires conditional saves. A 412 requires reading and reconciling the current document, not retrying automatically. {RUNTIME_ROW_HINT}", True),
+    EndpointTool("scenario_update", "PUT", "/scenarios/{id}", f"{WRITE} Update a scenario. Supply per-group parameter overrides at groups[].parameter_overrides as {{param: patch}}. A data binding whose alias matches a non-file script data source replaces it (file sources cannot be replaced). Pass if_match with the etag from scenario_get(query.view=authoring); required when the project requires conditional saves. A 412 requires reading and reconciling the current document, not retrying automatically. Use scenario_effective_inputs to preview each group's data sources and effective parameters before saving. {RUNTIME_ROW_HINT}", True),
     EndpointTool("scenario_delete", "DELETE", "/scenarios/{id}", f"{DESTRUCTIVE} Delete a scenario.", True, True),
     EndpointTool("scenario_load_model_support_matrix", "GET", "/scenarios/load-models/support-matrix", f"{READ} Get load model support."),
     EndpointTool("scenario_load_model_templates", "GET", "/scenarios/load-models/templates", f"{READ} Get load model templates."),
     EndpointTool("scenario_results", "GET", "/scenarios/{id}/results", f"{READ} List scenario runs/results."),
     EndpointTool("scenario_runtime_settings_report", "GET", "/scenarios/{id}/runtime-settings/report", f"{READ} Get scenario runtime settings report."),
     EndpointTool("scenario_data_pools", "GET", "/scenarios/{id}/data-pools", f"{READ} List scenario data-pool bindings."),
-    EndpointTool("scenario_data_pools_update", "PUT", "/scenarios/{id}/data-pools", f"{WRITE} Update scenario data-pool bindings.", True),
+    EndpointTool("scenario_data_pools_update", "PUT", "/scenarios/{id}/data-pools", f"{WRITE} Update scenario data-pool bindings. A binding whose alias matches a non-file script data source replaces it (file sources cannot be replaced). Re-run scenario_effective_inputs after updating pools to verify bindings and column coverage.", True),
     EndpointTool("scenario_schedule_list", "GET", "/scenarios/{id}/schedules", f"{READ} List scenario schedules."),
     EndpointTool("scenario_schedule_create", "POST", "/scenarios/{id}/schedules", f"{WRITE} Create a scenario schedule.", True),
     EndpointTool("scenario_schedule_update", "PUT", "/scenarios/{id}/schedules/{schedule_id}", f"{WRITE} Update a scenario schedule.", True),
@@ -197,9 +198,9 @@ ENDPOINT_TOOLS: tuple[EndpointTool, ...] = (
     EndpointTool("timeslot_bind", "POST", "/capacity/timeslots/{id}/bind", f"{WRITE} Bind an approved timeslot to a test run.", True),
 
     EndpointTool("execution_plan_list", "GET", "/execution-plans", f"{READ} List execution plans.", default_project=True),
-    EndpointTool("execution_plan_create", "POST", "/execution-plans", f"{WRITE} Create an execution plan. {PLAN_ENTRY_HINT}", True, False, True),
+    EndpointTool("execution_plan_create", "POST", "/execution-plans", f"{WRITE} Create an execution plan. Supply per-entry parameter overrides at entries[].parameter_overrides as {{group: {{param: patch}}}}. A data binding whose alias matches a non-file script data source replaces it (file sources cannot be replaced). Pass plan_entry overrides to scenario_effective_inputs to preview merged effective parameters and data bindings before saving. {PLAN_ENTRY_HINT}", True, False, True),
     EndpointTool("execution_plan_get", "GET", "/execution-plans/{id}", f"{READ} Get an execution plan."),
-    EndpointTool("execution_plan_update", "PUT", "/execution-plans/{id}", f"{WRITE} Update an execution plan. {PLAN_ENTRY_HINT}", True),
+    EndpointTool("execution_plan_update", "PUT", "/execution-plans/{id}", f"{WRITE} Update an execution plan. Supply per-entry parameter overrides at entries[].parameter_overrides as {{group: {{param: patch}}}}. A data binding whose alias matches a non-file script data source replaces it (file sources cannot be replaced). Pass plan_entry overrides to scenario_effective_inputs to verify merged effective parameters and data bindings before saving. {PLAN_ENTRY_HINT}", True),
     EndpointTool("execution_plan_delete", "DELETE", "/execution-plans/{id}", f"{DESTRUCTIVE} Delete an execution plan.", True, True),
     EndpointTool("execution_plan_run", "POST", "/execution-plans/{id}/runs", f"{WRITE} Materialize and run an execution plan (sequential plans are dependency-gated; parallel plans stage one test per enabled entry).", True),
     EndpointTool("execution_plan_run_list", "GET", "/execution-plans/{id}/runs", f"{READ} List an execution plan's materialized runs (progress history)."),
@@ -277,8 +278,14 @@ ENDPOINT_TOOLS: tuple[EndpointTool, ...] = (
     EndpointTool("data_pool_row_create", "POST", "/data-pools/{id}/rows", f"{WRITE} Create a data-pool row.", True),
     EndpointTool("data_pool_row_update", "PUT", "/data-pools/{id}/rows/{row_id}", f"{WRITE} Update a data-pool row.", True),
     EndpointTool("data_pool_row_delete", "DELETE", "/data-pools/{id}/rows/{row_id}", f"{DESTRUCTIVE} Delete a data-pool row.", True, True),
+    EndpointTool(
+        "data_pool_rows_export",
+        "GET",
+        "/data-pools/{id}/rows/export",
+        f"{READ} Export a shared data pool's rows as CSV (query.status: all (default) or active). The export is audited. Returns a bounded text preview, so a large export is truncated (see truncated/total_chars).",
+    ),
 
-    EndpointTool("run_create", "POST", "/tests", f"{WRITE} Create and queue a test run. payload.monitor_bindings omitted inherits scenario bindings; [] disables monitoring; [{{source_id,required}}] overrides them for this immutable run. payload.goal_config.monitor_rules declares explicit terminal monitoring metric/unit/statistic thresholds; Prometheus rules also specify query_id and evaluation_mode; Dynatrace rules specify provider, backend, metric ID, source statistic and resolution. Use revision_source_test_id to create a revised copy of a queued run. payload.runtime_settings and payload.groups[].runtime_settings, when given, replace the scenario's rows for this run. {RUNTIME_ROW_HINT}", True, False, True),
+    EndpointTool("run_create", "POST", "/tests", f"{WRITE} Create and queue a test run. Supply per-group parameter overrides at groups[].parameter_overrides as {{param: patch}}. Unlike POST /scenarios/effective-inputs run.data_pools (which overlays by alias for preview), payload.data_pools when non-nil (including []) supplies the complete binding list replacing the scenario's bindings (omit or pass null to inherit scenario bindings). payload.monitor_bindings omitted inherits scenario bindings; [] disables monitoring; [{{source_id,required}}] overrides them for this immutable run. payload.goal_config.monitor_rules declares explicit terminal monitoring metric/unit/statistic thresholds; Prometheus rules also specify query_id and evaluation_mode; Dynatrace rules specify provider, backend, metric ID, source statistic and resolution. Use revision_source_test_id to create a revised copy of a queued run. payload.runtime_settings and payload.groups[].runtime_settings, when given, replace the scenario's rows for this run. {RUNTIME_ROW_HINT}", True, False, True),
     EndpointTool("run_estimate", "POST", "/tests/estimate", "Estimate a test run without queueing."),
     EndpointTool("run_list", "GET", "/tests", f"{READ} List runs.", default_project=True),
     EndpointTool("run_get", "GET", "/tests/{id}", f"{READ} Get run status and live summary."),
@@ -485,6 +492,7 @@ ENDPOINT_TOOLS: tuple[EndpointTool, ...] = (
     EndpointTool("run_group_runtime_settings_update", "PATCH", "/tests/{id}/groups/{group}/runtime-settings", f"{WRITE} Edit one group's runtime settings in a run that has not started (queued, reserved, scheduled or pending): payload.runtime_settings holds the values, payload.fields names the top-level settings to change (env and redaction_rules are refused) and payload.expected_revision is the revision from run_group_runtime_settings_get. Use run_runtime_adjustment_apply for a running test.", True),
     EndpointTool("run_group_parameters_get", "GET", "/tests/{id}/groups/{group}/parameters", f"{READ} Get runtime parameter bindings for a group in a test."),
     EndpointTool("run_group_parameters_update", "PUT", "/tests/{id}/groups/{group}/parameters", f"{WRITE} Update runtime parameter bindings for a group in a test.", True),
+    EndpointTool("run_inputs_get", "GET", "/tests/{id}/inputs", f"{READ} Get each group's data sources and effective parameters for a run (or frozen snapshot after start), with the layer that set each overridden field."),
     EndpointTool("run_archive_analysis", "GET", "/tests/{id}/archive/analysis", f"{READ} Get detailed statistical archive analysis for a completed run."),
     EndpointTool("run_archive_exemplars", "GET", "/tests/{id}/archive/exemplars", f"{READ} Get archived latency and error trace exemplars for a completed run."),
     EndpointTool("run_archive_native_series", "POST", "/tests/{id}/archive/native-series", f"{READ} Query protocol-native archive time-series (HTTP/3, Kafka, JMS, Database, Browser, HostNet)."),
@@ -607,6 +615,97 @@ async def run_file_import_tool(
     return json_text(await active_client.upload_file(endpoint, file_path, fields=fields))
 
 
+DATA_POOL_ROWS_IMPORT_PATH = "/data-pools/{id}/rows/import"
+DATA_POOL_IMPORT_MODES = ("append", "replace")
+DATA_POOL_IMPORT_DELIMITERS = ("auto", "comma", "tab")
+
+
+async def run_data_pool_rows_import_tool(
+    pool_id: str,
+    file_path: str,
+    *,
+    mode: str = "append",
+    delimiter: str = "auto",
+    header: bool = True,
+    columns: list[str] | None = None,
+    dry_run: bool = False,
+    confirm: bool = False,
+    reason: str = "",
+    client: APEXLoadClient | None = None,
+) -> str:
+    """Import CSV/DAT rows into a shared data pool (with optional dry_run preview)."""
+    resolved_path, path_error = apply_path_params(DATA_POOL_ROWS_IMPORT_PATH, {"id": pool_id})
+    if path_error is not None or resolved_path is None:
+        return json_text(
+            path_error
+            or guarded_response(
+                "Missing required path parameter(s): id",
+                code="missing_path_params",
+                remediation="Pass a non-empty pool_id.",
+            )
+        )
+
+    normalized_mode = (mode or "append").strip().lower()
+    if normalized_mode not in DATA_POOL_IMPORT_MODES:
+        return json_text(
+            guarded_response(
+                f"Unsupported data-pool import mode '{mode}'. Choose one of: {', '.join(DATA_POOL_IMPORT_MODES)}.",
+                code="invalid_argument",
+                remediation="Use mode='append' or mode='replace'.",
+            )
+        )
+
+    normalized_delimiter = (delimiter or "auto").strip().lower()
+    if normalized_delimiter not in DATA_POOL_IMPORT_DELIMITERS:
+        return json_text(
+            guarded_response(
+                f"Unsupported data-pool delimiter '{delimiter}'. Choose one of: {', '.join(DATA_POOL_IMPORT_DELIMITERS)}.",
+                code="invalid_argument",
+                remediation="Use delimiter='auto', 'comma', or 'tab'.",
+            )
+        )
+
+    cleaned_columns = [str(col).strip() for col in (columns or []) if str(col).strip()]
+    if not header and not cleaned_columns:
+        return json_text(
+            guarded_response(
+                "columns must be provided when header=false.",
+                code="invalid_argument",
+                remediation="Pass explicit column names in columns or set header=true.",
+            )
+        )
+
+    if not dry_run and not confirm:
+        return json_text(
+            guarded_response(
+                "Data pool row import mutates shared pool data; set confirm=true or use dry_run=true to preview.",
+                code="confirmation_required",
+                remediation="Pass dry_run=true to validate rows without modifying the pool, or set confirm=true.",
+            )
+        )
+
+    if not dry_run and normalized_mode == "replace" and not reason.strip():
+        return json_text(
+            guarded_response(
+                "Replacing all rows in a data pool requires a non-empty audit reason.",
+                code="reason_required",
+                remediation="Pass a short reason explaining why the data pool is being replaced.",
+            )
+        )
+
+    fields: JsonMap = {
+        "mode": normalized_mode,
+        "delimiter": normalized_delimiter,
+        "header": header,
+        "dry_run": dry_run,
+    }
+    if cleaned_columns:
+        fields["columns"] = cleaned_columns
+
+    active_client = client or APEXLoadClient()
+    return json_text(await active_client.upload_file(resolved_path, file_path, fields=fields))
+
+
 def register_endpoint_tools(mcp: Any) -> None:
     for spec in ENDPOINT_TOOLS:
         def make_endpoint_handler(active_spec: EndpointTool):
@@ -655,6 +754,32 @@ def register_endpoint_tools(mcp: Any) -> None:
 
     mcp.tool(name="script_import_file", description=script_import_file.__doc__)(script_import_file)
     mcp.tool(name="script_validate_import_file", description=script_validate_import_file.__doc__)(script_validate_import_file)
+
+    async def data_pool_rows_import(
+        pool_id: str,
+        file_path: str,
+        mode: str = "append",
+        delimiter: str = "auto",
+        header: bool = True,
+        columns: list[str] | None = None,
+        dry_run: bool = False,
+        confirm: bool = False,
+        reason: str = "",
+    ) -> str:
+        """Import CSV/DAT rows from a local file into a shared data pool (use dry_run=true to preview; mode='replace' requires confirm=true and reason). Limits: up to 999,999 data rows (1,000,000 records including header), 4,096 columns, 2,000,000 cells, 50 MiB raw CSV budget (66 MiB marked export / 70 MiB multipart upload limit). Returns 409 Conflict if the data pool or its rows change concurrently during import."""
+        return await run_data_pool_rows_import_tool(
+            pool_id,
+            file_path,
+            mode=mode,
+            delimiter=delimiter,
+            header=header,
+            columns=columns,
+            dry_run=dry_run,
+            confirm=confirm,
+            reason=reason,
+        )
+
+    mcp.tool(name="data_pool_rows_import", description=data_pool_rows_import.__doc__)(data_pool_rows_import)
 
 
 def local_api_guide_text() -> str:

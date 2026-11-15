@@ -55,7 +55,7 @@ export const TIMESTAMP_PARAMETER_FORMATS = new Set(TIMESTAMP_PARAMETER_FORMAT_PR
 export function parameterFormatForType(nextType: string, currentFormat?: string) {
   const format = currentFormat || ''
   if (nextType === 'timestamp') {
-    return TIMESTAMP_PARAMETER_FORMATS.has(format) ? format : 'iso8601'
+    return TIMESTAMP_PARAMETER_FORMATS.has(format) ? format : 'unix'
   }
   if (nextType === 'date_time') {
     return format && !TIMESTAMP_PARAMETER_FORMATS.has(format) ? format : '2006-01-02 15:04:05'
@@ -80,14 +80,17 @@ export function isBuiltinParameterType(type?: string | null): boolean {
 }
 
 // applyParameterTypeDefaults normalizes a parameter when its type changes, seeding the
-// type-specific defaults (start/step/length/format) and the structural runtime fields.
+// type-specific defaults (start/step/length/format/range) and the structural runtime fields.
 export function applyParameterTypeDefaults(current: ParameterConfig, nextType: string): ParameterConfig {
+  const needsRandomRange = nextType === 'random_number' && current.min === undefined && current.max === undefined
   return {
     ...current,
     type: nextType,
     update: current.update || 'each_iteration',
     selection: current.selection || 'sequential',
     on_exhaustion: current.on_exhaustion || 'wrap',
+    min: needsRandomRange ? 0 : current.min,
+    max: needsRandomRange ? 100 : current.max,
     start: nextType === 'current_iteration' ? (current.start ?? 1) : current.start,
     step: (nextType === 'counter' || nextType === 'current_iteration') ? (current.step || 1) : current.step,
     length: nextType === 'random_string' ? (current.length || 12) : current.length,
