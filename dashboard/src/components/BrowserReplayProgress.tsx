@@ -12,6 +12,7 @@ import {
   type ReplayRepairSuggestion,
 } from '../types'
 import BrowserReplayHARDownloads from './BrowserReplayHARDownloads'
+import { browserRuntimeWarning } from './browserRuntimeWarning'
 import RepairSuggestionList from './RepairSuggestionList'
 
 export interface BrowserReplayProgressProps {
@@ -31,15 +32,6 @@ export interface BrowserReplayProgressSummary {
 }
 
 type Phase = 'running' | 'completed' | 'failed' | 'stopped'
-
-// The controller warns in preflight when the selected Playwright engine is not
-// installed (pkg/protocol/browser/pool.go); a replay then fails before any step.
-function browserRuntimeWarning(session: unknown): string | null {
-  if (typeof session !== 'object' || session === null) return null
-  const warnings = (session as BrowserReplaySession).preflight?.warnings
-  if (!Array.isArray(warnings)) return null
-  return warnings.find(warning => typeof warning === 'string' && /runtime is unavailable/i.test(warning)) ?? null
-}
 type TerminalPhase = Exclude<Phase, 'running'>
 const REPLAY_STATUS_POLL_MS = 1500
 const REPLAY_NOT_FOUND_RETRY_LIMIT = 4
@@ -58,6 +50,7 @@ export default function BrowserReplayProgress({ replaySessionId, projectId, onDi
   const [inactive, setInactive] = useState(false)
   const [unavailable, setUnavailable] = useState(false)
   const [runtimeWarning, setRuntimeWarning] = useState<string | null>(null)
+  const runtimeWarningRef = useRef<string | null>(null)
   const timeoutRef = useRef<number | null>(null)
   const eventsRef = useRef<BrowserReplayEvent[]>([])
   const completedRef = useRef(false)
@@ -99,6 +92,7 @@ export default function BrowserReplayProgress({ replaySessionId, projectId, onDi
     setInactive(false)
     setUnavailable(false)
     setRuntimeWarning(null)
+    runtimeWarningRef.current = null
     eventsRef.current = []
     completedRef.current = false
     notFoundCountRef.current = 0
@@ -121,8 +115,15 @@ export default function BrowserReplayProgress({ replaySessionId, projectId, onDi
     return next.filter(Boolean)
   }, [])
 
-  const complete = useCallback((nextPhase: TerminalPhase, nextReport: BrowserReplayReport | null) => {
+  const complete = useCallback((nextPhase: TerminalPhase, reportIn: BrowserReplayReport | null) => {
     if (completedRef.current) return
+    // A failure before any step, with the browser engine reported missing,
+    // carries that warning as its error so whoever shows the finished replay
+    // (the editor swaps this view for a completed card) can name the cause.
+    const nextReport = reportIn && nextPhase === 'failed' && runtimeWarningRef.current
+      && !reportIn.success && !(reportIn.events ?? []).some(Boolean)
+      ? { ...reportIn, error: runtimeWarningRef.current }
+      : reportIn
     completedRef.current = true
     clearInactivityTimer()
     setInactive(false)
@@ -177,7 +178,10 @@ export default function BrowserReplayProgress({ replaySessionId, projectId, onDi
       armInactivityTimer()
       setInactive(false)
       const messageRuntimeWarning = browserRuntimeWarning(msg.session)
-      if (messageRuntimeWarning) setRuntimeWarning(messageRuntimeWarning)
+      if (messageRuntimeWarning) {
+        runtimeWarningRef.current = messageRuntimeWarning
+        setRuntimeWarning(messageRuntimeWarning)
+      }
       if (msg.type === 'browser_replay_event' && msg.event) {
         if (!isBrowserReplayEvent(msg.event)) return
         const event = msg.event
@@ -210,7 +214,10 @@ export default function BrowserReplayProgress({ replaySessionId, projectId, onDi
   const adoptSession = useCallback((session: BrowserReplaySession) => {
     if (completedRef.current || session.id !== replaySessionId) return
     const sessionRuntimeWarning = browserRuntimeWarning(session)
-    if (sessionRuntimeWarning) setRuntimeWarning(sessionRuntimeWarning)
+    if (sessionRuntimeWarning) {
+      runtimeWarningRef.current = sessionRuntimeWarning
+      setRuntimeWarning(sessionRuntimeWarning)
+    }
     const finalReport = isBrowserReplayReport(session.report) ? session.report : null
     const nextPhase: TerminalPhase | null = session.status === 'completed'
       ? 'completed'

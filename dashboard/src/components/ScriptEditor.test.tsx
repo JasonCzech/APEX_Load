@@ -16943,6 +16943,17 @@ describe('ScriptEditor', () => {
           },
         })
         .mockResolvedValueOnce({
+          replay_session_id: 'native-fail-webkit',
+          session: {
+            id: 'native-fail-webkit',
+            group: 'Stop Browser Flow-browser-replay',
+            protocol: 'browser',
+            status: 'running',
+            started_at: '2026-05-14T20:12:30Z',
+            events: [],
+          },
+        })
+        .mockResolvedValueOnce({
           replay_session_id: 'native-fail-404',
           session: {
             id: 'native-fail-404',
@@ -17140,6 +17151,42 @@ describe('ScriptEditor', () => {
         Array.from(container.querySelectorAll<HTMLButtonElement>('.center-tab-panel.active .debug-summary-actions button'))
           .find(btn => btn.textContent?.trim() === 'Download HAR'),
       ).toBeUndefined()
+
+      // Sub-case 3b: a WebKit replay without the WebKit browser installed. The
+      // session (as the controller returns it) fails before any step with the
+      // Playwright launch error, and its preflight warns that the runtime is
+      // unavailable; the finished card names that warning, not an empty tally.
+      const webkitWarning = 'Playwright webkit runtime is unavailable: stat /cache/ms-playwright/webkit-2311/pw_run.sh: no such file or directory. Run `npx playwright install webkit` before replaying this browser script.'
+      currentStoppedPayload = null
+      activeMockSessionId = 'native-fail-webkit'
+      await act(async () => { findCenterTab(container, 'Browser Replay')!.click() })
+      await act(async () => { await Promise.resolve() })
+      await clickRunNative()
+      await act(async () => {
+        await vi.advanceTimersByTimeAsync(1250)
+      })
+      currentStoppedPayload = {
+        id: 'native-fail-webkit',
+        mode: 'browser_replay',
+        group: 'Stop Browser Flow-browser-replay',
+        protocol: 'browser',
+        status: 'failed',
+        runtime_profile: { name: 'browser canary', browser_engine: 'webkit', headless: true },
+        preflight: { valid: true, browser_required: true, warnings: [webkitWarning] },
+        error: "protocol init: playwright: Executable doesn't exist at /cache/ms-playwright/webkit-2311/pw_run.sh",
+        started_at: '2026-05-14T20:12:30Z',
+        completed_at: '2026-05-14T20:12:31Z',
+        current_event_index: -1,
+        events: [],
+      }
+      await act(async () => {
+        await vi.advanceTimersByTimeAsync(350)
+      })
+      await act(async () => { await Promise.resolve() })
+      const runtimeCard = container.querySelector<HTMLElement>('[data-testid="replay-progress"]')!
+      expect(runtimeCard.querySelector('.brp-status')?.textContent).toBe('Browser runtime unavailable')
+      expect(runtimeCard.querySelector('[role="alert"]')?.textContent).toBe(webkitWarning)
+      expect(runtimeCard.textContent).not.toContain('0 passed · 0 failed')
 
       // Sub-case 4: When BrowserReplayProgress completes via WS with a client-synthesized report while getBrowserReplaySession returns 404,
       // onCompleteNativeReplay marks the session unavailable and hides HAR/evidence downloads instead of trusting the synthesized report.
