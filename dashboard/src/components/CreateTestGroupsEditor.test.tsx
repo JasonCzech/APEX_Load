@@ -460,6 +460,35 @@ describe('CreateTestGroupsEditor', () => {
       expect(patch.runtimeSettings.http).toEqual({ request_timeout_ms: 5000 })
     })
 
+    it('offers the WebSocket tab when the fetched HTTP script runs ws_* steps', async () => {
+      const tabs = () => Array.from(dialog()!.querySelectorAll('[role="tab"]')).map(tab => (tab.textContent || '').trim())
+      const renderEditor = async () => {
+        await act(async () => {
+          root.render(
+            <CreateTestGroupsEditor
+              scenarioMode="vuser_driven"
+              groups={[draftGroup({ name: 'Buyers' })]}
+              scripts={scripts}
+              onAddGroup={vi.fn()}
+              onUpdateGroup={vi.fn()}
+              onRemoveGroup={vi.fn()}
+            />,
+          )
+        })
+        await click(container, 'Runtime settings for Buyers')
+      }
+      mockApi({}, { actions: [{ name: 'open', type: 'ws_connect', target: '/socket' }] })
+      await renderEditor()
+      expect(tabs()).toContain('WebSocket')
+      await click(dialog()!, 'Cancel')
+      vi.restoreAllMocks()
+      mockApi({}, { actions: [{ name: 'home', type: 'request', method: 'GET', target: '/' }] })
+      await act(async () => { root.unmount() })
+      root = createRoot(container)
+      await renderEditor()
+      expect(tabs()).not.toContain('WebSocket')
+    })
+
     it('discards edits on Cancel and leaves an unedited group alone on Apply', async () => {
       mockApi({})
       const onUpdateGroup = vi.fn()

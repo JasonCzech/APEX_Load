@@ -287,3 +287,47 @@ func TestMultiGroupOpenWorkloadShardRateSplit(t *testing.T) {
 		t.Fatalf("combined open transactions across %d shards = %d (shard0=%d, shard1=%d), want ~10 (not %dx)", shardCount, totalTx, r0.TotalTransactions, r1.TotalTransactions, shardCount)
 	}
 }
+
+func TestClosedPacingTPSIsSplitAcrossGeneratorShards(t *testing.T) {
+	closed := &dsl.Script{}
+	closed.Config.Pacing.Type = "tps"
+	closed.Config.Pacing.TPS = 30
+	if got := closedPacingShardTPS(closed, DataShardConfig{Ordinal: 1, Count: 3}); got != 10 {
+		t.Fatalf("closed shard TPS = %v, want 10 (aggregate 30 over 3 generators)", got)
+	}
+	if got := closedPacingShardTPS(closed, DataShardConfig{}); got != 30 {
+		t.Fatalf("unsharded closed TPS = %v, want 30", got)
+	}
+	limiter := newShardIterationRateLimiter(closed, DataShardConfig{Ordinal: 0, Count: 3})
+	if limiter == nil {
+		t.Fatal("closed tps group must get a rate limiter")
+	}
+	defer limiter.Stop()
+	if want := tokenBucketFillInterval(10); limiter.interval != want {
+		t.Fatalf("limiter interval = %v, want %v (10 TPS per shard)", limiter.interval, want)
+	}
+
+	script := &dsl.Script{Name: "closed-sharded", Protocol: "stub"}
+	script.Config.Pacing.Type = "tps"
+	script.Config.Pacing.TPS = 30
+	script.Actions = []dsl.Action{{Type: "http_request", Name: "ping"}}
+	mge, err := NewMultiGroup(MultiGroupConfig{
+		Duration: 150 * time.Millisecond,
+		Groups: []GroupConfig{{
+			Name:      "closed-users",
+			Script:    script,
+			VUsers:    2,
+			DataShard: DataShardConfig{Ordinal: 0, Count: 3},
+		}},
+	})
+	if err != nil {
+		t.Fatalf("NewMultiGroup: %v", err)
+	}
+	res, err := mge.Run(context.Background())
+	if err != nil {
+		t.Fatalf("Run: %v", err)
+	}
+	if res.FinalSnapshot.TargetTPS != 10 {
+		t.Fatalf("shard TargetTPS = %v, want 10", res.FinalSnapshot.TargetTPS)
+	}
+}

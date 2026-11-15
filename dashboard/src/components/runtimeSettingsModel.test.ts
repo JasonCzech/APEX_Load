@@ -1,6 +1,7 @@
 import { describe, expect, it } from 'vitest'
 
 import {
+  isBaseURLApplicable,
   JAVA_VUSER_OVERRIDE_FIELDS,
   RUNTIME_OVERRIDE_SCHEMA,
   RUNTIME_PROTOCOL_OVERRIDE_SECTIONS,
@@ -21,6 +22,8 @@ import {
   isFieldOverridden,
   isPartialRuntimeDraft,
   isRuntimeDraftEmpty,
+  isHTTPFamilyProtocol,
+  isExchangeCaptureApplicable,
   isRuntimeFieldApplicable,
   legacyRuntimeOverrideFields,
   legacyRuntimeOverridePayload,
@@ -68,13 +71,53 @@ describe('runtimeSettingsModel', () => {
     expect(isRuntimeFieldApplicable('java_vuser', undefined)).toBe(false)
   })
 
-  it('applies browser_emulation to HTTP-transport protocols only', () => {
+  it('applies browser_emulation to HTTP-transport protocols and the browser\'s new-user cache rows', () => {
     expect(isRuntimeFieldApplicable('browser_emulation', 'http')).toBe(true)
     expect(isRuntimeFieldApplicable('browser_emulation', 'soap')).toBe(true)
     expect(isRuntimeFieldApplicable('browser_emulation', 'java_http')).toBe(true)
-    expect(isRuntimeFieldApplicable('browser_emulation', 'browser')).toBe(false)
+    // The browser adapter reads the new-user cache rows (backend parity).
+    expect(isRuntimeFieldApplicable('browser_emulation', 'browser')).toBe(true)
     expect(isRuntimeFieldApplicable('browser_emulation', 'grpc')).toBe(false)
     expect(isRuntimeFieldApplicable('browser_emulation', undefined)).toBe(false)
+  })
+
+  it('treats the versioned HTTP aliases as HTTP groups', () => {
+    for (const protocol of ['http/1.1', 'http/2', 'HTTP/3']) {
+      for (const field of ['http', 'results', 'web_runtime', 'browser_emulation'] as const) {
+        expect(isRuntimeFieldApplicable(field, protocol)).toBe(true)
+      }
+      expect(isRuntimeFieldApplicable('browser', protocol)).toBe(false)
+      expect(isRuntimeFieldApplicable('browser_config', protocol)).toBe(false)
+    }
+  })
+
+  it('applies property analytics to every protocol and exchange capture to the HTTP family', () => {
+    for (const protocol of ['grpc', 'kafka', 'websocket', 'browser', 'http']) {
+      expect(isRuntimeFieldApplicable('results', protocol)).toBe(true)
+    }
+    for (const protocol of ['http', 'http/2', 'soap', 'java_http']) {
+      expect(isExchangeCaptureApplicable(protocol)).toBe(true)
+    }
+    for (const protocol of ['grpc', 'kafka', 'websocket', 'browser', undefined]) {
+      expect(isExchangeCaptureApplicable(protocol)).toBe(false)
+    }
+  })
+
+  it('applies WebSocket settings to WebSocket scripts and HTTP scripts with ws_* steps', () => {
+    expect(isRuntimeFieldApplicable('websocket', 'websocket')).toBe(true)
+    expect(isRuntimeFieldApplicable('websocket', 'http')).toBe(true)
+    expect(isRuntimeFieldApplicable('websocket', 'http/2')).toBe(true)
+    expect(isRuntimeFieldApplicable('websocket', 'soap')).toBe(false)
+    expect(isRuntimeFieldApplicable('websocket', 'grpc')).toBe(false)
+  })
+
+  it('shares one HTTP-family predicate with the engine (http aliases, soap, java_http)', () => {
+    for (const protocol of ['http', 'http/1.1', 'http/2', 'http/3', 'soap', 'java_http', ' HTTP ']) {
+      expect(isHTTPFamilyProtocol(protocol)).toBe(true)
+    }
+    for (const protocol of ['', 'browser', 'websocket', 'grpc', 'java_vuser', 'jms-solace']) {
+      expect(isHTTPFamilyProtocol(protocol)).toBe(false)
+    }
   })
 
   it('formats and round-trips a browser emulation override', () => {
@@ -131,7 +174,9 @@ describe('runtimeSettingsModel', () => {
     const script = { pacing: { type: 'fixed_delay', delay_ms: 500 }, error_handling: { continue_on_error: true }, think_time: { type: 'fixed', mean_ms: 750 } } as Row
     const group = { pacing: { delay_ms: 0 }, error_handling: {} } as unknown as Row
     expect(formatEffectiveRuntimeField('pacing', group, undefined, script)).toEqual({ value: 'None', source: 'group' })
-    expect(formatEffectiveRuntimeField('error_handling', group, undefined, script)).toEqual({ value: 'Stop on error', source: 'group' })
+    // The group's {} clears retries and snapshot, but states no continue-on-error:
+    // test creation resolves the script's true, so the row never claims stop-on-error.
+    expect(formatEffectiveRuntimeField('error_handling', group, undefined, script)).toEqual({ value: 'Continue on error', source: 'group' })
     // A scenario v1 layer carrying the section wins over the script below it.
     expect(formatEffectiveRuntimeField('pacing', undefined, group, script)).toEqual({ value: 'None', source: 'scenario' })
     // A field the layer does not carry still falls through.
@@ -298,8 +343,25 @@ describe('runtimeSettingsModel', () => {
     expect(formatEffectiveRuntimeField('http', undefined, undefined, undefined, engineDefault)).toEqual({ value: expect.stringContaining('TLS 1.2'), source: 'engine' })
     expect(formatEffectiveRuntimeField('pacing', undefined, undefined, undefined, engineDefault)).toEqual({ value: 'None', source: 'engine' })
     expect(formatEffectiveRuntimeField('log_level', undefined, undefined, undefined, engineDefault)).toEqual({ value: 'standard', source: 'engine' })
-    // error_handling has no concrete engine value (omitempty) → descriptive fallback.
-    expect(formatEffectiveRuntimeField('error_handling', undefined, undefined, undefined, engineDefault)).toEqual({ value: 'Stop on error', source: 'engine' })
+    // error_handling: no layer states continue-on-error, so the scenario's
+    // enabled-by-default policy applies, never the engine's stop-on-error.
+    expect(formatEffectiveRuntimeField('error_handling', undefined, undefined, undefined, engineDefault)).toEqual({ value: 'Continue on error', source: 'scenario' })
+  })
+
+  it('resolves the error handling row\'s continue-on-error the way test creation does', () => {
+    type Row = Parameters<typeof formatEffectiveRuntimeField>[1]
+    const eh = (row: unknown) => row as Row
+    // Script disables it and nothing overrides it.
+    expect(formatEffectiveRuntimeField('error_handling', undefined, undefined, eh({ error_handling: { continue_on_error: false } }))).toEqual({ value: 'Stop on error', source: 'script' })
+    // The scenario default disables it.
+    expect(formatEffectiveRuntimeField('error_handling', undefined, eh({ error_handling: { continue_on_error: false } }), undefined)).toEqual({ value: 'Stop on error', source: 'scenario' })
+    // The group disables it over a script that enables it.
+    expect(formatEffectiveRuntimeField('error_handling', eh({ error_handling: { continue_on_error: false } }), undefined, eh({ error_handling: { continue_on_error: true } }))).toEqual({ value: 'Stop on error', source: 'group' })
+    // A v1 row with retries only states nothing about continue-on-error.
+    expect(formatEffectiveRuntimeField('error_handling', eh({ error_handling: { max_retries: 3 } }), undefined, undefined)).toEqual({ value: 'Continue on error · 3 retries', source: 'group' })
+    // A partial row that carries false without listing the path is ignored.
+    const partial = eh({ error_handling: { continue_on_error: false, max_retries: 2 }, override_fields: ['error_handling.max_retries'] })
+    expect(formatEffectiveRuntimeField('error_handling', partial, undefined, undefined).value).toBe('Continue on error · 2 retries')
   })
 
   it('projects a script config into the override shape (browser + run_logic mapping)', () => {
@@ -1033,5 +1095,20 @@ describe('native protocol sections (Phase 4)', () => {
     const stored = runtimeDraftFromOverride({ java_vuser: { action_timeout_ms: 9000 } })!
     expect(upgradeRuntimeDraftToPartial(stored).override_fields).toEqual(['java_vuser.action_timeout_ms'])
     expect(overrideFromRuntimeDraft(stored)).toEqual({ java_vuser: { action_timeout_ms: 9000 } })
+  })
+})
+
+describe('isBaseURLApplicable', () => {
+  it('follows the config.base_url catalog protocols (pkg/dsl protoBaseURL)', async () => {
+    // @ts-expect-error Vitest runs in Node, while the dashboard app intentionally omits Node types.
+    const { readFileSync } = await import('node:fs')
+    const catalog = readFileSync(new URL('../../../pkg/dsl/config_catalog.go', import.meta.url), 'utf8') as string
+    const listed = /\bprotoBaseURL\s*=\s*\[\]string\{([^}]*)\}/.exec(catalog)?.[1] ?? ''
+    const goProtocols = Array.from(listed.matchAll(/"([^"]+)"/g), match => match[1])
+    expect(goProtocols.length).toBeGreaterThan(0)
+    expect(/Path:\s*"config\.base_url",[^}]*?Protocols:\s*protoBaseURL,/.test(catalog)).toBe(true)
+    for (const protocol of goProtocols) expect(isBaseURLApplicable(protocol), protocol).toBe(true)
+    for (const protocol of ['HTTP/2', 'https', 'web', 'web_http', '']) expect(isBaseURLApplicable(protocol), protocol).toBe(true)
+    for (const protocol of ['kafka', 'jms-solace', 'eventhubs', 'database', 'network', 'appium', 'java_vuser']) expect(isBaseURLApplicable(protocol), protocol).toBe(false)
   })
 })

@@ -298,18 +298,23 @@ function formatRuntimeText(value: string | undefined | null, fallback: string) {
 //     omits executes as false rather than as the script's own value.
 // Two consequences this file has to honour everywhere it reports error handling:
 //   1. ANY section a level transmits — a retry-only one that names neither boolean, or the
-//      literally EMPTY `{}` the API returns for an all-false section, since every field is
-//      omitempty behind a pointer — pins BOTH halves, driving the unnamed half to false.
+//      literally EMPTY `{}` the API returns for a section with no set field, since every field
+//      is omitempty behind a pointer — pins the snapshot half, driving it to false when unnamed.
 //      'Script default' is therefore keyed off section PRESENCE (errorHandlingSectionIsPinned),
 //      never off the two booleans and never off whether the section has content: only when
 //      nothing in the group-overlay -> scenario/run-default chain transmits a section does the
 //      run inherit the script's own config.error_handling, which this page never loads.
 //   2. The chain is resolved SECTION-wise, not field-wise. The first level that transmits a
 //      section wins entirely; lower levels contribute nothing, not even a half the winner omits.
-function formatRuntimeErrorHandlingTableValue(continueOnError?: boolean, snapshotOnError?: boolean, sectionPinned = false) {
-  if (!sectionPinned && continueOnError === undefined && snapshotOnError === undefined) return 'Script default'
-  // A half no layer lists (partial rows resolve per path) inherits the script's own setting.
-  const continueLabel = continueOnError === undefined ? 'Script default' : continueOnError ? 'Continue' : 'Stop'
+// continue_on_error is the exception to both rules: test creation resolves it per layer after
+// the overrides (pkg/api continue_on_error_policy.go), so a section that omits it states nothing
+// and the run falls through to the next row, the script, then the enabled-by-default policy.
+function formatRuntimeErrorHandlingTableValue(continueOnError?: boolean, snapshotOnError?: boolean, sectionPinned = false, scriptContinueOnError?: boolean) {
+  // No row states continue-on-error: the script's own value, else the enabled policy.
+  const continueValue = continueOnError ?? scriptContinueOnError ?? true
+  if (!sectionPinned && snapshotOnError === undefined) return `${continueValue ? 'Continue' : 'Stop'} / Script default snapshot`
+  // A snapshot half no layer lists (partial rows resolve per path) inherits the script's own setting.
+  const continueLabel = continueValue ? 'Continue' : 'Stop'
   const snapshotLabel = snapshotOnError === undefined ? 'Script default snapshot' : snapshotOnError ? 'Snapshot' : 'No snapshot'
   return `${continueLabel} / ${snapshotLabel}`
 }
@@ -342,8 +347,9 @@ export function errorHandlingSectionHasValues(errorHandling?: RuntimeSettingsOve
  * True when a section would still be transmitted after both booleans are removed, i.e. the
  * group dialog's inherit option CANNOT release it. The dialog edits only continue_on_error and
  * snapshot_on_error, so retry fields it cannot reach keep the section — and the section is
- * applied whole, so both booleans keep executing as false. Callers must not offer an inherit
- * option that promises a script/scenario default this leaves unreachable.
+ * applied whole, so an unnamed snapshot keeps executing as false (continue_on_error is resolved
+ * by the continue-on-error policy either way). Callers must not offer an inherit option that
+ * promises a script/scenario default this leaves unreachable.
  */
 export function errorHandlingSurvivesBooleanClear(errorHandling?: RuntimeSettingsOverride['error_handling']) {
   return errorHandlingSectionHasValues(errorHandlingResidual(errorHandling))
@@ -389,15 +395,17 @@ export function applyGroupErrorHandlingDraftEdit(
  * One function owns the whole-section rule, because every cell of the truth table turns on it:
  *   * BOTH halves on inherit and no retry policy left -> the group transmits NOTHING (undefined),
  *     so the level above it wins intact. Seeding the run level's section back in would pin it and
- *     drive the halves the winner omits to false. A retry policy the dialog cannot edit keeps the
- *     section on the wire, so there the halves are resolved rather than dropped.
+ *     drive a snapshot half the winner omits to false. A retry policy the dialog cannot edit keeps
+ *     the section on the wire, so there the halves are resolved rather than dropped.
  *   * a half on inherit while the OTHER half still pins the section -> the section is transmitted
- *     regardless, so an omitted half would execute false rather than inherit. Materialise the
- *     value the option names when an ancestor pins a section; when nothing above the group pins
- *     one there is no value to materialise (this page never loads the script's own
- *     config.error_handling) and the half is left out, executing false exactly as before. That
- *     cell is unreachable from the dialog because applyGroupErrorHandlingDraftEdit turns the
- *     inherit option into a section-level clear.
+ *     regardless. An omitted snapshot_on_error would execute false rather than inherit; an omitted
+ *     continue_on_error states nothing, and test creation resolves it through the
+ *     continue-on-error policy (the next row that states it, then the script, then enabled).
+ *     Materialise the value the option names when an ancestor pins a section; when nothing above
+ *     the group pins one there is no value to materialise and the half is left out (snapshot
+ *     executes false, continue-on-error falls through to the policy). That cell is unreachable
+ *     from the dialog because applyGroupErrorHandlingDraftEdit turns the inherit option into a
+ *     section-level clear.
  *   * an untouched half keeps whatever the winning section already says, so the value saved stays
  *     the value the dialog displayed.
  */
@@ -472,21 +480,47 @@ function runtimeLayerSectionIsPartial(section: string, group?: RuntimeSettingsOv
 
 /**
  * Resolve the two error-handling booleans through the group row and the run-level row the
- * way the backend does. Each half is resolved per path: a partial row supplies only the halves
- * it lists, and an unlisted half falls through to the next layer (undefined = the script's own
- * config.error_handling, which this page never loads). A v1 row lists its error_handling
- * section whole, so a half it omits resolves to false (whole-section v1 semantics) and lower
- * layers contribute nothing.
+ * way the backend does. snapshot_on_error is resolved per path: a partial row supplies only the
+ * halves it lists, and an unlisted half falls through to the next layer (undefined = the
+ * script's own config.error_handling). A v1 row lists its error_handling section whole, so a
+ * snapshot it omits resolves to false (whole-section v1 semantics) and lower layers contribute
+ * nothing. continue_on_error follows the continue-on-error policy instead: only a row that
+ * states a boolean supplies it, so a section that omits it falls through to the next row and
+ * then (undefined) to the script and the enabled-by-default policy.
  */
 function resolveErrorHandlingLayers(group?: RuntimeSettingsOverride, root?: RuntimeSettingsOverride): ResolvedErrorHandling {
   const resolved: ResolvedErrorHandling = { continue_on_error: undefined, snapshot_on_error: undefined, error_handling_pinned: false }
-  for (const half of ['continue_on_error', 'snapshot_on_error'] as const) {
-    const { listed, value } = runtimeLayerValue(`error_handling.${half}`, group, root)
-    if (!listed) continue
-    resolved[half] = Boolean(value)
+  const snapshot = runtimeLayerValue('error_handling.snapshot_on_error', group, root)
+  if (snapshot.listed) {
+    resolved.snapshot_on_error = Boolean(snapshot.value)
     resolved.error_handling_pinned = true
   }
+  if (runtimeLayerValue('error_handling.continue_on_error', group, root).listed) resolved.error_handling_pinned = true
+  resolved.continue_on_error = statedRowContinueOnError(group) ?? statedRowContinueOnError(root)
   return resolved
+}
+
+/** The continue-on-error a single row states: a boolean it supplies (a v1 section omitting the
+ *  field, or a partial row not listing it, states nothing). */
+function statedRowContinueOnError(row?: RuntimeSettingsOverride): boolean | undefined {
+  if (!row) return undefined
+  const { listed, value } = runtimeLayerValue('error_handling.continue_on_error', row)
+  return listed && typeof value === 'boolean' ? value : undefined
+}
+
+/**
+ * The label of a continue-on-error inherit option: what the run resolves when this level states
+ * nothing. `rows` are the rows below the edited level, highest first; then the script's own
+ * value when it is loaded, then the scenario's enabled-by-default policy.
+ */
+export function continueOnErrorInheritLabel(rows: ReadonlyArray<RuntimeSettingsOverride | undefined>, scriptConfig?: ScriptConfig): string {
+  for (const row of rows) {
+    const value = statedRowContinueOnError(row)
+    if (value !== undefined) return `Scenario default (${value ? 'enabled' : 'disabled'})`
+  }
+  const scriptValue = scriptConfig?.error_handling?.continue_on_error
+  if (typeof scriptValue === 'boolean') return `Script default (${scriptValue ? 'enabled' : 'disabled'})`
+  return 'Scenario default (enabled)'
 }
 
 const BROWSER_TABLE_FIELDS = ['headless', 'device_profile', 'touch_mode', 'orientation'] as const
@@ -1237,8 +1271,9 @@ export function buildRunDefaultCards(scenario: StoredScenario | undefined, overr
     {
       key: 'continue_on_error',
       label: 'Continue on error',
-      value: formatRuntimeBooleanValue(effectiveRuntime.continue_on_error),
-      scenarioValue: formatRuntimeBooleanValue(scenarioResolved.continue_on_error),
+      // No row stating it leaves the scenario's enabled-by-default policy, never 'Script default'.
+      value: formatEnabledValue(effectiveRuntime.continue_on_error ?? true),
+      scenarioValue: formatEnabledValue(scenarioResolved.continue_on_error ?? true),
       isDefault: effectiveRuntime.continue_on_error === undefined,
       isOverridden: hasOwnKey(overrides.runtime_settings, 'continue_on_error'),
     },
@@ -1439,7 +1474,7 @@ export function selectedGeneratorCapacity(generators: SystemInventoryGenerator[]
   return generators.reduce((total, generator) => selected.has(generator.target) ? total + (generator.available_capacity || 0) : total, 0)
 }
 
-export function buildGroupRuntimeTableValues(group: ScenarioScriptGroup, scenario: StoredScenario, runDefaultOverrides: RunDefaultOverrides, override?: GroupRunOverride) {
+export function buildGroupRuntimeTableValues(group: ScenarioScriptGroup, scenario: StoredScenario, runDefaultOverrides: RunDefaultOverrides, override?: GroupRunOverride, scriptConfig?: ScriptConfig) {
   const runtime = effectiveGroupRuntimeSettings(group, scenario, runDefaultOverrides, override)
   return {
     iterations: runtime.iterations === undefined ? 'Duration driven' : String(runtime.iterations),
@@ -1447,7 +1482,7 @@ export function buildGroupRuntimeTableValues(group: ScenarioScriptGroup, scenari
     thinkTime: formatRuntimeThinkTimeTableValue(runtime.think_time, runtime.think_time_partial),
     logLevel: formatRuntimeText(runtime.log_level, 'Standard'),
     autoTransactions: formatRuntimeText(runtime.auto_transactions, 'None'),
-    errorHandling: formatRuntimeErrorHandlingTableValue(runtime.continue_on_error, runtime.snapshot_on_error, runtime.error_handling_pinned),
+    errorHandling: formatRuntimeErrorHandlingTableValue(runtime.continue_on_error, runtime.snapshot_on_error, runtime.error_handling_pinned, scriptConfig?.error_handling?.continue_on_error),
     browser: formatRuntimeBrowserTableValue(runtime.browser),
   }
 }
@@ -1513,9 +1548,10 @@ function buildRuntimeGroupEditDraftValues(runtime: ReturnType<typeof effectiveGr
     thinkTimeConfig: runtime.think_time
       ? { ...runtime.think_time, type: canonicalThinkTimeType(runtime.think_time.type) }
       : undefined,
-    // A pinned section resolves to a real boolean (an omitted half executes false), so the
-    // dialog pre-fills Enabled/Disabled; '' ('Script default') is reserved for the only
-    // case that really inherits the script's own config.error_handling.
+    // A pinned section resolves snapshot to a real boolean (an omitted half executes false), so
+    // the dialog pre-fills Enabled/Disabled; '' ('Script default') is reserved for the only
+    // case that really inherits the script's own config.error_handling. continue_on_error is ''
+    // whenever no row states it: the run resolves it through the continue-on-error policy.
     continue_on_error: runtime.continue_on_error === undefined ? '' : String(runtime.continue_on_error),
     snapshot_on_error: runtime.snapshot_on_error === undefined ? '' : String(runtime.snapshot_on_error),
     browser_device_profile: runtime.browser?.device_profile || '',

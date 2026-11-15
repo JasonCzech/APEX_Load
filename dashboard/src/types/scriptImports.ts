@@ -594,6 +594,8 @@ export interface DetectedSourceProtocol {
   warnings?: string[]
   required_evidence?: string[]
   runner_requirement?: string
+  /** A review_only routing a draft change clears ('database_driver_not_in_build'). */
+  review_reason?: string
 }
 
 export interface EnterpriseArchiveReviewArtifact {

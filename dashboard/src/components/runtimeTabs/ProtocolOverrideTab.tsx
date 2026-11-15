@@ -8,6 +8,7 @@ import { REDACTED_SECRET } from '../runtime-settings/scenarioOverrideValues'
 import { protocolLeafSecretBearing } from '../runtime-settings/protocolCredentialLeaves'
 import ListOverrideTextarea from './ListOverrideTextarea'
 import MapOverrideEditor from './MapOverrideEditor'
+import { storedValueNotSupportedLabel } from '../protocolRuntimeOptions'
 import SecretNameOverrideInput from './SecretNameOverrideInput'
 import {
   PROTOCOL_OVERRIDE_FIELD_SPECS,
@@ -163,9 +164,11 @@ export function renderProtocolOverrideFields({ section, effectiveAt, inheritedAt
     const { path } = spec
     switch (spec.kind) {
       case 'bool': {
-        // Every boolean in these sections is a plain Go bool: the server drops
+        // Most booleans in these sections are plain Go bools: the server drops
         // false (omitempty) and keeps the path, so a covered path with no value
-        // is an explicit Disabled.
+        // is an explicit Disabled. websocket.reconnect is a *bool that keeps an
+        // explicit false; the server reads a listed path with no value (a row
+        // saved before it kept false) as Disabled too.
         const value = overridden(path) ? Boolean(overrideValue(path)) : undefined
         const below = inheritedAt(path)
         return (
@@ -198,7 +201,7 @@ export function renderProtocolOverrideFields({ section, effectiveAt, inheritedAt
         // Under a profile that fills "" in (eventhubs: kafka.go turns an empty
         // mechanism into PLAIN and an empty protocol into SASL_SSL), the explicit
         // no-value choice runs with that default, not with no SASL or plaintext.
-        const noneLabel = profileDefault !== undefined ? `No value (profile default: ${optionLabel(path, profileDefault)})` : optionLabel(path, '')
+        const noneLabel = profileDefault !== undefined ? `No value (profile default: ${optionLabel(path, String(profileDefault))})` : optionLabel(path, '')
         return (
           <label>
             <span>{label}</span>
@@ -214,7 +217,7 @@ export function renderProtocolOverrideFields({ section, effectiveAt, inheritedAt
             >
               <option value="">Inherit ({below ? optionLabel(path, below) : 'Default'})</option>
               {offersNone && <option value={NONE_OPTION_VALUE}>{noneLabel}</option>}
-              {storedOutside && <option value={current}>{`${current} (stored value, not supported here)`}</option>}
+              {storedOutside && <option value={current}>{storedValueNotSupportedLabel(current)}</option>}
               {options.filter(option => option !== '').map(option => <option key={option} value={option}>{optionLabel(path, option)}</option>)}
             </select>
           </label>
@@ -345,7 +348,10 @@ export function renderProtocolOverrideFields({ section, effectiveAt, inheritedAt
             {group.specs.map(spec => {
               const owns = spec.kind === 'map' || spec.kind === 'capabilities'
               const wide = owns || spec.kind === 'textarea' || spec.kind === 'list' || spec.kind === 'brokers'
-              return renderField(spec.path, fieldLabel(spec), control(spec), wide, resetFor(spec.path), owns)
+              const content = spec.help
+                ? <>{control(spec)}<span className="form-hint" data-testid={`protocol-override-help-${spec.path}`}>{spec.help}</span></>
+                : control(spec)
+              return renderField(spec.path, fieldLabel(spec), content, wide, resetFor(spec.path), owns)
             })}
           </div>
         </section>

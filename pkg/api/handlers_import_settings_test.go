@@ -370,7 +370,7 @@ func TestConfigCatalogEndpointAndImportSettingsFields(t *testing.T) {
 		if f.Path == "config.soap.fault_handling.fail_on_fault" {
 			foundSOAPFault = true
 		}
-		if f.Path == "config.jmeter" || f.Path == "config.sampler_schedules" {
+		if strings.HasPrefix(f.Path, "config.jmeter.") || f.Path == "config.sampler_schedules" {
 			t.Fatalf("scenario scope must exclude compatibility field %s", f.Path)
 		}
 	}
@@ -403,6 +403,80 @@ func TestConfigCatalogEndpointAndImportSettingsFields(t *testing.T) {
 	if len(unknownProtoResp.Fields) != 0 {
 		t.Fatalf("expected 0 fields for unknown protocol=bruno, got %d", len(unknownProtoResp.Fields))
 	}
+
+	// An unknown protocol or scope on the config catalog lists no fields but
+	// still the seven groups.
+	for _, query := range []string{"protocol=nonsense_protocol", "scope=nonsense"} {
+		wEmpty := httptest.NewRecorder()
+		server.mux.ServeHTTP(wEmpty, httptest.NewRequest("GET", "/api/v1/dsl/config-catalog?"+query, nil))
+		if wEmpty.Code != 200 {
+			t.Fatalf("GET /api/v1/dsl/config-catalog?%s status=%d: %s", query, wEmpty.Code, wEmpty.Body.String())
+		}
+		var emptyResp dslConfigCatalogResponse
+		if err := json.Unmarshal(wEmpty.Body.Bytes(), &emptyResp); err != nil {
+			t.Fatal(err)
+		}
+		if len(emptyResp.Fields) != 0 || len(emptyResp.Groups) != 7 {
+			t.Fatalf("?%s: fields=%d groups=%d, want 0 fields and 7 groups", query, len(emptyResp.Fields), len(emptyResp.Groups))
+		}
+	}
+}
+
+// The timestamp block's presence is what sends a wsu:Timestamp. In import
+// review, clearing the TTL (null) removes the timestamp, so a TTL typed by
+// mistake on a draft without one, or an imported timestamp the user does not
+// want, can be taken away across requests; a TTL of 0 keeps the block and
+// sends the timestamp with the runtime default TTL (the editor's "on, default
+// TTL" state).
+func TestImportSettingsTimestampTTLClearRemovesAndZeroKeepsTheTimestamp(t *testing.T) {
+	soapDraft := func(ts *dsl.SOAPTimestampConfig) *dsl.Script {
+		draft := settingsTestScript()
+		draft.Protocol = "soap"
+		draft.Config.SOAP.Version = "1.1"
+		if ts != nil {
+			draft.Config.SOAP.WSSecurity = &dsl.SOAPWSSecurityConfig{Timestamp: ts}
+		}
+		return draft
+	}
+	apply := func(t *testing.T, draft *dsl.Script, value string) *dsl.Script {
+		t.Helper()
+		updated, errs := applyImportSettings(draft, "all", []ImportSettingsChange{settingChange("config.soap.ws_security.timestamp.ttl_seconds", value)})
+		if len(errs) > 0 {
+			t.Fatalf("ttl %s: %v", value, errs)
+		}
+		return updated
+	}
+	timestamp := func(s *dsl.Script) *dsl.SOAPTimestampConfig {
+		if s.Config.SOAP.WSSecurity == nil {
+			return nil
+		}
+		return s.Config.SOAP.WSSecurity.Timestamp
+	}
+	t.Run("set then clear on a draft without a timestamp leaves none", func(t *testing.T) {
+		step1 := apply(t, soapDraft(nil), "120")
+		if ts := timestamp(step1); ts == nil || ts.TTLSeconds != 120 {
+			t.Fatalf("after set: %+v", ts)
+		}
+		if ts := timestamp(apply(t, step1, "null")); ts != nil {
+			t.Fatalf("after clear: timestamp %+v survives", ts)
+		}
+	})
+	t.Run("clear removes an imported timestamp", func(t *testing.T) {
+		for _, imported := range []*dsl.SOAPTimestampConfig{{}, {TTLSeconds: 120}} {
+			if ts := timestamp(apply(t, soapDraft(imported), "null")); ts != nil {
+				t.Fatalf("imported %+v: timestamp %+v survives a clear", imported, ts)
+			}
+		}
+	})
+	t.Run("zero keeps the timestamp with the default ttl", func(t *testing.T) {
+		step1 := apply(t, soapDraft(&dsl.SOAPTimestampConfig{}), "120")
+		if ts := timestamp(apply(t, step1, "0")); ts == nil || ts.TTLSeconds != 0 {
+			t.Fatalf("after 0: %+v, want an empty block", ts)
+		}
+		if ts := timestamp(apply(t, soapDraft(nil), "0")); ts == nil {
+			t.Fatal("0 on a draft without a timestamp turns it on")
+		}
+	})
 }
 
 func TestWidenedImportSettingsFamiliesAndCredentialGuards(t *testing.T) {

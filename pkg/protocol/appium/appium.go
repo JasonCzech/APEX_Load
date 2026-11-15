@@ -19,6 +19,13 @@ import (
 // ProtocolName is the script protocol of a device observer.
 const ProtocolName = "appium"
 
+// DefaultSessionTimeout and DefaultElementTimeout apply when the script sets
+// no appium.session_timeout_ms or appium.element_timeout_ms.
+const (
+	DefaultSessionTimeout = defaultSessionTimeout
+	DefaultElementTimeout = defaultElementTimeout
+)
+
 const (
 	defaultSessionTimeout = 3 * time.Minute
 	defaultElementTimeout = 15 * time.Second

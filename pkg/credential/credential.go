@@ -100,6 +100,13 @@ var credentialPropertyWords = map[string]struct{}{
 	"timeout": {}, "ttl": {}, "type": {}, "version": {},
 }
 
+// credentialPropertyUnits may follow a property word without changing what
+// the name describes: session_timeout_ms is still a timeout.
+var credentialPropertyUnits = map[string]struct{}{
+	"ms": {}, "millis": {}, "milliseconds": {}, "s": {}, "sec": {}, "secs": {}, "seconds": {},
+	"min": {}, "mins": {}, "minutes": {}, "us": {}, "ns": {},
+}
+
 // SensitiveName reports whether name denotes protected credential material.
 // It accepts common structured notations such as credentials[client_secret] and
 // auth.private_key, including percent-encoded names, while deliberately using
@@ -117,15 +124,23 @@ func SensitiveName(name string) bool {
 	parts := strings.FieldsFunc(name, func(r rune) bool {
 		return !(unicode.IsLetter(r) || unicode.IsDigit(r))
 	})
+	// The property word is the last component, or the one before a final
+	// unit (session_timeout_ms, token_ttl_seconds).
+	propertyIndex := len(parts) - 1
+	if propertyIndex > 1 {
+		if _, ok := credentialPropertyUnits[NormalizeName(parts[propertyIndex])]; ok {
+			propertyIndex--
+		}
+	}
 	describesCredential := false
 	if len(parts) > 1 {
-		_, describesCredential = credentialPropertyWords[NormalizeName(parts[len(parts)-1])]
+		_, describesCredential = credentialPropertyWords[NormalizeName(parts[propertyIndex])]
 	}
 	for start := range parts {
 		var combined string
 		for end := start; end < len(parts) && end < start+4; end++ {
 			combined += NormalizeName(parts[end])
-			if _, ok := sensitiveNames[combined]; ok && !(describesCredential && end < len(parts)-1) {
+			if _, ok := sensitiveNames[combined]; ok && !(describesCredential && end < propertyIndex) {
 				return true
 			}
 		}

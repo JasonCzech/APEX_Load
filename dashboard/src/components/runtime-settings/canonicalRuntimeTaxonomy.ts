@@ -6,6 +6,7 @@ import {
 } from '../scriptEditorRuntimeSettingsModel'
 import type {
   HTTPTransportTabId,
+  RuntimeProtocolContext,
   RuntimeSettingsSectionId,
 } from '../scriptEditorRuntimeSettingsModel'
 
@@ -651,6 +652,7 @@ const RUNTIME_FIELD_LOCATIONS: ReadonlyArray<[string, RuntimeFieldLocation]> = [
   ['browser_emulation', { section: 'browser_emulation' }],
   ['web_runtime', { section: 'web_runtime' }],
   ['kafka', { section: 'kafka' }],
+  ['websocket', { section: 'websocket' }],
   ['browser', { section: 'http', httpTransportTab: 'browser' }],
   // HTTP transport tabs (HttpRequestDefaultsEditor, HTTPReplayPolicyFields).
   ['http.user_agent', { section: 'http', httpTransportTab: 'request_defaults' }],
@@ -695,8 +697,8 @@ const RUNTIME_FIELD_LOCATIONS: ReadonlyArray<[string, RuntimeFieldLocation]> = [
   ['http.auth', { section: 'http', httpTransportTab: 'authentication' }],
 ]
 
-function isRuntimeFieldLocationAvailable(location: RuntimeFieldLocation, protocol: string): boolean {
-  if (!runtimeSettingsSectionIsAvailable(location.section, protocol)) {
+function isRuntimeFieldLocationAvailable(location: RuntimeFieldLocation, protocol: string, context: RuntimeProtocolContext): boolean {
+  if (!runtimeSettingsSectionIsAvailable(location.section, protocol, context)) {
     return false
   }
   return !location.httpTransportTab || httpTransportTabIsAvailable(location.httpTransportTab, protocol)
@@ -705,14 +707,17 @@ function isRuntimeFieldLocationAvailable(location: RuntimeFieldLocation, protoco
 /**
  * The panel that renders a config path for this protocol, or null when the
  * path has no panel or its section is hidden for the protocol (browser
- * emulation on a browser script, for example).
+ * emulation on a browser script, for example). The context says what the
+ * script runs beyond its protocol: an HTTP script with ws_* steps has the
+ * WebSocket section.
  */
 export function getRuntimeFieldLocation(
   path: string,
   protocol?: string,
+  context: RuntimeProtocolContext = {},
 ): RuntimeFieldLocation | null {
   const location = longestSegmentPrefix(normalizeConfigPath(path), RUNTIME_FIELD_LOCATIONS)
-  if (!location || !isRuntimeFieldLocationAvailable(location, normalizeRuntimeProtocol(protocol))) {
+  if (!location || !isRuntimeFieldLocationAvailable(location, normalizeRuntimeProtocol(protocol), context)) {
     return null
   }
   return location
@@ -732,10 +737,11 @@ export function getCanonicalGroupDestinationForPaths(
   groupId: CanonicalRuntimeGroupId,
   protocol: string | undefined,
   paths: readonly string[],
+  context: RuntimeProtocolContext = {},
 ): RuntimeFieldLocation {
   const fallback = getCanonicalGroupDestination(groupId, protocol)
   const locations = paths
-    .map(path => getRuntimeFieldLocation(path, protocol))
+    .map(path => getRuntimeFieldLocation(path, protocol, context))
     .filter((location): location is RuntimeFieldLocation => location !== null)
   if (locations.length === 0 || locations.some(location => sameRuntimeFieldLocation(location, fallback))) {
     return fallback

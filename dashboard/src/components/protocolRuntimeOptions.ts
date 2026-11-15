@@ -133,8 +133,9 @@ export const PROTOCOL_RUNTIME_SELECT_OPTIONS = {
   'config.java_http.body_encoding': [
     { value: 'base64', label: 'base64' },
   ],
-  // APEX Load ships the sqlite and postgres (pgx) drivers only; the catalog's
-  // other spellings (sqlite3, mysql, oracle, odbc) are not offered.
+  // APEX Load ships the sqlite and postgres (pgx) drivers only, as the catalog
+  // offers; its sqlite3 alias is not offered separately. Stored mysql, oracle
+  // or odbc values load but cannot run.
   'config.database.driver': [
     { value: 'sqlite', label: 'SQLite (in-memory)' },
     { value: 'postgres', label: 'PostgreSQL' },
@@ -212,13 +213,48 @@ export function selectOptionsWithStored(path: ProtocolRuntimeSelectPath, stored:
   if (match !== undefined) {
     return options.map(option => (option.value === match ? { value: stored, label: option.label } : option))
   }
-  options.push({ value: stored, label: `${stored} (stored value, not supported here)` })
+  options.push({ value: stored, label: storedValueNotSupportedLabel(stored) })
   return options
+}
+
+/**
+ * The label for a stored select value the backend rejects or cannot run here.
+ * Author, the scenario and group override tabs and Import all use it, so a
+ * stored 'odbc' driver reads the same wherever it is shown.
+ */
+export function storedValueNotSupportedLabel(stored: string): string {
+  return `${stored} (stored value, not supported here)`
+}
+
+/**
+ * The label Import gives an imported select value that is not one of the
+ * offered options: the shared not-supported wording when the Author view
+ * offers the path and the value does not run as one of its options, otherwise
+ * '(imported)'.
+ */
+export function importedSelectOptionLabel(path: string, stored: string): string {
+  if (Object.prototype.hasOwnProperty.call(PROTOCOL_RUNTIME_SELECT_OPTIONS, path)
+    && matchingSelectOptionValue(path as ProtocolRuntimeSelectPath, stored) === undefined) {
+    return storedValueNotSupportedLabel(stored)
+  }
+  return `${stored} (imported)`
 }
 
 export const DATABASE_DSN_PLACEHOLDERS: Record<string, string> = {
   sqlite: ':memory: or file:testdb?mode=memory&cache=shared',
   postgres: 'postgres://app_user@db.example.test:5432/orders?sslmode=require',
+}
+
+/**
+ * The blocking issue for a database script whose stored driver this build does
+ * not link (decision 4: postgres and sqlite), worded as
+ * dsl.UnsupportedDatabaseDriverIssue words it, or '' when it can run.
+ */
+export function unsupportedDatabaseDriverIssue(script: { protocol?: string; config?: { database?: { driver?: string } } } | null | undefined): string {
+  if (script?.protocol !== 'database') return ''
+  const driver = (script.config?.database?.driver || '').trim()
+  if (!driver || matchingSelectOptionValue('config.database.driver', driver) !== undefined) return ''
+  return `config.database.driver "${driver}" is not included in this build; choose postgres or sqlite`
 }
 
 /** Placeholder for config.database.dsn that the selected driver accepts. */

@@ -3,9 +3,11 @@ import { type ScriptConfig } from '../types/scripts'
 import { type PartialRuntimeSettingsOverride, type RuntimeProtocolSectionKey } from '../types/runtimeSettings'
 import {
   RUNTIME_PROTOCOL_OVERRIDE_SECTIONS,
+  browserReadBrowserEmulation,
   effectiveRuntimeValue,
   isPartialRuntimeDraft,
   isRuntimeProtocolSectionApplicable,
+  isExchangeCaptureApplicable,
   isRuntimeDraftEmpty,
   isRuntimeFieldApplicable,
   overrideFieldValue,
@@ -57,11 +59,29 @@ export function copyRuntimeSettingsForProtocol(
   const copy = structuredClone(source)
   if (!isRuntimeFieldApplicable('browser', protocol)) copy.browser = undefined
   if (!isRuntimeFieldApplicable('browser_config', protocol)) copy.browser_config = undefined
-  if (!isRuntimeFieldApplicable('browser_emulation', protocol)) copy.browser_emulation = undefined
+  if (!isRuntimeFieldApplicable('browser_emulation', protocol)) {
+    copy.browser_emulation = undefined
+  } else if ((protocol || '').trim().toLowerCase() === 'browser') {
+    // The browser adapter reads only the new-user cache rows.
+    copy.browser_emulation = browserReadBrowserEmulation(copy.browser_emulation)
+    if (copy.override_fields) {
+      copy.override_fields = copy.override_fields.filter(path => !path.startsWith('browser_emulation.')
+        || path === 'browser_emulation.cache'
+        || path === 'browser_emulation.cache.new_user_each_iteration'
+        || path === 'browser_emulation.cache.clear_cache_for_new_user')
+    }
+  }
   if (!isRuntimeFieldApplicable('http', protocol)) copy.http = undefined
   if (!isRuntimeFieldApplicable('websocket', protocol)) copy.websocket = undefined
   if (!isRuntimeFieldApplicable('web_runtime', protocol)) copy.web_runtime = undefined
   if (!isRuntimeFieldApplicable('java_vuser', protocol)) copy.java_vuser = undefined
+  if (copy.results?.message_detail !== undefined && !isExchangeCaptureApplicable(protocol)) {
+    // Exchange capture is HTTP-family only; the universal property analytics
+    // and CSV exports of the section still copy.
+    const results = { ...copy.results }
+    delete results.message_detail
+    copy.results = Object.keys(results).length > 0 ? results : undefined
+  }
   // runtimeProtocolFieldApplies: a native protocol section reaches only its own protocol.
   for (const section of RUNTIME_PROTOCOL_OVERRIDE_SECTIONS) {
     if (!isRuntimeProtocolSectionApplicable(section, protocol)) copy[section] = undefined
@@ -493,6 +513,9 @@ export interface RuntimeApplyReport {
    * credential inside a list (a Kafka broker with userinfo): leaving it out
    * would drop the whole list, and credentials are never copied. */
   uncopyableCredentialTargets?: Array<{ target: number; paths: string[] }>
+  /** Targets whose protocol records no exchanges: the source's exchange
+   * capture (results.message_detail) was not copied and they keep their own. */
+  exchangeCaptureNotCopiedTargets?: number[]
 }
 
 function hasSOAPCredentials(settings?: ScenarioRuntimeSettingsDraft): boolean {
@@ -516,7 +539,7 @@ export function applyEffectiveRuntimeSettingsToGroupsWithReport<T extends Runtim
   sourceIndex: number,
   targetIndexes: number[],
 ): { groups: RuntimeApplyResult<T>[]; report: RuntimeApplyReport } {
-  const report: RuntimeApplyReport = { missingSOAPCredentialTargets: [], uncopyableCredentialTargets: [] }
+  const report: RuntimeApplyReport = { missingSOAPCredentialTargets: [], uncopyableCredentialTargets: [], exchangeCaptureNotCopiedTargets: [] }
   const sourceGroup = groups[sourceIndex]
   if (!sourceGroup) return { groups, report }
   const sourceScriptConfig = findScriptById(scripts, sourceGroup.script_id)?.script?.config
@@ -552,9 +575,13 @@ export function applyEffectiveRuntimeSettingsToGroupsWithReport<T extends Runtim
           redaction_rules: targetRedactionRules === undefined ? undefined : structuredClone(targetRedactionRules),
         }
       : undefined
-    let runtimeSettings: ScenarioRuntimeSettingsDraft | undefined = copied
+    const ownExchangeCapture = !isExchangeCaptureApplicable(protocol) ? group.runtimeSettings?.results?.message_detail : undefined
+    const copiedWithOwnCapture = copied && ownExchangeCapture !== undefined
+      ? { ...copied, results: { ...copied.results, message_detail: structuredClone(ownExchangeCapture) } }
+      : copied
+    let runtimeSettings: ScenarioRuntimeSettingsDraft | undefined = copiedWithOwnCapture
       ? keepTargetSOAPCredentials(
-          { ...copied, env: protectedTargetFields?.env, redaction_rules: protectedTargetFields?.redaction_rules },
+          { ...copiedWithOwnCapture, env: protectedTargetFields?.env, redaction_rules: protectedTargetFields?.redaction_rules },
           group.runtimeSettings,
         )
       : protectedTargetFields
@@ -594,6 +621,9 @@ export function applyEffectiveRuntimeSettingsToGroupsWithReport<T extends Runtim
         report.missingSOAPCredentialTargets.push(groupIndex)
         return group
       }
+    }
+    if (effectiveSource?.results?.message_detail !== undefined && !isExchangeCaptureApplicable(protocol)) {
+      report.exchangeCaptureNotCopiedTargets?.push(groupIndex)
     }
     return {
       ...group,

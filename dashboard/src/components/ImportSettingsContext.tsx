@@ -6,7 +6,7 @@ import type { EnterpriseArchiveFidelityReport, SecretBindingRequirement } from '
 import type { ImportFinding } from './importReviewIssues'
 import { CANONICAL_RUNTIME_GROUP_IDS, readSetting, resolveCanonicalRuntimeGroup, type CanonicalRuntimeGroup } from './importRuntimeSettingsModel'
 import { importRefusesRestoring } from './importSettingCredentialMaterial'
-import { parseLines } from './protocolRuntimeOptions'
+import { importedSelectOptionLabel, parseLines } from './protocolRuntimeOptions'
 import { canonicalThinkTimeType, thinkTimeConfigForType } from './thinkTimeConfig'
 import './ImportSettingsTables.css'
 
@@ -240,6 +240,12 @@ export function SettingValue({ category, path, parameter, value, label, type = '
  const editor = context?.editors[activeCategory]
  const pendingValue = editor?.changes[key] ? editor.changes[key].value : value
  const currentValue = editor?.changes[key] ? pendingValue : value ?? fallbackValue
+ if (path === SOAP_TIMESTAMP_TTL && !parameter) {
+  const draftPresent = !!context && isSettingObject(readSetting(context.script, SOAP_TIMESTAMP))
+  if (!editor || readOnly) return <span className="import-setting-value">{soapTimestampSummary(draftPresent, value)}</span>
+  return <SoapTimestampSettingInput label={label} value={value} draftPresent={draftPresent} pending={editor.changes[key]} error={editor.errors[key]}
+   disabled={context?.disabled || context?.busy} original={context?.original} change={next => context?.change(activeCategory, { path, value: next })} />
+ }
  if (!editor || readOnly) return <span className="import-setting-value">{formatSettingValue(currentValue)}</span>
  const change = (next: unknown) => context?.change(activeCategory, { path, parameter, value: next })
  const nonEmptyOptions = options?.filter(option => option !== '')
@@ -250,13 +256,53 @@ export function SettingValue({ category, path, parameter, value, label, type = '
  return <label className="import-setting-input"><span className="sr-only">{label}</span>
   {clearOnly ? <span className="import-setting-value">{formatSettingValue(currentValue)}</span>
    : type === 'boolean' ? <select {...props} value={currentValue == null ? '' : String(currentValue)} onChange={e => change(e.target.value === '' ? null : e.target.value === 'true')}><option value="">Default</option><option value="true">Enabled</option><option value="false">Disabled</option></select>
-   : type === 'select' ? <select {...props} value={String(currentValue ?? '')} onChange={e => change(importedOption !== null && e.target.value === importedOption ? undefined : (e.target.value || null))}><option value="">Default</option>{preservedOption ? <option value={preservedOption}>{preservedOption} (imported)</option> : null}{nonEmptyOptions?.map(option => <option key={option} value={option}>{option.replace(/_/g, ' ')}</option>)}</select>
+   : type === 'select' ? <select {...props} value={String(currentValue ?? '')} onChange={e => change(importedOption !== null && e.target.value === importedOption ? undefined : (e.target.value || null))}><option value="">Default</option>{preservedOption ? <option value={preservedOption}>{importedSelectOptionLabel(path, preservedOption)}</option> : null}{nonEmptyOptions?.map(option => <option key={option} value={option}>{option.replace(/_/g, ' ')}</option>)}</select>
    : type === 'lines' ? <LinesSettingInput {...props} value={currentValue} onChange={change} />
    : <input {...props} type={type === 'number' || type === 'signed' ? 'number' : 'text'} min={type === 'number' ? 0 : undefined} step="any" value={String(currentValue ?? '')} placeholder="Default" onChange={e => change(e.target.value === '' ? null : type === 'number' || type === 'signed' ? Number(e.target.value) : e.target.value)} />}
   {credentialReference && <small className="import-settings-hint">{credentialReferenceHint(path)}</small>}
   {clearOnly && <small className="import-settings-hint">Embedded java_http does not support this setting, and validation rejects any value. A stored value can only be removed.</small>}
   {!parameter && <SettingResetActions path={path} label={label} draftValue={value} currentValue={pendingValue} onChange={change} disabled={props.disabled} acceptedOptions={clearOnly ? [] : type === 'select' ? nonEmptyOptions : undefined} credentialReference={credentialReference} removeLabel={clearOnly ? 'Remove value' : undefined} />}
   {editor.errors[key] && <span role="alert">{editor.errors[key]}</span>}
+ </label>
+}
+
+const SOAP_TIMESTAMP = 'config.soap.ws_security.timestamp'
+const SOAP_TIMESTAMP_TTL = 'config.soap.ws_security.timestamp.ttl_seconds'
+const isSettingObject = (value: unknown) => typeof value === 'object' && value !== null && !Array.isArray(value)
+const positiveSeconds = (value: unknown) => typeof value === 'number' && value > 0 ? value : null
+
+function soapTimestampSummary(present: boolean, ttl: unknown): string {
+ if (!present) return 'Not sent'
+ const seconds = positiveSeconds(ttl)
+ return seconds === null ? 'Sent, 300 s TTL (default)' : `Sent, ${seconds} s TTL`
+}
+
+/**
+ * The WS-Security timestamp: the block's presence sends a wsu:Timestamp, so
+ * the TTL row carries an explicit on/off control. The server removes the
+ * timestamp when the TTL is cleared (null) and keeps it with the 300 s default
+ * when the TTL is 0, so "on, default TTL" is sent as 0.
+ */
+function SoapTimestampSettingInput({ label, value, draftPresent, pending, error, disabled, original, change }: {
+ label: string; value: unknown; draftPresent: boolean; pending?: SettingChange; error?: string; disabled?: boolean
+ original?: ScriptDefinition; change: (next: unknown) => void
+}) {
+ // A pending change of null turns the timestamp off; any number keeps it on.
+ const on = pending ? pending.value !== null : draftPresent
+ const ttl = positiveSeconds(pending ? pending.value : value)
+ // The change that represents a state, or undefined when it is the draft's own.
+ const draftState = draftPresent ? positiveSeconds(value) ?? 0 : null
+ const toChange = (state: number | null) => state === draftState ? undefined : state
+ const currentState = on ? ttl ?? 0 : null
+ const importedPresent = !!original && isSettingObject(readSetting(original, SOAP_TIMESTAMP))
+ const importedState = original && importedPresent ? positiveSeconds(readSetting(original, SOAP_TIMESTAMP_TTL)) ?? 0 : null
+ return <label className="import-setting-input"><span className="sr-only">{label}</span>
+  <span><input type="checkbox" aria-label="Send WS-Security timestamp" checked={on} disabled={disabled} onChange={e => change(toChange(e.target.checked ? 0 : null))} /> Send WS-Security timestamp</span>
+  {on && <input aria-label={label} type="number" min={1} step={1} disabled={disabled} aria-invalid={!!error} value={ttl === null ? '' : String(ttl)} placeholder="300 (default)"
+   onChange={e => { const seconds = Number(e.target.value); change(toChange(e.target.value === '' || !Number.isFinite(seconds) || seconds <= 0 ? 0 : seconds)) }} />}
+  <small className="import-settings-hint">{on ? 'Empty uses the 300 s (5 min) default TTL.' : 'No wsu:Timestamp header is sent.'}</small>
+  {currentState !== importedState && <button type="button" className="btn btn-secondary btn-sm" disabled={disabled} aria-label={`Reset ${label} to imported value`} onClick={() => change(toChange(importedState))}>Reset to imported</button>}
+  {error && <span role="alert">{error}</span>}
  </label>
 }
 

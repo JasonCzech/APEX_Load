@@ -8,6 +8,7 @@ import {
  CANONICAL_RUNTIME_GROUP_IDS,
  fetchImportRuntimeFields,
  importRuntimeFields,
+ importSettingIsPreservedOnly,
  mergeImportRuntimeFields,
  preferredRuntimeCategory,
  readSetting,
@@ -16,6 +17,7 @@ import {
  resolveRuntimeSubgroup,
  runtimeSettingRows,
  settingIsRelevant,
+ settingOptionsForScript,
 } from './importRuntimeSettingsModel'
 
 const makeScript = (protocol = 'http', config: ScriptDefinition['config'] = { base_url: 'https://api.example.test' }): ScriptDefinition => ({
@@ -27,6 +29,30 @@ const makeScript = (protocol = 'http', config: ScriptDefinition['config'] = { ba
 })
 
 describe('importRuntimeSettingsModel', () => {
+ it('offers WebSocket settings to HTTP scripts with ws_* steps', () => {
+  const withSocket: ScriptDefinition = { ...makeScript('http'), actions: [{ name: 'open', type: 'ws_connect', target: '/socket' }] as ScriptDefinition['actions'] }
+  expect(settingIsRelevant(withSocket, 'config.websocket.read_timeout_ms')).toBe(true)
+  expect(settingIsRelevant(makeScript('http'), 'config.websocket.read_timeout_ms')).toBe(false)
+  expect(settingIsRelevant(makeScript('soap'), 'config.websocket.read_timeout_ms')).toBe(false)
+  expect(settingIsRelevant(makeScript('websocket'), 'config.websocket.read_timeout_ms')).toBe(true)
+  const rows = Object.values(runtimeSettingRows(withSocket)).flat().map(row => row.path)
+  expect(rows).toContain('config.websocket.callback_interval_ms')
+ })
+
+ it('offers exchange capture to HTTP-family scripts only, with off and errors elsewhere', () => {
+  expect(settingIsRelevant(makeScript('kafka', { base_url: '' }), 'config.results.message_detail.mode')).toBe(false)
+  expect(settingIsRelevant(makeScript('soap'), 'config.results.message_detail.mode')).toBe(true)
+  expect(settingIsRelevant(makeScript('kafka', { base_url: '' }), 'config.results.property_analytics')).toBe(true)
+  const options = ['off', 'errors', 'sampled', 'adaptive']
+  expect(settingOptionsForScript(makeScript('kafka', { base_url: '' }), 'config.results.message_detail.mode', options)).toEqual(['off', 'errors'])
+  expect(settingOptionsForScript(makeScript('http'), 'config.results.message_detail.mode', options)).toEqual(options)
+ })
+
+ it('offers HTTP errors as warnings to browser scripts, whose page loads honor it', () => {
+  expect(settingIsRelevant(makeScript('browser', { base_url: '' }), 'config.http.http_errors_as_warnings')).toBe(true)
+  expect(settingIsRelevant(makeScript('kafka', { base_url: '' }), 'config.http.http_errors_as_warnings')).toBe(false)
+ })
+
  it('resolves a path through the shared Author taxonomy and keeps category mapping for rows without a path', () => {
   const paths = [
    'config.http.user_agent',
@@ -446,6 +472,21 @@ describe('script-level think time force', () => {
   expect(field.label).toContain('no effect')
   expect(runtimeSettingEffects['config.think_time.force']).toMatch(/^Has no effect at script level/)
   expect(runtimeSettingEffects['config.think_time.force']).not.toMatch(/^Applies/)
+ })
+})
+
+describe('preserved-only run logic fields', () => {
+ it('reads block scheduling and the action sequence as preserved values except on Java VUser scripts', () => {
+  for (const path of ['config.run_logic.block_scheduling', 'config.run_logic.action_sequence']) {
+   // The engine orders iterations from run_logic.blocks, so these never change execution order.
+   expect(runtimeSettingEffects[path]).toMatch(/^Preserved from the source script; it does not change execution order/)
+   expect(runtimeSettingEffects[path]).toContain('shared-JVM pooling')
+   expect(importSettingIsPreservedOnly(makeScript('http'), path)).toBe(true)
+   expect(importSettingIsPreservedOnly(makeScript('soap'), path)).toBe(true)
+   // Java VUser pooling acts on them, so Java scripts can still change them.
+   expect(importSettingIsPreservedOnly(makeScript('java_vuser'), path)).toBe(false)
+  }
+  expect(importSettingIsPreservedOnly(makeScript('http'), 'config.run_logic.iterations')).toBe(false)
  })
 })
 

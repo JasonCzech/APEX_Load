@@ -62,3 +62,22 @@ func TestAltSvcRuntimeFacadeParity(t *testing.T) {
 		}
 	}
 }
+
+// The outcome policy an unset config runs with is what the catalog documents:
+// legacy HTML checks on, and no stated default for the two resource policies,
+// whose unset behaviour (failures are warnings) no explicit value reproduces.
+func TestReplayOutcomePolicyUnsetMatchesCatalogDefaults(t *testing.T) {
+	policy := parseReplayOutcomePolicy(map[string]any{})
+	legacy, _ := dsl.ConfigFieldForPath("config.http.legacy_html_checks")
+	if legacy.Default != policy.legacyChecks {
+		t.Errorf("legacy_html_checks: catalog Default %#v, unset runtime %v", legacy.Default, policy.legacyChecks)
+	}
+	if policy.resourcesConfigured || policy.timeoutConfigured {
+		t.Fatal("unset resource policies must read as not configured")
+	}
+	for _, path := range []string{"config.http.fail_noncritical_resources", "config.http.resource_timeout_as_warning"} {
+		if meta, _ := dsl.ConfigFieldForPath(path); meta.Default != nil {
+			t.Errorf("%s: catalog Default %#v, but unset differs from every explicit value", path, meta.Default)
+		}
+	}
+}

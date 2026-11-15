@@ -91,6 +91,7 @@ import {
   type RuntimeSettingsEditorMode,
 } from './runtime-settings'
 import { formatPacingTiming } from './runtimeTiming'
+import { scriptUsesWebSocketSteps } from './runtimeSettingsModel'
 import SecondsFromMillisecondsInput from './SecondsFromMillisecondsInput'
 import { RUN_EVIDENCE_REDACTION_LABEL, RUN_EVIDENCE_REDACTION_NOTE } from './runEvidenceRedactionCopy'
 import HttpRequestDefaultsEditor, {
@@ -104,6 +105,7 @@ import {
   countPinnedCookieErrors,
   formatHTTPSettingsSummary,
 } from './httpRequestDefaultsModel'
+import { JMS_MESSAGE_VPN_HELP } from './runtime-settings/protocolOverrideFieldSpecs'
 
 const WEBKIT_INSTALL_ADVISORY = 'WebKit execution requires Playwright WebKit assets installed on the controller host. Run go run github.com/playwright-community/playwright-go/cmd/playwright@v0.5700.1 install webkit before running browser tests or replay sessions.'
 
@@ -402,7 +404,8 @@ export function ScriptRuntimeSettingsView({
   )
   const ignoredSoapOnHttpNotice = hasIgnoredSoapConfigOnHttpScript(script.protocol, script.config)
   const readOnlyScheduleNotice = hasReadOnlyScheduleCompatibility(script.config)
-  const capabilities = getRuntimeProtocolCapabilities(script.protocol)
+  const webSocketSteps = scriptUsesWebSocketSteps(script)
+  const capabilities = getRuntimeProtocolCapabilities(script.protocol, { webSocketSteps })
   const {
     browser: isBrowserScript,
     database: isDatabaseScript,
@@ -417,6 +420,7 @@ export function ScriptRuntimeSettingsView({
     appium: isAppiumScript,
     soap: isSoapScript,
     webSocket: isWebSocketScript,
+    webSocketSettings: hasWebSocketSettings,
   } = capabilities
   const jmsProvider = jmsProviderForProtocol(script.protocol)
   const eventHubsSummary = script.config.eventhubs?.mock
@@ -604,7 +608,7 @@ export function ScriptRuntimeSettingsView({
       || (category.id === 'errors' && transactionRules.length > 0)
   const visibleCategories = RUNTIME_WORKSPACE_CATEGORIES.filter(category => {
     const terms = `${category.label} ${category.group} ${category.fields.join(' ')} ${RUNTIME_SEARCH_TERMS[category.id] || ''}`.toLowerCase()
-    return runtimeSettingsSectionIsAvailable(category.id, script.protocol) && (category.id !== 'imported_source' || hasImportedRuntimeFiles || hasPreservedRunOrder) && search.toLowerCase().trim().split(/\s+/).every(term => terms.includes(term)) && (!modifiedOnly || categoryModified(category))
+    return runtimeSettingsSectionIsAvailable(category.id, script.protocol, { webSocketSteps }) && (category.id !== 'imported_source' || hasImportedRuntimeFiles || hasPreservedRunOrder) && search.toLowerCase().trim().split(/\s+/).every(term => terms.includes(term)) && (!modifiedOnly || categoryModified(category))
   })
   const activeSectionIsVisible = visibleCategories.some(category => category.id === activeSection)
 
@@ -734,6 +738,7 @@ export function ScriptRuntimeSettingsView({
                 <label>
                   <span>Message VPN</span>
                   <input value={script.config.jms?.message_vpn || ''} onChange={e => updateField('config.jms.message_vpn', e.target.value)} placeholder="default" />
+                  <small className="form-hint">{JMS_MESSAGE_VPN_HELP}</small>
                 </label>
               )}
               <label>
@@ -1695,7 +1700,8 @@ export function ScriptRuntimeSettingsView({
               {jmsProvider === 'solace' && (
                 <label><span>Message VPN</span>
                   <input value={script.config.jms?.message_vpn || ''} placeholder="default"
-                    onChange={e => updateField('config.jms', { ...script.config.jms, provider: jmsProvider, message_vpn: e.target.value })} /></label>
+                    onChange={e => updateField('config.jms', { ...script.config.jms, provider: jmsProvider, message_vpn: e.target.value })} />
+                  <small className="form-hint">{JMS_MESSAGE_VPN_HELP}</small></label>
               )}
               <label><span>Username</span>
                 <input value={script.config.jms?.username || ''}
@@ -1865,12 +1871,12 @@ export function ScriptRuntimeSettingsView({
     </div>
   )}
 
-  {isWebSocketScript && (
+  {hasWebSocketSettings && (
     <div className={`settings-section ${runtimeSectionIsActive('websocket') ? 'open' : ''}`}>
       <button className="section-toggle" onClick={() => selectRuntimeSettingsSection('websocket')}>
         <RuntimeSectionIcon section="websocket" />
         <span className="section-label">WebSocket Runtime</span>
-        <span className="section-summary">{script.config.websocket?.reconnect ? 'Reconnect enabled' : 'Single connection'}</span>
+        <span className="section-summary">{(script.config.websocket?.reconnect ?? true) ? 'Reconnect enabled' : 'Single connection'}</span>
         <span className="chevron">{runtimeSectionIsActive('websocket') ? '▾' : '▸'}</span>
       </button>
       {runtimeSectionIsActive('websocket') && (
@@ -2449,7 +2455,8 @@ export function ScriptRuntimeSettingsView({
               <SecondsFromMillisecondsInput valueMs={script.config.browser?.slow_mo_ms} emptyWhenUndefined placeholder="0.05"
                 onChangeMs={value => updateField('config.browser', { ...script.config.browser, slow_mo_ms: value })} /></label>
             <label><span>Capture screenshots</span>
-              <select value={script.config.browser?.capture_screenshots || 'per_action'}
+              {/* Unset is the engine default: a screenshot only for a failed action. */}
+              <select value={script.config.browser?.capture_screenshots || 'on_error'}
                 onChange={e => updateField('config.browser', { ...script.config.browser, capture_screenshots: e.target.value })}>
                 <option value="off">Off</option>
                 <option value="on_error">On error</option>

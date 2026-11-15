@@ -159,7 +159,7 @@ func TestRuntimeProtocolSectionsMergeAndClone(t *testing.T) {
 // Each WebSocket leaf listed alone changes only that leaf, and a v1 empty
 // websocket section still clears the whole section.
 func TestRuntimeWebSocketLeavesOverrideIndividually(t *testing.T) {
-	base := dsl.WebSocketConfig{CallbackIntervalMs: 10, ReadTimeoutMs: 20, WriteTimeoutMs: 30, MaxMessageSize: 40, Subprotocol: "base", Origin: "https://base.example", Compression: true, Reconnect: true}
+	base := dsl.WebSocketConfig{CallbackIntervalMs: 10, ReadTimeoutMs: 20, WriteTimeoutMs: 30, MaxMessageSize: 40, Subprotocol: "base", Origin: "https://base.example", Compression: true, Reconnect: dsl.BoolPtr(true)}
 	for _, leaf := range []string{"callback_interval_ms", "read_timeout_ms", "write_timeout_ms", "max_message_size", "subprotocol", "origin", "compression", "reconnect"} {
 		script := &dsl.Script{Protocol: "websocket", Config: dsl.ScriptConfig{WebSocket: base}}
 		if err := applyRuntimeOverrides(script, &RuntimeSettingsOverride{WebSocket: &dsl.WebSocketConfig{}, OverrideFields: []string{"websocket." + leaf}}); err != nil {
@@ -171,6 +171,11 @@ func TestRuntimeWebSocketLeavesOverrideIndividually(t *testing.T) {
 		raw, _ := json.Marshal(base)
 		_ = json.Unmarshal(raw, &baseMap)
 		delete(baseMap, leaf)
+		if leaf == "reconnect" {
+			// reconnect was a plain omitempty bool: a listed path whose
+			// value was dropped is the explicit off a stored row chose.
+			baseMap[leaf] = false
+		}
 		if !reflect.DeepEqual(gotMap, baseMap) {
 			t.Errorf("websocket.%s alone: got %v, want %v", leaf, gotMap, baseMap)
 		}
@@ -179,7 +184,7 @@ func TestRuntimeWebSocketLeavesOverrideIndividually(t *testing.T) {
 	if err := applyRuntimeOverrides(script, &RuntimeSettingsOverride{WebSocket: &dsl.WebSocketConfig{}}); err != nil {
 		t.Fatal(err)
 	}
-	if script.Config.WebSocket != (dsl.WebSocketConfig{}) {
+	if !reflect.DeepEqual(script.Config.WebSocket, dsl.WebSocketConfig{}) {
 		t.Errorf("v1 empty websocket section = %+v, want cleared", script.Config.WebSocket)
 	}
 }
@@ -632,5 +637,56 @@ func TestScenarioKafkaOverrideCredentialLifecycle(t *testing.T) {
 	}
 	if target.Kafka.SASLPassword != targetRef {
 		t.Fatalf("target password = %q, want its own sealed %q (never the source's %q)", target.Kafka.SASLPassword, targetRef, sourceRef)
+	}
+}
+
+// Reconnect off must survive storage and layering: an explicit false in a
+// partial row wins over a script's true, a stored partial row whose false was
+// dropped by the old omitempty bool still reads as off, and a v1 whole-section
+// row without the field keeps the adapter default (unset).
+func TestRuntimeWebSocketReconnectOffOverridesScript(t *testing.T) {
+	var decoded RuntimeSettingsOverride
+	if err := json.Unmarshal([]byte(`{"override_fields":["websocket.reconnect"],"websocket":{"reconnect":false}}`), &decoded); err != nil {
+		t.Fatal(err)
+	}
+	raw, _ := json.Marshal(decoded)
+	if !strings.Contains(string(raw), `"reconnect":false`) {
+		t.Fatalf("explicit reconnect false lost on round trip: %s", raw)
+	}
+	base := func() *dsl.Script {
+		return &dsl.Script{Protocol: "websocket", Config: dsl.ScriptConfig{WebSocket: dsl.WebSocketConfig{ReadTimeoutMs: 20, Reconnect: dsl.BoolPtr(true)}}}
+	}
+	for name, override := range map[string]*RuntimeSettingsOverride{
+		"explicit false":       &decoded,
+		"stored without value": {OverrideFields: []string{"websocket.reconnect"}, WebSocket: &dsl.WebSocketConfig{}},
+		"stored, no section":   {OverrideFields: []string{"config.websocket.reconnect"}},
+	} {
+		script := base()
+		if err := applyRuntimeOverrides(script, override); err != nil {
+			t.Fatal(err)
+		}
+		if r := script.Config.WebSocket.Reconnect; r == nil || *r || script.Config.WebSocket.ReadTimeoutMs != 20 {
+			t.Errorf("%s: websocket = %+v (reconnect %v), want reconnect false and the script's other leaves", name, script.Config.WebSocket, r)
+		}
+	}
+
+	script := base()
+	if err := applyRuntimeOverrides(script, &RuntimeSettingsOverride{WebSocket: &dsl.WebSocketConfig{ReadTimeoutMs: 50}}); err != nil {
+		t.Fatal(err)
+	}
+	if script.Config.WebSocket.Reconnect != nil {
+		t.Errorf("v1 whole-section row without reconnect: reconnect = %v, want unset", *script.Config.WebSocket.Reconnect)
+	}
+
+	// Layering a group row on a scenario root that turned reconnect off keeps it off.
+	root := &RuntimeSettingsOverride{OverrideFields: []string{"websocket.reconnect"}, WebSocket: &dsl.WebSocketConfig{}}
+	group := &RuntimeSettingsOverride{OverrideFields: []string{"websocket.read_timeout_ms"}, WebSocket: &dsl.WebSocketConfig{ReadTimeoutMs: 75}}
+	merged := mergeRuntimeSettings(root, group)
+	script = base()
+	if err := applyRuntimeOverrides(script, merged); err != nil {
+		t.Fatal(err)
+	}
+	if r := script.Config.WebSocket.Reconnect; r == nil || *r || script.Config.WebSocket.ReadTimeoutMs != 75 {
+		t.Errorf("merged root+group: websocket = %+v, want reconnect false and read timeout 75", script.Config.WebSocket)
 	}
 }

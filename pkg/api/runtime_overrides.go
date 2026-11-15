@@ -1690,6 +1690,7 @@ func applyRuntimeOverridesPartial(script *dsl.Script, overrides *RuntimeSettings
 		}
 		reconcileDefaultHeaderOverride(&script.Config.HTTP, &srcCfg.HTTP, path)
 	}
+	syncHTTPCacheOverrideToSimulateCache(&script.Config, &srcCfg, normalized)
 	return nil
 }
 
@@ -1785,6 +1786,59 @@ func removeDefaultHeaderMapCopies(dst *dsl.HTTPConfig, name, keepMapKey string) 
 	}
 }
 
+// syncHTTPCacheOverrideToSimulateCache keeps a partial layer's HTTP cache
+// override authoritative over a lower layer's browser_emulation simulate_cache.
+// The engine lets a set simulate_cache replace http.cache_enabled, so a layer
+// that lists http.cache_enabled but not simulate_cache (a scenario default or
+// run-level mount has no script to know simulate_cache is set) would otherwise
+// lose to the script. When the target already carries simulate_cache it takes
+// the layer's cache value; a layer that lists simulate_cache itself keeps it.
+// It keys on the http.cache_enabled leaf only, which partial rows list; v1
+// whole-section rows (bare "http") are unchanged, even merged beside one.
+func syncHTTPCacheOverrideToSimulateCache(target, src *dsl.ScriptConfig, fields []string) {
+	if src.HTTP.CacheEnabled == nil {
+		return
+	}
+	listsCache, listsSimulate := false, false
+	for _, path := range fields {
+		switch path {
+		case "http.cache_enabled":
+			// Only the leaf: a bare "http" section path is a v1 whole-section
+			// row (or a merged row that carries one), which never syncs.
+			listsCache = true
+		case "browser_emulation", "browser_emulation.cache", "browser_emulation.cache.simulate_cache":
+			listsSimulate = true
+		}
+	}
+	if !listsCache || listsSimulate {
+		return
+	}
+	emu := target.BrowserEmulation
+	if emu == nil || emu.Cache == nil || emu.Cache.SimulateCache == nil {
+		return
+	}
+	cache := *emu.Cache
+	enabled := *src.HTTP.CacheEnabled
+	cache.SimulateCache = &enabled
+	emuCopy := *emu
+	emuCopy.Cache = &cache
+	target.BrowserEmulation = &emuCopy
+}
+
+// partialOverrideListsField reports whether a partial row (non-empty
+// override_fields) lists exactly this canonical leaf path.
+func partialOverrideListsField(overrides *RuntimeSettingsOverride, canonicalPath string) bool {
+	if overrides == nil {
+		return false
+	}
+	for _, raw := range overrides.OverrideFields {
+		if path, err := normalizeOneRuntimeOverrideField(raw); err == nil && path == canonicalPath {
+			return true
+		}
+	}
+	return false
+}
+
 func overrideToScriptConfig(overrides *RuntimeSettingsOverride) dsl.ScriptConfig {
 	var cfg dsl.ScriptConfig
 	if overrides == nil {
@@ -1796,6 +1850,12 @@ func overrideToScriptConfig(overrides *RuntimeSettingsOverride) dsl.ScriptConfig
 	}
 	if overrides.WebSocket != nil {
 		cfg.WebSocket = *cloneViaJSON(overrides.WebSocket)
+	}
+	if cfg.WebSocket.Reconnect == nil && partialOverrideListsField(overrides, "websocket.reconnect") {
+		// reconnect was a plain omitempty bool, so a stored partial row that
+		// chose Disabled kept the path and lost the false. A listed path with
+		// no value is that explicit off (the editor reads it the same way).
+		cfg.WebSocket.Reconnect = dsl.BoolPtr(false)
 	}
 	if overrides.Pacing != nil {
 		cfg.Pacing = *overrides.Pacing
@@ -2356,8 +2416,19 @@ func mergeRuntimeSettingsPartial(base, group *RuntimeSettingsOverride) *RuntimeS
 		}
 		_ = applyLogPreservingConfigOverrideField(&mergedCfg, &groupSrcCfg, path)
 	}
+	if group != nil && len(group.OverrideFields) > 0 {
+		syncHTTPCacheOverrideToSimulateCache(&mergedCfg, &groupSrcCfg, groupFields)
+	}
 
 	combinedFields := combineOverrideFields(baseFields, groupFields)
+	// A partial group's http.cache_enabled leaf collapses under a v1 base's
+	// bare "http" section path. Keep the leaf listed so the cache sync, which
+	// only runs for leaves from partial rows, still sees the group's value.
+	if group != nil && len(group.OverrideFields) > 0 &&
+		slices.Contains(groupFields, "http.cache_enabled") &&
+		!slices.Contains(combinedFields, "http.cache_enabled") {
+		combinedFields = append(combinedFields, "http.cache_enabled")
+	}
 	merged := &RuntimeSettingsOverride{
 		OverrideFields: combinedFields,
 	}

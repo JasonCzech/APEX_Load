@@ -16,10 +16,14 @@ import {
   applyRuntimeOverrideDiff,
   applyRuntimeOverrideEdit,
   formatEffectiveRuntimeField,
+  isBaseURLApplicable,
   isFieldOverridden,
+  isPartialRuntimeDraft,
   isRuntimeProtocolSectionApplicable,
   RUNTIME_PROTOCOL_OVERRIDE_SECTIONS,
   isRuntimeDraftEmpty,
+  isBrowserEmulationTabApplicable,
+  isExchangeCaptureApplicable,
   isRuntimeFieldApplicable,
   overlayRuntimeOverrideSection,
   overrideFieldValue,
@@ -31,6 +35,8 @@ import {
   runtimeDraftFromOverride,
   runtimeOverrideFromScriptConfig,
   runtimeOverrideRowFromDraft,
+  runtimeProtocolFamily,
+  scriptUsesWebSocketSteps,
   RUNTIME_FIELD_SOURCE_LABEL,
   setOverrideField,
   type RuntimeFieldKey,
@@ -155,6 +161,9 @@ export interface RuntimeSettingsGroupEditorProps {
   /** Scenario- or test-wide mounts: whether any member group runs LLM actions,
    *  which gates the LLM quota editor. Unset offers the editor. */
   scopeUsesLLMActions?: boolean
+  /** Scenario- or test-wide mounts: whether any member HTTP group runs ws_*
+   *  steps, which gates the WebSocket section. Unset offers the section. */
+  scopeUsesWebSocketSteps?: boolean
 }
 
 const FIELD_LABELS: Record<RuntimeFieldKey, string> = {
@@ -476,6 +485,7 @@ export default function RuntimeSettingsGroupEditor({
   inheritedDefaultLabel,
   applicableProtocols,
   scopeUsesLLMActions,
+  scopeUsesWebSocketSteps,
 }: RuntimeSettingsGroupEditorProps) {
   const tabPrefix = useId()
   const [applyOpen, setApplyOpen] = useState(false)
@@ -503,15 +513,34 @@ export default function RuntimeSettingsGroupEditor({
   const focusGroup = groups[index]
   // Scenario-/test-wide mounts pass every member protocol; per-group mounts use
   // the focus group's own protocol.
+  const scopeMount = Boolean(applicableProtocols && applicableProtocols.length > 0)
   const fieldApplicable = (field: RuntimeFieldKey): boolean => {
-    if (applicableProtocols && applicableProtocols.length > 0) {
-      return applicableProtocols.some(protocol => isRuntimeFieldApplicable(field, protocol))
+    const protocols = scopeMount ? applicableProtocols! : [focusGroup?.protocol]
+    if (!protocols.some(protocol => isRuntimeFieldApplicable(field, protocol))) return false
+    if (field === 'websocket' && !protocols.some(protocol => runtimeProtocolFamily(protocol) === 'websocket')) {
+      // HTTP scripts use the WebSocket settings only through ws_* steps: offer
+      // the section when a value is set, when the scope's or the group's
+      // script runs them, or when the host does not know the script's steps.
+      const setHere = overrides[index]?.websocket !== undefined || scenarioDefault?.websocket !== undefined || focusGroup?.scriptConfig?.websocket !== undefined
+      if (setHere) return true
+      if (scopeMount) return scopeUsesWebSocketSteps ?? true
+      return focusGroup?.scriptActions === undefined || scriptUsesWebSocketSteps({ actions: focusGroup.scriptActions })
     }
-    return isRuntimeFieldApplicable(field, focusGroup?.protocol)
+    return true
   }
+  // The base URL applies where a member protocol's adapter targets it (the
+  // catalog's config.base_url protocols); elsewhere the server drops it.
+  const baseURLApplicable = (scopeMount ? applicableProtocols! : [focusGroup?.protocol]).some(protocol => isBaseURLApplicable(protocol))
+  // Exchange capture inside the results section records HTTP-family exchanges
+  // only; property analytics applies to every protocol.
+  const exchangeCaptureApplicable = applicableProtocols && applicableProtocols.length > 0
+    ? applicableProtocols.some(protocol => isExchangeCaptureApplicable(protocol))
+    : isExchangeCaptureApplicable(focusGroup?.protocol)
   // Live catalog (bundled fallback until it resolves) so this editor offers the
   // same browsers the engine can actually resolve — see useBrowserEmulationCatalog.
-  const browserEmulationCatalog = useBrowserEmulationCatalog(fieldApplicable('browser_emulation'))
+  const browserEmulationCatalog = useBrowserEmulationCatalog(
+    fieldApplicable('browser_emulation') && (scopeMount ? applicableProtocols! : [focusGroup?.protocol]).some(protocol => isBrowserEmulationTabApplicable(protocol)),
+  )
 
   if (groups.length === 0) {
     return (
@@ -591,7 +620,10 @@ export default function RuntimeSettingsGroupEditor({
   const javaVuserApplicable = fieldApplicable('java_vuser')
   const soapApplicable = (applicableProtocols && applicableProtocols.length > 0 ? applicableProtocols : [focusGroup.protocol])
     .some(protocol => normalizeRuntimeProtocol(protocol) === 'soap')
+  // The Browser Emulation tab is the HTTP replay identity; a browser group
+  // edits the new-user cache toggle under HTTP Transport.
   const browserEmulationApplicable = fieldApplicable('browser_emulation')
+    && (scopeMount ? applicableProtocols! : [focusGroup.protocol]).some(protocol => isBrowserEmulationTabApplicable(protocol))
 
   const inheritedBrowserEmulation: BrowserEmulationSettings = structuredClone(inheritedOverride?.browser_emulation ?? {})
   const effectiveBrowserEmulation: BrowserEmulationSettings =
@@ -670,6 +702,7 @@ export default function RuntimeSettingsGroupEditor({
     return effectiveRuntimeValue(path, { script: focusGroup.scriptConfig, engine: engineDefaults }).provenance
   }
   const overridden = (path: string) => isFieldOverridden(overrides[index], path)
+  const baseURLOverridden = overridden('base_url')
   const overrideValue = (path: string) => overrideFieldValue(overrides[index], path)
   const listedPaths = runtimeOverrideFieldPaths(overrides[index])
   /** This layer's boolean override, or undefined when it sets no value. A
@@ -973,6 +1006,9 @@ export default function RuntimeSettingsGroupEditor({
     error_handling: ['error_handling'],
     log: ['log'],
     run_logic: ['run_logic'],
+    // The HTTP cache toggle writes both cache paths (HTTP_CACHE_PATHS); the
+    // transport row owns simulate_cache only where that toggle wrote it
+    // (httpRowPaths), never because a whole browser_emulation section covers it.
     http: ['http'],
     websocket: ['websocket'],
     web_runtime: ['web_runtime'],
@@ -981,12 +1017,28 @@ export default function RuntimeSettingsGroupEditor({
     java_vuser: ['java_vuser'],
   }
 
+  // The HTTP transport row also owns simulate_cache when a partial row lists
+  // that leaf, or overrides http.cache_enabled beside it (what the HTTP cache
+  // toggle writes). A v1 row's browser_emulation section is whole: its own row
+  // counts and clears it, and Clear on HTTP must not rewrite it as partial.
+  const rowPaths = (field: RuntimeFieldKey): string[] => {
+    const draftRow = overrides[index]
+    if (field !== 'http' || !isPartialRuntimeDraft(draftRow)) return FIELD_PATHS[field]
+    const leaf = HTTP_CACHE_PATHS[1]
+    const listed = runtimeOverrideFieldPaths(draftRow)
+    const listsLeaf = listed.some(path => path === leaf || path.startsWith(`${leaf}.`))
+    // Only an explicitly listed cache toggle leaf counts: a whole listed http
+    // section does not make the HTTP row own browser_emulation's cache.
+    const listsCacheToggle = listed.includes(HTTP_CACHE_PATHS[0])
+    return listsLeaf || listsCacheToggle ? [...FIELD_PATHS.http, leaf] : FIELD_PATHS.http
+  }
+
   // Clear returns the row's paths to inherited; every other overridden field —
   // including siblings in the same section — keeps its override.
-  const clearField = (field: RuntimeFieldKey) => resetPaths(...FIELD_PATHS[field])
+  const clearField = (field: RuntimeFieldKey) => resetPaths(...rowPaths(field))
 
   const fieldHasOverride = (field: RuntimeFieldKey): boolean =>
-    FIELD_PATHS[field].some(path => isFieldOverridden(overrides[index], path))
+    rowPaths(field).some(path => isFieldOverridden(overrides[index], path))
 
   // The Java Env editor hands back the whole effective section; only the fields
   // that changed are overridden (a field set back to empty inherits again).
@@ -1015,6 +1067,10 @@ export default function RuntimeSettingsGroupEditor({
       }
       for (const blocked of report?.uncopyableCredentialTargets ?? []) {
         notices.push(`Not applied to ${nameOf(blocked.target)}: ${blocked.paths.join(', ')} carry credentials, which are never copied between groups. Use the section's secret fields in ${groupLabel(focusGroup, index)}, then apply again.`)
+      }
+      const keptCapture = report?.exchangeCaptureNotCopiedTargets ?? []
+      if (keptCapture.length > 0) {
+        notices.push(`Exchange capture not copied to ${keptCapture.map(nameOf).join(', ')}: it records HTTP exchanges only, so ${keptCapture.length === 1 ? 'that group keeps its own setting' : 'those groups keep their own setting'}.`)
       }
     }
     const notice = notices.length > 0 ? notices.join(' ') : null
@@ -1134,7 +1190,7 @@ export default function RuntimeSettingsGroupEditor({
   const railProvenance: Record<string, RuntimeValueProvenance> = {}
   for (const path of listedPaths) railProvenance[path] = groupProvenance
   const selectCanonicalGroup = (groupId: CanonicalRuntimeGroupId, focusPaths: string[]) => {
-    const destination = getCanonicalGroupDestinationForPaths(groupId, railProtocol, focusPaths)
+    const destination = getCanonicalGroupDestinationForPaths(groupId, railProtocol, focusPaths, { webSocketSteps: fieldApplicable('websocket') })
     const destinationTab = SECTION_TAB[destination.section]
     const tab = destinationTab && visibleTabs.some(candidate => candidate.id === destinationTab) ? destinationTab : 'summary'
     const sub = tab === 'http_transport' ? httpSubTabForTransport(destination.httpTransportTab) : httpSubTab
@@ -1310,7 +1366,12 @@ export default function RuntimeSettingsGroupEditor({
 
         {activeTab === 'target' && (
           <>
-            <div className="scenario-browser-grid">
+            {!baseURLApplicable && (
+              <p className="form-hint">{baseURLOverridden
+                ? 'This protocol has no base URL, so the run ignores this override. Reset it to clear it.'
+                : 'This protocol has no base URL: its scripts address their own brokers, databases or hosts.'}</p>
+            )}
+            {(baseURLApplicable || baseURLOverridden) && <div className="scenario-browser-grid">
               {field('base_url', 'Base URL', (
                 <label className="scenario-browser-grid-wide">
                   <span>Base URL</span>
@@ -1327,8 +1388,8 @@ export default function RuntimeSettingsGroupEditor({
                   />
                 </label>
               ), true)}
-            </div>
-            <p className="form-hint">Requests with relative URLs resolve against this base URL. User agent and language are under HTTP Transport → Request Defaults{browserEmulationApplicable ? '; the emulated browser identity is under Browser Emulation' : ''}.</p>
+            </div>}
+            {baseURLApplicable && <p className="form-hint">Requests with relative URLs resolve against this base URL. User agent and language are under HTTP Transport → Request Defaults{browserEmulationApplicable ? '; the emulated browser identity is under Browser Emulation' : ''}.</p>}
             {panelOverrides('target')}
           </>
         )}
@@ -1710,15 +1771,17 @@ export default function RuntimeSettingsGroupEditor({
                 </label>
               ))}
               {field('run_logic.block_scheduling', 'Block scheduling', (
-                <label>
+                <div data-testid="run-logic-block-scheduling-preserved">
                   <span>Block scheduling</span>
-                  <select className="settings-input" value={draft.run_logic?.block_scheduling || ''} onChange={event => patchRunLogic({ block_scheduling: event.target.value || undefined })}>
-                    <option value="">Inherit</option>
-                    <option value="sequential">Sequential</option>
-                    <option value="random">Random</option>
-                    <option value="percentage">Percentage</option>
-                  </select>
-                </label>
+                  <p className="import-setting-value">{String(effectiveAt('run_logic.block_scheduling') || 'sequential')}</p>
+                  <p className="form-hint">Preserved from the script&apos;s source. It does not change execution order: run logic blocks set the order.</p>
+                  {javaVuserApplicable && String(effectiveAt('run_logic.block_scheduling') || 'sequential') !== 'sequential' && (
+                    <>
+                      <p className="form-hint">On Java VUsers a value other than sequential turns off shared-JVM pooling.</p>
+                      <button type="button" className="link-button" onClick={() => patchRunLogic({ block_scheduling: 'sequential' })}>Set to sequential</button>
+                    </>
+                  )}
+                </div>
               ))}
               {field('run_logic.global_iterations', 'Global iterations', (
                 <label>
@@ -1733,19 +1796,14 @@ export default function RuntimeSettingsGroupEditor({
                 </label>
               ))}
               {field('run_logic.action_sequence', 'Action sequence', (
-                <label>
+                <div data-testid="run-logic-action-sequence-preserved">
                   <span>Action sequence</span>
-                  <input
-                    className="settings-input"
-                    type="text"
-                    value={draft.run_logic?.action_sequence?.join(', ') || ''}
-                    onChange={event => {
-                      const sequence = event.target.value.split(',').map(value => value.trim()).filter(Boolean)
-                      patchRunLogic({ action_sequence: sequence.length ? sequence : undefined })
-                    }}
-                    placeholder="login, browse, checkout"
-                  />
-                </label>
+                  <p className="import-setting-value">{(effectiveAt('run_logic.action_sequence') as string[] | undefined)?.join(', ') || 'Not set'}</p>
+                  <p className="form-hint">
+                    Preserved from the script&apos;s source. It does not change execution order.
+                    {javaVuserApplicable ? ' On Java VUsers a non-empty sequence turns off shared-JVM pooling.' : ''}
+                  </p>
+                </div>
               ))}
             </div>
             {effectiveRunLogic.termination_mode === 'iterations' && (
@@ -1774,7 +1832,7 @@ export default function RuntimeSettingsGroupEditor({
 
         {activeTab === 'error_handling' && (
           <>
-            {fieldApplicable('results') && <MessageDetailFields value={draft.results?.message_detail ?? inheritedOverride?.results?.message_detail} onChange={value => (value === undefined ? resetPaths('results.message_detail') : commit(setOverrideField(overrides[index], 'results.message_detail', value)))} />}
+            {fieldApplicable('results') && exchangeCaptureApplicable && <MessageDetailFields value={draft.results?.message_detail ?? inheritedOverride?.results?.message_detail} onChange={value => (value === undefined ? resetPaths('results.message_detail') : commit(setOverrideField(overrides[index], 'results.message_detail', value)))} />}
             {fieldApplicable('results') && <PropertyAnalyticsFields value={draft.results?.property_analytics ?? inheritedOverride?.results?.property_analytics} onChange={value => (value === undefined ? resetPaths('results.property_analytics') : commit(setOverrideField(overrides[index], 'results.property_analytics', value)))} />}
             <div className="scenario-browser-grid">
               {field('error_handling.continue_on_error', 'Continue on error', (
@@ -2245,8 +2303,11 @@ export default function RuntimeSettingsGroupEditor({
                       <select className="settings-input" value={draft.browser_config?.engine || ''} onChange={event => patchBrowserConfig({ engine: event.target.value || undefined })}>
                         <option value="">Inherit</option>
                         <option value="chromium">Chromium</option>
-                        <option value="firefox">Firefox</option>
                         <option value="webkit">WebKit</option>
+                        {/* Script validation accepts only Chromium and WebKit; a stored Firefox override stays visible so it can be changed. */}
+                        {draft.browser_config?.engine && !['chromium', 'webkit'].includes(draft.browser_config.engine) && (
+                          <option value={draft.browser_config.engine}>{`Unsupported engine (${draft.browser_config.engine})`}</option>
+                        )}
                       </select>
                     </label>
                     ))}
@@ -2570,7 +2631,7 @@ export default function RuntimeSettingsGroupEditor({
 
         {activeTab === 'web_http' && (
           <>
-            <WebHttpTab web={draft.web_runtime} inheritedWeb={inheritedWeb} setWeb={setWebRuntime} overridden={overridden} resetPath={path => resetPaths(path)} />
+            <WebHttpTab key={`web-http-${index}`} web={draft.web_runtime} inheritedWeb={inheritedWeb} setWeb={setWebRuntime} overridden={overridden} resetPath={path => resetPaths(path)} />
             {panelOverrides('web_http')}
           </>
         )}

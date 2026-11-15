@@ -115,6 +115,27 @@ export default function DebugSessionOverridesPanel({
             onChange={next => (next === undefined ? reset(spec.path) : set(spec.path, next))}
           />
         )
+      case 'presence': {
+        // Off is the block listed with no value; a TTL typed afterwards fills
+        // the listed block, which turns it back on.
+        const on = overridden ? value !== undefined && value !== null : undefined
+        return (
+          <TriStateOverrideSelect
+            label={spec.label}
+            value={on}
+            inheritedValue={inherited.value !== undefined && inherited.value !== null}
+            enabledLabel="Sent"
+            disabledLabel="Not sent"
+            disabled={disabled}
+            onChange={next => {
+              if (next === undefined) return reset(spec.path)
+              if (!next) return set(spec.path, undefined)
+              const kept = value !== undefined && value !== null && typeof value === 'object' ? value : {}
+              set(spec.path, kept)
+            }}
+          />
+        )
+      }
       case 'secret':
         return (
           <SecretOverrideInput

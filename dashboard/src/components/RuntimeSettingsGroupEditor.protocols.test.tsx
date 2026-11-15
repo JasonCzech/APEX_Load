@@ -43,9 +43,10 @@ interface HarnessProps {
   scenarioDefaultLabel?: string
   applicableProtocols?: string[]
   scopeUsesLLMActions?: boolean
+  scopeUsesWebSocketSteps?: boolean
 }
 
-function Harness({ group, initial, scenarioDefault, engineDefaults, overrideLabel, scenarioDefaultLabel, applicableProtocols, scopeUsesLLMActions }: HarnessProps) {
+function Harness({ group, initial, scenarioDefault, engineDefaults, overrideLabel, scenarioDefaultLabel, applicableProtocols, scopeUsesLLMActions, scopeUsesWebSocketSteps }: HarnessProps) {
   const [draft, setDraft] = useState<ScenarioRuntimeSettingsDraft | undefined>(initial)
   return (
     <RuntimeSettingsGroupEditor
@@ -59,6 +60,7 @@ function Harness({ group, initial, scenarioDefault, engineDefaults, overrideLabe
       scenarioDefaultLabel={scenarioDefaultLabel}
       applicableProtocols={applicableProtocols}
       scopeUsesLLMActions={scopeUsesLLMActions}
+      scopeUsesWebSocketSteps={scopeUsesWebSocketSteps}
       onChange={(_, next) => {
         latest = next
         setDraft(next)
@@ -213,6 +215,65 @@ describe('RuntimeSettingsGroupEditor protocol override tabs', () => {
     expect(tabs()).not.toContain('Database')
   })
 
+  it('offers property analytics to a gRPC group without HTTP-only exchange capture', () => {
+    mount({ group: { name: 'gRPC', scriptId: 'g1', protocol: 'grpc' } })
+    clickTab('Error Handling')
+    const legends = Array.from(container.querySelectorAll('legend')).map(legend => (legend.textContent || '').trim())
+    expect(legends).toContain('Response property analytics')
+    const labels = Array.from(container.querySelectorAll('label')).map(label => (label.textContent || '').trim())
+    expect(labels.some(text => text.startsWith('Exchange capture'))).toBe(false)
+    act(() => root.unmount())
+    root = createRoot(container)
+    mount({ group: { name: 'HTTP', scriptId: 'h1', protocol: 'http' } })
+    clickTab('Error Handling')
+    expect(Array.from(container.querySelectorAll('label')).some(label => (label.textContent || '').trim().startsWith('Exchange capture'))).toBe(true)
+  })
+
+  it('offers the WebSocket tab to an HTTP group whose script runs ws_* steps', () => {
+    const tabs = () => Array.from(container.querySelectorAll('[role="tab"]')).map(tab => (tab.textContent || '').trim())
+    mount({ group: { name: 'HTTP', scriptId: 'h1', protocol: 'http', scriptActions: [{ name: 'home', type: 'request', method: 'GET', target: '/' }] } })
+    expect(tabs()).not.toContain('WebSocket')
+    act(() => root.unmount())
+    root = createRoot(container)
+    mount({ group: { name: 'HTTP socket', scriptId: 'h2', protocol: 'http', scriptActions: [{ name: 'open', type: 'ws_connect', target: '/socket' }] } })
+    expect(tabs()).toContain('WebSocket')
+    clickTab('WebSocket')
+    expect(container.textContent).toContain('Reconnect')
+  })
+
+  it('offers the WebSocket tab to an HTTP scope whose groups run ws_* steps, and where the steps are unknown', () => {
+    const tabs = () => Array.from(container.querySelectorAll('[role="tab"]')).map(tab => (tab.textContent || '').trim())
+    const remount = (props: HarnessProps) => {
+      act(() => root.unmount())
+      root = createRoot(container)
+      mount(props)
+    }
+    const scope = { name: 'Scenario defaults', scriptId: 'scenario' }
+    mount({ group: scope, applicableProtocols: ['http'], scopeUsesWebSocketSteps: true, overrideLabel: 'Scenario default' })
+    expect(tabs()).toContain('WebSocket')
+    clickTab('WebSocket')
+    expect(container.textContent).toContain('Reconnect')
+    remount({ group: scope, applicableProtocols: ['http'], scopeUsesWebSocketSteps: false, overrideLabel: 'Scenario default' })
+    expect(tabs()).not.toContain('WebSocket')
+    // A scope mount that cannot see its groups' steps offers the section.
+    remount({ group: scope, applicableProtocols: ['http', 'kafka'], overrideLabel: 'Scenario default' })
+    expect(tabs()).toContain('WebSocket')
+    // A per-group mount without the script's steps (a run dialog) offers it too.
+    remount({ group: { name: 'HTTP', scriptId: 'h1', protocol: 'http' } })
+    expect(tabs()).toContain('WebSocket')
+  })
+
+  it('gives a group on a versioned HTTP alias (http/2) the same tabs as an http group', () => {
+    const tabs = () => Array.from(container.querySelectorAll('[role="tab"]')).map(tab => (tab.textContent || '').trim())
+    mount({ group: { name: 'HTTP', scriptId: 'h1', protocol: 'http' } })
+    const httpTabs = tabs()
+    expect(httpTabs).toEqual(expect.arrayContaining(['HTTP Transport', 'Browser Emulation', 'Web/HTTP']))
+    act(() => root.unmount())
+    root = createRoot(container)
+    mount({ group: { name: 'HTTP/2', scriptId: 'h2', protocol: 'http/2' } })
+    expect(tabs()).toEqual(httpTabs)
+  })
+
   it('writes only the edited leaf, with provenance and Reset to inherited', () => {
     mount({ group: KAFKA_GROUP })
     clickTab('Kafka')
@@ -323,6 +384,12 @@ describe('RuntimeSettingsGroupEditor protocol override tabs', () => {
     expect(latest).toBeUndefined()
   })
 
+  it('shows websocket reconnect inheriting on when no layer sets it', () => {
+    mount({ group: { name: 'Socket', scriptId: 'w1', protocol: 'websocket', scriptConfig: { base_url: '', websocket: { read_timeout_ms: 15000 } } } })
+    clickTab('WebSocket')
+    expect(control<HTMLSelectElement>('Reconnect on unexpected close', 'select').options[0].textContent).toBe('Inherit (Enabled)')
+  })
+
   it('edits every websocket field as its own listed path', () => {
     mount({ group: { name: 'Socket', scriptId: 'w1', protocol: 'websocket', scriptConfig: { base_url: '', websocket: { read_timeout_ms: 15000, reconnect: true } } } })
     clickTab('WebSocket')
@@ -348,6 +415,36 @@ describe('RuntimeSettingsGroupEditor protocol override tabs', () => {
     expect(Array.from(driver.options).map(option => option.value)).toEqual(['', 'sqlite', 'postgres'])
     expect(driver.options[0].textContent).toBe('Inherit (SQLite)')
     expect(control<HTMLInputElement>('Database connection string (DSN)', 'input').type).toBe('password')
+  })
+
+  it('shows the Java Env timeouts the runner uses when nothing sets them', () => {
+    mount({ group: { name: 'Plain Java', scriptId: 'jv', protocol: 'java_vuser', scriptConfig: { base_url: '' } } })
+    clickTab('Java Env')
+    // pkg/protocol/java_vuser: actions default to 30 s; the JVM start has no limit.
+    expect(control<HTMLInputElement>('Java action timeout (ms)', 'input').placeholder).toBe('30000')
+    expect(control<HTMLInputElement>('JVM startup timeout (ms)', 'input').placeholder).toBe('Inherit')
+    expect(fieldFor('java_vuser.startup_timeout_ms').textContent).toContain('no startup limit')
+  })
+
+  it('does not offer the JMS broker provider, which the script protocol fixes', () => {
+    mount({ group: JMS_GROUP })
+    clickTab('JMS')
+    expect(container.querySelector('.runtime-override-field[data-override-path="jms.provider"]')).toBeNull()
+    expect(container.textContent).not.toContain('JMS broker provider')
+    expect(container.textContent).not.toContain('Azure Service Bus')
+    act(() => root.unmount())
+    root = createRoot(container)
+    mount({ group: { name: 'Scenario defaults', scriptId: 'scenario' }, applicableProtocols: ['jms-solace', 'jms-ibmmq'], overrideLabel: 'Scenario default' })
+    clickTab('JMS')
+    expect(container.textContent).not.toContain('JMS broker provider')
+  })
+
+  it('says the Solace message VPN applies only with the sidecar adapter', () => {
+    mount({ group: JMS_GROUP })
+    clickTab('JMS')
+    const help = fieldFor('jms.message_vpn').querySelector('[data-testid="protocol-override-help-jms.message_vpn"]')
+    expect(help?.textContent).toContain('properties.adapter=sidecar')
+    expect(help?.textContent).toContain('SNI')
   })
 
   it('pins the parameter delimiters together and resets both', () => {
@@ -415,6 +512,25 @@ describe('RuntimeSettingsGroupEditor protocol override tabs', () => {
     const notice = container.querySelector('[data-testid="runtime-apply-notice"]')?.textContent ?? ''
     expect(notice).toContain('Not applied to Refunds stream')
     expect(notice).toContain('kafka.brokers')
+  })
+
+  it('says which targets kept their own exchange capture after Apply to groups', () => {
+    const groups: RuntimeEditorGroup[] = [{ name: 'Checkout', scriptId: 'h1', protocol: 'http' }, { name: 'Pricing RPC', scriptId: 'g1', protocol: 'grpc' }]
+    act(() => root.render(
+      <RuntimeSettingsGroupEditor
+        groups={groups}
+        focusedIndex={0}
+        onFocusChange={() => {}}
+        overrides={[undefined, undefined]}
+        onChange={() => {}}
+        onApplyToGroups={() => ({ missingSOAPCredentialTargets: [], exchangeCaptureNotCopiedTargets: [1] })}
+      />,
+    ))
+    click(button('Apply to groups…'))
+    click(container.querySelector('.runtime-apply-target input')!)
+    click(button('Apply'))
+    const notice = container.querySelector('[data-testid="runtime-apply-notice"]')?.textContent ?? ''
+    expect(notice).toContain('Exchange capture not copied to Pricing RPC')
   })
 
   it('shows a map key the scenario default sets key by key as inherited (Scenario default)', () => {

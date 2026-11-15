@@ -381,6 +381,7 @@
     "label": "Serialization",
     "type": "select",
     "options": [
+      "raw",
       "json_schema",
       "avro"
     ]

@@ -37,7 +37,8 @@ export const RUNTIME_FIELD_SOURCE_LABEL: Record<RuntimeFieldSource, string> = {
  */
 const ENGINE_FALLBACK_LABEL: Partial<Record<RuntimeFieldKey, string>> = {
   iterations: 'Duration-driven',
-  error_handling: 'Stop on error',
+  // error_handling has no fallback label: its row always states continue-on-error,
+  // resolved by resolveSummaryContinueOnError (enabled unless a layer disables it).
   web_runtime: 'None',
   think_time: 'None',
   pacing: 'None',
@@ -158,17 +159,97 @@ export function formatJavaVuserSummary(java?: RuntimeJavaVuserSettings): string 
  * and to gate apply-to-groups against a destination group's protocol.
  */
 function isHTTPProtocol(protocol?: string): boolean {
+  if (isHTTPFamilyProtocol(protocol)) return true
   switch ((protocol || '').trim().toLowerCase()) {
-    case 'http':
     case 'https':
-    case 'soap':
-    case 'java_http':
     case 'web_http':
     case 'web':
       return true
     default:
       return false
   }
+}
+
+/**
+ * Exchange capture (results.message_detail) records HTTP-family exchanges; the
+ * engine refuses sampled and adaptive capture for any other protocol. Mirrors
+ * the backend fieldApplicableForProtocol("results.message_detail").
+ */
+export function isExchangeCaptureApplicable(protocol?: string): boolean {
+  return isHTTPProtocol(protocol)
+}
+
+// config.base_url's catalog protocols (pkg/dsl protoBaseURL): the adapters
+// that target it. Messaging, database, network, Appium and Java VUser scripts
+// have none, and the server drops a base URL override for them
+// (fieldApplicableForProtocol("base_url")).
+const BASE_URL_PROTOCOLS: ReadonlySet<string> = new Set(['http', 'soap', 'java_http', 'websocket', 'grpc', 'browser'])
+
+/**
+ * Whether a base URL override applies to a script protocol, as the catalog
+ * filter reads it: the legacy https, web and web_http spellings and the
+ * versioned HTTP aliases are HTTP; an unknown (empty) protocol keeps every field.
+ */
+export function isBaseURLApplicable(protocol?: string): boolean {
+  const trimmed = (protocol || '').trim().toLowerCase()
+  if (!trimmed) return true
+  const family = trimmed === 'https' || trimmed === 'web' || trimmed === 'web_http' ? 'http' : runtimeProtocolFamily(trimmed)
+  return BASE_URL_PROTOCOLS.has(family)
+}
+
+/**
+ * The Browser Emulation tab (HTTP replay identity and cache simulation) is
+ * for HTTP-family groups; a browser group edits the new-user cache toggle
+ * under HTTP Transport.
+ */
+export function isBrowserEmulationTabApplicable(protocol?: string): boolean {
+  return isHTTPProtocol(protocol)
+}
+
+/**
+ * The rows of a browser emulation section the browser adapter reads (the
+ * new-user cache rows), for a copy onto a browser group. Mirrors the backend
+ * browserReadBrowserEmulation.
+ */
+export function browserReadBrowserEmulation<T extends { cache?: { new_user_each_iteration?: boolean; clear_cache_for_new_user?: boolean } }>(
+  section: T | undefined,
+): T | undefined {
+  const cache = section?.cache
+  if (!cache || (cache.new_user_each_iteration === undefined && cache.clear_cache_for_new_user === undefined)) return undefined
+  const kept: { new_user_each_iteration?: boolean; clear_cache_for_new_user?: boolean } = {}
+  if (cache.new_user_each_iteration !== undefined) kept.new_user_each_iteration = cache.new_user_each_iteration
+  if (cache.clear_cache_for_new_user !== undefined) kept.clear_cache_for_new_user = cache.clear_cache_for_new_user
+  return { cache: kept } as T
+}
+
+/**
+ * WebSocket settings apply to WebSocket scripts and to HTTP scripts, whose ws_*
+ * steps (LoadRunner web_websocket_*) run on the same config.websocket values.
+ * Mirrors the backend fieldApplicableForProtocol("websocket").
+ */
+export function isWebSocketSettingsProtocol(protocol?: string): boolean {
+  const family = runtimeProtocolFamily(protocol)
+  return family === 'websocket' || family === 'http' || family === 'https' || family === 'web' || family === 'web_http'
+}
+
+/** Whether a script's steps (init, actions, teardown, nested) include a ws_* action. */
+export function scriptUsesWebSocketSteps(script?: { init?: unknown[]; actions?: unknown[]; teardown?: unknown[] }): boolean {
+  if (!script) return false
+  const stack: unknown[] = [...(script.init ?? []), ...(script.actions ?? []), ...(script.teardown ?? [])]
+  while (stack.length > 0) {
+    const node = stack.pop()
+    if (!node || typeof node !== 'object') continue
+    if (Array.isArray(node)) {
+      stack.push(...node)
+      continue
+    }
+    const record = node as Record<string, unknown>
+    if (typeof record.type === 'string' && record.type.trim().toLowerCase().startsWith('ws_')) return true
+    for (const value of Object.values(record)) {
+      if (value && typeof value === 'object') stack.push(value)
+    }
+  }
+  return false
 }
 
 export function isRuntimeFieldApplicable(field: RuntimeFieldKey, protocol?: string): boolean {
@@ -182,15 +263,17 @@ export function isRuntimeFieldApplicable(field: RuntimeFieldKey, protocol?: stri
       // editor) applies to HTTP-family protocols AND the browser protocol.
       return isHTTPProtocol(protocol) || isBrowser
     case 'results':
-      return isHTTPProtocol(protocol)
+      // Property analytics and CSV exports run for every protocol; exchange
+      // capture inside the section is gated by isExchangeCaptureApplicable.
+      return true
     case 'websocket':
-      return (protocol || '').trim().toLowerCase() === 'websocket'
+      return isWebSocketSettingsProtocol(protocol)
     case 'web_runtime':
       return isBrowser || isHTTPProtocol(protocol)
     case 'browser_emulation':
-      // Browser emulation drives the HTTP replay engine only; the browser
-      // protocol's emulation home stays browser_config.
-      return isHTTPProtocol(protocol)
+      // Browser emulation drives the HTTP replay engine; the browser adapter
+      // reads only its new-user cache rows (browserReadBrowserEmulation).
+      return isHTTPProtocol(protocol) || isBrowser
     case 'java_vuser':
       return (protocol || '').trim().toLowerCase() === 'java_vuser'
     default:
@@ -654,28 +737,102 @@ export function formatEffectiveRuntimeField(
     browser_emulation: (o) => formatBrowserEmulation(o?.browser_emulation),
     java_vuser: (o) => formatJavaVuserSummary(o?.java_vuser),
   }
-  const format = formatters[field]
+  if (field === 'error_handling') return formatEffectiveErrorHandling(group, scenario, script, engineDefault)
+  const resolved = resolveEffectiveRuntimeField(field, formatters[field], group, scenario, script, engineDefault)
+  // When even the engine config formats to null — e.g. a false/zero default dropped
+  // by JSON omitempty, or a purely behavioral default — fall back to a descriptive
+  // label so the effective value is never a blank placeholder.
+  return resolved.value === null ? { value: ENGINE_FALLBACK_LABEL[field] ?? fallbackLabel, source: resolved.source } : { value: resolved.value, source: resolved.source }
+}
+
+/**
+ * The layer chain behind formatEffectiveRuntimeField: the partial rows, then the v1
+ * group and scenario rows, the script and the engine default. `value` is null when
+ * the winning layer formats empty (a v1 section it carries whole) or none applies.
+ */
+function resolveEffectiveRuntimeField(
+  field: RuntimeFieldKey,
+  format: (o?: RuntimeSettingsOverride) => string | null,
+  group: RuntimeSettingsOverride | undefined,
+  scenario: RuntimeSettingsOverride | undefined,
+  script: RuntimeSettingsOverride | undefined,
+  engineDefault: RuntimeSettingsOverride | undefined,
+): { value: string | null; source: RuntimeFieldSource; layered: boolean } {
   if (isPartialRuntimeDraft(group) || isPartialRuntimeDraft(scenario)) {
     const partial = formatPartialEffectiveRuntimeField(field, format, group, scenario, script, engineDefault)
-    if (partial) return partial.value === null ? { value: ENGINE_FALLBACK_LABEL[field] ?? fallbackLabel, source: partial.source } : partial as { value: string; source: RuntimeFieldSource }
+    if (partial) return { ...partial, layered: true }
   }
   for (const [layer, source] of [[group, 'group'], [scenario, 'scenario']] as const) {
     const layerValue = format(layer)
-    if (layerValue !== null) return { value: layerValue, source }
+    if (layerValue !== null) return { value: layerValue, source, layered: true }
     // A v1 layer applies a section it carries whole (applyRuntimeOverrides), `{}` and
     // an untyped pacing included, so it supplies the field even when it formats empty.
-    if (v1LayerCarriesSection(layer, field)) return { value: ENGINE_FALLBACK_LABEL[field] ?? fallbackLabel, source }
+    if (v1LayerCarriesSection(layer, field)) return { value: null, source, layered: true }
   }
   const scriptValue = format(script)
-  if (scriptValue !== null) return { value: scriptValue, source: 'script' }
-  // Engine default (served by /api/v1/dsl/config-defaults). When even the engine
-  // config formats to null — e.g. a false/zero default dropped by JSON omitempty, or
-  // a purely behavioral default — fall back to a descriptive label so the effective
-  // value is never a blank placeholder.
+  if (scriptValue !== null) return { value: scriptValue, source: 'script', layered: true }
+  // Engine default (served by /api/v1/dsl/config-defaults).
   const engineValue = format(engineDefault)
-  if (engineValue !== null) return { value: engineValue, source: 'engine' }
-  return { value: ENGINE_FALLBACK_LABEL[field] ?? fallbackLabel, source: 'engine' }
+  return { value: engineValue, source: 'engine', layered: engineValue !== null }
 }
+
+/** Whether a stored row states continue-on-error: it supplies the path with a boolean
+ *  (a v1 section omitting it, or a partial row not listing it, states nothing). */
+function rowStatesContinueOnError(row: RuntimeSettingsOverride | undefined): boolean | undefined {
+  if (!row) return undefined
+  const { index, value } = resolveRuntimeRowsValue('error_handling.continue_on_error', [row])
+  return index === 0 && typeof value === 'boolean' ? value : undefined
+}
+
+/**
+ * Continue-on-error as test creation resolves it (pkg/api continue_on_error_policy.go):
+ * the group or scenario row only when it states a value, then the script, then the
+ * scenario's enabled-by-default policy. `stated` is false for that policy default.
+ */
+export function resolveSummaryContinueOnError(
+  group: RuntimeSettingsOverride | undefined,
+  scenario: RuntimeSettingsOverride | undefined,
+  script: RuntimeSettingsOverride | undefined,
+): { value: boolean; source: RuntimeFieldSource; stated: boolean } {
+  const groupValue = rowStatesContinueOnError(group)
+  if (groupValue !== undefined) return { value: groupValue, source: 'group', stated: true }
+  const scenarioValue = rowStatesContinueOnError(scenario)
+  if (scenarioValue !== undefined) return { value: scenarioValue, source: 'scenario', stated: true }
+  const scriptValue = script?.error_handling?.continue_on_error
+  if (typeof scriptValue === 'boolean') return { value: scriptValue, source: 'script', stated: true }
+  return { value: true, source: 'scenario', stated: false }
+}
+
+/**
+ * The Error handling Summary row: continue-on-error resolved on its own (it never
+ * falls to the engine's stop-on-error), followed by snapshot and retries from the
+ * normal layering, attributed to the most specific layer behind either part.
+ */
+function formatEffectiveErrorHandling(
+  group: RuntimeSettingsOverride | undefined,
+  scenario: RuntimeSettingsOverride | undefined,
+  script: RuntimeSettingsOverride | undefined,
+  engineDefault: RuntimeSettingsOverride | undefined,
+): { value: string; source: RuntimeFieldSource } {
+  const withoutContinue = (o?: RuntimeSettingsOverride) => {
+    if (!o?.error_handling) return null
+    const rest = { ...o.error_handling }
+    delete rest.continue_on_error
+    return formatErrorHandling(rest)
+  }
+  const continueOnError = resolveSummaryContinueOnError(group, scenario, script)
+  const rest = resolveEffectiveRuntimeField('error_handling', withoutContinue, group, scenario, script, engineDefault)
+  const value = [continueOnError.value ? 'Continue on error' : 'Stop on error', rest.value].filter(Boolean).join(' · ')
+  const sources: RuntimeFieldSource[] = []
+  if (continueOnError.stated) sources.push(continueOnError.source)
+  if (rest.layered) sources.push(rest.source)
+  if (sources.length === 0) return { value, source: continueOnError.source }
+  // The most specific layer behind either part names the row (a v1 group `{}` that
+  // clears retries stays a group override); a partial row already reads 'mixed'.
+  return { value, source: SUMMARY_SOURCE_PRECEDENCE.find(source => sources.includes(source)) ?? sources[0] }
+}
+
+const SUMMARY_SOURCE_PRECEDENCE: readonly RuntimeFieldSource[] = ['mixed', 'group', 'scenario', 'script', 'engine']
 
 /** The v1 wire section a summary field lives in, when v1 applies it whole. */
 const V1_WHOLE_SECTION_KEY: Partial<Record<RuntimeFieldKey, keyof PartialRuntimeSettingsOverride>> = {
@@ -856,6 +1013,16 @@ export function runtimeProtocolFamily(protocol?: string): string {
   if (trimmed === 'http/1.1' || trimmed === 'http/2' || trimmed === 'http/3') return 'http'
   if (trimmed.startsWith('jms-')) return 'jms'
   return trimmed
+}
+
+const HTTP_FAMILY_PROTOCOLS: ReadonlySet<string> = new Set(['http', 'soap', 'java_http'])
+
+/**
+ * dsl.IsHTTPFamilyProtocol: the script protocols the HTTP replay adapter runs
+ * (http and its versioned aliases, soap, java_http), in any letter case.
+ */
+export function isHTTPFamilyProtocol(protocol?: string): boolean {
+  return HTTP_FAMILY_PROTOCOLS.has(runtimeProtocolFamily(protocol))
 }
 
 /** runtimeProtocolFieldApplies: a native protocol section applies only to its own protocol family. */

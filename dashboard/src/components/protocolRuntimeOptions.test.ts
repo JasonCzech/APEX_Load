@@ -2,6 +2,7 @@ import { describe, expect, it } from 'vitest'
 
 import {
   databaseDSNPlaceholder,
+  importedSelectOptionLabel,
   javaVuserParamBraceIssue,
   kafkaRuntimeSummary,
   matchingSelectOptionValue,
@@ -10,6 +11,7 @@ import {
   PROTOCOL_RUNTIME_SELECT_OPTIONS,
   secretReferenceNames,
   selectOptionsWithStored,
+  storedValueNotSupportedLabel,
 } from './protocolRuntimeOptions'
 
 describe('patchConfigBlock', () => {
@@ -117,5 +119,20 @@ describe('kafkaRuntimeSummary', () => {
     expect(kafkaRuntimeSummary(undefined)).toBe('Not configured')
     expect(kafkaRuntimeSummary({ brokers: ['a:9092', 'b:9092'], security_protocol: 'sasl_ssl' })).toBe('2 brokers · sasl_ssl')
     expect(kafkaRuntimeSummary({ brokers: ['a:9092'] })).toBe('1 broker · plaintext')
+  })
+})
+
+describe('importedSelectOptionLabel', () => {
+  it('labels an imported driver the build cannot run as Author and the override tabs do', () => {
+    const authorOptions = selectOptionsWithStored('config.database.driver', 'odbc')
+    const authorLabel = authorOptions[authorOptions.length - 1].label
+    expect(importedSelectOptionLabel('config.database.driver', 'odbc')).toBe(authorLabel)
+    expect(importedSelectOptionLabel('config.database.driver', 'odbc')).toBe(storedValueNotSupportedLabel('odbc'))
+    expect(importedSelectOptionLabel('config.database.driver', 'odbc')).toBe('odbc (stored value, not supported here)')
+  })
+
+  it('keeps the imported wording for a spelling that runs as an offered option or a path Author does not offer', () => {
+    expect(importedSelectOptionLabel('config.database.driver', 'sqlite3')).toBe('sqlite3 (imported)')
+    expect(importedSelectOptionLabel('config.http.version', '1.0')).toBe('1.0 (imported)')
   })
 })

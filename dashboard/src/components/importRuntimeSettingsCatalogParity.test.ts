@@ -17,7 +17,7 @@ import {
 // sources (pkg/dsl/config_catalog.go and pkg/api/import_settings_fields.json)
 // so the fallback cannot drift from what the import POST accepts.
 
-type CatalogEntry = { path: string; group: string; type: string; options?: string[]; protocols: string[]; scopes: string[]; secret: boolean }
+type CatalogEntry = { path: string; group: string; type: string; options?: string[]; protocols: string[]; scopes: string[]; secret: boolean; triState: boolean; defaultTrue: boolean }
 
 function parseCatalog(source: string): CatalogEntry[] {
  const constants: Record<string, string> = {}
@@ -42,6 +42,8 @@ function parseCatalog(source: string): CatalogEntry[] {
    protocols: list(get('Protocols')) || [],
    scopes: list(get('Scopes')) ?? ['<unparsed>'],
    secret: get('Secret') === 'true',
+   triState: get('TriState') === 'true',
+   defaultTrue: get('Default') === 'true',
   })
  }
  return entries
@@ -49,7 +51,10 @@ function parseCatalog(source: string): CatalogEntry[] {
 
 const catalog = parseCatalog(catalogSource)
 const byPath = new Map(catalog.map(entry => [entry.path, entry]))
-const httpOrSoapImport = catalog.filter(entry => entry.scopes.includes('import') && entry.protocols.some(protocol => ['*', 'http', 'soap'].includes(protocol)))
+// WebSocket rows are tagged http too (HTTP scripts run ws_* steps on them) but
+// are filed under their own WebSocket category; the protocol family test below
+// covers their groups.
+const httpOrSoapImport = catalog.filter(entry => entry.scopes.includes('import') && !entry.path.startsWith('config.websocket.') && entry.protocols.some(protocol => ['*', 'http', 'soap'].includes(protocol)))
 const editableScalar = (entry: CatalogEntry) => !entry.secret && !['key_value_map', 'object_list', 'object'].includes(entry.type)
 // The remaining protocol families the import editor covers. A catalog secret
 // field is offered too, as a Credentials reference.
@@ -72,8 +77,6 @@ const DSL_ENUMS_FOR_CATALOG_STRINGS: Record<string, string[]> = {
  // Browser identity selects come from the emulation catalog; the import contract lists them as text.
  'config.browser_emulation.browser_type': ['chrome', 'edge', 'firefox', 'safari', 'ie'],
  'config.browser_emulation.platform': ['windows', 'macos', 'linux', 'android', 'ios'],
- // pkg/dsl/catalog_kafka_validation.go accepts only client_credentials for an explicit OAuth block.
- 'config.kafka.oauth.mode': ['client_credentials'],
 }
 
 describe('offline import runtime catalog parity with pkg/dsl/config_catalog.go', () => {
@@ -152,6 +155,16 @@ describe('offline import runtime catalog parity with pkg/dsl/config_catalog.go',
   expect(problems).toEqual([])
  })
 
+ it('offers browser capture settings with the values the browser runtime implements', () => {
+  const offered = new Map(importRuntimeFields.map(field => [field.path, field]))
+  // har_capture_policy is a legacy alias that overrides har_capture: only har_capture is edited.
+  expect(byPath.get('config.browser.har_capture_policy')?.scopes).toEqual([])
+  expect(offered.has('config.browser.har_capture_policy')).toBe(false)
+  expect(offered.get('config.browser.har_capture')?.options).toEqual(['off', 'on_error', 'on_sla_breach', 'manual', 'always'])
+  expect(offered.get('config.browser.capture_screenshots')?.options).toEqual(['off', 'on_error', 'per_action'])
+  expect(offered.get('config.browser.device_profile')).toMatchObject({ type: 'select', options: byPath.get('config.browser.device_profile')?.options?.filter(option => option !== '') })
+ })
+
  it('keeps catalog-string selects in step with DSL validation', () => {
   for (const [path, values] of Object.entries(DSL_ENUMS_FOR_CATALOG_STRINGS)) {
    expect(importRuntimeFields.find(field => field.path === path)?.options, path).toEqual(values)
@@ -172,6 +185,16 @@ describe('offline import runtime catalog parity with pkg/dsl/config_catalog.go',
    .filter(field => !(compatible[byPath.get(field.path)!.type] || []).includes(field.type))
    .map(field => `${field.path}: ${field.type} for ${byPath.get(field.path)!.type}`)
   expect(mismatches).toEqual([])
+ })
+
+ // A TriState boolean that defaults on (the adapter runs it when no layer sets
+ // it) must not read an absent value as off.
+ it('marks a catalog TriState boolean that defaults on as three-state offline', () => {
+  const missing = importRuntimeFields
+   .filter(field => field.type === 'boolean' && byPath.get(field.path)?.triState && byPath.get(field.path)?.defaultTrue && !field.triState)
+   .map(field => field.path)
+  expect(missing).toEqual([])
+  expect(importRuntimeFields.find(field => field.path === 'config.websocket.reconnect')?.triState).toBe(true)
  })
 
  it('takes the served options and group over the offline ones once the field list arrives', () => {

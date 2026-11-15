@@ -24,6 +24,18 @@ import (
 	"github.com/jasonczech/apexload/pkg/protocol/jsonextract"
 )
 
+// DefaultCallbackInterval is how often push callbacks are polled when the
+// script sets no websocket.callback_interval_ms.
+const DefaultCallbackInterval = 500 * time.Millisecond
+
+// DefaultReadTimeout, DefaultWriteTimeout and DefaultMaxMessageSize apply
+// when the script sets no websocket read/write timeout or message size.
+const (
+	DefaultReadTimeout    = defaultReadTimeout
+	DefaultWriteTimeout   = defaultWriteTimeout
+	DefaultMaxMessageSize = defaultMaxMessageSize
+)
+
 const (
 	defaultReadTimeout    = 30 * time.Second
 	defaultWriteTimeout   = 10 * time.Second
@@ -71,9 +83,9 @@ func (w *WebSocket) Name() string { return "websocket" }
 
 func (w *WebSocket) Init(_ context.Context, config map[string]any) error {
 	w.unredactedDebugSnapshots, _ = config[protocol.ReplayUnredactedDebugConfigKey].(bool)
-	w.callbackInterval = 500 * time.Millisecond
+	w.callbackInterval = DefaultCallbackInterval
 	if raw, ok := config["websocket_callback_interval_ms"]; ok {
-		d, e := protocol.BoundedMilliseconds(raw, 500*time.Millisecond, time.Minute)
+		d, e := protocol.BoundedMilliseconds(raw, DefaultCallbackInterval, time.Minute)
 		if e != nil || d < time.Millisecond {
 			return fmt.Errorf("websocket callback interval must be 1..60000 milliseconds")
 		}

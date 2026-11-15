@@ -19,6 +19,14 @@ import (
 	_ "modernc.org/sqlite"
 )
 
+// DefaultMaxRows caps the rows a query reads when the script sets no
+// database.max_rows; DefaultQueryTimeout bounds a query without
+// database.query_timeout_ms.
+const (
+	DefaultMaxRows      = defaultDatabaseMaxRows
+	DefaultQueryTimeout = 30 * time.Second
+)
+
 const (
 	defaultDatabaseMaxRows         = 100
 	hardDatabaseMaxRows            = 1_000
@@ -160,7 +168,7 @@ func (d *Database) Init(ctx context.Context, config map[string]any) error {
 	if err := protocol.ValidateTargetDSN(d.driver, d.dsn, protocol.TargetPolicyHosts(config)); err != nil {
 		return err
 	}
-	queryTimeout, err := protocol.BoundedMilliseconds(config["database_query_timeout_ms"], 30*time.Second, dsl.MaxConfiguredProtocolTimeout)
+	queryTimeout, err := protocol.BoundedMilliseconds(config["database_query_timeout_ms"], DefaultQueryTimeout, dsl.MaxConfiguredProtocolTimeout)
 	if err != nil {
 		return fmt.Errorf("database query_timeout_ms %w", err)
 	}
@@ -787,8 +795,12 @@ func normalizeDriver(driver string) string {
 
 func validateDatabaseDriver(driver string) error {
 	switch driver {
-	case "sqlite", "sqlite3", "postgres", "mysql", "odbc", "oracle":
+	case "sqlite", "sqlite3", "postgres":
 		return nil
+	case "mysql", "odbc", "oracle":
+		// Stored and imported scripts may carry these names, but the build
+		// links only pgx and sqlite; say so instead of failing in sql.Open.
+		return errors.New(dsl.UnsupportedDatabaseDriverMessage(driver))
 	default:
 		return fmt.Errorf("unsupported database driver: %s", driver)
 	}

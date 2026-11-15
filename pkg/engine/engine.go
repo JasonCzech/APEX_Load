@@ -31,6 +31,7 @@ import (
 	"errors"
 	"fmt"
 	"log/slog"
+	"math"
 	"strings"
 	"sync"
 	"sync/atomic"
@@ -943,8 +944,31 @@ func (e *Engine) runOpenWorkload(
 }
 
 func newIterationRateLimiter(script *dsl.Script) *TokenBucket {
-	if script == nil || dsl.CanonicalPacingType(script.Config.Pacing.Type) != "tps" || script.Config.Pacing.TPS <= 0 {
+	return newShardIterationRateLimiter(script, DataShardConfig{})
+}
+
+// closedPacingShardTPS returns this generator's share of a closed-model
+// pacing.tps target. pacing.tps is the group's aggregate throughput, so a
+// group sharded across N generators paces each one at TPS/N, the same split
+// open workloads use (openWorkloadShardTPS).
+func closedPacingShardTPS(script *dsl.Script, shard DataShardConfig) float64 {
+	if script == nil || dsl.CanonicalPacingType(script.Config.Pacing.Type) != "tps" {
+		return 0
+	}
+	tps := script.Config.Pacing.TPS
+	if tps <= 0 || math.IsNaN(tps) || math.IsInf(tps, 0) {
+		return 0
+	}
+	if shard.Count > 1 {
+		return tps / float64(shard.Count)
+	}
+	return tps
+}
+
+func newShardIterationRateLimiter(script *dsl.Script, shard DataShardConfig) *TokenBucket {
+	tps := closedPacingShardTPS(script, shard)
+	if tps <= 0 {
 		return nil
 	}
-	return NewTokenBucket(script.Config.Pacing.TPS)
+	return NewTokenBucket(tps)
 }

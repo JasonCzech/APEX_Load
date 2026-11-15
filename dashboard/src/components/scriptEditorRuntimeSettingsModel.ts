@@ -15,6 +15,7 @@ import type {
   ScriptActionDefinition,
   ScriptConfig,
   ScriptDefinition,
+  SOAPConfig,
 } from '../types/scripts'
 import { jmsConfigForProtocol, jmsProviderForProtocol } from './scriptEditorHelpers'
 import {
@@ -110,6 +111,14 @@ export interface RuntimeProtocolCapabilities {
   requiresBaseURL: boolean
   soap: boolean
   webSocket: boolean
+  /** WebSocket runtime settings apply: a WebSocket script, or an HTTP script
+   *  whose ws_* steps run on config.websocket. */
+  webSocketSettings: boolean
+}
+
+export interface RuntimeProtocolContext {
+  /** The script has ws_* steps (see scriptUsesWebSocketSteps). */
+  webSocketSteps?: boolean
 }
 
 export interface ScriptRuntimeSummary {
@@ -128,7 +137,7 @@ export interface RuntimeReviewSummary {
   warnings: string[]
 }
 
-export function getRuntimeProtocolCapabilities(protocol: string): RuntimeProtocolCapabilities {
+export function getRuntimeProtocolCapabilities(protocol: string, context: RuntimeProtocolContext = {}): RuntimeProtocolCapabilities {
   const normalized = protocol.trim().toLowerCase()
   const browser = normalized === 'browser'
   const http = normalized === 'http' || normalized === 'http/1.1' || normalized === 'http/2' || normalized === 'http/3'
@@ -161,16 +170,17 @@ export function getRuntimeProtocolCapabilities(protocol: string): RuntimeProtoco
     requiresBaseURL: !jms && !kafka && !database && !network && !javaVuser && !appium,
     soap,
     webSocket: normalized === 'websocket',
+    webSocketSettings: normalized === 'websocket' || (http && Boolean(context.webSocketSteps)),
   }
 }
 
-export function runtimeSettingsSectionIsAvailable(section: RuntimeSettingsSectionId, protocol: string): boolean {
-  const capability = getRuntimeProtocolCapabilities(protocol)
+export function runtimeSettingsSectionIsAvailable(section: RuntimeSettingsSectionId, protocol: string, context: RuntimeProtocolContext = {}): boolean {
+  const capability = getRuntimeProtocolCapabilities(protocol, context)
   switch (section) {
     case 'jms': return capability.jms
     case 'kafka': return capability.kafka
     case 'eventhubs': return capability.eventHubs
-    case 'websocket': return capability.webSocket
+    case 'websocket': return capability.webSocketSettings
     case 'grpc': return capability.grpc
     case 'database': return capability.database
     case 'network': return capability.network
@@ -646,6 +656,52 @@ export function scriptRuntimeConfigIsDirty(current: ScriptConfig, baseline: Scri
   return JSON.stringify(current) !== JSON.stringify(baseline)
 }
 
+type SOAPWSSecurity = NonNullable<SOAPConfig['ws_security']>
+type SOAPUsernameToken = NonNullable<SOAPWSSecurity['username_token']>
+
+/** A token with no username, no password and only default flags emits no header; it only fails validation. */
+function soapUsernameTokenIsEmpty(token: SOAPUsernameToken): boolean {
+  return !token.username && !token.password && !token.nonce && !token.created &&
+    (!token.password_type || token.password_type === 'text')
+}
+
+function pruneSOAPWSSecurity(ws: SOAPWSSecurity): SOAPWSSecurity | undefined {
+  const next: SOAPWSSecurity = { ...ws }
+  if (next.username_token && soapUsernameTokenIsEmpty(next.username_token)) delete next.username_token
+  return Object.keys(next).length === 0 ? undefined : next
+}
+
+/**
+ * Sets one username_token leaf of config.soap.ws_security. A token emptied back
+ * to its defaults is dropped (validation requires a username and password on any
+ * token), and so is a ws_security block left with nothing in it.
+ */
+export function patchSOAPWSSecurity(
+  ws: SOAPConfig['ws_security'],
+  path: `username_token.${keyof SOAPUsernameToken}`,
+  value: string | boolean,
+): SOAPConfig['ws_security'] {
+  const key = path.slice('username_token.'.length) as keyof SOAPUsernameToken
+  const token = { ...(ws?.username_token || {}), [key]: value } as SOAPUsernameToken
+  return pruneSOAPWSSecurity({ ...(ws || {}), username_token: token })
+}
+
+/** The timestamp block's presence is the on/off switch: the runtime sends a wsu:Timestamp whenever it exists. */
+export function setSOAPTimestampEnabled(ws: SOAPConfig['ws_security'], enabled: boolean): SOAPConfig['ws_security'] {
+  if (enabled) return { ...(ws || {}), timestamp: ws?.timestamp || {} }
+  const next = { ...(ws || {}) }
+  delete next.timestamp
+  return pruneSOAPWSSecurity(next)
+}
+
+/** Sets the timestamp TTL; an empty or non-positive TTL keeps the timestamp on with the 300 s runtime default. */
+export function setSOAPTimestampTTL(ws: SOAPConfig['ws_security'], ttlSeconds: number | undefined): SOAPConfig['ws_security'] {
+  const timestamp: NonNullable<SOAPWSSecurity['timestamp']> = { ...(ws?.timestamp || {}) }
+  if (ttlSeconds === undefined || !Number.isFinite(ttlSeconds) || ttlSeconds <= 0) delete timestamp.ttl_seconds
+  else timestamp.ttl_seconds = Math.trunc(ttlSeconds)
+  return { ...(ws || {}), timestamp }
+}
+
 export interface ScriptProtocolTransition {
   script: ScriptDefinition
   selectedFirstAction: boolean
@@ -665,17 +721,19 @@ export function transitionScriptProtocol(script: ScriptDefinition, protocol: str
 
   if (protocol === 'soap') {
     const existingSoap = next.config.soap
+    // The API always serializes soap: { fault_handling: {} }, so presence of the
+    // block says nothing. A script switching to soap gets the explicit true new
+    // SOAP drafts get; a script already soap keeps an omitted value (runtime default).
+    const stampFailOnFault = script.protocol !== 'soap' && existingSoap?.fault_handling?.fail_on_fault === undefined
     next.config.soap = {
       version: existingSoap?.version || '1.1',
       namespaces: Object.keys(existingSoap?.namespaces || {}).length > 0
         ? existingSoap?.namespaces
         : { soapenv: defaultSOAPEnvelopeNamespace(existingSoap?.version || '1.1') },
       ws_security: existingSoap?.ws_security,
-      fault_handling: existingSoap
-        ? (existingSoap.fault_handling?.fail_on_fault !== undefined
-          ? { ...existingSoap.fault_handling, fail_on_fault: existingSoap.fault_handling.fail_on_fault }
-          : existingSoap.fault_handling)
-        : { fail_on_fault: true },
+      fault_handling: stampFailOnFault
+        ? { ...(existingSoap?.fault_handling || {}), fail_on_fault: true }
+        : existingSoap?.fault_handling,
     }
     if (next.actions.length === 0) {
       next.actions = [{ ...structuredClone(EMPTY_SOAP_ACTION), name: 'SOAP_Request' }]
@@ -693,7 +751,9 @@ export function transitionScriptProtocol(script: ScriptDefinition, protocol: str
       object_schema: next.config.java_http?.object_schema,
       request_mapping: next.config.java_http?.request_mapping,
       response_mapping: next.config.java_http?.response_mapping,
-      extractor_type: next.config.java_http?.extractor_type || 'opaque',
+      // Embedded java_http rejects any extractor_type: never seed one; a stored
+      // value is carried so the editor's unsupported-value notice explains it.
+      ...(next.config.java_http?.extractor_type ? { extractor_type: next.config.java_http.extractor_type } : {}),
       preserve_binary_result: next.config.java_http?.preserve_binary_result ?? true,
     }
     if (next.actions.length === 0) {

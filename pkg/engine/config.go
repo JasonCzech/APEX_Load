@@ -257,11 +257,14 @@ func assignNetworkProfile(profiles []dsl.NetworkProfileWeight, vuserID int) (dsl
 }
 
 // injectNetworkSimulation writes a profile's shaping values into the proto
-// config using the same keys buildProtoConfig emits for NetworkSimulation.
+// config using the same keys buildProtoConfig emits for NetworkSimulation. A
+// profile saved without a mode runs with the mode its values imply
+// (dsl.EffectiveNetworkProfileMode), which replaces the script-level mode; a
+// profile with no preset, bandwidth or latency keeps the script-level mode.
 func injectNetworkSimulation(cfg map[string]any, profile dsl.NetworkProfileWeight) {
 	sim := profile.NetworkSimulationConfig
-	if sim.Mode != "" {
-		cfg["web_network_simulation_mode"] = sim.Mode
+	if mode := dsl.EffectiveNetworkProfileMode(sim); mode != "" {
+		cfg["web_network_simulation_mode"] = mode
 	}
 	if sim.Preset != "" {
 		cfg["web_network_simulation_preset"] = sim.Preset
@@ -320,7 +323,7 @@ func buildProtoConfigWithSecretResolver(script *dsl.Script, resolver SecretResol
 	// and kept as protocol_evidence.network_trace on its archived row
 	// (connection, TLS, compression, cookie and redirect names only, never
 	// values). Debug sessions enable the trace on their own (replay.go).
-	if strings.EqualFold(strings.TrimSpace(script.Config.Log.Level), "extended") || script.Config.Log.OnErrorOnly {
+	if strings.EqualFold(strings.TrimSpace(script.Config.Log.Level), logLevelExtended) || script.Config.Log.OnErrorOnly {
 		for _, opt := range script.Config.Log.ExtendedOptions {
 			if strings.TrimSpace(opt) == "advanced_trace" {
 				cfg[protocol.ReplayNetworkTraceConfigKey] = true

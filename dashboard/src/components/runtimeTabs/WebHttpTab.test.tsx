@@ -95,7 +95,134 @@ describe('WebHttpTab', () => {
     const setWeb = vi.fn()
     render(undefined, setWeb)
     act(() => findButton('Add network profile').dispatchEvent(new MouseEvent('click', { bubbles: true })))
-    expect(setWeb).toHaveBeenCalledWith(expect.objectContaining({ network_profiles: [{ name: '', weight: 1 }] }))
+    expect(setWeb).toHaveBeenCalledWith(expect.objectContaining({ network_profiles: [{ name: '', weight: 1, mode: 'custom' }] }))
+  })
+
+  it('switches a profile to preset mode when a preset is chosen', () => {
+    const setWeb = vi.fn()
+    render({ network_profiles: [{ name: 'slow', weight: 1 }] }, setWeb)
+    const preset = container.querySelector('select[aria-label="Profile preset"]') as HTMLSelectElement
+    act(() => {
+      preset.value = 'dsl'
+      preset.dispatchEvent(new Event('change', { bubbles: true }))
+    })
+    expect(setWeb).toHaveBeenCalledWith(expect.objectContaining({ network_profiles: [expect.objectContaining({ name: 'slow', mode: 'preset', preset: 'dsl' })] }))
+  })
+
+  it('writes custom mode when latency is typed into a mode-less profile', () => {
+    const setWeb = vi.fn()
+    render({ network_profiles: [{ name: 'slow', weight: 1 }] }, setWeb)
+    const latency = container.querySelector('input[aria-label="Profile latency"]') as HTMLInputElement
+    const setter = Object.getOwnPropertyDescriptor(window.HTMLInputElement.prototype, 'value')!.set!
+    setter.call(latency, '300')
+    act(() => latency.dispatchEvent(new Event('input', { bubbles: true })))
+    expect(setWeb).toHaveBeenCalledWith(expect.objectContaining({ network_profiles: [expect.objectContaining({ mode: 'custom', latency_ms: 300 })] }))
+  })
+
+  it('shows a stored mode-less profile with the mode it runs with and round-trips jitter and packet loss', () => {
+    const setWeb = vi.fn()
+    render({ network_profiles: [{ name: 'dsl', weight: 1, preset: 'dsl' }] }, setWeb)
+    expect((container.querySelector('select[aria-label="Profile mode"]') as HTMLSelectElement).value).toBe('preset')
+    expect(container.querySelector('input[aria-label="Profile latency"]')).toBeNull()
+    const loss = container.querySelector('input[aria-label="Profile packet loss"]') as HTMLInputElement
+    const setter = Object.getOwnPropertyDescriptor(window.HTMLInputElement.prototype, 'value')!.set!
+    setter.call(loss, '2.5')
+    act(() => loss.dispatchEvent(new Event('input', { bubbles: true })))
+    expect(setWeb).toHaveBeenCalledWith(expect.objectContaining({ network_profiles: [expect.objectContaining({ mode: 'preset', preset: 'dsl', packet_loss_pct: 2.5 })] }))
+  })
+
+  it('writes custom mode when latency is typed while the network simulation mode inherits', () => {
+    const setWeb = vi.fn()
+    render(undefined, setWeb)
+    const latency = Array.from(container.querySelectorAll('label'))
+      .find(label => label.querySelector('span')?.textContent === 'Latency (ms)')
+      ?.querySelector('input') as HTMLInputElement
+    const setter = Object.getOwnPropertyDescriptor(window.HTMLInputElement.prototype, 'value')!.set!
+    setter.call(latency, '300')
+    act(() => latency.dispatchEvent(new Event('input', { bubbles: true })))
+    expect(setWeb).toHaveBeenCalledWith(expect.objectContaining({ network_simulation: { mode: 'custom', latency_ms: 300 } }))
+  })
+
+  it('returns the network simulation mode to Inherit when the latency that implied custom is cleared', () => {
+    const setWeb = vi.fn()
+    render({ network_simulation: { mode: 'custom', latency_ms: 300 } }, setWeb)
+    const latency = Array.from(container.querySelectorAll('label'))
+      .find(label => label.querySelector('span')?.textContent === 'Latency (ms)')
+      ?.querySelector('input') as HTMLInputElement
+    const setter = Object.getOwnPropertyDescriptor(window.HTMLInputElement.prototype, 'value')!.set!
+    setter.call(latency, '')
+    act(() => latency.dispatchEvent(new Event('input', { bubbles: true })))
+    const last = setWeb.mock.calls[setWeb.mock.calls.length - 1][0]
+    expect(last?.network_simulation?.mode).toBeUndefined()
+  })
+
+  it('keeps a Custom mode picked in the Mode select after a value is typed and cleared again', () => {
+    let web: WebRuntimeConfig | undefined
+    const setWeb = (next: WebRuntimeConfig | undefined) => {
+      web = next
+      render(web, setWeb)
+    }
+    render(web, setWeb)
+    const field = (label: string, tag: 'input' | 'select') => Array.from(container.querySelectorAll('label'))
+      .find(candidate => candidate.querySelector('span')?.textContent === label)
+      ?.querySelector(tag) as HTMLInputElement & HTMLSelectElement
+    const selectSetter = Object.getOwnPropertyDescriptor(window.HTMLSelectElement.prototype, 'value')!.set!
+    const inputSetter = Object.getOwnPropertyDescriptor(window.HTMLInputElement.prototype, 'value')!.set!
+    selectSetter.call(field('Mode', 'select'), 'custom')
+    act(() => field('Mode', 'select').dispatchEvent(new Event('change', { bubbles: true })))
+    inputSetter.call(field('Latency (ms)', 'input'), '300')
+    act(() => field('Latency (ms)', 'input').dispatchEvent(new Event('input', { bubbles: true })))
+    expect(web?.network_simulation).toEqual({ mode: 'custom', latency_ms: 300 })
+    inputSetter.call(field('Latency (ms)', 'input'), '')
+    act(() => field('Latency (ms)', 'input').dispatchEvent(new Event('input', { bubbles: true })))
+    expect(web?.network_simulation?.mode).toBe('custom')
+    expect(field('Mode', 'select').value).toBe('custom')
+  })
+
+  it('forgets a picked mode once the network simulation block is cleared from outside', () => {
+    let web: WebRuntimeConfig | undefined
+    const setWeb = (next: WebRuntimeConfig | undefined) => {
+      web = next
+      render(web, setWeb)
+    }
+    render(web, setWeb)
+    const field = (label: string, tag: 'input' | 'select') => Array.from(container.querySelectorAll('label'))
+      .find(candidate => candidate.querySelector('span')?.textContent === label)
+      ?.querySelector(tag) as HTMLInputElement & HTMLSelectElement
+    const selectSetter = Object.getOwnPropertyDescriptor(window.HTMLSelectElement.prototype, 'value')!.set!
+    selectSetter.call(field('Mode', 'select'), 'custom')
+    act(() => field('Mode', 'select').dispatchEvent(new Event('change', { bubbles: true })))
+    expect(web?.network_simulation?.mode).toBe('custom')
+    // Reset to inherited from outside the tab, then a stored preset block arrives.
+    setWeb(undefined)
+    setWeb({ network_simulation: { mode: 'preset', preset: 'dsl' } } as WebRuntimeConfig)
+    selectSetter.call(field('Preset', 'select'), '')
+    act(() => field('Preset', 'select').dispatchEvent(new Event('change', { bubbles: true })))
+    // The preset implied its mode, and nothing was picked since the reset.
+    expect(web?.network_simulation?.mode).toBeUndefined()
+  })
+
+  it('writes preset mode when a preset is picked while the network simulation mode inherits', () => {
+    const setWeb = vi.fn()
+    render(undefined, setWeb)
+    const preset = Array.from(container.querySelectorAll('label'))
+      .find(label => label.querySelector('span')?.textContent === 'Preset')
+      ?.querySelector('select') as HTMLSelectElement
+    const setter = Object.getOwnPropertyDescriptor(window.HTMLSelectElement.prototype, 'value')!.set!
+    setter.call(preset, 'dsl')
+    act(() => preset.dispatchEvent(new Event('change', { bubbles: true })))
+    expect(setWeb).toHaveBeenCalledWith(expect.objectContaining({ network_simulation: { mode: 'preset', preset: 'dsl' } }))
+  })
+
+  it('shows a readable hint beside profile latency and jitter', () => {
+    render({ network_profiles: [{ name: 'slow', weight: 1, mode: 'custom', latency_ms: 300, jitter_ms: 1500 }] }, vi.fn())
+    expect(container.textContent).toContain('300 ms (0.3 s)')
+    expect(container.textContent).toContain('1500 ms (1.5 s)')
+  })
+
+  it('flags a preset-mode profile with no preset', () => {
+    render({ network_profiles: [{ name: 'slow', weight: 1, mode: 'preset' }] }, vi.fn())
+    expect(container.textContent).toContain('Choose a preset, or this profile applies no shaping.')
   })
 
   it('collapses to undefined when the last field is cleared', () => {

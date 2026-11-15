@@ -178,6 +178,39 @@ describe('materializeRuntimeSettingsForApply', () => {
     expect(materializeRuntimeSettingsForApply(undefined, undefined, { log_level: '', auto_transactions: '', soap: { version: '1.1' } }, { log_level: '', auto_transactions: '', soap: { version: '1.2' } })?.soap).toEqual({ version: '1.2' })
   })
 
+  it('copies only the new-user cache rows of browser emulation to a browser group', () => {
+    const source: ScenarioRuntimeSettingsDraft = {
+      log_level: '',
+      auto_transactions: '',
+      browser_emulation: { mode: 'specific', browser_type: 'firefox', cache: { new_user_each_iteration: true, clear_cache_for_new_user: false, simulate_cache: true } },
+    }
+    expect(copyRuntimeSettingsForProtocol(source, 'browser').browser_emulation).toEqual({ cache: { new_user_each_iteration: true, clear_cache_for_new_user: false } })
+    expect(copyRuntimeSettingsForProtocol(source, 'http').browser_emulation).toEqual(source.browser_emulation)
+    expect(copyRuntimeSettingsForProtocol(source, 'grpc').browser_emulation).toBeUndefined()
+  })
+
+  it('copies property analytics to a gRPC group and keeps that group\'s own exchange capture', () => {
+    const analytics = [{ name: 'tier', extraction: 'tier', values: ['gold'] }]
+    const source: ScenarioRuntimeSettingsDraft = { log_level: '', auto_transactions: '', results: { property_analytics: analytics, message_detail: { mode: 'sampled', sample_rate: 0.2 } } }
+    expect(copyRuntimeSettingsForProtocol(source, 'grpc').results).toEqual({ property_analytics: analytics })
+    expect(copyRuntimeSettingsForProtocol(source, 'soap').results?.message_detail).toEqual({ mode: 'sampled', sample_rate: 0.2 })
+    const scripts = [
+      { id: 'src', protocol: 'http', script: { config: { base_url: '' } } },
+      { id: 'tgt', protocol: 'grpc', script: { config: { base_url: '' } } },
+    ] as unknown as StoredScript[]
+    const groups = [
+      { script_id: 'src', runtimeSettings: source },
+      { script_id: 'tgt', runtimeSettings: { log_level: '', auto_transactions: '', results: { message_detail: { mode: 'errors' } } } as ScenarioRuntimeSettingsDraft },
+    ]
+    const { groups: next, report } = applyEffectiveRuntimeSettingsToGroupsWithReport(groups, scripts, undefined, undefined, 0, [1])
+    expect(next[1].runtimeSettings?.results?.property_analytics).toEqual(analytics)
+    expect(next[1].runtimeSettings?.results?.message_detail).toEqual({ mode: 'errors' })
+    // Like the server copy, the report names the group that kept its own capture.
+    expect(report.exchangeCaptureNotCopiedTargets).toEqual([1])
+    const httpTargets = [{ ...scripts[0] }, { ...scripts[1], protocol: 'soap' }] as StoredScript[]
+    expect(applyEffectiveRuntimeSettingsToGroupsWithReport(groups, httpTargets, undefined, undefined, 0, [1]).report.exchangeCaptureNotCopiedTargets).toEqual([])
+  })
+
   it('keeps a partial target\'s env.KEY clear when Apply to groups copies the source profile', () => {
     const scripts = [
       { id: 'src', protocol: 'http', script: { config: { base_url: '', http: { request_timeout_ms: 9000 } } } },

@@ -9,7 +9,7 @@ import {
   type OverrideOption,
 } from './runtime-settings/scenarioOverrideOptions'
 import { HTTP_VERSION_OPTIONS } from './httpVersionModel'
-import { overrideFieldValue } from './runtimeSettingsModel'
+import { isHTTPFamilyProtocol, overrideFieldValue } from './runtimeSettingsModel'
 import { sessionOverridePaths, type DebugSessionOverrideDraft } from './debugSessionOverrides'
 import { effectiveRuntimeFieldLabel } from './runtime-settings/effectiveRuntimeSummaryModel'
 
@@ -17,7 +17,9 @@ import { effectiveRuntimeFieldLabel } from './runtime-settings/effectiveRuntimeS
 // canonical group. Kept apart from debugSessionOverrides.ts so this table and
 // its option lists load with the lazy editor, not with the ScriptEditor chunk.
 
-export type DebugOverrideFieldKind = 'text' | 'url' | 'number' | 'select' | 'tri' | 'secret' | 'username'
+/** 'presence' is an on/off for a block whose presence is the setting (the SOAP
+ * timestamp): on writes the block, off lists the path with no value. */
+export type DebugOverrideFieldKind = 'text' | 'url' | 'number' | 'select' | 'tri' | 'secret' | 'username' | 'presence'
 
 export interface DebugOverrideFieldSpec {
   path: string
@@ -94,7 +96,8 @@ const AUTHORED_DEBUG_OVERRIDE_FIELDS: readonly Omit<DebugOverrideFieldSpec, 'lab
   { path: 'soap.ws_security.username_token.username', kind: 'username', group: 'security_proxy_auth', scope: 'soap' },
   { path: 'soap.ws_security.username_token.password', kind: 'secret', group: 'security_proxy_auth', scope: 'soap' },
   { path: 'soap.ws_security.username_token.password_type', kind: 'select', group: 'security_proxy_auth', scope: 'soap', options: SOAP_PASSWORD_TYPE_OPTIONS },
-  { path: 'soap.ws_security.timestamp.ttl_seconds', kind: 'number', group: 'security_proxy_auth', scope: 'soap', min: 0 },
+  { path: 'soap.ws_security.timestamp', kind: 'presence', group: 'security_proxy_auth', scope: 'soap' },
+  { path: 'soap.ws_security.timestamp.ttl_seconds', kind: 'number', group: 'security_proxy_auth', scope: 'soap', min: 1 },
   { path: 'http.max_redirects', kind: 'number', group: 'protocol_behavior_session', scope: 'http', min: 0 },
   { path: 'http.cookies_enabled', kind: 'tri', group: 'protocol_behavior_session', scope: 'http' },
   { path: 'soap.version', kind: 'select', group: 'protocol_behavior_session', scope: 'soap', options: SOAP_VERSION_OPTIONS },
@@ -114,11 +117,8 @@ export const DEBUG_OVERRIDE_FIELDS: readonly DebugOverrideFieldSpec[] = AUTHORED
 /** The header map whose keys the editor overrides one at a time (http.default_headers.NAME). */
 export const DEBUG_HEADER_MAP_PATH = 'http.default_headers'
 
-const HTTP_LIKE = new Set(['http', 'soap', 'java_http'])
-
 export function isDebugHttpLikeProtocol(protocol?: string): boolean {
-  const normalized = (protocol || 'http').trim().toLowerCase()
-  return HTTP_LIKE.has(normalized) || normalized.startsWith('http/')
+  return isHTTPFamilyProtocol((protocol || '').trim() || 'http')
 }
 
 /** The fields a group offers for a protocol. */

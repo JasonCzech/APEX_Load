@@ -156,13 +156,16 @@ func browserEmulationNewUserEachIteration(cfg *dsl.ScriptConfig) bool {
 
 // clearIterationUserState applies the cookie and cache resets a new
 // iteration's simulated user starts with (browser_emulation new user each
-// iteration, http.clear_cookies_per_iteration). It returns the failed step.
+// iteration, http.clear_cookies_per_iteration). The HTTP flag applies to every
+// HTTP-family script protocol the catalog offers it for (http and its
+// versioned aliases, soap, java_http); browser cookies stay governed by
+// browser.new_user_per_iteration. It returns the failed step.
 func (vu *VUser) clearIterationUserState(ctx context.Context, cfg *dsl.ScriptConfig) (string, error) {
 	if vu == nil || cfg == nil {
 		return "", nil
 	}
 	newUser := browserEmulationNewUserEachIteration(cfg)
-	if newUser || (vu.Script != nil && (vu.Script.Protocol == "http" || vu.Script.Protocol == "soap") && cfg.HTTP.ClearCookiesPerIter != nil && *cfg.HTTP.ClearCookiesPerIter) {
+	if newUser || (vu.Script != nil && dsl.IsHTTPFamilyProtocol(vu.Script.Protocol) && cfg.HTTP.ClearCookiesPerIter != nil && *cfg.HTTP.ClearCookiesPerIter) {
 		if err := vu.clearProtocolCookies(ctx); err != nil {
 			return "cookie clear", err
 		}

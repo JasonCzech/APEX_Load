@@ -1634,7 +1634,8 @@ describe('NewTestPage', () => {
     expect(scriptGroupsTableText).toContain('Script think time')
     expect(scriptGroupsTableText).toContain('Standard')
     expect(scriptGroupsTableText).toContain('Per iteration')
-    expect(scriptGroupsTableText).toContain('Stop / Snapshot')
+    // The group section pins snapshot; continue-on-error is resolved by the enabled policy.
+    expect(scriptGroupsTableText).toContain('Continue / Snapshot')
     expect(scriptGroupsTableText).toContain('Auto')
 
     const runtimeDefaultsToggle = container.querySelector('.new-test-runtime-defaults summary') as HTMLElement | null
@@ -2110,10 +2111,10 @@ describe('NewTestPage', () => {
     expect(snapshotSelect).toBeTruthy()
     if (!continueSelect || !snapshotSelect) return
     // The group carries its own error_handling section, and the API applies the winning
-    // section wholesale (mergeRuntimeSettings + applyRuntimeOverrides), so the scenario's
-    // continue_on_error:true is NOT inherited here — the group section omits it, which
-    // executes as false. The dialog has to open on what the run would actually do.
-    expect(continueSelect.value).toBe('false')
+    // section wholesale (mergeRuntimeSettings + applyRuntimeOverrides), so the omitted snapshot
+    // executes false. continue_on_error is resolved after that by the continue-on-error policy:
+    // the group states none, so the scenario's explicit true is what runs.
+    expect(continueSelect.value).toBe('true')
     expect(snapshotSelect.value).toBe('false')
 
     await act(async () => {
@@ -2133,9 +2134,8 @@ describe('NewTestPage', () => {
     await flushPromises()
 
     // The API replaces error_handling wholesale, and the group already carries its own
-    // section, so the scenario's continue_on_error:true must NOT be folded back in on save.
-    // The saved section has to match what the dialog displayed (continue Disabled): the
-    // group section stays authoritative and the omitted half keeps executing as false.
+    // section, so the scenario's continue_on_error:true must NOT be folded back in on save:
+    // the untouched continue half stays omitted, and the policy keeps resolving it to true.
     expect(apiMock.createTest).toHaveBeenCalledWith(expect.objectContaining({
       groups: [expect.objectContaining({
         script_id: 'script-1',
@@ -2339,7 +2339,7 @@ describe('NewTestPage', () => {
     expect(payload.groups?.[0].runtime_settings).toBeUndefined()
   })
 
-  it('reads an all-false group error handling section as the stop-on-error it executes', async () => {
+  it('reads an empty group error handling section as no snapshot with continue-on-error left to the policy', async () => {
     // dsl.ErrorHandlingConfig is all-omitempty behind a pointer, so a group that pinned
     // continue_on_error:false / snapshot_on_error:false comes back from the API as a NON-NIL
     // `{}` — the most common section shape there is. The backend still applies it whole
@@ -2389,7 +2389,8 @@ describe('NewTestPage', () => {
       scenarioRow?.dispatchEvent(new MouseEvent('click', { bubbles: true }))
     })
     const scriptGroupRow = Array.from(container.querySelectorAll('.new-test-script-row')).find(row => row.textContent?.includes('Checkout')) as HTMLTableRowElement | undefined
-    expect(scriptGroupRow?.textContent).toContain('Stop / No snapshot')
+    // `{}` states no continue-on-error, so the enabled-by-default policy applies.
+    expect(scriptGroupRow?.textContent).toContain('Continue / No snapshot')
     expect(scriptGroupRow?.textContent).not.toContain('Script default')
 
     await act(async () => {
@@ -2398,7 +2399,7 @@ describe('NewTestPage', () => {
     const modal = document.querySelector('.run-group-modal') as HTMLElement | null
     expect(modal).toBeTruthy()
     if (!modal) return
-    expect(findControlByLabel<HTMLSelectElement>(modal, 'Continue on error', 'select')?.value).toBe('false')
+    expect(findControlByLabel<HTMLSelectElement>(modal, 'Continue on error', 'select')?.value).toBe('')
     expect(findControlByLabel<HTMLSelectElement>(modal, 'Snapshot on error', 'select')?.value).toBe('false')
   })
 
@@ -2995,13 +2996,14 @@ describe('NewTestPage', () => {
     if (!modal) return
     const continueSelect = findControlByLabel<HTMLSelectElement>(modal, 'Continue on error', 'select')
     const snapshotSelect = findControlByLabel<HTMLSelectElement>(modal, 'Snapshot on error', 'select')
-    expect(continueSelect?.value).toBe('false')
+    // The retry-only section pins snapshot (false); continue-on-error states nothing, so the
+    // select sits on its inherit option, which names the enabled policy the run resolves.
+    expect(continueSelect?.value).toBe('')
     expect(snapshotSelect?.value).toBe('false')
-    for (const select of [continueSelect, snapshotSelect]) {
-      const inheritOption = Array.from(select?.options || []).find(option => option.value === '')
-      expect(inheritOption?.disabled).toBe(true)
-      expect(inheritOption?.textContent).toBe('Pinned by group retry policy')
-    }
+    const inheritOf = (select?: HTMLSelectElement | null) => Array.from(select?.options || []).find(option => option.value === '')
+    for (const select of [continueSelect, snapshotSelect]) expect(inheritOf(select)?.disabled).toBe(true)
+    expect(inheritOf(snapshotSelect)?.textContent).toBe('Pinned by group retry policy')
+    expect(inheritOf(continueSelect)?.textContent).toBe('Scenario default (enabled), kept by the group retry policy')
   })
 
   it('releases a group error handling section back to the scenario default without re-seeding it', async () => {

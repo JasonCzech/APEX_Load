@@ -309,6 +309,22 @@ func (tr *TestRunner) ApplyScenarioRuntimeToGroups(id string, req ApplyRuntimeTo
 		// retained stale target values because nil/empty source fields were skipped.
 		priorTargetRuntime := refs[target].RuntimeSettings
 		refs[target].RuntimeSettings = replaceRuntimeFields(priorTargetRuntime, effective, applicable)
+		if slices.Contains(applicable, "results") && !fieldApplicableForProtocol("results.message_detail", proto) {
+			// Results carry HTTP-only exchange capture beside the universal
+			// property analytics: copy the analytics and keep the target's
+			// own capture setting.
+			if effective != nil && effective.Results != nil && effective.Results.MessageDetail != nil {
+				if len(skipped) > 0 && skipped[len(skipped)-1].Group == target {
+					skipped[len(skipped)-1].Fields = append(skipped[len(skipped)-1].Fields, "results.message_detail")
+				} else {
+					skipped = append(skipped, ApplyRuntimeToGroupsSkip{Group: target, Protocol: proto, Fields: []string{"results.message_detail"}})
+				}
+			}
+			refs[target].RuntimeSettings = keepTargetMessageDetail(refs[target].RuntimeSettings, priorTargetRuntime)
+		}
+		if slices.Contains(applicable, "browser_emulation") && protocolFamilyIsBrowser(proto) {
+			refs[target].RuntimeSettings = browserReadBrowserEmulation(refs[target].RuntimeSettings)
+		}
 		for _, section := range runtimeProtocolOverrideSections {
 			if !slices.Contains(applicable, section) {
 				continue
@@ -1124,22 +1140,132 @@ func fieldApplicableForProtocol(field, protocol string) bool {
 	case "soap":
 		return strings.EqualFold(strings.TrimSpace(protocol), "soap")
 	case "browser_emulation":
-		// Browser emulation drives the HTTP replay engine only. The browser
-		// protocol's emulation home stays browser_config.
-		return isHTTPProtocol(protocol)
-	case "results":
+		// Browser emulation drives the HTTP replay engine; the browser adapter
+		// reads only its new-user cache rows (browserReadBrowserEmulation), and
+		// the browser protocol's emulation home stays browser_config.
+		return isHTTPProtocol(protocol) || protocolFamilyIsBrowser(protocol)
+	case "base_url":
+		// The protocols whose adapter targets config.base_url (the catalog's
+		// protocol tags); messaging, database, network, Appium and Java VUser
+		// scripts have none.
+		return catalogPathAppliesToProtocol("config.base_url", protocol)
+	case "results", "results.property_analytics":
+		// Property analytics and CSV exports run for every protocol.
+		return true
+	case "results.message_detail":
+		// Exchange capture records HTTP-family exchanges; the engine refuses
+		// sampled and adaptive capture for any other protocol.
 		return isHTTPProtocol(protocol)
 	case "websocket":
-		return strings.EqualFold(strings.TrimSpace(protocol), "websocket")
+		// WebSocket scripts, and HTTP scripts whose ws_* steps run on the
+		// same settings (the ws_* actions accept both protocols).
+		family := dsl.ProtocolFamily(strings.ToLower(strings.TrimSpace(protocol)))
+		return family == "websocket" || family == "http" || family == "https" || family == "web" || family == "web_http"
 	case "web_runtime":
 		return protocolFamilyIsBrowser(protocol) || isHTTPProtocol(protocol)
 	case "java_vuser":
 		return strings.EqualFold(strings.TrimSpace(protocol), "java_vuser")
 	default:
-		// iterations, pacing, think_time, error_handling, log, run_logic, log_level,
-		// auto_transactions, base_url are universal.
+		// iterations, pacing, think_time, error_handling, log, run_logic, log_level
+		// and auto_transactions are universal.
 		return true
 	}
+}
+
+// catalogPathAppliesToProtocol reports whether the config catalog lists path
+// for the protocol (an empty protocol lists every row).
+func catalogPathAppliesToProtocol(path, protocol string) bool {
+	for _, entry := range dsl.ConfigCatalogForFilter(protocol, "") {
+		if entry.Path == path {
+			return true
+		}
+	}
+	return false
+}
+
+// browserReadBrowserEmulation trims a copied browser emulation section to the
+// rows the browser adapter reads (the new-user cache rows), for a copy onto a
+// browser group; the HTTP replay identity and cache simulation stay off it.
+func browserReadBrowserEmulation(next *RuntimeSettingsOverride) *RuntimeSettingsOverride {
+	if next == nil {
+		return nil
+	}
+	if next.BrowserEmulation != nil {
+		var trimmed *dsl.BrowserEmulationConfig
+		if cache := next.BrowserEmulation.Cache; cache != nil && (cache.NewUserEachIteration != nil || cache.ClearCacheForNewUser != nil) {
+			trimmed = &dsl.BrowserEmulationConfig{Cache: &dsl.BrowserCacheSimulationConfig{
+				NewUserEachIteration: cache.NewUserEachIteration,
+				ClearCacheForNewUser: cache.ClearCacheForNewUser,
+			}}
+		}
+		next.BrowserEmulation = trimmed
+	}
+	if len(next.OverrideFields) > 0 {
+		next.OverrideFields = slices.DeleteFunc(slices.Clone(next.OverrideFields), func(path string) bool {
+			if !strings.HasPrefix(path, "browser_emulation.") {
+				return false
+			}
+			switch path {
+			case "browser_emulation.cache", "browser_emulation.cache.new_user_each_iteration", "browser_emulation.cache.clear_cache_for_new_user":
+				return false
+			}
+			return true
+		})
+	}
+	if runtimeSettingsOverrideEmpty(next) {
+		return nil
+	}
+	return next
+}
+
+// keepTargetMessageDetail restores the target's own exchange capture setting
+// (value and override path) after a results copy onto a group whose protocol
+// does not capture exchanges.
+func keepTargetMessageDetail(next, prior *RuntimeSettingsOverride) *RuntimeSettingsOverride {
+	var priorDetail *dsl.MessageDetailConfig
+	if prior != nil && prior.Results != nil && prior.Results.MessageDetail != nil {
+		priorDetail = cloneViaJSON(prior.Results.MessageDetail)
+	}
+	if next == nil {
+		if priorDetail == nil {
+			return nil
+		}
+		next = &RuntimeSettingsOverride{}
+	}
+	if next.Results != nil {
+		results := *next.Results
+		results.MessageDetail = priorDetail
+		next.Results = &results
+	} else if priorDetail != nil {
+		next.Results = &dsl.ResultsConfig{MessageDetail: priorDetail}
+	}
+	if next.Results != nil && reflect.ValueOf(*next.Results).IsZero() {
+		next.Results = nil
+	}
+	if len(next.OverrideFields) > 0 {
+		isDetailPath := func(path string) bool {
+			return path == "results.message_detail" || strings.HasPrefix(path, "results.message_detail.")
+		}
+		fields := slices.DeleteFunc(slices.Clone(next.OverrideFields), isDetailPath)
+		if priorDetail != nil {
+			priorFields := resolveEffectiveOverrideFields(prior)
+			added := false
+			for _, path := range priorFields {
+				if isDetailPath(path) {
+					fields = append(fields, path)
+					added = true
+				}
+			}
+			if !added && !slices.Contains(fields, "results") {
+				fields = append(fields, "results.message_detail")
+			}
+		}
+		next.OverrideFields = fields
+	}
+	if runtimeSettingsOverrideEmpty(next) {
+		return nil
+	}
+	return next
 }
 
 func protocolFamilyIsBrowser(protocol string) bool {
@@ -1147,10 +1273,15 @@ func protocolFamilyIsBrowser(protocol string) bool {
 }
 
 // isHTTPProtocol reports whether a script protocol uses HTTP transport, so the HTTP
-// and web-runtime override sections are applicable.
+// and web-runtime override sections are applicable. It accepts the engine's
+// HTTP family (http and its versioned aliases http/1.1, http/2, http/3, soap,
+// java_http) plus the legacy https, web_http and web spellings.
 func isHTTPProtocol(protocol string) bool {
+	if dsl.IsHTTPFamilyProtocol(protocol) {
+		return true
+	}
 	switch strings.ToLower(strings.TrimSpace(protocol)) {
-	case "http", "https", "soap", "java_http", "web_http", "web":
+	case "https", "web_http", "web":
 		return true
 	}
 	return false

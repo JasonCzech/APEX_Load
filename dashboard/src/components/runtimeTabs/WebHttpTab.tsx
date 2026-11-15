@@ -1,11 +1,11 @@
+import { type ReactNode, useEffect, useState } from 'react'
 import {
   type ContentCheckConfig,
   type DFETransform,
-  type NetworkProfileWeight,
   type WebRuntimeConfig,
 } from '../../types/scripts'
-import { type ReactNode } from 'react'
-
+import NetworkProfileRows from './NetworkProfileRows'
+import { networkSimulationModeChosen, withImpliedNetworkSimulationMode } from './networkProfileModel'
 import { formatKeyValues, formatList, inheritedPlaceholder as inh, parseKeyValues, parseList } from '../runtimeFieldParsers'
 
 export interface WebHttpTabProps {
@@ -105,6 +105,16 @@ function looksLikeIp(value: string): boolean {
  * an all-cleared tab does not emit a spurious override.
  */
 export default function WebHttpTab({ web, inheritedWeb, setWeb, overridden, resetPath }: WebHttpTabProps) {
+  // Whether the network simulation mode was picked in the Mode select, so a
+  // value typed and cleared again does not drop it back to Inherit. A stored
+  // mode its values do not imply reads as picked.
+  const [modeChosen, setModeChosen] = useState(() => networkSimulationModeChosen(web?.network_simulation))
+  // A block cleared from outside (reset to inherited, another layer) starts
+  // over: nothing is picked until the Mode select is used again.
+  const networkSimulationCleared = !web?.network_simulation
+  useEffect(() => {
+    if (networkSimulationCleared) setModeChosen(false)
+  }, [networkSimulationCleared])
   const patchWeb = (next: Partial<WebRuntimeConfig>) => {
     const merged = { ...web, ...next } as WebRuntimeConfig
     setWeb(isWebEmpty(merged) ? undefined : merged)
@@ -138,10 +148,6 @@ export default function WebHttpTab({ web, inheritedWeb, setWeb, overridden, rese
   const patchContentCheck = (index: number, next: Partial<ContentCheckConfig>) => {
     const updated = contentChecks.map((check, i) => (i === index ? { ...check, ...next } : check))
     patchWeb({ content_checks: updated })
-  }
-  const patchProfile = (index: number, next: Partial<NetworkProfileWeight>) => {
-    const updated = profiles.map((profile, i) => (i === index ? { ...profile, ...next } : profile))
-    patchWeb({ network_profiles: updated })
   }
   const patchTransform = (index: number, next: Partial<DFETransform>) => {
     const updated = chain.map((transform, i) => (i === index ? { ...transform, ...next } : transform))
@@ -246,7 +252,10 @@ export default function WebHttpTab({ web, inheritedWeb, setWeb, overridden, rese
       <div className="scenario-browser-grid">
         <label>
           <span>Mode</span>
-          <select className="settings-input" value={web?.network_simulation?.mode || ''} onChange={event => patchWeb({ network_simulation: { ...web?.network_simulation, mode: event.target.value || undefined } })}>
+          <select className="settings-input" value={web?.network_simulation?.mode || ''} onChange={event => {
+            setModeChosen(Boolean(event.target.value))
+            patchWeb({ network_simulation: { ...web?.network_simulation, mode: event.target.value || undefined } })
+          }}>
             <option value="">Inherit</option>
             <option value="max">Maximum throughput</option>
             <option value="preset">Preset</option>
@@ -255,7 +264,7 @@ export default function WebHttpTab({ web, inheritedWeb, setWeb, overridden, rese
         </label>
         <label>
           <span>Preset</span>
-          <select className="settings-input" value={web?.network_simulation?.preset || ''} onChange={event => patchWeb({ network_simulation: { ...web?.network_simulation, preset: event.target.value || undefined } })}>
+          <select className="settings-input" value={web?.network_simulation?.preset || ''} onChange={event => patchWeb({ network_simulation: withImpliedNetworkSimulationMode({ ...web?.network_simulation, preset: event.target.value || undefined }, web?.network_simulation, modeChosen) })}>
             <option value="">Inherit</option>
             <option value="56k">56k modem</option>
             <option value="dsl">DSL</option>
@@ -263,8 +272,8 @@ export default function WebHttpTab({ web, inheritedWeb, setWeb, overridden, rese
             <option value="10mbps">10 Mbps</option>
           </select>
         </label>
-        <label><span>Bandwidth (kbps)</span><input className="settings-input" type="number" min={0} value={web?.network_simulation?.bandwidth_kbps ?? ''} onChange={event => patchWeb({ network_simulation: { ...web?.network_simulation, bandwidth_kbps: event.target.value === '' ? undefined : Number(event.target.value) } })} placeholder={inh(inheritedWeb?.network_simulation?.bandwidth_kbps)} /></label>
-        <label><span>Latency (ms)</span><input className="settings-input" type="number" min={0} value={web?.network_simulation?.latency_ms ?? ''} onChange={event => patchWeb({ network_simulation: { ...web?.network_simulation, latency_ms: event.target.value === '' ? undefined : Number(event.target.value) } })} placeholder={inh(inheritedWeb?.network_simulation?.latency_ms)} /></label>
+        <label><span>Bandwidth (kbps)</span><input className="settings-input" type="number" min={0} value={web?.network_simulation?.bandwidth_kbps ?? ''} onChange={event => patchWeb({ network_simulation: withImpliedNetworkSimulationMode({ ...web?.network_simulation, bandwidth_kbps: event.target.value === '' ? undefined : Number(event.target.value) }, web?.network_simulation, modeChosen) })} placeholder={inh(inheritedWeb?.network_simulation?.bandwidth_kbps)} /></label>
+        <label><span>Latency (ms)</span><input className="settings-input" type="number" min={0} value={web?.network_simulation?.latency_ms ?? ''} onChange={event => patchWeb({ network_simulation: withImpliedNetworkSimulationMode({ ...web?.network_simulation, latency_ms: event.target.value === '' ? undefined : Number(event.target.value) }, web?.network_simulation, modeChosen) })} placeholder={inh(inheritedWeb?.network_simulation?.latency_ms)} /></label>
         <label><span>Jitter (ms)</span><input className="settings-input" type="number" min={0} value={web?.network_simulation?.jitter_ms ?? ''} onChange={event => patchWeb({ network_simulation: { ...web?.network_simulation, jitter_ms: event.target.value === '' ? undefined : Number(event.target.value) } })} placeholder={inh(inheritedWeb?.network_simulation?.jitter_ms)} /></label>
         <label><span>Packet loss (%)</span><input className="settings-input" type="number" min={0} value={web?.network_simulation?.packet_loss_pct ?? ''} onChange={event => patchWeb({ network_simulation: { ...web?.network_simulation, packet_loss_pct: event.target.value === '' ? undefined : Number(event.target.value) } })} placeholder={inh(inheritedWeb?.network_simulation?.packet_loss_pct)} /></label>
       </div>
@@ -345,26 +354,7 @@ export default function WebHttpTab({ web, inheritedWeb, setWeb, overridden, rese
         onCopy={() => patchWeb({ network_profiles: structuredClone(inheritedProfiles) })}
         onReset={reset('network_profiles', () => patchWeb({ network_profiles: undefined }))}
       />
-      {profiles.map((profile, index) => (
-        <div className="scenario-browser-grid" key={`profile-${index}`}>
-          <label><span>Name</span><input className="settings-input" type="text" value={profile.name || ''} onChange={event => patchProfile(index, { name: event.target.value })} placeholder="profile name" /></label>
-          <label><span>Weight</span><input className="settings-input" type="number" min={0} value={profile.weight ?? ''} onChange={event => patchProfile(index, { weight: event.target.value === '' ? 0 : Number(event.target.value) })} placeholder="0" /></label>
-          <label>
-            <span>Preset</span>
-            <select className="settings-input" value={profile.preset || ''} onChange={event => patchProfile(index, { preset: event.target.value || undefined })}>
-              <option value="">Inherit</option>
-              <option value="56k">56k modem</option>
-              <option value="dsl">DSL</option>
-              <option value="t1">T1</option>
-              <option value="10mbps">10 Mbps</option>
-            </select>
-          </label>
-          <label><span>Bandwidth (kbps)</span><input className="settings-input" type="number" min={0} value={profile.bandwidth_kbps ?? ''} onChange={event => patchProfile(index, { bandwidth_kbps: event.target.value === '' ? undefined : Number(event.target.value) })} placeholder="Inherit" /></label>
-          <label><span>Latency (ms)</span><input className="settings-input" type="number" min={0} value={profile.latency_ms ?? ''} onChange={event => patchProfile(index, { latency_ms: event.target.value === '' ? undefined : Number(event.target.value) })} placeholder="Inherit" /></label>
-          <button type="button" className="link-button" onClick={() => patchWeb({ network_profiles: profiles.filter((_, i) => i !== index) })}>Remove</button>
-        </div>
-      ))}
-      <button type="button" className="btn btn-sm btn-secondary" onClick={() => patchWeb({ network_profiles: [...structuredClone(baseProfiles), { name: '', weight: 1 }] })}>Add network profile</button>
+      <NetworkProfileRows profiles={profiles} addFrom={baseProfiles} onChange={next => patchWeb({ network_profiles: next })} />
 
       <div className="scenario-assignment-header">
         <div><h4>Data formatting</h4></div>

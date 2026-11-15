@@ -62,6 +62,7 @@ func (tr *TestRunner) ValidateScenarioLoadModel(req CreateScenarioRequest) (*Loa
 
 	report.Items = append(report.Items, validateModeledDemand(preview.Groups)...)
 	report.Items = append(report.Items, validateRuntimeSettingsReview(preview.RuntimeSettingsReview)...)
+	report.Items = append(report.Items, validateClosedWorkloadIgnoredSettings(preview.Groups)...)
 	report.Items = append(report.Items, validateRendezvousDemand(preview.Groups)...)
 	report.Items = append(report.Items, validateCapacityAdvisory(preview.CapacityAdvisory)...)
 	report.Items = append(report.Items, validateBrowserCanaryDemand(preview.CapacityAdvisory)...)
@@ -171,6 +172,29 @@ func validateRuntimeSettingsReview(review *RuntimeSettingsReview) []LoadModelVal
 		Status:    status,
 		Summary:   summary,
 	}}
+}
+
+// validateClosedWorkloadIgnoredSettings flags open-model-only settings that a
+// group's effective (post-override) script carries on a closed workload, so an
+// API- or YAML-authored override learns they are ignored. Review, not block.
+func validateClosedWorkloadIgnoredSettings(groups []TestGroup) []LoadModelValidationItem {
+	items := make([]LoadModelValidationItem, 0)
+	for _, group := range groups {
+		if group.script == nil {
+			continue
+		}
+		ignored := dsl.ClosedWorkloadIgnoredSettings(group.script.Config)
+		if len(ignored) == 0 {
+			continue
+		}
+		items = append(items, LoadModelValidationItem{
+			Dimension: "workload_settings",
+			Group:     group.Name,
+			Status:    "needs_review",
+			Summary:   fmt.Sprintf("Closed workload ignores open-workload settings: %s. Switch the workload model to open or clear them.", strings.Join(ignored, ", ")),
+		})
+	}
+	return items
 }
 
 func validateRendezvousDemand(groups []TestGroup) []LoadModelValidationItem {

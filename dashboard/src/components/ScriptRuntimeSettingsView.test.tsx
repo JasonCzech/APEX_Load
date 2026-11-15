@@ -1282,6 +1282,18 @@ describe('ScriptRuntimeSettingsView extracted protocol sections', () => {
     })
   })
 
+  it('summarizes a mode-less network simulation by the mode it runs with', () => {
+    const script: ScriptDefinition = {
+      name: 'Web script',
+      version: '1.0.0',
+      protocol: 'http',
+      config: { base_url: 'https://shop.example.test', web_runtime: { network_simulation: { latency_ms: 300 } } },
+      actions: [],
+    }
+    renderView(script, 'web_runtime')
+    expect(sectionHeader('Web HTTP/HTML Compatibility').querySelector('.section-summary')?.textContent).toBe('custom')
+  })
+
   it('preserves content-check left_boundary, right_boundary, and case_insensitive when editing in Web HTTP/HTML Compatibility', () => {
     const script: ScriptDefinition = {
       name: 'LR imported content checks',

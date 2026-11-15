@@ -1,6 +1,7 @@
 import { describe, expect, it } from 'vitest'
 
 import {
+  continueOnErrorInheritLabel,
   applyGroupErrorHandlingDraftEdit,
   applyGroupErrorHandlingSelect,
   buildEffectiveScenarioGroups,
@@ -217,28 +218,34 @@ describe('newTestRunModel', () => {
     const group = scenario.scripts[0]
     const runDefaults = { runtime_settings: {} }
 
-    // Nothing in the run/scenario/group chain pins error handling, so the run
-    // inherits whatever the script's own config.error_handling says.
-    expect(buildGroupRuntimeTableValues(group, scenario, runDefaults).errorHandling).toBe('Script default')
+    // Nothing in the run/scenario/group chain pins error handling, so the run inherits the
+    // script's own snapshot setting, and continue-on-error follows the enabled-by-default
+    // policy unless the (loaded) script disables it.
+    expect(buildGroupRuntimeTableValues(group, scenario, runDefaults).errorHandling).toBe('Continue / Script default snapshot')
+    expect(buildGroupRuntimeTableValues(group, scenario, runDefaults, undefined, { base_url: '', error_handling: { continue_on_error: false } }).errorHandling).toBe('Stop / Script default snapshot')
     expect(buildGroupEditDraft(group, scenario, runDefaults).continue_on_error).toBe('')
     expect(buildGroupEditDraft(group, scenario, runDefaults).snapshot_on_error).toBe('')
 
-    // A half-set section still pins both halves: the backend replaces
-    // script.Config.ErrorHandling wholesale, so the omitted key executes as false.
+    // A half-set section still pins the snapshot half: the backend replaces
+    // script.Config.ErrorHandling wholesale, so an omitted snapshot executes as false. An
+    // omitted continue_on_error states nothing: test creation resolves it afterwards
+    // (continue_on_error_policy.go) through the enabled-by-default policy.
     expect(buildGroupRuntimeTableValues(group, scenario, runDefaults, {
       runtime_settings: { error_handling: { snapshot_on_error: true } },
-    }).errorHandling).toBe('Stop / Snapshot')
+    }).errorHandling).toBe('Continue / Snapshot')
 
     // A retry-only section names neither boolean but is still a section, so the
-    // same wholesale replacement executes Stop / No snapshot. Reporting it as an
-    // inherited script default would claim an inheritance the run never performs.
+    // same wholesale replacement executes No snapshot, while continue-on-error stays on.
     expect(buildGroupRuntimeTableValues(group, scenario, runDefaults, {
       runtime_settings: { error_handling: { max_retries: 3 } },
-    }).errorHandling).toBe('Stop / No snapshot')
+    }).errorHandling).toBe('Continue / No snapshot')
     const retryOnlyGroup = { ...group, runtime_settings: { error_handling: { retry_delay_ms: 250 } } }
-    expect(buildGroupRuntimeTableValues(retryOnlyGroup, scenario, runDefaults).errorHandling).toBe('Stop / No snapshot')
+    expect(buildGroupRuntimeTableValues(retryOnlyGroup, scenario, runDefaults).errorHandling).toBe('Continue / No snapshot')
     const retryOnlyScenario = { ...scenario, runtime_settings: { ...scenario.runtime_settings, error_handling: { max_retries: 2 } } }
-    expect(buildGroupRuntimeTableValues(group, retryOnlyScenario, runDefaults).errorHandling).toBe('Stop / No snapshot')
+    expect(buildGroupRuntimeTableValues(group, retryOnlyScenario, runDefaults).errorHandling).toBe('Continue / No snapshot')
+    expect(buildGroupEditDraft(group, retryOnlyScenario, runDefaults).continue_on_error).toBe('')
+    const retryCard = buildRunDefaultCards(retryOnlyScenario, runDefaults).find(card => card.key === 'continue_on_error')
+    expect(retryCard?.value).toBe('Enabled')
 
     // An EMPTY section still pins. Every dsl.ErrorHandlingConfig field is omitempty and the
     // override is a pointer, so a section whose only content is continue_on_error:false /
@@ -251,27 +258,29 @@ describe('newTestRunModel', () => {
     const emptySectionOverride: GroupRunOverride = { runtime_settings: { error_handling: {} } }
     expect(buildGroupsForRunPayload(scenario, { [groupOverrideKey(group)]: emptySectionOverride })?.[0].runtime_settings)
       .toEqual({ error_handling: {} })
-    expect(buildGroupRuntimeTableValues(group, scenario, runDefaults, emptySectionOverride).errorHandling).toBe('Stop / No snapshot')
-    expect(buildGroupEditDraft(group, scenario, runDefaults, emptySectionOverride).continue_on_error).toBe('false')
+    // The `{}` pins the snapshot half (false); it states no continue-on-error, so that half
+    // reads the policy's Continue and the dialog opens it on inherit.
+    expect(buildGroupRuntimeTableValues(group, scenario, runDefaults, emptySectionOverride).errorHandling).toBe('Continue / No snapshot')
+    expect(buildGroupEditDraft(group, scenario, runDefaults, emptySectionOverride).continue_on_error).toBe('')
     // Same shape read back off the API on the STORED group — the most common section there is.
     const allFalseGroup = { ...group, runtime_settings: { error_handling: {} } }
-    expect(buildGroupRuntimeTableValues(allFalseGroup, scenario, runDefaults).errorHandling).toBe('Stop / No snapshot')
-    expect(buildGroupEditDraft(allFalseGroup, scenario, runDefaults).continue_on_error).toBe('false')
+    expect(buildGroupRuntimeTableValues(allFalseGroup, scenario, runDefaults).errorHandling).toBe('Continue / No snapshot')
+    expect(buildGroupEditDraft(allFalseGroup, scenario, runDefaults).continue_on_error).toBe('')
     expect(buildGroupEditDraft(allFalseGroup, scenario, runDefaults).snapshot_on_error).toBe('false')
     // ...and on the scenario root, which the group inherits when it pins nothing itself.
     const allFalseScenario = { ...scenario, runtime_settings: { ...scenario.runtime_settings, error_handling: {} } }
-    expect(buildGroupRuntimeTableValues(group, allFalseScenario, runDefaults).errorHandling).toBe('Stop / No snapshot')
+    expect(buildGroupRuntimeTableValues(group, allFalseScenario, runDefaults).errorHandling).toBe('Continue / No snapshot')
 
     // A run-default that clears one boolean leaves the scenario's retries in place.
     expect(buildGroupRuntimeTableValues(group, retryOnlyScenario, {
       runtime_settings: { continue_on_error: null },
-    }).errorHandling).toBe('Stop / No snapshot')
+    }).errorHandling).toBe('Continue / No snapshot')
     // But clearing the only boolean the scenario set really does release the run-level section:
     // the synthesised run-default section is not a wire value, so an empty result means "unset".
     const continueOnlyScenario = { ...scenario, runtime_settings: { error_handling: { continue_on_error: true } } }
     expect(buildGroupRuntimeTableValues(group, continueOnlyScenario, {
       runtime_settings: { continue_on_error: null },
-    }).errorHandling).toBe('Script default')
+    }).errorHandling).toBe('Continue / Script default snapshot')
     expect(buildRuntimeSettingsForRun(continueOnlyScenario, {
       runtime_settings: { continue_on_error: null },
     })?.error_handling).toBeUndefined()
@@ -301,20 +310,23 @@ describe('newTestRunModel', () => {
     // Sanity: with no group-level section the root section is what runs.
     expect(buildGroupRuntimeTableValues(group, scenario, runDefaults).errorHandling).toBe('Continue / Snapshot')
 
-    // A retry-only run override replaces the whole root section, so both booleans
-    // execute false even though the root sets both true.
+    // A retry-only run override replaces the whole root section, so snapshot executes false
+    // even though the root sets it true. continue_on_error is the exception: the group states
+    // none, so the continue-on-error policy takes the scenario's explicit true.
     const retryOnlyOverride: GroupRunOverride = { runtime_settings: { error_handling: { max_retries: 3 } } }
-    expect(buildGroupRuntimeTableValues(group, scenario, runDefaults, retryOnlyOverride).errorHandling).toBe('Stop / No snapshot')
+    expect(buildGroupRuntimeTableValues(group, scenario, runDefaults, retryOnlyOverride).errorHandling).toBe('Continue / No snapshot')
     const retryOnlyDraft = buildGroupEditDraft(group, scenario, runDefaults, retryOnlyOverride)
-    expect(retryOnlyDraft.continue_on_error).toBe('false')
+    expect(retryOnlyDraft.continue_on_error).toBe('true')
     expect(retryOnlyDraft.snapshot_on_error).toBe('false')
     expect(buildGroupsForRunPayload(scenario, { [groupOverrideKey(group)]: retryOnlyOverride })?.[0].runtime_settings)
       .toEqual({ error_handling: { max_retries: 3 } })
 
     // Same rule for a stored group section that names only the other half.
     const snapshotOnlyGroup = { ...group, runtime_settings: { error_handling: { snapshot_on_error: true } } }
-    expect(buildGroupRuntimeTableValues(snapshotOnlyGroup, scenario, runDefaults).errorHandling).toBe('Stop / Snapshot')
-    expect(buildGroupEditDraft(snapshotOnlyGroup, scenario, runDefaults).continue_on_error).toBe('false')
+    expect(buildGroupRuntimeTableValues(snapshotOnlyGroup, scenario, runDefaults).errorHandling).toBe('Continue / Snapshot')
+    expect(buildGroupEditDraft(snapshotOnlyGroup, scenario, runDefaults).continue_on_error).toBe('true')
+    // A group that states false wins over the scenario's true.
+    expect(buildGroupRuntimeTableValues({ ...group, runtime_settings: { error_handling: { continue_on_error: false } } }, scenario, runDefaults).errorHandling).toBe('Stop / No snapshot')
 
     // A run-override section wins over the stored group section as a whole, too.
     expect(buildGroupRuntimeTableValues(snapshotOnlyGroup, scenario, runDefaults, {
@@ -347,7 +359,7 @@ describe('newTestRunModel', () => {
     expect(group.runtime_settings).toEqual({ error_handling: { continue_on_error: true, snapshot_on_error: true } })
 
     // Re-opening the dialog has to show the clear, not the stale stored section.
-    expect(buildGroupRuntimeTableValues(group, scenario, runDefaults, cleared).errorHandling).toBe('Script default')
+    expect(buildGroupRuntimeTableValues(group, scenario, runDefaults, cleared).errorHandling).toBe('Continue / Script default snapshot')
     expect(buildGroupEditDraft(group, scenario, runDefaults, cleared).continue_on_error).toBe('')
     expect(buildGroupEditDraft(group, scenario, runDefaults, cleared).snapshot_on_error).toBe('')
 
@@ -402,7 +414,7 @@ describe('newTestRunModel', () => {
     const clearedTableValue: Record<ClearableRuntimeSection, [string, string]> = {
       pacing: ['pacing', 'Script timing'],
       think_time: ['thinkTime', 'Script think time'],
-      error_handling: ['errorHandling', 'Script default'],
+      error_handling: ['errorHandling', 'Continue / Script default snapshot'],
       browser: ['browser', 'Standard'],
       browser_config: ['browser', 'Standard'],
     }
@@ -639,36 +651,51 @@ describe('newTestRunModel', () => {
     expect(hasOwnKey(sectionWrite, 'browser')).toBe(false)
   })
 
+  it('names the continue-on-error inherit option after what the run resolves', () => {
+    expect(continueOnErrorInheritLabel([undefined])).toBe('Scenario default (enabled)')
+    // A section that omits the field states nothing.
+    expect(continueOnErrorInheritLabel([{ error_handling: { max_retries: 2 } }])).toBe('Scenario default (enabled)')
+    expect(continueOnErrorInheritLabel([{ error_handling: { continue_on_error: false } }])).toBe('Scenario default (disabled)')
+    // With no row stating it, a loaded script that disables it wins over the policy.
+    expect(continueOnErrorInheritLabel([{ error_handling: { snapshot_on_error: true } }], { base_url: '', error_handling: { continue_on_error: false } })).toBe('Script default (disabled)')
+    expect(continueOnErrorInheritLabel([{ error_handling: { continue_on_error: true } }], { base_url: '', error_handling: { continue_on_error: false } })).toBe('Scenario default (enabled)')
+  })
+
   it('reports a retry-only run-default section as the booleans the run will execute', () => {
     // buildRunDefaultCards renders on the same page as the group table; a section that
-    // names neither boolean still pins both to false, so 'Script default' would promise
-    // an inheritance the run never performs.
+    // names neither boolean still pins snapshot to false, so 'Script default' would promise
+    // an inheritance the run never performs. continue_on_error states nothing there, and
+    // test creation resolves it through the enabled-by-default policy.
     const scenario = scenarioFixture()
     scenario.runtime_settings = { error_handling: { max_retries: 2, retry_delay_ms: 250 } }
     const overrides = { runtime_settings: {} }
 
     const cards = buildRunDefaultCards(scenario, overrides)
     expect(cards.find(card => card.key === 'continue_on_error')).toMatchObject({
-      value: 'Disabled',
-      scenarioValue: 'Disabled',
-      isDefault: false,
+      value: 'Enabled',
+      scenarioValue: 'Enabled',
+      isDefault: true,
     })
     expect(cards.find(card => card.key === 'snapshot_on_error')).toMatchObject({
       value: 'Disabled',
       scenarioValue: 'Disabled',
       isDefault: false,
     })
-    expect(buildRunDefaultEditDraft('continue_on_error', scenario, overrides).value).toBe('false')
-    expect(buildGroupRuntimeTableValues(scenario.scripts[0], scenario, overrides).errorHandling).toBe('Stop / No snapshot')
+    expect(buildRunDefaultEditDraft('continue_on_error', scenario, overrides).value).toBe('')
+    expect(buildGroupRuntimeTableValues(scenario.scripts[0], scenario, overrides).errorHandling).toBe('Continue / No snapshot')
 
-    // With no section anywhere the run really does inherit the script's own config.
+    // With no section anywhere the run inherits the script's own snapshot, and
+    // continue-on-error is still the enabled-by-default policy.
     const noSection = { ...scenario, runtime_settings: { iterations: 3 } }
     const inheritedCards = buildRunDefaultCards(noSection, overrides)
     expect(inheritedCards.find(card => card.key === 'continue_on_error')).toMatchObject({
-      value: 'Script default',
-      scenarioValue: 'Script default',
+      value: 'Enabled',
+      scenarioValue: 'Enabled',
       isDefault: true,
     })
+    // A scenario that disables it explicitly reads Disabled.
+    const disabled = { ...scenario, runtime_settings: { error_handling: { continue_on_error: false } } }
+    expect(buildRunDefaultCards(disabled, overrides).find(card => card.key === 'continue_on_error')).toMatchObject({ value: 'Disabled', isDefault: false })
     expect(buildRunDefaultEditDraft('snapshot_on_error', noSection, overrides).value).toBe('')
   })
 
@@ -1095,9 +1122,9 @@ describe('run-launch overlays on partial (override_fields) rows', () => {
     expect(fields).not.toContain('error_handling.continue_on_error')
     expect(fields).not.toContain('error_handling.snapshot_on_error')
     expect(runtime.error_handling?.continue_on_error).toBeUndefined()
-    // The table now reports the scenario's listed snapshot and the script's continue.
+    // The table now reports the scenario's listed snapshot and the policy's continue.
     const table = buildGroupRuntimeTableValues(group, scenario, buildEmptyRunDefaultOverrides(), { runtime_settings: row })
-    expect(table.errorHandling).toBe('Script default / Snapshot')
+    expect(table.errorHandling).toBe('Continue / Snapshot')
   })
 
   it('resolves a partial group error-handling half per path over the scenario', () => {

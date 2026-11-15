@@ -38,6 +38,13 @@ func TestSensitiveNamePreservesNormalizedVocabulary(t *testing.T) {
 		{":session_feature_flags", false},
 		{"token_type", false},
 		{"auth.mode", false},
+		// A unit after the property word still names the property: the
+		// Appium session_timeout_ms is a number of milliseconds.
+		{"session_timeout_ms", false},
+		{"sessionTimeoutMs", false},
+		{"token_ttl_seconds", false},
+		{"session_ms", true},
+		{"token_ms", true},
 		{"session_id", true},
 		{"user_session", true},
 		{"access_token_expires_in", true},

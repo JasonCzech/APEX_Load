@@ -136,6 +136,52 @@ func TestVUserDrivenStagesRejectUnsupportedTargetTPS(t *testing.T) {
 	}
 }
 
+func TestVUserDrivenStageTargetTPSFollowsEffectiveWorkloadModel(t *testing.T) {
+	runner := NewTestRunner(1, NewHub(), nil)
+	openScript := &dsl.Script{
+		ID:       "script-open-stage-tps",
+		Name:     "Open stage TPS",
+		Protocol: "http",
+		Version:  "1.0.0",
+		Config:   dsl.ScriptConfig{BaseURL: "https://example.test"},
+		Actions:  []dsl.Action{{Name: "step", Type: "request", Target: "/"}},
+	}
+	openScript.Config.RunLogic.WorkloadModel = "open"
+	openScript.Config.Pacing.Type = "tps"
+	openScript.Config.Pacing.TPS = 5
+	runner.StoreScript(openScript)
+	targetTPS := 10.0
+	stages := []storage.LoadStage{{Type: "hold", Duration: "30s", TargetTPS: &targetTPS}}
+	closedOverride := func() *RuntimeSettingsOverride {
+		return &RuntimeSettingsOverride{
+			OverrideFields: []string{"run_logic.workload_model"},
+			RunLogic:       &dsl.RunLogicConfig{WorkloadModel: "closed"},
+		}
+	}
+
+	for name, req := range map[string]CreateTestRequest{
+		"group override closes an open script": {
+			Name: "Closed by group override", Duration: "1m",
+			Groups: []CreateGroupEntry{{ScriptID: openScript.ID, VUsers: 2, Stages: stages, RuntimeSettings: closedOverride()}},
+		},
+		"root override closes an open script": {
+			Name: "Closed by root override", Duration: "1m", RuntimeSettings: closedOverride(),
+			Groups: []CreateGroupEntry{{ScriptID: openScript.ID, VUsers: 2, Stages: stages}},
+		},
+	} {
+		if _, err := runner.CreateTest(req); err == nil || !strings.Contains(err.Error(), "target_tps is not supported for vuser-driven stages") {
+			t.Fatalf("%s: err=%v, want unsupported target_tps error", name, err)
+		}
+	}
+	if got := effectiveGroupWorkloadModel(nil, &RuntimeSettingsOverride{OverrideFields: []string{"run_logic.workload_model"}, RunLogic: &dsl.RunLogicConfig{WorkloadModel: "open"}}, closedOverride()); got != "closed" {
+		t.Fatalf("group closed over root open = %q, want closed", got)
+	}
+	closedScript := &dsl.Script{Config: dsl.ScriptConfig{}}
+	if got := effectiveGroupWorkloadModel(closedScript, nil, &RuntimeSettingsOverride{OverrideFields: []string{"run_logic.workload_model"}, RunLogic: &dsl.RunLogicConfig{WorkloadModel: "open"}}); got != "open" {
+		t.Fatalf("group open over closed script = %q, want open", got)
+	}
+}
+
 func TestCreateTestRequestFromScenarioPreservesStages(t *testing.T) {
 	stage := storage.LoadStage{Type: "ramp_up", Duration: "30s", TargetVUsers: 20}
 	req := createTestRequestFromScenario(CreateTestRequest{}, &StoredScenario{
@@ -182,6 +228,51 @@ func TestValidateScenarioLoadModelReportsRendezvousReadiness(t *testing.T) {
 		t.Fatalf("ValidateScenarioLoadModel returned error: %v", err)
 	}
 	assertLoadModelValidationItem(t, report.Items, "rendezvous", "ready")
+}
+
+func TestValidateScenarioLoadModelFlagsOpenOnlySettingsOnClosedWorkload(t *testing.T) {
+	runner := NewTestRunner(1, NewHub(), nil)
+	script := &dsl.Script{
+		ID:       "script-closed-arrival",
+		Name:     "Closed arrival",
+		Protocol: "http",
+		Version:  "1.0.0",
+		Config:   dsl.ScriptConfig{BaseURL: "https://example.test"},
+		Actions:  []dsl.Action{{Name: "step", Type: "GET", Target: "/"}},
+	}
+	script.Config.Pacing.Type = "tps"
+	script.Config.Pacing.TPS = 10
+	runner.StoreScript(script)
+
+	report, err := runner.ValidateScenarioLoadModel(CreateScenarioRequest{
+		Name:     "Closed with arrival leftovers",
+		Duration: "5m",
+		Groups: []CreateGroupEntry{{
+			Name:     "buyers",
+			ScriptID: script.ID,
+			VUsers:   2,
+			RuntimeSettings: &RuntimeSettingsOverride{
+				OverrideFields: []string{"pacing.arrival_process", "run_logic.max_in_flight"},
+				Pacing:         &dsl.PacingConfig{Type: "tps", TPS: 10, ArrivalProcess: "poisson"},
+				RunLogic:       &dsl.RunLogicConfig{MaxInFlight: 5},
+			},
+		}},
+	})
+	if err != nil {
+		t.Fatalf("ValidateScenarioLoadModel: %v", err)
+	}
+	assertLoadModelValidationItem(t, report.Items, "workload_settings", "needs_review")
+	for _, item := range report.Items {
+		if item.Dimension != "workload_settings" {
+			continue
+		}
+		if item.Group != "buyers" || !strings.Contains(item.Summary, "config.pacing.arrival_process") || !strings.Contains(item.Summary, "config.run_logic.max_in_flight") {
+			t.Fatalf("workload_settings item = %#v, want buyers naming the ignored fields", item)
+		}
+	}
+	if report.Status == "blocked" {
+		t.Fatalf("ignored open-workload settings must not block: %#v", report.Items)
+	}
 }
 
 func assertLoadModelValidationItem(t *testing.T, items []LoadModelValidationItem, dimension string, status string) {

@@ -202,6 +202,11 @@ func RunRuntimePreflight(ctx context.Context, instance Protocol, request Runtime
 	return result, true, err
 }
 
+// WithheldRequestBodyEvidence is the Action.RedactedBody placeholder the
+// engine uses when a request body's evidence is withheld entirely. Adapters
+// that reshape the redacted body (SOAP envelopes) pass it through unchanged.
+const WithheldRequestBodyEvidence = "[REDACTED: request body withheld]"
+
 // FeatureJavaVuserPersistentLifecycleV1 identifies a Java Vuser runtime that
 // keeps one JVM and one Actions instance alive for the full VUser lifecycle.
 const FeatureJavaVuserPersistentLifecycleV1 = "java_vuser_persistent_lifecycle_v1"

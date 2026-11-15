@@ -8,6 +8,7 @@ import (
 
 	"github.com/jasonczech/apexload/pkg/internal/boundedtext"
 	"github.com/jasonczech/apexload/pkg/protocol"
+	"github.com/jasonczech/apexload/pkg/protocol/browsercontract"
 )
 
 type capturedBrowserPageState struct {
@@ -123,8 +124,8 @@ func (b *Browser) captureLateFailureArtifacts(ctx context.Context, action *proto
 			captureErr = &browserHTMLCaptureError{cause: err}
 		}
 	}
-	screenshotRequested := b.captureScreenshots == "per_action" || action.Type == "browser_screenshot" || (action.Capture != nil && action.Capture.Screenshot)
-	if state.screenshot == "" && !screenshotRequested && ctx.Err() == nil {
+	screenshotRequested := b.captureScreenshots == browsercontract.ScreenshotCapturePerAction || action.Type == "browser_screenshot" || (action.Capture != nil && action.Capture.Screenshot)
+	if state.screenshot == "" && !screenshotRequested && b.captureScreenshots != browsercontract.ScreenshotCaptureOff && ctx.Err() == nil {
 		screenshot, err := b.captureScreenshot(ctx, action)
 		state.screenshot = screenshot
 		if err != nil {

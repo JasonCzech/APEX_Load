@@ -155,7 +155,9 @@ describe('RuntimeSettingsGroupEditor', () => {
     const valueCells = Array.from(container.querySelectorAll('.runtime-override-row td:nth-child(2)')).map(td => (td.textContent || '').trim())
     expect(valueCells).not.toContain('Script default')
     expect(valueCells).not.toContain('—')
-    expect(valueCells).toContain('Stop on error') // error_handling engine-default descriptive label
+    // No layer states continue-on-error: the scenario policy (enabled) applies.
+    expect(valueCells).toContain('Continue on error')
+    expect(valueCells).not.toContain('Stop on error')
   })
 
   it('attributes a v1 group row\'s whole {} error_handling and untyped pacing to the group, not the script', () => {
@@ -188,15 +190,17 @@ describe('RuntimeSettingsGroupEditor', () => {
       const cells = Array.from(tr.querySelectorAll('td')).map(td => (td.textContent || '').trim())
       return { value: cells[1], source: cells[2] }
     }
-    // Go v1 applies both sections whole: no pacing, and ContinueOnError=false.
+    // Go v1 applies both sections whole: no pacing, and no retries or snapshot. The
+    // {} states no continue-on-error, so test creation resolves the script's true.
     expect(row('Pacing')).toEqual({ value: 'None', source: 'Group override' })
-    expect(row('Error handling')).toEqual({ value: 'Stop on error', source: 'Group override' })
+    expect(row('Error handling')).toEqual({ value: 'Continue on error', source: 'Group override' })
     expect(container.textContent || '').not.toContain('Fixed delay · 0.5 seconds')
   })
 
   it('shows HTTP Transport + Web/HTTP tabs for http and browser groups, hidden for other protocols', () => {
     const groups: RuntimeEditorGroup[] = [
-      { name: 'Api', scriptId: 's1', protocol: 'http' },
+      // Known steps without ws_* steps: no WebSocket tab for the HTTP group.
+      { name: 'Api', scriptId: 's1', protocol: 'http', scriptActions: [] },
       { name: 'Experience', scriptId: 's2', protocol: 'browser' },
       { name: 'Stream', scriptId: 's3', protocol: 'grpc' },
     ]
@@ -736,15 +740,39 @@ describe('RuntimeSettingsGroupEditor', () => {
       Array.from(s.options).some(o => o.value === 'webkit') && Array.from(s.options).some(o => o.value === 'chromium'),
     ) as HTMLSelectElement
     expect(engineSelect).toBeTruthy()
-    act(() => setSelectValue(engineSelect, 'firefox'))
+    // Script validation accepts chromium and webkit only (config.browser.engine).
+    expect(Array.from(engineSelect.options).map(option => option.value)).toEqual(['', 'chromium', 'webkit'])
+    act(() => setSelectValue(engineSelect, 'webkit'))
     const last = onChange.mock.calls[onChange.mock.calls.length - 1][1]
-    expect(last.browser_config).toEqual({ device_profile: 'pixel_8', engine: 'firefox' })
+    expect(last.browser_config).toEqual({ device_profile: 'pixel_8', engine: 'webkit' })
     expect(last.override_fields).toEqual(['browser.device_profile', 'browser.engine'])
     // The legacy compact block is folded into browser_config on the wire.
     expect(buildRuntimeSettingsPayload(last)).toEqual({
-      browser_config: { device_profile: 'pixel_8', engine: 'firefox' },
+      browser_config: { device_profile: 'pixel_8', engine: 'webkit' },
       override_fields: ['browser.device_profile', 'browser.engine'],
     })
+  })
+
+  it('shows a stored Firefox engine override as unsupported instead of a blank choice', () => {
+    act(() => {
+      root.render(
+        <RuntimeSettingsGroupEditor
+          groups={GROUPS}
+          focusedIndex={1}
+          onFocusChange={() => {}}
+          overrides={[undefined, { browser_config: { engine: 'firefox' }, override_fields: ['browser.engine'], log_level: '', auto_transactions: '' }]}
+          onChange={vi.fn()}
+          onApplyToGroups={() => {}}
+        />,
+      )
+    })
+    clickTab('HTTP Transport')
+    clickTab('Browser (Playwright)')
+    const engineSelect = Array.from(container.querySelectorAll('select')).find(s =>
+      Array.from(s.options).some(o => o.value === 'webkit') && Array.from(s.options).some(o => o.value === 'chromium'),
+    ) as HTMLSelectElement
+    expect(engineSelect.value).toBe('firefox')
+    expect(engineSelect.selectedOptions[0].textContent).toBe('Unsupported engine (firefox)')
   })
 
   it('overrides the browser QUIC mode for a group and can return to inherit', () => {
@@ -971,23 +999,53 @@ describe('RuntimeSettingsGroupEditor', () => {
     expect(updated.pacing).toEqual({ type: 'fixed_interval', interval_ms: 2500 })
   })
 
-  it('edits the run_logic action sequence (comma-separated → array)', () => {
+  it('shows block scheduling and the action sequence as preserved values, not live settings', () => {
     const onChange = vi.fn()
+    const groups: RuntimeEditorGroup[] = [{
+      name: 'Checkout', scriptId: 's1', protocol: 'http',
+      scriptConfig: { base_url: '', run_logic: { block_scheduling: 'random', action_sequence: ['init', 'action', 'teardown'] } },
+    }]
     act(() => {
       root.render(
-        <RuntimeSettingsGroupEditor groups={GROUPS} focusedIndex={0} onFocusChange={() => {}} overrides={[undefined, undefined]} onChange={onChange} onApplyToGroups={() => {}} />,
+        <RuntimeSettingsGroupEditor groups={groups} focusedIndex={0} onFocusChange={() => {}} overrides={[undefined]} onChange={onChange} onApplyToGroups={() => {}} />,
       )
     })
     clickTab('Run Logic')
-    const seqInput = Array.from(container.querySelectorAll('input[type="text"]')).find(
-      input => (input as HTMLInputElement).placeholder.includes('login, browse, checkout'),
-    ) as HTMLInputElement
-    expect(seqInput).toBeTruthy()
-    const setter = Object.getOwnPropertyDescriptor(window.HTMLInputElement.prototype, 'value')!.set!
-    setter.call(seqInput, 'login, browse, checkout')
-    act(() => seqInput.dispatchEvent(new Event('input', { bubbles: true })))
+    const scheduling = container.querySelector('[data-testid="run-logic-block-scheduling-preserved"]') as HTMLElement
+    const sequence = container.querySelector('[data-testid="run-logic-action-sequence-preserved"]') as HTMLElement
+    for (const preserved of [scheduling, sequence]) {
+      expect(preserved).toBeTruthy()
+      // The engine orders iterations from run_logic.blocks: nothing here is editable.
+      expect(preserved.querySelector('input, select, textarea')).toBeNull()
+      expect(preserved.textContent).toContain('does not change execution order')
+    }
+    expect(scheduling.textContent).toContain('random')
+    expect(sequence.textContent).toContain('init, action, teardown')
+    expect(container.textContent).not.toContain('login, browse, checkout')
+    // Only Java VUsers act on the value (shared-JVM pooling).
+    expect(scheduling.querySelector('button')).toBeNull()
+    expect(onChange).not.toHaveBeenCalled()
+  })
+
+  it('offers Java VUser groups a reset of block scheduling to sequential for shared-JVM pooling', () => {
+    const onChange = vi.fn()
+    const groups: RuntimeEditorGroup[] = [{
+      name: 'Java', scriptId: 'jv', protocol: 'java_vuser',
+      scriptConfig: { base_url: '', run_logic: { block_scheduling: 'percentage' } },
+    }]
+    act(() => {
+      root.render(
+        <RuntimeSettingsGroupEditor groups={groups} focusedIndex={0} onFocusChange={() => {}} overrides={[undefined]} onChange={onChange} onApplyToGroups={() => {}} />,
+      )
+    })
+    clickTab('Run Logic')
+    const scheduling = container.querySelector('[data-testid="run-logic-block-scheduling-preserved"]') as HTMLElement
+    expect(scheduling.textContent).toContain('shared-JVM pooling')
+    const button = Array.from(scheduling.querySelectorAll('button')).find(candidate => candidate.textContent === 'Set to sequential')!
+    act(() => button.click())
     const last = onChange.mock.calls[onChange.mock.calls.length - 1][1]
-    expect(last.run_logic.action_sequence).toEqual(['login', 'browse', 'checkout'])
+    expect(last.run_logic).toEqual({ block_scheduling: 'sequential' })
+    expect(last.override_fields).toEqual(['run_logic.block_scheduling'])
   })
 
   it('toggles a logging extended option into log.extended_options', () => {

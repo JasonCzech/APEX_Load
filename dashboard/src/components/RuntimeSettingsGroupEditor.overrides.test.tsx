@@ -200,6 +200,31 @@ describe('RuntimeSettingsGroupEditor override fields', () => {
     expect(latest).toBeUndefined()
   })
 
+  it('offers the base URL only where the run applies it (the catalog protocols)', () => {
+    const remount = (props: HarnessProps) => {
+      act(() => root.unmount())
+      root = createRoot(container)
+      mount(props)
+    }
+    mount({ group: { name: 'Orders', scriptId: 'k1', protocol: 'kafka' } })
+    clickTab('Target & identity')
+    expect(container.querySelector('.runtime-override-field[data-override-path="base_url"]')).toBeNull()
+    expect(container.textContent).toContain('has no base URL')
+    // A stored value the run drops stays visible so it can be cleared.
+    remount({ group: { name: 'Orders', scriptId: 'k1', protocol: 'kafka' }, initial: runtimeDraftFromOverride({ base_url: 'https://stale.example.com', override_fields: ['base_url'] } as RuntimeSettingsOverride) })
+    clickTab('Target & identity')
+    expect(fieldFor('base_url')).toBeTruthy()
+    // A scope with one member that targets a base URL offers it.
+    remount({ group: { name: 'Scenario defaults', scriptId: 'defaults' }, applicableProtocols: ['kafka', 'grpc'] })
+    clickTab('Target & identity')
+    expect(fieldFor('base_url')).toBeTruthy()
+    for (const protocol of ['http', 'soap', 'java_http', 'websocket', 'grpc', 'browser', 'http/2']) {
+      remount({ group: { name: 'G', scriptId: 'g', protocol } })
+      clickTab('Target & identity')
+      expect(fieldFor('base_url'), protocol).toBeTruthy()
+    }
+  })
+
   it('shows the SOAP tab only where a member script uses SOAP', () => {
     mount({ group: HTTP_GROUP })
     expect(Array.from(container.querySelectorAll('[role="tab"]')).map(tab => tab.textContent)).not.toContain('SOAP')
@@ -254,6 +279,62 @@ describe('RuntimeSettingsGroupEditor override fields', () => {
     ])
     // The script's username keeps applying.
     expect(control<HTMLInputElement>('WS-Security username', 'input').placeholder).toBe('svc')
+  })
+
+  it('says when no timestamp is inherited, refuses a 0 TTL, and warns when token overrides lack a username', () => {
+    const bare: RuntimeEditorGroup = { ...SOAP_GROUP, scriptConfig: { base_url: 'https://soap.example.com', soap: { version: '1.1' } } }
+    mount({ group: bare })
+    clickTab('SOAP')
+    const ttl = control<HTMLInputElement>('Timestamp TTL (seconds)', 'input')
+    expect(ttl.min).toBe('1')
+    expect(ttl.placeholder).toBe('Not sent')
+    expect(container.textContent).toContain('A TTL override sends a wsu:Timestamp on every request')
+    setInput(ttl, '0')
+    // 0 is not "off" at run time (it means the 300 s default), so it is not written.
+    expect(payload()?.override_fields ?? []).not.toContain('soap.ws_security.timestamp.ttl_seconds')
+    setInput(ttl, '60')
+    expect(payload()?.soap?.ws_security?.timestamp).toEqual({ ttl_seconds: 60 })
+
+    expect(container.querySelector('[data-testid="soap-token-needs-username"]')).toBeNull()
+    setSelect(control<HTMLSelectElement>('Include nonce', 'select'), 'true')
+    expect(container.querySelector('[data-testid="soap-token-needs-username"]')?.textContent).toContain('username and password')
+  })
+
+  it('turns a script timestamp off by listing the block with no value, and back on or to inherit', () => {
+    const withTimestamp: RuntimeEditorGroup = {
+      ...SOAP_GROUP,
+      scriptConfig: { base_url: 'https://soap.example.com', soap: { version: '1.1', ws_security: { timestamp: { ttl_seconds: 60 } } } },
+    }
+    mount({ group: withTimestamp })
+    clickTab('SOAP')
+    const send = () => control<HTMLSelectElement>('Send WS-Security timestamp', 'select')
+    expect(send().value).toBe('')
+    expect(send().options[0].textContent).toBe('Inherit (Sent)')
+    setSelect(send(), 'false')
+    expect(payload()?.override_fields).toEqual(['soap.ws_security.timestamp'])
+    expect(payload()?.soap?.ws_security?.timestamp).toBeUndefined()
+    expect(send().value).toBe('false')
+    expect(() => control<HTMLInputElement>('Timestamp TTL (seconds)', 'input')).toThrow()
+    expect(container.textContent).toContain('No wsu:Timestamp is sent')
+
+    // Sent over an inherited timestamp keeps its TTL (60 s), not the 300 s default.
+    setSelect(send(), 'true')
+    expect(payload()?.override_fields).toEqual(['soap.ws_security.timestamp'])
+    expect(payload()?.soap?.ws_security?.timestamp).toEqual({ ttl_seconds: 60 })
+    expect(control<HTMLInputElement>('Timestamp TTL (seconds)', 'input').value).toBe('60')
+
+    setSelect(send(), '')
+    expect(payload()?.override_fields ?? []).not.toContain('soap.ws_security.timestamp')
+  })
+
+  it('shows the 300 s default for an inherited timestamp without a TTL', () => {
+    const inheritedTimestamp: RuntimeEditorGroup = {
+      ...SOAP_GROUP,
+      scriptConfig: { base_url: 'https://soap.example.com', soap: { version: '1.1', ws_security: { timestamp: {} } } },
+    }
+    mount({ group: inheritedTimestamp })
+    clickTab('SOAP')
+    expect(control<HTMLInputElement>('Timestamp TTL (seconds)', 'input').placeholder).toBe('300 (default)')
   })
 
   it('round-trips a stored WS-Security password as [REDACTED], clears it with "", and replaces it when typed', () => {
@@ -705,6 +786,57 @@ describe('RuntimeSettingsGroupEditor review fixes', () => {
     expect(latest).toBeUndefined()
     expect(control<HTMLSelectElement>('HTTP cache override', 'select').value).toBe('')
     expect(resetButton('http.cache_enabled')).toBeNull()
+  })
+
+  it('clears the paired simulate_cache override from the summary HTTP transport Clear', () => {
+    mount({
+      group: { ...HTTP_GROUP, scriptConfig: { base_url: '', browser_emulation: { cache: { simulate_cache: true } } } as ScriptConfig },
+      initial: runtimeDraftFromOverride({ pacing: { type: 'fixed_delay', delay_ms: 250 }, override_fields: ['pacing'] } as RuntimeSettingsOverride),
+    })
+    clickTab('HTTP Transport')
+    clickTab('Session & Cache')
+    setSelect(control<HTMLSelectElement>('HTTP cache override', 'select'), 'false')
+    expect(payload()?.override_fields).toEqual(expect.arrayContaining(['http.cache_enabled', 'browser_emulation.cache.simulate_cache']))
+    clickTab('Summary')
+    click(container.querySelector('button[aria-label="Clear HTTP transport override"]')!)
+    expect(payload()?.override_fields).toEqual(['pacing'])
+    expect(payload()?.browser_emulation).toBeUndefined()
+    expect(payload()?.http).toBeUndefined()
+  })
+
+  it('leaves a whole v1 browser emulation section to its own row, not the HTTP transport row', () => {
+    const v1 = { browser_emulation: { mode: 'specific', cache: { simulate_cache: true } } } as RuntimeSettingsOverride
+    mount({ group: HTTP_GROUP, initial: runtimeDraftFromOverride(v1) })
+    clickTab('Summary')
+    // The v1 section covers simulate_cache, but no HTTP setting is overridden.
+    expect(container.querySelector('button[aria-label="Clear HTTP transport override"]')).toBeNull()
+    expect(latest).toBeUndefined()
+  })
+
+  it('counts a partial simulate_cache leaf under the HTTP transport row', () => {
+    mount({
+      group: HTTP_GROUP,
+      initial: runtimeDraftFromOverride({ browser_emulation: { mode: 'specific', cache: { simulate_cache: false } }, override_fields: ['browser_emulation.mode', 'browser_emulation.cache.simulate_cache'] } as RuntimeSettingsOverride),
+    })
+    clickTab('Summary')
+    click(container.querySelector('button[aria-label="Clear HTTP transport override"]')!)
+    expect(payload()?.override_fields).toEqual(['browser_emulation.mode'])
+    expect(payload()?.browser_emulation).toEqual({ mode: 'specific' })
+  })
+
+  it('leaves a whole listed browser emulation section alone when the HTTP row lists the whole http section', () => {
+    mount({
+      group: HTTP_GROUP,
+      initial: runtimeDraftFromOverride({
+        http: { request_timeout_ms: 30000 },
+        browser_emulation: { mode: 'specific', cache: { simulate_cache: true } },
+        override_fields: ['http', 'browser_emulation'],
+      } as RuntimeSettingsOverride),
+    })
+    clickTab('Summary')
+    click(container.querySelector('button[aria-label="Clear HTTP transport override"]')!)
+    expect(payload()?.override_fields).toEqual(['browser_emulation'])
+    expect(payload()?.browser_emulation).toEqual({ mode: 'specific', cache: { simulate_cache: true } })
   })
 
   it('marks the HTTP cache field overridden when only simulate_cache is overridden', () => {

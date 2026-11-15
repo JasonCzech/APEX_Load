@@ -917,7 +917,7 @@ func (mge *MultiGroupEngine) RunAt(ctx context.Context, executionStart time.Time
 		}
 		if !isOpenWorkload(mge.groups[i].Script) {
 			mge.groups[i].rendezvous = NewRendezvousCoordinator()
-			mge.groups[i].rateLimiter = newIterationRateLimiter(mge.groups[i].Script)
+			mge.groups[i].rateLimiter = newShardIterationRateLimiter(mge.groups[i].Script, mge.groups[i].DataShard)
 		}
 	}
 	runGroups := append([]GroupConfig(nil), mge.groups...)
@@ -1135,6 +1135,8 @@ groupLoop:
 			targetTPS := maxConfiguredOpenTPS(group.Script.Config.Pacing)
 			if isOpenWorkload(group.Script) {
 				targetTPS = openWorkloadShardTPS(group.Script, group.DataShard)
+			} else if shardTPS := closedPacingShardTPS(group.Script, group.DataShard); shardTPS > 0 {
+				targetTPS = shardTPS
 			}
 			totalTargetTPS += targetTPS
 			mge.metrics.SetGroupTargetTPS(group.Name, targetTPS)

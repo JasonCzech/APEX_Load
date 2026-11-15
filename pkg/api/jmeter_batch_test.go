@@ -821,3 +821,45 @@ func TestJMeterBatchRepairResponseKeysAreDocumented(t *testing.T) {
 		req.PreviewDigest, _ = response["preview_digest"].(string)
 	}
 }
+
+// Decision 4: a JMeter JDBC plan whose driver this build does not link (mysql,
+// oracle, odbc) imports review_only; postgres stays executable.
+func TestJMeterCompatReportRoutesUnlinkedDatabaseDriverReviewOnly(t *testing.T) {
+	for _, tc := range []struct {
+		url, want string
+	}{
+		{url: "jdbc:mysql://db.example.com:3306/orders", want: "review_only"},
+		{url: "jdbc:oracle:thin:@db.example.com:1521:orcl", want: "review_only"},
+		{url: "jdbc:postgresql://db.example.com:5432/orders", want: "executable"},
+	} {
+		jmx := `<?xml version="1.0" encoding="UTF-8"?>
+<jmeterTestPlan version="1.2" properties="5.0" jmeter="5.6.3">
+  <hashTree>
+    <TestPlan testname="DB Plan" enabled="true"/>
+    <hashTree>
+      <ThreadGroup testname="DB Users" enabled="true"/>
+      <hashTree>
+        <JDBCDataSource testname="Orders Pool" enabled="true">
+          <stringProp name="dataSource">pool1</stringProp>
+          <stringProp name="dbUrl">` + tc.url + `</stringProp>
+        </JDBCDataSource>
+        <hashTree/>
+        <JDBCSampler testname="Select Orders" enabled="true">
+          <stringProp name="dataSource">pool1</stringProp>
+          <stringProp name="query">SELECT 1</stringProp>
+          <stringProp name="queryType">Select Statement</stringProp>
+        </JDBCSampler>
+        <hashTree/>
+      </hashTree>
+    </hashTree>
+  </hashTree>
+</jmeterTestPlan>`
+		result, err := jmeter.ConvertJMX([]byte(jmx), jmeter.ConvertOptions{FileName: "db.jmx"})
+		if err != nil || len(result.Scripts) != 1 {
+			t.Fatalf("%s: ConvertJMX = %v scripts, err %v", tc.url, result, err)
+		}
+		if report := buildJMeterProtocolCompatReport(result); report.ImportMode != tc.want {
+			t.Fatalf("%s: import_mode = %q (%d of steps gated), want %q", tc.url, report.ImportMode, report.ReviewGatedSteps, tc.want)
+		}
+	}
+}

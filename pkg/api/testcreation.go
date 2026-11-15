@@ -2451,12 +2451,22 @@ func runtimeSettingsIterationValue(settings *RuntimeSettingsOverride) (int, bool
 	return 0, false
 }
 
-// runtimeOverrideDeclaresOpenModel reports whether a runtime-settings layer
-// selects the open workload model, honoring partial override_fields.
-func runtimeOverrideDeclaresOpenModel(settings *RuntimeSettingsOverride) bool {
-	return settings != nil && settings.RunLogic != nil &&
-		runtimeOverrideAppliesField(settings, "run_logic.workload_model") &&
-		dsl.CanonicalWorkloadModel(settings.RunLogic.WorkloadModel) == "open"
+// effectiveGroupWorkloadModel resolves the workload model a group runs with:
+// the stored script's model, then the scenario-root override, then the group
+// override, each applying only when it covers run_logic.workload_model (a v1
+// whole-section run_logic row replaces the section, so an empty model there
+// means closed, exactly as applyRuntimeOverrides executes it).
+func effectiveGroupWorkloadModel(script *dsl.Script, layers ...*RuntimeSettingsOverride) string {
+	model := "closed"
+	if script != nil {
+		model = dsl.CanonicalWorkloadModel(script.Config.RunLogic.WorkloadModel)
+	}
+	for _, layer := range layers {
+		if layer != nil && layer.RunLogic != nil && runtimeOverrideAppliesField(layer, "run_logic.workload_model") {
+			model = dsl.CanonicalWorkloadModel(layer.RunLogic.WorkloadModel)
+		}
+	}
+	return model
 }
 
 func setRuntimeSettingsIteration(settings *RuntimeSettingsOverride, iterations int) *RuntimeSettingsOverride {
@@ -2947,9 +2957,7 @@ func (tr *TestRunner) compileManagedTestGroupForModeWithRevisionLocked(index int
 	if vusers > maxManagedTestVUsers {
 		return TestGroup{}, engine.GroupConfig{}, fmt.Errorf("group[%d]: vusers cannot exceed %d", index, maxManagedTestVUsers)
 	}
-	groupIsOpenModel := (script.Script != nil && dsl.CanonicalWorkloadModel(script.Script.Config.RunLogic.WorkloadModel) == "open") ||
-		runtimeOverrideDeclaresOpenModel(group.RuntimeSettings) ||
-		runtimeOverrideDeclaresOpenModel(runtimeSettings)
+	groupIsOpenModel := effectiveGroupWorkloadModel(script.Script, runtimeSettings, group.RuntimeSettings) == "open"
 	allowStageTargetTPS := normalizeScenarioMode(scenarioMode) != "vuser_driven" || groupIsOpenModel
 	derivedRampUp, derivedRampDown, derivedVUsers, err := loadStageCompatibility(group.Stages, index, allowStageTargetTPS)
 	if err != nil {
@@ -3245,6 +3253,11 @@ func (tr *TestRunner) compileManagedTestGroupForModeWithRevisionLocked(index int
 			return TestGroup{}, engine.GroupConfig{}, fmt.Errorf("group[%d]: %s", index, strings.Join(issues, "; "))
 		}
 		return TestGroup{}, engine.GroupConfig{}, fmt.Errorf("group[%d]: script must have at least one action", index)
+	}
+	// A stored or imported database script may carry a driver the build does
+	// not link; refuse it here rather than at VUser init in sql.Open.
+	if issue := dsl.UnsupportedDatabaseDriverIssue(&scriptCopy); issue != "" {
+		return TestGroup{}, engine.GroupConfig{}, fmt.Errorf("group[%d]: %s", index, issue)
 	}
 	if err := validateSuccessfulMessageDetailFeature(&scriptCopy, projectQuotas); err != nil {
 		return TestGroup{}, engine.GroupConfig{}, fmt.Errorf("group[%d]: %w", index, err)

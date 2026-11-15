@@ -1,0 +1,125 @@
+import { type NetworkProfileWeight } from '../../types/scripts'
+import { NEW_NETWORK_PROFILE, effectiveNetworkProfileMode } from './networkProfileModel'
+import { formatMillisecondsAsSecondsValue } from '../runtimeTiming'
+
+const PRESET_OPTIONS: Array<[string, string]> = [
+  ['56k', '56k modem'],
+  ['dsl', 'DSL'],
+  ['t1', 'T1'],
+  ['10mbps', '10 Mbps'],
+]
+
+function optionalNumber(value: string): number | undefined {
+  return value === '' ? undefined : Number(value)
+}
+
+/** A mode change drops the values the new mode ignores, so the row stores what applies. */
+function modePatch(mode: string): Partial<NetworkProfileWeight> {
+  switch (mode) {
+    case 'preset':
+      return { mode, bandwidth_kbps: undefined, latency_ms: undefined }
+    case 'custom':
+      return { mode, preset: undefined }
+    case 'max':
+      return { mode, preset: undefined, bandwidth_kbps: undefined, latency_ms: undefined }
+    default:
+      // Inherit: values that imply a mode would keep shaping on their own.
+      return { mode: undefined, preset: undefined, bandwidth_kbps: undefined, latency_ms: undefined }
+  }
+}
+
+export interface NetworkProfileRowsProps {
+  profiles: NetworkProfileWeight[]
+  /** Hand back the whole profile list (an empty list when the last row is removed). */
+  onChange: (next: NetworkProfileWeight[]) => void
+  /** The list Add appends to (default: profiles), e.g. the inherited mix a first edit starts from. */
+  addFrom?: NetworkProfileWeight[]
+  rowClassName?: string
+  addButtonClassName?: string
+  removeButtonClassName?: string
+}
+
+/** The readable hint beside a millisecond field, e.g. "300 ms (0.3 s)". */
+function millisecondsHint(valueMs?: number) {
+  if (valueMs === undefined || !Number.isFinite(valueMs)) return null
+  return <small className="form-hint">{`${valueMs} ms (${formatMillisecondsAsSecondsValue(valueMs)} s)`}</small>
+}
+
+/**
+ * NetworkProfileRows is the one network-profile mix editor, shared by the
+ * script editor and the scenario Web/HTTP tab. Each row carries its own mode
+ * so it shapes its VUsers as entered: the preset select shows for preset mode,
+ * bandwidth and latency for custom mode, and jitter and packet loss always
+ * (they apply in every mode). A row with no mode inherits the script-level
+ * network simulation and shows every value it may layer onto it.
+ */
+export default function NetworkProfileRows({
+  profiles,
+  onChange,
+  addFrom,
+  rowClassName = 'scenario-browser-grid',
+  addButtonClassName = 'btn btn-sm btn-secondary',
+  removeButtonClassName = 'link-button',
+}: NetworkProfileRowsProps) {
+  const patchProfile = (index: number, next: Partial<NetworkProfileWeight>) => {
+    onChange(profiles.map((profile, i) => {
+      if (i !== index) return profile
+      const merged = { ...profile, ...next }
+      // A value typed into a mode-less row writes the mode it implies, so the
+      // stored row says how it shapes.
+      const implied = merged.mode ? '' : effectiveNetworkProfileMode(merged)
+      return implied ? { ...merged, mode: implied } : merged
+    }))
+  }
+
+  return (
+    <>
+      {profiles.map((profile, index) => {
+        const mode = effectiveNetworkProfileMode(profile)
+        return (
+          <div className={rowClassName} key={`profile-${index}`} data-testid="network-profile-row">
+            <label><span>Name</span><input aria-label="Profile name" className="settings-input" type="text" value={profile.name || ''} onChange={event => patchProfile(index, { name: event.target.value })} placeholder="profile name" /></label>
+            <label><span>Weight</span><input aria-label="Profile weight" className="settings-input" type="number" min={0} value={profile.weight ?? ''} onChange={event => patchProfile(index, { weight: event.target.value === '' ? 0 : Number(event.target.value) })} placeholder="0" /></label>
+            <label>
+              <span>Mode</span>
+              <select aria-label="Profile mode" className="settings-input" value={mode} onChange={event => patchProfile(index, modePatch(event.target.value))}>
+                <option value="">Inherit</option>
+                <option value="custom">Custom</option>
+                <option value="preset">Preset</option>
+                <option value="max">Maximum throughput</option>
+              </select>
+            </label>
+            {(mode === '' || mode === 'preset') && (
+              <label>
+                <span>Preset</span>
+                <select
+                  aria-label="Profile preset"
+                  className="settings-input"
+                  value={profile.preset || ''}
+                  onChange={event => {
+                    const preset = event.target.value || undefined
+                    patchProfile(index, preset ? { mode: 'preset', preset, bandwidth_kbps: undefined, latency_ms: undefined } : { preset })
+                  }}
+                >
+                  <option value="">{mode === 'preset' ? 'Choose a preset' : 'Inherit'}</option>
+                  {PRESET_OPTIONS.map(([value, label]) => <option key={value} value={value}>{label}</option>)}
+                </select>
+              </label>
+            )}
+            {(mode === '' || mode === 'custom') && (
+              <>
+                <label><span>Bandwidth (kbps)</span><input aria-label="Profile bandwidth" className="settings-input" type="number" min={0} value={profile.bandwidth_kbps ?? ''} onChange={event => patchProfile(index, { bandwidth_kbps: optionalNumber(event.target.value) })} placeholder="Inherit" /></label>
+                <label><span>Latency (ms)</span><input aria-label="Profile latency" className="settings-input" type="number" min={0} value={profile.latency_ms ?? ''} onChange={event => patchProfile(index, { latency_ms: optionalNumber(event.target.value) })} placeholder="Inherit" />{millisecondsHint(profile.latency_ms)}</label>
+              </>
+            )}
+            <label><span>Jitter (ms)</span><input aria-label="Profile jitter" className="settings-input" type="number" min={0} value={profile.jitter_ms ?? ''} onChange={event => patchProfile(index, { jitter_ms: optionalNumber(event.target.value) })} placeholder="Inherit" />{millisecondsHint(profile.jitter_ms)}</label>
+            <label><span>Packet loss (%)</span><input aria-label="Profile packet loss" className="settings-input" type="number" min={0} max={100} step={0.1} value={profile.packet_loss_pct ?? ''} onChange={event => patchProfile(index, { packet_loss_pct: optionalNumber(event.target.value) })} placeholder="Inherit" /></label>
+            {mode === 'preset' && !profile.preset && <small className="settings-field-error" role="alert">Choose a preset, or this profile applies no shaping.</small>}
+            <button type="button" className={removeButtonClassName} onClick={() => onChange(profiles.filter((_, i) => i !== index))}>Remove</button>
+          </div>
+        )
+      })}
+      <button type="button" className={addButtonClassName} onClick={() => onChange([...structuredClone(addFrom ?? profiles), { ...NEW_NETWORK_PROFILE }])}>Add network profile</button>
+    </>
+  )
+}

@@ -191,8 +191,8 @@ func (run *vuserRun) configurePacing() {
 	}
 
 	autoTx := normalizeAutoTransactionMode(run.cfg.RunLogic.AutoTransactions)
-	run.actionTxMode = autoTx == "per_action"
-	run.iterationTxMode = autoTx == "per_iteration" || (autoTx == "none" && !scriptHasExplicitTransactions(run.vu.Script))
+	run.actionTxMode = autoTx == autoTransactionsPerAction
+	run.iterationTxMode = autoTx == autoTransactionsPerIteration || (autoTx == autoTransactionsNone && !scriptHasExplicitTransactions(run.vu.Script))
 	run.maxIter = run.cfg.RunLogic.Iterations
 	run.continueOnError = run.cfg.ErrorHandling.ContinueOnErrorEnabled()
 	run.preReserveActionTransaction = run.vu.ExecutionGoals != nil &&

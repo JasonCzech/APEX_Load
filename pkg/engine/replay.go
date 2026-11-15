@@ -2033,7 +2033,7 @@ func finishReplayProtocolAction(ctx context.Context, vu *VUser, action dsl.Actio
 	logger := vu.makeLogger(logCfg)
 	if !result.Success {
 		logger.Error("replay action failed", actionLogAttrs(logName, logAction, result, logCfg, true, vu.resultPublicationRedactionConfig())...)
-	} else if logCfg.OnErrorOnly || logCfg.Level == "extended" {
+	} else if logCfg.OnErrorOnly || logCfg.Level == logLevelExtended {
 		logger.Info("replay action ok", actionLogAttrs(logName, logAction, result, logCfg, false, vu.resultPublicationRedactionConfig())...)
 	}
 	// Keep a detached, bounded debugger projection before recordResult sanitizes

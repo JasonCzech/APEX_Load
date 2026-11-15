@@ -259,11 +259,18 @@ func TestFieldApplicableForProtocolMatrix(t *testing.T) {
 		{"browser_emulation", "http", true},
 		{"browser_emulation", "soap", true},
 		{"browser_emulation", "java_http", true},
-		{"browser_emulation", "browser", false}, // browser protocol keeps browser_config
+		{"browser_emulation", "browser", true}, // the browser reads the new-user cache rows
 		{"browser_emulation", "grpc", false},
 		{"web_runtime", "http", true},
 		{"web_runtime", "browser", true},
 		{"web_runtime", "grpc", false},
+		{"http", "http/1.1", true},
+		{"http", "http/2", true},
+		{"http", "HTTP/3", true},
+		{"results", "http/2", true},
+		{"web_runtime", "http/3", true},
+		{"browser_emulation", "http/1.1", true},
+		{"browser_config", "http/2", false},
 		{"pacing", "grpc", true},     // universal
 		{"run_logic", "kafka", true}, // universal
 	}

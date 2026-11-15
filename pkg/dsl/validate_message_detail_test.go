@@ -70,3 +70,30 @@ func TestResourceCaptureBooleanContract(t *testing.T) {
 		t.Fatal("non-boolean resource policy accepted")
 	}
 }
+
+func TestValidateScriptIssuesRejectsSampledCaptureOutsideHTTPFamily(t *testing.T) {
+	for _, tc := range []struct {
+		protocol string
+		mode     string
+		wantErr  bool
+	}{
+		{protocol: "kafka", mode: "sampled", wantErr: true},
+		{protocol: "grpc", mode: "adaptive", wantErr: true},
+		{protocol: "kafka", mode: "errors"},
+		{protocol: "soap", mode: "sampled"},
+		{protocol: "HTTP/2", mode: "adaptive"},
+	} {
+		issues := strings.Join(validateMessageDetailProtocolIssues(tc.protocol, &MessageDetailConfig{Mode: tc.mode, SampleRate: 0.5}), "\n")
+		if got := strings.Contains(issues, "requires an HTTP"); got != tc.wantErr {
+			t.Errorf("%s/%s: issues = %q, want protocol rejection %v", tc.protocol, tc.mode, issues, tc.wantErr)
+		}
+	}
+	script := &Script{
+		Name: "orders", Version: "1", Protocol: "kafka",
+		Actions: []Action{{Name: "produce", Type: "kafka_produce", Target: "orders"}},
+		Config:  ScriptConfig{Results: ResultsConfig{MessageDetail: &MessageDetailConfig{Mode: "sampled", SampleRate: 0.1}}},
+	}
+	if issues := strings.Join(ValidateScriptIssues(script), "\n"); !strings.Contains(issues, `message_detail.mode "sampled" requires an HTTP`) {
+		t.Fatalf("issues = %q, want the sampled-mode protocol rejection", issues)
+	}
+}

@@ -285,7 +285,11 @@ func applyImportSettings(source *dsl.Script, category string, changes []ImportSe
 			errors[key] = "Invalid value"
 			continue
 		}
-		if !validImportSettingValue(*field, value) {
+		// A select may carry an imported value the catalog no longer offers
+		// (a mysql/oracle/odbc database driver); re-sending it unchanged
+		// passes, while choosing such a value anew is refused.
+		keepsImported := field.Type == "select" && value != nil && reflect.DeepEqual(value, importSettingValue(wire, path))
+		if !keepsImported && !validImportSettingValue(*field, value) {
 			errors[key] = "Enter a valid " + field.Type + " value"
 			continue
 		}
@@ -373,6 +377,12 @@ func applyImportSettings(source *dsl.Script, category string, changes []ImportSe
 	var after map[string]any
 	_ = decodeImportSettingJSON(afterRaw, &after)
 	maskedAfter := importSettingProjectTree(&draft, projectMasked)
+	if maskedAfter == nil {
+		// A failed projection is not a credential finding: without it every
+		// changed leaf would read as differing from its masked form.
+		errors["category"] = "These settings could not be checked for credential material"
+		return nil, errors
+	}
 	for _, change := range changes {
 		path := strings.Split(change.Path, ".")
 		key := change.Path

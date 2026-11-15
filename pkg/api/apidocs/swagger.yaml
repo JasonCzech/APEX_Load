@@ -3586,6 +3586,7 @@ paths:
                                 format: int64
                               reconnect:
                                 type: boolean
+                                nullable: true
                               subprotocol:
                                 type: string
                               write_timeout_ms:
@@ -21618,6 +21619,7 @@ paths:
                       nullable: true
                     override_fields:
                       type: array
+                      description: 'Paths this override sets, such as http.version or config.kafka.timeout_ms (the config. prefix is optional). Empty or omitted keeps v1 semantics: every section present in the override replaces that whole section. Non-empty applies only the listed paths over the lower layers; a listed path with no value clears what a lower layer sets.'
                       items:
                         type: string
                     pacing:
@@ -21998,6 +22000,7 @@ paths:
                           format: int64
                         reconnect:
                           type: boolean
+                          nullable: true
                         subprotocol:
                           type: string
                         write_timeout_ms:
@@ -22528,6 +22531,7 @@ paths:
                                 nullable: true
                               override_fields:
                                 type: array
+                                description: 'Paths this override sets, such as http.version or config.kafka.timeout_ms (the config. prefix is optional). Empty or omitted keeps v1 semantics: every section present in the override replaces that whole section. Non-empty applies only the listed paths over the lower layers; a listed path with no value clears what a lower layer sets.'
                                 items:
                                   type: string
                               pacing:
@@ -23259,6 +23263,7 @@ paths:
                           nullable: true
                         override_fields:
                           type: array
+                          description: 'Paths this override sets, such as http.version or config.kafka.timeout_ms (the config. prefix is optional). Empty or omitted keeps v1 semantics: every section present in the override replaces that whole section. Non-empty applies only the listed paths over the lower layers; a listed path with no value clears what a lower layer sets.'
                           items:
                             type: string
                         pacing:
@@ -23483,6 +23488,7 @@ paths:
                               format: int64
                             reconnect:
                               type: boolean
+                              nullable: true
                             subprotocol:
                               type: string
                             write_timeout_ms:
@@ -24851,6 +24857,7 @@ paths:
                               format: int64
                             reconnect:
                               type: boolean
+                              nullable: true
                             subprotocol:
                               type: string
                             write_timeout_ms:
@@ -27083,6 +27090,7 @@ paths:
                               format: int64
                             reconnect:
                               type: boolean
+                              nullable: true
                             subprotocol:
                               type: string
                             write_timeout_ms:
@@ -29127,6 +29135,7 @@ paths:
                                 format: int64
                               reconnect:
                                 type: boolean
+                                nullable: true
                               subprotocol:
                                 type: string
                               write_timeout_ms:
@@ -68416,6 +68425,7 @@ paths:
                             format: int64
                           reconnect:
                             type: boolean
+                            nullable: true
                           subprotocol:
                             type: string
                           write_timeout_ms:
@@ -104252,6 +104262,7 @@ paths:
                             nullable: true
                           override_fields:
                             type: array
+                            description: 'Paths this override sets, such as http.version or config.kafka.timeout_ms (the config. prefix is optional). Empty or omitted keeps v1 semantics: every section present in the override replaces that whole section. Non-empty applies only the listed paths over the lower layers; a listed path with no value clears what a lower layer sets.'
                             items:
                               type: string
                           pacing:
@@ -105005,6 +105016,7 @@ paths:
                       nullable: true
                     override_fields:
                       type: array
+                      description: 'Paths this override sets, such as http.version or config.kafka.timeout_ms (the config. prefix is optional). Empty or omitted keeps v1 semantics: every section present in the override replaces that whole section. Non-empty applies only the listed paths over the lower layers; a listed path with no value clears what a lower layer sets.'
                       items:
                         type: string
                     pacing:
@@ -105229,6 +105241,7 @@ paths:
                           format: int64
                         reconnect:
                           type: boolean
+                          nullable: true
                         subprotocol:
                           type: string
                         write_timeout_ms:
@@ -105836,6 +105849,7 @@ paths:
                                 nullable: true
                               override_fields:
                                 type: array
+                                description: 'Paths this override sets, such as http.version or config.kafka.timeout_ms (the config. prefix is optional). Empty or omitted keeps v1 semantics: every section present in the override replaces that whole section. Non-empty applies only the listed paths over the lower layers; a listed path with no value clears what a lower layer sets.'
                                 items:
                                   type: string
                               pacing:
@@ -106587,6 +106601,7 @@ paths:
                           nullable: true
                         override_fields:
                           type: array
+                          description: 'Paths this override sets, such as http.version or config.kafka.timeout_ms (the config. prefix is optional). Empty or omitted keeps v1 semantics: every section present in the override replaces that whole section. Non-empty applies only the listed paths over the lower layers; a listed path with no value clears what a lower layer sets.'
                           items:
                             type: string
                         pacing:
@@ -106811,6 +106826,7 @@ paths:
                               format: int64
                             reconnect:
                               type: boolean
+                              nullable: true
                             subprotocol:
                               type: string
                             write_timeout_ms:
@@ -108951,6 +108967,7 @@ paths:
                                   nullable: true
                                 override_fields:
                                   type: array
+                                  description: 'Paths this override sets, such as http.version or config.kafka.timeout_ms (the config. prefix is optional). Empty or omitted keeps v1 semantics: every section present in the override replaces that whole section. Non-empty applies only the listed paths over the lower layers; a listed path with no value clears what a lower layer sets.'
                                   items:
                                     type: string
                                 pacing:
@@ -115321,6 +115338,7 @@ paths:
                             nullable: true
                           override_fields:
                             type: array
+                            description: 'Paths this override sets, such as http.version or config.kafka.timeout_ms (the config. prefix is optional). Empty or omitted keeps v1 semantics: every section present in the override replaces that whole section. Non-empty applies only the listed paths over the lower layers; a listed path with no value clears what a lower layer sets.'
                             items:
                               type: string
                           pacing:
@@ -115552,6 +115570,7 @@ paths:
                                 format: int64
                               reconnect:
                                 type: boolean
+                                nullable: true
                               subprotocol:
                                 type: string
                               write_timeout_ms:
@@ -118012,6 +118031,7 @@ paths:
                                   nullable: true
                                 override_fields:
                                   type: array
+                                  description: 'Paths this override sets, such as http.version or config.kafka.timeout_ms (the config. prefix is optional). Empty or omitted keeps v1 semantics: every section present in the override replaces that whole section. Non-empty applies only the listed paths over the lower layers; a listed path with no value clears what a lower layer sets.'
                                   items:
                                     type: string
                                 pacing:
@@ -124382,6 +124402,7 @@ paths:
                             nullable: true
                           override_fields:
                             type: array
+                            description: 'Paths this override sets, such as http.version or config.kafka.timeout_ms (the config. prefix is optional). Empty or omitted keeps v1 semantics: every section present in the override replaces that whole section. Non-empty applies only the listed paths over the lower layers; a listed path with no value clears what a lower layer sets.'
                             items:
                               type: string
                           pacing:
@@ -124613,6 +124634,7 @@ paths:
                                 format: int64
                               reconnect:
                                 type: boolean
+                                nullable: true
                               subprotocol:
                                 type: string
                               write_timeout_ms:
@@ -127068,6 +127090,7 @@ paths:
                                   nullable: true
                                 override_fields:
                                   type: array
+                                  description: 'Paths this override sets, such as http.version or config.kafka.timeout_ms (the config. prefix is optional). Empty or omitted keeps v1 semantics: every section present in the override replaces that whole section. Non-empty applies only the listed paths over the lower layers; a listed path with no value clears what a lower layer sets.'
                                   items:
                                     type: string
                                 pacing:
@@ -133438,6 +133461,7 @@ paths:
                             nullable: true
                           override_fields:
                             type: array
+                            description: 'Paths this override sets, such as http.version or config.kafka.timeout_ms (the config. prefix is optional). Empty or omitted keeps v1 semantics: every section present in the override replaces that whole section. Non-empty applies only the listed paths over the lower layers; a listed path with no value clears what a lower layer sets.'
                             items:
                               type: string
                           pacing:
@@ -133669,6 +133693,7 @@ paths:
                                 format: int64
                               reconnect:
                                 type: boolean
+                                nullable: true
                               subprotocol:
                                 type: string
                               write_timeout_ms:
@@ -136136,6 +136161,7 @@ paths:
                                   nullable: true
                                 override_fields:
                                   type: array
+                                  description: 'Paths this override sets, such as http.version or config.kafka.timeout_ms (the config. prefix is optional). Empty or omitted keeps v1 semantics: every section present in the override replaces that whole section. Non-empty applies only the listed paths over the lower layers; a listed path with no value clears what a lower layer sets.'
                                   items:
                                     type: string
                                 pacing:
@@ -142506,6 +142532,7 @@ paths:
                             nullable: true
                           override_fields:
                             type: array
+                            description: 'Paths this override sets, such as http.version or config.kafka.timeout_ms (the config. prefix is optional). Empty or omitted keeps v1 semantics: every section present in the override replaces that whole section. Non-empty applies only the listed paths over the lower layers; a listed path with no value clears what a lower layer sets.'
                             items:
                               type: string
                           pacing:
@@ -142737,6 +142764,7 @@ paths:
                                 format: int64
                               reconnect:
                                 type: boolean
+                                nullable: true
                               subprotocol:
                                 type: string
                               write_timeout_ms:
@@ -145204,6 +145232,7 @@ paths:
                                   nullable: true
                                 override_fields:
                                   type: array
+                                  description: 'Paths this override sets, such as http.version or config.kafka.timeout_ms (the config. prefix is optional). Empty or omitted keeps v1 semantics: every section present in the override replaces that whole section. Non-empty applies only the listed paths over the lower layers; a listed path with no value clears what a lower layer sets.'
                                   items:
                                     type: string
                                 pacing:
@@ -151574,6 +151603,7 @@ paths:
                             nullable: true
                           override_fields:
                             type: array
+                            description: 'Paths this override sets, such as http.version or config.kafka.timeout_ms (the config. prefix is optional). Empty or omitted keeps v1 semantics: every section present in the override replaces that whole section. Non-empty applies only the listed paths over the lower layers; a listed path with no value clears what a lower layer sets.'
                             items:
                               type: string
                           pacing:
@@ -151805,6 +151835,7 @@ paths:
                                 format: int64
                               reconnect:
                                 type: boolean
+                                nullable: true
                               subprotocol:
                                 type: string
                               write_timeout_ms:
@@ -154272,6 +154303,7 @@ paths:
                                   nullable: true
                                 override_fields:
                                   type: array
+                                  description: 'Paths this override sets, such as http.version or config.kafka.timeout_ms (the config. prefix is optional). Empty or omitted keeps v1 semantics: every section present in the override replaces that whole section. Non-empty applies only the listed paths over the lower layers; a listed path with no value clears what a lower layer sets.'
                                   items:
                                     type: string
                                 pacing:
@@ -160642,6 +160674,7 @@ paths:
                             nullable: true
                           override_fields:
                             type: array
+                            description: 'Paths this override sets, such as http.version or config.kafka.timeout_ms (the config. prefix is optional). Empty or omitted keeps v1 semantics: every section present in the override replaces that whole section. Non-empty applies only the listed paths over the lower layers; a listed path with no value clears what a lower layer sets.'
                             items:
                               type: string
                           pacing:
@@ -160873,6 +160906,7 @@ paths:
                                 format: int64
                               reconnect:
                                 type: boolean
+                                nullable: true
                               subprotocol:
                                 type: string
                               write_timeout_ms:
@@ -163340,6 +163374,7 @@ paths:
                                   nullable: true
                                 override_fields:
                                   type: array
+                                  description: 'Paths this override sets, such as http.version or config.kafka.timeout_ms (the config. prefix is optional). Empty or omitted keeps v1 semantics: every section present in the override replaces that whole section. Non-empty applies only the listed paths over the lower layers; a listed path with no value clears what a lower layer sets.'
                                   items:
                                     type: string
                                 pacing:
@@ -169710,6 +169745,7 @@ paths:
                             nullable: true
                           override_fields:
                             type: array
+                            description: 'Paths this override sets, such as http.version or config.kafka.timeout_ms (the config. prefix is optional). Empty or omitted keeps v1 semantics: every section present in the override replaces that whole section. Non-empty applies only the listed paths over the lower layers; a listed path with no value clears what a lower layer sets.'
                             items:
                               type: string
                           pacing:
@@ -169941,6 +169977,7 @@ paths:
                                 format: int64
                               reconnect:
                                 type: boolean
+                                nullable: true
                               subprotocol:
                                 type: string
                               write_timeout_ms:
@@ -188676,6 +188713,7 @@ paths:
                               nullable: true
                             override_fields:
                               type: array
+                              description: 'Paths this override sets, such as http.version or config.kafka.timeout_ms (the config. prefix is optional). Empty or omitted keeps v1 semantics: every section present in the override replaces that whole section. Non-empty applies only the listed paths over the lower layers; a listed path with no value clears what a lower layer sets.'
                               items:
                                 type: string
                             pacing:
@@ -188908,6 +188946,7 @@ paths:
                                   format: int64
                                 reconnect:
                                   type: boolean
+                                  nullable: true
                                 subprotocol:
                                   type: string
                                 write_timeout_ms:
@@ -190300,6 +190339,7 @@ paths:
                             nullable: true
                           override_fields:
                             type: array
+                            description: 'Paths this override sets, such as http.version or config.kafka.timeout_ms (the config. prefix is optional). Empty or omitted keeps v1 semantics: every section present in the override replaces that whole section. Non-empty applies only the listed paths over the lower layers; a listed path with no value clears what a lower layer sets.'
                             items:
                               type: string
                           pacing:
@@ -190527,6 +190567,7 @@ paths:
                                 format: int64
                               reconnect:
                                 type: boolean
+                                nullable: true
                               subprotocol:
                                 type: string
                               write_timeout_ms:
@@ -191445,6 +191486,7 @@ paths:
                       nullable: true
                     override_fields:
                       type: array
+                      description: 'Paths this override sets, such as http.version or config.kafka.timeout_ms (the config. prefix is optional). Empty or omitted keeps v1 semantics: every section present in the override replaces that whole section. Non-empty applies only the listed paths over the lower layers; a listed path with no value clears what a lower layer sets.'
                       items:
                         type: string
                     pacing:
@@ -191825,6 +191867,7 @@ paths:
                           format: int64
                         reconnect:
                           type: boolean
+                          nullable: true
                         subprotocol:
                           type: string
                         write_timeout_ms:
@@ -192720,6 +192763,7 @@ paths:
                                     nullable: true
                                   override_fields:
                                     type: array
+                                    description: 'Paths this override sets, such as http.version or config.kafka.timeout_ms (the config. prefix is optional). Empty or omitted keeps v1 semantics: every section present in the override replaces that whole section. Non-empty applies only the listed paths over the lower layers; a listed path with no value clears what a lower layer sets.'
                                     items:
                                       type: string
                                   pacing:
@@ -194202,6 +194246,7 @@ paths:
                             nullable: true
                           override_fields:
                             type: array
+                            description: 'Paths this override sets, such as http.version or config.kafka.timeout_ms (the config. prefix is optional). Empty or omitted keeps v1 semantics: every section present in the override replaces that whole section. Non-empty applies only the listed paths over the lower layers; a listed path with no value clears what a lower layer sets.'
                             items:
                               type: string
                           pacing:
@@ -194608,6 +194653,7 @@ paths:
                                 format: int64
                               reconnect:
                                 type: boolean
+                                nullable: true
                               subprotocol:
                                 type: string
                               write_timeout_ms:
@@ -195615,6 +195661,7 @@ paths:
                                   nullable: true
                                 override_fields:
                                   type: array
+                                  description: 'Paths this override sets, such as http.version or config.kafka.timeout_ms (the config. prefix is optional). Empty or omitted keeps v1 semantics: every section present in the override replaces that whole section. Non-empty applies only the listed paths over the lower layers; a listed path with no value clears what a lower layer sets.'
                                   items:
                                     type: string
                                 pacing:
@@ -195847,6 +195894,7 @@ paths:
                                       format: int64
                                     reconnect:
                                       type: boolean
+                                      nullable: true
                                     subprotocol:
                                       type: string
                                     write_timeout_ms:
@@ -197084,6 +197132,7 @@ paths:
                                     nullable: true
                                   override_fields:
                                     type: array
+                                    description: 'Paths this override sets, such as http.version or config.kafka.timeout_ms (the config. prefix is optional). Empty or omitted keeps v1 semantics: every section present in the override replaces that whole section. Non-empty applies only the listed paths over the lower layers; a listed path with no value clears what a lower layer sets.'
                                     items:
                                       type: string
                                   pacing:
@@ -198566,6 +198615,7 @@ paths:
                             nullable: true
                           override_fields:
                             type: array
+                            description: 'Paths this override sets, such as http.version or config.kafka.timeout_ms (the config. prefix is optional). Empty or omitted keeps v1 semantics: every section present in the override replaces that whole section. Non-empty applies only the listed paths over the lower layers; a listed path with no value clears what a lower layer sets.'
                             items:
                               type: string
                           pacing:
@@ -198972,6 +199022,7 @@ paths:
                                 format: int64
                               reconnect:
                                 type: boolean
+                                nullable: true
                               subprotocol:
                                 type: string
                               write_timeout_ms:
@@ -199979,6 +200030,7 @@ paths:
                                   nullable: true
                                 override_fields:
                                   type: array
+                                  description: 'Paths this override sets, such as http.version or config.kafka.timeout_ms (the config. prefix is optional). Empty or omitted keeps v1 semantics: every section present in the override replaces that whole section. Non-empty applies only the listed paths over the lower layers; a listed path with no value clears what a lower layer sets.'
                                   items:
                                     type: string
                                 pacing:
@@ -200211,6 +200263,7 @@ paths:
                                       format: int64
                                     reconnect:
                                       type: boolean
+                                      nullable: true
                                     subprotocol:
                                       type: string
                                     write_timeout_ms:
@@ -201148,6 +201201,7 @@ paths:
                                       nullable: true
                                     override_fields:
                                       type: array
+                                      description: 'Paths this override sets, such as http.version or config.kafka.timeout_ms (the config. prefix is optional). Empty or omitted keeps v1 semantics: every section present in the override replaces that whole section. Non-empty applies only the listed paths over the lower layers; a listed path with no value clears what a lower layer sets.'
                                       items:
                                         type: string
                                     pacing:
@@ -201890,6 +201944,7 @@ paths:
                                 nullable: true
                               override_fields:
                                 type: array
+                                description: 'Paths this override sets, such as http.version or config.kafka.timeout_ms (the config. prefix is optional). Empty or omitted keeps v1 semantics: every section present in the override replaces that whole section. Non-empty applies only the listed paths over the lower layers; a listed path with no value clears what a lower layer sets.'
                                 items:
                                   type: string
                               pacing:
@@ -202121,6 +202176,7 @@ paths:
                                     format: int64
                                   reconnect:
                                     type: boolean
+                                    nullable: true
                                   subprotocol:
                                     type: string
                                   write_timeout_ms:
@@ -203573,6 +203629,7 @@ paths:
                             nullable: true
                           override_fields:
                             type: array
+                            description: 'Paths this override sets, such as http.version or config.kafka.timeout_ms (the config. prefix is optional). Empty or omitted keeps v1 semantics: every section present in the override replaces that whole section. Non-empty applies only the listed paths over the lower layers; a listed path with no value clears what a lower layer sets.'
                             items:
                               type: string
                           pacing:
@@ -203800,6 +203857,7 @@ paths:
                                 format: int64
                               reconnect:
                                 type: boolean
+                                nullable: true
                               subprotocol:
                                 type: string
                               write_timeout_ms:
@@ -204718,6 +204776,7 @@ paths:
                       nullable: true
                     override_fields:
                       type: array
+                      description: 'Paths this override sets, such as http.version or config.kafka.timeout_ms (the config. prefix is optional). Empty or omitted keeps v1 semantics: every section present in the override replaces that whole section. Non-empty applies only the listed paths over the lower layers; a listed path with no value clears what a lower layer sets.'
                       items:
                         type: string
                     pacing:
@@ -205098,6 +205157,7 @@ paths:
                           format: int64
                         reconnect:
                           type: boolean
+                          nullable: true
                         subprotocol:
                           type: string
                         write_timeout_ms:
@@ -205992,6 +206052,7 @@ paths:
                                 nullable: true
                               override_fields:
                                 type: array
+                                description: 'Paths this override sets, such as http.version or config.kafka.timeout_ms (the config. prefix is optional). Empty or omitted keeps v1 semantics: every section present in the override replaces that whole section. Non-empty applies only the listed paths over the lower layers; a listed path with no value clears what a lower layer sets.'
                                 items:
                                   type: string
                               pacing:
@@ -207474,6 +207535,7 @@ paths:
                         nullable: true
                       override_fields:
                         type: array
+                        description: 'Paths this override sets, such as http.version or config.kafka.timeout_ms (the config. prefix is optional). Empty or omitted keeps v1 semantics: every section present in the override replaces that whole section. Non-empty applies only the listed paths over the lower layers; a listed path with no value clears what a lower layer sets.'
                         items:
                           type: string
                       pacing:
@@ -207880,6 +207942,7 @@ paths:
                             format: int64
                           reconnect:
                             type: boolean
+                            nullable: true
                           subprotocol:
                             type: string
                           write_timeout_ms:
@@ -208887,6 +208950,7 @@ paths:
                               nullable: true
                             override_fields:
                               type: array
+                              description: 'Paths this override sets, such as http.version or config.kafka.timeout_ms (the config. prefix is optional). Empty or omitted keeps v1 semantics: every section present in the override replaces that whole section. Non-empty applies only the listed paths over the lower layers; a listed path with no value clears what a lower layer sets.'
                               items:
                                 type: string
                             pacing:
@@ -209119,6 +209183,7 @@ paths:
                                   format: int64
                                 reconnect:
                                   type: boolean
+                                  nullable: true
                                 subprotocol:
                                   type: string
                                 write_timeout_ms:
@@ -210231,6 +210296,7 @@ paths:
                                 nullable: true
                               override_fields:
                                 type: array
+                                description: 'Paths this override sets, such as http.version or config.kafka.timeout_ms (the config. prefix is optional). Empty or omitted keeps v1 semantics: every section present in the override replaces that whole section. Non-empty applies only the listed paths over the lower layers; a listed path with no value clears what a lower layer sets.'
                                 items:
                                   type: string
                               pacing:
@@ -211713,6 +211779,7 @@ paths:
                         nullable: true
                       override_fields:
                         type: array
+                        description: 'Paths this override sets, such as http.version or config.kafka.timeout_ms (the config. prefix is optional). Empty or omitted keeps v1 semantics: every section present in the override replaces that whole section. Non-empty applies only the listed paths over the lower layers; a listed path with no value clears what a lower layer sets.'
                         items:
                           type: string
                       pacing:
@@ -212119,6 +212186,7 @@ paths:
                             format: int64
                           reconnect:
                             type: boolean
+                            nullable: true
                           subprotocol:
                             type: string
                           write_timeout_ms:
@@ -213126,6 +213194,7 @@ paths:
                               nullable: true
                             override_fields:
                               type: array
+                              description: 'Paths this override sets, such as http.version or config.kafka.timeout_ms (the config. prefix is optional). Empty or omitted keeps v1 semantics: every section present in the override replaces that whole section. Non-empty applies only the listed paths over the lower layers; a listed path with no value clears what a lower layer sets.'
                               items:
                                 type: string
                             pacing:
@@ -213358,6 +213427,7 @@ paths:
                                   format: int64
                                 reconnect:
                                   type: boolean
+                                  nullable: true
                                 subprotocol:
                                   type: string
                                 write_timeout_ms:
@@ -215362,6 +215432,7 @@ paths:
                                 nullable: true
                               override_fields:
                                 type: array
+                                description: 'Paths this override sets, such as http.version or config.kafka.timeout_ms (the config. prefix is optional). Empty or omitted keeps v1 semantics: every section present in the override replaces that whole section. Non-empty applies only the listed paths over the lower layers; a listed path with no value clears what a lower layer sets.'
                                 items:
                                   type: string
                               pacing:
@@ -216844,6 +216915,7 @@ paths:
                         nullable: true
                       override_fields:
                         type: array
+                        description: 'Paths this override sets, such as http.version or config.kafka.timeout_ms (the config. prefix is optional). Empty or omitted keeps v1 semantics: every section present in the override replaces that whole section. Non-empty applies only the listed paths over the lower layers; a listed path with no value clears what a lower layer sets.'
                         items:
                           type: string
                       pacing:
@@ -217250,6 +217322,7 @@ paths:
                             format: int64
                           reconnect:
                             type: boolean
+                            nullable: true
                           subprotocol:
                             type: string
                           write_timeout_ms:
@@ -218257,6 +218330,7 @@ paths:
                               nullable: true
                             override_fields:
                               type: array
+                              description: 'Paths this override sets, such as http.version or config.kafka.timeout_ms (the config. prefix is optional). Empty or omitted keeps v1 semantics: every section present in the override replaces that whole section. Non-empty applies only the listed paths over the lower layers; a listed path with no value clears what a lower layer sets.'
                               items:
                                 type: string
                             pacing:
@@ -218489,6 +218563,7 @@ paths:
                                   format: int64
                                 reconnect:
                                   type: boolean
+                                  nullable: true
                                 subprotocol:
                                   type: string
                                 write_timeout_ms:
@@ -220500,6 +220575,7 @@ paths:
                             nullable: true
                           override_fields:
                             type: array
+                            description: 'Paths this override sets, such as http.version or config.kafka.timeout_ms (the config. prefix is optional). Empty or omitted keeps v1 semantics: every section present in the override replaces that whole section. Non-empty applies only the listed paths over the lower layers; a listed path with no value clears what a lower layer sets.'
                             items:
                               type: string
                           pacing:
@@ -220731,6 +220807,7 @@ paths:
                                 format: int64
                               reconnect:
                                 type: boolean
+                                nullable: true
                               subprotocol:
                                 type: string
                               write_timeout_ms:
@@ -221053,6 +221130,7 @@ paths:
                                   nullable: true
                                 override_fields:
                                   type: array
+                                  description: 'Paths this override sets, such as http.version or config.kafka.timeout_ms (the config. prefix is optional). Empty or omitted keeps v1 semantics: every section present in the override replaces that whole section. Non-empty applies only the listed paths over the lower layers; a listed path with no value clears what a lower layer sets.'
                                   items:
                                     type: string
                                 pacing:
@@ -224038,6 +224116,7 @@ paths:
                                 nullable: true
                               override_fields:
                                 type: array
+                                description: 'Paths this override sets, such as http.version or config.kafka.timeout_ms (the config. prefix is optional). Empty or omitted keeps v1 semantics: every section present in the override replaces that whole section. Non-empty applies only the listed paths over the lower layers; a listed path with no value clears what a lower layer sets.'
                                 items:
                                   type: string
                               pacing:
@@ -224769,6 +224848,7 @@ paths:
                           nullable: true
                         override_fields:
                           type: array
+                          description: 'Paths this override sets, such as http.version or config.kafka.timeout_ms (the config. prefix is optional). Empty or omitted keeps v1 semantics: every section present in the override replaces that whole section. Non-empty applies only the listed paths over the lower layers; a listed path with no value clears what a lower layer sets.'
                           items:
                             type: string
                         pacing:
@@ -224993,6 +225073,7 @@ paths:
                               format: int64
                             reconnect:
                               type: boolean
+                              nullable: true
                             subprotocol:
                               type: string
                             write_timeout_ms:
@@ -226482,6 +226563,7 @@ paths:
                                   nullable: true
                                 override_fields:
                                   type: array
+                                  description: 'Paths this override sets, such as http.version or config.kafka.timeout_ms (the config. prefix is optional). Empty or omitted keeps v1 semantics: every section present in the override replaces that whole section. Non-empty applies only the listed paths over the lower layers; a listed path with no value clears what a lower layer sets.'
                                   items:
                                     type: string
                                 pacing:
@@ -227220,6 +227302,7 @@ paths:
                             nullable: true
                           override_fields:
                             type: array
+                            description: 'Paths this override sets, such as http.version or config.kafka.timeout_ms (the config. prefix is optional). Empty or omitted keeps v1 semantics: every section present in the override replaces that whole section. Non-empty applies only the listed paths over the lower layers; a listed path with no value clears what a lower layer sets.'
                             items:
                               type: string
                           pacing:
@@ -227451,6 +227534,7 @@ paths:
                                 format: int64
                               reconnect:
                                 type: boolean
+                                nullable: true
                               subprotocol:
                                 type: string
                               write_timeout_ms:
@@ -229142,6 +229226,7 @@ paths:
                                   nullable: true
                                 override_fields:
                                   type: array
+                                  description: 'Paths this override sets, such as http.version or config.kafka.timeout_ms (the config. prefix is optional). Empty or omitted keeps v1 semantics: every section present in the override replaces that whole section. Non-empty applies only the listed paths over the lower layers; a listed path with no value clears what a lower layer sets.'
                                   items:
                                     type: string
                                 pacing:
@@ -229880,6 +229965,7 @@ paths:
                             nullable: true
                           override_fields:
                             type: array
+                            description: 'Paths this override sets, such as http.version or config.kafka.timeout_ms (the config. prefix is optional). Empty or omitted keeps v1 semantics: every section present in the override replaces that whole section. Non-empty applies only the listed paths over the lower layers; a listed path with no value clears what a lower layer sets.'
                             items:
                               type: string
                           pacing:
@@ -230111,6 +230197,7 @@ paths:
                                 format: int64
                               reconnect:
                                 type: boolean
+                                nullable: true
                               subprotocol:
                                 type: string
                               write_timeout_ms:
@@ -231364,6 +231451,7 @@ paths:
                                 nullable: true
                               override_fields:
                                 type: array
+                                description: 'Paths this override sets, such as http.version or config.kafka.timeout_ms (the config. prefix is optional). Empty or omitted keeps v1 semantics: every section present in the override replaces that whole section. Non-empty applies only the listed paths over the lower layers; a listed path with no value clears what a lower layer sets.'
                                 items:
                                   type: string
                               pacing:
@@ -232095,6 +232183,7 @@ paths:
                           nullable: true
                         override_fields:
                           type: array
+                          description: 'Paths this override sets, such as http.version or config.kafka.timeout_ms (the config. prefix is optional). Empty or omitted keeps v1 semantics: every section present in the override replaces that whole section. Non-empty applies only the listed paths over the lower layers; a listed path with no value clears what a lower layer sets.'
                           items:
                             type: string
                         pacing:
@@ -232319,6 +232408,7 @@ paths:
                               format: int64
                             reconnect:
                               type: boolean
+                              nullable: true
                             subprotocol:
                               type: string
                             write_timeout_ms:
@@ -233808,6 +233898,7 @@ paths:
                                   nullable: true
                                 override_fields:
                                   type: array
+                                  description: 'Paths this override sets, such as http.version or config.kafka.timeout_ms (the config. prefix is optional). Empty or omitted keeps v1 semantics: every section present in the override replaces that whole section. Non-empty applies only the listed paths over the lower layers; a listed path with no value clears what a lower layer sets.'
                                   items:
                                     type: string
                                 pacing:
@@ -234546,6 +234637,7 @@ paths:
                             nullable: true
                           override_fields:
                             type: array
+                            description: 'Paths this override sets, such as http.version or config.kafka.timeout_ms (the config. prefix is optional). Empty or omitted keeps v1 semantics: every section present in the override replaces that whole section. Non-empty applies only the listed paths over the lower layers; a listed path with no value clears what a lower layer sets.'
                             items:
                               type: string
                           pacing:
@@ -234777,6 +234869,7 @@ paths:
                                 format: int64
                               reconnect:
                                 type: boolean
+                                nullable: true
                               subprotocol:
                                 type: string
                               write_timeout_ms:
@@ -236590,6 +236683,7 @@ paths:
                             nullable: true
                           override_fields:
                             type: array
+                            description: 'Paths this override sets, such as http.version or config.kafka.timeout_ms (the config. prefix is optional). Empty or omitted keeps v1 semantics: every section present in the override replaces that whole section. Non-empty applies only the listed paths over the lower layers; a listed path with no value clears what a lower layer sets.'
                             items:
                               type: string
                           pacing:
@@ -236817,6 +236911,7 @@ paths:
                                 format: int64
                               reconnect:
                                 type: boolean
+                                nullable: true
                               subprotocol:
                                 type: string
                               write_timeout_ms:
@@ -237735,6 +237830,7 @@ paths:
                       nullable: true
                     override_fields:
                       type: array
+                      description: 'Paths this override sets, such as http.version or config.kafka.timeout_ms (the config. prefix is optional). Empty or omitted keeps v1 semantics: every section present in the override replaces that whole section. Non-empty applies only the listed paths over the lower layers; a listed path with no value clears what a lower layer sets.'
                       items:
                         type: string
                     pacing:
@@ -238115,6 +238211,7 @@ paths:
                           format: int64
                         reconnect:
                           type: boolean
+                          nullable: true
                         subprotocol:
                           type: string
                         write_timeout_ms:
@@ -258043,6 +258140,7 @@ paths:
                                       format: int64
                                     reconnect:
                                       type: boolean
+                                      nullable: true
                                     subprotocol:
                                       type: string
                                     write_timeout_ms:
@@ -260473,6 +260571,7 @@ paths:
                               format: int64
                             reconnect:
                               type: boolean
+                              nullable: true
                             subprotocol:
                               type: string
                             write_timeout_ms:
@@ -263539,6 +263638,7 @@ paths:
                                     format: int64
                                   reconnect:
                                     type: boolean
+                                    nullable: true
                                   subprotocol:
                                     type: string
                                   write_timeout_ms:
@@ -266778,6 +266878,7 @@ paths:
                                     format: int64
                                   reconnect:
                                     type: boolean
+                                    nullable: true
                                   subprotocol:
                                     type: string
                                   write_timeout_ms:
@@ -268819,6 +268920,7 @@ paths:
                                     format: int64
                                   reconnect:
                                     type: boolean
+                                    nullable: true
                                   subprotocol:
                                     type: string
                                   write_timeout_ms:
@@ -271217,6 +271319,7 @@ paths:
                               format: int64
                             reconnect:
                               type: boolean
+                              nullable: true
                             subprotocol:
                               type: string
                             write_timeout_ms:
@@ -274280,6 +274383,7 @@ paths:
                                 format: int64
                               reconnect:
                                 type: boolean
+                                nullable: true
                               subprotocol:
                                 type: string
                               write_timeout_ms:
@@ -277424,6 +277528,7 @@ paths:
                                 format: int64
                               reconnect:
                                 type: boolean
+                                nullable: true
                               subprotocol:
                                 type: string
                               write_timeout_ms:
@@ -279737,6 +279842,7 @@ paths:
                               format: int64
                             reconnect:
                               type: boolean
+                              nullable: true
                             subprotocol:
                               type: string
                             write_timeout_ms:
@@ -284147,6 +284253,7 @@ paths:
                       nullable: true
                     override_fields:
                       type: array
+                      description: 'Paths this override sets, such as http.version or config.kafka.timeout_ms (the config. prefix is optional). Empty or omitted keeps v1 semantics: every section present in the override replaces that whole section. Non-empty applies only the listed paths over the lower layers; a listed path with no value clears what a lower layer sets.'
                       items:
                         type: string
                     pacing:
@@ -284527,6 +284634,7 @@ paths:
                           format: int64
                         reconnect:
                           type: boolean
+                          nullable: true
                         subprotocol:
                           type: string
                         write_timeout_ms:
@@ -285785,6 +285893,7 @@ paths:
                               format: int64
                             reconnect:
                               type: boolean
+                              nullable: true
                             subprotocol:
                               type: string
                             write_timeout_ms:
@@ -291507,6 +291616,7 @@ paths:
                                 format: int64
                               reconnect:
                                 type: boolean
+                                nullable: true
                               subprotocol:
                                 type: string
                               write_timeout_ms:
@@ -293531,6 +293641,7 @@ paths:
                                 format: int64
                               reconnect:
                                 type: boolean
+                                nullable: true
                               subprotocol:
                                 type: string
                               write_timeout_ms:
@@ -297239,6 +297350,7 @@ paths:
                                 format: int64
                               reconnect:
                                 type: boolean
+                                nullable: true
                               subprotocol:
                                 type: string
                               write_timeout_ms:
@@ -299263,6 +299375,7 @@ paths:
                                 format: int64
                               reconnect:
                                 type: boolean
+                                nullable: true
                               subprotocol:
                                 type: string
                               write_timeout_ms:
@@ -302487,6 +302600,7 @@ paths:
                       nullable: true
                     override_fields:
                       type: array
+                      description: 'Paths this override sets, such as http.version or config.kafka.timeout_ms (the config. prefix is optional). Empty or omitted keeps v1 semantics: every section present in the override replaces that whole section. Non-empty applies only the listed paths over the lower layers; a listed path with no value clears what a lower layer sets.'
                       items:
                         type: string
                     pacing:
@@ -302867,6 +302981,7 @@ paths:
                           format: int64
                         reconnect:
                           type: boolean
+                          nullable: true
                         subprotocol:
                           type: string
                         write_timeout_ms:
@@ -304081,6 +304196,7 @@ paths:
                               format: int64
                             reconnect:
                               type: boolean
+                              nullable: true
                             subprotocol:
                               type: string
                             write_timeout_ms:
@@ -306030,6 +306146,7 @@ paths:
                       nullable: true
                     override_fields:
                       type: array
+                      description: 'Paths this override sets, such as http.version or config.kafka.timeout_ms (the config. prefix is optional). Empty or omitted keeps v1 semantics: every section present in the override replaces that whole section. Non-empty applies only the listed paths over the lower layers; a listed path with no value clears what a lower layer sets.'
                       items:
                         type: string
                     pacing:
@@ -306410,6 +306527,7 @@ paths:
                           format: int64
                         reconnect:
                           type: boolean
+                          nullable: true
                         subprotocol:
                           type: string
                         write_timeout_ms:
@@ -307668,6 +307786,7 @@ paths:
                               format: int64
                             reconnect:
                               type: boolean
+                              nullable: true
                             subprotocol:
                               type: string
                             write_timeout_ms:
@@ -313174,6 +313293,7 @@ paths:
                                 format: int64
                               reconnect:
                                 type: boolean
+                                nullable: true
                               subprotocol:
                                 type: string
                               write_timeout_ms:
@@ -317133,6 +317253,7 @@ paths:
                                 format: int64
                               reconnect:
                                 type: boolean
+                                nullable: true
                               subprotocol:
                                 type: string
                               write_timeout_ms:
@@ -319190,6 +319311,7 @@ paths:
                                 format: int64
                               reconnect:
                                 type: boolean
+                                nullable: true
                               subprotocol:
                                 type: string
                               write_timeout_ms:
@@ -321346,6 +321468,7 @@ paths:
                                 format: int64
                               reconnect:
                                 type: boolean
+                                nullable: true
                               subprotocol:
                                 type: string
                               write_timeout_ms:
@@ -323405,6 +323528,7 @@ paths:
                               format: int64
                             reconnect:
                               type: boolean
+                              nullable: true
                             subprotocol:
                               type: string
                             write_timeout_ms:
@@ -325408,6 +325532,7 @@ paths:
                                 format: int64
                               reconnect:
                                 type: boolean
+                                nullable: true
                               subprotocol:
                                 type: string
                               write_timeout_ms:
@@ -329530,6 +329655,7 @@ paths:
                                 format: int64
                               reconnect:
                                 type: boolean
+                                nullable: true
                               subprotocol:
                                 type: string
                               write_timeout_ms:
@@ -332031,6 +332157,7 @@ paths:
                               format: int64
                             reconnect:
                               type: boolean
+                              nullable: true
                             subprotocol:
                               type: string
                             write_timeout_ms:
@@ -336562,6 +336689,7 @@ paths:
                               format: int64
                             reconnect:
                               type: boolean
+                              nullable: true
                             subprotocol:
                               type: string
                             write_timeout_ms:
@@ -338577,6 +338705,7 @@ paths:
                                 format: int64
                               reconnect:
                                 type: boolean
+                                nullable: true
                               subprotocol:
                                 type: string
                               write_timeout_ms:
@@ -340832,6 +340961,7 @@ paths:
                                 format: int64
                               reconnect:
                                 type: boolean
+                                nullable: true
                               subprotocol:
                                 type: string
                               write_timeout_ms:
@@ -342825,6 +342955,7 @@ paths:
                       nullable: true
                     override_fields:
                       type: array
+                      description: 'Paths this override sets, such as http.version or config.kafka.timeout_ms (the config. prefix is optional). Empty or omitted keeps v1 semantics: every section present in the override replaces that whole section. Non-empty applies only the listed paths over the lower layers; a listed path with no value clears what a lower layer sets.'
                       items:
                         type: string
                     pacing:
@@ -343205,6 +343336,7 @@ paths:
                           format: int64
                         reconnect:
                           type: boolean
+                          nullable: true
                         subprotocol:
                           type: string
                         write_timeout_ms:
@@ -344463,6 +344595,7 @@ paths:
                               format: int64
                             reconnect:
                               type: boolean
+                              nullable: true
                             subprotocol:
                               type: string
                             write_timeout_ms:
@@ -348939,6 +349072,7 @@ paths:
                               format: int64
                             reconnect:
                               type: boolean
+                              nullable: true
                             subprotocol:
                               type: string
                             write_timeout_ms:
@@ -352122,6 +352256,7 @@ paths:
                                 format: int64
                               reconnect:
                                 type: boolean
+                                nullable: true
                               subprotocol:
                                 type: string
                               write_timeout_ms:
@@ -354035,6 +354170,7 @@ paths:
                                 format: int64
                               reconnect:
                                 type: boolean
+                                nullable: true
                               subprotocol:
                                 type: string
                               write_timeout_ms:
@@ -356395,6 +356531,7 @@ paths:
                                 format: int64
                               reconnect:
                                 type: boolean
+                                nullable: true
                               subprotocol:
                                 type: string
                               write_timeout_ms:
@@ -358296,6 +358433,7 @@ paths:
                                 format: int64
                               reconnect:
                                 type: boolean
+                                nullable: true
                               subprotocol:
                                 type: string
                               write_timeout_ms:
@@ -360330,6 +360468,7 @@ paths:
                               format: int64
                             reconnect:
                               type: boolean
+                              nullable: true
                             subprotocol:
                               type: string
                             write_timeout_ms:
@@ -362420,6 +362559,7 @@ paths:
                                 format: int64
                               reconnect:
                                 type: boolean
+                                nullable: true
                               subprotocol:
                                 type: string
                               write_timeout_ms:
@@ -365127,6 +365267,7 @@ paths:
                                 format: int64
                               reconnect:
                                 type: boolean
+                                nullable: true
                               subprotocol:
                                 type: string
                               write_timeout_ms:
@@ -368360,6 +368501,7 @@ paths:
                               format: int64
                             reconnect:
                               type: boolean
+                              nullable: true
                             subprotocol:
                               type: string
                             write_timeout_ms:
@@ -370887,6 +371029,7 @@ paths:
                               format: int64
                             reconnect:
                               type: boolean
+                              nullable: true
                             subprotocol:
                               type: string
                             write_timeout_ms:
@@ -374632,6 +374775,7 @@ paths:
                                     format: int64
                                   reconnect:
                                     type: boolean
+                                    nullable: true
                                   subprotocol:
                                     type: string
                                   write_timeout_ms:
@@ -376660,6 +376804,7 @@ paths:
                                     format: int64
                                   reconnect:
                                     type: boolean
+                                    nullable: true
                                   subprotocol:
                                     type: string
                                   write_timeout_ms:
@@ -378620,6 +378765,7 @@ paths:
                                       format: int64
                                     reconnect:
                                       type: boolean
+                                      nullable: true
                                     subprotocol:
                                       type: string
                                     write_timeout_ms:
@@ -380374,6 +380520,7 @@ paths:
                                       format: int64
                                     reconnect:
                                       type: boolean
+                                      nullable: true
                                     subprotocol:
                                       type: string
                                     write_timeout_ms:
@@ -382514,6 +382661,7 @@ paths:
                                     format: int64
                                   reconnect:
                                     type: boolean
+                                    nullable: true
                                   subprotocol:
                                     type: string
                                   write_timeout_ms:
@@ -384542,6 +384690,7 @@ paths:
                                     format: int64
                                   reconnect:
                                     type: boolean
+                                    nullable: true
                                   subprotocol:
                                     type: string
                                   write_timeout_ms:
@@ -386502,6 +386651,7 @@ paths:
                                       format: int64
                                     reconnect:
                                       type: boolean
+                                      nullable: true
                                     subprotocol:
                                       type: string
                                     write_timeout_ms:
@@ -388256,6 +388406,7 @@ paths:
                                       format: int64
                                     reconnect:
                                       type: boolean
+                                      nullable: true
                                     subprotocol:
                                       type: string
                                     write_timeout_ms:
@@ -390869,6 +391020,7 @@ paths:
                               format: int64
                             reconnect:
                               type: boolean
+                              nullable: true
                             subprotocol:
                               type: string
                             write_timeout_ms:
@@ -392862,6 +393014,7 @@ paths:
                                 format: int64
                               reconnect:
                                 type: boolean
+                                nullable: true
                               subprotocol:
                                 type: string
                               write_timeout_ms:
@@ -395064,6 +395217,7 @@ paths:
                               format: int64
                             reconnect:
                               type: boolean
+                              nullable: true
                             subprotocol:
                               type: string
                             write_timeout_ms:
@@ -396892,6 +397046,7 @@ paths:
                                 format: int64
                               reconnect:
                                 type: boolean
+                                nullable: true
                               subprotocol:
                                 type: string
                               write_timeout_ms:
@@ -398627,6 +398782,7 @@ paths:
                               format: int64
                             reconnect:
                               type: boolean
+                              nullable: true
                             subprotocol:
                               type: string
                             write_timeout_ms:
@@ -400437,6 +400593,7 @@ paths:
                       nullable: true
                     override_fields:
                       type: array
+                      description: 'Paths this override sets, such as http.version or config.kafka.timeout_ms (the config. prefix is optional). Empty or omitted keeps v1 semantics: every section present in the override replaces that whole section. Non-empty applies only the listed paths over the lower layers; a listed path with no value clears what a lower layer sets.'
                       items:
                         type: string
                     pacing:
@@ -400817,6 +400974,7 @@ paths:
                           format: int64
                         reconnect:
                           type: boolean
+                          nullable: true
                         subprotocol:
                           type: string
                         write_timeout_ms:
@@ -402031,6 +402189,7 @@ paths:
                               format: int64
                             reconnect:
                               type: boolean
+                              nullable: true
                             subprotocol:
                               type: string
                             write_timeout_ms:
@@ -403974,6 +404133,7 @@ paths:
                       nullable: true
                     override_fields:
                       type: array
+                      description: 'Paths this override sets, such as http.version or config.kafka.timeout_ms (the config. prefix is optional). Empty or omitted keeps v1 semantics: every section present in the override replaces that whole section. Non-empty applies only the listed paths over the lower layers; a listed path with no value clears what a lower layer sets.'
                       items:
                         type: string
                     pacing:
@@ -404354,6 +404514,7 @@ paths:
                           format: int64
                         reconnect:
                           type: boolean
+                          nullable: true
                         subprotocol:
                           type: string
                         write_timeout_ms:
@@ -405612,6 +405773,7 @@ paths:
                               format: int64
                             reconnect:
                               type: boolean
+                              nullable: true
                             subprotocol:
                               type: string
                             write_timeout_ms:
@@ -410092,6 +410254,7 @@ paths:
                               format: int64
                             reconnect:
                               type: boolean
+                              nullable: true
                             subprotocol:
                               type: string
                             write_timeout_ms:
@@ -412101,6 +412264,7 @@ paths:
                               format: int64
                             reconnect:
                               type: boolean
+                              nullable: true
                             subprotocol:
                               type: string
                             write_timeout_ms:
@@ -414085,6 +414249,7 @@ paths:
                                     format: int64
                                   reconnect:
                                     type: boolean
+                                    nullable: true
                                   subprotocol:
                                     type: string
                                   write_timeout_ms:
@@ -416105,6 +416270,7 @@ paths:
                                     format: int64
                                   reconnect:
                                     type: boolean
+                                    nullable: true
                                   subprotocol:
                                     type: string
                                   write_timeout_ms:
@@ -418538,6 +418704,7 @@ paths:
                               format: int64
                             reconnect:
                               type: boolean
+                              nullable: true
                             subprotocol:
                               type: string
                             write_timeout_ms:
@@ -421240,6 +421407,7 @@ paths:
                               format: int64
                             reconnect:
                               type: boolean
+                              nullable: true
                             subprotocol:
                               type: string
                             write_timeout_ms:
@@ -432960,6 +433128,7 @@ paths:
                             nullable: true
                           override_fields:
                             type: array
+                            description: 'Paths this override sets, such as http.version or config.kafka.timeout_ms (the config. prefix is optional). Empty or omitted keeps v1 semantics: every section present in the override replaces that whole section. Non-empty applies only the listed paths over the lower layers; a listed path with no value clears what a lower layer sets.'
                             items:
                               type: string
                           pacing:
@@ -433187,6 +433356,7 @@ paths:
                                 format: int64
                               reconnect:
                                 type: boolean
+                                nullable: true
                               subprotocol:
                                 type: string
                               write_timeout_ms:
@@ -434125,6 +434295,7 @@ paths:
                       nullable: true
                     override_fields:
                       type: array
+                      description: 'Paths this override sets, such as http.version or config.kafka.timeout_ms (the config. prefix is optional). Empty or omitted keeps v1 semantics: every section present in the override replaces that whole section. Non-empty applies only the listed paths over the lower layers; a listed path with no value clears what a lower layer sets.'
                       items:
                         type: string
                     pacing:
@@ -434505,6 +434676,7 @@ paths:
                           format: int64
                         reconnect:
                           type: boolean
+                          nullable: true
                         subprotocol:
                           type: string
                         write_timeout_ms:
@@ -439610,6 +439782,7 @@ paths:
                               nullable: true
                             override_fields:
                               type: array
+                              description: 'Paths this override sets, such as http.version or config.kafka.timeout_ms (the config. prefix is optional). Empty or omitted keeps v1 semantics: every section present in the override replaces that whole section. Non-empty applies only the listed paths over the lower layers; a listed path with no value clears what a lower layer sets.'
                               items:
                                 type: string
                             pacing:
@@ -439842,6 +440015,7 @@ paths:
                                   format: int64
                                 reconnect:
                                   type: boolean
+                                  nullable: true
                                 subprotocol:
                                   type: string
                                 write_timeout_ms:
@@ -456983,6 +457157,7 @@ paths:
                         nullable: true
                       override_fields:
                         type: array
+                        description: 'Paths this override sets, such as http.version or config.kafka.timeout_ms (the config. prefix is optional). Empty or omitted keeps v1 semantics: every section present in the override replaces that whole section. Non-empty applies only the listed paths over the lower layers; a listed path with no value clears what a lower layer sets.'
                         items:
                           type: string
                       pacing:
@@ -457389,6 +457564,7 @@ paths:
                             format: int64
                           reconnect:
                             type: boolean
+                            nullable: true
                           subprotocol:
                             type: string
                           write_timeout_ms:
@@ -463133,6 +463309,7 @@ paths:
                               nullable: true
                             override_fields:
                               type: array
+                              description: 'Paths this override sets, such as http.version or config.kafka.timeout_ms (the config. prefix is optional). Empty or omitted keeps v1 semantics: every section present in the override replaces that whole section. Non-empty applies only the listed paths over the lower layers; a listed path with no value clears what a lower layer sets.'
                               items:
                                 type: string
                             pacing:
@@ -463365,6 +463542,7 @@ paths:
                                   format: int64
                                 reconnect:
                                   type: boolean
+                                  nullable: true
                                 subprotocol:
                                   type: string
                                 write_timeout_ms:
@@ -480506,6 +480684,7 @@ paths:
                         nullable: true
                       override_fields:
                         type: array
+                        description: 'Paths this override sets, such as http.version or config.kafka.timeout_ms (the config. prefix is optional). Empty or omitted keeps v1 semantics: every section present in the override replaces that whole section. Non-empty applies only the listed paths over the lower layers; a listed path with no value clears what a lower layer sets.'
                         items:
                           type: string
                       pacing:
@@ -480912,6 +481091,7 @@ paths:
                             format: int64
                           reconnect:
                             type: boolean
+                            nullable: true
                           subprotocol:
                             type: string
                           write_timeout_ms:
@@ -489107,6 +489287,7 @@ paths:
                                   nullable: true
                                 override_fields:
                                   type: array
+                                  description: 'Paths this override sets, such as http.version or config.kafka.timeout_ms (the config. prefix is optional). Empty or omitted keeps v1 semantics: every section present in the override replaces that whole section. Non-empty applies only the listed paths over the lower layers; a listed path with no value clears what a lower layer sets.'
                                   items:
                                     type: string
                                 pacing:
@@ -490170,6 +490351,7 @@ paths:
                             nullable: true
                           override_fields:
                             type: array
+                            description: 'Paths this override sets, such as http.version or config.kafka.timeout_ms (the config. prefix is optional). Empty or omitted keeps v1 semantics: every section present in the override replaces that whole section. Non-empty applies only the listed paths over the lower layers; a listed path with no value clears what a lower layer sets.'
                             items:
                               type: string
                           pacing:
@@ -490401,6 +490583,7 @@ paths:
                                 format: int64
                               reconnect:
                                 type: boolean
+                                nullable: true
                               subprotocol:
                                 type: string
                               write_timeout_ms:
@@ -492670,6 +492853,7 @@ paths:
                                   nullable: true
                                 override_fields:
                                   type: array
+                                  description: 'Paths this override sets, such as http.version or config.kafka.timeout_ms (the config. prefix is optional). Empty or omitted keeps v1 semantics: every section present in the override replaces that whole section. Non-empty applies only the listed paths over the lower layers; a listed path with no value clears what a lower layer sets.'
                                   items:
                                     type: string
                                 pacing:
@@ -493733,6 +493917,7 @@ paths:
                             nullable: true
                           override_fields:
                             type: array
+                            description: 'Paths this override sets, such as http.version or config.kafka.timeout_ms (the config. prefix is optional). Empty or omitted keeps v1 semantics: every section present in the override replaces that whole section. Non-empty applies only the listed paths over the lower layers; a listed path with no value clears what a lower layer sets.'
                             items:
                               type: string
                           pacing:
@@ -493964,6 +494149,7 @@ paths:
                                 format: int64
                               reconnect:
                                 type: boolean
+                                nullable: true
                               subprotocol:
                                 type: string
                               write_timeout_ms:
@@ -516202,6 +516388,7 @@ paths:
                                 nullable: true
                               override_fields:
                                 type: array
+                                description: 'Paths this override sets, such as http.version or config.kafka.timeout_ms (the config. prefix is optional). Empty or omitted keeps v1 semantics: every section present in the override replaces that whole section. Non-empty applies only the listed paths over the lower layers; a listed path with no value clears what a lower layer sets.'
                                 items:
                                   type: string
                               pacing:
@@ -517937,6 +518124,7 @@ paths:
                                 nullable: true
                               override_fields:
                                 type: array
+                                description: 'Paths this override sets, such as http.version or config.kafka.timeout_ms (the config. prefix is optional). Empty or omitted keeps v1 semantics: every section present in the override replaces that whole section. Non-empty applies only the listed paths over the lower layers; a listed path with no value clears what a lower layer sets.'
                                 items:
                                   type: string
                               pacing:
@@ -544787,6 +544975,7 @@ paths:
                               nullable: true
                             override_fields:
                               type: array
+                              description: 'Paths this override sets, such as http.version or config.kafka.timeout_ms (the config. prefix is optional). Empty or omitted keeps v1 semantics: every section present in the override replaces that whole section. Non-empty applies only the listed paths over the lower layers; a listed path with no value clears what a lower layer sets.'
                               items:
                                 type: string
                             pacing:
@@ -545019,6 +545208,7 @@ paths:
                                   format: int64
                                 reconnect:
                                   type: boolean
+                                  nullable: true
                                 subprotocol:
                                   type: string
                                 write_timeout_ms:
@@ -562160,6 +562350,7 @@ paths:
                         nullable: true
                       override_fields:
                         type: array
+                        description: 'Paths this override sets, such as http.version or config.kafka.timeout_ms (the config. prefix is optional). Empty or omitted keeps v1 semantics: every section present in the override replaces that whole section. Non-empty applies only the listed paths over the lower layers; a listed path with no value clears what a lower layer sets.'
                         items:
                           type: string
                       pacing:
@@ -562566,6 +562757,7 @@ paths:
                             format: int64
                           reconnect:
                             type: boolean
+                            nullable: true
                           subprotocol:
                             type: string
                           write_timeout_ms:
@@ -568143,6 +568335,7 @@ paths:
                               nullable: true
                             override_fields:
                               type: array
+                              description: 'Paths this override sets, such as http.version or config.kafka.timeout_ms (the config. prefix is optional). Empty or omitted keeps v1 semantics: every section present in the override replaces that whole section. Non-empty applies only the listed paths over the lower layers; a listed path with no value clears what a lower layer sets.'
                               items:
                                 type: string
                             pacing:
@@ -568375,6 +568568,7 @@ paths:
                                   format: int64
                                 reconnect:
                                   type: boolean
+                                  nullable: true
                                 subprotocol:
                                   type: string
                                 write_timeout_ms:
@@ -585516,6 +585710,7 @@ paths:
                         nullable: true
                       override_fields:
                         type: array
+                        description: 'Paths this override sets, such as http.version or config.kafka.timeout_ms (the config. prefix is optional). Empty or omitted keeps v1 semantics: every section present in the override replaces that whole section. Non-empty applies only the listed paths over the lower layers; a listed path with no value clears what a lower layer sets.'
                         items:
                           type: string
                       pacing:
@@ -585922,6 +586117,7 @@ paths:
                             format: int64
                           reconnect:
                             type: boolean
+                            nullable: true
                           subprotocol:
                             type: string
                           write_timeout_ms:
@@ -588538,6 +588734,7 @@ paths:
                         nullable: true
                       override_fields:
                         type: array
+                        description: 'Paths this override sets, such as http.version or config.kafka.timeout_ms (the config. prefix is optional). Empty or omitted keeps v1 semantics: every section present in the override replaces that whole section. Non-empty applies only the listed paths over the lower layers; a listed path with no value clears what a lower layer sets.'
                         items:
                           type: string
                       pacing:
@@ -588944,6 +589141,7 @@ paths:
                             format: int64
                           reconnect:
                             type: boolean
+                            nullable: true
                           subprotocol:
                             type: string
                           write_timeout_ms:
@@ -589865,6 +590063,7 @@ paths:
                         nullable: true
                       override_fields:
                         type: array
+                        description: 'Paths this override sets, such as http.version or config.kafka.timeout_ms (the config. prefix is optional). Empty or omitted keeps v1 semantics: every section present in the override replaces that whole section. Non-empty applies only the listed paths over the lower layers; a listed path with no value clears what a lower layer sets.'
                         items:
                           type: string
                       pacing:
@@ -590271,6 +590470,7 @@ paths:
                             format: int64
                           reconnect:
                             type: boolean
+                            nullable: true
                           subprotocol:
                             type: string
                           write_timeout_ms:
@@ -591150,6 +591350,7 @@ paths:
                         nullable: true
                       override_fields:
                         type: array
+                        description: 'Paths this override sets, such as http.version or config.kafka.timeout_ms (the config. prefix is optional). Empty or omitted keeps v1 semantics: every section present in the override replaces that whole section. Non-empty applies only the listed paths over the lower layers; a listed path with no value clears what a lower layer sets.'
                         items:
                           type: string
                       pacing:
@@ -591556,6 +591757,7 @@ paths:
                             format: int64
                           reconnect:
                             type: boolean
+                            nullable: true
                           subprotocol:
                             type: string
                           write_timeout_ms:
@@ -592435,6 +592637,7 @@ paths:
                         nullable: true
                       override_fields:
                         type: array
+                        description: 'Paths this override sets, such as http.version or config.kafka.timeout_ms (the config. prefix is optional). Empty or omitted keeps v1 semantics: every section present in the override replaces that whole section. Non-empty applies only the listed paths over the lower layers; a listed path with no value clears what a lower layer sets.'
                         items:
                           type: string
                       pacing:
@@ -592841,6 +593044,7 @@ paths:
                             format: int64
                           reconnect:
                             type: boolean
+                            nullable: true
                           subprotocol:
                             type: string
                           write_timeout_ms:
@@ -593795,6 +593999,7 @@ paths:
                       nullable: true
                     override_fields:
                       type: array
+                      description: 'Paths this override sets, such as http.version or config.kafka.timeout_ms (the config. prefix is optional). Empty or omitted keeps v1 semantics: every section present in the override replaces that whole section. Non-empty applies only the listed paths over the lower layers; a listed path with no value clears what a lower layer sets.'
                       items:
                         type: string
                     pacing:
@@ -594176,6 +594381,7 @@ paths:
                           format: int64
                         reconnect:
                           type: boolean
+                          nullable: true
                         subprotocol:
                           type: string
                         write_timeout_ms:
@@ -595077,6 +595283,7 @@ paths:
                         nullable: true
                       override_fields:
                         type: array
+                        description: 'Paths this override sets, such as http.version or config.kafka.timeout_ms (the config. prefix is optional). Empty or omitted keeps v1 semantics: every section present in the override replaces that whole section. Non-empty applies only the listed paths over the lower layers; a listed path with no value clears what a lower layer sets.'
                         items:
                           type: string
                       pacing:
@@ -595483,6 +595690,7 @@ paths:
                             format: int64
                           reconnect:
                             type: boolean
+                            nullable: true
                           subprotocol:
                             type: string
                           write_timeout_ms:
@@ -600401,6 +600609,7 @@ paths:
                               nullable: true
                             override_fields:
                               type: array
+                              description: 'Paths this override sets, such as http.version or config.kafka.timeout_ms (the config. prefix is optional). Empty or omitted keeps v1 semantics: every section present in the override replaces that whole section. Non-empty applies only the listed paths over the lower layers; a listed path with no value clears what a lower layer sets.'
                               items:
                                 type: string
                             pacing:
@@ -600633,6 +600842,7 @@ paths:
                                   format: int64
                                 reconnect:
                                   type: boolean
+                                  nullable: true
                                 subprotocol:
                                   type: string
                                 write_timeout_ms:
@@ -617774,6 +617984,7 @@ paths:
                         nullable: true
                       override_fields:
                         type: array
+                        description: 'Paths this override sets, such as http.version or config.kafka.timeout_ms (the config. prefix is optional). Empty or omitted keeps v1 semantics: every section present in the override replaces that whole section. Non-empty applies only the listed paths over the lower layers; a listed path with no value clears what a lower layer sets.'
                         items:
                           type: string
                       pacing:
@@ -618180,6 +618391,7 @@ paths:
                             format: int64
                           reconnect:
                             type: boolean
+                            nullable: true
                           subprotocol:
                             type: string
                           write_timeout_ms:
@@ -620213,6 +620425,7 @@ paths:
                                   nullable: true
                                 override_fields:
                                   type: array
+                                  description: 'Paths this override sets, such as http.version or config.kafka.timeout_ms (the config. prefix is optional). Empty or omitted keeps v1 semantics: every section present in the override replaces that whole section. Non-empty applies only the listed paths over the lower layers; a listed path with no value clears what a lower layer sets.'
                                   items:
                                     type: string
                                 pacing:
@@ -620942,6 +621155,7 @@ paths:
                             nullable: true
                           override_fields:
                             type: array
+                            description: 'Paths this override sets, such as http.version or config.kafka.timeout_ms (the config. prefix is optional). Empty or omitted keeps v1 semantics: every section present in the override replaces that whole section. Non-empty applies only the listed paths over the lower layers; a listed path with no value clears what a lower layer sets.'
                             items:
                               type: string
                           pacing:
@@ -621173,6 +621387,7 @@ paths:
                                 format: int64
                               reconnect:
                                 type: boolean
+                                nullable: true
                               subprotocol:
                                 type: string
                               write_timeout_ms:
@@ -622195,6 +622410,7 @@ paths:
                                   nullable: true
                                 override_fields:
                                   type: array
+                                  description: 'Paths this override sets, such as http.version or config.kafka.timeout_ms (the config. prefix is optional). Empty or omitted keeps v1 semantics: every section present in the override replaces that whole section. Non-empty applies only the listed paths over the lower layers; a listed path with no value clears what a lower layer sets.'
                                   items:
                                     type: string
                                 pacing:
@@ -622924,6 +623140,7 @@ paths:
                             nullable: true
                           override_fields:
                             type: array
+                            description: 'Paths this override sets, such as http.version or config.kafka.timeout_ms (the config. prefix is optional). Empty or omitted keeps v1 semantics: every section present in the override replaces that whole section. Non-empty applies only the listed paths over the lower layers; a listed path with no value clears what a lower layer sets.'
                             items:
                               type: string
                           pacing:
@@ -623155,6 +623372,7 @@ paths:
                                 format: int64
                               reconnect:
                                 type: boolean
+                                nullable: true
                               subprotocol:
                                 type: string
                               write_timeout_ms:
@@ -624906,6 +625124,7 @@ paths:
                               nullable: true
                             override_fields:
                               type: array
+                              description: 'Paths this override sets, such as http.version or config.kafka.timeout_ms (the config. prefix is optional). Empty or omitted keeps v1 semantics: every section present in the override replaces that whole section. Non-empty applies only the listed paths over the lower layers; a listed path with no value clears what a lower layer sets.'
                               items:
                                 type: string
                             pacing:
@@ -625138,6 +625357,7 @@ paths:
                                   format: int64
                                 reconnect:
                                   type: boolean
+                                  nullable: true
                                 subprotocol:
                                   type: string
                                 write_timeout_ms:
@@ -651208,6 +651428,7 @@ paths:
                             nullable: true
                           override_fields:
                             type: array
+                            description: 'Paths this override sets, such as http.version or config.kafka.timeout_ms (the config. prefix is optional). Empty or omitted keeps v1 semantics: every section present in the override replaces that whole section. Non-empty applies only the listed paths over the lower layers; a listed path with no value clears what a lower layer sets.'
                             items:
                               type: string
                           pacing:
@@ -651435,6 +651656,7 @@ paths:
                                 format: int64
                               reconnect:
                                 type: boolean
+                                nullable: true
                               subprotocol:
                                 type: string
                               write_timeout_ms:
@@ -652373,6 +652595,7 @@ paths:
                       nullable: true
                     override_fields:
                       type: array
+                      description: 'Paths this override sets, such as http.version or config.kafka.timeout_ms (the config. prefix is optional). Empty or omitted keeps v1 semantics: every section present in the override replaces that whole section. Non-empty applies only the listed paths over the lower layers; a listed path with no value clears what a lower layer sets.'
                       items:
                         type: string
                     pacing:
@@ -652753,6 +652976,7 @@ paths:
                           format: int64
                         reconnect:
                           type: boolean
+                          nullable: true
                         subprotocol:
                           type: string
                         write_timeout_ms:
@@ -654197,6 +654421,7 @@ paths:
                               nullable: true
                             override_fields:
                               type: array
+                              description: 'Paths this override sets, such as http.version or config.kafka.timeout_ms (the config. prefix is optional). Empty or omitted keeps v1 semantics: every section present in the override replaces that whole section. Non-empty applies only the listed paths over the lower layers; a listed path with no value clears what a lower layer sets.'
                               items:
                                 type: string
                             pacing:
@@ -654429,6 +654654,7 @@ paths:
                                   format: int64
                                 reconnect:
                                   type: boolean
+                                  nullable: true
                                 subprotocol:
                                   type: string
                                 write_timeout_ms:
@@ -655473,6 +655699,7 @@ paths:
                             nullable: true
                           override_fields:
                             type: array
+                            description: 'Paths this override sets, such as http.version or config.kafka.timeout_ms (the config. prefix is optional). Empty or omitted keeps v1 semantics: every section present in the override replaces that whole section. Non-empty applies only the listed paths over the lower layers; a listed path with no value clears what a lower layer sets.'
                             items:
                               type: string
                           pacing:
@@ -656226,6 +656453,7 @@ paths:
                       nullable: true
                     override_fields:
                       type: array
+                      description: 'Paths this override sets, such as http.version or config.kafka.timeout_ms (the config. prefix is optional). Empty or omitted keeps v1 semantics: every section present in the override replaces that whole section. Non-empty applies only the listed paths over the lower layers; a listed path with no value clears what a lower layer sets.'
                       items:
                         type: string
                     pacing:
@@ -656450,6 +656678,7 @@ paths:
                           format: int64
                         reconnect:
                           type: boolean
+                          nullable: true
                         subprotocol:
                           type: string
                         write_timeout_ms:

@@ -422,6 +422,28 @@ describe('import readiness', () => {
     expect(blockers({ reviewSections: [], fidelityBlockers: ['credential_bindings_required', 'One or more C lifecycle source files were missing, ambiguous, or incompletely parsed.'], inspection: { findings: [], readiness: { replay_ready: false, unresolved_bindings: 2 } } }).sort()).toEqual(['diagnostic:credential_bindings'])
   })
 
+  it('blocks replay on a stored database driver the build cannot run, from the live script, until the driver is changed', () => {
+    const database = (driver: string) => ({ name: 'Orders', version: '1', protocol: 'database', config: { database: { driver, dsn: 'DSN=orders' } }, actions: [{ name: 'select', type: 'db_query', target: 'SELECT 1' }] }) as unknown as ScriptDefinition
+    const odbc = database('odbc')
+    // The import's conversion warning names the driver too; the server's
+    // inspection does not gate it, yet the review still counts one blocker.
+    const warnings = ['config.database.driver "odbc" is not included in this build; choose postgres or sqlite before replay.']
+    const issues = groupImportFindings(importReviewFindings({ script: odbc, warnings, inspection: { findings: [], readiness: { replay_ready: true } } }), odbc)
+    const blocker = issues.find(issue => issue.blocking)
+    expect(blocker).toMatchObject({ id: 'database_driver_unsupported:', title: 'Choose a supported database driver', category: 'runtime', severity: 'blocker' })
+    expect(blocker?.findings[0].detail).toContain('"odbc" is not included in this build')
+    // The importer's warning naming the driver is that blocker, not another note.
+    expect(readinessCounts(issues)).toEqual({ blockers: 1, warnings: 0, notes: 0, reviewed: 0 })
+    // A driver the build links, in any spelling the backend accepts, clears it.
+    for (const driver of ['postgres', 'sqlite', 'SQLite3']) {
+      const ready = database(driver)
+      expect(groupImportFindings(importReviewFindings({ script: ready }), ready).filter(issue => issue.blocking)).toEqual([])
+    }
+    // Only a database script stores a driver that runs.
+    const http = { ...script, config: { ...script.config, database: { driver: 'odbc' } } } as unknown as ScriptDefinition
+    expect(importReviewFindings({ script: http })).toEqual([])
+  })
+
   it('counts unresolved credentials from the inspection once it answers, not from a preflight stamped without the project\'s secrets', () => {
     const draft = { ...script, actions: [{ name: 'home', type: 'GET', target: '/' }] } as ScriptDefinition
     // A repair restamps the preflight without the project's secret resolver,

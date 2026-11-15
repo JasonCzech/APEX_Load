@@ -5030,9 +5030,9 @@ describe('ScriptEditor', () => {
   // Source IP pool and network-profile mix editors are present.
   const sourceIpArea = container.querySelector('textarea[aria-label="Source IP pool"]') as HTMLTextAreaElement | null
   expect(sourceIpArea).toBeTruthy()
-  expect(container.textContent).toContain('Network Profile Mix')
+  expect(container.textContent).toContain('Network profile mix')
 
-  const addProfileButton = Array.from(container.querySelectorAll('button')).find(b => b.textContent?.trim() === 'Add Network Profile') as HTMLButtonElement | undefined
+  const addProfileButton = Array.from(container.querySelectorAll('button')).find(b => b.textContent?.trim() === 'Add network profile') as HTMLButtonElement | undefined
   expect(addProfileButton).toBeTruthy()
   if (!addProfileButton) return
   await act(async () => {
@@ -5040,6 +5040,16 @@ describe('ScriptEditor', () => {
   })
   expect(container.querySelector('input[aria-label="Profile name"]')).toBeTruthy()
   expect(container.querySelector('input[aria-label="Profile weight"]')).toBeTruthy()
+  // The script editor mounts the shared profile row: Mode = Preset offers a preset.
+  const modeSelect = container.querySelector('select[aria-label="Profile mode"]') as HTMLSelectElement | null
+  expect(modeSelect?.value).toBe('custom')
+  expect(container.querySelector('select[aria-label="Profile preset"]')).toBeNull()
+  await act(async () => {
+    modeSelect!.value = 'preset'
+    modeSelect!.dispatchEvent(new Event('change', { bubbles: true }))
+  })
+  expect(container.querySelector('select[aria-label="Profile preset"]')).toBeTruthy()
+  expect(container.querySelector('input[aria-label="Profile jitter"]')).toBeTruthy()
   })
 
   it('shows runtime settings as a tabbed workspace with one selected category', async () => {

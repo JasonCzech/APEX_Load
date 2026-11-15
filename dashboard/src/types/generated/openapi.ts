@@ -1186,7 +1186,7 @@ export interface operations {
                   "max_message_size"?: number;
                   "origin"?: string;
                   "read_timeout_ms"?: number;
-                  "reconnect"?: boolean;
+                  "reconnect"?: (boolean) | null;
                   "subprotocol"?: string;
                   "write_timeout_ms"?: number;
                 };
@@ -8025,7 +8025,7 @@ export interface operations {
               "max_message_size"?: number;
               "origin"?: string;
               "read_timeout_ms"?: number;
-              "reconnect"?: boolean;
+              "reconnect"?: (boolean) | null;
               "subprotocol"?: string;
               "write_timeout_ms"?: number;
             }) | null;
@@ -8565,7 +8565,7 @@ export interface operations {
                 "max_message_size"?: number;
                 "origin"?: string;
                 "read_timeout_ms"?: number;
-                "reconnect"?: boolean;
+                "reconnect"?: (boolean) | null;
                 "subprotocol"?: string;
                 "write_timeout_ms"?: number;
               }) | null;
@@ -9092,7 +9092,7 @@ export interface operations {
                 "max_message_size"?: number;
                 "origin"?: string;
                 "read_timeout_ms"?: number;
-                "reconnect"?: boolean;
+                "reconnect"?: (boolean) | null;
                 "subprotocol"?: string;
                 "write_timeout_ms"?: number;
               };
@@ -9957,7 +9957,7 @@ export interface operations {
                 "max_message_size"?: number;
                 "origin"?: string;
                 "read_timeout_ms"?: number;
-                "reconnect"?: boolean;
+                "reconnect"?: (boolean) | null;
                 "subprotocol"?: string;
                 "write_timeout_ms"?: number;
               };
@@ -10724,7 +10724,7 @@ export interface operations {
                   "max_message_size"?: number;
                   "origin"?: string;
                   "read_timeout_ms"?: number;
-                  "reconnect"?: boolean;
+                  "reconnect"?: (boolean) | null;
                   "subprotocol"?: string;
                   "write_timeout_ms"?: number;
                 };
@@ -17078,7 +17078,7 @@ export interface operations {
                 "max_message_size"?: number;
                 "origin"?: string;
                 "read_timeout_ms"?: number;
-                "reconnect"?: boolean;
+                "reconnect"?: (boolean) | null;
                 "subprotocol"?: string;
                 "write_timeout_ms"?: number;
               };
@@ -18006,7 +18006,7 @@ export interface operations {
                   "max_message_size"?: number;
                   "origin"?: string;
                   "read_timeout_ms"?: number;
-                  "reconnect"?: boolean;
+                  "reconnect"?: (boolean) | null;
                   "subprotocol"?: string;
                   "write_timeout_ms"?: number;
                 };
@@ -18750,7 +18750,7 @@ export interface operations {
                   "max_message_size"?: number;
                   "origin"?: string;
                   "read_timeout_ms"?: number;
-                  "reconnect"?: boolean;
+                  "reconnect"?: (boolean) | null;
                   "subprotocol"?: string;
                   "write_timeout_ms"?: number;
                 };
@@ -19457,7 +19457,7 @@ export interface operations {
                   "max_message_size"?: number;
                   "origin"?: string;
                   "read_timeout_ms"?: number;
-                  "reconnect"?: boolean;
+                  "reconnect"?: (boolean) | null;
                   "subprotocol"?: string;
                   "write_timeout_ms"?: number;
                 };
@@ -20067,7 +20067,7 @@ export interface operations {
                   "max_message_size"?: number;
                   "origin"?: string;
                   "read_timeout_ms"?: number;
-                  "reconnect"?: boolean;
+                  "reconnect"?: (boolean) | null;
                   "subprotocol"?: string;
                   "write_timeout_ms"?: number;
                 };
@@ -20740,7 +20740,7 @@ export interface operations {
                 "max_message_size"?: number;
                 "origin"?: string;
                 "read_timeout_ms"?: number;
-                "reconnect"?: boolean;
+                "reconnect"?: (boolean) | null;
                 "subprotocol"?: string;
                 "write_timeout_ms"?: number;
               };
@@ -21420,7 +21420,7 @@ export interface operations {
                 "max_message_size"?: number;
                 "origin"?: string;
                 "read_timeout_ms"?: number;
-                "reconnect"?: boolean;
+                "reconnect"?: (boolean) | null;
                 "subprotocol"?: string;
                 "write_timeout_ms"?: number;
               };
@@ -22093,7 +22093,7 @@ export interface operations {
                 "max_message_size"?: number;
                 "origin"?: string;
                 "read_timeout_ms"?: number;
-                "reconnect"?: boolean;
+                "reconnect"?: (boolean) | null;
                 "subprotocol"?: string;
                 "write_timeout_ms"?: number;
               };
@@ -23131,7 +23131,7 @@ export interface operations {
                   "max_message_size"?: number;
                   "origin"?: string;
                   "read_timeout_ms"?: number;
-                  "reconnect"?: boolean;
+                  "reconnect"?: (boolean) | null;
                   "subprotocol"?: string;
                   "write_timeout_ms"?: number;
                 }) | null;
@@ -23926,7 +23926,7 @@ export interface operations {
                   "max_message_size"?: number;
                   "origin"?: string;
                   "read_timeout_ms"?: number;
-                  "reconnect"?: boolean;
+                  "reconnect"?: (boolean) | null;
                   "subprotocol"?: string;
                   "write_timeout_ms"?: number;
                 };
@@ -24668,7 +24668,7 @@ export interface operations {
                   "max_message_size"?: number;
                   "origin"?: string;
                   "read_timeout_ms"?: number;
-                  "reconnect"?: boolean;
+                  "reconnect"?: (boolean) | null;
                   "subprotocol"?: string;
                   "write_timeout_ms"?: number;
                 };
@@ -25919,7 +25919,7 @@ export interface operations {
                 "max_message_size"?: number;
                 "origin"?: string;
                 "read_timeout_ms"?: number;
-                "reconnect"?: boolean;
+                "reconnect"?: (boolean) | null;
                 "subprotocol"?: string;
                 "write_timeout_ms"?: number;
               };
@@ -27852,7 +27852,7 @@ export interface operations {
                 "max_message_size"?: number;
                 "origin"?: string;
                 "read_timeout_ms"?: number;
-                "reconnect"?: boolean;
+                "reconnect"?: (boolean) | null;
                 "subprotocol"?: string;
                 "write_timeout_ms"?: number;
               }) | null;
@@ -28302,7 +28302,7 @@ export interface operations {
                   "max_message_size"?: number;
                   "origin"?: string;
                   "read_timeout_ms"?: number;
-                  "reconnect"?: boolean;
+                  "reconnect"?: (boolean) | null;
                   "subprotocol"?: string;
                   "write_timeout_ms"?: number;
                 }) | null;
@@ -29377,7 +29377,7 @@ export interface operations {
                 "max_message_size"?: number;
                 "origin"?: string;
                 "read_timeout_ms"?: number;
-                "reconnect"?: boolean;
+                "reconnect"?: (boolean) | null;
                 "subprotocol"?: string;
                 "write_timeout_ms"?: number;
               }) | null;
@@ -29827,7 +29827,7 @@ export interface operations {
                   "max_message_size"?: number;
                   "origin"?: string;
                   "read_timeout_ms"?: number;
-                  "reconnect"?: boolean;
+                  "reconnect"?: (boolean) | null;
                   "subprotocol"?: string;
                   "write_timeout_ms"?: number;
                 }) | null;
@@ -30786,7 +30786,7 @@ export interface operations {
                   "max_message_size"?: number;
                   "origin"?: string;
                   "read_timeout_ms"?: number;
-                  "reconnect"?: boolean;
+                  "reconnect"?: (boolean) | null;
                   "subprotocol"?: string;
                   "write_timeout_ms"?: number;
                 };
@@ -31900,7 +31900,7 @@ export interface operations {
                   "max_message_size"?: number;
                   "origin"?: string;
                   "read_timeout_ms"?: number;
-                  "reconnect"?: boolean;
+                  "reconnect"?: (boolean) | null;
                   "subprotocol"?: string;
                   "write_timeout_ms"?: number;
                 };
@@ -32765,7 +32765,7 @@ export interface operations {
                 "max_message_size"?: number;
                 "origin"?: string;
                 "read_timeout_ms"?: number;
-                "reconnect"?: boolean;
+                "reconnect"?: (boolean) | null;
                 "subprotocol"?: string;
                 "write_timeout_ms"?: number;
               };
@@ -35209,7 +35209,7 @@ export interface operations {
                 "max_message_size"?: number;
                 "origin"?: string;
                 "read_timeout_ms"?: number;
-                "reconnect"?: boolean;
+                "reconnect"?: (boolean) | null;
                 "subprotocol"?: string;
                 "write_timeout_ms"?: number;
               };
@@ -35883,7 +35883,7 @@ export interface operations {
                 "max_message_size"?: number;
                 "origin"?: string;
                 "read_timeout_ms"?: number;
-                "reconnect"?: boolean;
+                "reconnect"?: (boolean) | null;
                 "subprotocol"?: string;
                 "write_timeout_ms"?: number;
               };
@@ -37253,7 +37253,7 @@ export interface operations {
                 "max_message_size"?: number;
                 "origin"?: string;
                 "read_timeout_ms"?: number;
-                "reconnect"?: boolean;
+                "reconnect"?: (boolean) | null;
                 "subprotocol"?: string;
                 "write_timeout_ms"?: number;
               };
@@ -38345,7 +38345,7 @@ export interface operations {
                   "max_message_size"?: number;
                   "origin"?: string;
                   "read_timeout_ms"?: number;
-                  "reconnect"?: boolean;
+                  "reconnect"?: (boolean) | null;
                   "subprotocol"?: string;
                   "write_timeout_ms"?: number;
                 };
@@ -39101,7 +39101,7 @@ export interface operations {
                   "max_message_size"?: number;
                   "origin"?: string;
                   "read_timeout_ms"?: number;
-                  "reconnect"?: boolean;
+                  "reconnect"?: (boolean) | null;
                   "subprotocol"?: string;
                   "write_timeout_ms"?: number;
                 };
@@ -44971,7 +44971,7 @@ export interface operations {
               "max_message_size"?: number;
               "origin"?: string;
               "read_timeout_ms"?: number;
-              "reconnect"?: boolean;
+              "reconnect"?: (boolean) | null;
               "subprotocol"?: string;
               "write_timeout_ms"?: number;
             }) | null;
@@ -45556,7 +45556,7 @@ export interface operations {
                 "max_message_size"?: number;
                 "origin"?: string;
                 "read_timeout_ms"?: number;
-                "reconnect"?: boolean;
+                "reconnect"?: (boolean) | null;
                 "subprotocol"?: string;
                 "write_timeout_ms"?: number;
               }) | null;
@@ -48330,7 +48330,7 @@ export interface operations {
                   "max_message_size"?: number;
                   "origin"?: string;
                   "read_timeout_ms"?: number;
-                  "reconnect"?: boolean;
+                  "reconnect"?: (boolean) | null;
                   "subprotocol"?: string;
                   "write_timeout_ms"?: number;
                 }) | null;
@@ -49589,7 +49589,7 @@ export interface operations {
                 "max_message_size"?: number;
                 "origin"?: string;
                 "read_timeout_ms"?: number;
-                "reconnect"?: boolean;
+                "reconnect"?: (boolean) | null;
                 "subprotocol"?: string;
                 "write_timeout_ms"?: number;
               }) | null;
@@ -50113,7 +50113,7 @@ export interface operations {
               "max_message_size"?: number;
               "origin"?: string;
               "read_timeout_ms"?: number;
-              "reconnect"?: boolean;
+              "reconnect"?: (boolean) | null;
               "subprotocol"?: string;
               "write_timeout_ms"?: number;
             }) | null;
@@ -51128,7 +51128,7 @@ export interface operations {
                 "max_message_size"?: number;
                 "origin"?: string;
                 "read_timeout_ms"?: number;
-                "reconnect"?: boolean;
+                "reconnect"?: (boolean) | null;
                 "subprotocol"?: string;
                 "write_timeout_ms"?: number;
               }) | null;
@@ -51578,7 +51578,7 @@ export interface operations {
                   "max_message_size"?: number;
                   "origin"?: string;
                   "read_timeout_ms"?: number;
-                  "reconnect"?: boolean;
+                  "reconnect"?: (boolean) | null;
                   "subprotocol"?: string;
                   "write_timeout_ms"?: number;
                 }) | null;
@@ -52629,7 +52629,7 @@ export interface operations {
                 "max_message_size"?: number;
                 "origin"?: string;
                 "read_timeout_ms"?: number;
-                "reconnect"?: boolean;
+                "reconnect"?: (boolean) | null;
                 "subprotocol"?: string;
                 "write_timeout_ms"?: number;
               };
@@ -53739,7 +53739,7 @@ export interface operations {
                   "max_message_size"?: number;
                   "origin"?: string;
                   "read_timeout_ms"?: number;
-                  "reconnect"?: boolean;
+                  "reconnect"?: (boolean) | null;
                   "subprotocol"?: string;
                   "write_timeout_ms"?: number;
                 };
@@ -54708,7 +54708,7 @@ export interface operations {
                 "max_message_size"?: number;
                 "origin"?: string;
                 "read_timeout_ms"?: number;
-                "reconnect"?: boolean;
+                "reconnect"?: (boolean) | null;
                 "subprotocol"?: string;
                 "write_timeout_ms"?: number;
               }) | null;
@@ -55241,7 +55241,7 @@ export interface operations {
               "max_message_size"?: number;
               "origin"?: string;
               "read_timeout_ms"?: number;
-              "reconnect"?: boolean;
+              "reconnect"?: (boolean) | null;
               "subprotocol"?: string;
               "write_timeout_ms"?: number;
             }) | null;
@@ -56949,7 +56949,7 @@ export interface operations {
                   "max_message_size"?: number;
                   "origin"?: string;
                   "read_timeout_ms"?: number;
-                  "reconnect"?: boolean;
+                  "reconnect"?: (boolean) | null;
                   "subprotocol"?: string;
                   "write_timeout_ms"?: number;
                 }) | null;
@@ -62253,7 +62253,7 @@ export interface operations {
                 "max_message_size"?: number;
                 "origin"?: string;
                 "read_timeout_ms"?: number;
-                "reconnect"?: boolean;
+                "reconnect"?: (boolean) | null;
                 "subprotocol"?: string;
                 "write_timeout_ms"?: number;
               }) | null;
@@ -65468,7 +65468,7 @@ export interface operations {
                 "max_message_size"?: number;
                 "origin"?: string;
                 "read_timeout_ms"?: number;
-                "reconnect"?: boolean;
+                "reconnect"?: (boolean) | null;
                 "subprotocol"?: string;
                 "write_timeout_ms"?: number;
               }) | null;
@@ -66353,7 +66353,7 @@ export interface operations {
                   "max_message_size"?: number;
                   "origin"?: string;
                   "read_timeout_ms"?: number;
-                  "reconnect"?: boolean;
+                  "reconnect"?: (boolean) | null;
                   "subprotocol"?: string;
                   "write_timeout_ms"?: number;
                 }) | null;
@@ -67142,7 +67142,7 @@ export interface operations {
                 "max_message_size"?: number;
                 "origin"?: string;
                 "read_timeout_ms"?: number;
-                "reconnect"?: boolean;
+                "reconnect"?: (boolean) | null;
                 "subprotocol"?: string;
                 "write_timeout_ms"?: number;
               }) | null;
@@ -68027,7 +68027,7 @@ export interface operations {
                   "max_message_size"?: number;
                   "origin"?: string;
                   "read_timeout_ms"?: number;
-                  "reconnect"?: boolean;
+                  "reconnect"?: (boolean) | null;
                   "subprotocol"?: string;
                   "write_timeout_ms"?: number;
                 }) | null;
@@ -70653,7 +70653,7 @@ export interface operations {
                 "max_message_size"?: number;
                 "origin"?: string;
                 "read_timeout_ms"?: number;
-                "reconnect"?: boolean;
+                "reconnect"?: (boolean) | null;
                 "subprotocol"?: string;
                 "write_timeout_ms"?: number;
               }) | null;
@@ -71186,7 +71186,7 @@ export interface operations {
               "max_message_size"?: number;
               "origin"?: string;
               "read_timeout_ms"?: number;
-              "reconnect"?: boolean;
+              "reconnect"?: (boolean) | null;
               "subprotocol"?: string;
               "write_timeout_ms"?: number;
             }) | null;
@@ -71798,7 +71798,7 @@ export interface operations {
                   "max_message_size"?: number;
                   "origin"?: string;
                   "read_timeout_ms"?: number;
-                  "reconnect"?: boolean;
+                  "reconnect"?: (boolean) | null;
                   "subprotocol"?: string;
                   "write_timeout_ms"?: number;
                 }) | null;
@@ -72629,7 +72629,7 @@ export interface operations {
                 "max_message_size"?: number;
                 "origin"?: string;
                 "read_timeout_ms"?: number;
-                "reconnect"?: boolean;
+                "reconnect"?: (boolean) | null;
                 "subprotocol"?: string;
                 "write_timeout_ms"?: number;
               };
@@ -73406,7 +73406,7 @@ export interface operations {
                   "max_message_size"?: number;
                   "origin"?: string;
                   "read_timeout_ms"?: number;
-                  "reconnect"?: boolean;
+                  "reconnect"?: (boolean) | null;
                   "subprotocol"?: string;
                   "write_timeout_ms"?: number;
                 };
@@ -74460,7 +74460,7 @@ export interface operations {
                 "max_message_size"?: number;
                 "origin"?: string;
                 "read_timeout_ms"?: number;
-                "reconnect"?: boolean;
+                "reconnect"?: (boolean) | null;
                 "subprotocol"?: string;
                 "write_timeout_ms"?: number;
               };
@@ -77154,7 +77154,7 @@ export interface operations {
                   "max_message_size"?: number;
                   "origin"?: string;
                   "read_timeout_ms"?: number;
-                  "reconnect"?: boolean;
+                  "reconnect"?: (boolean) | null;
                   "subprotocol"?: string;
                   "write_timeout_ms"?: number;
                 };
@@ -92319,7 +92319,7 @@ export interface operations {
                   "max_message_size"?: number;
                   "origin"?: string;
                   "read_timeout_ms"?: number;
-                  "reconnect"?: boolean;
+                  "reconnect"?: (boolean) | null;
                   "subprotocol"?: string;
                   "write_timeout_ms"?: number;
                 }) | null;
@@ -95022,7 +95022,7 @@ export interface operations {
                   "max_message_size"?: number;
                   "origin"?: string;
                   "read_timeout_ms"?: number;
-                  "reconnect"?: boolean;
+                  "reconnect"?: (boolean) | null;
                   "subprotocol"?: string;
                   "write_timeout_ms"?: number;
                 }) | null;
@@ -96223,7 +96223,7 @@ export interface operations {
                   "max_message_size"?: number;
                   "origin"?: string;
                   "read_timeout_ms"?: number;
-                  "reconnect"?: boolean;
+                  "reconnect"?: (boolean) | null;
                   "subprotocol"?: string;
                   "write_timeout_ms"?: number;
                 }) | null;
@@ -106604,7 +106604,7 @@ export interface operations {
                 "max_message_size"?: number;
                 "origin"?: string;
                 "read_timeout_ms"?: number;
-                "reconnect"?: boolean;
+                "reconnect"?: (boolean) | null;
                 "subprotocol"?: string;
                 "write_timeout_ms"?: number;
               }) | null;
@@ -107054,7 +107054,7 @@ export interface operations {
                   "max_message_size"?: number;
                   "origin"?: string;
                   "read_timeout_ms"?: number;
-                  "reconnect"?: boolean;
+                  "reconnect"?: (boolean) | null;
                   "subprotocol"?: string;
                   "write_timeout_ms"?: number;
                 }) | null;
@@ -107723,7 +107723,7 @@ export interface operations {
                   "max_message_size"?: number;
                   "origin"?: string;
                   "read_timeout_ms"?: number;
-                  "reconnect"?: boolean;
+                  "reconnect"?: (boolean) | null;
                   "subprotocol"?: string;
                   "write_timeout_ms"?: number;
                 }) | null;
@@ -108713,7 +108713,7 @@ export interface operations {
                   "max_message_size"?: number;
                   "origin"?: string;
                   "read_timeout_ms"?: number;
-                  "reconnect"?: boolean;
+                  "reconnect"?: (boolean) | null;
                   "subprotocol"?: string;
                   "write_timeout_ms"?: number;
                 };
@@ -109461,7 +109461,7 @@ export interface operations {
                   "max_message_size"?: number;
                   "origin"?: string;
                   "read_timeout_ms"?: number;
-                  "reconnect"?: boolean;
+                  "reconnect"?: (boolean) | null;
                   "subprotocol"?: string;
                   "write_timeout_ms"?: number;
                 };
@@ -113563,7 +113563,7 @@ export interface operations {
                   "max_message_size"?: number;
                   "origin"?: string;
                   "read_timeout_ms"?: number;
-                  "reconnect"?: boolean;
+                  "reconnect"?: (boolean) | null;
                   "subprotocol"?: string;
                   "write_timeout_ms"?: number;
                 }) | null;
@@ -118867,7 +118867,7 @@ export interface operations {
                 "max_message_size"?: number;
                 "origin"?: string;
                 "read_timeout_ms"?: number;
-                "reconnect"?: boolean;
+                "reconnect"?: (boolean) | null;
                 "subprotocol"?: string;
                 "write_timeout_ms"?: number;
               }) | null;
@@ -119737,7 +119737,7 @@ export interface operations {
                 "max_message_size"?: number;
                 "origin"?: string;
                 "read_timeout_ms"?: number;
-                "reconnect"?: boolean;
+                "reconnect"?: (boolean) | null;
                 "subprotocol"?: string;
                 "write_timeout_ms"?: number;
               }) | null;
@@ -120257,7 +120257,7 @@ export interface operations {
                 "max_message_size"?: number;
                 "origin"?: string;
                 "read_timeout_ms"?: number;
-                "reconnect"?: boolean;
+                "reconnect"?: (boolean) | null;
                 "subprotocol"?: string;
                 "write_timeout_ms"?: number;
               }) | null;
@@ -120763,7 +120763,7 @@ export interface operations {
                 "max_message_size"?: number;
                 "origin"?: string;
                 "read_timeout_ms"?: number;
-                "reconnect"?: boolean;
+                "reconnect"?: (boolean) | null;
                 "subprotocol"?: string;
                 "write_timeout_ms"?: number;
               }) | null;
@@ -121269,7 +121269,7 @@ export interface operations {
                 "max_message_size"?: number;
                 "origin"?: string;
                 "read_timeout_ms"?: number;
-                "reconnect"?: boolean;
+                "reconnect"?: (boolean) | null;
                 "subprotocol"?: string;
                 "write_timeout_ms"?: number;
               }) | null;
@@ -121955,7 +121955,7 @@ export interface operations {
                   "max_message_size"?: number;
                   "origin"?: string;
                   "read_timeout_ms"?: number;
-                  "reconnect"?: boolean;
+                  "reconnect"?: (boolean) | null;
                   "subprotocol"?: string;
                   "write_timeout_ms"?: number;
                 }) | null;
@@ -122650,7 +122650,7 @@ export interface operations {
                   "max_message_size"?: number;
                   "origin"?: string;
                   "read_timeout_ms"?: number;
-                  "reconnect"?: boolean;
+                  "reconnect"?: (boolean) | null;
                   "subprotocol"?: string;
                   "write_timeout_ms"?: number;
                 }) | null;
@@ -123332,7 +123332,7 @@ export interface operations {
                   "max_message_size"?: number;
                   "origin"?: string;
                   "read_timeout_ms"?: number;
-                  "reconnect"?: boolean;
+                  "reconnect"?: (boolean) | null;
                   "subprotocol"?: string;
                   "write_timeout_ms"?: number;
                 }) | null;
@@ -126141,7 +126141,7 @@ export interface operations {
                 "max_message_size"?: number;
                 "origin"?: string;
                 "read_timeout_ms"?: number;
-                "reconnect"?: boolean;
+                "reconnect"?: (boolean) | null;
                 "subprotocol"?: string;
                 "write_timeout_ms"?: number;
               };
@@ -126890,7 +126890,7 @@ export interface operations {
                   "max_message_size"?: number;
                   "origin"?: string;
                   "read_timeout_ms"?: number;
-                  "reconnect"?: boolean;
+                  "reconnect"?: (boolean) | null;
                   "subprotocol"?: string;
                   "write_timeout_ms"?: number;
                 };
@@ -132372,7 +132372,7 @@ export interface operations {
                     "max_message_size"?: number;
                     "origin"?: string;
                     "read_timeout_ms"?: number;
-                    "reconnect"?: boolean;
+                    "reconnect"?: (boolean) | null;
                     "subprotocol"?: string;
                     "write_timeout_ms"?: number;
                   };
@@ -141864,7 +141864,7 @@ export interface operations {
                   "max_message_size"?: number;
                   "origin"?: string;
                   "read_timeout_ms"?: number;
-                  "reconnect"?: boolean;
+                  "reconnect"?: (boolean) | null;
                   "subprotocol"?: string;
                   "write_timeout_ms"?: number;
                 }) | null;
@@ -147168,7 +147168,7 @@ export interface operations {
                 "max_message_size"?: number;
                 "origin"?: string;
                 "read_timeout_ms"?: number;
-                "reconnect"?: boolean;
+                "reconnect"?: (boolean) | null;
                 "subprotocol"?: string;
                 "write_timeout_ms"?: number;
               }) | null;
@@ -148307,7 +148307,7 @@ export interface operations {
               "max_message_size"?: number;
               "origin"?: string;
               "read_timeout_ms"?: number;
-              "reconnect"?: boolean;
+              "reconnect"?: (boolean) | null;
               "subprotocol"?: string;
               "write_timeout_ms"?: number;
             }) | null;
@@ -150518,7 +150518,7 @@ export interface operations {
                   "max_message_size"?: number;
                   "origin"?: string;
                   "read_timeout_ms"?: number;
-                  "reconnect"?: boolean;
+                  "reconnect"?: (boolean) | null;
                   "subprotocol"?: string;
                   "write_timeout_ms"?: number;
                 };
@@ -151568,7 +151568,7 @@ export interface operations {
                 "max_message_size"?: number;
                 "origin"?: string;
                 "read_timeout_ms"?: number;
-                "reconnect"?: boolean;
+                "reconnect"?: (boolean) | null;
                 "subprotocol"?: string;
                 "write_timeout_ms"?: number;
               };
@@ -152325,7 +152325,7 @@ export interface operations {
                   "max_message_size"?: number;
                   "origin"?: string;
                   "read_timeout_ms"?: number;
-                  "reconnect"?: boolean;
+                  "reconnect"?: (boolean) | null;
                   "subprotocol"?: string;
                   "write_timeout_ms"?: number;
                 };
@@ -153151,7 +153151,7 @@ export interface operations {
                   "max_message_size"?: number;
                   "origin"?: string;
                   "read_timeout_ms"?: number;
-                  "reconnect"?: boolean;
+                  "reconnect"?: (boolean) | null;
                   "subprotocol"?: string;
                   "write_timeout_ms"?: number;
                 };
@@ -154227,7 +154227,7 @@ export interface operations {
                   "max_message_size"?: number;
                   "origin"?: string;
                   "read_timeout_ms"?: number;
-                  "reconnect"?: boolean;
+                  "reconnect"?: (boolean) | null;
                   "subprotocol"?: string;
                   "write_timeout_ms"?: number;
                 };
@@ -154971,7 +154971,7 @@ export interface operations {
                   "max_message_size"?: number;
                   "origin"?: string;
                   "read_timeout_ms"?: number;
-                  "reconnect"?: boolean;
+                  "reconnect"?: (boolean) | null;
                   "subprotocol"?: string;
                   "write_timeout_ms"?: number;
                 };
@@ -155678,7 +155678,7 @@ export interface operations {
                   "max_message_size"?: number;
                   "origin"?: string;
                   "read_timeout_ms"?: number;
-                  "reconnect"?: boolean;
+                  "reconnect"?: (boolean) | null;
                   "subprotocol"?: string;
                   "write_timeout_ms"?: number;
                 };
@@ -156288,7 +156288,7 @@ export interface operations {
                   "max_message_size"?: number;
                   "origin"?: string;
                   "read_timeout_ms"?: number;
-                  "reconnect"?: boolean;
+                  "reconnect"?: (boolean) | null;
                   "subprotocol"?: string;
                   "write_timeout_ms"?: number;
                 };
@@ -157383,7 +157383,7 @@ export interface operations {
                   "max_message_size"?: number;
                   "origin"?: string;
                   "read_timeout_ms"?: number;
-                  "reconnect"?: boolean;
+                  "reconnect"?: (boolean) | null;
                   "subprotocol"?: string;
                   "write_timeout_ms"?: number;
                 };
@@ -158125,7 +158125,7 @@ export interface operations {
                   "max_message_size"?: number;
                   "origin"?: string;
                   "read_timeout_ms"?: number;
-                  "reconnect"?: boolean;
+                  "reconnect"?: (boolean) | null;
                   "subprotocol"?: string;
                   "write_timeout_ms"?: number;
                 };
@@ -160610,7 +160610,7 @@ export interface operations {
                 "max_message_size"?: number;
                 "origin"?: string;
                 "read_timeout_ms"?: number;
-                "reconnect"?: boolean;
+                "reconnect"?: (boolean) | null;
                 "subprotocol"?: string;
                 "write_timeout_ms"?: number;
               };
@@ -161358,7 +161358,7 @@ export interface operations {
                   "max_message_size"?: number;
                   "origin"?: string;
                   "read_timeout_ms"?: number;
-                  "reconnect"?: boolean;
+                  "reconnect"?: (boolean) | null;
                   "subprotocol"?: string;
                   "write_timeout_ms"?: number;
                 };
@@ -162099,7 +162099,7 @@ export interface operations {
                   "max_message_size"?: number;
                   "origin"?: string;
                   "read_timeout_ms"?: number;
-                  "reconnect"?: boolean;
+                  "reconnect"?: (boolean) | null;
                   "subprotocol"?: string;
                   "write_timeout_ms"?: number;
                 };
@@ -165397,7 +165397,7 @@ export interface operations {
                   "max_message_size"?: number;
                   "origin"?: string;
                   "read_timeout_ms"?: number;
-                  "reconnect"?: boolean;
+                  "reconnect"?: (boolean) | null;
                   "subprotocol"?: string;
                   "write_timeout_ms"?: number;
                 }) | null;
@@ -168288,7 +168288,7 @@ export interface operations {
                   "max_message_size"?: number;
                   "origin"?: string;
                   "read_timeout_ms"?: number;
-                  "reconnect"?: boolean;
+                  "reconnect"?: (boolean) | null;
                   "subprotocol"?: string;
                   "write_timeout_ms"?: number;
                 }) | null;
@@ -171179,7 +171179,7 @@ export interface operations {
                   "max_message_size"?: number;
                   "origin"?: string;
                   "read_timeout_ms"?: number;
-                  "reconnect"?: boolean;
+                  "reconnect"?: (boolean) | null;
                   "subprotocol"?: string;
                   "write_timeout_ms"?: number;
                 }) | null;
@@ -174070,7 +174070,7 @@ export interface operations {
                   "max_message_size"?: number;
                   "origin"?: string;
                   "read_timeout_ms"?: number;
-                  "reconnect"?: boolean;
+                  "reconnect"?: (boolean) | null;
                   "subprotocol"?: string;
                   "write_timeout_ms"?: number;
                 }) | null;
@@ -176961,7 +176961,7 @@ export interface operations {
                   "max_message_size"?: number;
                   "origin"?: string;
                   "read_timeout_ms"?: number;
-                  "reconnect"?: boolean;
+                  "reconnect"?: (boolean) | null;
                   "subprotocol"?: string;
                   "write_timeout_ms"?: number;
                 }) | null;
@@ -177800,7 +177800,7 @@ export interface operations {
               "max_message_size"?: number;
               "origin"?: string;
               "read_timeout_ms"?: number;
-              "reconnect"?: boolean;
+              "reconnect"?: (boolean) | null;
               "subprotocol"?: string;
               "write_timeout_ms"?: number;
             }) | null;
@@ -178266,7 +178266,7 @@ export interface operations {
                 "max_message_size"?: number;
                 "origin"?: string;
                 "read_timeout_ms"?: number;
-                "reconnect"?: boolean;
+                "reconnect"?: (boolean) | null;
                 "subprotocol"?: string;
                 "write_timeout_ms"?: number;
               };
@@ -179160,7 +179160,7 @@ export interface operations {
               "max_message_size"?: number;
               "origin"?: string;
               "read_timeout_ms"?: number;
-              "reconnect"?: boolean;
+              "reconnect"?: (boolean) | null;
               "subprotocol"?: string;
               "write_timeout_ms"?: number;
             }) | null;
@@ -179626,7 +179626,7 @@ export interface operations {
                 "max_message_size"?: number;
                 "origin"?: string;
                 "read_timeout_ms"?: number;
-                "reconnect"?: boolean;
+                "reconnect"?: (boolean) | null;
                 "subprotocol"?: string;
                 "write_timeout_ms"?: number;
               };
@@ -181736,7 +181736,7 @@ export interface operations {
                   "max_message_size"?: number;
                   "origin"?: string;
                   "read_timeout_ms"?: number;
-                  "reconnect"?: boolean;
+                  "reconnect"?: (boolean) | null;
                   "subprotocol"?: string;
                   "write_timeout_ms"?: number;
                 }) | null;
@@ -187040,7 +187040,7 @@ export interface operations {
                 "max_message_size"?: number;
                 "origin"?: string;
                 "read_timeout_ms"?: number;
-                "reconnect"?: boolean;
+                "reconnect"?: (boolean) | null;
                 "subprotocol"?: string;
                 "write_timeout_ms"?: number;
               }) | null;
@@ -190423,7 +190423,7 @@ export interface operations {
                 "max_message_size"?: number;
                 "origin"?: string;
                 "read_timeout_ms"?: number;
-                "reconnect"?: boolean;
+                "reconnect"?: (boolean) | null;
                 "subprotocol"?: string;
                 "write_timeout_ms"?: number;
               };
@@ -192154,7 +192154,7 @@ export interface operations {
                   "max_message_size"?: number;
                   "origin"?: string;
                   "read_timeout_ms"?: number;
-                  "reconnect"?: boolean;
+                  "reconnect"?: (boolean) | null;
                   "subprotocol"?: string;
                   "write_timeout_ms"?: number;
                 }) | null;
@@ -192620,7 +192620,7 @@ export interface operations {
                 "max_message_size"?: number;
                 "origin"?: string;
                 "read_timeout_ms"?: number;
-                "reconnect"?: boolean;
+                "reconnect"?: (boolean) | null;
                 "subprotocol"?: string;
                 "write_timeout_ms"?: number;
               };
@@ -193296,7 +193296,7 @@ export interface operations {
                 "max_message_size"?: number;
                 "origin"?: string;
                 "read_timeout_ms"?: number;
-                "reconnect"?: boolean;
+                "reconnect"?: (boolean) | null;
                 "subprotocol"?: string;
                 "write_timeout_ms"?: number;
               };
@@ -195411,7 +195411,7 @@ export interface operations {
                   "max_message_size"?: number;
                   "origin"?: string;
                   "read_timeout_ms"?: number;
-                  "reconnect"?: boolean;
+                  "reconnect"?: (boolean) | null;
                   "subprotocol"?: string;
                   "write_timeout_ms"?: number;
                 }) | null;
@@ -196219,7 +196219,7 @@ export interface operations {
                 "max_message_size"?: number;
                 "origin"?: string;
                 "read_timeout_ms"?: number;
-                "reconnect"?: boolean;
+                "reconnect"?: (boolean) | null;
                 "subprotocol"?: string;
                 "write_timeout_ms"?: number;
               };
@@ -197847,7 +197847,7 @@ export interface operations {
                 "max_message_size"?: number;
                 "origin"?: string;
                 "read_timeout_ms"?: number;
-                "reconnect"?: boolean;
+                "reconnect"?: (boolean) | null;
                 "subprotocol"?: string;
                 "write_timeout_ms"?: number;
               };
@@ -199631,7 +199631,7 @@ export interface operations {
               "max_message_size"?: number;
               "origin"?: string;
               "read_timeout_ms"?: number;
-              "reconnect"?: boolean;
+              "reconnect"?: (boolean) | null;
               "subprotocol"?: string;
               "write_timeout_ms"?: number;
             }) | null;
@@ -200117,7 +200117,7 @@ export interface operations {
                 "max_message_size"?: number;
                 "origin"?: string;
                 "read_timeout_ms"?: number;
-                "reconnect"?: boolean;
+                "reconnect"?: (boolean) | null;
                 "subprotocol"?: string;
                 "write_timeout_ms"?: number;
               };
@@ -201882,7 +201882,7 @@ export interface operations {
               "max_message_size"?: number;
               "origin"?: string;
               "read_timeout_ms"?: number;
-              "reconnect"?: boolean;
+              "reconnect"?: (boolean) | null;
               "subprotocol"?: string;
               "write_timeout_ms"?: number;
             }) | null;
@@ -202368,7 +202368,7 @@ export interface operations {
                 "max_message_size"?: number;
                 "origin"?: string;
                 "read_timeout_ms"?: number;
-                "reconnect"?: boolean;
+                "reconnect"?: (boolean) | null;
                 "subprotocol"?: string;
                 "write_timeout_ms"?: number;
               };
@@ -204129,7 +204129,7 @@ export interface operations {
               "max_message_size"?: number;
               "origin"?: string;
               "read_timeout_ms"?: number;
-              "reconnect"?: boolean;
+              "reconnect"?: (boolean) | null;
               "subprotocol"?: string;
               "write_timeout_ms"?: number;
             }) | null;
@@ -204615,7 +204615,7 @@ export interface operations {
                 "max_message_size"?: number;
                 "origin"?: string;
                 "read_timeout_ms"?: number;
-                "reconnect"?: boolean;
+                "reconnect"?: (boolean) | null;
                 "subprotocol"?: string;
                 "write_timeout_ms"?: number;
               };
@@ -206380,7 +206380,7 @@ export interface operations {
               "max_message_size"?: number;
               "origin"?: string;
               "read_timeout_ms"?: number;
-              "reconnect"?: boolean;
+              "reconnect"?: (boolean) | null;
               "subprotocol"?: string;
               "write_timeout_ms"?: number;
             }) | null;
@@ -206866,7 +206866,7 @@ export interface operations {
                 "max_message_size"?: number;
                 "origin"?: string;
                 "read_timeout_ms"?: number;
-                "reconnect"?: boolean;
+                "reconnect"?: (boolean) | null;
                 "subprotocol"?: string;
                 "write_timeout_ms"?: number;
               };
@@ -214795,7 +214795,7 @@ export interface operations {
                   "max_message_size"?: number;
                   "origin"?: string;
                   "read_timeout_ms"?: number;
-                  "reconnect"?: boolean;
+                  "reconnect"?: (boolean) | null;
                   "subprotocol"?: string;
                   "write_timeout_ms"?: number;
                 }) | null;
@@ -220099,7 +220099,7 @@ export interface operations {
                 "max_message_size"?: number;
                 "origin"?: string;
                 "read_timeout_ms"?: number;
-                "reconnect"?: boolean;
+                "reconnect"?: (boolean) | null;
                 "subprotocol"?: string;
                 "write_timeout_ms"?: number;
               }) | null;
@@ -221057,7 +221057,7 @@ export interface operations {
                 "max_message_size"?: number;
                 "origin"?: string;
                 "read_timeout_ms"?: number;
-                "reconnect"?: boolean;
+                "reconnect"?: (boolean) | null;
                 "subprotocol"?: string;
                 "write_timeout_ms"?: number;
               };
@@ -221812,7 +221812,7 @@ export interface operations {
                   "max_message_size"?: number;
                   "origin"?: string;
                   "read_timeout_ms"?: number;
-                  "reconnect"?: boolean;
+                  "reconnect"?: (boolean) | null;
                   "subprotocol"?: string;
                   "write_timeout_ms"?: number;
                 };
@@ -225830,7 +225830,7 @@ export interface operations {
                 "max_message_size"?: number;
                 "origin"?: string;
                 "read_timeout_ms"?: number;
-                "reconnect"?: boolean;
+                "reconnect"?: (boolean) | null;
                 "subprotocol"?: string;
                 "write_timeout_ms"?: number;
               }) | null;
@@ -226354,7 +226354,7 @@ export interface operations {
               "max_message_size"?: number;
               "origin"?: string;
               "read_timeout_ms"?: number;
-              "reconnect"?: boolean;
+              "reconnect"?: (boolean) | null;
               "subprotocol"?: string;
               "write_timeout_ms"?: number;
             }) | null;
@@ -227367,7 +227367,7 @@ export interface operations {
                 "max_message_size"?: number;
                 "origin"?: string;
                 "read_timeout_ms"?: number;
-                "reconnect"?: boolean;
+                "reconnect"?: (boolean) | null;
                 "subprotocol"?: string;
                 "write_timeout_ms"?: number;
               }) | null;
@@ -227817,7 +227817,7 @@ export interface operations {
                   "max_message_size"?: number;
                   "origin"?: string;
                   "read_timeout_ms"?: number;
-                  "reconnect"?: boolean;
+                  "reconnect"?: (boolean) | null;
                   "subprotocol"?: string;
                   "write_timeout_ms"?: number;
                 }) | null;
@@ -229015,7 +229015,7 @@ export interface operations {
                 "max_message_size"?: number;
                 "origin"?: string;
                 "read_timeout_ms"?: number;
-                "reconnect"?: boolean;
+                "reconnect"?: (boolean) | null;
                 "subprotocol"?: string;
                 "write_timeout_ms"?: number;
               };
@@ -230122,7 +230122,7 @@ export interface operations {
                   "max_message_size"?: number;
                   "origin"?: string;
                   "read_timeout_ms"?: number;
-                  "reconnect"?: boolean;
+                  "reconnect"?: (boolean) | null;
                   "subprotocol"?: string;
                   "write_timeout_ms"?: number;
                 };
@@ -234929,7 +234929,7 @@ export interface operations {
               "max_message_size"?: number;
               "origin"?: string;
               "read_timeout_ms"?: number;
-              "reconnect"?: boolean;
+              "reconnect"?: (boolean) | null;
               "subprotocol"?: string;
               "write_timeout_ms"?: number;
             }) | null;
@@ -235446,7 +235446,7 @@ export interface operations {
                 "max_message_size"?: number;
                 "origin"?: string;
                 "read_timeout_ms"?: number;
-                "reconnect"?: boolean;
+                "reconnect"?: (boolean) | null;
                 "subprotocol"?: string;
                 "write_timeout_ms"?: number;
               }) | null;
@@ -236421,7 +236421,7 @@ export interface operations {
                 "max_message_size"?: number;
                 "origin"?: string;
                 "read_timeout_ms"?: number;
-                "reconnect"?: boolean;
+                "reconnect"?: (boolean) | null;
                 "subprotocol"?: string;
                 "write_timeout_ms"?: number;
               };
@@ -237591,7 +237591,7 @@ export interface operations {
                 "max_message_size"?: number;
                 "origin"?: string;
                 "read_timeout_ms"?: number;
-                "reconnect"?: boolean;
+                "reconnect"?: (boolean) | null;
                 "subprotocol"?: string;
                 "write_timeout_ms"?: number;
               }) | null;
@@ -238115,7 +238115,7 @@ export interface operations {
               "max_message_size"?: number;
               "origin"?: string;
               "read_timeout_ms"?: number;
-              "reconnect"?: boolean;
+              "reconnect"?: (boolean) | null;
               "subprotocol"?: string;
               "write_timeout_ms"?: number;
             }) | null;
@@ -239138,7 +239138,7 @@ export interface operations {
                 "max_message_size"?: number;
                 "origin"?: string;
                 "read_timeout_ms"?: number;
-                "reconnect"?: boolean;
+                "reconnect"?: (boolean) | null;
                 "subprotocol"?: string;
                 "write_timeout_ms"?: number;
               };
