@@ -488,7 +488,7 @@ export function ImportedRuntimeParityReview({ controller, onOpenRuntimeSettings 
 
       {importSummary.runtimeSettingsParity.length > 0 && (
         <div className="import-correlation-section">
-          <h4>Runtime Settings Parity</h4>
+          <h4>Runtime settings parity</h4>
           <p>These imported source runtime settings were classified against APEX Load&apos;s code-owned support matrix.</p>
           <div className="import-correlation-list">
             {importSummary.runtimeSettingsParity.map(entry => (

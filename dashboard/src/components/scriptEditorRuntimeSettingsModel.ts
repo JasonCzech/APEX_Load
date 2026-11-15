@@ -24,7 +24,8 @@ import {
   debugContainerKind,
 } from './scriptEditorWorkbench'
 import { createKafkaDraft } from './scriptDraftFactories'
-import { formatMillisecondsAsSecondsLabel } from './runtimeTiming'
+import { effectiveThinkTimeLabel } from './runtimeWorkspaceModel'
+import { formatLogLevel } from './runtimeSettingsModel'
 import { effectiveHttpProxyMode } from './proxyCredentialSecrets'
 import {
   EMPTY_ACTION,
@@ -311,18 +312,9 @@ export function buildScriptRuntimeSummary(script: Pick<ScriptDefinition, 'config
     : httpProxyMode === 'pac' ? 'PAC script' : httpProxyMode === 'custom' && script.config.http?.proxy?.url
       ? 'Proxy configured'
       : 'Default'
-  const thinkTimeDist = script.config.think_time?.distribution
-  const effectiveThinkType =
-    script.config.think_time?.type === 'exponential' || thinkTimeDist === 'exponential'
-      ? 'exponential'
-      : script.config.think_time?.type
-  const thinkTimeLabel = script.config.think_time?.ignore
-    ? 'Disabled'
-    : effectiveThinkType === 'random_percentage'
-      ? `${script.config.think_time?.min_percent ?? 0}–${script.config.think_time?.max_percent ?? 0}% of recorded think time`
-    : effectiveThinkType === 'recorded'
-      ? 'Replay recorded think time'
-      : `${effectiveThinkType || 'fixed'} / ${formatMillisecondsAsSecondsLabel(script.config.think_time?.mean_ms)}`
+  // Worded like every other summary ("Gaussian · 3000 ms (3 s) × 1"), and
+  // "No think-time delay" for a script whose think time runs none.
+  const thinkTimeLabel = effectiveThinkTimeLabel(script.config)
   const runLogic = script.config.run_logic
   const runLogicLabel = runLogic?.global_iterations !== undefined
     ? `${runLogic.global_iterations} shared iterations`
@@ -334,7 +326,7 @@ export function buildScriptRuntimeSummary(script: Pick<ScriptDefinition, 'config
   return {
     httpProxyMode,
     httpProxySummary,
-    logLevelLabel: script.config.log?.level || 'standard',
+    logLevelLabel: formatLogLevel(script.config.log?.level || 'standard') ?? 'Standard',
     runLogicLabel,
     thinkTimeLabel,
   }

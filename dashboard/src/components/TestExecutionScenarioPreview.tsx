@@ -2,8 +2,8 @@ import LoadPlanChart from './LoadPlanChart'
 
 import { CapacityAdvisory, RuntimeSettingsOverride, ScriptShakeoutReport, TestSummary } from '../types'
 import { formatBrowserRuntimeSummary } from './browserRuntimeSummary'
-import { effectiveRuntimeSection, resolveRuntimeRowsValue, runtimeBrowserSettings, runtimeSectionSource } from './runtimeSettingsModel'
-import { QueuedScenarioPreview, QueuedScenarioRow, ScenarioScriptDetail } from './testExecutionScenarioModel'
+import { effectiveRuntimeSection, isHTTPFamilyProtocol, resolveRuntimeRowsValue, runtimeBrowserSettings, runtimeSectionSource } from './runtimeSettingsModel'
+import { QueuedScenarioPreview, QueuedScenarioRow, ScenarioScriptDetail, formatGroupInitialization } from './testExecutionScenarioModel'
 import type { ScenarioSnapshotSource } from './useExecutionScenarioPreviewModel'
 import { formatTimeCompact } from '../utils/timeUtils'
 import { formatScriptHTTPVersion } from './httpVersionModel'
@@ -262,14 +262,14 @@ function formatEffectiveAutoTransactions(group: TestSummary['groups'][number], s
   const layered = formatPreviewRuntimeSetting('run_logic.auto_transactions', group, test)
   if (layered) return layered
   if (!scriptDetail) return 'Not recorded for this run'
-  return scriptDetail.script?.config?.run_logic?.auto_transactions || 'none'
+  return formatEffectiveRuntimeValue('run_logic.auto_transactions', scriptDetail.script?.config?.run_logic?.auto_transactions || 'none')
 }
 
 function formatEffectiveLogLevel(group: TestSummary['groups'][number], scriptDetail: ScenarioScriptDetail | undefined, test: TestSummary): string {
   const layered = formatPreviewRuntimeSetting('log.level', group, test)
   if (layered) return layered
   if (!scriptDetail) return 'Not recorded for this run'
-  return scriptDetail.script?.config?.log?.level || 'standard'
+  return formatEffectiveRuntimeValue('log.level', scriptDetail.script?.config?.log?.level || 'standard')
 }
 
 function formatSnapshotOnError(group: TestSummary['groups'][number], scriptDetail: ScenarioScriptDetail | undefined, test: TestSummary): string {
@@ -732,7 +732,7 @@ export default function TestExecutionScenarioPreview({
                       <span className="scenario-script-cell">{group.vusers} VUsers</span>
                       <span className="scenario-script-cell">{group.ramp_up || 'No ramp-up'}</span>
                       <span className="scenario-script-cell">{group.ramp_down || 'No ramp-down'}</span>
-                      <span className="scenario-script-cell">{group.initialization === 'at_once' ? 'At once' : 'At runtime'}</span>
+                      <span className="scenario-script-cell">{formatGroupInitialization(group.initialization) ?? 'At runtime'}</span>
                       <span className="scenario-script-actions">
                         <button
                           type="button"
@@ -780,10 +780,14 @@ export default function TestExecutionScenarioPreview({
                             <span className="scenario-script-detail-label">Snapshot on error</span>
                             <span className="scenario-script-detail-value">{formatSnapshotOnError(group, detail, test)}</span>
                           </div>
-                          <div className="scenario-script-detail-card">
-                            <span className="scenario-script-detail-label">HTTP runtime</span>
-                            <span className="scenario-script-detail-value">{formatEffectiveHTTPRuntime(group, detail, test)}</span>
-                          </div>
+                          {/* HTTP version and connections per host are HTTP replay settings: a browser
+                              group takes its transport from its browser settings, other protocols read neither. */}
+                          {isHTTPFamilyProtocol(detail?.protocol || group.protocol || 'http') && (
+                            <div className="scenario-script-detail-card">
+                              <span className="scenario-script-detail-label">HTTP runtime</span>
+                              <span className="scenario-script-detail-value">{formatEffectiveHTTPRuntime(group, detail, test)}</span>
+                            </div>
+                          )}
                         </div>
 
                         <EffectiveRuntimeSettingsView

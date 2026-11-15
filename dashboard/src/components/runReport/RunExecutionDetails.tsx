@@ -11,6 +11,7 @@ import { formatTimeLong } from '../../utils/timeUtils'
 import { EffectiveRuntimeSettingsView } from '../runtime-settings/EffectiveRuntimeSettingsView'
 import { RUN_DEFAULT_LABEL } from '../runtime-settings/runtimeValueProvenance'
 import { effectiveRuntimeGroupSources, withManifestScriptConfigs } from '../runtime-settings/effectiveRuntimeSources'
+import { formatGroupInitialization } from '../testExecutionScenarioModel'
 
 export function RunExecutionFacts({ test, report, manifest }: { test: TestSummary; report: RunArchiveReport | null; manifest?: TestRunManifest | null }) {
   const facts = executionFacts(test, report, manifest)
@@ -149,7 +150,7 @@ export default function RunExecutionDetails({ test, report, history = [], histor
             <dl className="manifest-definition-grid run-execution-group-config">
               <div className="manifest-definition"><dt>Protocol</dt><dd>{protocol || 'Not recorded'}</dd></div>
               <div className="manifest-definition"><dt>Ramp up</dt><dd>{group.ramp_up || 'Not recorded'}</dd></div>
-              <div className="manifest-definition"><dt>Initialization</dt><dd>{group.initialization || 'Not recorded'}</dd></div>
+              <div className="manifest-definition"><dt>Initialization</dt><dd>{formatGroupInitialization(group.initialization) ?? 'Not recorded'}</dd></div>
               <div className="manifest-definition"><dt>Script revision</dt><dd>{scriptRevisionText(manifestScript)}</dd></div>
             </dl>
             <EffectiveRuntimeSettingsView groups={[{ ...runtimeGroups[index], protocol }]} scenarioRow={runtimeScenarioRow} scenarioRowLabel={RUN_DEFAULT_LABEL} showGroupNames={false} headingLevel={4} showAllToggle />

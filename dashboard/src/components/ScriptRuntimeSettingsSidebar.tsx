@@ -1,6 +1,7 @@
 import type { ReactNode } from 'react'
 import type { ScriptDefinition } from '../types/scripts'
 import { formatScriptHTTPVersion } from './httpVersionModel'
+import { isHTTPFamilyProtocol, runtimeProtocolFamily } from './runtimeSettingsModel'
 import { buildScriptRuntimeSummary, formatRuntimeSettingStatusLabel } from './scriptEditorRuntimeSettingsModel'
 
 interface RuntimeParityEntry {
@@ -27,6 +28,12 @@ export function ScriptRuntimeSettingsSidebar({
 }: ScriptRuntimeSettingsSidebarProps) {
   const { httpProxySummary, logLevelLabel, runLogicLabel, thinkTimeLabel } = buildScriptRuntimeSummary(script)
   const httpVersionSummary = formatScriptHTTPVersion(script.protocol, script.config.http?.version)
+  // HTTP version and the HTTP proxy are HTTP replay settings (an unset protocol
+  // is HTTP). A browser script takes its proxy from its browser settings;
+  // other protocols read neither.
+  const httpLike = isHTTPFamilyProtocol(script.protocol?.trim() || 'http')
+  const isBrowser = runtimeProtocolFamily(script.protocol) === 'browser'
+  const browserProxySummary = script.config.browser?.proxy?.server?.trim() ? 'Browser proxy configured' : 'Default'
   return (
     <>
       <div className="utility-card">
@@ -37,8 +44,9 @@ export function ScriptRuntimeSettingsSidebar({
         <ul className="utility-list">
           <li className="utility-list-item">Think time: {thinkTimeLabel}</li>
           <li className="utility-list-item">Log level: {logLevelLabel}</li>
-          <li className="utility-list-item">HTTP version: {httpVersionSummary}</li>
-          <li className="utility-list-item">Proxy: {httpProxySummary}</li>
+          {httpLike && <li className="utility-list-item">HTTP version: {httpVersionSummary}</li>}
+          {httpLike && <li className="utility-list-item">Proxy: {httpProxySummary}</li>}
+          {isBrowser && <li className="utility-list-item">Proxy: {browserProxySummary}</li>}
         </ul>
       </div>
       {readiness}

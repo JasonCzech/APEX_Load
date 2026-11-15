@@ -127,3 +127,30 @@ describe('scenario editor browser group settings', () => {
     expect(fieldFor('browser.proxy.server')).toBeNull()
   })
 })
+
+describe('scenario editor Summary for a browser group', () => {
+  it('lists no HTTP transport row for a browser group, though the scenario defaults set HTTP proxy, TLS and a timeout', () => {
+    const scenarioDefault = { http: { proxy_mode: 'custom', tls: { min_version: '1.2' }, request_timeout_ms: 45000 }, override_fields: ['http.proxy_mode', 'http.tls.min_version', 'http.request_timeout_ms'] }
+    const render = (group: RuntimeEditorGroup) => act(() => root.render(
+      <RuntimeSettingsGroupEditor
+        groups={[group]}
+        focusedIndex={0}
+        onFocusChange={() => {}}
+        overrides={[undefined]}
+        scenarioDefault={scenarioDefault as never}
+        onChange={() => {}}
+        onApplyToGroups={() => {}}
+      />,
+    ))
+    const summaryLabels = () => Array.from(container.querySelectorAll('.runtime-override-row > td:first-child')).map(cell => cell.textContent)
+
+    render(BROWSER_GROUP)
+    openRuntimeView(container, 'summary')
+    expect(summaryLabels()).not.toContain('HTTP transport')
+    expect(container.textContent).not.toContain('45000 ms (45 s) timeout')
+
+    render(HTTP_GROUP)
+    openRuntimeView(container, 'summary')
+    expect(summaryLabels()).toContain('HTTP transport')
+  })
+})

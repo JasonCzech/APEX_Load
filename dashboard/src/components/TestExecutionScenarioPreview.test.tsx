@@ -1104,6 +1104,29 @@ describe('TestExecutionScenarioPreview', () => {
     }
   })
 
+  it('shows the HTTP runtime card only for HTTP replay groups', async () => {
+    const runRow = { http: { version: '2', max_conns_per_host: 12 }, override_fields: ['http.version', 'http.max_conns_per_host'] }
+    for (const protocol of ['browser', 'kafka']) {
+      const group = { name: 'Shop', script_id: 'script-1', script_name: 'Shop', protocol, vusers: 1 }
+      await renderPreview({ groups: [group], runtime_settings: runRow }, { id: 'script-1', name: 'Shop', protocol, script: { config: { base_url: '' }, actions: [] } })
+      expect(detailCard('HTTP runtime'), protocol).toBeUndefined()
+      expect(container.textContent, protocol).not.toContain('conns/host')
+    }
+    const group = { name: 'Api', script_id: 'script-2', script_name: 'Api', protocol: 'http/2', vusers: 1 }
+    await renderPreview({ groups: [group], runtime_settings: runRow }, { id: 'script-2', name: 'Api', protocol: 'http/2', script: { config: { base_url: '' }, actions: [] } })
+    expect(detailCard('HTTP runtime')).toBe('HTTP/2 required (no fallback) · 12 conns/host (run default)')
+  })
+
+  it('names the script\'s auto transactions and log level by their option labels', async () => {
+    const group = { name: 'Api', script_id: 'script-1', script_name: 'Api', protocol: 'http', vusers: 1 }
+    await renderPreview({ groups: [group] }, { id: 'script-1', name: 'Api', protocol: 'http', script: { config: { base_url: '', run_logic: { auto_transactions: 'per_action' }, log: { level: 'extended' } }, actions: [] } })
+    expect(detailCard('Auto transactions')).toBe('Per action')
+    expect(detailCard('Log level')).toBe('Extended')
+    await renderPreview({ groups: [{ ...group, name: 'Bare' }] }, { id: 'script-1', name: 'Api', protocol: 'http', script: { config: { base_url: '' }, actions: [] } })
+    expect(detailCard('Auto transactions')).toBe('None')
+    expect(detailCard('Log level')).toBe('Standard')
+  })
+
   it('prints no defaulted think time or HTTP value for a partial row when the script is not loaded', async () => {
     const group = {
       name: 'Checkout', script_id: 'script-1', script_name: 'Checkout', protocol: 'http', vusers: 1,

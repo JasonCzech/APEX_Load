@@ -420,6 +420,28 @@ describe('ScriptRuntimeSettingsView Java Vuser settings', () => {
     expect(Array.from(select.options).filter(option => !option.disabled).map(option => option.value)).toEqual(['', '1.1', '2', 'auto+h3', '3'])
   })
 
+  it('summarizes think time and log level like the other summaries and lists HTTP rows only for HTTP replay scripts', () => {
+    const summaryText = (script: ScriptDefinition) => {
+      act(() => root.render(<ScriptRuntimeSettingsSidebar script={script} parityEntries={[]} readiness={null} />))
+      return Array.from(container.querySelectorAll('.utility-list-item')).map(item => item.textContent)
+    }
+    const http = summaryText({ name: 'Api', version: '1', protocol: 'http', config: { base_url: '', think_time: { type: 'gaussian', mean_ms: 3000 }, log: { level: 'extended' } }, actions: [] } as ScriptDefinition)
+    expect(http).toContain('Think time: Gaussian · 3000 ms (3 s) × 1')
+    expect(http).toContain('Log level: Extended')
+    expect(http.some(item => item?.startsWith('HTTP version:'))).toBe(true)
+    expect(http).toContain('Proxy: Default')
+
+    const browser = summaryText({ name: 'Shop', version: '1', protocol: 'browser', config: { base_url: '', browser: { proxy: { server: 'http://proxy:3128' } } }, actions: [] } as ScriptDefinition)
+    expect(browser).toContain('Think time: No think-time delay')
+    expect(browser).toContain('Log level: Standard')
+    expect(browser.some(item => item?.startsWith('HTTP version:'))).toBe(false)
+    expect(browser).toEqual(expect.arrayContaining(['Proxy: Browser proxy configured']))
+    expect(browser).not.toContain('Proxy: Default')
+
+    const kafka = summaryText({ name: 'Orders', version: '1', protocol: 'kafka', config: { base_url: '' }, actions: [] } as ScriptDefinition)
+    expect(kafka.some(item => item?.startsWith('HTTP version:') || item?.startsWith('Proxy:'))).toBe(false)
+  })
+
   it.each([null, 'auto', '1.0', 2, {}, []].map(value => ({ value })))('retains malformed global $value visibly until an intentional edit', ({ value }) => {
     const onUpdateField = vi.fn()
     const script = { name: 'Malformed version', version: '1', protocol: 'http/2', config: { base_url: '', http: { version: value, max_conns_per_host: 7, vendor_extension: { keep: true } } }, actions: [] } as unknown as ScriptDefinition
