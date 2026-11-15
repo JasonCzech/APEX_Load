@@ -1,4 +1,6 @@
+import type { BrowserReplayReport } from '../types/replay'
 import type { ScriptConfig, ThinkTimeConfig } from '../types/scripts'
+import type { DebugRunRecord } from './debuggerExperience'
 import { formatOverrideValue } from './runtime-settings/scenarioOverrideValues'
 import { effectiveRuntimeSection, isFieldOverridden } from './runtimeSettingsModel'
 import { formatPacingTiming } from './runtimeTiming'
@@ -145,4 +147,13 @@ export function debugThinkTimeLabel(layers: DebugRunConfigurationLayers, ignored
   const label = effectiveThinkTimeLabel({ ...layers.script, think_time: thinkTime })
   const marked = isFieldOverridden(session, 'think_time') ? `${label}${SESSION_OVERRIDE_MARK}` : label
   return ignored ? `Ignored for debug (${marked})` : marked
+}
+
+/**
+ * The configuration block a run comparison shows. sessionOverridePaths names
+ * the runtime paths the session overrode (header names included), never their
+ * values: a session credential may be a literal.
+ */
+export function debugRunConfiguration(record: Omit<DebugRunRecord, 'report'> | null | undefined, report: BrowserReplayReport) {
+  return { target: record?.target, failurePolicy: record?.failurePolicy, capture: record?.options.capture, ignoreThinkTime: record?.options.ignoreThinkTime, networkTrace: record ? record.options.networkTrace !== false : undefined, iterations: record ? record.iterations ?? 1 : undefined, sessionOverridePaths: record ? sessionOverridePaths(record.options.runtimeOverrides) : undefined, inputs: record?.inputs, runtime: report.runtime_profile }
 }

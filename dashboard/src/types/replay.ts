@@ -518,6 +518,8 @@ export interface ScriptDebugSession {
   group: string
   protocol: string
   log_level: ScriptDebugLogLevel
+  /** The runtime override paths the session applied (names only, never values). */
+  runtime_override_fields?: string[]
   runtime_profile?: ReplayRuntimeProfile
   preflight?: ReplayPreflight
   started_at?: string

@@ -46,17 +46,21 @@ describe('debug session overrides model', () => {
   })
 
   it('refuses the paths Debug options own and the pacing the debugger skips', () => {
-    for (const path of [...Object.keys(DEBUG_OPTION_OWNED_PATHS), 'log', 'think_time', 'error_handling', 'run_logic', 'pacing.type', 'pacing', 'iterations', 'log_level']) {
+    for (const path of [...Object.keys(DEBUG_OPTION_OWNED_PATHS), 'think_time', 'error_handling', 'run_logic', 'pacing.type', 'pacing', 'iterations']) {
       expect(isDebugSessionOverridablePath(path)).toBe(false)
       expect(setSessionOverride(undefined, path, 'x')).toBeUndefined()
     }
     expect(isDebugSessionOverridablePath('log.max_response_bytes')).toBe(true)
+    // The debugger's Log level option filters the debugger log only, so the
+    // script's VUser log level is a session override like any other.
+    expect(isDebugSessionOverridablePath('log.level')).toBe(true)
+    expect(sessionRuntimeOverrides(setSessionOverride(undefined, 'log.level', 'extended'))).toEqual({ log: { level: 'extended' }, override_fields: ['log.level'] })
     expect(isDebugSessionOverridablePath('think_time.mean_ms')).toBe(true)
   })
 
   it('never sends an owned path even when a draft carries one', () => {
-    // A draft built outside the session editor (a profile, an old state) with log.level.
-    const tainted = setOverrideField(setOverrideField(undefined, 'log.level', 'debug'), 'base_url', 'https://other.example.test')
+    // A draft built outside the session editor (a profile, an old state) with an owned path.
+    const tainted = setOverrideField(setOverrideField(undefined, 'error_handling.continue_on_error', false), 'base_url', 'https://other.example.test')
     expect(sessionRuntimeOverrides(tainted)).toEqual({ base_url: 'https://other.example.test', override_fields: ['base_url'] })
     expect(sessionOverrideCount(tainted)).toBe(1)
   })
@@ -255,6 +259,22 @@ describe('session override fields', () => {
     expect(debugOverrideFieldsFor('transport_connections', 'browser')).toEqual([])
     expect(debugOverrideFieldsFor('target_identity', 'browser').map(field => field.path)).toEqual(['base_url'])
     expect(debugOverrideFieldsFor('security_proxy_auth', 'soap').map(field => field.path)).toContain('soap.ws_security.username_token.password')
+  })
+
+  it('offers the VUser log level with the catalog levels', () => {
+    const level = debugOverrideFieldsFor('errors_logging_diagnostics', 'http').find(field => field.path === 'log.level')
+    expect(level?.options?.map(option => option.value)).toEqual(['disabled', 'standard', 'extended'])
+  })
+
+  it('agrees on which fields render for a padded or upper-case protocol name', () => {
+    for (const protocol of [' SOAP ', 'SOAP', 'HTTP/2', ' http ']) {
+      let draft: ReturnType<typeof setSessionOverride>
+      for (const field of DEBUG_OVERRIDE_FIELDS) {
+        if (debugOverrideFieldsFor(field.group, protocol).some(rendered => rendered.path === field.path)) draft = setSessionOverride(draft, field.path, 1)
+      }
+      expect(draft, protocol).toBeDefined()
+      expect(unrenderedSessionOverrides(draft, protocol), protocol).toEqual([])
+    }
   })
 
   it('offers a PAC script URL beside the PAC script proxy mode, so a PAC override can pass validation', () => {

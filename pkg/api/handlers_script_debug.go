@@ -76,7 +76,7 @@ type ScriptDebugStartResponse struct {
 
 // maxScriptDebugIterations bounds the action-phase iterations one debug or
 // replay session may run.
-const maxScriptDebugIterations = 100
+const maxScriptDebugIterations = engine.MaxReplayIterations
 
 var scriptDebugIterationsError = fmt.Sprintf("iterations must be between 1 and %d (0 or omitted runs one iteration)", maxScriptDebugIterations)
 
@@ -275,10 +275,14 @@ func (s *Server) handleStartScriptDebugRequest(w http.ResponseWriter, r *http.Re
 		return
 	}
 	script = applyScriptDebugOverrides(script, &req)
-	if req.Iterations < 0 || req.Iterations > maxScriptDebugIterations {
-		writeError(w, http.StatusBadRequest, scriptDebugIterationsError)
+	iterations, err := replayIterations(script, req.RuntimeOverrides, req.Iterations)
+	if err != nil {
+		writeError(w, http.StatusBadRequest, err.Error())
 		return
 	}
+	req.Iterations = iterations
+	ignoreThinkTime := replayIgnoreThinkTime(script, req.RuntimeOverrides, req.IgnoreThinkTime)
+	req.IgnoreThinkTime = &ignoreThinkTime
 	preparedExec, ok := s.prepareReplayOrDebugExecution(r.Context(), w, replayExecutionPrepOptions{
 		ScriptID:               id,
 		Script:                 script,
@@ -321,7 +325,7 @@ func (s *Server) handleStartScriptDebugRequest(w http.ResponseWriter, r *http.Re
 		writeError(w, http.StatusInternalServerError, "failed to start script debug session: "+err.Error())
 		return
 	}
-	s.recordAuditEvent(r, "script_debug.session.start", "success", "script_debug_session", session.ID, session.ProjectID, map[string]any{"script_id": session.ScriptID, "script_name": script.Name, "status": session.Status, "start_paused": req.StartPaused, "log_level": session.LogLevel})
+	s.recordAuditEvent(r, "script_debug.session.start", "success", "script_debug_session", session.ID, session.ProjectID, map[string]any{"script_id": session.ScriptID, "script_name": script.Name, "status": session.Status, "start_paused": req.StartPaused, "log_level": session.LogLevel, "runtime_override_fields": session.RuntimeOverrideFields})
 	writeJSON(w, http.StatusOK, ScriptDebugStartResponse{
 		ScriptID:        id,
 		ReplaySessionID: session.ID,
@@ -359,7 +363,11 @@ func applyScriptDebugOverrides(script *dsl.Script, req *ScriptDebugStartRequest)
 	}
 	origScript := script
 	script = applyBrowserReplayOverrides(script, BrowserReplayStartRequest{Browser: req.Browser})
-	needsClone := req.ContinueOnError != nil || strings.TrimSpace(req.LogLevel) != "" || req.Iterations > 0
+	// The debugger log level (req.LogLevel: error..trace) filters the
+	// debugger's own log; it is not the script's config.log.level
+	// (disabled/standard/extended), which only the VUser logger reads, so it
+	// never touches the script.
+	needsClone := req.ContinueOnError != nil || req.Iterations > 0
 	if needsClone {
 		cloned := cloneScriptDefinition(script)
 		if cloned != nil {
@@ -369,19 +377,8 @@ func applyScriptDebugOverrides(script *dsl.Script, req *ScriptDebugStartRequest)
 	if req.ContinueOnError != nil {
 		script.Config.ErrorHandling.ContinueOnError = dsl.ContinueOnErrorValue(*req.ContinueOnError)
 	}
-	if strings.TrimSpace(req.LogLevel) != "" {
-		script.Config.Log.Level = normalizeDebugLogLevel(req.LogLevel)
-	} else if runtimeOverridesSpecifiesLogLevel(req.RuntimeOverrides) && strings.TrimSpace(script.Config.Log.Level) != "" {
-		req.LogLevel = normalizeDebugLogLevel(script.Config.Log.Level)
-	}
 	if req.Iterations > 0 {
 		script.Config.RunLogic.Iterations = req.Iterations
-	} else if runtimeOverridesSpecifiesIterations(req.RuntimeOverrides) && script.Config.RunLogic.Iterations > 0 {
-		req.Iterations = script.Config.RunLogic.Iterations
-	}
-	if req.IgnoreThinkTime == nil && runtimeOverridesSpecifiesThinkTime(req.RuntimeOverrides) {
-		ignore := strings.EqualFold(strings.TrimSpace(script.Config.ThinkTime.Type), "none")
-		req.IgnoreThinkTime = &ignore
 	}
 	if hasValidJavaApproval && script != origScript {
 		stampJavaVuserAuthoringApproval(script, evidence.SessionID)

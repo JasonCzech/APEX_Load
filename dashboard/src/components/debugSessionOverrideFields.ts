@@ -1,5 +1,6 @@
 import type { CanonicalRuntimeGroupId } from './runtime-settings/canonicalRuntimeTaxonomy'
 import {
+  LOG_LEVEL_OPTIONS,
   LOG_MAX_RESPONSE_BYTES,
   RETRY_BACKOFF_OPTIONS,
   SOAP_PASSWORD_TYPE_OPTIONS,
@@ -11,6 +12,7 @@ import {
 import { HTTP_VERSION_OPTIONS } from './httpVersionModel'
 import { overrideFieldValue } from './runtimeSettingsModel'
 import { sessionOverridePaths, type DebugSessionOverrideDraft } from './debugSessionOverrides'
+import { isDebugHttpLikeProtocol } from './debuggerExperience'
 import { effectiveRuntimeFieldLabel } from './runtime-settings/effectiveRuntimeSummaryModel'
 
 // The fields the debugger's session runtime overrides editor offers, by
@@ -103,6 +105,9 @@ const AUTHORED_DEBUG_OVERRIDE_FIELDS: readonly Omit<DebugOverrideFieldSpec, 'lab
   { path: 'error_handling.retry_delay_ms', kind: 'number', group: 'errors_logging_diagnostics', min: 0 },
   { path: 'error_handling.retry_backoff', kind: 'select', group: 'errors_logging_diagnostics', options: RETRY_BACKOFF_OPTIONS },
   { path: 'error_handling.snapshot_on_error', kind: 'tri', group: 'errors_logging_diagnostics' },
+  // The script's VUser log level (disabled/standard/extended), apart from the
+  // debugger's own Log level option, which filters only the debugger log.
+  { path: 'log.level', kind: 'select', group: 'errors_logging_diagnostics', options: LOG_LEVEL_OPTIONS },
   { path: 'log.on_error_only', kind: 'tri', group: 'errors_logging_diagnostics' },
   { path: 'log.max_response_bytes', kind: 'number', group: 'errors_logging_diagnostics', min: 0, max: LOG_MAX_RESPONSE_BYTES },
 ]
@@ -114,19 +119,18 @@ export const DEBUG_OVERRIDE_FIELDS: readonly DebugOverrideFieldSpec[] = AUTHORED
 /** The header map whose keys the editor overrides one at a time (http.default_headers.NAME). */
 export const DEBUG_HEADER_MAP_PATH = 'http.default_headers'
 
-const HTTP_LIKE = new Set(['http', 'soap', 'java_http'])
+export { isDebugHttpLikeProtocol }
 
-export function isDebugHttpLikeProtocol(protocol?: string): boolean {
-  const normalized = (protocol || 'http').trim().toLowerCase()
-  return HTTP_LIKE.has(normalized) || normalized.startsWith('http/')
+/** Whether a field's protocol scope admits `protocol`. */
+function fieldAppliesToProtocol(field: DebugOverrideFieldSpec, protocol?: string): boolean {
+  if (field.scope === undefined) return true
+  if (field.scope === 'http') return isDebugHttpLikeProtocol(protocol)
+  return (protocol || '').trim().toLowerCase() === 'soap'
 }
 
 /** The fields a group offers for a protocol. */
 export function debugOverrideFieldsFor(group: CanonicalRuntimeGroupId, protocol?: string): DebugOverrideFieldSpec[] {
-  const httpLike = isDebugHttpLikeProtocol(protocol)
-  const soap = (protocol || '').trim().toLowerCase() === 'soap'
-  return DEBUG_OVERRIDE_FIELDS.filter(field => field.group === group
-    && (field.scope === undefined || (field.scope === 'http' ? httpLike : soap)))
+  return DEBUG_OVERRIDE_FIELDS.filter(field => field.group === group && fieldAppliesToProtocol(field, protocol))
 }
 
 /** The session's per-header overrides (name → value; undefined = explicit removal). */
@@ -140,6 +144,6 @@ export function sessionHeaderOverrides(draft?: DebugSessionOverrideDraft): Array
 /** Every overridden path no field control renders (so each still has a reset). */
 export function unrenderedSessionOverrides(draft: DebugSessionOverrideDraft | undefined, protocol?: string): string[] {
   const httpLike = isDebugHttpLikeProtocol(protocol)
-  const rendered = new Set(DEBUG_OVERRIDE_FIELDS.filter(field => field.scope === undefined || (field.scope === 'http' ? httpLike : (protocol || '').toLowerCase() === 'soap')).map(field => field.path))
+  const rendered = new Set(DEBUG_OVERRIDE_FIELDS.filter(field => fieldAppliesToProtocol(field, protocol)).map(field => field.path))
   return sessionOverridePaths(draft).filter(path => !rendered.has(path) && !(httpLike && path.startsWith(`${DEBUG_HEADER_MAP_PATH}.`)))
 }

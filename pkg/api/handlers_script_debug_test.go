@@ -17,6 +17,7 @@ import (
 	"github.com/jasonczech/apexload/pkg/dsl"
 	"github.com/jasonczech/apexload/pkg/engine"
 	"github.com/jasonczech/apexload/pkg/protocol"
+	"github.com/jasonczech/apexload/pkg/storage"
 )
 
 const (
@@ -1644,8 +1645,11 @@ func TestStartScriptDebugStoredScriptAppliesRuntimeOverridesAndAdHocPrecedence(t
 	}
 
 	session := waitForScriptDebugStatus(t, server.scriptDebug, "55555555-5555-4555-8555-555555555551", ScriptDebugCompleted)
-	if session.LogLevel != "debug" {
-		t.Fatalf("session.LogLevel = %q, want debug from runtime_overrides", session.LogLevel)
+	if session.LogLevel != "info" {
+		t.Fatalf("session.LogLevel = %q, want the debugger default info (a log.level override sets the VUser log level only)", session.LogLevel)
+	}
+	if !slices.Contains(session.RuntimeOverrideFields, "http.request_timeout_ms") || !slices.Contains(session.RuntimeOverrideFields, "base_url") {
+		t.Fatalf("session.RuntimeOverrideFields = %v, want the applied override paths", session.RuntimeOverrideFields)
 	}
 	if !session.ContinueOnError {
 		t.Fatalf("session.ContinueOnError = false, want true from runtime_overrides")
@@ -1774,5 +1778,106 @@ func TestStartScriptDebugStoredScriptAppliesRuntimeOverridesAndAdHocPrecedence(t
 	})
 	if conflict := javaServer.runner.javaVuserApprovalConflict(reStampedJava); conflict != "" {
 		t.Fatalf("javaVuserApprovalConflict after applyScriptDebugOverrides = %q, want empty", conflict)
+	}
+}
+
+// Java VUser approval on debug and replay starts is judged on the stored
+// script only for a body-less start: adding a session override to a start
+// that sends an edited body does not turn it into a 409.
+func TestJavaVuserDebugStartApprovalJudgedOnlyForBodylessStoredStart(t *testing.T) {
+	const projectID = "project-java-debug-approval"
+	server := newJavaVuserGovernanceServer(t, projectID)
+	approved := approveCombinedJavaVuserThroughAPI(t, server, projectID)
+	id := approved.Script.ID
+	debugPath := "/api/v1/scripts/" + id + "/debug/sessions"
+	replayPath := "/api/v1/scripts/" + id + "/replay"
+	harmless := &RuntimeSettingsOverride{
+		ErrorHandling:  &dsl.ErrorHandlingConfig{MaxRetries: 1},
+		OverrideFields: []string{"error_handling.max_retries"},
+	}
+	edited := cloneScriptDefinition(approved.Script.Script)
+	edited.Config.ThinkTime = dsl.ThinkTimeConfig{Type: "fixed", MeanMs: 5}
+
+	if resp := postReplayAPIJSON(t, server, debugPath, ScriptDebugStartRequest{ReplaySessionID: "b2200000-0000-4000-8000-000000000301", RuntimeOverrides: harmless}); resp.Code != http.StatusOK {
+		t.Fatalf("body-less + harmless override status = %d body=%s", resp.Code, resp.Body.String())
+	}
+	without := postReplayAPIJSON(t, server, debugPath, ScriptDebugStartRequest{ReplaySessionID: "b2200000-0000-4000-8000-000000000302", Script: cloneScriptDefinition(edited)})
+	with := postReplayAPIJSON(t, server, debugPath, ScriptDebugStartRequest{ReplaySessionID: "b2200000-0000-4000-8000-000000000303", Script: cloneScriptDefinition(edited), RuntimeOverrides: harmless})
+	if without.Code != http.StatusOK || with.Code != without.Code {
+		t.Fatalf("edited body start status without/with override = %d/%d, want 200/200 body=%s", without.Code, with.Code, with.Body.String())
+	}
+	replayWith := postReplayAPIJSON(t, server, replayPath, ReplayScriptRequest{Script: cloneScriptDefinition(edited), RuntimeOverrides: harmless})
+	if replayWith.Code == http.StatusConflict {
+		t.Fatalf("classic replay of an edited body with an override answered 409: %s", replayWith.Body.String())
+	}
+
+	// A body-less start of a stored script whose approval went stale is still
+	// refused: the stored script itself (same pointer) is what runs.
+	stale := cloneScriptDefinition(approved.Script.Script)
+	stale.Config.ThinkTime = dsl.ThinkTimeConfig{Type: "fixed", MeanMs: 7}
+	rec := httptest.NewRecorder()
+	if _, _, _, ok := server.applyReplayOrDebugRuntimeOverrides(rec, id, stale, stale, harmless, nil); ok || rec.Code != http.StatusConflict {
+		t.Fatalf("stale stored approval + override ok=%v status = %d, want 409 body=%s", ok, rec.Code, rec.Body.String())
+	}
+	// The same stale content sent as a body is judged as a body, not refused for approval.
+	rec = httptest.NewRecorder()
+	if _, _, _, ok := server.applyReplayOrDebugRuntimeOverrides(rec, id, approved.Script.Script, cloneScriptDefinition(stale), harmless, nil); !ok {
+		t.Fatalf("edited body + override refused: status=%d body=%s", rec.Code, rec.Body.String())
+	}
+}
+
+// A debug start records the applied runtime override paths (never values) in
+// the session record and the session-start audit event.
+func TestScriptDebugStartRecordsAppliedRuntimeOverridePaths(t *testing.T) {
+	protocolName := registerReplayAPIProtocol(t, func(action *protocol.Action) (*protocol.Result, error) {
+		return &protocol.Result{StatusCode: 200, Success: true}, nil
+	})
+	store := auditEventStore(t)
+	server := NewServer(ServerConfig{Store: store})
+	stored := server.runner.StoreScript(&dsl.Script{
+		Name:     "Debug Override Audit",
+		Version:  "1.0.0",
+		Protocol: protocolName,
+		Config:   dsl.ScriptConfig{BaseURL: "https://stored-debug-audit.example.test"},
+		Actions:  []dsl.Action{{Name: "fetch", Type: "GET", Method: "GET", Target: "/v1/items"}},
+	})
+	if stored == nil {
+		t.Fatal("StoreScript returned nil")
+	}
+	const sessionID = "b2200000-0000-4000-8000-000000000311"
+	const token = "debug-audit-token-never-recorded"
+	resp := postReplayAPIJSON(t, server, "/api/v1/scripts/"+stored.ID+"/debug/sessions", ScriptDebugStartRequest{
+		ReplaySessionID: sessionID,
+		RuntimeOverrides: &RuntimeSettingsOverride{
+			BaseURL:        "https://override-debug-audit.example.test",
+			HTTP:           &dsl.HTTPConfig{Auth: dsl.AuthConfig{Type: "bearer", Token: token}},
+			OverrideFields: []string{"base_url", "http.auth.token", "http.auth.type"},
+		},
+	})
+	if resp.Code != http.StatusOK {
+		t.Fatalf("debug status = %d body=%s", resp.Code, resp.Body.String())
+	}
+	if strings.Contains(resp.Body.String(), token) {
+		t.Fatalf("start response carries the override token: %s", resp.Body.String())
+	}
+	session := waitForScriptDebugStatus(t, server.scriptDebug, sessionID, ScriptDebugCompleted)
+	want := []string{"base_url", "http.auth.token", "http.auth.type"}
+	for _, path := range want {
+		if !slices.Contains(session.RuntimeOverrideFields, path) {
+			t.Fatalf("session.RuntimeOverrideFields = %v, want %v", session.RuntimeOverrideFields, want)
+		}
+	}
+	events, err := store.ListAuditEvents(storage.AuditEventFilter{Action: "script_debug.session.start", Limit: 10})
+	if err != nil || len(events) != 1 {
+		t.Fatalf("session start audit events = %d, %v; want 1", len(events), err)
+	}
+	encoded, _ := json.Marshal(events[0].Details)
+	if strings.Contains(string(encoded), token) || strings.Contains(string(encoded), "override-debug-audit.example.test") {
+		t.Fatalf("audit detail carries an override value: %s", encoded)
+	}
+	for _, path := range want {
+		if !strings.Contains(string(encoded), `"`+path+`"`) {
+			t.Fatalf("audit detail %s does not list %s", encoded, path)
+		}
 	}
 }

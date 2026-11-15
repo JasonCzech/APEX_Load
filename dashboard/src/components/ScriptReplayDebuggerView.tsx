@@ -6,7 +6,7 @@ import { scriptDataUsage } from './scriptDataUsageModel'
 import { liveTableSandboxError } from './liveTableSandboxModel'
 import TooltipButton from './ux/TooltipButton'
 import PanelToggle from './ux/PanelToggle'
-import { executionLabel, eventLocation, type DebugRunRecord } from './debuggerExperience'
+import { executionLabel, eventLocation, isDebugHttpLikeProtocol, type DebugRunRecord } from './debuggerExperience'
 import { DebugProfiles, DebugVariableWatches, DebugRunHistory, DebugBreakpointControls } from './DebuggerSessionTools'
 import { DebugWaterfallPanel } from './DebugWaterfallPanel'
 import { replayFrameForEvent } from './waterfall/replaySourceFrame'
@@ -643,7 +643,7 @@ export function ScriptReplayDebuggerView({
                 <p className="replay-panel-subtitle">Temporary settings for this debugger session. They do not change saved Runtime Settings.</p>
                 <DebugProfiles options={replayOptions} disabled={replaying} onChange={setReplayOptions} />
                 <fieldset className="replay-options-grid" disabled={replaying}>
-                  {(['browser', 'http', 'soap', 'java_http'].includes(script.protocol) || script.protocol.startsWith('http/')) && <fieldset className="replay-options-grid debug-har-options"><legend>HAR capture</legend>
+                  {(script.protocol === 'browser' || isDebugHttpLikeProtocol(script.protocol)) && <fieldset className="replay-options-grid debug-har-options"><legend>HAR capture</legend>
                     <label><span>Retain bodies</span><select value={replayOptions.harBodies || 'none'} onChange={e => setReplayOptions(prev => ({ ...prev, harBodies: e.target.value as 'none' | 'request' | 'response' | 'both' }))}>
                       <option value="none">None</option><option value="request">Request only</option><option value="response">Response only</option><option value="both">Request and response</option>
                     </select></label>
@@ -1004,7 +1004,7 @@ export function ScriptReplayDebuggerView({
                                 <th scope="row">Run identity</th>
                                 <td>{(runRecord?.options.runId || replayOptions.runId || '').trim() || 'debug-<session id>'}</td>
                               </tr>
-                              {(['http', 'soap', 'java_http'].includes(script.protocol) || script.protocol.startsWith('http/')) && (() => {
+                              {isDebugHttpLikeProtocol(script.protocol) && (() => {
                                 const http = debugHttpRunConfiguration(runConfigLayers)
                                 return <>
                                   <tr>

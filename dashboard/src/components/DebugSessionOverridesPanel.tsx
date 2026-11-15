@@ -215,7 +215,7 @@ export default function DebugSessionOverridesPanel({
   const groupNote = (() => {
     if (groupId === 'run_logic_pacing') return `Pacing: ${DEBUG_PACING_SKIPPED_LABEL}. Iterations come from the Debug run mode, and the action sequence follows the script.`
     if (groupId === 'think_time' && ignoreThinkTime) return 'Ignore think time is on in Debug options, so this run skips think time. These overrides apply once you turn it off.'
-    if (groupId === 'errors_logging_diagnostics') return 'Log level and what follows a failure are Debug options; they win over these settings.'
+    if (groupId === 'errors_logging_diagnostics') return 'What follows a failure is a Debug option and wins over these settings. The Log level Debug option filters only the debugger log; Log level here sets the script’s VUser logging.'
     return ''
   })()
   const showHeaders = groupId === 'protocol_behavior_session' && httpLike

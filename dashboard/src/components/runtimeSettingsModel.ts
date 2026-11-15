@@ -1134,7 +1134,8 @@ function readSegments(source: unknown, segments: readonly string[]): unknown {
   return current === null ? undefined : current
 }
 
-function writeSegments(target: Record<string, unknown>, segments: readonly string[], value: unknown) {
+/** Writes `value` at `segments` under `target`, creating plain objects on the way; undefined deletes the leaf. */
+export function writeConfigSegments(target: Record<string, unknown>, segments: readonly string[], value: unknown) {
   let current: Record<string, unknown> = target
   for (let i = 0; i < segments.length - 1; i++) {
     const next = current[segments[i]]
@@ -1178,7 +1179,7 @@ function readOverridePath(wire: PartialRuntimeSettingsOverride | undefined, path
 function writeOverridePath(wire: PartialRuntimeSettingsOverride, path: string, value: unknown) {
   const shape = overridePathShape(path)
   const segments = shape ? wireSegments(shape) : undefined
-  if (segments) writeSegments(wire as Record<string, unknown>, segments, value)
+  if (segments) writeConfigSegments(wire as Record<string, unknown>, segments, value)
 }
 
 /**
@@ -2000,7 +2001,7 @@ export function overlayRuntimeOverrideSection<T>(
     const fieldSegments = shape ? wireSegments(shape) : undefined
     const rootSegments = rootShape ? wireSegments(rootShape) : undefined
     if (!fieldSegments || !rootSegments) continue
-    writeSegments(result, fieldSegments.slice(rootSegments.length), readOverridePath(wire, field))
+    writeConfigSegments(result, fieldSegments.slice(rootSegments.length), readOverridePath(wire, field))
   }
   if (root === 'java_vuser' && javaVuserLeafClearsPerJVM(state)) delete result.vusers_per_jvm
   return result as T

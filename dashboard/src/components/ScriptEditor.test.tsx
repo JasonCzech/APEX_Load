@@ -11432,6 +11432,7 @@ describe('ScriptEditor', () => {
       start_paused: false,
       network_trace: true,
       iterations: 1,
+      session_override_paths: [],
       seed_variable_names: [],
     })
     expect(parsed.session).toMatchObject({

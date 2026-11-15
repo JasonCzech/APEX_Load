@@ -9,6 +9,7 @@ import (
 	"io"
 	"log/slog"
 	"net/http"
+	"slices"
 	"strings"
 	"sync"
 	"time"
@@ -68,6 +69,9 @@ type ReplayScriptRequest struct {
 	// replaying the unchanged durable script; JSON cannot opt into it.
 	trustedPreservedImport bool
 	storedBaseScript       *dsl.Script
+	// auditRequest is the HTTP request a route handler audits the replay
+	// against; nil (an internal caller) records no audit event.
+	auditRequest *http.Request
 }
 
 // decodeReplayStartBody decodes a replay or debug start body. The top-level
@@ -249,12 +253,15 @@ func (s *Server) applyReplayOrDebugRuntimeOverrides(
 			return nil, nil, nil, false
 		}
 	}
-	if scriptRequiresJavaVuserAuthoringApproval(script) {
-		if conflict := s.runner.javaVuserApprovalConflict(script); conflict != "" {
-			writeError(w, http.StatusConflict, conflict)
-			return nil, nil, nil, false
-		}
-	} else if storedBase != nil && scriptRequiresJavaVuserAuthoringApproval(storedBase) {
+	// A body-less stored start runs the stored script itself (the same
+	// pointer). Only then is there a Java VUser approval to preserve: it is
+	// verified on the unmutated stored script here and re-stamped on the
+	// overridden clone below when the override leaves the executable surface
+	// alone. A start that sends a body runs that body, which carries no
+	// approval to keep, so it is judged the same with or without overrides.
+	bodylessStoredStart := storedBase != nil && script == storedBase
+	javaApprovalApplies := bodylessStoredStart && scriptRequiresJavaVuserAuthoringApproval(storedBase)
+	if javaApprovalApplies {
 		if conflict := s.runner.javaVuserApprovalConflict(storedBase); conflict != "" {
 			writeError(w, http.StatusConflict, conflict)
 			return nil, nil, nil, false
@@ -288,19 +295,11 @@ func (s *Server) applyReplayOrDebugRuntimeOverrides(
 		writeError(w, http.StatusBadRequest, err.Error())
 		return nil, nil, nil, false
 	}
-	// The retained-credential edit policy is the hook for judging an override
-	// against a credential-preserving import's durable snapshot. It is
-	// currently permissive: imported values are not secrets (standing product
-	// decision), so a base_url/proxy/TLS override on a preserved import runs
-	// with the import's trust intact. Java Vuser executable-surface changes are
-	// still refused below.
-	if storedBase != nil && isCredentialPreservingImport(storedBase) {
-		if err := validatePreservedImportCredentialEdits(scriptClone, storedBase); err != nil {
-			writeError(w, http.StatusBadRequest, err.Error())
-			return nil, nil, nil, false
-		}
-	}
-	if scriptRequiresJavaVuserAuthoringApproval(script) || scriptRequiresJavaVuserAuthoringApproval(scriptClone) {
+	// Imported values are not secrets (standing product decision), so an
+	// override on a credential-preserving import (base_url, proxy, TLS, auth)
+	// runs with the import's trust intact; no retained-credential edit check
+	// applies. Java VUser executable-surface changes are still refused below.
+	if javaApprovalApplies {
 		if javaVuserOverrideChangedExecutableSurface(script, scriptClone) {
 			writeError(w, http.StatusBadRequest, "runtime overrides changed the approved Java Vuser classpath, JDK, VM parameters, or actions, or moved it into LoadRunner thread mode; apply these changes in the script and re-approve it through authoring review")
 			return nil, nil, nil, false
@@ -401,6 +400,7 @@ func (s *Server) handleReplayDraftScript(w http.ResponseWriter, r *http.Request)
 	if !bindDraftReplayRequestScript(w, req.Script, req.ProjectID) {
 		return
 	}
+	req.auditRequest = r
 	s.handleReplayRequestContext(r.Context(), w, "", req.Script, req)
 }
 
@@ -424,6 +424,7 @@ func (s *Server) handleReplayScript(w http.ResponseWriter, r *http.Request) {
 	}
 	req.trustedPreservedImport = trustedPreservedImport
 	req.storedBaseScript = stored.Script
+	req.auditRequest = r
 
 	s.handleReplayRequestContext(r.Context(), w, stored.ID, script, req)
 }
@@ -484,26 +485,15 @@ func (s *Server) handleReplayRequestContext(requestCtx context.Context, w http.R
 	secretResolver := preparedExec.SecretResolver
 	preflight := preparedExec.Preflight
 
-	ignoreThinkTime := true
-	if req.IgnoreThinkTime != nil {
-		ignoreThinkTime = *req.IgnoreThinkTime
-	} else if runtimeOverridesSpecifiesThinkTime(req.RuntimeOverrides) && script != nil {
-		ignoreThinkTime = strings.EqualFold(strings.TrimSpace(script.Config.ThinkTime.Type), "none")
-	}
-	// Classic replay logs at info and runs one iteration regardless of the
-	// script's own config; a runtime override that names the log level or the
-	// iteration count is the only thing that changes either.
-	replayLogLevel := "info"
-	if runtimeOverridesSpecifiesLogLevel(req.RuntimeOverrides) && script != nil && strings.TrimSpace(script.Config.Log.Level) != "" {
-		replayLogLevel = normalizeDebugLogLevel(script.Config.Log.Level)
-	}
-	replayIterations := 0
-	if runtimeOverridesSpecifiesIterations(req.RuntimeOverrides) && script != nil && script.Config.RunLogic.Iterations > 0 {
-		replayIterations = script.Config.RunLogic.Iterations
-		if replayIterations > maxScriptDebugIterations {
-			writeError(w, http.StatusBadRequest, scriptDebugIterationsError)
-			return
-		}
+	// Classic replay runs one iteration regardless of the script's own config;
+	// a runtime override that names the iteration count is the only thing that
+	// changes it. Its debugger log level is always info: a log.level override
+	// sets the VUser log level (config.log.level) only.
+	ignoreThinkTime := replayIgnoreThinkTime(script, req.RuntimeOverrides, req.IgnoreThinkTime)
+	iterations, err := replayIterations(script, req.RuntimeOverrides, 0)
+	if err != nil {
+		writeError(w, http.StatusBadRequest, err.Error())
+		return
 	}
 	executionCtx, releaseExecutionCtx := s.runner.executionOperationContext(requestCtx)
 	defer releaseExecutionCtx()
@@ -527,12 +517,20 @@ func (s *Server) handleReplayRequestContext(requestCtx context.Context, w http.R
 			return
 		}
 	}
+	if req.auditRequest != nil {
+		s.recordAuditEvent(req.auditRequest, "script.replay", "success", "script", firstNonEmpty(id, script.ID), normalizeProjectID(script.ProjectID), map[string]any{
+			"script_id":               id,
+			"script_name":             script.Name,
+			"replay_session_id":       replaySessionID,
+			"runtime_override_fields": runtimeOverrideAppliedPaths(req.RuntimeOverrides),
+		})
+	}
 	report, err := s.runner.replayScriptDefinitionContext(replayCtx, script, engine.ReplayOptions{
 		ReplaySessionID: replaySessionID,
 		LiveTableSeeds:  req.LiveTableSeeds,
 		GroupName:       req.GroupName,
-		Iterations:      replayIterations,
-		RuntimeProfile:  &engine.ReplayRuntimeProfile{Name: "classic replay", CaptureMode: "diagnostic", LogLevel: replayLogLevel, IgnoreThinkTime: ignoreThinkTime},
+		Iterations:      iterations,
+		RuntimeProfile:  &engine.ReplayRuntimeProfile{Name: "classic replay", CaptureMode: "diagnostic", LogLevel: "info", IgnoreThinkTime: ignoreThinkTime},
 		Variables:       req.Variables,
 		RedactionRules:  req.RedactionRules,
 		SecretResolver:  secretResolver,
@@ -1227,15 +1225,42 @@ func (s *Server) broadcastReplayProgress(replaySessionID string, scriptID string
 	s.hub.BroadcastJSON(message)
 }
 
-// runtimeOverridesSpecifiesLogLevel reports whether a replay/debug runtime
-// override names the log level (the legacy log section or log_level alias, or
-// a log/log.level override_fields path). Only then does the overridden
-// script's config.log.level replace the replay/debug default level.
-func runtimeOverridesSpecifiesLogLevel(overrides *RuntimeSettingsOverride) bool {
-	for _, path := range resolveEffectiveOverrideFields(overrides) {
-		if path == "log" || path == "log.level" {
-			return true
-		}
+// replayIgnoreThinkTime is whether a replay or debug start skips think time.
+// An explicit request value wins; a runtime override that names think time
+// takes the overridden script's setting (type none skips); otherwise the debug
+// default skips it.
+func replayIgnoreThinkTime(script *dsl.Script, overrides *RuntimeSettingsOverride, explicit *bool) bool {
+	if explicit != nil {
+		return *explicit
 	}
-	return false
+	if script != nil && runtimeOverridesSpecifiesThinkTime(overrides) {
+		return strings.EqualFold(strings.TrimSpace(script.Config.ThinkTime.Type), "none")
+	}
+	return true
+}
+
+// replayIterations is the action-phase iteration count a replay or debug
+// start runs (0 runs one). An explicit request value wins; a runtime override
+// that names the iteration count takes the overridden script's count. A count
+// outside 0..maxScriptDebugIterations is refused.
+func replayIterations(script *dsl.Script, overrides *RuntimeSettingsOverride, explicit int) (int, error) {
+	iterations := explicit
+	if iterations == 0 && script != nil && runtimeOverridesSpecifiesIterations(overrides) && script.Config.RunLogic.Iterations > 0 {
+		iterations = script.Config.RunLogic.Iterations
+	}
+	if iterations < 0 || iterations > maxScriptDebugIterations {
+		return 0, errors.New(scriptDebugIterationsError)
+	}
+	return iterations, nil
+}
+
+// runtimeOverrideAppliedPaths lists the paths a replay or debug runtime
+// override applies (override_fields, or the sections a v1 row sets), for the
+// audit trail and the session record. Values never appear.
+func runtimeOverrideAppliedPaths(overrides *RuntimeSettingsOverride) []string {
+	paths := resolveEffectiveOverrideFields(overrides)
+	if len(paths) == 0 {
+		return nil
+	}
+	return slices.Clone(paths)
 }

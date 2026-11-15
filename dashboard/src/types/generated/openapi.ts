@@ -110505,6 +110505,7 @@ export interface operations {
               }) | null;
               "run_id"?: string;
               "runtime_evidence_unavailable"?: boolean;
+              "runtime_override_fields"?: Array<string>;
               "runtime_profile"?: {
                 "browser_engine"?: string;
                 "capture_mode"?: string;
@@ -111316,6 +111317,7 @@ export interface operations {
               }) | null;
               "run_id"?: string;
               "runtime_evidence_unavailable"?: boolean;
+              "runtime_override_fields"?: Array<string>;
               "runtime_profile"?: {
                 "browser_engine"?: string;
                 "capture_mode"?: string;
@@ -139351,6 +139353,7 @@ export interface operations {
               }) | null;
               "run_id"?: string;
               "runtime_evidence_unavailable"?: boolean;
+              "runtime_override_fields"?: Array<string>;
               "runtime_profile"?: {
                 "browser_engine"?: string;
                 "capture_mode"?: string;
@@ -140167,6 +140170,7 @@ export interface operations {
               }) | null;
               "run_id"?: string;
               "runtime_evidence_unavailable"?: boolean;
+              "runtime_override_fields"?: Array<string>;
               "runtime_profile"?: {
                 "browser_engine"?: string;
                 "capture_mode"?: string;
@@ -188973,6 +188977,7 @@ export interface operations {
               }) | null;
               "run_id"?: string;
               "runtime_evidence_unavailable"?: boolean;
+              "runtime_override_fields"?: Array<string>;
               "runtime_profile"?: {
                 "browser_engine"?: string;
                 "capture_mode"?: string;
@@ -189789,6 +189794,7 @@ export interface operations {
               }) | null;
               "run_id"?: string;
               "runtime_evidence_unavailable"?: boolean;
+              "runtime_override_fields"?: Array<string>;
               "runtime_profile"?: {
                 "browser_engine"?: string;
                 "capture_mode"?: string;
@@ -202172,6 +202178,7 @@ export interface operations {
               }) | null;
               "run_id"?: string;
               "runtime_evidence_unavailable"?: boolean;
+              "runtime_override_fields"?: Array<string>;
               "runtime_profile"?: {
                 "browser_engine"?: string;
                 "capture_mode"?: string;
@@ -204423,6 +204430,7 @@ export interface operations {
               }) | null;
               "run_id"?: string;
               "runtime_evidence_unavailable"?: boolean;
+              "runtime_override_fields"?: Array<string>;
               "runtime_profile"?: {
                 "browser_engine"?: string;
                 "capture_mode"?: string;
@@ -206670,6 +206678,7 @@ export interface operations {
               }) | null;
               "run_id"?: string;
               "runtime_evidence_unavailable"?: boolean;
+              "runtime_override_fields"?: Array<string>;
               "runtime_profile"?: {
                 "browser_engine"?: string;
                 "capture_mode"?: string;
@@ -208921,6 +208930,7 @@ export interface operations {
               }) | null;
               "run_id"?: string;
               "runtime_evidence_unavailable"?: boolean;
+              "runtime_override_fields"?: Array<string>;
               "runtime_profile"?: {
                 "browser_engine"?: string;
                 "capture_mode"?: string;
@@ -209857,6 +209867,7 @@ export interface operations {
               }) | null;
               "run_id"?: string;
               "runtime_evidence_unavailable"?: boolean;
+              "runtime_override_fields"?: Array<string>;
               "runtime_profile"?: {
                 "browser_engine"?: string;
                 "capture_mode"?: string;
@@ -210682,6 +210693,7 @@ export interface operations {
               }) | null;
               "run_id"?: string;
               "runtime_evidence_unavailable"?: boolean;
+              "runtime_override_fields"?: Array<string>;
               "runtime_profile"?: {
                 "browser_engine"?: string;
                 "capture_mode"?: string;
@@ -212413,6 +212425,7 @@ export interface operations {
               }) | null;
               "run_id"?: string;
               "runtime_evidence_unavailable"?: boolean;
+              "runtime_override_fields"?: Array<string>;
               "runtime_profile"?: {
                 "browser_engine"?: string;
                 "capture_mode"?: string;
@@ -213224,6 +213237,7 @@ export interface operations {
               }) | null;
               "run_id"?: string;
               "runtime_evidence_unavailable"?: boolean;
+              "runtime_override_fields"?: Array<string>;
               "runtime_profile"?: {
                 "browser_engine"?: string;
                 "capture_mode"?: string;
@@ -232214,6 +232228,7 @@ export interface operations {
               }) | null;
               "run_id"?: string;
               "runtime_evidence_unavailable"?: boolean;
+              "runtime_override_fields"?: Array<string>;
               "runtime_profile"?: {
                 "browser_engine"?: string;
                 "capture_mode"?: string;
@@ -233039,6 +233054,7 @@ export interface operations {
               }) | null;
               "run_id"?: string;
               "runtime_evidence_unavailable"?: boolean;
+              "runtime_override_fields"?: Array<string>;
               "runtime_profile"?: {
                 "browser_engine"?: string;
                 "capture_mode"?: string;
@@ -233864,6 +233880,7 @@ export interface operations {
               }) | null;
               "run_id"?: string;
               "runtime_evidence_unavailable"?: boolean;
+              "runtime_override_fields"?: Array<string>;
               "runtime_profile"?: {
                 "browser_engine"?: string;
                 "capture_mode"?: string;
@@ -234689,6 +234706,7 @@ export interface operations {
               }) | null;
               "run_id"?: string;
               "runtime_evidence_unavailable"?: boolean;
+              "runtime_override_fields"?: Array<string>;
               "runtime_profile"?: {
                 "browser_engine"?: string;
                 "capture_mode"?: string;

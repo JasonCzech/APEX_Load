@@ -6,7 +6,6 @@ import (
 	"context"
 	"errors"
 	"net/http"
-	"strings"
 
 	"github.com/jasonczech/apexload/pkg/dsl"
 	"github.com/jasonczech/apexload/pkg/engine"
@@ -144,8 +143,8 @@ func (s *Server) handleStartBrowserReplayRequest(w http.ResponseWriter, r *http.
 		req.Browser = nil
 		// A think-time override decides whether the replay waits, as on the
 		// debug start; an explicit ignore_think_time still wins.
-		if req.IgnoreThinkTime == nil && runtimeOverridesSpecifiesThinkTime(req.RuntimeOverrides) && script != nil {
-			ignore := strings.EqualFold(strings.TrimSpace(script.Config.ThinkTime.Type), "none")
+		if req.IgnoreThinkTime == nil && runtimeOverridesSpecifiesThinkTime(req.RuntimeOverrides) {
+			ignore := replayIgnoreThinkTime(script, req.RuntimeOverrides, nil)
 			req.IgnoreThinkTime = &ignore
 		}
 	}

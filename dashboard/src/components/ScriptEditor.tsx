@@ -275,7 +275,7 @@ import { omitUnavailableReplayReport, omitUnavailableReplaySession, replayVariab
 import { EMPTY_DEBUG_RUNTIME, admitDebugRuntimeSession, admitDebugRuntimeDelta, beginDebugRuntime, invalidateDebugRuntime, currentRuntimeLookup, runtimeRequestIsCurrent, runtimeCommandIsAcknowledged, type DebugRuntimeAdmission, type DebugRuntimeCommand, type DebugRuntimeRequest, type RuntimeInspectionMode } from './debugRuntimeState'
 import { ScriptReplayDebuggerView } from './ScriptReplayDebuggerView'
 import { debugRunTarget } from './debugRunConfigurationModel'
-import { draftSessionRequestBody, storedSessionRequestBody, storedSessionSendsScriptBody } from './debugSessionOverrides'
+import { draftSessionRequestBody, sessionOverridePaths, storedSessionRequestBody, storedSessionSendsScriptBody } from './debugSessionOverrides'
 import {
   applyValidationRuntimeSettingsMetadata,
   findActionIndexByName,
@@ -4672,6 +4672,8 @@ export default function ScriptEditor({ scriptId, initialScript, initialAuthoring
         capture: currentRunRef.current?.options.capture,
         network_trace: currentRunRef.current ? currentRunRef.current.options.networkTrace !== false : undefined,
         iterations: currentRunRef.current?.iterations,
+        // Paths only, never values: a session credential may be a literal.
+        session_override_paths: currentRunRef.current ? sessionOverridePaths(currentRunRef.current.options.runtimeOverrides) : undefined,
         breakpoints: currentRunRef.current?.breakpoints,
         seed_variable_names: Object.keys(replaySeedVariables),
       },

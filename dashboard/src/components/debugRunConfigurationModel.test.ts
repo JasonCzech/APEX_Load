@@ -1,8 +1,11 @@
 import { describe, expect, it } from 'vitest'
 
 import type { ScriptConfig } from '../types/scripts'
+import type { BrowserReplayReport } from '../types/replay'
+import { DEFAULT_REPLAY_OPTIONS } from './scriptEditorState'
 import {
   debugHttpRunConfiguration,
+  debugRunConfiguration,
   debugPacingLabel,
   debugRetriesLabel,
   debugRunTarget,
@@ -18,6 +21,15 @@ const ENGINE: ScriptConfig = {
 }
 
 describe('debug run configuration', () => {
+  it('lists the session override paths, never their values, in the run comparison configuration', () => {
+    const runtimeOverrides = setSessionOverride(setSessionOverride(undefined, 'http.request_timeout_ms', 5000), 'http.auth.password', 'literal-session-password')
+    const record = { id: 'run', options: { ...DEFAULT_REPLAY_OPTIONS, runtimeOverrides }, breakpoints: [], target: 'https://api.test', draft: false, failurePolicy: 'Stop' }
+    const configuration = debugRunConfiguration(record, { runtime_profile: { name: 'debug trace' } } as BrowserReplayReport)
+    expect(configuration.sessionOverridePaths).toEqual(['http.request_timeout_ms', 'http.auth.password'])
+    expect(JSON.stringify(configuration)).not.toContain('literal-session-password')
+    expect(debugRunConfiguration({ ...record, options: DEFAULT_REPLAY_OPTIONS }, {} as BrowserReplayReport).sessionOverridePaths).toEqual([])
+  })
+
   it('shows the engine defaults for unset HTTP fields, not stale literals', () => {
     const http = debugHttpRunConfiguration({ script: { base_url: '' }, engine: ENGINE })
     expect(http.timeouts).toBe('Request 60000 ms · Connect 30000 ms · TLS 10000 ms')
