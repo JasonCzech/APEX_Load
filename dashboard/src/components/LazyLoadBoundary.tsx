@@ -52,8 +52,8 @@ export default class LazyLoadBoundary extends Component<Props, State> {
     if (this.props.tableRowColSpan !== undefined) {
       return (
         <tr>
-          <td colSpan={this.props.tableRowColSpan} role="alert">
-            <div className={this.props.className || 'lazy-load-error'}>{content}</div>
+          <td colSpan={this.props.tableRowColSpan}>
+            <div className={this.props.className || 'lazy-load-error'} role="alert">{content}</div>
           </td>
         </tr>
       )

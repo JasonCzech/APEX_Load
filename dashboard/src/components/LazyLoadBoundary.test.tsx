@@ -75,7 +75,7 @@ describe('LazyLoadBoundary', () => {
     const cell = row?.querySelector('td')
     expect(row).toBeTruthy()
     expect(cell?.getAttribute('colspan')).toBe('2')
-    expect(cell?.getAttribute('role')).toBe('alert')
+    expect(cell?.querySelector('[role="alert"]')).toBeTruthy()
     expect(cell?.textContent).toContain('Rows could not be loaded.')
     expect(container.querySelector('tbody > div')).toBeNull()
   })
