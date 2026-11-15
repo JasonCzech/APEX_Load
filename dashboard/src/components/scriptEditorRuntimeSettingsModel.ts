@@ -8,7 +8,6 @@ import type {
   RunLogicBlock,
   RunLogicChild,
   ScriptActionDefinition,
-  ScriptConfig,
   ScriptDefinition,
   SOAPConfig,
 } from '../types/scripts'

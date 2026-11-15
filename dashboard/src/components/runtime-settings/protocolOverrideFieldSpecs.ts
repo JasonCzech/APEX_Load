@@ -377,9 +377,13 @@ function withCatalogClearOnly(spec: ProtocolOverrideFieldSpec): ProtocolOverride
   return { ...spec, unsupported: true, ...(spec.kind === 'map' ? { removeOnly: true } : {}) }
 }
 
-export const PROTOCOL_OVERRIDE_FIELD_SPECS: Readonly<Record<ProtocolOverrideSpecSection, readonly ProtocolOverrideFieldSpec[]>> = Object.fromEntries(
-  Object.entries(PROTOCOL_OVERRIDE_FIELD_ROWS).map(([section, specs]) => [section, specs.map(withCatalogClearOnly)]),
-) as Record<ProtocolOverrideSpecSection, readonly ProtocolOverrideFieldSpec[]>
+function withCatalogFlags(rows: Readonly<Record<ProtocolOverrideSpecSection, readonly ProtocolOverrideFieldSpec[]>>): Record<ProtocolOverrideSpecSection, readonly ProtocolOverrideFieldSpec[]> {
+  const specs = {} as Record<ProtocolOverrideSpecSection, readonly ProtocolOverrideFieldSpec[]>
+  for (const section of Object.keys(rows) as ProtocolOverrideSpecSection[]) specs[section] = rows[section].map(withCatalogClearOnly)
+  return specs
+}
+
+export const PROTOCOL_OVERRIDE_FIELD_SPECS: Readonly<Record<ProtocolOverrideSpecSection, readonly ProtocolOverrideFieldSpec[]>> = withCatalogFlags(PROTOCOL_OVERRIDE_FIELD_ROWS)
 
 /**
  * Scenario-scoped browser settings the scenario editor leaves to the script,
