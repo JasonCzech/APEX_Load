@@ -9,6 +9,7 @@ import {
   DatabaseRuntimeSection,
   EventHubsRuntimeSection,
   GrpcRuntimeSection,
+  JavaVuserRuntimeSection,
   NetworkRuntimeSection,
   WebSocketRuntimeSection,
 } from './ScriptRuntimeSettingsNativeSections'
@@ -82,5 +83,24 @@ describe('Author native protocol runtime sections', () => {
       input.dispatchEvent(new Event('input', { bubbles: true }))
     })
     expect(onUpdateField).toHaveBeenCalledWith('config.eventhubs', expect.objectContaining({ namespace: 'contoso.servicebus.windows.net', event_hub: 'payments' }))
+  })
+
+  it('describes the Java VUser lifecycle from the script steps and writes the runner timeouts by path', () => {
+    const onUpdateField = vi.fn()
+    const java = (method: string) => ({
+      ...script('java_vuser', { base_url: '', java_vuser: { jdk_selection: 'internal' } }),
+      actions: [{ name: 'Run', type: 'java_vuser_run', target: '', params: { method } }],
+    } as ScriptDefinition)
+    act(() => root.render(<JavaVuserRuntimeSection script={java('action')} sectionIsActive={() => true} onSelectSection={() => {}} onUpdateField={onUpdateField} />))
+    expect(container.textContent).toContain('keeps its own Actions instance')
+    const startup = container.querySelector<HTMLInputElement>('input[aria-label="Java Vuser startup timeout"]')!
+    act(() => {
+      Object.getOwnPropertyDescriptor(HTMLInputElement.prototype, 'value')!.set!.call(startup, '5')
+      startup.dispatchEvent(new Event('input', { bubbles: true }))
+    })
+    expect(onUpdateField).toHaveBeenCalledWith('config.java_vuser.startup_timeout_ms', 5000)
+
+    act(() => root.render(<JavaVuserRuntimeSection script={java('full_lifecycle')} sectionIsActive={() => true} onSelectSection={() => {}} onUpdateField={onUpdateField} />))
+    expect(container.textContent).toContain('This legacy full_lifecycle script uses one-shot JVM execution')
   })
 })

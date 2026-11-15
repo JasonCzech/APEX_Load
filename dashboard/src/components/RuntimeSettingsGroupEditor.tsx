@@ -1,12 +1,9 @@
-import { HTTPReplayPolicyFields } from './HTTPReplayPolicyFields'
-import ThinkTimePercentageInputs from './ThinkTimePercentageInputs'
 import TabList from './ux/TabList'
 import { handleTabKey } from './tabKeyboard'
 import { useEffect, useId, useMemo, useRef, useState, type ReactNode } from 'react'
 
 import { type RuntimeSettingsOverride, type ScenarioRuntimeSettingsDraft } from '../types'
-import { type PacingRateStage as ScriptPacingRateStage, type QuotaPacingConfig, type ScriptActionDefinition, type ScriptConfig } from '../types/scripts'
-import { inheritedPlaceholder as inh } from './runtimeFieldParsers'
+import { type ScriptActionDefinition, type ScriptConfig } from '../types/scripts'
 import {
   EMPTY_RUNTIME_DRAFT,
   applyRuntimeOverrideDiff,
@@ -42,43 +39,23 @@ import {
   type RuntimeFieldSource,
 } from './runtimeSettingsModel'
 import { materializeRuntimeSettingsForApply, type RuntimeApplyReport } from './runtimeSettingsApply'
-import { HTTP3ExecutionNote } from './HTTP3ExecutionNote'
-import { HTTPQUICSettingsFields } from './HTTPQUICSettingsFields'
-import { http3PolicyIssues, quicPanelDisabledReason } from './httpQUICModel'
 import { useBrowserEmulationCatalog } from '../hooks/useBrowserEmulationCatalog'
 import WebHttpTab from './runtimeTabs/WebHttpTab'
 import { JavaEnvSettingsFields, type JavaEnvSettingsValue } from './JavaEnvSettingsFields'
 import { type RuntimeJavaVuserSettings } from '../types'
-import {
-  canonicalThinkTimeType,
-  normalizeThinkTimeMultiplier,
-  thinkTimeConfigForType,
-  thinkTimeUsesBounds,
-  thinkTimeUsesMean,
-  thinkTimeUsesStdDeviation,
-} from './thinkTimeConfig'
-import ThinkTimeMultiplierInput from './ThinkTimeMultiplierInput'
-import { formatMillisecondsAsSecondsValue } from './runtimeTiming'
-import SecondsFromMillisecondsInput from './SecondsFromMillisecondsInput'
-import HttpRequestDefaultsEditor, {
-  SocketCompatibilityPanel,
-} from './HttpRequestDefaultsEditor'
-import {
-  countHTTPDefaultHeaders,
-  countHTTPDefaultHeaderErrors,
-  countPinnedCookies,
-  countPinnedCookieErrors,
-  formatHTTPSettingsSummary,
-} from './httpRequestDefaultsModel'
-import AuthHostsField from './AuthHostsField'
 import SoapOverrideTab from './runtimeTabs/SoapOverrideTab'
 import ErrorsLoggingOverrideTab from './runtimeTabs/ErrorsLoggingOverrideTab'
-import { HttpSoapSpecOverrideFields, type HttpSoapSpecOverrideContext } from './runtimeTabs/HttpSoapSpecOverrideFields'
+import BrowserEmulationOverrideTab from './runtimeTabs/BrowserEmulationOverrideTab'
+import HttpTransportOverrideTab, { type HttpSubTabId } from './runtimeTabs/HttpTransportOverrideTab'
+import { PacingOverrideTab, RunLogicOverrideTab, type ExtendedPacing } from './runtimeTabs/RunLogicPacingOverrideTabs'
+import TargetIdentityOverrideTab from './runtimeTabs/TargetIdentityOverrideTab'
+import ThinkTimeOverrideTab from './runtimeTabs/ThinkTimeOverrideTab'
+import { HTTP_CACHE_PATHS, type RuntimeOverrideTabContext } from './runtimeTabs/runtimeOverrideTabContext'
 import { renderProtocolOverrideFields } from './runtimeTabs/ProtocolOverrideTab'
 import { PROTOCOL_OVERRIDE_TAB_LABELS } from './runtime-settings/protocolOverrideFieldSpecs'
 import { runtimeConfigField } from '../types/generated/runtimeConfigCatalog'
 import { type RuntimeProtocolSectionKey } from '../types/runtimeSettings'
-import { canonicalPacingType, canonicalWorkloadModel } from './runtimeWorkspaceModel'
+import { canonicalWorkloadModel } from './runtimeWorkspaceModel'
 import { baseUrlFieldLabel, formatScriptProtocolLabel, scriptHasLLMActions, type HTTPTransportTabId, type RuntimeSettingsSectionId } from './scriptEditorRuntimeSettingsModel'
 import { CanonicalRuntimeGroupRail } from './runtime-settings/CanonicalRuntimeGroupRail'
 import { focusRuntimeSettingControl, scrollToCanonicalGroupBlock } from './runtime-settings/focusRuntimeSettingControl'
@@ -87,7 +64,6 @@ import {
   getCanonicalGroupDestinationForPaths,
   getCanonicalGroupForSection,
   getRuntimeFieldLocation,
-  getTlsMaxVersionHttp3Warning,
   isHttpLikeRuntimeProtocol,
   isSharedRuntimePanel,
   normalizeRuntimeProtocol,
@@ -99,29 +75,11 @@ import { describeEffectiveRuntimeSection } from './runtime-settings/effectiveRun
 import {
   RuntimeOverrideField,
   RuntimeOverridePanelList,
-  TriStateOverrideSelect,
 } from './runtime-settings/ScenarioOverrideFields'
 import { provenanceLabel } from './runtime-settings/scenarioOverrideValues'
 import { AfterInlineFields } from './runtime-settings/AfterInlineFields'
 import { createInlineOverridePaths } from './runtime-settings/inlineOverridePaths'
 import { useCanonicalGroupPin } from './runtime-settings/useCanonicalGroupPin'
-import {
-  ARRIVAL_PROCESS_OPTIONS,
-  AUTO_TRANSACTIONS_OPTIONS,
-  BROWSER_CAPTURE_SCREENSHOTS_OPTIONS,
-  BROWSER_DEVICE_PROFILE_OPTIONS,
-  BROWSER_DOWNLOAD_RESOURCES_OPTIONS,
-  BROWSER_EMULATION_MODE_OPTIONS,
-  BROWSER_ENGINE_OPTIONS,
-  BROWSER_ORIENTATION_OPTIONS,
-  BROWSER_QUIC_OPTIONS,
-  MAX_ARRIVAL_BURSTINESS,
-  PACING_TYPE_OPTIONS,
-  TERMINATION_MODE_OPTIONS,
-  THINK_TIME_DISTRIBUTION_OPTIONS,
-  THINK_TIME_TYPE_OPTIONS,
-  WORKLOAD_MODEL_OPTIONS,
-} from './runtime-settings/scenarioOverrideOptions'
 import { editorRuntimeFieldLabel as catalogLabel } from './runtime-settings/effectiveRuntimeSummaryModel'
 
 export interface RuntimeEditorGroup {
@@ -250,7 +208,7 @@ export type RuntimeTabId =
   | RuntimeProtocolSectionKey
 
 /** Nested sub-tabs within the HTTP Transport tab (mirrors the Script Editor). */
-export type HttpSubTabId = 'request_defaults' | 'session_cache' | 'timeouts' | 'connection' | 'tls' | 'proxy' | 'authentication' | 'browser_emulation'
+export type { HttpSubTabId }
 
 const HTTP_SUBTAB_TRANSPORT: Record<HttpSubTabId, HTTPTransportTabId> = {
   request_defaults: 'request_defaults',
@@ -277,33 +235,6 @@ type ThinkTimeSettings = NonNullable<RuntimeSettingsOverride['think_time']>
 type PacingSettings = NonNullable<RuntimeSettingsOverride['pacing']>
 type SOAPSettings = NonNullable<ScenarioRuntimeSettingsDraft['soap']>
 
-/** Pacing fields the open-workload scheduler and LLM quota read (pkg/dsl PacingConfig). */
-type PacingRateStage = ScriptPacingRateStage
-type PacingQuota = QuotaPacingConfig
-type ExtendedPacing = Partial<PacingSettings> & {
-  arrival_process?: string
-  burstiness?: number
-  seed?: number
-  rate_stages?: PacingRateStage[]
-  quota?: PacingQuota
-}
-
-/**
- * The leaves that belong to the pacing type, which Pacing: Inherit returns to
- * inherited. The LLM quota and open-workload arrival leaves apply in every
- * pacing mode and keep their own reset actions.
- */
-const PACING_TYPE_PATHS = [
-  'pacing.type',
-  'pacing.delay_ms',
-  'pacing.min_delay_ms',
-  'pacing.max_delay_ms',
-  'pacing.interval_ms',
-  'pacing.min_interval_ms',
-  'pacing.max_interval_ms',
-  'pacing.tps',
-] as const
-
 /**
  * Tri-state override paths whose Go field is a plain bool under a pointer block
  * (pacing.quota). The model reads every other listed plain leaf with no stored
@@ -314,22 +245,6 @@ const PACING_TYPE_PATHS = [
 const PLAIN_BOOL_OVERRIDE_PATHS: ReadonlySet<string> = new Set([
   'pacing.quota.adaptive_aimd',
 ])
-
-/**
- * The leaves that belong to the think time type, which Distribution: Inherit
- * returns to inherited. The multiplier, limit and ignore leaves apply to every
- * type and keep their own reset actions; the random distribution is reset only
- * where the type change forced it (see thinkTimeTypeResetPaths).
- */
-const THINK_TIME_TYPE_PATHS = [
-  'think_time.type',
-  'think_time.mean_ms',
-  'think_time.std_ms',
-  'think_time.min_ms',
-  'think_time.max_ms',
-  'think_time.min_percent',
-  'think_time.max_percent',
-] as const
 
 /** The Author section each tab edits, so the canonical rail tracks and opens the right tab. */
 const TAB_SECTION: Record<RuntimeTabId, RuntimeSettingsSectionId> = {
@@ -410,38 +325,13 @@ const JAVA_ENV_SPEC_PATHS = [
   'java_vuser.param_right_brace',
 ] as const
 
-const QUOTA_NUMBER_FIELDS: ReadonlyArray<[keyof Omit<PacingQuota, 'adaptive_aimd'>, string, number | undefined]> = [
-  ['tpm', 'Tokens per minute (TPM)', undefined],
-  ['rpm', 'Requests per minute (RPM)', undefined],
-  ['estimated_tokens_per_request', 'Estimated tokens per request', undefined],
-  ['burst_tokens', 'Burst tokens', undefined],
-  ['default_tokens', 'Default tokens', undefined],
-  ['headroom_ratio', 'Headroom ratio', 1],
-]
-
-/** The value at a dot path under `root`, or undefined where a step is missing. */
-function pathValue(root: unknown, path: string): unknown {
-  return path.split('.').reduce<unknown>((node, key) =>
-    (node && typeof node === 'object' ? (node as Record<string, unknown>)[key] : undefined), root)
-}
-
-function hasValue(value: unknown): boolean {
-  return value !== undefined && value !== null && value !== '' && !(Array.isArray(value) && value.length === 0)
-}
-
 function pathUnder(path: string, root: string): boolean {
   return path === root || path.startsWith(`${root}.`)
 }
 
-/** Mode select value for a mode this group overrides to empty (Browser > Engine default). */
-const BROWSER_IDENTITY_LEAVES = ['mode', 'browser_type', 'browser_version', 'platform', 'custom_user_agent'] as const
-type BrowserIdentityLeaf = (typeof BROWSER_IDENTITY_LEAVES)[number]
-const ENGINE_DEFAULT_MODE_OPTION = '__engine_default__'
 const MULTI_GROUP_INHERITED_LABEL = 'Script or engine default'
 /** The rail's protocol badge on a mount whose groups run more than one protocol. */
 const MULTI_PROTOCOL_BADGE_LABEL = 'Multiple protocols'
-/** The HTTP cache toggle writes both switches once browser emulation sets simulate_cache. */
-const HTTP_CACHE_PATHS = ['http.cache_enabled', 'browser_emulation.cache.simulate_cache'] as const
 
 function groupLabel(group: RuntimeEditorGroup, index: number): string {
   return group.name || `Group ${index + 1}`
@@ -674,20 +564,6 @@ export default function RuntimeSettingsGroupEditor({
   const inheritedBrowserEmulation: BrowserEmulationSettings = structuredClone(inheritedOverride?.browser_emulation ?? {})
   const effectiveBrowserEmulation: BrowserEmulationSettings =
     overlayRuntimeOverrideSection(inheritedBrowserEmulation, focusLayer, 'browser_emulation') ?? {}
-  const selectedEmulationBrowser = browserEmulationCatalog.browsers.find(
-    browser => browser.type === effectiveBrowserEmulation.browser_type,
-  )
-  // An effective version or platform the selected browser does not offer (a lower
-  // layer changed its browser under this group's pick) is shown as itself, marked
-  // unavailable, rather than as 'Latest' / 'Browser default'.
-  const unavailableEmulationVersion = selectedEmulationBrowser && effectiveBrowserEmulation.browser_version
-    && !(selectedEmulationBrowser.versions || []).includes(effectiveBrowserEmulation.browser_version)
-    ? effectiveBrowserEmulation.browser_version
-    : ''
-  const unavailableEmulationPlatform = selectedEmulationBrowser && effectiveBrowserEmulation.platform
-    && !(selectedEmulationBrowser.platforms || []).includes(effectiveBrowserEmulation.platform)
-    ? effectiveBrowserEmulation.platform
-    : ''
 
   const inheritedJava: RuntimeJavaVuserSettings = structuredClone(inheritedOverride?.java_vuser ?? {})
   const effectiveJava: JavaEnvSettingsValue = overlayRuntimeOverrideSection(inheritedJava, focusLayer, 'java_vuser') ?? {}
@@ -751,7 +627,6 @@ export default function RuntimeSettingsGroupEditor({
   }
   const focusReader = prepareRuntimeOverrideReader(focusLayer)
   const overridden = (path: string) => focusReader.isOverridden(path)
-  const baseURLOverridden = overridden('base_url')
   const overrideValue = (path: string) => focusReader.value(path)
   const listedPaths = focusReader.fields
   /** This layer's boolean override, or undefined when it sets no value. A
@@ -823,154 +698,20 @@ export default function RuntimeSettingsGroupEditor({
   const resetPaths = (...paths: string[]) => {
     commit(paths.reduce<ScenarioRuntimeSettingsDraft | undefined>((current, path) => resetOverrideField(current, path), overrides[index]) ?? { ...EMPTY_RUNTIME_DRAFT })
   }
-
-  const patchHttp = (next: Partial<HTTPSettings>) => {
-    const leaves: Record<string, unknown> = { ...next }
-    // The request-defaults editor folds the default_headers map into the
-    // ordered list and clears the map; that clear is an explicit empty map,
-    // not a return to the inherited headers (which the list now carries).
-    const clearsHeaderMap = Object.prototype.hasOwnProperty.call(next, 'default_headers')
-      && next.default_headers === undefined
-      && next.default_header_list !== undefined
-    if (clearsHeaderMap) delete leaves.default_headers
-    // Removing the last header (or pinned cookie) emits both leaves undefined. Over
-    // inherited headers that is an explicit empty list, not a reset: a reset would
-    // bring every inherited header back.
-    const removesEveryHeader = Object.prototype.hasOwnProperty.call(next, 'default_header_list')
-      && next.default_header_list === undefined
-      && Object.prototype.hasOwnProperty.call(next, 'default_headers')
-      && next.default_headers === undefined
-      && ((inheritedHttp.default_header_list?.length ?? 0) > 0 || Object.keys(inheritedHttp.default_headers ?? {}).length > 0)
-    if (removesEveryHeader) {
-      delete leaves.default_header_list
-      delete leaves.default_headers
-    }
-    let updated = applyRuntimeOverrideEdit(overrides[index], 'http', leaves)
-    if (clearsHeaderMap) updated = setOverrideField(updated, 'http.default_headers', undefined)
-    if (removesEveryHeader) {
-      updated = setOverrideField(updated, 'http.default_header_list', [])
-      updated = setOverrideField(updated, 'http.default_headers', {})
-    }
-    commit(updated)
+  // What each tab component reads and writes on this layer.
+  const tabContext: RuntimeOverrideTabContext = {
+    row: overrides[index],
+    draft,
+    commit,
+    editSection,
+    resetPaths,
+    overridden,
+    overrideValue,
+    boolOverride,
+    stringOverride,
+    triInherited,
+    field,
   }
-
-  const patchQuic = (next: Record<string, unknown>) => {
-    const leaves: Record<string, unknown> = {}
-    for (const [key, value] of Object.entries(next)) leaves[key] = value === '' ? undefined : value
-    editSection('http.quic', leaves)
-  }
-
-  // A distribution change normalizes the effective think time for that type
-  // (default percentages, dropping fields the type does not use); only the
-  // leaves that change are overridden.
-  const patchThinkTime = (next: Partial<ThinkTimeSettings>) => {
-    if (next.type === undefined) {
-      editSection('think_time', next)
-      return
-    }
-    const normalized = thinkTimeConfigForType({ ...effectiveThink, ...next }, next.type || 'fixed') as unknown as Record<string, unknown>
-    const before = effectiveThink as Record<string, unknown>
-    const leaves: Record<string, unknown> = { ...next }
-    for (const key of new Set([...Object.keys(before), ...Object.keys(normalized)])) {
-      if (key in leaves || key === 'distribution') continue
-      if (JSON.stringify(before[key]) !== JSON.stringify(normalized[key])) leaves[key] = normalized[key]
-    }
-    // The engine samples exponentially whenever distribution is exponential,
-    // whatever the type, so a type change drops the distribution as the Author
-    // editor does: only uniform keeps a uniform distribution. A distribution
-    // from a lower layer is cleared with an explicit empty; this layer's resets.
-    const nextType = canonicalThinkTimeType(next.type)
-    const effectiveDistribution = String(before.distribution ?? '').trim().toLowerCase()
-    const keepsDistribution = 'distribution' in leaves
-      || effectiveDistribution === ''
-      || nextType === 'exponential'
-      || (nextType === 'uniform' && effectiveDistribution === 'uniform')
-    let updated = applyRuntimeOverrideEdit(overrides[index], 'think_time', leaves)
-    if (!keepsDistribution) {
-      const inheritedDistribution = (inheritedThink as { distribution?: string }).distribution
-      updated = hasValue(inheritedDistribution)
-        ? setOverrideField(updated, 'think_time.distribution', undefined)
-        : resetOverrideField(updated, 'think_time.distribution')
-    }
-    commit(updated)
-  }
-
-  // Distribution: Inherit resets the type leaves. A type change forced the
-  // random distribution when it cleared it (an explicit empty) or paired it with
-  // the exponential type; a distribution the user chose on its own is kept.
-  const thinkTimeTypeResetPaths = (): string[] => {
-    const paths: string[] = [...THINK_TIME_TYPE_PATHS]
-    if (overridden('think_time.distribution')) {
-      const distribution = String(overrideValue('think_time.distribution') ?? '').trim().toLowerCase()
-      const type = canonicalThinkTimeType(String(overrideValue('think_time.type') ?? ''))
-      if (distribution === '' || (distribution === 'exponential' && type === 'exponential')) paths.push('think_time.distribution')
-    }
-    return paths
-  }
-
-  const patchPacing = (next: Partial<PacingSettings>) => editSection('pacing', next)
-
-  const patchRunLogic = (next: Partial<RunLogicSettings>) => editSection('run_logic', next)
-  // Open workloads require TPS pacing at a positive rate, so choosing Open
-  // also overrides pacing to TPS where the effective pacing is not.
-  const setWorkloadModel = (model: string | undefined) => {
-    let next = applyRuntimeOverrideEdit(overrides[index], 'run_logic', { workload_model: model })
-    if (model === 'open') {
-      const pacingPatch: Record<string, unknown> = {}
-      if (canonicalPacingType(effectivePacing.type) !== 'tps') pacingPatch.type = 'tps'
-      if (!(Number.isFinite(effectivePacing.tps) && (effectivePacing.tps ?? 0) > 0)) pacingPatch.tps = 1
-      if (Object.keys(pacingPatch).length > 0) next = applyRuntimeOverrideEdit(next, 'pacing', pacingPatch)
-    }
-    commit(next)
-  }
-  const patchBrowserConfig = (next: Partial<BrowserSettings>) => editSection('browser', next)
-  const patchBrowserEmulation = (next: Partial<BrowserEmulationSettings>) => editSection('browser_emulation', next)
-  // Language > 'Engine default': a lower layer's language (e.g. the script's
-  // de-DE) would otherwise come back through a reset, so write an explicit empty
-  // whenever something below would supply a value.
-  const emptyBrowserEmulationChoice = (field: 'language') =>
-    (inheritedBrowserEmulation[field] ? '' : undefined)
-  // Version, Platform and Custom User-Agent are only valid together with the mode
-  // and browser they were chosen for (the DSL rejects e.g. Safari on android, or a
-  // custom User-Agent in specific mode). Editing one alone while the rest is
-  // inherited would let a later lower-layer change pair it with another browser,
-  // so the edit pins the whole identity at its current effective values. An edit
-  // that lands back on exactly the inherited identity inherits it again.
-  const patchBrowserIdentityLeaf = (field: 'browser_version' | 'platform' | 'custom_user_agent', value: string) => {
-    const identityMode = (emulation: BrowserEmulationSettings) =>
-      emulation.mode || (emulation.browser_type ? 'specific' : emulation.custom_user_agent ? 'custom' : '')
-    const next: Record<BrowserIdentityLeaf, string> = {
-      mode: identityMode(effectiveBrowserEmulation) || (field === 'custom_user_agent' ? 'custom' : 'specific'),
-      browser_type: effectiveBrowserEmulation.browser_type || '',
-      browser_version: effectiveBrowserEmulation.browser_version || '',
-      platform: effectiveBrowserEmulation.platform || '',
-      custom_user_agent: effectiveBrowserEmulation.custom_user_agent || '',
-      [field]: value,
-    }
-    const inheritedIdentity: Record<BrowserIdentityLeaf, string> = {
-      mode: identityMode(inheritedBrowserEmulation),
-      browser_type: inheritedBrowserEmulation.browser_type || '',
-      browser_version: inheritedBrowserEmulation.browser_version || '',
-      platform: inheritedBrowserEmulation.platform || '',
-      custom_user_agent: inheritedBrowserEmulation.custom_user_agent || '',
-    }
-    if (BROWSER_IDENTITY_LEAVES.every(leaf => next[leaf] === inheritedIdentity[leaf])) {
-      resetPaths(...BROWSER_IDENTITY_LEAVES.map(leaf => `browser_emulation.${leaf}`))
-      return
-    }
-    const patch: Partial<BrowserEmulationSettings> = { [field]: value }
-    for (const leaf of BROWSER_IDENTITY_LEAVES) {
-      if (leaf !== field && !overridden(`browser_emulation.${leaf}`)) (patch as Record<string, string>)[leaf] = next[leaf]
-    }
-    patchBrowserEmulation(patch)
-  }
-  const customUserAgentOverridden = overridden('browser_emulation.custom_user_agent')
-  // A lower layer in custom mode supplies a User-Agent this group can inherit.
-  const inheritedCustomUserAgent = inheritedBrowserEmulation.mode === 'custom' ? inheritedBrowserEmulation.custom_user_agent || '' : ''
-  // Mode overridden to empty (after Browser > Engine default) is shown apart from
-  // Inherit, so Inherit can be picked to return the identity to the lower layer.
-  const modeOverriddenEmpty = overridden('browser_emulation.mode') && !draft.browser_emulation?.mode
-  const engineDefaultIdentity: Partial<BrowserEmulationSettings> = { mode: '', browser_type: '', browser_version: '', platform: '', custom_user_agent: '' }
 
   const httpSettingsValue: HTTPSettings = {
     ...effectiveHttp,
@@ -990,34 +731,6 @@ export default function RuntimeSettingsGroupEditor({
       : focusGroup.scriptConfig?.web_runtime?.additional_attributes
         ? RUNTIME_FIELD_SOURCE_LABEL.script
         : engineBadgeLabel
-  // additional_attributes is one override unit: a layer that sets it replaces
-  // the inherited map whole (the run never merges it key by key).
-  const effectiveSocketAttributes = effectiveWebRuntimeForHTTP3.additional_attributes ?? {}
-  const requestDefaultErrorCount = countHTTPDefaultHeaderErrors(httpSettingsValue)
-  const pinnedCookieErrorCount = countPinnedCookieErrors(httpSettingsValue)
-  const patchHTTPSettings = (next: Partial<HTTPSettings>) => {
-    if (!Object.prototype.hasOwnProperty.call(next, 'cache_enabled') || effectiveBrowserEmulation.cache?.simulate_cache === undefined) {
-      patchHttp(next)
-      return
-    }
-    // Browser emulation's simulate_cache is the canonical cache switch once it
-    // is set, so the HTTP cache toggle writes both.
-    const cachePatch = next.cache_enabled
-      ? { simulate_cache: true }
-      : {
-          simulate_cache: false,
-          cache_content_urls: undefined,
-          check_newer_versions: undefined,
-        }
-    let updated = applyRuntimeOverrideEdit(overrides[index], 'http', next as Record<string, unknown>)
-    updated = applyRuntimeOverrideEdit(updated, 'browser_emulation', { cache: cachePatch })
-    commit(updated)
-  }
-
-  const browserBoolValue = (a?: boolean, b?: boolean): string => {
-    const value = a ?? b
-    return value === undefined ? '' : value ? 'true' : 'false'
-  }
 
   /** Canonical override paths behind each summary row. */
   const FIELD_PATHS: Record<RuntimeFieldKey, string[]> = {
@@ -1148,14 +861,7 @@ export default function RuntimeSettingsGroupEditor({
     setApplyTargets([])
   }
 
-  const pacingType = draft.pacing?.type || ''
-  const effectivePacingType = canonicalPacingType(effectivePacing.type)
   const pacingIsOpenWorkload = canonicalWorkloadModel(effectiveRunLogic.workload_model) === 'open'
-  const effectiveArrivalProcess = (effectivePacing.arrival_process ?? '').trim().toLowerCase()
-  const inheritedArrivalProcess = (inheritedPacingExt.arrival_process ?? '').trim().toLowerCase()
-  const closedWorkloadHasOpenArrivalSettings = Boolean(
-    effectivePacing.arrival_process || effectivePacing.burstiness !== undefined || effectivePacing.seed !== undefined || effectivePacing.rate_stages?.length,
-  )
   // The engine builds the quota pacer whenever pacing.quota is set, whatever
   // pacing.type is, and it throttles only LLM actions.
   // A scenario- or test-wide mount has no actions of its own: it offers the
@@ -1164,28 +870,6 @@ export default function RuntimeSettingsGroupEditor({
     ? scopeUsesLLMActions ?? true
     // A host that does not know the script's actions (unset) offers the editor too.
     : focusGroup.scriptActions === undefined || scriptHasLLMActions({ actions: focusGroup.scriptActions })
-  const showQuotaEditor = groupUsesLLMActions || effectivePacing.quota !== undefined || effectivePacingType === 'quota'
-  // Clearing is an explicit empty where a lower layer supplies the value, so
-  // the script's leftover arrival settings stop applying; otherwise a reset.
-  const clearOpenArrivalSettings = () => {
-    let next = overrides[index]
-    for (const leaf of ['arrival_process', 'burstiness', 'seed', 'rate_stages'] as const) {
-      const path = `pacing.${leaf}`
-      next = hasValue(inheritedPacingExt[leaf]) ? setOverrideField(next, path, undefined) : resetOverrideField(next, path)
-    }
-    commit(next ?? { ...EMPTY_RUNTIME_DRAFT })
-  }
-  // Rate stages are one override leaf: an edit writes the whole effective list.
-  const writeRateStages = (stages: PacingRateStage[]) => {
-    if (stages.length === 0 && !(inheritedPacingExt.rate_stages?.length)) {
-      resetPaths('pacing.rate_stages')
-      return
-    }
-    commit(setOverrideField(overrides[index], 'pacing.rate_stages', stages))
-  }
-  const patchRateStage = (stageIndex: number, patch: Partial<PacingRateStage>) => {
-    writeRateStages((effectivePacing.rate_stages ?? []).map((stage, position) => (position === stageIndex ? { ...stage, ...patch } : stage)))
-  }
 
   // Tab set: universal tabs always show; HTTP Transport (browser device folds in here)
   // and Web/HTTP are gated by protocol applicability and hidden when not applicable.
@@ -1320,31 +1004,6 @@ export default function RuntimeSettingsGroupEditor({
       {panelOverrides(section)}
     </>
   )
-
-  const tlsMaxVersionWarning = getTlsMaxVersionHttp3Warning(effectiveHttp.version, effectiveHttp.tls?.max_version, focusGroup.protocol)
-  const patchAuth = (next: Partial<NonNullable<NonNullable<ScenarioRuntimeSettingsDraft['http']>['auth']>>) => {
-    patchHttp({ auth: next })
-  }
-
-  // The HTTP fields the shared spec control renders (httpSoapOverrideFieldSpecs):
-  // the lower layers' value comes from the materialized inherited section, as
-  // every other HTTP control reads it.
-  const inheritedHttpSoap = { http: inheritedHttp, soap: inheritedSoap }
-  const effectiveHttpSoap = { http: effectiveHttp, soap: effectiveSoap }
-  const httpSpecContext: HttpSoapSpecOverrideContext = {
-    overridden,
-    overrideValue,
-    boolOverride,
-    stringOverride,
-    triInherited: (path, inheritedValue, effectiveValue) => triInherited(path, inheritedValue, effectiveValue),
-    inheritedAt: path => pathValue(inheritedHttpSoap, path),
-    effectiveAt: path => pathValue(effectiveHttpSoap, path),
-    setPath: (path, value) => commit(value === undefined ? resetOverrideField(overrides[index], path) : setOverrideField(overrides[index], path, value)),
-    setExplicitEmpty: path => commit(setOverrideField(overrides[index], path, '')),
-    renderField: (path, label, control) => field(path, label, control),
-    // Each iteration starts a new user, which already clears the cookie jar.
-    disabled: path => path === 'http.clear_cookies_per_iteration' && Boolean(effectiveBrowserEmulation.cache?.new_user_each_iteration),
-  }
 
   const applyPanelAvailable = !hideApplyPanel && groups.length > 1
   return (
@@ -1494,466 +1153,53 @@ export default function RuntimeSettingsGroupEditor({
         )}
 
         {activeTab === 'target' && (
-          <>
-            {!baseURLApplicable && (
-              <p className="form-hint">{baseURLOverridden
-                ? 'This protocol has no base URL, so the run ignores this override. Reset it to clear it.'
-                : 'This protocol has no base URL: its scripts address their own brokers, databases or hosts.'}</p>
-            )}
-            {(baseURLApplicable || baseURLOverridden) && <div className="scenario-browser-grid">
-              {field('base_url', baseUrlLabel, (
-                <label className="scenario-browser-grid-wide">
-                  <span>{baseUrlLabel}</span>
-                  <input
-                    className="settings-input"
-                    type="url"
-                    value={String(overrideValue('base_url') ?? '')}
-                    placeholder={inh(inheritedBaseURL)}
-                    onChange={event => {
-                      const value = event.target.value.trim()
-                      if (value) commit(setOverrideField(overrides[index], 'base_url', value))
-                      else resetPaths('base_url')
-                    }}
-                  />
-                </label>
-              ), true)}
-            </div>}
-            {baseURLApplicable && <p className="form-hint">Requests with relative URLs resolve against this base URL. User agent and language are under HTTP Transport → Request Defaults{browserEmulationApplicable ? '; the emulated browser identity is under Browser Emulation' : ''}.</p>}
+          <TargetIdentityOverrideTab
+            ctx={tabContext}
+            baseURLApplicable={baseURLApplicable}
+            baseUrlLabel={baseUrlLabel}
+            inheritedBaseURL={inheritedBaseURL}
+            browserEmulationApplicable={browserEmulationApplicable}
+          >
             {panelOverrides('target')}
-          </>
+          </TargetIdentityOverrideTab>
         )}
 
         {activeTab === 'think_time' && (
-          <>
-            <div className="scenario-browser-grid">
-              {field('think_time.type', catalogLabel('think_time.type'), (
-                <label>
-                  <span>{catalogLabel('think_time.type')}</span>
-                  <select
-                    className="settings-input"
-                    value={effectiveThink.ignore ? '' : canonicalThinkTimeType(draft.think_time?.type)}
-                    disabled={Boolean(effectiveThink.ignore)}
-                    onChange={event => {
-                      const type = event.target.value
-                      if (!type) {
-                        resetPaths(...thinkTimeTypeResetPaths())
-                        return
-                      }
-                      // Exponential think time samples from the exponential distribution.
-                      patchThinkTime(type === 'exponential' ? { type, distribution: 'exponential' } as Partial<ThinkTimeSettings> : { type })
-                    }}
-                  >
-                    <option value="">Inherit</option>
-                    {THINK_TIME_TYPE_OPTIONS.map(option => <option key={option.value} value={option.value}>{option.label}</option>)}
-                  </select>
-                </label>
-              ), false, () => resetPaths(...thinkTimeTypeResetPaths()))}
-              {field('think_time.distribution', catalogLabel('think_time.distribution'), (
-                <label>
-                  <span>{catalogLabel('think_time.distribution')}</span>
-                  <select
-                    className="settings-input"
-                    value={overridden('think_time.distribution') ? String(overrideValue('think_time.distribution') ?? '') : ''}
-                    disabled={Boolean(effectiveThink.ignore)}
-                    onChange={event => (event.target.value ? patchThinkTime({ distribution: event.target.value } as Partial<ThinkTimeSettings>) : resetPaths('think_time.distribution'))}
-                  >
-                    <option value="">Inherit ({THINK_TIME_DISTRIBUTION_OPTIONS.find(option => option.value === ((inheritedThink as { distribution?: string }).distribution || 'uniform'))?.label ?? (inheritedThink as { distribution?: string }).distribution})</option>
-                    {THINK_TIME_DISTRIBUTION_OPTIONS.map(option => <option key={option.value} value={option.value}>{option.label}</option>)}
-                  </select>
-                </label>
-              ))}
-              {effectiveThink.type === 'random_percentage' && <ThinkTimePercentageInputs value={effectiveThink} disabled={Boolean(effectiveThink.ignore)} onChange={patchThinkTime} />}
-              {thinkTimeUsesMean(effectiveThink.type) && field('think_time.mean_ms', catalogLabel('think_time.mean_ms'), (
-                <label>
-                  <span>{catalogLabel('think_time.mean_ms')}</span>
-                  <input className="settings-input" type="number" min={0} value={draft.think_time?.mean_ms ?? ''} disabled={Boolean(effectiveThink.ignore)} onChange={event => patchThinkTime({ mean_ms: event.target.value === '' ? undefined : Number(event.target.value) })} placeholder={inh(inheritedThink.mean_ms)} />
-                </label>
-              ))}
-              {thinkTimeUsesStdDeviation(effectiveThink.type) && field('think_time.std_ms', catalogLabel('think_time.std_ms'), (
-                <label>
-                  <span>{catalogLabel('think_time.std_ms')}</span>
-                  <input className="settings-input" type="number" min={0} value={draft.think_time?.std_ms ?? ''} onChange={event => patchThinkTime({ std_ms: event.target.value === '' ? undefined : Number(event.target.value) })} placeholder={inh(inheritedThink.std_ms)} />
-                </label>
-              ))}
-              {thinkTimeUsesBounds(effectiveThink.type) && (
-                <>
-                  {field('think_time.min_ms', catalogLabel('think_time.min_ms'), (
-                    <label>
-                      <span>{catalogLabel('think_time.min_ms')}</span>
-                      <input className="settings-input" type="number" min={0} value={draft.think_time?.min_ms ?? ''} onChange={event => patchThinkTime({ min_ms: event.target.value === '' ? undefined : Number(event.target.value) })} placeholder={inh(inheritedThink.min_ms)} />
-                    </label>
-                  ))}
-                  {field('think_time.max_ms', catalogLabel('think_time.max_ms'), (
-                    <label>
-                      <span>{catalogLabel('think_time.max_ms')}</span>
-                      <input className="settings-input" type="number" min={0} value={draft.think_time?.max_ms ?? ''} onChange={event => patchThinkTime({ max_ms: event.target.value === '' ? undefined : Number(event.target.value) })} placeholder={inh(inheritedThink.max_ms)} />
-                    </label>
-                  ))}
-                </>
-              )}
-              {field('think_time.multiplier', catalogLabel('think_time.multiplier'), (
-                <ThinkTimeMultiplierInput
-                  draftScope={`${draftScope ?? ''}:${index}:${focusGroup.scriptId}`}
-                  label={catalogLabel('think_time.multiplier')}
-                  className="settings-input"
-                  value={draft.think_time?.multiplier}
-                  fallbackValue=""
-                  onValueChange={multiplier => patchThinkTime({ multiplier })}
-                  placeholder={inh(normalizeThinkTimeMultiplier(inheritedThink.multiplier))}
-                />
-              ))}
-              {field('think_time.limit_ms', catalogLabel('think_time.limit_ms'), (
-                <label>
-                  <span>{catalogLabel('think_time.limit_ms')}</span>
-                  <input className="settings-input" type="number" min={0} value={draft.think_time?.limit_ms ?? ''} onChange={event => patchThinkTime({ limit_ms: event.target.value === '' ? undefined : Number(event.target.value) })} placeholder={inh(inheritedThink.limit_ms)} />
-                </label>
-              ))}
-            </div>
-            <div className="scenario-option-grid">
-              <label className={`scenario-option-card ${effectiveThink.ignore ? 'selected' : ''}`}>
-                <input
-                  type="checkbox"
-                  checked={Boolean(effectiveThink.ignore)}
-                  onChange={event => patchThinkTime({ ignore: event.target.checked })}
-                />
-                <div><strong>Ignore think time</strong><span>Bypass scripted think times for this group.</span></div>
-              </label>
-            </div>
+          <ThinkTimeOverrideTab
+            ctx={tabContext}
+            effective={effectiveThink}
+            inherited={inheritedThink}
+            draftScope={`${draftScope ?? ''}:${index}:${focusGroup.scriptId}`}
+          >
             {panelOverrides('think_time')}
-          </>
+          </ThinkTimeOverrideTab>
         )}
 
         {activeTab === 'pacing' && (
-          <>
-            <p>TPS sets the group iteration rate, not HTTP requests per second. Open workloads schedule arrivals; closed workloads share a limiter across VUsers.</p>
-            {pacingIsOpenWorkload && <p role="note" data-testid="pacing-open-workload-notice">Open workloads require TPS pacing. Change the workload model in Run Logic to choose a delay or interval mode.</p>}
-            <div className="scenario-browser-grid">
-              {field('pacing.type', catalogLabel('pacing.type'), (
-                <label>
-                  <span>{catalogLabel('pacing.type')}</span>
-                  <select
-                    className="settings-input"
-                    value={pacingType}
-                    disabled={pacingIsOpenWorkload && effectivePacingType === 'tps'}
-                    onChange={event => {
-                      const type = event.target.value as NonNullable<ScenarioRuntimeSettingsDraft['pacing']>['type'] | ''
-                      if (type) patchPacing({ type })
-                      else resetPaths(...PACING_TYPE_PATHS)
-                    }}
-                  >
-                    <option value="">Inherit ({PACING_TYPE_OPTIONS.find(option => option.value === canonicalPacingType(inheritedPacing.type))?.label ?? inheritedPacing.type})</option>
-                    {PACING_TYPE_OPTIONS.filter(option => option.value !== 'quota' || effectivePacingType === 'quota').map(option => (
-                      <option key={option.value} value={option.value}>{option.label}</option>
-                    ))}
-                  </select>
-                </label>
-              ), false, () => resetPaths(...PACING_TYPE_PATHS))}
-              {pacingType === 'fixed_delay' && field('pacing.delay_ms', catalogLabel('pacing.delay_ms', 'seconds'), (
-                <label>
-                  <span>{catalogLabel('pacing.delay_ms', 'seconds')}</span>
-                  <SecondsFromMillisecondsInput className="settings-input" valueMs={draft.pacing?.delay_ms} emptyWhenUndefined onChangeMs={delayMs => patchPacing({ delay_ms: delayMs })} placeholder={formatMillisecondsAsSecondsValue(inheritedPacing.delay_ms)} />
-                </label>
-              ))}
-              {pacingType === 'random_delay' && (
-                <>
-                  {field('pacing.min_delay_ms', catalogLabel('pacing.min_delay_ms', 'seconds'), (
-                    <label>
-                      <span>{catalogLabel('pacing.min_delay_ms', 'seconds')}</span>
-                      <SecondsFromMillisecondsInput className="settings-input" valueMs={draft.pacing?.min_delay_ms} emptyWhenUndefined onChangeMs={minDelayMs => patchPacing({ min_delay_ms: minDelayMs })} placeholder={formatMillisecondsAsSecondsValue(inheritedPacing.min_delay_ms)} />
-                    </label>
-                  ))}
-                  {field('pacing.max_delay_ms', catalogLabel('pacing.max_delay_ms', 'seconds'), (
-                    <label>
-                      <span>{catalogLabel('pacing.max_delay_ms', 'seconds')}</span>
-                      <SecondsFromMillisecondsInput className="settings-input" valueMs={draft.pacing?.max_delay_ms} emptyWhenUndefined onChangeMs={maxDelayMs => patchPacing({ max_delay_ms: maxDelayMs })} placeholder={formatMillisecondsAsSecondsValue(inheritedPacing.max_delay_ms)} />
-                    </label>
-                  ))}
-                </>
-              )}
-              {pacingType === 'fixed_interval' && field('pacing.interval_ms', catalogLabel('pacing.interval_ms', 'seconds'), (
-                <label>
-                  <span>{catalogLabel('pacing.interval_ms', 'seconds')}</span>
-                  <SecondsFromMillisecondsInput className="settings-input" valueMs={draft.pacing?.interval_ms} emptyWhenUndefined onChangeMs={intervalMs => patchPacing({ interval_ms: intervalMs })} placeholder={formatMillisecondsAsSecondsValue(inheritedPacing.interval_ms)} />
-                </label>
-              ))}
-              {pacingType === 'random_interval' && (
-                <>
-                  {field('pacing.min_interval_ms', catalogLabel('pacing.min_interval_ms', 'seconds'), (
-                    <label>
-                      <span>{catalogLabel('pacing.min_interval_ms', 'seconds')}</span>
-                      <SecondsFromMillisecondsInput className="settings-input" valueMs={draft.pacing?.min_interval_ms} emptyWhenUndefined onChangeMs={minIntervalMs => patchPacing({ min_interval_ms: minIntervalMs })} placeholder={formatMillisecondsAsSecondsValue(inheritedPacing.min_interval_ms)} />
-                    </label>
-                  ))}
-                  {field('pacing.max_interval_ms', catalogLabel('pacing.max_interval_ms', 'seconds'), (
-                    <label>
-                      <span>{catalogLabel('pacing.max_interval_ms', 'seconds')}</span>
-                      <SecondsFromMillisecondsInput className="settings-input" valueMs={draft.pacing?.max_interval_ms} emptyWhenUndefined onChangeMs={maxIntervalMs => patchPacing({ max_interval_ms: maxIntervalMs })} placeholder={formatMillisecondsAsSecondsValue(inheritedPacing.max_interval_ms)} />
-                    </label>
-                  ))}
-                </>
-              )}
-              {(pacingType === 'tps' || (!pacingType && effectivePacingType === 'tps')) && field('pacing.tps', catalogLabel('pacing.tps'), (
-                <label>
-                  <span>{catalogLabel('pacing.tps')}</span>
-                  <input className="settings-input" type="number" min={0} value={draft.pacing?.tps ?? ''} onChange={event => patchPacing({ tps: event.target.value === '' ? undefined : Number(event.target.value) })} placeholder={inh(inheritedPacing.tps, '0')} />
-                </label>
-              ))}
-            </div>
-            {/* Validation checks leftover arrival settings in every pacing mode,
-                so a closed workload offers to clear them whatever its mode. */}
-            {!pacingIsOpenWorkload && closedWorkloadHasOpenArrivalSettings && (
-              <p role="note" data-testid="pacing-open-only-settings-notice">
-                Arrival process, burstiness, arrival seed and rate stages apply only to open workloads. {effectivePacingType === 'tps'
-                  ? 'This closed workload paces at a constant Target TPS and ignores them.'
-                  : 'This closed workload ignores them, but invalid leftover values still fail validation.'}{' '}
-                <button type="button" className="btn btn-sm btn-ghost" onClick={clearOpenArrivalSettings}>Clear open-workload settings</button>
-              </p>
-            )}
-            {!pacingIsOpenWorkload && !closedWorkloadHasOpenArrivalSettings && effectivePacingType === 'tps' && (
-              <p className="form-hint" data-testid="pacing-open-only-settings-hint">
-                Arrival process, arrival seed and rate stages are available when Run Logic uses the open arrival-rate workload model.
-              </p>
-            )}
-            {pacingIsOpenWorkload && effectivePacingType === 'tps' && (
-              <>
-                <div className="scenario-browser-grid">
-                  {field('pacing.arrival_process', catalogLabel('pacing.arrival_process'), (
-                    <label>
-                      <span>{catalogLabel('pacing.arrival_process')}</span>
-                      <select
-                        className="settings-input"
-                        aria-label={catalogLabel('pacing.arrival_process')}
-                        value={overridden('pacing.arrival_process') ? String(overrideValue('pacing.arrival_process') ?? '').trim().toLowerCase() : ''}
-                        onChange={event => {
-                          const process = event.target.value
-                          if (!process) {
-                            resetPaths('pacing.arrival_process')
-                            return
-                          }
-                          // Gamma arrivals fail validation without a burstiness above 0.
-                          const needsBurstiness = process === 'gamma' && !((effectivePacing.burstiness ?? 0) > 0)
-                          patchPacing({ arrival_process: process, ...(needsBurstiness ? { burstiness: 1 } : {}) } as Partial<PacingSettings>)
-                        }}
-                      >
-                        <option value="">Inherit ({ARRIVAL_PROCESS_OPTIONS.find(option => option.value === (inheritedArrivalProcess || 'uniform'))?.label ?? inheritedArrivalProcess})</option>
-                        {ARRIVAL_PROCESS_OPTIONS.map(option => <option key={option.value} value={option.value}>{option.label}</option>)}
-                      </select>
-                    </label>
-                  ))}
-                  {effectiveArrivalProcess === 'gamma' && field('pacing.burstiness', catalogLabel('pacing.burstiness'), (
-                    <label>
-                      <span>{catalogLabel('pacing.burstiness')}</span>
-                      <input
-                        className="settings-input"
-                        type="number"
-                        min={0.1}
-                        max={MAX_ARRIVAL_BURSTINESS}
-                        step={0.1}
-                        aria-label="Arrival burstiness"
-                        value={overridden('pacing.burstiness') ? String(overrideValue('pacing.burstiness') ?? '') : ''}
-                        placeholder={inh(inheritedPacingExt.burstiness, 'Required: above 0, up to 1000')}
-                        onChange={event => {
-                          const parsed = Number(event.target.value)
-                          patchPacing({ burstiness: event.target.value === '' || !Number.isFinite(parsed) ? undefined : parsed } as Partial<PacingSettings>)
-                        }}
-                      />
-                    </label>
-                  ))}
-                  {field('pacing.seed', catalogLabel('pacing.seed'), (
-                    <label>
-                      <span>{catalogLabel('pacing.seed')}</span>
-                      <input
-                        className="settings-input"
-                        type="number"
-                        step={1}
-                        aria-label={catalogLabel('pacing.seed')}
-                        value={overridden('pacing.seed') ? String(overrideValue('pacing.seed') ?? '') : ''}
-                        placeholder={inh(inheritedPacingExt.seed, 'Random each run')}
-                        onChange={event => {
-                          // Any number, 0 included, fixes the arrival sequence.
-                          const parsed = Math.trunc(Number(event.target.value))
-                          patchPacing({ seed: event.target.value === '' || !Number.isFinite(parsed) ? undefined : parsed } as Partial<PacingSettings>)
-                        }}
-                      />
-                    </label>
-                  ))}
-                </div>
-                {field('pacing.rate_stages', catalogLabel('pacing.rate_stages'), (
-                  <div className="runtime-override-kv-table" role="group" aria-label={catalogLabel('pacing.rate_stages')} data-testid="pacing-rate-stages-editor">
-                    <span>{catalogLabel('pacing.rate_stages')}</span>
-                    {(effectivePacing.rate_stages ?? []).map((stage, stageIndex) => (
-                      <div key={stageIndex} className="runtime-override-kv-row">
-                        <input className="settings-input" type="number" min={1} max={3600} aria-label={`Rate stage ${stageIndex + 1} duration`} placeholder="Duration (s)" value={stage.duration_seconds ?? ''} onChange={event => patchRateStage(stageIndex, { duration_seconds: event.target.value === '' ? undefined : Math.min(3600, Math.max(1, Number(event.target.value) || 1)) })} />
-                        <input className="settings-input" type="number" min={0} step={0.1} aria-label={`Rate stage ${stageIndex + 1} target TPS`} placeholder="Target TPS" value={stage.target_tps ?? ''} onChange={event => patchRateStage(stageIndex, { target_tps: event.target.value === '' ? undefined : Math.max(0, Number(event.target.value) || 0) })} />
-                        <input className="settings-input" type="number" min={0} step={0.1} aria-label={`Rate stage ${stageIndex + 1} end TPS`} placeholder="End TPS (optional)" value={stage.end_tps ?? ''} onChange={event => patchRateStage(stageIndex, { end_tps: event.target.value === '' ? undefined : Math.max(0, Number(event.target.value) || 0) })} />
-                        <button type="button" className="btn btn-sm btn-ghost" aria-label={`Remove rate stage ${stageIndex + 1}`} onClick={() => writeRateStages((effectivePacing.rate_stages ?? []).filter((_, position) => position !== stageIndex))}>Remove</button>
-                      </div>
-                    ))}
-                    <div>
-                      <button type="button" className="btn btn-sm btn-secondary" onClick={() => writeRateStages([...(effectivePacing.rate_stages ?? []), { duration_seconds: 30, target_tps: effectivePacing.tps ?? 10 }])}>Add rate stage</button>
-                    </div>
-                  </div>
-                ), true)}
-              </>
-            )}
-            {showQuotaEditor && (
-              <div className="runtime-override-kv-table" data-testid="pacing-quota-editor">
-                <h5>LLM request quota</h5>
-                <p>Applies in every pacing mode, and only to LLM actions: llm_request steps and HTTP steps marked with params.llm, llm_dialect or stream_profile.</p>
-                <div className="scenario-browser-grid">
-                  {QUOTA_NUMBER_FIELDS.map(([leaf, label, max]) => field(`pacing.quota.${leaf}`, label, (
-                    <label>
-                      <span>{label}</span>
-                      <input
-                        className="settings-input"
-                        type="number"
-                        min={0}
-                        max={max}
-                        step={leaf === 'headroom_ratio' ? 0.05 : 1}
-                        value={overridden(`pacing.quota.${leaf}`) ? String(overrideValue(`pacing.quota.${leaf}`) ?? '') : ''}
-                        placeholder={inh(inheritedPacingExt.quota?.[leaf])}
-                        onChange={event => {
-                          const parsed = Number(event.target.value)
-                          const value = event.target.value === '' || !Number.isFinite(parsed) ? undefined : Math.min(max ?? Infinity, Math.max(0, parsed))
-                          editSection('pacing', { quota: { [leaf]: value } })
-                        }}
-                      />
-                    </label>
-                  )))}
-                  {field('pacing.quota.adaptive_aimd', catalogLabel('pacing.quota.adaptive_aimd'), (
-                    <TriStateOverrideSelect
-                      label={catalogLabel('pacing.quota.adaptive_aimd')}
-                      value={boolOverride('pacing.quota.adaptive_aimd')}
-                      inheritedValue={triInherited('pacing.quota.adaptive_aimd', Boolean(inheritedPacingExt.quota?.adaptive_aimd), Boolean(effectivePacing.quota?.adaptive_aimd))}
-                      onChange={next => editSection('pacing', { quota: { adaptive_aimd: next } })}
-                    />
-                  ))}
-                </div>
-              </div>
-            )}
+          <PacingOverrideTab
+            ctx={tabContext}
+            effective={effectivePacing}
+            inherited={inheritedPacingExt}
+            openWorkload={pacingIsOpenWorkload}
+            usesLLMActions={groupUsesLLMActions}
+          >
             {panelOverrides('pacing')}
-          </>
+          </PacingOverrideTab>
         )}
 
         {activeTab === 'run_logic' && (
-          <>
-            <div className="scenario-browser-grid">
-              {field('run_logic.iterations', catalogLabel('run_logic.iterations'), (
-                <label>
-                  <span>{catalogLabel('run_logic.iterations')}</span>
-                  <input
-                    className="settings-input"
-                    type="number"
-                    min={0}
-                    value={draft.run_logic?.iterations ?? draft.iterations ?? ''}
-                    onChange={event => patchRunLogic({ iterations: event.target.value === '' ? undefined : Number(event.target.value) })}
-                    placeholder={inh(inheritedIterations, 'Duration-driven')}
-                  />
-                </label>
-              ))}
-              {field('run_logic.auto_transactions', catalogLabel('run_logic.auto_transactions'), (
-                <label>
-                  <span>{catalogLabel('run_logic.auto_transactions')}</span>
-                  <select className="settings-input" value={draft.run_logic?.auto_transactions ?? draft.auto_transactions ?? ''} onChange={event => patchRunLogic({ auto_transactions: event.target.value || undefined })}>
-                    <option value="">Inherit</option>
-                    {AUTO_TRANSACTIONS_OPTIONS.map(option => <option key={option.value} value={option.value}>{option.label}</option>)}
-                  </select>
-                </label>
-              ))}
-              {field('run_logic.workload_model', catalogLabel('run_logic.workload_model'), (
-                <label>
-                  <span>{catalogLabel('run_logic.workload_model')}</span>
-                  <select className="settings-input" value={draft.run_logic?.workload_model || ''} onChange={event => setWorkloadModel(event.target.value || undefined)}>
-                    <option value="">Inherit</option>
-                    {WORKLOAD_MODEL_OPTIONS.map(option => <option key={option.value} value={option.value}>{option.label}</option>)}
-                  </select>
-                </label>
-              ))}
-              {pacingIsOpenWorkload && field('run_logic.max_in_flight', catalogLabel('run_logic.max_in_flight'), (
-                <label>
-                  <span>{catalogLabel('run_logic.max_in_flight')}</span>
-                  <input
-                    className="settings-input"
-                    type="number"
-                    min={0}
-                    value={overridden('run_logic.max_in_flight') ? String(overrideValue('run_logic.max_in_flight') ?? '') : ''}
-                    placeholder={inh(inheritedRunLogic.max_in_flight, '0 (engine-derived limit)')}
-                    onChange={event => patchRunLogic({ max_in_flight: event.target.value === '' ? undefined : Math.max(0, Math.trunc(Number(event.target.value) || 0)) })}
-                  />
-                </label>
-              ))}
-              {field('run_logic.termination_mode', catalogLabel('run_logic.termination_mode'), (
-                <label>
-                  <span>{catalogLabel('run_logic.termination_mode')}</span>
-                  <select
-                    className="settings-input"
-                    aria-label={catalogLabel('run_logic.termination_mode')}
-                    value={overridden('run_logic.termination_mode') ? String(overrideValue('run_logic.termination_mode') ?? '') : ''}
-                    onChange={event => patchRunLogic({ termination_mode: (event.target.value || undefined) as RunLogicSettings['termination_mode'] })}
-                  >
-                    <option value="">Inherit ({TERMINATION_MODE_OPTIONS.find(option => option.value === (inheritedRunLogic.termination_mode || 'duration'))?.label ?? inheritedRunLogic.termination_mode})</option>
-                    {TERMINATION_MODE_OPTIONS.map(option => <option key={option.value} value={option.value}>{option.label}</option>)}
-                  </select>
-                </label>
-              ))}
-              {field('run_logic.block_scheduling', catalogLabel('run_logic.block_scheduling'), (
-                <div data-testid="run-logic-block-scheduling-preserved">
-                  <span>{catalogLabel('run_logic.block_scheduling')}</span>
-                  <p className="import-setting-value">{String(effectiveAt('run_logic.block_scheduling') || 'sequential')}</p>
-                  <p className="form-hint">Preserved from the script&apos;s source. It does not change execution order: run logic blocks set the order.</p>
-                  {javaVuserApplicable && String(effectiveAt('run_logic.block_scheduling') || 'sequential') !== 'sequential' && (
-                    <>
-                      <p className="form-hint">On Java VUsers a value other than sequential turns off shared-JVM pooling.</p>
-                      <button type="button" className="link-button" onClick={() => patchRunLogic({ block_scheduling: 'sequential' })}>Set to sequential</button>
-                    </>
-                  )}
-                </div>
-              ))}
-              {field('run_logic.global_iterations', catalogLabel('run_logic.global_iterations'), (
-                <label>
-                  <span>{catalogLabel('run_logic.global_iterations')}</span>
-                  <input className="settings-input" type="number" min={0} value={draft.run_logic?.global_iterations ?? ''} onChange={event => patchRunLogic({ global_iterations: event.target.value === '' ? undefined : Number(event.target.value) })} placeholder={inh(inheritedRunLogic.global_iterations)} />
-                </label>
-              ))}
-              {field('run_logic.max_transactions', catalogLabel('run_logic.max_transactions'), (
-                <label>
-                  <span>{catalogLabel('run_logic.max_transactions')}</span>
-                  <input className="settings-input" type="number" min={0} value={draft.run_logic?.max_transactions ?? ''} onChange={event => patchRunLogic({ max_transactions: event.target.value === '' ? undefined : Number(event.target.value) })} placeholder={inh(inheritedRunLogic.max_transactions)} />
-                </label>
-              ))}
-              {field('run_logic.action_sequence', catalogLabel('run_logic.action_sequence'), (
-                <div data-testid="run-logic-action-sequence-preserved">
-                  <span>{catalogLabel('run_logic.action_sequence')}</span>
-                  <p className="import-setting-value">{(effectiveAt('run_logic.action_sequence') as string[] | undefined)?.join(', ') || 'Not set'}</p>
-                  <p className="form-hint">
-                    Preserved from the script&apos;s source. It does not change execution order.
-                    {javaVuserApplicable ? ' On Java VUsers a non-empty sequence turns off shared-JVM pooling.' : ''}
-                  </p>
-                </div>
-              ))}
-            </div>
-            {effectiveRunLogic.termination_mode === 'iterations' && (
-              <p className="form-hint" data-testid="run-logic-termination-iterations-hint">
-                Iteration termination needs positive per-VUser iterations, the closed workload model, and no global iterations or max transactions. This group's VUsers stop after their iterations; the run itself ends by the scenario's own termination setting.
-              </p>
-            )}
-            {field('run_logic.blocks', catalogLabel('run_logic.blocks'), (
-              <div className="runtime-override-kv-table" data-testid="run-logic-blocks-summary">
-                <span>{catalogLabel('run_logic.blocks')}</span>
-                {(effectiveRunLogic.blocks ?? []).length === 0
-                  ? <p className="form-hint">No run logic blocks; iterations follow the action sequence.</p>
-                  : (
-                    <ul>
-                      {(effectiveRunLogic.blocks ?? []).map((block, blockIndex) => (
-                        <li key={blockIndex}>{block.name || `Block ${blockIndex + 1}`} · {block.mode || 'sequential'}{block.iterations ? ` · ${block.iterations} iterations` : ''} · {block.children.length} {block.children.length === 1 ? 'step' : 'steps'}</li>
-                      ))}
-                    </ul>
-                  )}
-                <p className="form-hint">Run logic blocks are read-only here; edit them in the script&apos;s Run Logic.</p>
-              </div>
-            ), true)}
+          <RunLogicOverrideTab
+            ctx={tabContext}
+            effective={effectiveRunLogic}
+            inherited={inheritedRunLogic}
+            inheritedIterations={inheritedIterations}
+            effectivePacing={effectivePacing}
+            effectiveAt={effectiveAt}
+            javaVuserApplicable={javaVuserApplicable}
+            openWorkload={pacingIsOpenWorkload}
+          >
             {panelOverrides('run_logic')}
-          </>
+          </RunLogicOverrideTab>
         )}
 
         {activeTab === 'error_handling' && (
@@ -1981,524 +1227,48 @@ export default function RuntimeSettingsGroupEditor({
         )}
 
         {activeTab === 'http_transport' && (
-          <>
-            <div className="http-settings-persistent-summary" role="status">
-              <strong>Effective HTTP settings</strong>
-              <span>{formatHTTPSettingsSummary(
-                httpSettingsValue,
-                Boolean(effectiveBrowserEmulation.cache?.new_user_each_iteration),
-              )}</span>
-              <span className="http-setting-origin">{httpOriginLabel}</span>
-            </div>
-            <label className="http-transport-mobile-select">
-              <span>HTTP settings group</span>
-              <select value={httpSubTab} onChange={event => setRawHttpSubTab(event.target.value as HttpSubTabId)}>
-                {visibleHttpSubTabs.map(st => <option value={st.id} key={st.id}>{st.label}</option>)}
-              </select>
-            </label>
-            <TabList className="http-transport-tabs" role="tablist" aria-label="HTTP transport sections" onKeyDown={handleTabKey}>
-              {visibleHttpSubTabs.map(st => (
-                <button
-                  key={st.id}
-                  type="button"
-                  role="tab"
-                  aria-selected={httpSubTab === st.id}
-                  className={`http-transport-tab ${httpSubTab === st.id ? 'active' : ''}`}
-                  onClick={() => setRawHttpSubTab(st.id)} tabIndex={(httpSubTab === st.id) ? 0 : -1}
-                >
-                  <span>{st.label}</span>
-                  {st.id === 'request_defaults' && (
-                    <>
-                      <span className="http-tab-count">{countHTTPDefaultHeaders(httpSettingsValue)}</span>
-                      {requestDefaultErrorCount > 0 && <span className="http-tab-error" aria-label={`${requestDefaultErrorCount} request default errors`}>{requestDefaultErrorCount} errors</span>}
-                    </>
-                  )}
-                  {st.id === 'session_cache' && (
-                    <>
-                      <span className="http-tab-count">{countPinnedCookies(httpSettingsValue)}</span>
-                      {pinnedCookieErrorCount > 0 && <span className="http-tab-error" aria-label={`${pinnedCookieErrorCount} pinned cookie errors`}>{pinnedCookieErrorCount} errors</span>}
-                    </>
-                  )}
-                </button>
-              ))}
-            </TabList>
-
-            <div className="http-transport-tab-panel">
-              {httpSubTab === 'request_defaults' && (
-                <HttpRequestDefaultsEditor
-                  actions={focusGroup.scriptActions}
-                  newUserEachIteration={Boolean(effectiveBrowserEmulation.cache?.new_user_each_iteration)}
-                  onChange={patchHTTPSettings}
-                  onNewUserEachIterationChange={enabled => patchBrowserEmulation({ cache: { new_user_each_iteration: enabled } })}
-                  originLabel={httpOriginLabel}
-                  hideBooleanPolicyControls
-                  section="request"
-                  value={httpSettingsValue}
-                />
-              )}
-              {httpSubTab === 'request_defaults' && (
-                <div className="scenario-browser-grid" aria-label="Trace context overrides">
-                  <HttpSoapSpecOverrideFields tab="request_defaults" ctx={httpSpecContext} />
-                </div>
-              )}
-
-              {httpSubTab === 'session_cache' && (
-                <>
-                <HttpRequestDefaultsEditor
-                  actions={focusGroup.scriptActions}
-                  newUserEachIteration={Boolean(effectiveBrowserEmulation.cache?.new_user_each_iteration)}
-                  onChange={patchHTTPSettings}
-                  onNewUserEachIterationChange={enabled => patchBrowserEmulation({ cache: { new_user_each_iteration: enabled } })}
-                  originLabel={draft.http ? groupBadgeLabel : 'Inherited'}
-                  hideBooleanPolicyControls
-                  section="session"
-                  value={httpSettingsValue}
-                />
-                <div className="scenario-browser-grid" aria-label="Cookie jar and cache overrides">
-                  <HttpSoapSpecOverrideFields tab="session_cache" ctx={httpSpecContext} />
-                  {field('http.cache_enabled', catalogLabel('http.cache_enabled'), (
-                    <TriStateOverrideSelect
-                      label={catalogLabel('http.cache_enabled')}
-                      value={boolOverride('browser_emulation.cache.simulate_cache') ?? boolOverride('http.cache_enabled')}
-                      inheritedValue={triInherited([...HTTP_CACHE_PATHS], Boolean(inheritedBrowserEmulation.cache?.simulate_cache ?? inheritedHttp.cache_enabled), Boolean(effectiveBrowserEmulation.cache?.simulate_cache ?? effectiveHttp.cache_enabled))}
-                      onChange={next => (next === undefined ? resetPaths(...HTTP_CACHE_PATHS) : patchHTTPSettings({ cache_enabled: next }))}
-                    />
-                  ), false, () => resetPaths(...HTTP_CACHE_PATHS), [HTTP_CACHE_PATHS[1]])}
-                </div>
-                <div className="scenario-browser-grid"><HTTPReplayPolicyFields section="session" value={draft.http} inherited={inheritedHttp} onChange={patchHttp} /></div>
-                </>
-              )}
-
-              {httpSubTab === 'timeouts' && (
-                <div className="scenario-browser-grid">
-                  <HTTPReplayPolicyFields section="timeouts" value={draft.http} inherited={inheritedHttp} onChange={patchHttp} />
-                  <p className="form-hint full-width">Timeouts are at least 1 ms; clearing a timeout (or entering 0) returns it to the inherited value.</p>
-                  <HttpSoapSpecOverrideFields tab="timeouts" ctx={httpSpecContext} />
-                </div>
-              )}
-
-              {httpSubTab === 'connection' && (
-                <div className="scenario-browser-grid">
-                  <HTTPReplayPolicyFields section="connection" value={draft.http} inherited={inheritedHttp} onChange={patchHttp} />
-                  <HttpSoapSpecOverrideFields tab="connection" ctx={httpSpecContext} after={{
-                    'http.version': (
-                      <>
-                        {http3PolicyIssues(effectiveHttp.version, { http: effectiveHttp, web: effectiveWebRuntimeForHTTP3, target: focusGroup.scriptConfig?.base_url }).map(issue => <p key={issue} className="http3-policy-issue" role="alert">{issue}</p>)}
-                        <div className="form-hint">
-                          Inherit uses the next configured layer; an effective empty value auto-negotiates. Explicit versions are exact, and required HTTP/2 never falls back to HTTP/1.1.
-                          <HTTP3ExecutionNote policy={effectiveHttp.version} />
-                        </div>
-                        <HTTPQUICSettingsFields value={draft.http?.quic} inherited={inheritedHttp.quic}
-                          disabledReason={quicPanelDisabledReason(effectiveHttp, effectiveWebRuntimeForHTTP3)}
-                          onChange={patch => patchQuic(patch as Record<string, unknown>)} />
-                      </>
-                    ),
-                  }} />
-                  <details className="http-advanced-options">
-                    <summary>Advanced connection guidance</summary>
-                    <p>Connection-specific headers require exact HTTP/1.1. Unsupported imported socket options remain review-only compatibility metadata.</p>
-                  </details>
-                  <SocketCompatibilityPanel
-                    additionalAttributes={effectiveSocketAttributes}
-                    originLabel={webOriginLabel}
-                  />
-                </div>
-              )}
-
-              {httpSubTab === 'tls' && (
-                <>
-                  <div className="scenario-browser-grid">
-                    <HttpSoapSpecOverrideFields tab="tls" ctx={httpSpecContext} after={{
-                      'http.tls.max_version': tlsMaxVersionWarning && <p className="http3-policy-issue" role="alert" data-testid="tls-max-version-http3-warning">{tlsMaxVersionWarning}</p>,
-                    }} />
-                  </div>
-                  <p className="form-hint">Skipping TLS verification does not validate the server certificate (test environments only).</p>
-                </>
-              )}
-
-              {httpSubTab === 'proxy' && (
-                <div className="scenario-browser-grid">
-                  <HttpSoapSpecOverrideFields tab="proxy" ctx={httpSpecContext} />
-                </div>
-              )}
-
-              {httpSubTab === 'authentication' && (
-                <div className="scenario-browser-grid">
-                  <HttpSoapSpecOverrideFields tab="authentication" ctx={httpSpecContext} />
-                  {field('http.auth.hosts', catalogLabel('http.auth.hosts'), (
-                    <AuthHostsField
-                      hosts={effectiveHttp.auth?.hosts}
-                      // Clearing the list over inherited hosts sends credentials to every host.
-                      onChange={hosts => (hosts === undefined && !(inheritedHttp.auth?.hosts?.length) ? resetPaths('http.auth.hosts') : patchAuth({ hosts: hosts ?? [] }))}
-                    />
-                  ), true)}
-                </div>
-              )}
-
-              {httpSubTab === 'browser_emulation' && browserApplicable && (
-                <>
-                  <div className="scenario-browser-grid">
-                    {field('browser.device_profile', catalogLabel('browser.device_profile'), (
-                    <label>
-                      <span>{catalogLabel('browser.device_profile')}</span>
-                      <select className="settings-input" value={draft.browser_config?.device_profile ?? draft.browser?.device_profile ?? ''} onChange={event => patchBrowserConfig({ device_profile: event.target.value || undefined })}>
-                        <option value="">Inherit</option>
-                        {BROWSER_DEVICE_PROFILE_OPTIONS.map(option => <option key={option.value} value={option.value}>{option.label}</option>)}
-                      </select>
-                    </label>
-                    ))}
-                    {field('browser.orientation', catalogLabel('browser.orientation'), (
-                    <label>
-                      <span>{catalogLabel('browser.orientation')}</span>
-                      <select className="settings-input" value={draft.browser_config?.orientation ?? draft.browser?.orientation ?? ''} onChange={event => patchBrowserConfig({ orientation: event.target.value || undefined })}>
-                        <option value="">Inherit</option>
-                        {BROWSER_ORIENTATION_OPTIONS.map(option => <option key={option.value} value={option.value}>{option.label}</option>)}
-                      </select>
-                    </label>
-                    ))}
-                    {field('browser.headless', catalogLabel('browser.headless'), (
-                    <label>
-                      <span>{catalogLabel('browser.headless')}</span>
-                      <select className="settings-input" value={browserBoolValue(draft.browser_config?.headless, draft.browser?.headless)} onChange={event => patchBrowserConfig({ headless: event.target.value === '' ? undefined : event.target.value === 'true' })}>
-                        <option value="">Inherit</option>
-                        <option value="true">Headless</option>
-                        <option value="false">Headed</option>
-                      </select>
-                    </label>
-                    ))}
-                    {field('browser.touch_mode', catalogLabel('browser.touch_mode'), (
-                    <label>
-                      <span>{catalogLabel('browser.touch_mode')}</span>
-                      <select className="settings-input" value={browserBoolValue(draft.browser_config?.touch_mode, draft.browser?.touch_mode)} onChange={event => patchBrowserConfig({ touch_mode: event.target.value === '' ? undefined : event.target.value === 'true' })}>
-                        <option value="">Inherit</option>
-                        <option value="true">Enabled</option>
-                        <option value="false">Disabled</option>
-                      </select>
-                    </label>
-                    ))}
-                    {field('browser.engine', catalogLabel('browser.engine'), (
-                    <label>
-                      <span>{catalogLabel('browser.engine')}</span>
-                      <select className="settings-input" value={draft.browser_config?.engine || ''} onChange={event => patchBrowserConfig({ engine: event.target.value || undefined })}>
-                        <option value="">Inherit</option>
-                        {BROWSER_ENGINE_OPTIONS.map(option => <option key={option.value} value={option.value}>{option.label}</option>)}
-                        {/* Script validation accepts only Chromium and WebKit; a stored Firefox override stays visible so it can be changed. */}
-                        {draft.browser_config?.engine && !BROWSER_ENGINE_OPTIONS.some(option => option.value === draft.browser_config?.engine) && (
-                          <option value={draft.browser_config.engine}>{`Unsupported engine (${draft.browser_config.engine})`}</option>
-                        )}
-                      </select>
-                    </label>
-                    ))}
-                    {field('browser.user_agent', catalogLabel('browser.user_agent'), <label><span>{catalogLabel('browser.user_agent')}</span><input className="settings-input" type="text" value={draft.browser_config?.user_agent || ''} onChange={event => patchBrowserConfig({ user_agent: event.target.value || undefined })} placeholder={inh(inheritedBrowser.user_agent)} /></label>)}
-                    {field('browser.slow_mo_ms', catalogLabel('browser.slow_mo_ms'), <label><span>{catalogLabel('browser.slow_mo_ms')}</span><input className="settings-input" type="number" min={0} value={draft.browser_config?.slow_mo_ms ?? ''} onChange={event => patchBrowserConfig({ slow_mo_ms: event.target.value === '' ? undefined : Number(event.target.value) })} placeholder={inh(inheritedBrowser.slow_mo_ms)} /></label>)}
-                    {field('browser.system_language', catalogLabel('browser.system_language'), <label><span>{catalogLabel('browser.system_language')}</span><input className="settings-input" value={draft.browser_config?.system_language || ''} onChange={event => patchBrowserConfig({system_language: event.target.value || undefined})} placeholder={inh(inheritedBrowser.system_language)} /></label>)}
-                    {(['available_screen_width', 'available_screen_height'] as const).map(leaf => field(`browser.${leaf}`, leaf === 'available_screen_width' ? 'Available screen width' : 'Available screen height', <label><span>{leaf === 'available_screen_width' ? 'Available screen width' : 'Available screen height'}</span><input className="settings-input" type="number" min={0} max={8192} value={draft.browser_config?.[leaf] ?? ''} onChange={event => patchBrowserConfig({ [leaf]: event.target.value === '' ? undefined : Number(event.target.value) })} placeholder={inh(inheritedBrowser[leaf])} /></label>))}
-                    {field('browser.viewport.width', catalogLabel('browser.viewport.width'), <label><span>{catalogLabel('browser.viewport.width')}</span><input className="settings-input" type="number" min={0} value={draft.browser_config?.viewport?.width ?? ''} onChange={event => patchBrowserConfig({ viewport: { width: event.target.value === '' ? undefined : Number(event.target.value) } })} placeholder={inh(inheritedBrowser.viewport?.width)} /></label>)}
-                    {field('browser.viewport.height', catalogLabel('browser.viewport.height'), <label><span>{catalogLabel('browser.viewport.height')}</span><input className="settings-input" type="number" min={0} value={draft.browser_config?.viewport?.height ?? ''} onChange={event => patchBrowserConfig({ viewport: { height: event.target.value === '' ? undefined : Number(event.target.value) } })} placeholder={inh(inheritedBrowser.viewport?.height)} /></label>)}
-                    {field('browser.capture_screenshots', catalogLabel('browser.capture_screenshots'), (
-                    <label>
-                      <span>{catalogLabel('browser.capture_screenshots')}</span>
-                      <select className="settings-input" value={draft.browser_config?.capture_screenshots || ''} onChange={event => patchBrowserConfig({ capture_screenshots: event.target.value || undefined })}>
-                        <option value="">{inheritedBrowser.capture_screenshots ? `Inherit (${inheritedBrowser.capture_screenshots})` : 'Inherit'}</option>
-                        {BROWSER_CAPTURE_SCREENSHOTS_OPTIONS.map(option => <option key={option.value} value={option.value}>{option.label}</option>)}
-                      </select>
-                    </label>
-                    ))}
-                    {field('browser.download_resources', catalogLabel('browser.download_resources'), (
-                    <label>
-                      <span>{catalogLabel('browser.download_resources')}</span>
-                      <select className="settings-input" value={draft.browser_config?.download_resources || ''} onChange={event => patchBrowserConfig({ download_resources: event.target.value || undefined })}>
-                        <option value="">{inheritedBrowser.download_resources ? `Inherit (${inheritedBrowser.download_resources})` : 'Inherit'}</option>
-                        {BROWSER_DOWNLOAD_RESOURCES_OPTIONS.map(option => <option key={option.value} value={option.value}>{option.label}</option>)}
-                      </select>
-                    </label>
-                    ))}
-                    {field('browser.quic', catalogLabel('browser.quic'), (
-                    <label>
-                      <span>{catalogLabel('browser.quic')}</span>
-                      <select className="settings-input" value={draft.browser_config?.quic || ''} onChange={event => patchBrowserConfig({ quic: event.target.value === 'auto' || event.target.value === 'off' ? event.target.value : undefined })}>
-                        <option value="">{inheritedBrowser.quic === 'off' ? 'Inherit (off)' : 'Inherit (browser default)'}</option>
-                        {BROWSER_QUIC_OPTIONS.map(option => <option key={option.value} value={option.value}>{option.label}</option>)}
-                      </select>
-                    </label>
-                    ))}
-                    {effectiveBrowser.engine === 'webkit' && effectiveBrowser.quic === 'off' && (
-                      <div className="form-hint">WebKit cannot launch with QUIC disabled. Choose Browser default, or another engine to keep HTTP/3 off.</div>
-                    )}
-                  </div>
-                  <div className="scenario-option-grid">
-                    <label className={`scenario-option-card ${effectiveBrowser.client_metrics ? 'selected' : ''}`}>
-                      <input type="checkbox" checked={Boolean(effectiveBrowser.client_metrics)} onChange={event => patchBrowserConfig({ client_metrics: event.target.checked })} />
-                      <div><strong>Client metrics</strong><span>Collect browser client-side metrics.</span></div>
-                    </label>
-                    <label className={`scenario-option-card ${effectiveBrowser.capture_document_metrics ? 'selected' : ''}`}>
-                      <input type="checkbox" checked={Boolean(effectiveBrowser.capture_document_metrics)} onChange={event => patchBrowserConfig({ capture_document_metrics: event.target.checked })} />
-                      <div><strong>Page timings and Web Vitals</strong><span>TTFB, FCP, LCP, INP and CLS per page, for Command Center and the report&apos;s Browser tab. Needs generators that support browser evidence.</span></div>
-                    </label>
-                    <label className={`scenario-option-card ${effectiveBrowser.capture_interactions ? 'selected' : ''}`}>
-                      <input type="checkbox" checked={Boolean(effectiveBrowser.capture_interactions)} onChange={event => patchBrowserConfig({ capture_interactions: event.target.checked })} />
-                      <div><strong>Interaction evidence</strong><span>Where each click and gesture landed, never typed values, for the report&apos;s Browser tab.</span></div>
-                    </label>
-                    <label className={`scenario-option-card ${effectiveBrowser.cache_enabled ? 'selected' : ''}`}>
-                      <input type="checkbox" checked={Boolean(effectiveBrowser.cache_enabled)} onChange={event => patchBrowserConfig({ cache_enabled: event.target.checked })} />
-                      <div><strong>Cache enabled</strong><span>Allow the browser cache during replay.</span></div>
-                    </label>
-                    <label className={`scenario-option-card ${effectiveBrowser.cache_content_urls ? 'selected' : ''}`}>
-                      <input type="checkbox" checked={Boolean(effectiveBrowser.cache_content_urls)} onChange={event => patchBrowserConfig({ cache_content_urls: event.target.checked })} />
-                      <div><strong>Cache content URLs</strong><span>Cache static content URLs.</span></div>
-                    </label>
-                    <label className={`scenario-option-card ${effectiveBrowser.check_newer_versions ? 'selected' : ''}`}>
-                      <input type="checkbox" checked={Boolean(effectiveBrowser.check_newer_versions)} onChange={event => patchBrowserConfig({ check_newer_versions: event.target.checked })} />
-                      <div><strong>Check newer versions</strong><span>Check for newer resource versions.</span></div>
-                    </label>
-                    <label className={`scenario-option-card ${effectiveBrowser.new_user_per_iteration ? 'selected' : ''}`}>
-                      <input type="checkbox" checked={Boolean(effectiveBrowser.new_user_per_iteration)} onChange={event => patchBrowserConfig({ new_user_per_iteration: event.target.checked })} />
-                      <div><strong>New user per iteration</strong><span>Start each iteration with a fresh browser profile.</span></div>
-                    </label>
-                    <label className={`scenario-option-card ${effectiveBrowser.review_policy?.allow_reviewed_javascript ? 'selected' : ''}`}>
-                      <input type="checkbox" checked={Boolean(effectiveBrowser.review_policy?.allow_reviewed_javascript)} onChange={event => patchBrowserConfig({ review_policy: { allow_reviewed_javascript: event.target.checked } })} />
-                      <div><strong>Allow reviewed JavaScript</strong><span>Permit JavaScript steps that passed review.</span></div>
-                    </label>
-                    <label className={`scenario-option-card ${effectiveBrowser.review_policy?.allow_review_required ? 'selected' : ''}`}>
-                      <input type="checkbox" checked={Boolean(effectiveBrowser.review_policy?.allow_review_required)} onChange={event => patchBrowserConfig({ review_policy: { allow_review_required: event.target.checked } })} />
-                      <div><strong>Allow review-required</strong><span>Permit steps still pending review.</span></div>
-                    </label>
-                  </div>
-                </>
-              )}
-              {panelOverrides('http_transport')}
-            </div>
-          </>
+          <HttpTransportOverrideTab
+            ctx={tabContext}
+            subTab={httpSubTab}
+            subTabs={visibleHttpSubTabs}
+            onSelectSubTab={setRawHttpSubTab}
+            protocol={focusGroup.protocol}
+            scriptActions={focusGroup.scriptActions}
+            scriptBaseURL={focusGroup.scriptConfig?.base_url}
+            browserApplicable={browserApplicable}
+            effectiveHttp={effectiveHttp}
+            inheritedHttp={inheritedHttp}
+            effectiveSoap={effectiveSoap}
+            inheritedSoap={inheritedSoap}
+            effectiveBrowser={effectiveBrowser}
+            inheritedBrowser={inheritedBrowser}
+            effectiveBrowserEmulation={effectiveBrowserEmulation}
+            inheritedBrowserEmulation={inheritedBrowserEmulation}
+            effectiveWebRuntime={effectiveWebRuntimeForHTTP3}
+            httpSettingsValue={httpSettingsValue}
+            httpOriginLabel={httpOriginLabel}
+            webOriginLabel={webOriginLabel}
+            layerLabel={groupBadgeLabel}
+          >
+            {panelOverrides('http_transport')}
+          </HttpTransportOverrideTab>
         )}
 
         {activeTab === 'browser_emulation' && (
-          <>
-            {draft.browser_emulation && (
-              <div className="runtime-override-active-banner">
-                <span>Overriding the script's browser emulation for this group.</span>
-                <button type="button" className="link-button" onClick={() => clearField('browser_emulation')}>
-                  Clear override
-                </button>
-              </div>
-            )}
-            <div className="scenario-browser-grid">
-              {field('browser_emulation.mode', catalogLabel('browser_emulation.mode'), (
-              <label>
-                <span>Mode</span>
-                <select
-                  className="settings-input"
-                  value={modeOverriddenEmpty ? ENGINE_DEFAULT_MODE_OPTION : draft.browser_emulation?.mode ?? ''}
-                  aria-label={catalogLabel('browser_emulation.mode')}
-                  onChange={event => {
-                    const mode = event.target.value
-                    if (mode === ENGINE_DEFAULT_MODE_OPTION) {
-                      patchBrowserEmulation(engineDefaultIdentity)
-                      return
-                    }
-                    if (!mode) {
-                      // Inherit browser identity, but keep this group's cache AND
-                      // language overrides. Neither is mode-dependent at replay —
-                      // the engine derives Accept-Language from `language` whether
-                      // or not a mode is set — so only the identity fields reset.
-                      resetPaths(
-                        'browser_emulation.mode',
-                        'browser_emulation.browser_type',
-                        'browser_emulation.browser_version',
-                        'browser_emulation.platform',
-                        'browser_emulation.custom_user_agent',
-                      )
-                      return
-                    }
-                    // The identity fields the new mode forbids are written as
-                    // explicit empties, not reset: a reset would inherit the
-                    // script's browser (or User-Agent) into a mode the DSL
-                    // rejects it in, with the control disabled to clear it.
-                    if (mode === 'custom') {
-                      // An earlier Specific (or Engine default) left the User-Agent
-                      // overridden to empty; over an inherited custom User-Agent that
-                      // empty would fail validation, so it inherits again.
-                      const inheritUserAgent = customUserAgentOverridden && !draft.browser_emulation?.custom_user_agent && Boolean(inheritedCustomUserAgent)
-                      patchBrowserEmulation({
-                        mode: 'custom',
-                        browser_type: '',
-                        browser_version: '',
-                        platform: '',
-                        ...(inheritUserAgent ? { custom_user_agent: undefined } : {}),
-                      })
-                    } else {
-                      patchBrowserEmulation({ mode: 'specific', custom_user_agent: '' })
-                    }
-                  }}
-                >
-                  <option value="">Inherit{inheritedBrowserEmulation.mode ? ` (${inheritedBrowserEmulation.mode})` : ''}</option>
-                  {modeOverriddenEmpty && <option value={ENGINE_DEFAULT_MODE_OPTION}>None (engine default)</option>}
-                  {BROWSER_EMULATION_MODE_OPTIONS.map(option => <option key={option.value} value={option.value}>{option.label}</option>)}
-                </select>
-              </label>
-              ))}
-              {field('browser_emulation.browser_type', catalogLabel('browser_emulation.browser_type'), (
-              <label>
-                <span>Browser</span>
-                <select
-                  className="settings-input"
-                  value={effectiveBrowserEmulation.browser_type || ''}
-                  disabled={effectiveBrowserEmulation.mode === 'custom'}
-                  aria-label={catalogLabel('browser_emulation.browser_type')}
-                  onChange={event => patchBrowserEmulation(event.target.value
-                    // A new browser starts from its own latest version and default
-                    // platform: the previous browser's may not exist for it.
-                    ? { mode: 'specific', browser_type: event.target.value, browser_version: '', platform: '' }
-                    // Engine default overrides the browser identity to empty, so the
-                    // script's browser no longer applies; Mode > Inherit inherits it
-                    // (the Mode select then shows None (engine default), not Inherit).
-                    : engineDefaultIdentity)}
-                >
-                  <option value="">Engine default</option>
-                  {browserEmulationCatalog.browsers.map(browser => (
-                    <option key={browser.type} value={browser.type}>{browser.label}</option>
-                  ))}
-                </select>
-              </label>
-              ))}
-              {field('browser_emulation.browser_version', catalogLabel('browser_emulation.browser_version'), (
-              <label>
-                <span>Version</span>
-                <select
-                  className="settings-input"
-                  value={effectiveBrowserEmulation.browser_version || ''}
-                  disabled={effectiveBrowserEmulation.mode === 'custom' || !effectiveBrowserEmulation.browser_type}
-                  aria-label={catalogLabel('browser_emulation.browser_version')}
-                  onChange={event => patchBrowserIdentityLeaf('browser_version', event.target.value)}
-                >
-                  <option value="">Latest</option>
-                  {unavailableEmulationVersion && (
-                    <option value={unavailableEmulationVersion}>{unavailableEmulationVersion} (not available for {selectedEmulationBrowser?.label})</option>
-                  )}
-                  {(selectedEmulationBrowser?.versions || []).map(version => (
-                    <option key={version} value={version}>{version}</option>
-                  ))}
-                </select>
-              </label>
-              ))}
-              {field('browser_emulation.platform', catalogLabel('browser_emulation.platform'), (
-              <label>
-                <span>Platform</span>
-                <select
-                  className="settings-input"
-                  value={effectiveBrowserEmulation.platform || ''}
-                  disabled={effectiveBrowserEmulation.mode === 'custom' || !effectiveBrowserEmulation.browser_type}
-                  aria-label={catalogLabel('browser_emulation.platform')}
-                  onChange={event => patchBrowserIdentityLeaf('platform', event.target.value)}
-                >
-                  <option value="">Browser default</option>
-                  {unavailableEmulationPlatform && (
-                    <option value={unavailableEmulationPlatform}>
-                      {browserEmulationCatalog.platforms.find(candidate => candidate.id === unavailableEmulationPlatform)?.label || unavailableEmulationPlatform}
-                      {' '}(not available for {selectedEmulationBrowser?.label})
-                    </option>
-                  )}
-                  {(selectedEmulationBrowser?.platforms || []).map(platform => (
-                    <option key={platform} value={platform}>
-                      {browserEmulationCatalog.platforms.find(candidate => candidate.id === platform)?.label || platform}
-                    </option>
-                  ))}
-                </select>
-              </label>
-              ))}
-              {field('browser_emulation.language', catalogLabel('browser_emulation.language'), (
-              <label>
-                <span>Language</span>
-                <select
-                  className="settings-input"
-                  value={effectiveBrowserEmulation.language || ''}
-                  aria-label={catalogLabel('browser_emulation.language')}
-                  onChange={event => patchBrowserEmulation({ language: event.target.value || emptyBrowserEmulationChoice('language') })}
-                >
-                  <option value="">Engine default</option>
-                  {browserEmulationCatalog.languages.map(language => (
-                    <option key={language.tag} value={language.tag}>{language.label}</option>
-                  ))}
-                </select>
-              </label>
-              ))}
-              {field('browser_emulation.custom_user_agent', catalogLabel('browser_emulation.custom_user_agent'), (
-              <label className="scenario-browser-grid-wide">
-                <span>{catalogLabel('browser_emulation.custom_user_agent')}</span>
-                <input
-                  className="settings-input"
-                  value={effectiveBrowserEmulation.custom_user_agent || ''}
-                  disabled={effectiveBrowserEmulation.mode !== 'custom'}
-                  placeholder={customUserAgentOverridden ? undefined : inh(inheritedBrowserEmulation.custom_user_agent)}
-                  aria-label={catalogLabel('browser_emulation.custom_user_agent')}
-                  onChange={event => {
-                    // Clearing the field inherits a lower layer's custom User-Agent
-                    // again rather than overriding it to an empty one custom mode rejects.
-                    if (!event.target.value && inheritedCustomUserAgent) {
-                      resetPaths('browser_emulation.custom_user_agent')
-                      return
-                    }
-                    patchBrowserIdentityLeaf('custom_user_agent', event.target.value)
-                  }}
-                />
-              </label>
-              ), true)}
-            </div>
-            <div className="http-cache-canonical-note" role="note">
-              Cache enablement and per-iteration cleanup are configured in HTTP Transport → Session &amp; Cache.
-              <button type="button" className="link-button" onClick={() => {
-                setRawActiveTab('http_transport')
-                setRawHttpSubTab('session_cache')
-              }}>Open Session &amp; Cache</button>
-            </div>
-            <div className="scenario-browser-checkboxes" aria-label="Browser cache simulation">
-              <label>
-                <input
-                  type="checkbox"
-                  checked={effectiveBrowserEmulation.cache?.cache_content_urls || false}
-                  disabled={!httpSettingsValue.cache_enabled}
-                  onChange={event => patchBrowserEmulation({ cache: { cache_content_urls: event.target.checked } })}
-                />
-                <span>Cache URLs requiring content (HTMLs)</span>
-              </label>
-              <label>
-                <input
-                  type="checkbox"
-                  checked={effectiveBrowserEmulation.cache?.check_newer_versions || false}
-                  disabled={!httpSettingsValue.cache_enabled}
-                  onChange={event => patchBrowserEmulation({ cache: { check_newer_versions: event.target.checked } })}
-                />
-                <span>Check for newer versions of stored pages on every visit</span>
-              </label>
-              <label>
-                <input
-                  type="checkbox"
-                  checked={effectiveBrowserEmulation.cache?.download_non_html_resources || false}
-                  onChange={event => patchBrowserEmulation({ cache: { download_non_html_resources: event.target.checked } })}
-                />
-                <span>Download non-HTML resources</span>
-              </label>
-              <label>
-                <input
-                  type="checkbox"
-                  checked={effectiveBrowserEmulation.cache?.simulate_prefetch || false}
-                  onChange={event => patchBrowserEmulation({ cache: { simulate_prefetch: event.target.checked } })}
-                />
-                <span>Simulate prefetch and prerender</span>
-              </label>
-            </div>
-            <div className="scenario-browser-grid">
-              {field('browser_emulation.cache.clear_cache_for_new_user', catalogLabel('browser_emulation.cache.clear_cache_for_new_user'), (
-                <TriStateOverrideSelect
-                  label={catalogLabel('browser_emulation.cache.clear_cache_for_new_user')}
-                  value={boolOverride('browser_emulation.cache.clear_cache_for_new_user')}
-                  // Unset clears the cache for a new user (dsl BrowserCacheSimulationConfig).
-                  inheritedValue={triInherited('browser_emulation.cache.clear_cache_for_new_user', inheritedBrowserEmulation.cache?.clear_cache_for_new_user ?? true, effectiveBrowserEmulation.cache?.clear_cache_for_new_user ?? true)}
-                  onChange={next => patchBrowserEmulation({ cache: { clear_cache_for_new_user: next } })}
-                />
-              ))}
-            </div>
+          <BrowserEmulationOverrideTab
+            ctx={tabContext}
+            catalog={browserEmulationCatalog}
+            effective={effectiveBrowserEmulation}
+            inherited={inheritedBrowserEmulation}
+            httpSettingsValue={httpSettingsValue}
+            onClearOverride={() => clearField('browser_emulation')}
+            onOpenSessionCache={() => {
+              setRawActiveTab('http_transport')
+              setRawHttpSubTab('session_cache')
+            }}
+          >
             {panelOverrides('browser_emulation')}
-          </>
+          </BrowserEmulationOverrideTab>
         )}
 
         {activeTab === 'web_http' && (

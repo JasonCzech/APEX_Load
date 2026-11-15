@@ -1,0 +1,34 @@
+// @vitest-environment jsdom
+import { act } from 'react'
+import { afterEach, beforeEach, describe, expect, it, vi } from 'vitest'
+
+import { changeValue, createTabHarness, overrideTabContext } from './overrideTabTestHarness'
+import { FALLBACK_BROWSER_EMULATION_CATALOG } from '../scriptEditorRuntimeSettingsModel'
+import BrowserEmulationOverrideTab from './BrowserEmulationOverrideTab'
+
+const harness = createTabHarness()
+beforeEach(() => harness.setup())
+afterEach(() => harness.teardown())
+const control = (path: string, selector = 'input, select') => harness.container.querySelector<HTMLInputElement & HTMLSelectElement>(`[data-override-path="${path}"] ${selector}`)!
+
+describe('BrowserEmulationOverrideTab', () => {
+  it('pins the whole inherited identity when one leaf is edited, so it stays a valid pairing', () => {
+    const layer = overrideTabContext()
+    const browser = FALLBACK_BROWSER_EMULATION_CATALOG.browsers[0]
+    const identity = { mode: 'specific' as const, browser_type: browser.type, browser_version: browser.versions?.[0] ?? '', platform: browser.platforms?.[0] ?? '' }
+    harness.render(<BrowserEmulationOverrideTab ctx={layer.ctx} catalog={FALLBACK_BROWSER_EMULATION_CATALOG} effective={identity} inherited={identity} httpSettingsValue={{}} onClearOverride={() => {}} onOpenSessionCache={() => {}} />)
+    const version = browser.versions?.[1]
+    if (!version) throw new Error('fallback catalog needs two versions of its first browser')
+    changeValue(control('browser_emulation.browser_version', 'select'), version)
+    const next = layer.lastCommit()!
+    expect(next.browser_emulation).toMatchObject({ mode: 'specific', browser_type: browser.type, browser_version: version })
+  })
+
+  it('opens Session & Cache from the cache note', () => {
+    const onOpenSessionCache = vi.fn()
+    harness.render(<BrowserEmulationOverrideTab ctx={overrideTabContext().ctx} catalog={FALLBACK_BROWSER_EMULATION_CATALOG} effective={{}} inherited={{}} httpSettingsValue={{}} onClearOverride={() => {}} onOpenSessionCache={onOpenSessionCache} />)
+    const link = Array.from(harness.container.querySelectorAll('button')).find(button => button.textContent === 'Open Session & Cache')!
+    act(() => link.click())
+    expect(onOpenSessionCache).toHaveBeenCalled()
+  })
+})

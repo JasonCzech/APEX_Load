@@ -1,11 +1,7 @@
 import { describe, expect, it } from 'vitest'
 import groupEditorSource from '../RuntimeSettingsGroupEditor.tsx?raw'
 import httpSoapSpecControlSource from '../runtimeTabs/HttpSoapSpecOverrideFields.tsx?raw'
-import errorsLoggingTabSource from '../runtimeTabs/ErrorsLoggingOverrideTab.tsx?raw'
 import httpSoapSpecSource from './httpSoapOverrideFieldSpecs.ts?raw'
-import authorSource from '../ScriptRuntimeSettingsView.tsx?raw'
-import authorProtocolSectionsSource from '../ScriptRuntimeSettingsProtocolSections.tsx?raw'
-import authorNativeSectionsSource from '../ScriptRuntimeSettingsNativeSections.tsx?raw'
 import debuggerSource from '../ScriptReplayDebuggerView.tsx?raw'
 import { RUN_EVIDENCE_REDACTION_LABEL } from '../runEvidenceRedactionCopy'
 import { RUNTIME_WORKSPACE_CATEGORIES } from '../runtimeWorkspaceModel'
@@ -31,6 +27,21 @@ import { CANONICAL_RUNTIME_GROUPS } from './canonicalRuntimeTaxonomy'
 import { effectiveRuntimeFieldLabel, SCRIPT_KEY_PATHS } from './effectiveRuntimeSummaryModel'
 import { PROTOCOL_OVERRIDE_FIELD_SPECS } from './protocolOverrideFieldSpecs'
 import { HTTP_SOAP_OVERRIDE_FIELD_SPECS } from './httpSoapOverrideFieldSpecs'
+
+// The group editor and the tabs split out of it (one file per canonical group).
+const groupEditorTabSources = Object.values(import.meta.glob<string>([
+  '../runtimeTabs/TargetIdentityOverrideTab.tsx',
+  '../runtimeTabs/ThinkTimeOverrideTab.tsx',
+  '../runtimeTabs/RunLogicPacingOverrideTabs.tsx',
+  '../runtimeTabs/ErrorsLoggingOverrideTab.tsx',
+  '../runtimeTabs/HttpTransportOverrideTab.tsx',
+  '../runtimeTabs/BrowserEmulationOverrideTab.tsx',
+], { query: '?raw', import: 'default', eager: true }))
+const groupEditorSources = [groupEditorSource, ...groupEditorTabSources].join('\n')
+
+// The Author view and the section files split out of it, one per canonical group.
+const authorSources = Object.values(import.meta.glob<string>(['../ScriptRuntimeSettings*.tsx', '!../ScriptRuntimeSettings*.test.tsx'], { query: '?raw', import: 'default', eager: true }))
+const authorSource = authorSources.join('\n')
 
 // Every surface names a setting the way pkg/dsl/config_catalog.go does, read
 // through the generated catalog: the catalog label, or the declared short label
@@ -146,7 +157,8 @@ describe('runtime settings labels come from the generated config catalog', () =>
 
   it('names every scenario group editor field with the catalog label of the path it edits', () => {
     // The group editor's own fields and those of the tabs split out of it.
-    const calls = Array.from(`${groupEditorSource}\n${errorsLoggingTabSource}`.matchAll(/\b(?:field|renderField)\('([^']+)', ([^,]+?)(?:, '([a-z]+)')?\)?, /g))
+    expect(groupEditorTabSources).toHaveLength(6)
+    const calls = Array.from(groupEditorSources.matchAll(/\b(?:field|renderField)\('([^']+)', ([^,]+?)(?:, '([a-z]+)')?\)?, /g))
     // The HTTP fields the shared spec control renders take the same catalog label.
     expect(httpSoapSpecControlSource).toContain('const label = editorRuntimeFieldLabel(spec.path)')
     expect(calls.length + HTTP_SOAP_OVERRIDE_FIELD_SPECS.filter(spec => !spec.editor).length).toBeGreaterThan(80)
@@ -159,8 +171,10 @@ describe('runtime settings labels come from the generated config catalog', () =>
   })
 
   it('names every Author field bound to a catalog path with the catalog label', () => {
+    // The view and its section files (target, think time, run logic and pacing, errors and logging, HTTP, browser emulation, protocols).
+    expect(authorSources.length).toBeGreaterThanOrEqual(9)
     const handWritten: string[] = []
-    for (const source of [authorSource, authorProtocolSectionsSource, authorNativeSectionsSource]) {
+    for (const source of authorSources) {
       for (const match of source.matchAll(/<span>([A-Z][^<{}]*)<\/span>/g)) {
         const start = source.lastIndexOf('<label', match.index)
         const end = source.indexOf('</label>', match.index)

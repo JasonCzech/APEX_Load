@@ -6,7 +6,6 @@ import httpLimitsSource from '../../../../pkg/protocol/httpcontract/limits.go?ra
 import { MAX_THINK_TIME_MULTIPLIER } from '../thinkTimeConfig'
 import groupEditorSource from '../RuntimeSettingsGroupEditor.tsx?raw'
 import httpSoapSpecControlSource from '../runtimeTabs/HttpSoapSpecOverrideFields.tsx?raw'
-import errorsLoggingTabSource from '../runtimeTabs/ErrorsLoggingOverrideTab.tsx?raw'
 import { HTTP_VERSION_OPTIONS } from '../httpVersionModel'
 import * as overrideOptions from './scenarioOverrideOptions'
 import {
@@ -21,6 +20,17 @@ import {
   RETRY_ON_OPTIONS,
   SCENARIO_OVERRIDE_SELECT_OPTIONS,
 } from './scenarioOverrideOptions'
+
+// The group editor and the tabs split out of it (one file per canonical group).
+const groupEditorTabSources = Object.values(import.meta.glob<string>([
+  '../runtimeTabs/TargetIdentityOverrideTab.tsx',
+  '../runtimeTabs/ThinkTimeOverrideTab.tsx',
+  '../runtimeTabs/RunLogicPacingOverrideTabs.tsx',
+  '../runtimeTabs/ErrorsLoggingOverrideTab.tsx',
+  '../runtimeTabs/HttpTransportOverrideTab.tsx',
+  '../runtimeTabs/BrowserEmulationOverrideTab.tsx',
+], { query: '?raw', import: 'default', eager: true }))
+const groupEditorSources = [groupEditorSource, ...groupEditorTabSources].join('\n')
 
 // The scenario/group override editor's select values must be the ones the
 // backend accepts: the Go catalog's Options (guarded against the validators by
@@ -102,7 +112,8 @@ describe('scenario override options parity with pkg/dsl', () => {
   it('builds every group editor select from a list the parity checks cover', () => {
     // Tri-state booleans (Inherit, true, false) are not enum-backed.
     // The shared HTTP/SOAP control takes its options from the field specs (httpSoapOverrideFieldSpecs.parity.test.ts).
-    const editorSources = `${groupEditorSource}\n${errorsLoggingTabSource}`
+    expect(groupEditorTabSources).toHaveLength(6)
+    const editorSources = groupEditorSources
     const literalValues = [...`${editorSources}\n${httpSoapSpecControlSource}`.matchAll(/<option\s+value="([^"]+)"/g)].map(match => match[1])
       .filter(value => value !== 'true' && value !== 'false')
     expect(literalValues).toEqual([])

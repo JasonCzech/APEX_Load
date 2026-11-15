@@ -1,15 +1,19 @@
 import { runtimeConfigFieldDisplayLabel } from '../types/generated/runtimeConfigCatalog'
+import type { ScriptActionDefinition, ScriptDefinition } from '../types/scripts'
+import { JavaEnvSettingsFields } from './JavaEnvSettingsFields'
+import { readImportedJavaVMParameters } from './scriptEditorImportModel'
 import { RuntimeSectionIcon } from './RuntimeSectionIcon'
 import AppiumRuntimeFields from './AppiumRuntimeFields'
 import { appiumDeviceSummary } from './appiumRuntimeModel'
 import { CheckboxField, CredentialField, IntegerField, KeyValueMapField, LineListField, SelectField, TextField } from './RuntimeConfigFieldControls'
-import { databaseDSNPlaceholder } from './protocolRuntimeOptions'
+import { databaseDSNPlaceholder, javaVuserParamBraceIssue } from './protocolRuntimeOptions'
 import SecondsFromMillisecondsInput from './SecondsFromMillisecondsInput'
 import { type RuntimeSettingsSectionProps } from './ScriptRuntimeSettingsProtocolSections'
 
 /**
  * The Author view's sections for the native protocols that carry their own
- * runtime block (Event Hubs, WebSocket, gRPC, Database, Network, Appium),
+ * runtime block (Event Hubs, WebSocket, gRPC, Database, Network, Appium,
+ * Java VUser),
  * split out of ScriptRuntimeSettingsView like the JMS, Kafka and SOAP sections.
  * Each owns one collapsible section: it reads the draft script, reports which
  * section is open, and writes through onUpdateField. The caller keeps the
@@ -393,6 +397,98 @@ export function AppiumRuntimeSection({ script, sectionIsActive, onSelectSection,
       {runtimeSectionIsActive('appium') && (
         <div className="section-body" data-testid="appium-runtime-section">
           <AppiumRuntimeFields config={script.config.appium} onChange={appium => updateField('config.appium', appium)} />
+        </div>
+      )}
+    </div>
+  )
+}
+
+function flattenRuntimeActions(actions: ScriptActionDefinition[]): ScriptActionDefinition[] {
+  return actions.flatMap(action => [
+    action,
+    ...flattenRuntimeActions(action.control?.steps || []),
+    ...flattenRuntimeActions(action.control?.else || []),
+  ])
+}
+
+/** Whether every java_vuser_run step calls one lifecycle method (not the legacy full_lifecycle one-shot). */
+function usesPersistentJavaVuserLifecycle(script: ScriptDefinition): boolean {
+  const javaActions = flattenRuntimeActions([
+    ...(script.init || []),
+    ...(script.actions || []),
+    ...(script.teardown || []),
+  ]).filter(action => action.type === 'java_vuser_run')
+  return javaActions.length > 0 && javaActions.every(action => {
+    const method = String(action.params?.method || '').trim().toLowerCase()
+    return method !== '' && method !== 'full_lifecycle'
+  })
+}
+
+export function JavaVuserRuntimeSection({ script, sectionIsActive, onSelectSection, onUpdateField }: RuntimeSettingsSectionProps) {
+  const runtimeSectionIsActive = sectionIsActive
+  const selectRuntimeSettingsSection = onSelectSection
+  const updateField = onUpdateField
+  const persistentJavaVuserLifecycle = usesPersistentJavaVuserLifecycle(script)
+  const importedJavaVMParameters = readImportedJavaVMParameters(script.metadata?.import)
+  return (
+    <div className={`settings-section ${runtimeSectionIsActive('java_vuser') ? 'open' : ''}`}>
+      <button className="section-toggle" onClick={() => selectRuntimeSettingsSection('java_vuser')}>
+        <RuntimeSectionIcon section="java_vuser" />
+        <span className="section-label">Java VUser settings</span>
+        <span className="section-summary">{script.config.java_vuser?.jdk_selection === 'specified' ? 'Specified JDK' : 'Internal JDK logic'}</span>
+        <span className="chevron">{runtimeSectionIsActive('java_vuser') ? '▾' : '▸'}</span>
+      </button>
+      {runtimeSectionIsActive('java_vuser') && (
+        <div className="section-body">
+          <JavaEnvSettingsFields
+            idPrefix="script-java-vuser"
+            value={script.config.java_vuser ?? {}}
+            importedVMParameters={importedJavaVMParameters}
+            onChange={next => updateField('config.java_vuser', { ...(script.config.java_vuser || {}), ...next })}
+            dedicatedClassLoaderNote={persistentJavaVuserLifecycle
+              ? 'Each Java VUser keeps its own Actions instance and child loader for its full lifecycle, and its own JVM unless shared JVMs are on. Java fields and saved LoadRunner parameters persist across init, repeated action iterations, and end, then the session is closed during teardown.'
+              : 'This legacy full_lifecycle script uses one-shot JVM execution. Java fields and saved LoadRunner parameters do not persist between action invocations. Re-import the Java archive to generate the combined init/action/end lifecycle.'}
+          />
+
+          <div className="settings-sub-group">
+            <h5>Runner Timeouts</h5>
+            <div className="form-grid">
+              <label>
+                <span>Startup timeout (s)</span>
+                <SecondsFromMillisecondsInput
+                  valueMs={script.config.java_vuser?.startup_timeout_ms}
+                  emptyWhenUndefined
+                  placeholder="0"
+                  aria-label="Java Vuser startup timeout"
+                  onChangeMs={value => updateField('config.java_vuser.startup_timeout_ms', value)}
+                />
+              </label>
+              <label>
+                <span>Action timeout (s)</span>
+                <SecondsFromMillisecondsInput
+                  valueMs={script.config.java_vuser?.action_timeout_ms}
+                  emptyWhenUndefined
+                  placeholder="30"
+                  aria-label="Java Vuser action timeout"
+                  onChangeMs={value => updateField('config.java_vuser.action_timeout_ms', value)}
+                />
+              </label>
+            </div>
+          </div>
+
+          <div className="settings-sub-group" data-testid="java-vuser-parameter-braces">
+            <h5>Parameter delimiters</h5>
+            <div className="form-grid">
+              <TextField label="Parameter left brace" path="config.java_vuser.param_left_brace" value={script.config.java_vuser?.param_left_brace} placeholder="{"
+                onChange={value => updateField('config.java_vuser.param_left_brace', value || undefined)} />
+              <TextField label="Parameter right brace" path="config.java_vuser.param_right_brace" value={script.config.java_vuser?.param_right_brace} placeholder="}"
+                onChange={value => updateField('config.java_vuser.param_right_brace', value || undefined)} />
+            </div>
+            {javaVuserParamBraceIssue(script.config.java_vuser?.param_left_brace, script.config.java_vuser?.param_right_brace) && (
+              <p className="field-error" role="alert">{javaVuserParamBraceIssue(script.config.java_vuser?.param_left_brace, script.config.java_vuser?.param_right_brace)}</p>
+            )}
+            <p className="form-hint">lr.eval_string resolves parameters between these delimiters; empty keeps {'{'} and {'}'}.</p>
+          </div>
         </div>
       )}
     </div>

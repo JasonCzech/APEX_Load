@@ -1,0 +1,414 @@
+import { useId } from 'react'
+
+import type { TransactionSLARule } from '../types/goals'
+import { runtimeConfigFieldDisplayLabel } from '../types/generated/runtimeConfigCatalog'
+import { validateGoalConfig } from './goalConfigValidation'
+import { MessageDetailFields } from './MessageDetailFields'
+import PropertyAnalyticsFields from './PropertyAnalyticsFields'
+import { RUN_EVIDENCE_REDACTION_LABEL, RUN_EVIDENCE_REDACTION_NOTE } from './runEvidenceRedactionCopy'
+import { DraftTextInput } from './RuntimeDraftTextInput'
+import { RuntimeSectionIcon } from './RuntimeSectionIcon'
+import { ENGINE_RETRY_DELAY_MS, formatMillisecondsAsSecondsValue } from './runtimeTiming'
+import {
+  MAX_SCRIPT_TRANSACTION_SLA_RULES,
+  SCRIPT_TRANSACTION_SLA_COMPARATOR_OPTIONS,
+  SCRIPT_TRANSACTION_SLA_DURATION_METRICS,
+  SCRIPT_TRANSACTION_SLA_NON_PHASE_METRICS,
+  SCRIPT_TRANSACTION_SLA_PHASE_OPTIONS,
+  SCRIPT_TRANSACTION_SLA_SEVERITY_OPTIONS,
+  collectScriptTransactionNames,
+  isTransactionSLADurationMetric,
+  parseCommaList,
+} from './scriptEditorRuntimeSettingsModel'
+import { type RuntimeSettingsSectionProps } from './ScriptRuntimeSettingsProtocolSections'
+
+/**
+ * The Author view's Errors, logging & diagnostics sections: error handling
+ * (continue on error, retries, transaction SLA rules, message detail and
+ * property analytics capture) and the VUser log.
+ */
+export function ErrorHandlingRuntimeSection({ script, sectionIsActive, onSelectSection, onUpdateField }: RuntimeSettingsSectionProps) {
+  const runtimeSectionIsActive = sectionIsActive
+  const selectRuntimeSettingsSection = onSelectSection
+  const updateField = onUpdateField
+  const transactionDatalistId = useId()
+  const transactionRules = script.goal_config?.transaction_rules || []
+  const knownTransactionNames = collectScriptTransactionNames(script)
+  const commitTransactionRules = (nextRules: TransactionSLARule[]) => {
+    updateField('goal_config', {
+      ...(script.goal_config || {}),
+      transaction_rules: nextRules.length > 0 ? nextRules : undefined,
+    })
+  }
+  const addTransactionRule = () => {
+    if (transactionRules.length >= MAX_SCRIPT_TRANSACTION_SLA_RULES) return
+    const nextRule: TransactionSLARule = {
+      transaction: knownTransactionNames[0] || 'Checkout',
+      metric: 'p95_duration_ms',
+      comparator: 'lte',
+      threshold: 500,
+      severity: 'fail',
+    }
+    commitTransactionRules([...transactionRules, nextRule])
+  }
+  const updateTransactionRule = (index: number, patch: Partial<TransactionSLARule>) => {
+    const nextRules = transactionRules.map((rule, ruleIndex) => {
+      if (ruleIndex !== index) return rule
+      const next: TransactionSLARule = { ...rule, ...patch }
+      if (Object.prototype.hasOwnProperty.call(patch, 'phase') && !patch.phase) {
+        delete next.phase
+      }
+      return next
+    })
+    commitTransactionRules(nextRules)
+  }
+  const removeTransactionRule = (index: number) => {
+    commitTransactionRules(transactionRules.filter((_, ruleIndex) => ruleIndex !== index))
+  }
+  const transactionSLAValidationError = transactionRules.length > 0
+    ? validateGoalConfig({ ...(script.goal_config || {}), transaction_rules: transactionRules })
+    : null
+  return (
+    <div className={`settings-section ${runtimeSectionIsActive('errors') ? 'open' : ''}`}>
+      <button className="section-toggle" onClick={() => selectRuntimeSettingsSection('errors')}>
+        <RuntimeSectionIcon section="errors" />
+        <span className="section-label">Error Handling</span>
+        <span className="section-summary">
+          {script.config.error_handling?.continue_on_error === undefined
+            ? 'Defer to scenario'
+            : script.config.error_handling?.continue_on_error
+              ? 'Continue on error'
+              : 'Stop on error'}
+        </span>
+        <span className="chevron">{runtimeSectionIsActive('errors') ? '▾' : '▸'}</span>
+      </button>
+      {runtimeSectionIsActive('errors') && (
+        <div className="section-body">
+          {['http', 'http/1.1', 'http/2', 'http/3', 'soap', 'java_http'].includes(script.protocol) && <MessageDetailFields value={script.config.results?.message_detail} onChange={value => updateField('config.results', { ...script.config.results, message_detail: value })} />}
+          <PropertyAnalyticsFields value={script.config.results?.property_analytics} onChange={value => updateField('config.results', { ...script.config.results, property_analytics: value })} />
+          <div className="form-grid">
+            <div className="runtime-checkbox-list">
+              <label className="form-field">
+                <span>Continue on error</span>
+                <select
+                  aria-label="Continue on error"
+                  value={
+                    script.config.error_handling?.continue_on_error === undefined
+                      ? ''
+                      : script.config.error_handling.continue_on_error
+                        ? 'true'
+                        : 'false'
+                  }
+                  onChange={e => {
+                    const raw = e.target.value
+                    const nextVal = raw === '' ? undefined : raw === 'true'
+                    updateField('config.error_handling', {
+                      ...script.config.error_handling,
+                      continue_on_error: nextVal,
+                    })
+                  }}
+                >
+                  <option value="">Default (defer to scenario)</option>
+                  <option value="true">Continue</option>
+                  <option value="false">Stop</option>
+                </select>
+              </label>
+              <label className="checkbox-label">
+                <input type="checkbox" checked={script.config.error_handling?.snapshot_on_error || false}
+                  onChange={e => updateField('config.error_handling', { ...script.config.error_handling, snapshot_on_error: e.target.checked })} />
+                <span>{runtimeConfigFieldDisplayLabel('config.error_handling.snapshot_on_error')}</span>
+              </label>
+              <label className="checkbox-label">
+                <input type="checkbox" checked={script.config.error_handling?.fail_transaction_on_error_message || false}
+                  onChange={e => updateField('config.error_handling', { ...script.config.error_handling, fail_transaction_on_error_message: e.target.checked })} />
+                <span>{runtimeConfigFieldDisplayLabel('config.error_handling.fail_transaction_on_error_message')}</span>
+              </label>
+            </div>
+            <label>
+              <span>{runtimeConfigFieldDisplayLabel('config.error_handling.max_retries')}</span>
+              <input type="number" value={script.config.error_handling?.max_retries || 0}
+                onChange={e => updateField('config.error_handling', { ...script.config.error_handling, max_retries: Number(e.target.value) })} />
+            </label>
+            <label htmlFor="runtime-retry-on-conditions">
+              <span>Retry on conditions</span>
+              <DraftTextInput
+                id="runtime-retry-on-conditions"
+                type="text"
+                aria-label="Retry on conditions"
+                placeholder="429, 5xx, timeout, network"
+                value={(script.config.error_handling?.retry_on || []).join(', ')}
+                normalize={raw => parseCommaList(raw).join(', ')}
+                onCommit={raw => {
+                  const tokens = parseCommaList(raw)
+                  updateField('config.error_handling', {
+                    ...script.config.error_handling,
+                    retry_on: tokens.length > 0 ? tokens : undefined,
+                  })
+                }}
+              />
+            </label>
+            <label>
+              <span>{runtimeConfigFieldDisplayLabel('config.error_handling.honor_retry_after')}</span>
+              <input
+                type="checkbox"
+                aria-label={runtimeConfigFieldDisplayLabel('config.error_handling.honor_retry_after')}
+                checked={script.config.error_handling?.honor_retry_after || false}
+                onChange={e => updateField('config.error_handling', { ...script.config.error_handling, honor_retry_after: e.target.checked })}
+              />
+            </label>
+            <label>
+              <span>{runtimeConfigFieldDisplayLabel('config.error_handling.retry_after_max_ms')}</span>
+              <input
+                type="number"
+                min={0}
+                aria-label={runtimeConfigFieldDisplayLabel('config.error_handling.retry_after_max_ms')}
+                placeholder="Default"
+                value={script.config.error_handling?.retry_after_max_ms ?? ''}
+                onChange={e => updateField('config.error_handling', {
+                  ...script.config.error_handling,
+                  retry_after_max_ms: e.target.value.trim() === '' ? undefined : Math.max(0, Number(e.target.value) || 0),
+                })}
+              />
+            </label>
+            {(script.config.error_handling?.max_retries || 0) > 0 && (
+              <>
+                <label>
+                  <span>{runtimeConfigFieldDisplayLabel('config.error_handling.retry_delay_ms', { short: true })}</span>
+                  {/* The engine runs an unset or 0 delay as 1000 ms, so an emptied field (or 0) clears the value. */}
+                  <input
+                    type="number"
+                    min={0}
+                    step={1}
+                    aria-label={runtimeConfigFieldDisplayLabel('config.error_handling.retry_delay_ms', { short: true })}
+                    placeholder={`${ENGINE_RETRY_DELAY_MS} (engine default)`}
+                    value={script.config.error_handling?.retry_delay_ms || ''}
+                    onChange={e => {
+                      const raw = e.target.value.trim()
+                      const parsed = raw === '' ? 0 : Math.trunc(Number(raw))
+                      if (!Number.isFinite(parsed) || parsed < 0) return
+                      updateField('config.error_handling', { ...script.config.error_handling, retry_delay_ms: parsed > 0 ? parsed : undefined })
+                    }}
+                  />
+                  <small className="form-hint" data-testid="script-retry-delay-hint">
+                    {script.config.error_handling?.retry_delay_ms
+                      ? `${script.config.error_handling.retry_delay_ms} ms (${formatMillisecondsAsSecondsValue(script.config.error_handling.retry_delay_ms)} s)`
+                      : `Engine default: ${ENGINE_RETRY_DELAY_MS} ms (${formatMillisecondsAsSecondsValue(ENGINE_RETRY_DELAY_MS)} s)`}
+                  </small>
+                </label>
+                <label>
+                  <span>{runtimeConfigFieldDisplayLabel('config.error_handling.retry_backoff')}</span>
+                  <select value={script.config.error_handling?.retry_backoff || 'fixed'}
+                    onChange={e => updateField('config.error_handling', { ...script.config.error_handling, retry_backoff: e.target.value })}>
+                    <option value="fixed">Fixed</option>
+                    <option value="exponential">Exponential</option>
+                    <option value="retry_after">Retry-After</option>
+                  </select>
+                </label>
+              </>
+            )}
+          </div>
+          <fieldset data-testid="script-transaction-sla-rules">
+            <legend>Transaction &amp; phase SLA rules</legend>
+            <p>Attach pass/fail or warning thresholds to named business transactions across all phases or an individual network phase (DNS, Connect, TLS, Server, or Download).</p>
+            <datalist id={transactionDatalistId}>
+              {knownTransactionNames.map(name => (
+                <option key={name} value={name}>{name}</option>
+              ))}
+            </datalist>
+            {transactionSLAValidationError && (
+              <p className="form-error" role="alert">{transactionSLAValidationError}</p>
+            )}
+            {transactionRules.map((rule, index) => {
+              const standardMetricOptions = rule.phase
+                ? SCRIPT_TRANSACTION_SLA_DURATION_METRICS
+                : [...SCRIPT_TRANSACTION_SLA_DURATION_METRICS, ...SCRIPT_TRANSACTION_SLA_NON_PHASE_METRICS]
+              const hasCustomMetric = Boolean(rule.metric) && !standardMetricOptions.some(option => option.value === rule.metric)
+              return (
+                <div key={index} className="form-grid">
+                  <label>
+                    <span>Transaction</span>
+                    <input
+                      aria-label={`Transaction SLA rule ${index + 1} transaction`}
+                      list={transactionDatalistId}
+                      value={rule.transaction}
+                      placeholder="Checkout"
+                      onChange={e => updateTransactionRule(index, { transaction: e.target.value })}
+                    />
+                  </label>
+                  <label>
+                    <span>Phase</span>
+                    <select
+                      aria-label={`Transaction SLA rule ${index + 1} phase`}
+                      value={rule.phase || ''}
+                      onChange={e => {
+                        const nextPhase = e.target.value as '' | NonNullable<TransactionSLARule['phase']>
+                        const nextMetric = nextPhase && !isTransactionSLADurationMetric(rule.metric)
+                          ? 'p95_duration_ms'
+                          : rule.metric
+                        updateTransactionRule(index, {
+                          phase: nextPhase || undefined,
+                          metric: nextMetric,
+                        })
+                      }}
+                    >
+                      {SCRIPT_TRANSACTION_SLA_PHASE_OPTIONS.map(option => (
+                        <option key={option.value} value={option.value}>{option.label}</option>
+                      ))}
+                    </select>
+                  </label>
+                  <label>
+                    <span>Metric</span>
+                    <select
+                      aria-label={`Transaction SLA rule ${index + 1} metric`}
+                      value={rule.metric}
+                      onChange={e => updateTransactionRule(index, { metric: e.target.value as TransactionSLARule['metric'] })}
+                    >
+                      {standardMetricOptions.map(option => (
+                        <option key={option.value} value={option.value}>{option.label}</option>
+                      ))}
+                      {hasCustomMetric && <option value={rule.metric}>{rule.metric}</option>}
+                    </select>
+                  </label>
+                  <label>
+                    <span>Comparator</span>
+                    <select
+                      aria-label={`Transaction SLA rule ${index + 1} comparator`}
+                      value={rule.comparator}
+                      onChange={e => updateTransactionRule(index, { comparator: e.target.value as TransactionSLARule['comparator'] })}
+                    >
+                      {SCRIPT_TRANSACTION_SLA_COMPARATOR_OPTIONS.map(option => (
+                        <option key={option.value} value={option.value}>{option.label}</option>
+                      ))}
+                    </select>
+                  </label>
+                  <label>
+                    <span>Threshold</span>
+                    <input
+                      aria-label={`Transaction SLA rule ${index + 1} threshold`}
+                      type="number"
+                      min={0}
+                      step="any"
+                      value={Number.isFinite(rule.threshold) ? rule.threshold : ''}
+                      onChange={e => updateTransactionRule(index, {
+                        threshold: e.target.value.trim() === '' ? Number.NaN : Number(e.target.value),
+                      })}
+                    />
+                  </label>
+                  <label>
+                    <span>Severity</span>
+                    <select
+                      aria-label={`Transaction SLA rule ${index + 1} severity`}
+                      value={rule.severity || 'fail'}
+                      onChange={e => updateTransactionRule(index, { severity: e.target.value as NonNullable<TransactionSLARule['severity']> })}
+                    >
+                      {SCRIPT_TRANSACTION_SLA_SEVERITY_OPTIONS.map(option => (
+                        <option key={option.value} value={option.value}>{option.label}</option>
+                      ))}
+                    </select>
+                  </label>
+                  <div>
+                    <button
+                      type="button"
+                      className="btn btn-ghost btn-sm"
+                      aria-label={`Remove transaction SLA rule ${index + 1}`}
+                      onClick={() => removeTransactionRule(index)}
+                    >
+                      Remove
+                    </button>
+                  </div>
+                </div>
+              )
+            })}
+            <button
+              type="button"
+              className="btn btn-secondary btn-sm"
+              disabled={transactionRules.length >= MAX_SCRIPT_TRANSACTION_SLA_RULES}
+              onClick={addTransactionRule}
+            >
+              Add transaction SLA rule
+            </button>
+          </fieldset>
+        </div>
+      )}
+    </div>
+  )
+}
+
+export function LoggingRuntimeSection({ script, sectionIsActive, onSelectSection, onUpdateField }: RuntimeSettingsSectionProps) {
+  const runtimeSectionIsActive = sectionIsActive
+  const selectRuntimeSettingsSection = onSelectSection
+  const updateField = onUpdateField
+  return (
+    <div className={`settings-section ${runtimeSectionIsActive('log') ? 'open' : ''}`}>
+      <button className="section-toggle" onClick={() => selectRuntimeSettingsSection('log')}>
+        <RuntimeSectionIcon section="log" />
+        <span className="section-label">Logging</span>
+        <span className="section-summary">{script.config.log?.level || 'standard'}</span>
+        <span className="chevron">{runtimeSectionIsActive('log') ? '▾' : '▸'}</span>
+      </button>
+      {runtimeSectionIsActive('log') && (
+        <div className="section-body">
+          <div className="logging-settings-layout">
+            <label>
+              <span>{runtimeConfigFieldDisplayLabel('config.log.level')}</span>
+              <select value={script.config.log?.level || 'standard'}
+                onChange={e => updateField('config.log', { ...script.config.log, level: e.target.value })}>
+                <option value="disabled">Disabled</option>
+                <option value="standard">Standard</option>
+                <option value="extended">Extended (verbose)</option>
+              </select>
+            </label>
+            <label><span>{runtimeConfigFieldDisplayLabel('config.log.error_buffer_bytes')}</span><input type="number" min={0} max={1048576} value={script.config.log?.error_buffer_bytes ?? ''} placeholder="102400 by default" onChange={e => updateField('config.log', { ...script.config.log, error_buffer_bytes: e.target.value === '' ? undefined : Number(e.target.value) })} /></label>
+            <label><span>{runtimeConfigFieldDisplayLabel('config.log.max_response_bytes')}</span><input type="number" min={0} max={1048576} aria-label={runtimeConfigFieldDisplayLabel('config.log.max_response_bytes')} value={script.config.log?.max_response_bytes ?? ''} placeholder="Engine bound (4 MiB)" onChange={e => updateField('config.log', { ...script.config.log, max_response_bytes: e.target.value === '' ? undefined : Math.min(1048576, Math.max(0, Number(e.target.value) || 0)) })} /><small>Empty or 0 keeps the engine&apos;s 4 MiB response-evidence bound; a value up to 1 MiB lowers it.</small></label>
+            <div className="logging-checkbox-group runtime-checkbox-list">
+              <label className="checkbox-label">
+                <input type="checkbox" checked={script.config.log?.on_error_only || false}
+                  onChange={e => updateField('config.log', { ...script.config.log, on_error_only: e.target.checked })} />
+                <span>{runtimeConfigFieldDisplayLabel('config.log.on_error_only')}</span>
+              </label>
+              {/* Governs RUN OUTPUT only and defaults OFF. Turning it on never edits the
+                  script; the stored script always keeps its literal credential values. */}
+              <label className="checkbox-label">
+                <input type="checkbox" checked={Boolean(script.config.log?.redact_run_evidence)}
+                  onChange={e => updateField('config.log', { ...script.config.log, redact_run_evidence: e.target.checked })} />
+                <span>{RUN_EVIDENCE_REDACTION_LABEL}</span>
+              </label>
+              <p className="new-test-inline-note">{RUN_EVIDENCE_REDACTION_NOTE}</p>
+              <label className="checkbox-label">
+                <input type="checkbox" checked={script.config.log?.extended_options?.includes('parameter_substitution') || false}
+                  onChange={e => updateField('config.log', {
+                    ...script.config.log,
+                    extended_options: e.target.checked
+                      ? [...new Set([...(script.config.log?.extended_options || []), 'parameter_substitution'])]
+                      : (script.config.log?.extended_options || []).filter(option => option !== 'parameter_substitution'),
+                  })} />
+                <span>Parameter substitution</span>
+              </label>
+              <label className="checkbox-label">
+                <input type="checkbox" checked={script.config.log?.extended_options?.includes('data_returned') || false}
+                  onChange={e => updateField('config.log', {
+                    ...script.config.log,
+                    extended_options: e.target.checked
+                      ? [...new Set([...(script.config.log?.extended_options || []), 'data_returned'])]
+                      : (script.config.log?.extended_options || []).filter(option => option !== 'data_returned'),
+                  })} />
+                <span>Data returned by server</span>
+              </label>
+              <label className="checkbox-label">
+                <input type="checkbox" checked={script.config.log?.extended_options?.includes('advanced_trace') || false}
+                  onChange={e => updateField('config.log', {
+                    ...script.config.log,
+                    extended_options: e.target.checked
+                      ? [...new Set([...(script.config.log?.extended_options || []), 'advanced_trace'])]
+                      : (script.config.log?.extended_options || []).filter(option => option !== 'advanced_trace'),
+                  })} />
+                <span>Advanced trace</span>
+              </label>
+              <p className="new-test-inline-note">Captures DNS/connect/TLS/TTFB timings, socket reuse, TLS cipher/ALPN, compression ratios, and cookie counts when extended logging is active.</p>
+            </div>
+          </div>
+        </div>
+      )}
+    </div>
+  )
+}

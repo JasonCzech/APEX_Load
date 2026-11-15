@@ -1,0 +1,593 @@
+import { runtimeConfigFieldDisplayLabel } from '../types/generated/runtimeConfigCatalog'
+import AuthHostsField from './AuthHostsField'
+import { BrowserAccessFields } from './BrowserAccessFields'
+import { HTTP3ExecutionNote } from './HTTP3ExecutionNote'
+import { HTTPQUICSettingsFields } from './HTTPQUICSettingsFields'
+import { HTTPReplayPolicyFields } from './HTTPReplayPolicyFields'
+import HttpRequestDefaultsEditor, {
+  SocketCompatibilityPanel,
+  type HTTPRuntimeActionType,
+} from './HttpRequestDefaultsEditor'
+import { http3PolicyIssues, patchQUICConfig, quicPanelDisabledReason } from './httpQUICModel'
+import {
+  countHTTPDefaultHeaderErrors,
+  countHTTPDefaultHeaders,
+  countPinnedCookieErrors,
+  countPinnedCookies,
+  formatHTTPSettingsSummary,
+} from './httpRequestDefaultsModel'
+import { HTTP_VERSION_OPTIONS, inheritedHTTPActionVersion, scriptHTTPVersionSettings } from './httpVersionModel'
+import { RuntimeSectionIcon } from './RuntimeSectionIcon'
+import { getTlsMaxVersionHttp3Warning } from './runtime-settings'
+import { AUTH_TYPE_OPTIONS, PROXY_MODE_OPTIONS } from './runtime-settings/scenarioOverrideOptions'
+import SecondsFromMillisecondsInput from './SecondsFromMillisecondsInput'
+import {
+  BROWSER_DEVICE_PROFILES,
+  formatBrowserDeviceProfileLabel,
+  lookupBrowserDeviceProfile,
+} from './scriptEditorWorkbench'
+import {
+  HTTP_TRANSPORT_TAB_OPTIONS,
+  buildScriptRuntimeSummary,
+  formatLineList,
+  getRuntimeProtocolCapabilities,
+  httpTransportTabIsAvailable,
+  parseLineList,
+  type HTTPTransportTabId,
+} from './scriptEditorRuntimeSettingsModel'
+import { scriptHTTPSettingsWriters } from './scriptHttpSettingsWriters'
+import { scriptInactiveProxyCredentialNotes } from './scriptSecretReferenceModel'
+import { type RuntimeSettingsSectionProps } from './ScriptRuntimeSettingsProtocolSections'
+import TabList from './ux/TabList'
+import { handleTabKey } from './tabKeyboard'
+
+const WEBKIT_INSTALL_ADVISORY = 'WebKit execution requires Playwright WebKit assets installed on the controller host. Run go run github.com/playwright-community/playwright-go/cmd/playwright@v0.5700.1 install webkit before running browser tests or replay sessions.'
+
+export interface HttpTransportRuntimeSectionProps extends RuntimeSettingsSectionProps {
+  /** The HTTP Transport sub-tab shown (already clamped to one this protocol offers). */
+  activeHTTPTransportTab: HTTPTransportTabId
+  onSelectHTTPTransportTab: (tab: HTTPTransportTabId) => void
+  onAddHTTPRuntimeAction?: (type: HTTPRuntimeActionType) => void
+}
+
+/**
+ * The Author view's HTTP Transport section and its sub-tabs: request
+ * defaults, session and cache, connection, timeouts, TLS, proxy,
+ * authentication and (for browser scripts) the Playwright browser.
+ */
+export function HttpTransportRuntimeSection({ script, sectionIsActive, onSelectSection, onUpdateField, activeHTTPTransportTab, onSelectHTTPTransportTab, onAddHTTPRuntimeAction }: HttpTransportRuntimeSectionProps) {
+  const runtimeSectionIsActive = sectionIsActive
+  const selectRuntimeSettingsSection = onSelectSection
+  const updateField = onUpdateField
+  const setActiveHTTPTransportTab = onSelectHTTPTransportTab
+  const effectiveHTTPTransportTab = activeHTTPTransportTab
+  const isSoapScript = getRuntimeProtocolCapabilities(script.protocol).soap
+  const httpVersionSettings = scriptHTTPVersionSettings(script.protocol, script.config.http?.version)
+  // The policy the engine applies: an explicit config.http.version, else the
+  // protocol alias default (protocol "http/3" inherits exact HTTP/3).
+  const inheritedHTTPPolicy = inheritedHTTPActionVersion(script.protocol, script.config.http?.version)
+  const effectiveHTTPPolicy = inheritedHTTPPolicy === null || inheritedHTTPPolicy === 'auto' ? undefined : inheritedHTTPPolicy
+  // effectiveHTTPPolicy already resolves the protocol alias; resolving it
+  // again would turn an explicit "auto" on an "http/3" script back into HTTP/3.
+  const tlsMaxVersionHttp3Warning = getTlsMaxVersionHttp3Warning(
+    effectiveHTTPPolicy,
+    script.config.http?.tls?.max_version,
+  )
+  const selectedBrowserEngine = script.config.browser?.engine || 'chromium'
+  const selectedBrowserProfile = lookupBrowserDeviceProfile(script.config.browser?.device_profile)
+  const browserEngineAdvisory = selectedBrowserProfile && selectedBrowserProfile.engine !== selectedBrowserEngine
+    ? `${selectedBrowserProfile.name} requires ${selectedBrowserProfile.engine}. Choose a matching engine or switch to a compatible preset.`
+    : selectedBrowserEngine === 'webkit'
+      ? WEBKIT_INSTALL_ADVISORY
+      : ''
+  const { httpProxyMode } = buildScriptRuntimeSummary(script)
+  // The 'browser' sub-tab edits config.browser.* (Playwright runtime) and is
+  // shown only for browser-protocol scripts; HTTP scripts use the top-level
+  // Browser Emulation section.
+  const visibleHTTPTransportTabs = HTTP_TRANSPORT_TAB_OPTIONS.filter(tab => httpTransportTabIsAvailable(tab.id, script.protocol))
+  const browserTransportTabVisible = visibleHTTPTransportTabs.some(tab => tab.id === 'browser')
+  const { httpSettingsValue, updateBrowserEmulationCache, updateHTTPSettings } = scriptHTTPSettingsWriters(script, updateField)
+  const requestDefaultErrorCount = countHTTPDefaultHeaderErrors(httpSettingsValue)
+  const pinnedCookieErrorCount = countPinnedCookieErrors(httpSettingsValue)
+  return (
+    <div className={`settings-section ${runtimeSectionIsActive('http') ? 'open' : ''}`}>
+      <button className="section-toggle" onClick={() => selectRuntimeSettingsSection('http')}>
+        <RuntimeSectionIcon section="http" />
+        <span className="section-label">HTTP Transport</span>
+        <span className="section-summary">
+          {formatHTTPSettingsSummary(
+            httpSettingsValue,
+            Boolean(script.config.browser_emulation?.cache?.new_user_each_iteration),
+          )}
+        </span>
+        <span className="chevron">{runtimeSectionIsActive('http') ? '▾' : '▸'}</span>
+      </button>
+      {runtimeSectionIsActive('http') && (
+        <div className="section-body">
+            <>
+          <div className="http-settings-persistent-summary" role="status">
+            <strong>Effective HTTP settings</strong>
+            <span>{formatHTTPSettingsSummary(
+              httpSettingsValue,
+              Boolean(script.config.browser_emulation?.cache?.new_user_each_iteration),
+            )}</span>
+          </div>
+          <label className="http-transport-mobile-select">
+            <span>HTTP settings group</span>
+            <select value={effectiveHTTPTransportTab} onChange={event => setActiveHTTPTransportTab(event.target.value as HTTPTransportTabId)}>
+              {visibleHTTPTransportTabs.map(tab => <option value={tab.id} key={tab.id}>{tab.label}</option>)}
+            </select>
+          </label>
+          <TabList className="http-transport-tabs" role="tablist" aria-label="HTTP Transport option groups" onKeyDown={handleTabKey}>
+            {visibleHTTPTransportTabs.map(tab => (
+              <button
+                key={tab.id}
+                type="button"
+                role="tab"
+                id={`http-transport-tab-${tab.id}`}
+                aria-controls={`http-transport-panel-${tab.id}`}
+                aria-selected={effectiveHTTPTransportTab === tab.id}
+                className={`http-transport-tab ${effectiveHTTPTransportTab === tab.id ? 'active' : ''}`}
+                onClick={() => setActiveHTTPTransportTab(tab.id)} tabIndex={(effectiveHTTPTransportTab === tab.id) ? 0 : -1}
+              >
+                <span>{tab.label}</span>
+                {tab.id === 'request_defaults' && (
+                  <>
+                    <span className="http-tab-count">{countHTTPDefaultHeaders(httpSettingsValue)}</span>
+                    {requestDefaultErrorCount > 0 && <span className="http-tab-error" aria-label={`${requestDefaultErrorCount} request default errors`}>{requestDefaultErrorCount} errors</span>}
+                  </>
+                )}
+                {tab.id === 'session_cache' && (
+                  <>
+                    <span className="http-tab-count">{countPinnedCookies(httpSettingsValue)}</span>
+                    {pinnedCookieErrorCount > 0 && <span className="http-tab-error" aria-label={`${pinnedCookieErrorCount} pinned cookie errors`}>{pinnedCookieErrorCount} errors</span>}
+                  </>
+                )}
+              </button>
+            ))}
+          </TabList>
+          {effectiveHTTPTransportTab === 'request_defaults' && <div
+            id="http-transport-panel-request-defaults"
+            className="settings-sub-group http-transport-tab-panel"
+            role="tabpanel"
+            aria-labelledby="http-transport-tab-request_defaults"
+          >
+            <HttpRequestDefaultsEditor
+              actions={[...(script.init || []), ...(script.actions || []), ...(script.teardown || [])]}
+              newUserEachIteration={Boolean(script.config.browser_emulation?.cache?.new_user_each_iteration)}
+              onAddRuntimeAction={onAddHTTPRuntimeAction}
+              onChange={updateHTTPSettings}
+              onNewUserEachIterationChange={enabled => updateBrowserEmulationCache({ new_user_each_iteration: enabled })}
+              originLabel="Script default"
+              section="request"
+              value={httpSettingsValue}
+            />
+          </div>}
+          {effectiveHTTPTransportTab === 'session_cache' && <div
+            id="http-transport-panel-session-cache"
+            className="settings-sub-group http-transport-tab-panel"
+            role="tabpanel"
+            aria-labelledby="http-transport-tab-session_cache"
+          >
+            {isSoapScript && (
+              <div className="sub-header" style={{ marginBottom: 8 }}>
+                <span className="repository-status-pill" data-testid="soap-inactive-cache-resource-badge">
+                  Inactive for POST XML SOAP requests (GET/HTML cache &amp; resource policies do not apply)
+                </span>
+              </div>
+            )}
+            <HttpRequestDefaultsEditor
+              actions={[...(script.init || []), ...(script.actions || []), ...(script.teardown || [])]}
+              newUserEachIteration={Boolean(script.config.browser_emulation?.cache?.new_user_each_iteration)}
+              onAddRuntimeAction={onAddHTTPRuntimeAction}
+              onChange={updateHTTPSettings}
+              onNewUserEachIterationChange={enabled => updateBrowserEmulationCache({ new_user_each_iteration: enabled })}
+              section="session"
+              value={httpSettingsValue}
+            />
+            <div className="form-grid"><HTTPReplayPolicyFields section="session" value={script.config.http} onChange={patch => updateField('config.http', { ...script.config.http, ...patch })} /></div>
+          </div>}
+          {effectiveHTTPTransportTab === 'timeouts' && <div
+            id="http-transport-panel-timeouts"
+            className="settings-sub-group http-transport-tab-panel"
+            role="tabpanel"
+            aria-labelledby="http-transport-tab-timeouts"
+          >
+            <h5>Timeouts</h5>
+            <div className="form-grid">
+              <HTTPReplayPolicyFields section="timeouts" value={script.config.http} onChange={patch => updateField('config.http', { ...script.config.http, ...patch })} />
+              <label><span>{runtimeConfigFieldDisplayLabel('config.http.connect_timeout_ms', { unit: 's' })}</span>
+                <SecondsFromMillisecondsInput valueMs={script.config.http?.connect_timeout_ms} fallbackMs={30000}
+                  onChangeMs={value => updateField('config.http', { ...script.config.http, connect_timeout_ms: value ?? 0 })} /></label>
+              <label><span>{runtimeConfigFieldDisplayLabel('config.http.request_timeout_ms', { unit: 's' })}</span>
+                <SecondsFromMillisecondsInput valueMs={script.config.http?.request_timeout_ms} fallbackMs={60000}
+                  onChangeMs={value => updateField('config.http', { ...script.config.http, request_timeout_ms: value ?? 0 })} /></label>
+              <label><span>{runtimeConfigFieldDisplayLabel('config.http.tls_timeout_ms', { unit: 's' })}</span>
+                <SecondsFromMillisecondsInput valueMs={script.config.http?.tls_timeout_ms} fallbackMs={10000}
+                  onChangeMs={value => updateField('config.http', { ...script.config.http, tls_timeout_ms: value ?? 0 })} /></label>
+              <label><span>{runtimeConfigFieldDisplayLabel('config.http.idle_timeout_ms', { unit: 's' })}</span>
+                <SecondsFromMillisecondsInput valueMs={script.config.http?.idle_timeout_ms} fallbackMs={90000}
+                  onChangeMs={value => updateField('config.http', { ...script.config.http, idle_timeout_ms: value ?? 0 })} /></label>
+            </div>
+          </div>}
+          {effectiveHTTPTransportTab === 'connection' && <div
+            id="http-transport-panel-connection"
+            className="settings-sub-group http-transport-tab-panel"
+            role="tabpanel"
+            aria-labelledby="http-transport-tab-connection"
+          >
+            <h5>Connection</h5>
+            <div className="form-grid">
+              <HTTPReplayPolicyFields section="connection" value={script.config.http} onChange={patch => updateField('config.http', { ...script.config.http, ...patch })} />
+              <label><span>HTTP version</span>
+                <select aria-label="HTTP version" value={httpVersionSettings.selection} aria-invalid={!httpVersionSettings.valid}
+                  onChange={e => {
+                    const value = e.target.value
+                    if (HTTP_VERSION_OPTIONS.some(option => option.value === value)) updateField('config.http', { ...script.config.http, version: value })
+                  }}>
+                  {HTTP_VERSION_OPTIONS.map(option => (
+                    <option key={option.value || 'default'} value={option.value}>{option.value === '' ? httpVersionSettings.defaultLabel : option.label}</option>
+                  ))}
+                  {!httpVersionSettings.valid && <option value="invalid" disabled>Unsupported script HTTP version</option>}
+                  {httpVersionSettings.selection === 'existing-auto' && <option value="existing-auto" disabled>Existing automatic setting (preserved)</option>}
+                </select></label>
+              {!httpVersionSettings.valid && <p role="alert">This script HTTP version is unsupported. Its original value is preserved until you choose a supported setting or edit the source JSON.</p>}
+              {http3PolicyIssues(effectiveHTTPPolicy, { http: script.config.http, web: script.config.web_runtime, target: script.config.base_url }).map(issue => <p key={issue} className="full-width http3-policy-issue" role="alert">{issue}</p>)}
+              <div className="form-hint full-width">
+                Effective script policy: {httpVersionSettings.effectiveLabel}. Explicit versions are exact; required HTTP/2 never falls back to HTTP/1.1. Each request can inherit this policy or select its own policy, including Auto.
+                <HTTP3ExecutionNote policy={effectiveHTTPPolicy} />
+              </div>
+              <HTTPQUICSettingsFields value={script.config.http?.quic}
+                disabledReason={quicPanelDisabledReason(script.config.http, script.config.web_runtime)}
+                onChange={patch => updateField('config.http', { ...script.config.http, quic: patchQUICConfig(script.config.http?.quic, patch) })} />
+              <label><span>{runtimeConfigFieldDisplayLabel('config.http.max_conns_per_host')}</span>
+                <input type="number" value={script.config.http?.max_conns_per_host || 100}
+                  onChange={e => updateField('config.http', { ...script.config.http, max_conns_per_host: Number(e.target.value) })} /></label>
+              <label><span>{runtimeConfigFieldDisplayLabel('config.http.max_idle_conns')}</span>
+                <input type="number" min={0} value={script.config.http?.max_idle_conns ?? 4}
+                  onChange={e => updateField('config.http', { ...script.config.http, max_idle_conns: Number(e.target.value) || undefined })} /></label>
+              <label><span>{runtimeConfigFieldDisplayLabel('config.http.max_redirects')}</span>
+                <input type="number" value={script.config.http?.max_redirects ?? 10}
+                  onChange={e => updateField('config.http', { ...script.config.http, max_redirects: Number(e.target.value) })} /></label>
+              <label><span>{runtimeConfigFieldDisplayLabel('config.http.keep_alive')}</span>
+                <select value={script.config.http?.keep_alive === false ? 'false' : 'true'}
+                  onChange={e => updateField('config.http', { ...script.config.http, keep_alive: e.target.value === 'true' })}>
+                  <option value="true">Enabled</option>
+                  <option value="false">Disabled</option>
+                </select></label>
+              <details className="http-advanced-options full-width">
+                <summary>Advanced connection guidance</summary>
+                <p>Connection-specific headers require exact HTTP/1.1. Imported unsupported socket options remain in compatibility metadata for review rather than being sent to the operating system.</p>
+              </details>
+              <SocketCompatibilityPanel
+                additionalAttributes={script.config.web_runtime?.additional_attributes}
+                originLabel="Imported script"
+              />
+            </div>
+          </div>}
+          {effectiveHTTPTransportTab === 'tls' && <div
+            id="http-transport-panel-tls"
+            className="settings-sub-group http-transport-tab-panel"
+            role="tabpanel"
+            aria-labelledby="http-transport-tab-tls"
+          >
+            <h5>TLS / SSL</h5>
+            {tlsMaxVersionHttp3Warning && (
+              <p className="full-width http3-policy-issue" role="alert" data-testid="http-tls-max-version-h3-warning">
+                {tlsMaxVersionHttp3Warning}
+              </p>
+            )}
+            <div className="form-grid">
+              <label><span>{runtimeConfigFieldDisplayLabel('config.http.tls.min_version')}</span>
+                <select aria-label={runtimeConfigFieldDisplayLabel('config.http.tls.min_version')} value={script.config.http?.tls?.min_version || '1.2'}
+                  onChange={e => updateField('config.http', { ...script.config.http, tls: { ...script.config.http?.tls, min_version: e.target.value } })}>
+                  <option value="1.0">TLS 1.0</option><option value="1.1">TLS 1.1</option>
+                  <option value="1.2">TLS 1.2</option><option value="1.3">TLS 1.3</option>
+                </select></label>
+              <label><span>{runtimeConfigFieldDisplayLabel('config.http.tls.max_version')}</span>
+                <select aria-label={runtimeConfigFieldDisplayLabel('config.http.tls.max_version')} value={script.config.http?.tls?.max_version || ''}
+                  onChange={e => updateField('config.http', { ...script.config.http, tls: { ...script.config.http?.tls, max_version: e.target.value || undefined } })}>
+                  <option value="">Default (TLS 1.3)</option>
+                  <option value="1.0">TLS 1.0</option><option value="1.1">TLS 1.1</option>
+                  <option value="1.2">TLS 1.2</option><option value="1.3">TLS 1.3</option>
+                </select></label>
+              <label><span>Client certificate file</span>
+                <input type="text" value={script.config.http?.tls?.client_cert_file || ''} placeholder="/etc/apexload/certs/client.pem"
+                  onChange={e => updateField('config.http', { ...script.config.http, tls: { ...script.config.http?.tls, client_cert_file: e.target.value || undefined } })} /></label>
+              <label><span>{runtimeConfigFieldDisplayLabel('config.http.tls.client_key_file')}</span>
+                <input type="text" value={script.config.http?.tls?.client_key_file || ''} placeholder="/etc/apexload/certs/client.key"
+                  onChange={e => updateField('config.http', { ...script.config.http, tls: { ...script.config.http?.tls, client_key_file: e.target.value || undefined } })} /></label>
+              <label><span>{runtimeConfigFieldDisplayLabel('config.http.tls.ca_cert_file')}</span>
+                <input type="text" value={script.config.http?.tls?.ca_cert_file || ''} placeholder="/etc/apexload/certs/ca.pem"
+                  onChange={e => updateField('config.http', { ...script.config.http, tls: { ...script.config.http?.tls, ca_cert_file: e.target.value || undefined } })} /></label>
+              <div className="runtime-checkbox-list">
+                <label className="checkbox-label">
+                  <input type="checkbox" checked={script.config.http?.tls?.insecure_skip_verify || false}
+                    onChange={e => updateField('config.http', { ...script.config.http, tls: { ...script.config.http?.tls, insecure_skip_verify: e.target.checked } })} />
+                  <span>{runtimeConfigFieldDisplayLabel('config.http.tls.insecure_skip_verify')}</span>
+                </label>
+              </div>
+              <p className="new-test-inline-note">Certificate paths resolve on the generator host running the VUsers, not in the browser.</p>
+            </div>
+          </div>}
+            </>
+          {effectiveHTTPTransportTab === 'proxy' && (
+            <div
+              id="http-transport-panel-proxy"
+              className="settings-sub-group http-transport-tab-panel"
+              role="tabpanel"
+              aria-labelledby="http-transport-tab-proxy"
+            >
+              <h5>Proxy</h5>
+              <div className="form-grid">
+                <label>
+                  <span>Proxy mode</span>
+                  <select aria-label="Proxy mode" value={httpProxyMode}
+                    onChange={e => updateField('config.http', { ...script.config.http, proxy_mode: e.target.value })}>
+                    {PROXY_MODE_OPTIONS.map(option => <option key={option.value} value={option.value}>{option.label}</option>)}
+                  </select>
+                </label>
+                <label className="full-width"><span>{runtimeConfigFieldDisplayLabel('config.http.proxy.pac_url')}</span><input value={script.config.http?.proxy?.pac_url || ''} onChange={e => updateField('config.http', { ...script.config.http, proxy: { ...script.config.http?.proxy, pac_url: e.target.value } })} placeholder="https://proxy.example/config.pac" /></label>
+                <label className="full-width"><span>{runtimeConfigFieldDisplayLabel('config.http.proxy.url')}</span>
+                  <input value={script.config.http?.proxy?.url || ''} placeholder="http://proxy.example.test:8080"
+                    onChange={e => updateField('config.http', { ...script.config.http, proxy: { ...script.config.http?.proxy, url: e.target.value } })} /></label>
+                {httpProxyMode === 'custom' && (
+                  <>
+                    <label><span>Proxy username</span>
+                      <input value={script.config.http?.proxy?.username || ''}
+                        onChange={e => updateField('config.http', { ...script.config.http, proxy: { ...script.config.http?.proxy, username: e.target.value } })} /></label>
+                    <label><span>Proxy password</span>
+                      <input type="password" value={script.config.http?.proxy?.password || ''}
+                        onChange={e => updateField('config.http', { ...script.config.http, proxy: { ...script.config.http?.proxy, password: e.target.value } })} /></label>
+                  </>
+                )}
+                <label className="full-width"><span>Bypass hosts</span>
+                  <textarea rows={3} value={formatLineList(script.config.http?.proxy?.no_proxy)} placeholder={'localhost\n*.internal.example.com'}
+                    onChange={e => updateField('config.http', { ...script.config.http, proxy: { ...script.config.http?.proxy, no_proxy: parseLineList(e.target.value) } })} /></label>
+              </div>
+              {[
+                ...scriptInactiveProxyCredentialNotes(script, 'http'),
+                ...(browserTransportTabVisible ? [] : scriptInactiveProxyCredentialNotes(script, 'browser')),
+              ].map(note => <p key={note} className="new-test-inline-note" data-inactive-proxy-credential-note>{note}</p>)}
+            </div>
+          )}
+          {runtimeSectionIsActive('http') && (
+            <>
+          {effectiveHTTPTransportTab === 'authentication' && <div
+            id="http-transport-panel-authentication"
+            className="settings-sub-group http-transport-tab-panel"
+            role="tabpanel"
+            aria-labelledby="http-transport-tab-authentication"
+          >
+            <h5>Authentication</h5>
+            <div className="form-grid">
+              <label><span>{runtimeConfigFieldDisplayLabel('config.http.auth.type')}</span>
+                <select aria-label={runtimeConfigFieldDisplayLabel('config.http.auth.type')} value={script.config.http?.auth?.type || ''}
+                  onChange={e => updateField('config.http', { ...script.config.http, auth: { ...script.config.http?.auth, type: e.target.value } })}>
+                  <option value="">None</option>
+                  {AUTH_TYPE_OPTIONS.map(option => <option key={option.value} value={option.value}>{option.label}</option>)}
+                </select></label>
+              {['basic', 'digest', 'ntlm', 'negotiate', 'negotiate_any'].includes(script.config.http?.auth?.type || '') && (
+                <>
+                  <label><span>{runtimeConfigFieldDisplayLabel('config.http.auth.username')}</span>
+                    <input aria-label={runtimeConfigFieldDisplayLabel('config.http.auth.username')} value={script.config.http?.auth?.username || ''}
+                      onChange={e => updateField('config.http', { ...script.config.http, auth: { ...script.config.http?.auth, username: e.target.value } })} /></label>
+                  <label><span>{runtimeConfigFieldDisplayLabel('config.http.auth.password')}</span>
+                    <input aria-label={runtimeConfigFieldDisplayLabel('config.http.auth.password')} type="password" value={script.config.http?.auth?.password || ''}
+                      onChange={e => updateField('config.http', { ...script.config.http, auth: { ...script.config.http?.auth, password: e.target.value } })} /></label>
+                  {['ntlm', 'negotiate'].includes(script.config.http?.auth?.type || '') && (
+                    <label><span>{runtimeConfigFieldDisplayLabel('config.http.auth.domain')}</span>
+                      <input aria-label={runtimeConfigFieldDisplayLabel('config.http.auth.domain')} value={script.config.http?.auth?.domain || ''} placeholder="CORP (sent as CORP\user)"
+                        onChange={e => updateField('config.http', { ...script.config.http, auth: { ...script.config.http?.auth, domain: e.target.value || undefined } })} /></label>
+                  )}
+                </>
+              )}
+              {script.config.http?.auth?.type === 'bearer' && (
+                <label className="full-width"><span>{runtimeConfigFieldDisplayLabel('config.http.auth.token')}</span>
+                  <input value={script.config.http?.auth?.token || ''} placeholder="eyJhbGciOiJIUzI1NiIs..."
+                    onChange={e => updateField('config.http', { ...script.config.http, auth: { ...script.config.http?.auth, token: e.target.value } })} /></label>
+              )}
+              {Boolean(script.config.http?.auth?.type) && (
+                <AuthHostsField
+                  hosts={script.config.http?.auth?.hosts}
+                  onChange={hosts => updateField('config.http', { ...script.config.http, auth: { ...script.config.http?.auth, hosts } })}
+                />
+              )}
+            </div>
+          </div>}
+          {effectiveHTTPTransportTab === 'browser' && <div
+            id="http-transport-panel-browser"
+            className="settings-sub-group http-transport-tab-panel"
+            role="tabpanel"
+            aria-labelledby="http-transport-tab-browser"
+          >
+            <h5>Browser (Playwright)</h5>
+            <div className="form-grid">
+              <label>
+                <span>{runtimeConfigFieldDisplayLabel('config.browser.user_agent')}</span>
+                <input type="text" value={script.config.browser?.user_agent || ''} placeholder="Engine default"
+                  onChange={e => updateField('config.browser', { ...script.config.browser, user_agent: e.target.value || undefined })} />
+              </label>
+              <label>
+                <span>{runtimeConfigFieldDisplayLabel('config.browser.engine')}</span>
+                <select value={script.config.browser?.engine || 'chromium'}
+                  onChange={e => updateField('config.browser', { ...script.config.browser, engine: e.target.value })}>
+                  <option value="chromium">Chromium</option>
+                  <option value="webkit">WebKit</option>
+                </select>
+              </label>
+              <label>
+                <span>{runtimeConfigFieldDisplayLabel('config.browser.device_profile')}</span>
+                <select value={script.config.browser?.device_profile || ''}
+                  onChange={e => {
+                    const nextDeviceProfile = e.target.value || undefined
+                    const nextProfile = lookupBrowserDeviceProfile(nextDeviceProfile)
+                    updateField('config.browser', {
+                      ...script.config.browser,
+                      device_profile: nextDeviceProfile,
+                      engine: nextProfile?.engine || script.config.browser?.engine,
+                    })
+                  }}>
+                  <option value="">Custom viewport</option>
+                  {BROWSER_DEVICE_PROFILES.map(profile => <option key={profile.name} value={profile.name}>{formatBrowserDeviceProfileLabel(profile)}</option>)}
+                </select>
+              </label>
+              {browserEngineAdvisory && (
+                <div className="browser-config-warning">{browserEngineAdvisory}</div>
+              )}
+              <label>
+                <span>{runtimeConfigFieldDisplayLabel('config.browser.orientation')}</span>
+                <select value={script.config.browser?.orientation || ''}
+                  onChange={e => updateField('config.browser', { ...script.config.browser, orientation: e.target.value || undefined })}>
+                  <option value="">Profile default</option>
+                  <option value="portrait">Portrait</option>
+                  <option value="landscape">Landscape</option>
+                </select>
+              </label>
+              <label><span>Emulated system language</span><input value={script.config.browser?.system_language || ''} onChange={e => updateField('config.browser', { ...script.config.browser, system_language: e.target.value })} /></label>
+   {(['available_screen_width', 'available_screen_height'] as const).map(field => <label key={field}><span>{field === 'available_screen_width' ? 'Available screen width' : 'Available screen height'}</span><input type="number" min="0" max="8192" value={script.config.browser?.[field] ?? ''} onChange={e => updateField('config.browser', { ...script.config.browser, [field]: Number(e.target.value) })} /></label>)}
+              <label><span>{runtimeConfigFieldDisplayLabel('config.browser.viewport.width')}</span>
+                <input type="number" min="0" value={script.config.browser?.viewport?.width ?? ''} placeholder="393"
+                  onChange={e => updateField('config.browser', {
+                    ...script.config.browser,
+                    viewport: {
+                      ...script.config.browser?.viewport,
+                      width: e.target.value === '' ? undefined : Math.max(0, Number(e.target.value) || 0),
+                    },
+                  })} /></label>
+              <label><span>{runtimeConfigFieldDisplayLabel('config.browser.viewport.height')}</span>
+                <input type="number" min="0" value={script.config.browser?.viewport?.height ?? ''} placeholder="852"
+                  onChange={e => updateField('config.browser', {
+                    ...script.config.browser,
+                    viewport: {
+                      ...script.config.browser?.viewport,
+                      height: e.target.value === '' ? undefined : Math.max(0, Number(e.target.value) || 0),
+                    },
+                  })} /></label>
+              <label><span>Slow Mo (s)</span>
+                <SecondsFromMillisecondsInput valueMs={script.config.browser?.slow_mo_ms} emptyWhenUndefined placeholder="0.05"
+                  onChangeMs={value => updateField('config.browser', { ...script.config.browser, slow_mo_ms: value })} /></label>
+              <label><span>{runtimeConfigFieldDisplayLabel('config.browser.capture_screenshots')}</span>
+                {/* Unset is the engine default: a screenshot only for a failed action. */}
+                <select value={script.config.browser?.capture_screenshots || 'on_error'}
+                  onChange={e => updateField('config.browser', { ...script.config.browser, capture_screenshots: e.target.value })}>
+                  <option value="off">Off</option>
+                  <option value="on_error">On error</option>
+                  <option value="per_action">Per action</option>
+                </select>
+              </label>
+              <label><span>{runtimeConfigFieldDisplayLabel('config.browser.har_capture')}</span>
+                <select value={script.config.browser?.har_capture || 'off'}
+                  onChange={e => updateField('config.browser', { ...script.config.browser, har_capture: e.target.value === 'off' ? undefined : e.target.value })}>
+                  <option value="off">Off</option>
+                  <option value="always">Always</option>
+                  <option value="on_error">On error</option>
+                  <option value="on_sla_breach">On SLA breach</option>
+                  <option value="manual">Manual</option>
+                </select>
+              </label>
+              <label>
+                <span>{runtimeConfigFieldDisplayLabel('config.browser.download_resources')}</span>
+                <select value={script.config.browser?.download_resources || 'recorded'}
+                  onChange={e => updateField('config.browser', { ...script.config.browser, download_resources: e.target.value })}>
+                  <option value="none">HTML only</option>
+                  <option value="recorded">Recorded resources</option>
+                  <option value="all">All non-HTML resources</option>
+                </select>
+              </label>
+              <label>
+                <span>{runtimeConfigFieldDisplayLabel('config.browser.quic')}</span>
+                <select value={script.config.browser?.quic || 'auto'}
+                  onChange={e => updateField('config.browser', { ...script.config.browser, quic: e.target.value === 'off' ? 'off' : undefined })}>
+                  <option value="auto">Browser default (uses HTTP/3 when a site offers it)</option>
+                  <option value="off" disabled={selectedBrowserEngine === 'webkit' && script.config.browser?.quic !== 'off'}>Off (launch with QUIC disabled)</option>
+                </select>
+              </label>
+              {selectedBrowserEngine === 'webkit' && script.config.browser?.quic === 'off' && (
+                <div className="browser-config-warning">WebKit cannot launch with QUIC disabled. Choose Browser default, or switch to Chromium to keep HTTP/3 off.</div>
+              )}
+              <div className="browser-emulation-checkbox-list" aria-label="Browser emulation toggles">
+                <label className="checkbox-label">
+                  <input type="checkbox" checked={script.config.browser?.headless ?? true}
+                    onChange={e => updateField('config.browser', { ...script.config.browser, headless: e.target.checked })} />
+                  <span>{runtimeConfigFieldDisplayLabel('config.browser.headless')}</span>
+                </label>
+                <label className="checkbox-label">
+                  <input type="checkbox" checked={script.config.browser?.touch_mode ?? false}
+                    onChange={e => updateField('config.browser', { ...script.config.browser, touch_mode: e.target.checked })} />
+                  <span>{runtimeConfigFieldDisplayLabel('config.browser.touch_mode')}</span>
+                </label>
+                <label className="checkbox-label">
+                  <input type="checkbox" checked={script.config.browser?.client_metrics ?? false}
+                    onChange={e => updateField('config.browser', { ...script.config.browser, client_metrics: e.target.checked })} />
+                  <span>{runtimeConfigFieldDisplayLabel('config.browser.client_metrics')}</span>
+                </label>
+                <label className="checkbox-label">
+                  <input type="checkbox" checked={script.config.browser?.capture_document_metrics ?? false} aria-describedby="browser-capture-hint"
+                    onChange={e => updateField('config.browser', { ...script.config.browser, capture_document_metrics: e.target.checked })} />
+                  <span>{runtimeConfigFieldDisplayLabel('config.browser.capture_document_metrics')}</span>
+                </label>
+                <label className="checkbox-label">
+                  <input type="checkbox" checked={script.config.browser?.capture_interactions ?? false} aria-describedby="browser-capture-hint"
+                    onChange={e => updateField('config.browser', { ...script.config.browser, capture_interactions: e.target.checked })} />
+                  <span>Capture interaction evidence</span>
+                </label>
+                <label className="checkbox-label">
+                  <input type="checkbox" checked={script.config.browser?.review_policy?.allow_reviewed_javascript || false}
+                    onChange={e => updateField('config.browser', {
+                      ...script.config.browser,
+                      review_policy: {
+                        ...script.config.browser?.review_policy,
+                        allow_reviewed_javascript: e.target.checked,
+                      },
+                    })} />
+                  <span>{runtimeConfigFieldDisplayLabel('config.browser.review_policy.allow_reviewed_javascript')}</span>
+                </label>
+                <label className="checkbox-label">
+                  <input type="checkbox" checked={script.config.browser?.review_policy?.allow_review_required || false}
+                    onChange={e => updateField('config.browser', {
+                      ...script.config.browser,
+                      review_policy: {
+                        ...script.config.browser?.review_policy,
+                        allow_review_required: e.target.checked,
+                      },
+                    })} />
+                  <span>{runtimeConfigFieldDisplayLabel('config.browser.review_policy.allow_review_required')}</span>
+                </label>
+                <label className="checkbox-label">
+                  <input type="checkbox" checked={script.config.browser?.cache_enabled || false}
+                    onChange={e => updateField('config.browser', { ...script.config.browser, cache_enabled: e.target.checked })} />
+                  <span>{runtimeConfigFieldDisplayLabel('config.browser.cache_enabled')}</span>
+                </label>
+                <label className="checkbox-label">
+                  <input type="checkbox" checked={script.config.browser?.cache_content_urls || false}
+                    onChange={e => updateField('config.browser', { ...script.config.browser, cache_content_urls: e.target.checked })} />
+                  <span>{runtimeConfigFieldDisplayLabel('config.browser.cache_content_urls')}</span>
+                </label>
+                <label className="checkbox-label">
+                  <input type="checkbox" checked={script.config.browser?.check_newer_versions || false}
+                    onChange={e => updateField('config.browser', { ...script.config.browser, check_newer_versions: e.target.checked })} />
+                  <span>{runtimeConfigFieldDisplayLabel('config.browser.check_newer_versions')}</span>
+                </label>
+                <label className="checkbox-label">
+                  <input type="checkbox" checked={script.config.browser?.new_user_per_iteration || false}
+                    onChange={e => updateField('config.browser', { ...script.config.browser, new_user_per_iteration: e.target.checked })} />
+                  <span>{runtimeConfigFieldDisplayLabel('config.browser.new_user_per_iteration')}</span>
+                </label>
+              </div>
+              <p id="browser-capture-hint" className="form-hint full-width">
+                Page timings and Web Vitals (TTFB, FCP, LCP, INP, CLS) fill Command Center&apos;s Browser groups panel and the run report&apos;s Browser tab. Interaction evidence records where each gesture landed, never typed values. Both are off by default and need generators that support browser evidence. A scenario or group that sets its own browser runtime settings replaces this script&apos;s, these two included; the run readiness review names any browser group left without page timings.
+              </p>
+            </div>
+            <BrowserAccessFields browser={script.config.browser} onChange={browser => updateField('config.browser', browser)} />
+            {/* A browser proxy secret stays in the script with no proxy server
+                set, ready for one; nothing needs it until then. */}
+            {scriptInactiveProxyCredentialNotes(script, 'browser').map(note => <p key={note} className="new-test-inline-note" data-inactive-proxy-credential-note>{note}</p>)}
+          </div>}
+            </>
+          )}
+        </div>
+      )}
+    </div>
+  )
+}

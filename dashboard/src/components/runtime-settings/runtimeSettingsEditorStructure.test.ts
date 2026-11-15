@@ -1,5 +1,7 @@
 import { describe, expect, it } from 'vitest'
 import { RUNTIME_SETTINGS_SURFACE_MODES } from './canonicalRuntimeTaxonomy'
+import authorViewSource from '../ScriptRuntimeSettingsView.tsx?raw'
+import groupEditorSource from '../RuntimeSettingsGroupEditor.tsx?raw'
 
 // The canonical editor shell and its rail are a header the surfaces mount
 // around their own field bodies; the Author view wraps itself in the shell.
@@ -24,5 +26,28 @@ describe('runtime settings editor structure', () => {
       }
     }
     expect([...mounted].sort()).toEqual([...RUNTIME_SETTINGS_SURFACE_MODES].sort())
+  })
+
+  it('renders every Author section from a section component, none inline in the view', () => {
+    // Each section lives in a file by canonical group (ScriptRuntimeSettings*Section(s).tsx).
+    expect(authorViewSource).not.toMatch(/className=\{`settings-section/)
+    for (const section of ['ScriptConfig', 'ThinkTime', 'Pacing', 'RunLogic', 'ErrorHandling', 'HttpTransport', 'BrowserEmulation', 'JavaVuser', 'Logging']) {
+      expect(authorViewSource).toContain(`<${section}RuntimeSection`)
+    }
+  })
+
+  it('renders each canonical group tab of the scenario editor from its own tab component', () => {
+    const tabs: Record<string, string> = {
+      target: 'TargetIdentityOverrideTab',
+      think_time: 'ThinkTimeOverrideTab',
+      pacing: 'PacingOverrideTab',
+      run_logic: 'RunLogicOverrideTab',
+      error_handling: 'ErrorsLoggingOverrideTab',
+      http_transport: 'HttpTransportOverrideTab',
+      browser_emulation: 'BrowserEmulationOverrideTab',
+    }
+    for (const [tab, component] of Object.entries(tabs)) {
+      expect(groupEditorSource).toMatch(new RegExp(`activeTab === '${tab}' && \\(\\s*<${component}\\b`))
+    }
   })
 })
