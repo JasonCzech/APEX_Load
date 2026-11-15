@@ -5,7 +5,7 @@ import { createRoot, type Root } from 'react-dom/client'
 import { afterEach, beforeEach, describe, expect, it } from 'vitest'
 
 import RuntimeSettingsGroupEditor, { type RuntimeEditorGroup } from './RuntimeSettingsGroupEditor'
-import { openRuntimeView } from './runtimeTabs/groupEditorTestNavigation'
+import { openRuntimeView, shownRuntimeView } from './runtimeTabs/groupEditorTestNavigation'
 import { type RuntimeSettingsOverride, type ScenarioRuntimeSettingsDraft } from '../types'
 import { buildRuntimeSettingsPayload } from './scenarioPayloadUtils'
 import { runtimeDraftFromOverride } from './runtimeSettingsModel'
@@ -34,9 +34,9 @@ afterEach(() => {
 
 const HTTP_GROUP: RuntimeEditorGroup = { name: 'Checkout', scriptId: 's1', protocol: 'http', scriptConfig: { base_url: 'https://shop.example.test' } }
 
-interface HarnessProps { scenarioDefault?: RuntimeSettingsOverride; editsEnvAndRedaction?: boolean; credentialReferencesOnly?: boolean; initial?: ScenarioRuntimeSettingsDraft }
+interface HarnessProps { scenarioDefault?: RuntimeSettingsOverride; editsEnvAndRedaction?: boolean; credentialReferencesOnly?: boolean; initial?: ScenarioRuntimeSettingsDraft; focusRequest?: { paths: readonly string[] } }
 
-function Harness({ scenarioDefault, editsEnvAndRedaction, credentialReferencesOnly, initial }: HarnessProps) {
+function Harness({ scenarioDefault, editsEnvAndRedaction, credentialReferencesOnly, initial, focusRequest }: HarnessProps) {
   const [draft, setDraft] = useState<ScenarioRuntimeSettingsDraft | undefined>(initial)
   return (
     <RuntimeSettingsGroupEditor
@@ -47,6 +47,7 @@ function Harness({ scenarioDefault, editsEnvAndRedaction, credentialReferencesOn
       overrides={[draft]}
       editsEnvAndRedaction={editsEnvAndRedaction}
       credentialReferencesOnly={credentialReferencesOnly}
+      focusRequest={focusRequest}
       onChange={(_, next) => {
         latest = next
         setDraft(next)
@@ -301,6 +302,16 @@ describe('environment variables and redaction rules on the rail and in the summa
       expect(row?.textContent).toContain('Edit in the scenario editor')
     }
     expect(search('Environment variables')).toEqual([])
+  })
+
+  it('opens the group that edits a refused environment variable or the redaction rules on a plan entry focus request', () => {
+    const initial = runtimeDraftFromOverride({ env: { API_TOKEN: 'abc123' }, redaction_rules: [{ pattern: 'x' }], override_fields: ['env.API_TOKEN', 'redaction_rules'] } as RuntimeSettingsOverride)
+    mount({ credentialReferencesOnly: true, initial })
+    openRuntimeView(container, 'summary')
+    mount({ credentialReferencesOnly: true, initial, focusRequest: { paths: ['env.API_TOKEN'] } })
+    expect(shownRuntimeView(container)).toBe('target_identity')
+    mount({ credentialReferencesOnly: true, initial, focusRequest: { paths: ['redaction_rules'] } })
+    expect(shownRuntimeView(container)).toBe('errors_logging_diagnostics')
   })
 
   it('flags a typed credential-named variable on a plan entry and says the reference rule', () => {
