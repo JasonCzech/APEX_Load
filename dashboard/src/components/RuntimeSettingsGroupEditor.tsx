@@ -1696,7 +1696,9 @@ export default function RuntimeSettingsGroupEditor({
               </tr>
             </thead>
             <tbody>
-              {SUMMARY_FIELDS.filter(field => fieldApplicable(field)).map(field => {
+              {/* The HTTP transport row (version, TLS, proxy, timeout) is for HTTP-family groups:
+                  a browser group takes those from its browser settings. */}
+              {SUMMARY_FIELDS.filter(field => fieldApplicable(field) && (field !== 'http' || httpTransportApplicable)).map(field => {
                 const effective = summaryField(field)
                 return (
                   <tr key={field} className="runtime-override-row">

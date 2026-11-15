@@ -23,6 +23,7 @@ import {
   type RuntimeValueProvenance,
 } from './canonicalRuntimeTaxonomy'
 import { CONTINUE_ON_ERROR_POLICY_LABEL } from './runtimeValueProvenance'
+import { browserReadsRuntimePath } from './browserSharedRuntimePaths'
 import {
   isCredentialShapedValue,
   protocolCredentialLeaves,
@@ -623,6 +624,11 @@ export function buildEffectiveRuntimeSummary(group: EffectiveRuntimeGroupSource,
   const prepared = prepareRuntimeRows(rows)
   const singleRows = rows.map(row => prepareRuntimeRows([row]))
   const entries = new Map<string, EffectiveRuntimeEntry>()
+  // A browser script reads only the shared HTTP rows (HTTP errors as warnings,
+  // the new-user cache); its transport, proxy, TLS and auth come from
+  // config.browser, so the HTTP replay values a layer sets are not listed.
+  const isBrowser = group.protocol?.trim().toLowerCase() === 'browser'
+  const applies = (path: string) => !isBrowser || browserReadsRuntimePath(path)
 
   const resolveLayers = (path: string): ResolvedValue | undefined => {
     // The script decides whether a pointer block (jms.tls) exists for a listed leaf inside it.
@@ -670,7 +676,7 @@ export function buildEffectiveRuntimeSummary(group: EffectiveRuntimeGroupSource,
   }
 
   const add = (path: string, onlyWhenOverridden = false) => {
-    if (entries.has(path)) return
+    if (entries.has(path) || !applies(path)) return
     const resolved = resolvePath(path)
     if (!resolved) return
     if (onlyWhenOverridden && resolved.provenance === 'script') return
@@ -691,7 +697,7 @@ export function buildEffectiveRuntimeSummary(group: EffectiveRuntimeGroupSource,
     for (const field of rowFields(row)) {
       if (field === 'java_vuser' || pathKind(field).kind !== 'struct') continue
       const winner = resolveRuntimeRowsValue(field, prepared).index
-      if (winner !== rowIndex || entries.has(field)) continue
+      if (winner !== rowIndex || entries.has(field) || !applies(field)) continue
       entries.set(field, {
         path: field,
         label: effectiveRuntimeFieldLabel(field),

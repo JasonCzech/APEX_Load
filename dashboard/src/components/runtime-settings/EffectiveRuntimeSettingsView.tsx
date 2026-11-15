@@ -4,7 +4,7 @@ import { RuntimeFieldProvenanceBadge } from './ScenarioOverrideFields'
 import { formatScriptProtocolLabel } from '../scriptEditorRuntimeSettingsModel'
 import { RUNTIME_CONFIG_FIELDS, runtimeConfigGroupLabel } from '../../types/generated/runtimeConfigCatalog'
 import { effectiveRuntimeValue } from '../runtimeSettingsModel'
-import { CANONICAL_RUNTIME_GROUP_IDS, type CanonicalRuntimeGroupId } from './canonicalRuntimeTaxonomy'
+import { CANONICAL_RUNTIME_GROUP_IDS, catalogProtocolName, type CanonicalRuntimeGroupId } from './canonicalRuntimeTaxonomy'
 import {
   effectiveRuntimeFieldLabel,
   effectiveRuntimeSummaryFor,
@@ -162,7 +162,8 @@ const UNRECORDED_SCRIPT_NOTE = "This run recorded its overrides, not its script'
 /** The summary with every setting of the group's protocol added, each under its canonical group with its source. */
 function withEverySetting(summary: EffectiveRuntimeSummary, group: EffectiveRuntimeGroupSource): EffectiveRuntimeCategory[] {
   const listed = new Set(summary.categories.flatMap(category => category.entries.map(entry => entry.path)))
-  const protocol = group.protocol?.trim().toLowerCase()
+  // Catalog rows name the protocol family (http/2, https and HTTP read http rows).
+  const protocol = group.protocol?.trim() ? catalogProtocolName(group.protocol) : undefined
   const categories = new Map<string, EffectiveRuntimeCategory>(summary.categories.map(category => [category.id, { ...category, entries: [...category.entries] }]))
   for (const field of RUNTIME_CONFIG_FIELDS) {
     if (!field.scopes.includes('scenario') || field.secret) continue

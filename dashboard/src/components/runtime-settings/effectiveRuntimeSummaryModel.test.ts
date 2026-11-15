@@ -42,6 +42,31 @@ describe('buildEffectiveRuntimeSummary', () => {
     expect(overrideEntryCount(summary)).toBe(4)
   })
 
+  it('lists for a browser group only the HTTP rows the browser reads, from partial and whole v1 rows', () => {
+    const scenario: PartialRuntimeSettingsOverride = {
+      http: { request_timeout_ms: 45000, proxy_mode: 'custom', proxy: { url: 'http://proxy:3128' }, tls: { min_version: '1.2' }, http_errors_as_warnings: true },
+      log: { level: 'debug' },
+      override_fields: ['http.request_timeout_ms', 'http.proxy_mode', 'http.proxy.url', 'http.tls.min_version', 'http.http_errors_as_warnings', 'log.level'],
+    }
+    const browser = buildEffectiveRuntimeSummary({ name: 'Shop', protocol: 'browser', scriptConfig: { http: { version: '2' } } as ScriptConfig }, scenario)
+    for (const path of ['http.request_timeout_ms', 'http.proxy_mode', 'http.proxy.url', 'http.tls.min_version', 'http.version']) {
+      expect(entry(browser, path), path).toBeUndefined()
+    }
+    expect(entry(browser, 'http.http_errors_as_warnings')).toMatchObject({ provenance: 'scenario_default', text: 'Enabled' })
+    expect(entry(browser, 'log.level')).toMatchObject({ provenance: 'scenario_default' })
+
+    const wholeSection = buildEffectiveRuntimeSummary({ name: 'Shop', protocol: 'Browser', row: { http: { proxy: { url: 'http://proxy:3128' }, request_timeout_ms: 10000, http_errors_as_warnings: true } } })
+    expect(entry(wholeSection, 'http.proxy')).toBeUndefined()
+    expect(entry(wholeSection, 'http.proxy.url')).toBeUndefined()
+    expect(entry(wholeSection, 'http.request_timeout_ms')).toBeUndefined()
+    expect(entry(wholeSection, 'http.http_errors_as_warnings')).toMatchObject({ provenance: 'group_override' })
+
+    // The same rows still list in full for an HTTP group.
+    const http = buildEffectiveRuntimeSummary({ name: 'Api', protocol: 'http' }, scenario)
+    expect(entry(http, 'http.proxy_mode')).toMatchObject({ provenance: 'scenario_default' })
+    expect(entry(http, 'http.request_timeout_ms')).toMatchObject({ provenance: 'scenario_default' })
+  })
+
   it('keeps v1 whole-section semantics: a v1 group section hides the scenario leaves it omits', () => {
     const group: PartialRuntimeSettingsOverride = { http: { request_timeout_ms: 10000 } }
     const scenario: PartialRuntimeSettingsOverride = { http: { tls: { max_version: '1.3' } }, override_fields: ['http.tls.max_version'] }

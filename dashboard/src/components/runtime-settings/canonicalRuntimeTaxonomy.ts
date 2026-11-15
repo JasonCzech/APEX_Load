@@ -380,7 +380,7 @@ const PATHS_WITHOUT_PANEL: Partial<Record<RuntimeSettingsEditorMode, readonly st
 }
 
 /** Normalizes a script protocol to the protocol names the catalog rows list (HTTP aliases are http). */
-function catalogProtocolName(protocol?: string): string {
+export function catalogProtocolName(protocol?: string): string {
   const normalized = normalizeRuntimeProtocol(protocol)
   return HTTP_PROTOCOL_ALIASES.includes(normalized) ? 'http' : normalized
 }

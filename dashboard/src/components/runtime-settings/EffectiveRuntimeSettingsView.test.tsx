@@ -115,6 +115,35 @@ describe('EffectiveRuntimeSettingsView', () => {
     expect(container.querySelector('[data-runtime-path="kafka.brokers"]')).toBeNull()
   })
 
+  it('lists the HTTP settings for every HTTP spelling when showing every setting', async () => {
+    for (const protocol of ['http/2', 'HTTP/1.1', 'http/3', 'https']) {
+      await render(
+        <EffectiveRuntimeSettingsView key={protocol} groups={[{ name: 'Orders', protocol, scriptConfig: {} as ScriptConfig }]} showGroupNames={false} showAllToggle />,
+      )
+      await act(async () => container.querySelector<HTMLInputElement>('[data-testid="effective-runtime-show-all"]')!.click())
+      expect(container.querySelector('[data-runtime-path="http.connect_timeout_ms"]'), protocol).not.toBeNull()
+      expect(container.querySelector('[data-runtime-path="http.proxy_mode"]'), protocol).not.toBeNull()
+      expect(container.querySelector('[data-runtime-path="kafka.brokers"]'), protocol).toBeNull()
+    }
+  })
+
+  it('keeps HTTP transport, proxy and TLS overrides out of a browser group in both halves of the view', async () => {
+    await render(
+      <EffectiveRuntimeSettingsView
+        groups={[{ name: 'Shop', protocol: 'browser', scriptConfig: {} as ScriptConfig }]}
+        scenarioRow={{ http: { request_timeout_ms: 45000, proxy_mode: 'custom', tls: { min_version: '1.2' }, http_errors_as_warnings: true }, override_fields: ['http.request_timeout_ms', 'http.proxy_mode', 'http.tls.min_version', 'http.http_errors_as_warnings'] }}
+        showGroupNames={false}
+        scenarioRowLabel="Run default"
+        showAllToggle
+      />,
+    )
+    const hidden = ['http.request_timeout_ms', 'http.proxy_mode', 'http.tls.min_version']
+    for (const path of hidden) expect(container.querySelector(`[data-runtime-path="${path}"]`), path).toBeNull()
+    expect(container.querySelector('[data-runtime-path="http.http_errors_as_warnings"]')?.textContent).toContain('Run default')
+    await act(async () => container.querySelector<HTMLInputElement>('[data-testid="effective-runtime-show-all"]')!.click())
+    for (const path of hidden) expect(container.querySelector(`[data-runtime-path="${path}"]`), path).toBeNull()
+  })
+
   it('never renders the "[REDACTED]" mask as a value and shows secret references as references', async () => {
     await render(
       <EffectiveRuntimeSettingsView
