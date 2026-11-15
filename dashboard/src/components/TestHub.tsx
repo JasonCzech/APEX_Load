@@ -382,7 +382,7 @@ function scenarioSeedFromForm(form: ScenarioFormState): ScenarioSeed {
     goal: goalConfigFromForm(form),
     // The current runtime defaults travel as the seed's runtime_settings, so a
     // re-seed keeps them; shape adaptation reads the pacing it may replace.
-    pacing: form.runtime_settings?.pacing ? { ...form.runtime_settings.pacing } as ScenarioSeed['pacing'] : undefined, // runtime-row-v1-write: seed carries the authored row
+    pacing: effectiveRuntimeSection<ScenarioSeed['pacing']>('pacing', [form.runtime_settings]),
     runtime_settings: form.runtime_settings ? structuredClone(form.runtime_settings) : undefined,
   }
 }

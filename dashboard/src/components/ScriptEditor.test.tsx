@@ -2831,6 +2831,15 @@ describe('ScriptEditor', () => {
     expect(review.textContent).toContain('12345')
   })
 
+  it('labels the Runtime Settings tab as the Author editor, not a debug session', async () => {
+    await act(async () => { root.render(<ScriptEditor initialScript={initialScript} />) })
+    await act(async () => { findCenterTab(container, 'Runtime Settings')!.click() })
+    await flushReact()
+    const editor = container.querySelector('[data-runtime-editor-mode]')
+    expect(editor?.getAttribute('data-runtime-editor-mode')).toBe('author')
+    expect(container.querySelector('[data-testid="runtime-editor-mode-badge"]')?.textContent).toBe('Author VUsers runtime settings')
+  })
+
   it('keeps the open tab when a step is picked in the outline', async () => {
     const twoSteps = { ...initialScript, actions: [{ ...initialScript.actions[0], name: 'Search', target: '/search' }, { ...initialScript.actions[0], name: 'Pay', target: '/pay' }] } as unknown as ScriptDefinition
     await act(async () => { root.render(<ScriptEditor initialScript={twoSteps} />) })

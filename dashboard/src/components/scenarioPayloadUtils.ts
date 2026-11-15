@@ -187,7 +187,7 @@ export function buildScenarioGroupPayloads(groups: ScenarioDraftGroup[]): Scenar
     }
 
     if (group.iterations !== undefined && group.iterationPayloadSource !== 'runtime') {
-      payload.iterations = Number(group.iterations)
+      payload.iterations = Number(group.iterations) // runtime-row-v1-write: the group's compact iterations, not a row
     }
 
     if (group.runtimeSettings) {

@@ -2572,6 +2572,41 @@ describe('TestHub', () => {
     expect(container.querySelector('.scenario-script-group-card strong')?.textContent).toBe('Checkout Flow')
   })
 
+  it('keeps the group and scenario-defaults runtime editors apart across a scope round trip', async () => {
+    await act(async () => {
+      root.render(<TestHub testStatuses={{}} onSelectTest={vi.fn()} />)
+    })
+    await flushPromises()
+    await clickWizardStep('Start')
+    const nameInput = Array.from(container.querySelectorAll('input')).find(input => input.placeholder === 'Scenario name')!
+    await act(async () => { setInputValue(nameInput, 'Scope Round Trip') })
+    await chooseLibraryScriptForGroup()
+    await clickWizardStep('Run settings')
+    await clickRunSettingsTab('Browser/script runtime')
+    const scope = () => findControlByLabel<HTMLSelectElement>(container, 'Runtime scope', 'select')!
+    const activeEditorTab = () => (container.querySelector('.runtime-override-tabs [role="tab"][aria-selected="true"]')?.textContent || '').trim()
+    const meanDelay = () => findControlByLabel<HTMLInputElement>(container, 'Mean delay (ms)', 'input')!
+
+    // A group override, edited on the group editor's Think Time tab.
+    await act(async () => setSelectValue(scope(), '0'))
+    const groupStartTab = activeEditorTab()
+    await clickRunSettingsTab('Think Time')
+    await act(async () => setInputValue(meanDelay(), '250'))
+    expect(activeEditorTab()).toBe('Think Time')
+
+    // The defaults editor is its own mount: it opens on its own first tab and holds no group value.
+    await act(async () => setSelectValue(scope(), 'defaults'))
+    expect(activeEditorTab()).not.toBe('Think Time')
+    await clickRunSettingsTab('Think Time')
+    expect(meanDelay().value).toBe('')
+
+    // Back on the group, the editor is mounted fresh and the group's value is still there.
+    await act(async () => setSelectValue(scope(), '0'))
+    expect(activeEditorTab()).toBe(groupStartTab)
+    await clickRunSettingsTab('Think Time')
+    expect(meanDelay().value).toBe('250')
+  })
+
   it('persists script runtime settings from the Browser/script runtime tab', async () => {
     const onSelectTest = vi.fn()
 

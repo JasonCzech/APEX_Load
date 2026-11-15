@@ -129,18 +129,6 @@ export function overridePathsByCanonicalGroup(
   return paths
 }
 
-/** Count override-provenance paths per canonical group. */
-export function countOverridesByCanonicalGroup(
-  provenance?: Readonly<Record<string, RuntimeValueProvenance>>,
-  catalogFields?: readonly CanonicalCatalogFieldRef[],
-): Partial<Record<CanonicalRuntimeGroupId, number>> {
-  const counts: Partial<Record<CanonicalRuntimeGroupId, number>> = {}
-  for (const [groupId, paths] of Object.entries(overridePathsByCanonicalGroup(provenance, catalogFields))) {
-    counts[groupId as CanonicalRuntimeGroupId] = paths?.length ?? 0
-  }
-  return counts
-}
-
 export const RUNTIME_EDITOR_MODE_LABELS: Readonly<Record<RuntimeSettingsEditorMode, string>> = {
   author: 'Author VUsers runtime settings',
   import: 'Imported VUsers runtime settings',

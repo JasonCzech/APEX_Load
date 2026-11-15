@@ -210,3 +210,52 @@ func TestDeepCopyReflectValueCopiesScalarsWithoutEncoding(t *testing.T) {
 		t.Fatalf("copying scalar leaves allocated %.0f times per run, want none", allocs)
 	}
 }
+
+// headerAndEnvOverrideRow is a partial row listing n paths, half default
+// headers and half env keys, the two map sections that grow with a row.
+func headerAndEnvOverrideRow(n int, prefix string) *RuntimeSettingsOverride {
+	row := &RuntimeSettingsOverride{HTTP: &dsl.HTTPConfig{DefaultHeaders: map[string]string{}}, Env: map[string]string{}}
+	for i := 0; i < n/2; i++ {
+		header := fmt.Sprintf("X-%s%04d", prefix, i)
+		row.HTTP.DefaultHeaders[header] = "v"
+		row.OverrideFields = append(row.OverrideFields, "http.default_headers."+header)
+		key := fmt.Sprintf("%s_%04d", prefix, i)
+		row.Env[key] = "v"
+		row.OverrideFields = append(row.OverrideFields, "env."+key)
+	}
+	return row
+}
+
+// Merging two 400-path rows and applying the result to a script stays within
+// a fixed allocation budget per path and grows linearly with the row, so a
+// change that doubles the per-path work or turns a pass quadratic fails here.
+func TestPartialRowMergeAndApplyWorkIsBoundedPerPath(t *testing.T) {
+	measure := func(n int) (merge, apply float64, paths int) {
+		base := headerAndEnvOverrideRow(n, "B")
+		group := headerAndEnvOverrideRow(n, "G")
+		merged := mergeRuntimeSettingsPartial(base, group)
+		script := httpScript("bounded", "Bounded")
+		if err := applyRuntimeOverrides(script, merged); err != nil {
+			t.Fatalf("apply a %d-path row: %v", len(merged.OverrideFields), err)
+		}
+		if got := len(script.Config.HTTP.DefaultHeaders); got != n {
+			t.Fatalf("applied %d default headers, want %d", got, n)
+		}
+		merge = testing.AllocsPerRun(5, func() { _ = mergeRuntimeSettingsPartial(base, group) })
+		apply = testing.AllocsPerRun(5, func() { _ = applyRuntimeOverrides(httpScript("bounded", "Bounded"), merged) })
+		return merge, apply, len(merged.OverrideFields)
+	}
+	merge400, apply400, paths := measure(400)
+	// About 73 merge and 120 apply allocations per merged path today.
+	const mergeBudget, applyBudget = 110.0, 180.0
+	if perPath := merge400 / float64(paths); perPath > mergeBudget {
+		t.Errorf("merging two 400-path rows allocated %.0f times per path, budget %.0f", perPath, mergeBudget)
+	}
+	if perPath := apply400 / float64(paths); perPath > applyBudget {
+		t.Errorf("applying an %d-path row allocated %.0f times per path, budget %.0f", paths, perPath, applyBudget)
+	}
+	merge200, apply200, _ := measure(200)
+	if merge400 > 2.3*merge200 || apply400 > 2.3*apply200 {
+		t.Errorf("work is not linear in path count: merge %.0f -> %.0f, apply %.0f -> %.0f for 200 -> 400 paths", merge200, merge400, apply200, apply400)
+	}
+}

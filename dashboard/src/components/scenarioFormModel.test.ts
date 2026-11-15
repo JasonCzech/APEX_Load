@@ -7,12 +7,11 @@ import {
   runtimeSettingsFromForm,
   replaceScenarioRuntimeDefaults,
   reseedScenarioGroups,
-  scenarioErrorHandlingFlag,
   scenarioGroupWithRuntimeSettings,
   seededScenarioRuntime,
   withScenarioErrorHandlingFlag,
 } from './scenarioFormModel'
-import { setOverrideField } from './runtimeSettingsModel'
+import { resolveRuntimeRowsValue, setOverrideField } from './runtimeSettingsModel'
 import { scenarioDraftFromForm, scenarioUpsertPayload } from './scenarioAssembly'
 import { scenarioSeedFromTemplate } from './scenarioTemplateSeed'
 
@@ -129,11 +128,17 @@ it('preserves explicit live binding options through edit and clone without alias
 })
 
 
-describe('scenarioErrorHandlingFlag & withScenarioErrorHandlingFlag', () => {
-  it('defaults continue_on_error to true when unset and preserves sibling error_handling fields when toggled', () => {
+// The authored flag as the form's select reads it: through the shared row resolver, undefined
+// when the row leaves it to the default (continue-on-error is then on).
+function authoredErrorFlag(form: ScenarioFormState, flag: 'continue_on_error' | 'snapshot_on_error') {
+  return resolveRuntimeRowsValue(`error_handling.${flag}`, [form.runtime_settings]).value
+}
+
+describe('withScenarioErrorHandlingFlag', () => {
+  it('leaves continue_on_error to the default when unset and preserves sibling error_handling fields when toggled', () => {
     const emptyForm = { runtime_settings: undefined, groups: [] } as unknown as ScenarioFormState
-    expect(scenarioErrorHandlingFlag(emptyForm, 'continue_on_error')).toBe(true)
-    expect(scenarioErrorHandlingFlag(emptyForm, 'snapshot_on_error')).toBeUndefined()
+    expect(authoredErrorFlag(emptyForm, 'continue_on_error')).toBeUndefined()
+    expect(authoredErrorFlag(emptyForm, 'snapshot_on_error')).toBeUndefined()
 
     const formWithRetries = {
       runtime_settings: {
@@ -150,10 +155,10 @@ describe('scenarioErrorHandlingFlag & withScenarioErrorHandlingFlag', () => {
       groups: [],
     } as unknown as ScenarioFormState
 
-    expect(scenarioErrorHandlingFlag(formWithRetries, 'continue_on_error')).toBe(true)
+    expect(authoredErrorFlag(formWithRetries, 'continue_on_error')).toBeUndefined()
 
     const optedOut = withScenarioErrorHandlingFlag(formWithRetries, 'continue_on_error', false)
-    expect(scenarioErrorHandlingFlag(optedOut, 'continue_on_error')).toBe(false)
+    expect(authoredErrorFlag(optedOut, 'continue_on_error')).toBe(false)
     expect(optedOut.runtime_settings?.error_handling).toEqual({
       continue_on_error: false,
       max_retries: 3,
@@ -176,7 +181,7 @@ describe('partial runtime overrides in the scenario form', () => {
   it('toggles an Advanced error-handling default as its own path, never a flags-only section', () => {
     const disabled = withScenarioErrorHandlingFlag(form(), 'continue_on_error', false)
     expect(disabled.runtime_settings).toEqual({ error_handling: { continue_on_error: false }, override_fields: ['error_handling.continue_on_error'] })
-    expect(scenarioErrorHandlingFlag(disabled, 'continue_on_error')).toBe(false)
+    expect(authoredErrorFlag(disabled, 'continue_on_error')).toBe(false)
     const snapshot = withScenarioErrorHandlingFlag(disabled, 'snapshot_on_error', true)
     expect(snapshot.runtime_settings).toEqual({
       error_handling: { continue_on_error: false, snapshot_on_error: true },
@@ -185,7 +190,7 @@ describe('partial runtime overrides in the scenario form', () => {
     // Back to inherit removes the path; continue-on-error is then on by default.
     const inherited = withScenarioErrorHandlingFlag(snapshot, 'continue_on_error', undefined)
     expect(inherited.runtime_settings).toEqual({ error_handling: { snapshot_on_error: true }, override_fields: ['error_handling.snapshot_on_error'] })
-    expect(scenarioErrorHandlingFlag(inherited, 'continue_on_error')).toBe(true)
+    expect(authoredErrorFlag(inherited, 'continue_on_error')).toBeUndefined()
     // A stored v1 row is converted on the toggle without changing what it applies.
     const legacy = withScenarioErrorHandlingFlag(form({ http: { version: '2' } }), 'continue_on_error', false)
     expect(legacy.runtime_settings).toEqual({

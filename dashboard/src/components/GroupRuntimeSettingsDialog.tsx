@@ -485,8 +485,10 @@ export default function GroupRuntimeSettingsDialog({ testId, groupName, onClose,
   const handleSave = useCallback(() => {
     if (!view || !draft) return
     const payload = { ...(buildRuntimeSettingsPayload(draft) || {}) }
+    // runtime-row-v1-write-begin: the run view never sends env or redaction rules (edited in the scenario editor)
     delete payload.env
     delete payload.redaction_rules
+    // runtime-row-v1-write-end
     // Round-trip the untouched baseline through the same draft -> payload
     // transform as the edited state so materialization artifacts (e.g. the
     // error-handling section splaying absent flags to explicit false) cancel

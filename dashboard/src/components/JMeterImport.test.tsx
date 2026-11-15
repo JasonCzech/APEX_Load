@@ -1868,6 +1868,42 @@ describe('JMeterImport runtime settings for each generated script', () => {
     vi.clearAllMocks()
   })
 
+  it('shows the runtime settings table with the canonical groups for a single script and applies an edit to it', async () => {
+    const original = clientMocks.request.getMockImplementation()
+    clientMocks.request.mockImplementation(async (endpoint: string, init?: RequestInit) => {
+      if (endpoint !== '/scripts/import/settings') return original?.(endpoint, init)
+      const { script, changes } = JSON.parse(String(init?.body))
+      const updated = structuredClone(script)
+      for (const change of changes) updated.config.http[change.path.split('.').at(-1)] = change.value
+      return { script: updated, validation_issues: [], findings: [], readiness: { replay_ready: true, promotion_ready: true }, secret_binding_requirements: [] }
+    })
+    apiMock.saveJMeterImport.mockResolvedValue({ count: 1, scripts: [] })
+    try {
+      const only = generated('Browse')
+      await review({ scripts: [only], script: only })
+      const groups = container.querySelector('nav[aria-label="Canonical runtime groups"]')
+      expect(groups).not.toBeNull()
+      expect(Array.from(groups!.querySelectorAll('button')).map(item => item.firstChild?.textContent)).toEqual(expect.arrayContaining(['All groups', 'Target & identity', 'Run logic & pacing', 'Transport & connections']))
+      expect(container.querySelector('nav[aria-label="Runtime categories"]')).not.toBeNull()
+
+      await act(async () => button('Edit HTTP')!.click())
+      const timeout = container.querySelector<HTMLInputElement>('[aria-label="HTTP: Request timeout (ms)"]')!
+      await act(async () => {
+        Object.getOwnPropertyDescriptor(HTMLInputElement.prototype, 'value')!.set!.call(timeout, '4500')
+        timeout.dispatchEvent(new Event('input', { bubbles: true }))
+      })
+      await act(async () => button('Apply HTTP')!.click())
+      await flushPromises()
+      await act(async () => button(/^Save( \d+)? drafts?/)!.click())
+      await flushPromises()
+      expect(apiMock.saveJMeterImport).toHaveBeenCalledWith(expect.objectContaining({
+        scripts: [expect.objectContaining({ name: 'Browse', config: expect.objectContaining({ http: { request_timeout_ms: 4500 } }) })],
+      }))
+    } finally {
+      clientMocks.request.mockImplementation(original!)
+    }
+  })
+
   it('edits the runtime settings of the selected script only and names it', async () => {
     const original = clientMocks.request.getMockImplementation()
     clientMocks.request.mockImplementation(async (endpoint: string, init?: RequestInit) => {

@@ -35,8 +35,10 @@ function normalizeStage(stage: LoadStageDraft): LoadStageDraft {
 
 /** A TestHub form group as a draft group. */
 export function scenarioDraftGroupFromForm(group: ScenarioFormGroup): ScenarioDraftGroup {
+  // runtime-row-v1-write-begin: section presence decides whether the compact iterations are sent
   const runtimeOwnsIterations = group.runtimeSettings?.run_logic !== undefined
     || group.runtimeSettings?.iterations !== undefined
+  // runtime-row-v1-write-end
   return {
     name: group.name,
     scriptId: group.script_id,

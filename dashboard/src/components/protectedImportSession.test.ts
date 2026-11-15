@@ -10,6 +10,7 @@ import {
   withReplacedProtectedImportSessions,
   mergeProtectedParameterizationSelectionIds,
   protectedImportExpiryLabel,
+  renewedImportDraftExpiry,
 } from './protectedImportSession'
 
 describe('protected import sessions', () => {
@@ -101,6 +102,14 @@ describe('protected import sessions', () => {
       '2026-07-26T12:30:00Z',
     ])).toBe('2026-07-26T12:30:00Z')
     expect(earliestImportDraftExpiry([null, 'invalid'])).toBeUndefined()
+  })
+
+  it('takes a one-script mutation\'s renewed expiry, never past the other scripts\' drafts', () => {
+    expect(renewedImportDraftExpiry('2026-07-26T12:00:00Z', '2026-07-26T12:30:00Z', 1)).toBe('2026-07-26T12:30:00Z')
+    expect(renewedImportDraftExpiry('2026-07-26T12:00:00Z', undefined, 1)).toBeUndefined()
+    expect(renewedImportDraftExpiry('2026-07-26T12:00:00Z', '2026-07-26T12:30:00Z', 2)).toBe('2026-07-26T12:00:00Z')
+    expect(renewedImportDraftExpiry('2026-07-26T12:40:00Z', '2026-07-26T12:30:00Z', 2)).toBe('2026-07-26T12:30:00Z')
+    expect(renewedImportDraftExpiry(undefined, '2026-07-26T12:30:00Z', 2)).toBe('2026-07-26T12:30:00Z')
   })
 })
 

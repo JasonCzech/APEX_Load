@@ -143,7 +143,23 @@ function previewJSON(value: unknown, complete = false): { text: string; truncate
   }
 }
 
-interface Props {
+/**
+ * The Runtime tab's table for another generated script: when an import
+ * generated several and another one is selected, settingsScript is the script
+ * the table reviews and edits (`script` stays the review's own draft, and the
+ * table's edits have their own baseline, identified by settingsIdentity). A
+ * host that passes settingsScript must pass onSettingsScriptApplied with it,
+ * which receives that table's applies; onSettingsApplied keeps receiving the
+ * applies that edit `script` (Data tab parameters, guided repairs), so each
+ * result replaces the script it was made from and never lands on `script`.
+ */
+type SelectedScriptSettingsProps =
+  | { settingsScript?: undefined; onSettingsScriptApplied?: undefined }
+  | { settingsScript: ScriptDefinition | undefined; onSettingsScriptApplied: (result: SettingsResult) => void }
+
+type Props = ReviewProps & SelectedScriptSettingsProps
+
+interface ReviewProps {
   title: string
   reviewGeneration?: string | number
   subtitle?: ReactNode
@@ -158,19 +174,6 @@ interface Props {
   settingsDisabled?: boolean
   /** Why runtime settings cannot be edited, shown above the settings table while settingsDisabled. */
   settingsDisabledReason?: string
-  /**
-   * The script the Runtime tab's settings table reviews and edits when an
-   * import generated several and another one is selected; `script` stays the
-   * review's own draft. The table's edits then have their own baseline,
-   * identified by settingsIdentity.
-   */
-  settingsScript?: ScriptDefinition
-  /**
-   * Receives applies from settingsScript's table. onSettingsApplied keeps
-   * receiving the applies that edit `script` (Data tab parameters, guided
-   * repairs), so each result replaces the script it was made from.
-   */
-  onSettingsScriptApplied?: (result: SettingsResult) => void
   /** Names the script the settings table shows, in its heading. */
   settingsScriptLabel?: string
   /** Shown above the settings table, such as a script selector. */
@@ -912,8 +915,8 @@ export default function ScriptImportReview({
       {!tabbed && onSettingsApplied && <div hidden={!showDataReview}><ImportParameterInventory script={script} /></div>}
       {showOriginalDiagnostics && actionableReviewIssues.length > 0 && <div hidden={tabbed && activeReviewTab !== 'review'}><ImportIssueWorkspace normalizedEvidence={Boolean(normalizedDiagnostics)} issues={actionableReviewIssues} issueAction={issueAction} onNavigate={(tab, issue) => { if (tab === 'source' && issue) focusIssueSource(issue); setActiveReviewTab(tab) }} navigableTabs={credentialsTabHidden ? REVIEW_TABS_WITHOUT_CREDENTIALS : undefined} onSourceSelect={focusIssueSource} /></div>}
       <div hidden={tabbed && activeReviewTab !== 'review'}>{children}</div>
-      {tabbed && <div hidden={activeReviewTab !== 'runtime'}>{onTransportApplied && <ImportTransportPanel script={script} diagnostics={transportDiagnostics ?? diagnostics} disabled={credentialEditing || settingsBusy || importDraftExpired || saving || parameterizationApplying || sharedValuesApplying || reviewBusy || credentialAction !== null} onApplyingChange={handleTransportApplyingChange} importSessionId={settingsImportSessionId} onApplied={onTransportApplied} />}{runtimeContent}{onSettingsApplied && <>{settingsHeader}{settingsDisabled && settingsDisabledReason && <p className="import-settings-hint" role="note">{settingsDisabledReason}</p>}{settingsScript
-        ? <ImportSettingsProvider script={settingsScript} identity={settingsIdentity} importSessionId={settingsImportSessionId} disabled={settingsEditorDisabled} onApplied={onSettingsScriptApplied ?? onSettingsApplied} onBusyChange={handleSelectedScriptSettingsBusyChange}><ImportRuntimeSettingsTable script={settingsScript} scriptLabel={settingsScriptLabel} /></ImportSettingsProvider>
+      {tabbed && <div hidden={activeReviewTab !== 'runtime'}>{onTransportApplied && <ImportTransportPanel script={script} diagnostics={transportDiagnostics ?? diagnostics} disabled={credentialEditing || settingsBusy || importDraftExpired || saving || parameterizationApplying || sharedValuesApplying || reviewBusy || credentialAction !== null} onApplyingChange={handleTransportApplyingChange} importSessionId={settingsImportSessionId} onApplied={onTransportApplied} />}{runtimeContent}{onSettingsApplied && <>{settingsHeader}{settingsDisabled && settingsDisabledReason && <p className="import-settings-hint" role="note">{settingsDisabledReason}</p>}{settingsScript && onSettingsScriptApplied
+        ? <ImportSettingsProvider script={settingsScript} identity={settingsIdentity} importSessionId={settingsImportSessionId} disabled={settingsEditorDisabled} onApplied={onSettingsScriptApplied} onBusyChange={handleSelectedScriptSettingsBusyChange}><ImportRuntimeSettingsTable script={settingsScript} scriptLabel={settingsScriptLabel} /></ImportSettingsProvider>
         : <ImportRuntimeSettingsTable script={script} scriptLabel={settingsScriptLabel} />}</>}{!runtimeContent && !onSettingsApplied && !onTransportApplied && <p className="import-review-empty">No editable runtime settings were supplied by this importer. Review effective settings in the saved script before debugging.</p>}</div>}
       {!tabbed && runtimeContent}
       {!tabbed && onTransportApplied && <ImportTransportPanel script={script} diagnostics={transportDiagnostics ?? diagnostics} disabled={credentialEditing || settingsBusy || importDraftExpired || saving || parameterizationApplying || sharedValuesApplying || reviewBusy || credentialAction !== null} onApplyingChange={handleTransportApplyingChange} importSessionId={settingsImportSessionId} onApplied={onTransportApplied} />}

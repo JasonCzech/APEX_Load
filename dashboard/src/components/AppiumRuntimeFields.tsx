@@ -66,7 +66,7 @@ export default function AppiumRuntimeFields({
 
   return (
     <div className="form-grid">
-      <label className="full-width">
+      <label className="full-width" data-catalog-path="config.appium.server_url">
         <span>Appium server URL</span>
         <input
           autoComplete="off"
@@ -81,7 +81,7 @@ export default function AppiumRuntimeFields({
           </span>
         )}
       </label>
-      <label className="full-width">
+      <label className="full-width" data-catalog-path="config.appium.capabilities">
         <span>Capabilities (JSON)</span>
         <textarea
           rows={7}
@@ -99,7 +99,7 @@ export default function AppiumRuntimeFields({
           </span>
         )}
       </label>
-      <label>
+      <label data-catalog-path="config.appium.session_timeout_ms">
         <span>Session start timeout (s)</span>
         <SecondsFromMillisecondsInput
           valueMs={current.session_timeout_ms}
@@ -107,7 +107,7 @@ export default function AppiumRuntimeFields({
           onChangeMs={value => onChange({ ...current, session_timeout_ms: value || undefined })}
         />
       </label>
-      <label>
+      <label data-catalog-path="config.appium.element_timeout_ms">
         <span>Element wait (s)</span>
         <SecondsFromMillisecondsInput
           valueMs={current.element_timeout_ms}

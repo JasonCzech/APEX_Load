@@ -194,3 +194,36 @@ test('debugger session override reaches the controller, and Promote writes it to
   expect(saved.config.base_url).toBe(target.url)
   await testInfo.attach('debug-session-override', { body: JSON.stringify({ runtime_overrides: body.runtime_overrides, saved: saved.config }, null, 2), contentType: 'application/json' })
 })
+
+test('the canonical group rail moves between groups in Author and in the scenario builder', async ({ page }) => {
+  if (process.env.APEXLOAD_E2E_PROFILE === 'local-auth') await login(page)
+  const request = page.context().request
+  const workspace = await createWorkspace(request)
+  const script = await seedResultsScript(request, workspace, 'Rail_HTTP', 'http://127.0.0.1:1')
+  await seedScenario(request, workspace, script, 'Canonical rail scenario')
+  const walkRail = async () => {
+    // One editor is mounted per runtime scope; the first rail is that editor's.
+    const rail = page.getByTestId('runtime-settings-canonical-groups').first()
+    await expect(rail).toBeVisible()
+    for (const group of ['transport_connections', 'security_proxy_auth', 'errors_logging_diagnostics', 'target_identity']) {
+      const pill = rail.getByTestId(`runtime-settings-canonical-group-${group}`)
+      await pill.click()
+      await expect(pill).toHaveAttribute('aria-pressed', 'true')
+    }
+  }
+
+  await page.goto(`/#/scripts?mode=edit&scriptId=${script}&${scopeQuery(workspace)}`)
+  await page.getByRole('group', { name: 'Script workspace' }).getByRole('button', { name: 'Author', exact: true }).click()
+  await page.getByRole('tab', { name: 'Runtime Settings', exact: true }).click()
+  await expect(page.getByTestId('runtime-editor-mode-badge')).toHaveText('Author VUsers runtime settings')
+  await walkRail()
+
+  await page.goto(`/#/tests?view=library&${scopeQuery(workspace)}`)
+  await page.reload()
+  await editScenarioFromRow(page.locator('.scenario-library-table').getByRole('row').filter({ hasText: 'Canonical rail scenario' }), 'Canonical rail scenario')
+  await page.getByLabel('Scenario builder steps').getByRole('button', { name: /^Run settings/ }).click()
+  await page.getByRole('tab', { name: 'Browser/script runtime', exact: true }).click()
+  await page.getByLabel('Runtime scope', { exact: true }).selectOption('0')
+  await expect(page.getByTestId('runtime-editor-mode-badge').first()).toHaveText('Scenario VUsers runtime overrides')
+  await walkRail()
+})

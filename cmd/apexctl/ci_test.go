@@ -811,6 +811,33 @@ func TestExecuteLocalCIFailsBeforeStartingLoadWhenRequiredSLAIsMissing(t *testin
 	}
 }
 
+// A credential-like variable is an operator literal, like an --env value: local CI errors hide it
+// exactly when the script turns config.log.redact_run_evidence on.
+func TestExecuteLocalCIScrubsCredentialVariablesOnlyWhenRunEvidenceRedactionIsOn(t *testing.T) {
+	const pin = "SYNTH-CI-PIN-4417" // upper case: the method error quotes it upper-cased
+	for _, redact := range []bool{true, false} {
+		t.Run(fmt.Sprintf("redact_run_evidence=%t", redact), func(t *testing.T) {
+			// The invalid method makes script preparation fail with an error that quotes it.
+			script := withRunEvidenceRedaction(t, `{"name":"ci-vars","protocol":"http","config": {"base_url":"https://api.example.test"},"actions":[{"name":"get","type":"request","method":"`+pin+`","target":"/"}]}`, redact)
+			scriptPath := filepath.Join(t.TempDir(), "script.json")
+			if err := os.WriteFile(scriptPath, []byte(script), 0o600); err != nil {
+				t.Fatal(err)
+			}
+			args := defaultCIArgs()
+			args.executionMode = "local"
+			args.scriptPath = scriptPath
+			args.publishCheck = false
+			args.requireSLA = false
+			args.requireResults = false
+			result, err := executeLocalCI(t.Context(), args, map[string]string{"api_password": pin, "region": "us-east-1"})
+			if err == nil || result.Status != "INVALID" {
+				t.Fatalf("result=%#v err=%v", result, err)
+			}
+			assertCLILiteral(t, "local CI error", err.Error(), pin, redact)
+		})
+	}
+}
+
 func TestExecuteControllerCIScriptIDDoesNotRequireWorkspaceProvenance(t *testing.T) {
 	server := httptest.NewServer(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
 		if r.Method != http.MethodPost || r.URL.Path != "/api/v1/ci/runs" {

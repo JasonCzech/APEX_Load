@@ -1018,6 +1018,7 @@ export function buildRuntimeSettingsForRun(scenario: StoredScenario, overrides: 
   }
   const payload = cloneRuntimeSettingsForRun(scenario.runtime_settings) || {}
 
+  // runtime-row-v1-write-begin: the v1 row (partial rows return above) is edited section by section
   if (hasOwnKey(runtimeOverrides, 'iterations')) {
     setRuntimeIterations(payload, runtimeOverrides.iterations == null ? undefined : Number(runtimeOverrides.iterations))
   }
@@ -1048,6 +1049,7 @@ export function buildRuntimeSettingsForRun(scenario: StoredScenario, overrides: 
     if (errorHandlingSectionHasValues(errorHandling)) payload.error_handling = errorHandling
     else delete payload.error_handling
   }
+  // runtime-row-v1-write-end
 
   return payload
 }

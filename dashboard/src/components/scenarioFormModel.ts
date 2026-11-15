@@ -173,7 +173,7 @@ export function scenarioGroupWithRuntimeSettings(
 ): ScenarioFormGroup {
   let runtimeSettings = next
   if (runtimeSettings && isPartialRuntimeDraft(runtimeSettings) && group.iterations !== undefined
-    && runtimeSettings.run_logic !== undefined && !isFieldOverridden(runtimeSettings, 'run_logic.iterations')) {
+    && runtimeSettings.run_logic !== undefined && !isFieldOverridden(runtimeSettings, 'run_logic.iterations')) { // runtime-row-v1-write: presence of the listed section, paired with isFieldOverridden
     runtimeSettings = setOverrideField(runtimeSettings, 'run_logic.iterations', group.iterations)
   }
   return {
@@ -196,16 +196,6 @@ const ERROR_HANDLING_KEYS = [
   'honor_retry_after',
   'retry_after_max_ms',
 ] as const
-
-/**
- * An error-handling default as authored: undefined inherits the effective
- * scenario default (true for continue_on_error, undefined for snapshot_on_error).
- */
-export function scenarioErrorHandlingFlag(form: ScenarioFormState, flag: ScenarioErrorHandlingFlag): boolean | undefined {
-  const value = form.runtime_settings?.error_handling?.[flag]
-  if (flag === 'continue_on_error') return value ?? true
-  return value
-}
 
 /**
  * Sets an error-handling default (undefined clears it back to inherit). Only
@@ -256,9 +246,11 @@ export function seededScenarioRuntime(current: RuntimeSettingsOverride | undefin
   // keeps that section's meaning; one written into a row without one would
   // create a flags-only section.
   const base = seed.runtime_settings ?? current
+  // runtime-row-v1-write-begin: whether the v1 merge below may run, decided on v1 section presence
   const seedsFlag = (seed.continue_on_error !== undefined || seed.snapshot_on_error !== undefined) && base?.error_handling == null
   const carriesFlag = Boolean(seed.runtime_settings && seed.runtime_settings.error_handling == null
     && ERROR_HANDLING_KEYS.some(key => current?.error_handling?.[key] !== undefined))
+  // runtime-row-v1-write-end
   // A partial row stays partial, and such a flag is written as its own path.
   if (partialCurrent || partialSeed || seedsFlag || carriesFlag) return seededPartialScenarioRuntime(current, seed)
   const runtime: RuntimeSettingsOverride = structuredClone(seed.runtime_settings ?? current ?? {})
@@ -301,8 +293,10 @@ const ERROR_FLAG_KEYS = ['continue_on_error', 'snapshot_on_error'] as const
  */
 function withFlagOnlyErrorHandlingAsPaths(seed: ScenarioSeedRuntime): ScenarioSeedRuntime {
   const row = seed.runtime_settings
+  // runtime-row-v1-write-begin: only a v1 row (partial rows return first) is read by section
   if (!row || isPartialRuntimeDraft(row as PartialRuntimeSettingsOverride) || !row.error_handling) return seed
   const set = Object.entries(row.error_handling).filter(([, value]) => value !== undefined && value !== null)
+  // runtime-row-v1-write-end
   if (set.length === 0 || set.some(([key]) => !(ERROR_FLAG_KEYS as readonly string[]).includes(key))) return seed
   const rest = structuredClone(row)
   delete rest.error_handling
@@ -363,7 +357,9 @@ function seededPartialScenarioRuntime(current: RuntimeSettingsOverride | undefin
 // carryAuthoredRuntime keeps the current iterations, log level, auto
 // transactions, error-handling flags and browser settings that a seed's
 // runtime_settings leaves unset (a template never resets a continue-on-error
-// opt-out or a scenario's device profile), where runtime authors them.
+// opt-out or a scenario's device profile), where runtime authors them. Only the
+// v1 branch of seededScenarioRuntime calls it.
+// runtime-row-v1-write-begin
 function carryAuthoredRuntime(runtime: RuntimeSettingsOverride, current: RuntimeSettingsOverride) {
   const iterations = current.run_logic?.iterations ?? current.iterations
   if (iterations !== undefined && runtime.run_logic?.iterations === undefined && runtime.iterations === undefined) {
@@ -394,6 +390,7 @@ function carryAuthoredRuntime(runtime: RuntimeSettingsOverride, current: Runtime
     else if (current.browser !== undefined) runtime.browser = structuredClone(current.browser)
   }
 }
+// runtime-row-v1-write-end
 
 export function assignmentFromForm(form: ScenarioFormState): GeneratorAssignmentSettings {
   const preserved = cloneAssignment(form.assignment)
@@ -429,8 +426,10 @@ function scenarioGroupRuntimeDraftFromStored(
     if (group.iterations === undefined || isFieldOverridden(runtimeDraft, 'run_logic.iterations')) return runtimeDraft
     return setOverrideField(runtimeDraft, 'run_logic.iterations', group.iterations)
   }
+  // runtime-row-v1-write-begin: a v1 row (partial rows return above) owns iterations by section presence
   const runtimeOwnsIterations = group.runtime_settings?.run_logic !== undefined
     || group.runtime_settings?.iterations !== undefined
+  // runtime-row-v1-write-end
 
   if (runtimeOwnsIterations || group.iterations === undefined) return runtimeDraft
   return {

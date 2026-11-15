@@ -1912,18 +1912,11 @@ function partialRuntimeState(draft?: ScenarioRuntimeSettingsDraft | PartialRunti
       fields: resolvePartialOverrideFields(draft as PartialRuntimeSettingsOverride, draft.override_fields),
     }
   }
-  const legacy = legacyRuntimeRow(draft as ScenarioRuntimeSettingsDraft)
+  // The row a v1 draft (or stored v1 row) applies is its v1 request body, which keeps every
+  // non-nil section the backend (effectiveLegacyOverrideFields) applies whole, `{}` included,
+  // matching resolveRuntimeRowsValue. A null section is the run-only tombstone.
+  const legacy = legacyRuntimeOverridePayload(draft as ScenarioRuntimeSettingsDraft)
   return { wire: canonicalLegacyOverride(legacy), fields: legacyRuntimeOverrideFields(legacy) }
-}
-
-/**
- * The row a v1 draft (or stored v1 row) applies: its v1 request body, which keeps
- * every non-nil section the backend (effectiveLegacyOverrideFields) applies whole,
- * `{}` included, matching resolveRuntimeRowsValue. A null section is the run-only
- * tombstone.
- */
-function legacyRuntimeRow(draft: ScenarioRuntimeSettingsDraft): PartialRuntimeSettingsOverride | undefined {
-  return legacyRuntimeOverridePayload(draft)
 }
 
 /**
@@ -1937,7 +1930,7 @@ function legacyRuntimeRow(draft: ScenarioRuntimeSettingsDraft): PartialRuntimeSe
 export function runtimeOverrideRowFromDraft(draft?: ScenarioRuntimeSettingsDraft): PartialRuntimeSettingsOverride | undefined {
   if (!draft) return undefined
   if (isPartialRuntimeDraft(draft)) return partialRuntimeOverrideFromDraft(draft)
-  return legacyRuntimeRow(draft)
+  return legacyRuntimeOverridePayload(draft)
 }
 
 /**

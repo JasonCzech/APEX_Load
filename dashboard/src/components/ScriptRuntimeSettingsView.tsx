@@ -718,11 +718,11 @@ export function ScriptRuntimeSettingsView({
             <>
               <SelectField label="Subprotocol" path="config.network.subprotocol" value={script.config.network?.subprotocol} defaultValue="tcp"
                 onChange={value => updateField('config.network.subprotocol', value)} />
-              <label>
+              <label data-catalog-path="config.network.host">
                 <span>{runtimeConfigFieldDisplayLabel('config.network.host')}</span>
                 <input value={script.config.network?.host || ''} onChange={e => updateField('config.network.host', e.target.value)} placeholder="localhost" />
               </label>
-              <label>
+              <label data-catalog-path="config.network.port">
                 <span>{runtimeConfigFieldDisplayLabel('config.network.port')}</span>
                 <input type="number" value={script.config.network?.port || 0} onChange={e => updateField('config.network.port', Number(e.target.value) || undefined)} placeholder="443" />
               </label>
@@ -1709,36 +1709,36 @@ export function ScriptRuntimeSettingsView({
           <div className="settings-sub-group">
             <h5>Connection</h5>
             <div className="form-grid">
-              <label className="full-width"><span>{runtimeConfigFieldDisplayLabel('config.jms.broker_url')}</span>
+              <label className="full-width" data-catalog-path="config.jms.broker_url"><span>{runtimeConfigFieldDisplayLabel('config.jms.broker_url')}</span>
                 <input value={script.config.jms?.broker_url || ''} placeholder="tcps://broker.example.com:55443"
                   onChange={e => updateField('config.jms', { ...script.config.jms, provider: jmsProvider || script.config.jms?.provider, broker_url: e.target.value })} /></label>
-              <label><span>{runtimeConfigFieldDisplayLabel('config.jms.client_id')}</span>
+              <label data-catalog-path="config.jms.client_id"><span>{runtimeConfigFieldDisplayLabel('config.jms.client_id')}</span>
                 <input value={script.config.jms?.client_id || ''} placeholder="apexload-{{fn.uuid()}}"
                   onChange={e => updateField('config.jms', { ...script.config.jms, provider: jmsProvider || script.config.jms?.provider, client_id: e.target.value })} /></label>
               {jmsProvider === 'solace' && (
-                <label><span>{runtimeConfigFieldDisplayLabel('config.jms.message_vpn')}</span>
+                <label data-catalog-path="config.jms.message_vpn"><span>{runtimeConfigFieldDisplayLabel('config.jms.message_vpn')}</span>
                   <input value={script.config.jms?.message_vpn || ''} placeholder="default"
                     onChange={e => updateField('config.jms', { ...script.config.jms, provider: jmsProvider, message_vpn: e.target.value })} />
                   <small className="form-hint">{JMS_MESSAGE_VPN_HELP}</small></label>
               )}
-              <label><span>{runtimeConfigFieldDisplayLabel('config.jms.username')}</span>
+              <label data-catalog-path="config.jms.username"><span>{runtimeConfigFieldDisplayLabel('config.jms.username')}</span>
                 <input value={script.config.jms?.username || ''}
                   onChange={e => updateField('config.jms', { ...script.config.jms, provider: jmsProvider || script.config.jms?.provider, username: e.target.value })} /></label>
               <CredentialField label="Password" path="config.jms.password" value={script.config.jms?.password}
                 onChange={value => updateField('config.jms', { ...script.config.jms, provider: jmsProvider || script.config.jms?.provider, password: value })} />
-              <label className="checkbox-label">
+              <label className="checkbox-label" data-catalog-path="config.jms.mock">
                 {/* The JMS adapter treats an unset mock as off (real broker). */}
                 <input type="checkbox" checked={script.config.jms?.mock ?? false}
                   onChange={e => updateField('config.jms', { ...script.config.jms, provider: jmsProvider || script.config.jms?.provider, mock: e.target.checked })} />
                 <span>{runtimeConfigFieldDisplayLabel('config.jms.mock')}</span>
               </label>
-              <label><span>{runtimeConfigFieldDisplayLabel('config.jms.tls.ca_cert_secret')}</span>
+              <label data-catalog-path="config.jms.tls.ca_cert_secret"><span>{runtimeConfigFieldDisplayLabel('config.jms.tls.ca_cert_secret')}</span>
                 <input autoComplete="off" spellCheck={false} value={script.config.jms?.tls?.ca_cert_secret || ''} placeholder="jms-broker-ca"
                   onChange={e => updateField('config.jms', { ...script.config.jms, provider: jmsProvider || script.config.jms?.provider, tls: { ...script.config.jms?.tls, ca_cert_secret: e.target.value } })} /></label>
-              <label><span>{runtimeConfigFieldDisplayLabel('config.jms.tls.trust_store_ref')}</span>
+              <label data-catalog-path="config.jms.tls.trust_store_ref"><span>{runtimeConfigFieldDisplayLabel('config.jms.tls.trust_store_ref')}</span>
                 <input value={script.config.jms?.tls?.trust_store_ref || ''} placeholder="truststore.jks"
                   onChange={e => updateField('config.jms', { ...script.config.jms, provider: jmsProvider || script.config.jms?.provider, tls: { ...script.config.jms?.tls, trust_store_ref: e.target.value } })} /></label>
-              <label className="checkbox-label">
+              <label className="checkbox-label" data-catalog-path="config.jms.tls.insecure_skip_verify">
                 <input type="checkbox" checked={script.config.jms?.tls?.insecure_skip_verify ?? false}
                   onChange={e => updateField('config.jms', { ...script.config.jms, provider: jmsProvider || script.config.jms?.provider, tls: { ...script.config.jms?.tls, insecure_skip_verify: e.target.checked } })} />
                 <span>{runtimeConfigFieldDisplayLabel('config.jms.tls.insecure_skip_verify')}</span>
@@ -1748,20 +1748,20 @@ export function ScriptRuntimeSettingsView({
           <div className="settings-sub-group">
             <h5>Defaults</h5>
             <div className="form-grid">
-              <label><span>{runtimeConfigFieldDisplayLabel('config.jms.destination')}</span>
+              <label data-catalog-path="config.jms.destination"><span>{runtimeConfigFieldDisplayLabel('config.jms.destination')}</span>
                 <input value={script.config.jms?.destination || ''} placeholder="orders.in"
                   onChange={e => updateField('config.jms', { ...script.config.jms, provider: jmsProvider || script.config.jms?.provider, destination: e.target.value })} /></label>
               <SelectField label="Destination type" path="config.jms.destination_type" value={script.config.jms?.destination_type} defaultValue="queue"
                 onChange={value => updateField('config.jms', { ...script.config.jms, provider: jmsProvider || script.config.jms?.provider, destination_type: value })} />
-              <label><span>{runtimeConfigFieldDisplayLabel('config.jms.reply_to')}</span>
+              <label data-catalog-path="config.jms.reply_to"><span>{runtimeConfigFieldDisplayLabel('config.jms.reply_to')}</span>
                 <input value={script.config.jms?.reply_to || ''} placeholder="orders.reply"
                   onChange={e => updateField('config.jms', { ...script.config.jms, provider: jmsProvider || script.config.jms?.provider, reply_to: e.target.value })} /></label>
               {jmsProvider === 'servicebus' && (
-                <label><span>{runtimeConfigFieldDisplayLabel('config.jms.subscription')}</span>
+                <label data-catalog-path="config.jms.subscription"><span>{runtimeConfigFieldDisplayLabel('config.jms.subscription')}</span>
                   <input value={script.config.jms?.subscription || ''} placeholder="orders-workers"
                     onChange={e => updateField('config.jms', { ...script.config.jms, provider: jmsProvider, subscription: e.target.value })} /></label>
               )}
-              <label><span>Timeout (s)</span>
+              <label data-catalog-path="config.jms.timeout_ms"><span>Timeout (s)</span>
                 <SecondsFromMillisecondsInput valueMs={script.config.jms?.timeout_ms} fallbackMs={5000}
                   onChangeMs={value => updateField('config.jms', { ...script.config.jms, provider: jmsProvider || script.config.jms?.provider, timeout_ms: value ?? 0 })} /></label>
               <SelectField label="Acknowledgement" path="config.jms.acknowledgement" value={script.config.jms?.acknowledgement} defaultValue="auto"
@@ -1811,20 +1811,20 @@ export function ScriptRuntimeSettingsView({
           <div className="settings-sub-group">
             <h5>Namespace</h5>
             <div className="form-grid">
-              <label className="full-width"><span>{runtimeConfigFieldDisplayLabel('config.eventhubs.namespace')}</span>
+              <label className="full-width" data-catalog-path="config.eventhubs.namespace"><span>{runtimeConfigFieldDisplayLabel('config.eventhubs.namespace')}</span>
                 <input value={script.config.eventhubs?.namespace || ''} placeholder="contoso.servicebus.windows.net"
                   onChange={e => updateField('config.eventhubs', { ...script.config.eventhubs, namespace: e.target.value })} /></label>
-              <label><span>{runtimeConfigFieldDisplayLabel('config.eventhubs.event_hub')}</span>
+              <label data-catalog-path="config.eventhubs.event_hub"><span>{runtimeConfigFieldDisplayLabel('config.eventhubs.event_hub')}</span>
                 <input value={script.config.eventhubs?.event_hub || ''} placeholder="orders"
                   onChange={e => updateField('config.eventhubs', { ...script.config.eventhubs, event_hub: e.target.value })} /></label>
               <SelectField label="Authentication" path="config.eventhubs.auth_type" value={script.config.eventhubs?.auth_type} defaultValue="connection_string"
                 onChange={value => updateField('config.eventhubs', { ...script.config.eventhubs, auth_type: value })} />
-              <label><span>{runtimeConfigFieldDisplayLabel('config.eventhubs.connection_string_secret')}</span>
+              <label data-catalog-path="config.eventhubs.connection_string_secret"><span>{runtimeConfigFieldDisplayLabel('config.eventhubs.connection_string_secret')}</span>
                 <input value={script.config.eventhubs?.connection_string_secret || ''} placeholder="eventhubs-primary"
                   onChange={e => updateField('config.eventhubs', { ...script.config.eventhubs, connection_string_secret: e.target.value })} /></label>
               <CredentialField label="Connection string" path="config.eventhubs.connection_string" value={script.config.eventhubs?.connection_string}
                 onChange={value => updateField('config.eventhubs', { ...script.config.eventhubs, connection_string: value })} />
-              <label className="checkbox-label">
+              <label className="checkbox-label" data-catalog-path="config.eventhubs.mock">
                 <input type="checkbox" checked={script.config.eventhubs?.mock ?? false}
                   onChange={e => updateField('config.eventhubs', { ...script.config.eventhubs, mock: e.target.checked })} />
                 <span>{runtimeConfigFieldDisplayLabel('config.eventhubs.mock')}</span>
@@ -1834,18 +1834,18 @@ export function ScriptRuntimeSettingsView({
           <div className="settings-sub-group">
             <h5>Defaults</h5>
             <div className="form-grid">
-              <label><span>{runtimeConfigFieldDisplayLabel('config.eventhubs.partition_key')}</span>
+              <label data-catalog-path="config.eventhubs.partition_key"><span>{runtimeConfigFieldDisplayLabel('config.eventhubs.partition_key')}</span>
                 <input value={script.config.eventhubs?.partition_key || ''} placeholder="{{customer_id}}"
                   onChange={e => updateField('config.eventhubs', { ...script.config.eventhubs, partition_key: e.target.value })} /></label>
-              <label><span>{runtimeConfigFieldDisplayLabel('config.eventhubs.partition_id')}</span>
+              <label data-catalog-path="config.eventhubs.partition_id"><span>{runtimeConfigFieldDisplayLabel('config.eventhubs.partition_id')}</span>
                 <input value={script.config.eventhubs?.partition_id || ''} placeholder="0"
                   onChange={e => updateField('config.eventhubs', { ...script.config.eventhubs, partition_id: e.target.value })} /></label>
-              <label><span>{runtimeConfigFieldDisplayLabel('config.eventhubs.consumer_group')}</span>
+              <label data-catalog-path="config.eventhubs.consumer_group"><span>{runtimeConfigFieldDisplayLabel('config.eventhubs.consumer_group')}</span>
                 <input value={script.config.eventhubs?.consumer_group || ''} placeholder="$Default"
                   onChange={e => updateField('config.eventhubs', { ...script.config.eventhubs, consumer_group: e.target.value })} /></label>
               <SelectField label="Observer start position" path="config.eventhubs.start_position" value={script.config.eventhubs?.start_position} defaultValue="latest"
                 onChange={value => updateField('config.eventhubs', { ...script.config.eventhubs, start_position: value })} />
-              <label><span>Timeout (s)</span>
+              <label data-catalog-path="config.eventhubs.timeout_ms"><span>Timeout (s)</span>
                 <SecondsFromMillisecondsInput valueMs={script.config.eventhubs?.timeout_ms} fallbackMs={5000}
                   onChangeMs={value => updateField('config.eventhubs', { ...script.config.eventhubs, timeout_ms: value ?? 0 })} /></label>
             </div>
@@ -1900,28 +1900,28 @@ export function ScriptRuntimeSettingsView({
       {runtimeSectionIsActive('websocket') && (
         <div className="section-body">
           <div className="form-grid">
-            <label><span>{runtimeConfigFieldDisplayLabel('config.websocket.callback_interval_ms')}</span><input type="number" min={1} max={60000} value={script.config.websocket?.callback_interval_ms || 500} onChange={e => updateField('config.websocket', {...script.config.websocket,callback_interval_ms:Number(e.target.value)})} /></label>
-            <label><span>Read Timeout (s)</span>
+            <label data-catalog-path="config.websocket.callback_interval_ms"><span>{runtimeConfigFieldDisplayLabel('config.websocket.callback_interval_ms')}</span><input type="number" min={1} max={60000} value={script.config.websocket?.callback_interval_ms || 500} onChange={e => updateField('config.websocket', {...script.config.websocket,callback_interval_ms:Number(e.target.value)})} /></label>
+            <label data-catalog-path="config.websocket.read_timeout_ms"><span>Read Timeout (s)</span>
               <SecondsFromMillisecondsInput valueMs={script.config.websocket?.read_timeout_ms} fallbackMs={30000}
                 onChangeMs={value => updateField('config.websocket', { ...script.config.websocket, read_timeout_ms: value ?? 0 })} /></label>
-            <label><span>Write Timeout (s)</span>
+            <label data-catalog-path="config.websocket.write_timeout_ms"><span>Write Timeout (s)</span>
               <SecondsFromMillisecondsInput valueMs={script.config.websocket?.write_timeout_ms} fallbackMs={10000}
                 onChangeMs={value => updateField('config.websocket', { ...script.config.websocket, write_timeout_ms: value ?? 0 })} /></label>
-            <label><span>{runtimeConfigFieldDisplayLabel('config.websocket.max_message_size')}</span>
+            <label data-catalog-path="config.websocket.max_message_size"><span>{runtimeConfigFieldDisplayLabel('config.websocket.max_message_size')}</span>
               <input type="number" value={script.config.websocket?.max_message_size || 1048576}
                 onChange={e => updateField('config.websocket', { ...script.config.websocket, max_message_size: Number(e.target.value) })} /></label>
-            <label><span>{runtimeConfigFieldDisplayLabel('config.websocket.subprotocol')}</span>
+            <label data-catalog-path="config.websocket.subprotocol"><span>{runtimeConfigFieldDisplayLabel('config.websocket.subprotocol')}</span>
               <input value={script.config.websocket?.subprotocol || ''}
                 onChange={e => updateField('config.websocket', { ...script.config.websocket, subprotocol: e.target.value })} placeholder="graphql-transport-ws" /></label>
-            <label><span>{runtimeConfigFieldDisplayLabel('config.websocket.origin')}</span>
+            <label data-catalog-path="config.websocket.origin"><span>{runtimeConfigFieldDisplayLabel('config.websocket.origin')}</span>
               <input value={script.config.websocket?.origin || ''}
                 onChange={e => updateField('config.websocket', { ...script.config.websocket, origin: e.target.value })} placeholder="https://app.example.com" /></label>
-            <label className="checkbox-label">
+            <label className="checkbox-label" data-catalog-path="config.websocket.compression">
               <input type="checkbox" checked={script.config.websocket?.compression ?? false}
                 onChange={e => updateField('config.websocket', { ...script.config.websocket, compression: e.target.checked })} />
               <span>{runtimeConfigFieldDisplayLabel('config.websocket.compression')}</span>
             </label>
-            <label className="checkbox-label">
+            <label className="checkbox-label" data-catalog-path="config.websocket.reconnect">
               <input type="checkbox" checked={script.config.websocket?.reconnect ?? true}
                 onChange={e => updateField('config.websocket', { ...script.config.websocket, reconnect: e.target.checked })} />
               <span>{runtimeConfigFieldDisplayLabel('config.websocket.reconnect')}</span>
@@ -1943,27 +1943,27 @@ export function ScriptRuntimeSettingsView({
       {runtimeSectionIsActive('grpc') && (
         <div className="section-body">
           <div className="form-grid">
-            <label className="checkbox-label">
+            <label className="checkbox-label" data-catalog-path="config.grpc.use_reflection">
               {/* The gRPC adapter enables reflection only when use_reflection is true. */}
               <input type="checkbox" checked={script.config.grpc?.use_reflection ?? false}
                 onChange={e => updateField('config.grpc', { ...script.config.grpc, use_reflection: e.target.checked })} />
               <span>{runtimeConfigFieldDisplayLabel('config.grpc.use_reflection')}</span>
             </label>
-            <label className="checkbox-label">
+            <label className="checkbox-label" data-catalog-path="config.grpc.plain_text">
               <input type="checkbox" checked={script.config.grpc?.plain_text ?? false}
                 onChange={e => updateField('config.grpc', { ...script.config.grpc, plain_text: e.target.checked })} />
               <span>{runtimeConfigFieldDisplayLabel('config.grpc.plain_text')}</span>
             </label>
-            <label><span>Timeout (s)</span>
+            <label data-catalog-path="config.grpc.timeout_ms"><span>Timeout (s)</span>
               <SecondsFromMillisecondsInput valueMs={script.config.grpc?.timeout_ms} fallbackMs={30000}
                 onChangeMs={value => updateField('config.grpc', { ...script.config.grpc, timeout_ms: value ?? 0 })} /></label>
-            <label><span>{runtimeConfigFieldDisplayLabel('config.grpc.max_recv_msg_size')}</span>
+            <label data-catalog-path="config.grpc.max_recv_msg_size"><span>{runtimeConfigFieldDisplayLabel('config.grpc.max_recv_msg_size')}</span>
               <input type="number" value={script.config.grpc?.max_recv_msg_size || 4194304}
                 onChange={e => updateField('config.grpc', { ...script.config.grpc, max_recv_msg_size: Number(e.target.value) })} /></label>
-            <label><span>{runtimeConfigFieldDisplayLabel('config.grpc.authority')}</span>
+            <label data-catalog-path="config.grpc.authority"><span>{runtimeConfigFieldDisplayLabel('config.grpc.authority')}</span>
               <input value={script.config.grpc?.authority || ''}
                 onChange={e => updateField('config.grpc', { ...script.config.grpc, authority: e.target.value })} placeholder="api.example.com" /></label>
-            <label className="full-width"><span>Proto Files</span>
+            <label className="full-width" data-catalog-path="config.grpc.proto_files"><span>Proto Files</span>
               <input value={(script.config.grpc?.proto_files || []).join(', ')}
                 onChange={e => updateField('config.grpc', { ...script.config.grpc, proto_files: e.target.value.split(',').map(value => value.trim()).filter(Boolean) })}
                 placeholder="contracts/orders.proto, contracts/common.proto" /></label>
@@ -1993,10 +1993,10 @@ export function ScriptRuntimeSettingsView({
       {runtimeSectionIsActive('database') && (
         <div className="section-body">
           <div className="form-grid">
-            <label><span>Query Timeout (s)</span>
+            <label data-catalog-path="config.database.query_timeout_ms"><span>Query Timeout (s)</span>
               <SecondsFromMillisecondsInput valueMs={script.config.database?.query_timeout_ms} fallbackMs={30000}
                 onChangeMs={value => updateField('config.database', { ...script.config.database, query_timeout_ms: value ?? 0 })} /></label>
-            <label><span>{runtimeConfigFieldDisplayLabel('config.database.max_rows')}</span>
+            <label data-catalog-path="config.database.max_rows"><span>{runtimeConfigFieldDisplayLabel('config.database.max_rows')}</span>
               <input type="number" value={script.config.database?.max_rows || 100}
                 onChange={e => updateField('config.database', { ...script.config.database, max_rows: Number(e.target.value) })} /></label>
             <IntegerField label="Max open connections" path="config.database.max_open_conns" value={script.config.database?.max_open_conns} min={0} placeholder="Unlimited"
@@ -2004,16 +2004,16 @@ export function ScriptRuntimeSettingsView({
             <label data-catalog-path="config.database.conn_max_lifetime_ms"><span>Connection max lifetime (s)</span>
               <SecondsFromMillisecondsInput aria-label="Connection max lifetime" valueMs={script.config.database?.conn_max_lifetime_ms} emptyWhenUndefined placeholder="No limit"
                 onChangeMs={value => updateField('config.database', { ...script.config.database, conn_max_lifetime_ms: value || undefined })} /></label>
-            <label><span>{runtimeConfigFieldDisplayLabel('config.database.max_idle_conns')}</span>
+            <label data-catalog-path="config.database.max_idle_conns"><span>{runtimeConfigFieldDisplayLabel('config.database.max_idle_conns')}</span>
               <input type="number" value={script.config.database?.max_idle_conns || 0}
                 onChange={e => updateField('config.database', { ...script.config.database, max_idle_conns: Number(e.target.value) || undefined })} /></label>
-            <label className="checkbox-label">
+            <label className="checkbox-label" data-catalog-path="config.database.read_only">
               {/* Unset is off at run time (database_read_only is sent only when true). */}
               <input type="checkbox" checked={script.config.database?.read_only ?? false}
                 onChange={e => updateField('config.database', { ...script.config.database, read_only: e.target.checked })} />
               <span>{runtimeConfigFieldDisplayLabel('config.database.read_only')}</span>
             </label>
-            <label className="checkbox-label">
+            <label className="checkbox-label" data-catalog-path="config.database.rollback_on_teardown">
               <input type="checkbox" checked={script.config.database?.rollback_on_teardown ?? false}
                 onChange={e => updateField('config.database', { ...script.config.database, rollback_on_teardown: e.target.checked })} />
               <span>{runtimeConfigFieldDisplayLabel('config.database.rollback_on_teardown')}</span>
@@ -2035,23 +2035,23 @@ export function ScriptRuntimeSettingsView({
       {runtimeSectionIsActive('network') && (
         <div className="section-body">
           <div className="form-grid">
-            <label><span>Timeout (s)</span>
+            <label data-catalog-path="config.network.timeout_ms"><span>Timeout (s)</span>
               <SecondsFromMillisecondsInput valueMs={script.config.network?.timeout_ms} fallbackMs={30000}
                 onChangeMs={value => updateField('config.network', { ...script.config.network, timeout_ms: value ?? 0 })} /></label>
-            <label><span>{runtimeConfigFieldDisplayLabel('config.network.address')}</span>
+            <label data-catalog-path="config.network.address"><span>{runtimeConfigFieldDisplayLabel('config.network.address')}</span>
               <input value={script.config.network?.address || ''}
                 onChange={e => updateField('config.network', { ...script.config.network, address: e.target.value })} placeholder="127.0.0.1:2525" /></label>
-            <label className="checkbox-label">
+            <label className="checkbox-label" data-catalog-path="config.network.tls">
               <input type="checkbox" checked={script.config.network?.tls ?? false}
                 onChange={e => updateField('config.network', { ...script.config.network, tls: e.target.checked })} />
               <span>{runtimeConfigFieldDisplayLabel('config.network.tls')}</span>
             </label>
-            <label><span>{runtimeConfigFieldDisplayLabel('config.network.username')}</span>
+            <label data-catalog-path="config.network.username"><span>{runtimeConfigFieldDisplayLabel('config.network.username')}</span>
               <input value={script.config.network?.username || ''}
                 onChange={e => updateField('config.network', { ...script.config.network, username: e.target.value })} /></label>
             <CredentialField label="Password" path="config.network.password" value={script.config.network?.password}
               onChange={value => updateField('config.network', { ...script.config.network, password: value })} />
-            <label><span>{runtimeConfigFieldDisplayLabel('config.network.base_dn')}</span>
+            <label data-catalog-path="config.network.base_dn"><span>{runtimeConfigFieldDisplayLabel('config.network.base_dn')}</span>
               <input value={script.config.network?.base_dn || ''}
                 onChange={e => updateField('config.network', { ...script.config.network, base_dn: e.target.value })} placeholder="dc=example,dc=com" /></label>
           </div>
@@ -2288,17 +2288,17 @@ export function ScriptRuntimeSettingsView({
                 <option value="1.0">TLS 1.0</option><option value="1.1">TLS 1.1</option>
                 <option value="1.2">TLS 1.2</option><option value="1.3">TLS 1.3</option>
               </select></label>
-            <label><span>Client certificate file</span>
+            <label data-catalog-path="config.http.tls.client_cert_file"><span>Client certificate file</span>
               <input type="text" value={script.config.http?.tls?.client_cert_file || ''} placeholder="/etc/apexload/certs/client.pem"
                 onChange={e => updateField('config.http', { ...script.config.http, tls: { ...script.config.http?.tls, client_cert_file: e.target.value || undefined } })} /></label>
-            <label><span>{runtimeConfigFieldDisplayLabel('config.http.tls.client_key_file')}</span>
+            <label data-catalog-path="config.http.tls.client_key_file"><span>{runtimeConfigFieldDisplayLabel('config.http.tls.client_key_file')}</span>
               <input type="text" value={script.config.http?.tls?.client_key_file || ''} placeholder="/etc/apexload/certs/client.key"
                 onChange={e => updateField('config.http', { ...script.config.http, tls: { ...script.config.http?.tls, client_key_file: e.target.value || undefined } })} /></label>
-            <label><span>{runtimeConfigFieldDisplayLabel('config.http.tls.ca_cert_file')}</span>
+            <label data-catalog-path="config.http.tls.ca_cert_file"><span>{runtimeConfigFieldDisplayLabel('config.http.tls.ca_cert_file')}</span>
               <input type="text" value={script.config.http?.tls?.ca_cert_file || ''} placeholder="/etc/apexload/certs/ca.pem"
                 onChange={e => updateField('config.http', { ...script.config.http, tls: { ...script.config.http?.tls, ca_cert_file: e.target.value || undefined } })} /></label>
             <div className="runtime-checkbox-list">
-              <label className="checkbox-label">
+              <label className="checkbox-label" data-catalog-path="config.http.tls.insecure_skip_verify">
                 <input type="checkbox" checked={script.config.http?.tls?.insecure_skip_verify || false}
                   onChange={e => updateField('config.http', { ...script.config.http, tls: { ...script.config.http?.tls, insecure_skip_verify: e.target.checked } })} />
                 <span>{runtimeConfigFieldDisplayLabel('config.http.tls.insecure_skip_verify')}</span>

@@ -1680,6 +1680,57 @@ describe('ProtocolAssetImport', () => {
     expect(container.textContent).not.toContain('HAR replay accounting')
   })
 
+  describe('the rotated draft expiry after a runtime settings apply', () => {
+    // A single HAR script whose draft carries a credential-preserving attestation; the apply
+    // answers with the rotated expiry the server issued.
+    const applyThinkTime = async (rotatedExpiry: string) => {
+      const applied = settingsRequest.getMockImplementation()!
+      settingsRequest.mockImplementation(async (url, options) => {
+        const result = await applied(url, options)
+        return url === '/scripts/import/settings' ? { ...result, import_draft_expires_at: rotatedExpiry } : result
+      })
+      const harImport = await apiMock.importHAR.getMockImplementation()!()
+      apiMock.importHAR.mockResolvedValueOnce({ ...harImport, import_draft_expires_at: new Date(Date.now() + 10 * 60_000).toISOString() })
+      await act(async () => root.render(<ProtocolAssetImport kind="har" projectId="project-1" />))
+      const fileInput = container.querySelector<HTMLInputElement>('input[type="file"]')!
+      await act(async () => {
+        Object.defineProperty(fileInput, 'files', { configurable: true, value: [new File(['{"log":{"entries":[]}}'], 'capture.har', { type: 'application/json' })] })
+        fileInput.dispatchEvent(new Event('change', { bubbles: true }))
+      })
+      await act(async () => {
+        Array.from(container.querySelectorAll<HTMLButtonElement>('button')).find(button => button.textContent?.includes('Inspect & review'))?.click()
+      })
+      await flushPromises()
+      expect(container.textContent).toContain('This import review expires at')
+      expect(container.textContent).toContain('(in 10 min)')
+      // The runtime settings table with its canonical group navigation.
+      const groups = container.querySelector('nav[aria-label="Canonical runtime groups"]')
+      expect(groups).not.toBeNull()
+      expect(Array.from(groups!.querySelectorAll('button')).map(item => item.firstChild?.textContent)).toEqual(expect.arrayContaining(['All groups', 'Think time']))
+      await act(async () => Array.from(container.querySelectorAll<HTMLLabelElement>('label'))
+        .find(label => label.textContent?.includes('unconfigured APEX settings'))?.querySelector('input')?.click())
+      await act(async () => Array.from(container.querySelectorAll<HTMLButtonElement>('.import-category-nav button')).find(button => button.textContent?.startsWith('Think time'))!.click())
+      await act(async () => Array.from(container.querySelectorAll<HTMLButtonElement>('button')).find(button => button.textContent === 'Edit Think time')!.click())
+      await act(async () => setInputValue(container.querySelector<HTMLInputElement>('[aria-label="Think time: Mean delay (ms)"]')!, '1750'))
+      await act(async () => Array.from(container.querySelectorAll<HTMLButtonElement>('button')).find(button => button.textContent === 'Apply Think time')!.click())
+      await flushPromises()
+      expect(container.textContent).toContain('Settings applied')
+    }
+
+    it('shows the renewed expiry the server returned', async () => {
+      await applyThinkTime(new Date(Date.now() + 30 * 60_000).toISOString())
+      expect(container.textContent).toContain('This import review expires at')
+      expect(container.textContent).toContain('(in 30 min)')
+    })
+
+    it('disables saving once the returned expiry has passed', async () => {
+      await applyThinkTime('2000-01-01T00:00:00Z')
+      expect(container.textContent).toContain('This credential-preserving import draft has expired. Re-run the import')
+      const save = Array.from(container.querySelectorAll<HTMLButtonElement>('button')).find(button => button.textContent?.includes('Save draft'))
+      expect(save?.disabled).toBe(true)
+    })
+  })
+
   it('keeps the protected OpenAPI candidate the server replaced after a runtime edit', async () => {
     // The settings table also loads its field rows through request(); only the apply answers the replaced session.
     const applied = settingsRequest.getMockImplementation()!

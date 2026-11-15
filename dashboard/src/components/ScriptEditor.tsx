@@ -10214,6 +10214,8 @@ export default function ScriptEditor({ scriptId, initialScript, initialAuthoring
               {importMetadata && <ImportedRuntimeParityReview controller={importReviewController} onOpenRuntimeSettings={openImportedRuntimeSettings} />}
               <ScriptRuntimeSettingsView
                 hideSave
+                // The Author editor: the replay options only inform its debug hints.
+                editorMode="author"
                 debugContext={replayOptions}
                 baselineConfig={(() => { const parsed = parseScriptJsonDraft(baselineJsonRef.current); return parsed.ok ? parsed.script.config : undefined })()}
                 activeHTTPTransportTab={activeHTTPTransportTab}
