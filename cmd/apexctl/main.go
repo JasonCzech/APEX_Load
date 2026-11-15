@@ -620,12 +620,15 @@ Run Flags:
   --runtime-overrides JSON        Runtime settings for the run, as the controller's runtime_settings object
                                   (http, soap, think_time, pacing, run_logic, error_handling, log, env,
                                   base_url, override_fields, ...; requires --api). With override_fields only
-                                  the listed fields replace the script's; without it each section given
-                                  replaces the script's whole section. Credentials in it become platform
-                                  secrets on the controller and are never printed by apexctl; a
-                                  service account or CI identity (an API key, GitHub OIDC) must
-                                  reference project secrets with {{secret.NAME}} instead, since the
-                                  controller refuses to make secrets from its credentials. A
+                                  the listed fields replace the script's; without it most sections given
+                                  replace the script's whole section, while web_runtime, java_vuser, the
+                                  compact browser block and env merge the values given (see
+                                  docs/RUNTIME_SETTINGS_PARITY.md#runtime-override-rows). Credentials in it
+                                  become platform secrets on the controller, and credentials apexctl
+                                  recognizes are scrubbed from its output; a service account or CI
+                                  identity (an API key or bearer token) must reference project secrets
+                                  with {{secret.NAME}} instead, since the controller refuses to make
+                                  secrets from its credentials. A
                                   {{secret.APEX_RUNTIME_OVERRIDE_*}} reference or a [REDACTED] credential is
                                   refused. --env and --base-url still apply to the script and combine with
                                   it; the same key or base URL set to different values in both is refused.

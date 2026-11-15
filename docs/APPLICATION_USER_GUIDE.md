@@ -1144,6 +1144,15 @@ scenario).
    execution plan run.
 5. Start.
 
+A queued run's page shows **Effective runtime settings**: the settings each group will run
+with, in the runtime settings editor's groups, each marked with where its value comes from
+(**Group override**, **Scenario default**, **Script value** or **Engine default**). A project
+secret reference shows the secret's name, and other credentials stay masked. Where the
+script values are not known, as in a finished run's report, manifest and archive, the block
+reads **Runtime overrides** and lists what the run's overrides set. How overrides from
+the scenario, its groups, a run and a plan entry combine is described in the
+[runtime override rows reference](RUNTIME_SETTINGS_PARITY.md#runtime-override-rows).
+
 Three things can happen between "start" and "running":
 
 - **Scheduled start.** Instead of starting now, pick a start time and a timezone. APEX
@@ -1364,8 +1373,9 @@ coordinated unit. A typical release-qualification plan runs one after another:
 Each plan's card lists its entries in run order with what each does if it fails.
 **Run** starts the plan; **More** holds Edit, Schedules, Approvals and Delete. In the
 editor each entry is one row: its scenario, what happens if it fails (stop the plan, or
-continue with the next) and whether it is enabled. Two scenarios with the same name
-show their reference keys.
+continue with the next), whether it is enabled, and a **Runtime settings** action that
+opens the entry's runtime overrides. Two scenarios with the same name show their
+reference keys.
 
 ### When A Plan Is Over The VUser Limit
 
@@ -1401,6 +1411,17 @@ redaction rules still apply. An entry saved before per-field overrides replaces 
 section it carries (for example all of pacing) and keeps the scenario's other sections. An
 entry with no runtime settings, or an empty `runtime_overrides` object, runs with the
 scenario's defaults unchanged.
+
+**Runtime settings** on an entry's row opens **Entry runtime overrides**, the same runtime
+settings editor the scenario uses, with the scenario's runtime defaults as what each field
+inherits. Set only the fields this entry should change, then **Apply to entry** and save the plan. A group's
+own runtime settings still win for that group where they set a value. Credentials in an
+entry must be project secret references (`{{secret.NAME}}`), because a plan stores and
+shows its entries as written: a typed password, token or URL credential is refused when
+the plan is saved. An entry saved before this rule can show masked credential values;
+replace each with a reference or clear it before saving. The
+[runtime override rows reference](RUNTIME_SETTINGS_PARITY.md#runtime-override-rows) has
+the full rules.
 
 An entry's data pool overrides replace the scenario's binding for the same alias; the
 scenario's other bindings, its live tables included, stay as the scenario sets them.

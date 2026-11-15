@@ -537,7 +537,7 @@ func TestRuntimeSettingsHelpers_HasAndCloneSOAPAndOverrideFields(t *testing.T) {
 	if !hasRuntimeSettingsOverrides(orig) {
 		t.Fatal("expected non-empty RuntimeSettingsOverride to report true")
 	}
-	cloned := cloneRuntimeSettingsOverride(orig)
+	cloned := cloneRuntimeSettings(orig)
 	orig.SOAP.Namespaces["ns"] = "mutated"
 	orig.OverrideFields[0] = "mutated"
 	if cloned.SOAP.Namespaces["ns"] != "urn:test" {

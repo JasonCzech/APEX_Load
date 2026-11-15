@@ -312,7 +312,9 @@ warning) on the SQLite store.
 Partial runtime override rows (schema version 89): from this release the
 dashboard, apexctl and the API store scenario, group, run and plan entry
 runtime settings as partial rows, which list the paths they override in
-`override_fields`. A controller built before schema version 89 does not know
+`override_fields` (see the
+[runtime override rows reference](RUNTIME_SETTINGS_PARITY.md#runtime-override-rows)).
+A controller built before schema version 89 does not know
 `override_fields`: it reads such a row as a whole-section row, so the sections
 it carries replace the script's (auth, default headers, TLS and proxy are
 wiped for that run), and its next save of the scenario or plan writes the row
@@ -360,11 +362,23 @@ whole runtime settings root, so a plan entry that set only pacing ran without
 the scenario's environment values, redaction rules and other sections. Check
 plan entries that relied on that, and add the sections to clear to the entry.
 
+Retained replay reports: with `config.log.redact_run_evidence` off (the default),
+a replay session that finishes on this release is retained with an
+`authored_request_retained` marker on its event snapshots and on its
+script-request network entries. The retained report decoder deliberately fails
+closed on a field it does not know, so a controller built before this release
+(after a rollback, or an older replica during a rolling upgrade) answers
+`retained native replay evidence is unavailable` for those reports. Nothing is
+lost: the reports stay in the artifact store and read normally again once every
+controller runs this release, and reports written before it read normally on
+it. Upgrade every replica before relying on retained replay results, as for
+partial runtime override rows above.
+
 Rollback expectations:
 
 - Additive metadata columns may remain after rollback.
 - Columns widened from `int4` to `BIGINT` stay `BIGINT`; older binaries read and write them unchanged.
-- Older binaries may ignore newer optional archive fields.
+- Older binaries may ignore newer optional archive fields. Retained replay reports are the exception: an older binary refuses one a newer build wrote (see "Retained replay reports" above) until the controller is rolled forward.
 - Destructive migrations require an explicit backup and release note.
 - A database this release has opened (schema version 89 or later) refuses a pre-89 controller, because it may hold partial runtime override rows; roll back by restoring the pre-upgrade backup.
 

@@ -12,7 +12,7 @@ surface the result in its native test UI.
 | Command | Exit 0 | Exit 1 | Exit 2+ |
 | --- | --- | --- | --- |
 | `apexctl ci run` | passed | SLA breach, a run the project's validity gate fails (`run_invalid`), a `fail_ci` telemetry acceptance failure (`telemetry_failed`), or a run that executed and then failed or was aborted (`execution_error` or `cancelled` with status `FAILED`, `ABORTED` or `NO_RESULTS`) | configuration (including an unmapped inconclusive telemetry verdict, `telemetry_inconclusive`), other execution errors, timeout, or cancellation (see JSON `outcome`; the agent-v1 contract README lists every outcome and code) |
-| `apexctl run` | test ran, no SLA breach | execution error **or** SLA breach | — |
+| `apexctl run` | test ran, no SLA breach | execution error **or** SLA breach | 2: bad arguments or configuration, including refused runtime overrides ([per-run runtime overrides](#per-run-runtime-overrides)); 3: controller or transport failure |
 | `apexctl status` | not breached, not failed | SLA breached, or test FAILED/ABORTED | bad args / fetch error |
 | `apexctl wait` | terminal COMPLETE, not breached | breach, FAILED/ABORTED, or timeout | bad args |
 
@@ -62,6 +62,38 @@ apexctl run --script order-flow.json \
 
 CLI flags take precedence over script-declared goals (see
 `cmd/apexctl/sla.go:mergeGoalConfigs`).
+
+### Per-run runtime overrides
+
+`apexctl run --api <controller>` can change runtime settings for one run without
+editing the script: `--runtime-overrides '<json>'` or `--runtime-overrides-file <path>`
+(`-` reads standard input) sends a runtime settings row as the run's
+`runtime_settings`. List the paths to change in `override_fields`, so only those
+fields change and the script keeps the rest:
+
+```
+apexctl run --api https://apexload.internal --script order-flow.json \
+  --runtime-overrides '{"override_fields":["http.request_timeout_ms","think_time.type"],"http":{"request_timeout_ms":5000},"think_time":{"type":"none"}}'
+```
+
+Without `override_fields` the row is a v1 row: most sections it gives replace the
+script's whole section (the example's `http` would also drop the script's headers,
+auth, TLS and proxy), while `web_runtime`, `java_vuser`, the compact `browser` block
+and `env` merge the values given. The
+[runtime override rows reference](RUNTIME_SETTINGS_PARITY.md#runtime-override-rows) has
+the path grammar and rules.
+
+- A service account or CI identity (an `APEXLOAD_API_KEY` or a bearer token) cannot
+  create secrets, so credentials in the overrides must reference project secrets
+  with `{{secret.NAME}}`.
+- apexctl refuses a field it does not know before uploading anything;
+  `--allow-unknown-runtime-overrides` sends it anyway for a newer controller.
+- With `override_fields` the controller must advertise and confirm partial overrides
+  (`runtime_overrides_partial` in `GET /api/v1/dsl/config-catalog`); otherwise the
+  queued run is deleted and apexctl exits 2. A controller refusal of the overrides
+  themselves also exits 2, as a configuration error that retrying will not fix.
+- `apexctl ci run` does not take runtime overrides; put the settings in the script it
+  runs.
 
 ## Patterns
 

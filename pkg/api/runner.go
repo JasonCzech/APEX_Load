@@ -2691,8 +2691,8 @@ type ActiveLoadLevel struct {
 
 type TransactionSLARule = runcontract.TransactionSLARule
 
-// RuntimeSettingsOverride allows overriding script-level runtime settings at test time,
-// mirroring LoadRunner Controller's override capability.
+// RuntimeBrowserOverride is the legacy compact browser block of a runtime
+// override: only the fields it sets apply, and BrowserConfig wins over it.
 type RuntimeBrowserOverride struct {
 	Headless      *bool  `json:"headless,omitempty"`
 	DeviceProfile string `json:"device_profile,omitempty"`
@@ -2730,6 +2730,11 @@ type RuntimeJavaVuserOverride struct {
 	ParamRightBrace  string `json:"param_right_brace,omitempty"`
 }
 
+// RuntimeSettingsOverride is one runtime override row: the script config
+// sections a scenario, group, run, plan entry or debug session changes at
+// test time, mirroring LoadRunner Controller's override capability. The row
+// has two shapes, chosen by OverrideFields; docs/RUNTIME_SETTINGS_PARITY.md
+// (Runtime Override Rows) is the reference.
 type RuntimeSettingsOverride struct {
 	Results       *dsl.ResultsConfig        `json:"results,omitempty"`
 	WebSocket     *dsl.WebSocketConfig      `json:"websocket,omitempty"`
@@ -2770,7 +2775,13 @@ type RuntimeSettingsOverride struct {
 	BaseURL          string                 `json:"base_url,omitempty"`
 	Env              map[string]string      `json:"env,omitempty"`
 	RedactionRules   []engine.RedactionRule `json:"redaction_rules,omitempty"`
-	OverrideFields   []string               `json:"override_fields,omitempty"`
+	// OverrideFields selects the row's shape. Empty is a v1 row: each section
+	// it gives replaces the lower layer's section whole (web_runtime,
+	// java_vuser, the compact Browser block and Env merge instead). Non-empty
+	// is a partial row: only the listed paths (normalizeOneRuntimeOverrideField)
+	// apply, a listed path without a value clears it, and an unlisted value is
+	// ignored. Stored v1 rows keep v1 semantics.
+	OverrideFields []string `json:"override_fields,omitempty"`
 }
 
 type CreateGroupEntry struct {

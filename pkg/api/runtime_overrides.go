@@ -958,10 +958,6 @@ func cloneRuntimeSettings(overrides *RuntimeSettingsOverride) *RuntimeSettingsOv
 	return &clone
 }
 
-func cloneRuntimeSettingsOverride(overrides *RuntimeSettingsOverride) *RuntimeSettingsOverride {
-	return cloneRuntimeSettings(overrides)
-}
-
 // mergeWebRuntime overlays the non-zero fields of override onto a deep copy of
 // base, returning the combined web-runtime config. Unlike a whole-section replace,
 // this lets a runtime override that only sets e.g. source_ips (IP spoofing) reach
