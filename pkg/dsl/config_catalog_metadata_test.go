@@ -219,6 +219,19 @@ func TestConfigCatalogForFilterServesUniversalRowsAndExactJMSVariants(t *testing
 	}
 }
 
+// The import reference marker adds to the secret marker: it sits only on
+// import-scope, non-secret string rows (a secret already takes only a reference).
+func TestConfigCatalogImportReferenceMarkerShape(t *testing.T) {
+	for _, entry := range ConfigCatalog() {
+		if !entry.ImportReference {
+			continue
+		}
+		if entry.Secret || entry.Type != ConfigFieldTypeString || !slices.Contains(entry.Scopes, ConfigScopeImport) {
+			t.Errorf("%s: import_reference on a secret, non-string or non-import row", entry.Path)
+		}
+	}
+}
+
 // The sealed marker values are the two the API documents.
 func TestConfigCatalogSealedMarkerValues(t *testing.T) {
 	for _, entry := range ConfigCatalog() {

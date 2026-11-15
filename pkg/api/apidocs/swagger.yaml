@@ -66954,6 +66954,8 @@ paths:
                           type: boolean
                         group:
                           type: string
+                        import_reference:
+                          type: boolean
                         label:
                           type: string
                         max:

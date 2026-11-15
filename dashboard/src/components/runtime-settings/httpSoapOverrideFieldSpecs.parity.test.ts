@@ -49,6 +49,9 @@ describe('HTTP and SOAP override field specs parity with pkg/dsl/config_catalog.
       // A tri-state's engine default is the catalog's (httpSoapSpecDefaultOn), so nothing here can drift from it.
       if (field.max !== undefined && spec.max !== undefined && spec.max !== field.max) problems.push(`${spec.path}: max ${spec.max}, catalog ${field.max}`)
       if (field.min !== undefined && spec.min !== undefined && spec.min < field.min) problems.push(`${spec.path}: min ${spec.min} below catalog ${field.min}`)
+      // 0 reads as Inherit only where the catalog says unset and 0 are the same
+      // setting; a nullable (pointer) leaf keeps 0 as a value of its own.
+      if (spec.zeroInherits && field.nullable) problems.push(`${spec.path}: zeroInherits on a nullable catalog field`)
     }
     expect(problems).toEqual([])
   })
