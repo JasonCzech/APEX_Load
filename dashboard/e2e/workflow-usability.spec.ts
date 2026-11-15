@@ -246,7 +246,7 @@ test('runtime settings surfaces have no serious or critical WCAG AA violations i
   }
   const httpDialog = await openGroup('orders')
   await scan('.group-run-settings-dialog', `group runtime settings summary in ${theme}`)
-  await httpDialog.getByRole('navigation', { name: 'Runtime settings sections' }).getByRole('button', { name: /Protocol behavior & session/ }).click()
+  await httpDialog.getByRole('navigation', { name: 'Runtime settings sections' }).getByRole('button', { name: /Transport & connections/ }).click()
   await scan('.group-run-settings-dialog', `group runtime settings HTTP transport in ${theme}`)
   await page.keyboard.press('Escape')
   await expect(httpDialog).toBeHidden()
