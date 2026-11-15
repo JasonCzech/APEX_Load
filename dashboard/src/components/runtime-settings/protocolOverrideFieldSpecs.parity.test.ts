@@ -2,7 +2,8 @@ import { describe, expect, it } from 'vitest'
 
 import { RUNTIME_CONFIG_FIELDS } from '../../types/generated/runtimeConfigCatalog'
 import { normalizeRuntimeOverrideFieldPath, RUNTIME_PROTOCOL_OVERRIDE_SECTIONS } from '../runtimeSettingsModel'
-import { JMS_MESSAGE_VPN_HELP, KAFKA_EVENTHUBS_PROFILE_DEFAULTS, PROTOCOL_OVERRIDE_NUMBER_BOUNDS, protocolOverrideNumberIssue, protocolOverrideProfileDefault, PROTOCOL_OVERRIDE_FIELD_SPECS, PROTOCOL_OVERRIDE_CREDENTIAL_SOURCE_PAIRS, type ProtocolOverrideSpecSection } from './protocolOverrideFieldSpecs'
+import { SCENARIO_BROWSER_CONTROL_PATHS } from '../runtimeTabs/scenarioBrowserControls'
+import { JMS_MESSAGE_VPN_HELP, KAFKA_EVENTHUBS_PROFILE_DEFAULTS, SCENARIO_BROWSER_SCRIPT_ONLY, PROTOCOL_OVERRIDE_NUMBER_BOUNDS, protocolOverrideNumberIssue, protocolOverrideProfileDefault, PROTOCOL_OVERRIDE_FIELD_SPECS, PROTOCOL_OVERRIDE_CREDENTIAL_SOURCE_PAIRS, type ProtocolOverrideSpecSection } from './protocolOverrideFieldSpecs'
 
 interface CatalogEntry {
   path: string
@@ -252,3 +253,29 @@ describe('protocol credential source pairs parity with pkg/api', () => {
     for (const path of Object.keys(goPairs)) expect(specPaths.has(path), path).toBe(true)
   })
 })
+
+describe('scenario browser override fields parity with pkg/dsl/config_catalog.go', () => {
+  const scenarioBrowserFields = RUNTIME_CONFIG_FIELDS.filter(field => field.path.startsWith('config.browser.') && field.scopes.includes('scenario'))
+  const scriptOnly = (path: string) => SCENARIO_BROWSER_SCRIPT_ONLY.some(entry => path === entry.prefix || path.startsWith(`${entry.prefix}.`))
+
+  it('gives every scenario-scoped browser setting a control, or names it as edited on the script', () => {
+    const missing = scenarioBrowserFields
+      .map(field => field.path.replace(/^config\./, ''))
+      .filter(path => !SCENARIO_BROWSER_CONTROL_PATHS.includes(path) && !scriptOnly(path))
+    expect(missing).toEqual([])
+    expect(scenarioBrowserFields.length).toBeGreaterThan(40)
+  })
+
+  it('offers only scenario-scoped catalog browser settings, with the catalog label and options', () => {
+    const byPath = new Map(scenarioBrowserFields.map(field => [field.path.replace(/^config\./, ''), field]))
+    for (const path of SCENARIO_BROWSER_CONTROL_PATHS) {
+      expect([path, byPath.has(path), scriptOnly(path)]).toEqual([path, true, false])
+    }
+    for (const spec of PROTOCOL_OVERRIDE_FIELD_SPECS.browser) {
+      const field = byPath.get(spec.path)!
+      expect([spec.path, spec.label]).toEqual([spec.path, field.label])
+      if (field.options) expect([spec.path, spec.options]).toEqual([spec.path, field.options])
+    }
+  })
+})
+

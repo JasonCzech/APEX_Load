@@ -1528,16 +1528,18 @@ function layerPathValue(
     if (path === 'java_vuser.vusers_per_jvm' && javaVuserLeafClearsPerJVM(state)) return { supplies: true, value: undefined }
     // A map the row edits key by key (`kafka.properties.KEY`): its listed keys are
     // laid over the map below, a key listed with no value removing it, as the
-    // backend applies map-key override paths.
+    // backend applies map-key override paths. An env name listed with no value
+    // runs empty: the backend sets it to "" rather than removing it.
     const keyFields = state.fields.filter(field => field.startsWith(`${path}.`))
-    if (keyFields.length > 0 && overridePathShape(path)?.kind === 'map') {
+    const envMap = path === 'env'
+    if (keyFields.length > 0 && (envMap || overridePathShape(path)?.kind === 'map')) {
       const below = lower()
       const out: Record<string, unknown> = isPlainObject(below) ? cloneRuntimeValue(below) : {}
       for (const field of keyFields) {
         const key = field.slice(path.length + 1)
         const value = readOverridePath(state.wire, field)
-        if (value === undefined) delete out[key]
-        else out[key] = cloneRuntimeValue(value)
+        if (value === undefined && !envMap) delete out[key]
+        else out[key] = cloneRuntimeValue(value ?? '')
       }
       return { supplies: true, value: Object.keys(out).length === 0 && !isPlainObject(below) ? undefined : out }
     }

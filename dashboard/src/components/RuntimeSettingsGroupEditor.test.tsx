@@ -225,20 +225,20 @@ describe('RuntimeSettingsGroupEditor', () => {
     expect(Array.from(container.querySelectorAll('.runtime-canonical-group-index')).map(item => item.textContent)).toEqual(['1.', '2.', '3.', '4.', '5.', '6.', '7.'])
     expect(panelsIn('protocol_behavior_session')).toEqual(['http', 'browser_emulation', 'web_http'])
     expect(panelsIn('transport_connections')).toEqual(['http'])
-    expect(panelsIn('errors_logging_diagnostics')).toEqual(['error_handling'])
+    expect(panelsIn('errors_logging_diagnostics')).toEqual(['error_handling', 'redaction_rules'])
 
     render(1) // browser — HTTP transport (with the Playwright browser) + Web/HTTP still show
     // The Playwright browser's settings sit in the groups the catalog files them under.
     expect(panelsIn('protocol_behavior_session')).toEqual(['http', 'browser', 'web_http'])
-    expect(panelsIn('target_identity')).toEqual(['target', 'browser'])
+    expect(panelsIn('target_identity')).toEqual(['target', 'env', 'browser'])
     expect(panelsIn('transport_connections')).toEqual(['http', 'browser'])
-    expect(panelsIn('errors_logging_diagnostics')).toEqual(['error_handling', 'browser'])
+    expect(panelsIn('errors_logging_diagnostics')).toEqual(['error_handling', 'redaction_rules', 'browser'])
 
     render(2) // grpc — HTTP panels hidden, its own gRPC settings shown in each of their groups
     expect(panelsIn('protocol_behavior_session')).toEqual(['grpc'])
     expect(panelsIn('transport_connections')).toEqual(['grpc'])
     expect(panelsIn('security_proxy_auth')).toEqual(['grpc'])
-    expect(panelsIn('target_identity')).toEqual(['target', 'grpc'])
+    expect(panelsIn('target_identity')).toEqual(['target', 'env', 'grpc'])
   })
 
   it('renders the browser device editor under HTTP Transport → Browser emulation for a browser group', () => {

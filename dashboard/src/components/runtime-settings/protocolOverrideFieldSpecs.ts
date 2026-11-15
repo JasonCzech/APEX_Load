@@ -102,8 +102,12 @@ export function protocolOverrideFieldLabel(spec: Pick<ProtocolOverrideFieldSpec,
   return runtimeConfigFieldDisplayLabel(spec.path) ?? runtimeFieldLabelWithUnit(spec.path, spec.label)
 }
 
-/** Sections the editor renders from these specs. */
-export type ProtocolOverrideSpecSection = RuntimeProtocolSectionKey | 'websocket' | 'java_vuser'
+/**
+ * Sections the editor renders from these specs. `browser` holds the Playwright
+ * context settings the Browser (Playwright) sub-section has no hand-written
+ * control for (locale, access, diagnostics); they write config.browser only.
+ */
+export type ProtocolOverrideSpecSection = RuntimeProtocolSectionKey | 'websocket' | 'java_vuser' | 'browser'
 
 /** Help shown under jms.message_vpn: only the sidecar adapter receives it (pkg/protocol/jms). */
 export const JMS_MESSAGE_VPN_HELP = 'Used only with the sidecar adapter (properties.adapter=sidecar). The built-in AMQP adapter selects the VPN from the broker URL port or TLS SNI.'
@@ -134,6 +138,7 @@ export const PROTOCOL_OVERRIDE_NUMBER_BOUNDS: Readonly<Record<string, { min?: nu
   'websocket.max_message_size': { max: 16777216 },
   'java_vuser.startup_timeout_ms': { max: 3600000 },
   'java_vuser.action_timeout_ms': { max: 3600000 },
+  'browser.har_sla_threshold_ms': { max: 3600000 },
 }
 
 /** The out-of-range message for a typed number, or undefined when it is accepted (0 always is). */
@@ -316,7 +321,38 @@ export const PROTOCOL_OVERRIDE_FIELD_SPECS: Readonly<Record<ProtocolOverrideSpec
     { path: 'java_vuser.param_left_brace', label: 'Parameter left delimiter', kind: 'text', group: 'Java VUser', defaultValue: '{' },
     { path: 'java_vuser.param_right_brace', label: 'Parameter right delimiter', kind: 'text', group: 'Java VUser', defaultValue: '}' },
   ],
+  browser: [
+    { path: 'browser.locale', label: 'Browser locale', kind: 'text', group: 'Browser identity' },
+    { path: 'browser.timezone', label: 'Browser timezone', kind: 'text', group: 'Browser identity' },
+    { path: 'browser.storage_state', label: 'Pre-authenticated storage state secret', kind: 'secret', group: 'Browser session' },
+    { path: 'browser.http_credentials.username', label: 'Browser HTTP auth username', kind: 'identity', group: 'Browser HTTP credentials' },
+    { path: 'browser.http_credentials.password', label: 'Browser HTTP auth password', kind: 'secret', group: 'Browser HTTP credentials' },
+    { path: 'browser.http_credentials.origin', label: 'Browser HTTP auth origin', kind: 'text', group: 'Browser HTTP credentials' },
+    { path: 'browser.http_credentials.send', label: 'Browser HTTP auth send mode', kind: 'select', group: 'Browser HTTP credentials', options: ['', 'unauthorized', 'always'] },
+    { path: 'browser.proxy.server', label: 'Browser proxy server URL', kind: 'url', group: 'Browser proxy' },
+    { path: 'browser.proxy.bypass', label: 'Browser proxy bypass list', kind: 'text', group: 'Browser proxy' },
+    { path: 'browser.proxy.username', label: 'Browser proxy username', kind: 'identity', group: 'Browser proxy' },
+    { path: 'browser.proxy.password', label: 'Browser proxy password', kind: 'secret', group: 'Browser proxy' },
+    { path: 'browser.traceparent', label: 'Inject browser W3C traceparent', kind: 'bool', group: 'Observability', defaultValue: false },
+    { path: 'browser.experience_canary', label: 'Enable experience canary diagnostics', kind: 'bool', group: 'Browser diagnostics', defaultValue: false },
+    { path: 'browser.ept_calibration', label: 'Enable Salesforce EPT calibration', kind: 'bool', group: 'Browser diagnostics', defaultValue: false },
+    { path: 'browser.har_capture', label: 'HAR network capture mode', kind: 'select', group: 'Browser diagnostics', options: ['off', 'on_error', 'on_sla_breach', 'manual', 'always'], defaultValue: 'off' },
+    { path: 'browser.har_sla_threshold_ms', label: 'HAR SLA breach threshold', kind: 'number', group: 'Browser diagnostics' },
+  ],
 }
+
+/**
+ * Scenario-scoped browser settings the scenario editor leaves to the script,
+ * each with the words its note uses: geolocation is one coordinate (latitude
+ * and longitude apply together), and client certificates and observer
+ * sessions are lists of files and identities. A group override of one is
+ * still listed with its reset action.
+ */
+export const SCENARIO_BROWSER_SCRIPT_ONLY: ReadonlyArray<{ prefix: string; label: string }> = [
+  { prefix: 'browser.geolocation', label: 'geolocation' },
+  { prefix: 'browser.client_certificates', label: 'client certificates' },
+  { prefix: 'browser.session', label: 'observer sessions' },
+]
 
 /** Option labels that read better than the stored value (`path:` is the "" choice, "Not set" otherwise). */
 /**
@@ -344,6 +380,9 @@ export const PROTOCOL_OVERRIDE_TAB_LABELS: Readonly<Record<ProtocolOverrideSpecS
   java_http: 'Java over HTTP',
   websocket: 'WebSocket',
   java_vuser: 'Java VUser',
+  // The Playwright sub-section's name, which no field label starts with: the
+  // browser fields keep "Browser" in front, beside the HTTP proxy and auth.
+  browser: 'Browser (Playwright)',
 }
 
 /**

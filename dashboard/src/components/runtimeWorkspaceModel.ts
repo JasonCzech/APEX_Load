@@ -33,6 +33,9 @@ export function isOpenWorkloadModel(config: Pick<ScriptConfig, 'run_logic'>): bo
   return canonicalWorkloadModel(config.run_logic?.workload_model) === 'open'
 }
 
+/** The visible column headings of a rate stage table (Author and scenario), in input order. */
+export const RATE_STAGE_COLUMNS = ['Duration (s)', 'Target TPS', 'End TPS', 'Warm-up'] as const
+
 /**
  * Runtime spelling of pacing.type, mirroring dsl.CanonicalPacingType:
  * trimmed, lowercased, empty = "none". Stored "TPS" or " tps " is TPS pacing.

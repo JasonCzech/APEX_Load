@@ -1,5 +1,6 @@
 import { runtimeConfigField } from '../../types/generated/runtimeConfigCatalog'
 import type { CanonicalRuntimeGroupId } from '../runtime-settings/canonicalRuntimeTaxonomy'
+import { PROTOCOL_OVERRIDE_FIELD_SPECS } from '../runtime-settings/protocolOverrideFieldSpecs'
 
 // The scenario editor's Playwright browser controls (HttpTransportOverrideTab)
 // and the canonical groups they sit in.
@@ -17,14 +18,8 @@ export const BROWSER_OPTION_CARDS: ReadonlyArray<{ path: string; title: string; 
   { path: 'browser.review_policy.allow_review_required', title: 'Allow review-required', hint: 'Permit steps still pending review.' },
 ]
 
-/**
- * Every Playwright browser setting the scenario editor has a control for: the
- * fields of its Browser (Playwright) sub-section and its option cards. The
- * other browser settings (locale, access, sessions, HAR) are edited on the
- * script; a group override of one is listed with its reset action, and the
- * rail search offers only these.
- */
-export const SCENARIO_BROWSER_CONTROL_PATHS: readonly string[] = [
+/** The hand-written fields of the Browser (Playwright) sub-section's grid. */
+export const SCENARIO_BROWSER_GRID_PATHS: readonly string[] = [
   'browser.device_profile',
   'browser.orientation',
   'browser.headless',
@@ -40,7 +35,19 @@ export const SCENARIO_BROWSER_CONTROL_PATHS: readonly string[] = [
   'browser.capture_screenshots',
   'browser.download_resources',
   'browser.quic',
+]
+
+/**
+ * Every Playwright browser setting the scenario editor has a control for: the
+ * grid fields, the option cards and the catalog-driven fields (locale, access,
+ * HAR and diagnostics). The rest (SCENARIO_BROWSER_SCRIPT_ONLY) are edited on
+ * the script; a group override of one is listed with its reset action, and the
+ * rail search offers only these.
+ */
+export const SCENARIO_BROWSER_CONTROL_PATHS: readonly string[] = [
+  ...SCENARIO_BROWSER_GRID_PATHS,
   ...BROWSER_OPTION_CARDS.map(card => card.path),
+  ...PROTOCOL_OVERRIDE_FIELD_SPECS.browser.map(spec => spec.path),
 ]
 
 /** The canonical group the catalog files a browser setting under. */

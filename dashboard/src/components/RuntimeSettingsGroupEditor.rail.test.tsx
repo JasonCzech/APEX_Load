@@ -256,21 +256,21 @@ describe('RuntimeSettingsGroupEditor canonical rail', () => {
       .filter(field => field.path.startsWith('config.browser.') && field.scopes.includes('scenario'))
       .map(field => field.path.replace(/^config\./, ''))
       .filter(path => !SCENARIO_BROWSER_CONTROL_PATHS.includes(path))
-    expect(scenarioPaths).toContain('browser.proxy.server')
+    expect(scenarioPaths).toContain('browser.session.preflight_url')
     mount({ groups: [browserGroup], overrides: [undefined] })
-    typeSearch(runtimeConfigField('config.browser.proxy.server')!.label)
+    typeSearch(runtimeConfigField('config.browser.session.preflight_url')!.label)
     expect(searchHits()).toEqual([])
 
-    const row = { browser: { proxy: { server: 'http://proxy.example.test:3128' } }, override_fields: ['browser.proxy.server'] } as unknown as ScenarioRuntimeSettingsDraft
+    const row = { browser: { session: { preflight_url: 'https://shop.example.test/health' } }, override_fields: ['browser.session.preflight_url'] } as unknown as ScenarioRuntimeSettingsDraft
     act(() => root.unmount())
     root = createRoot(container)
     mount({ groups: [browserGroup], overrides: [row] })
     const securityPill = container.querySelector<HTMLButtonElement>('[data-testid="runtime-settings-canonical-group-security_proxy_auth"]')!
     expect(securityPill.textContent).toContain('1 override')
     act(() => securityPill.click())
-    expect(container.querySelector('[data-runtime-view] [data-override-panel="browser"] [data-override-path="browser.proxy.server"]')).toBeTruthy()
+    expect(container.querySelector('[data-runtime-view] [data-override-panel="browser"] [data-override-path="browser.session.preflight_url"]')).toBeTruthy()
     openRuntimeView(container, 'protocol_behavior_session')
-    expect(container.querySelector('[data-runtime-view] [data-override-path="browser.proxy.server"]')).toBeNull()
+    expect(container.querySelector('[data-runtime-view] [data-override-path="browser.session.preflight_url"]')).toBeNull()
   })
 
   it('opens the JVM sharing search hit in Transport & connections with the choice on screen', () => {

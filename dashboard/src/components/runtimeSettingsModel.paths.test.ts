@@ -92,3 +92,12 @@ describe('effective fields of hand-written partial rows', () => {
     expect(runtimeOverrideFieldPaths(row)).toContain('run_logic.iterations')
   })
 })
+
+describe('environment variables edited name by name', () => {
+  it('resolves the env map from the names each layer lists, a name listed with no value running empty', () => {
+    const scenario: PartialRuntimeSettingsOverride = { env: { Region: 'west', Tier: 'gold' }, override_fields: ['env.Region', 'env.Tier'] }
+    const group: PartialRuntimeSettingsOverride = { env: { Region: 'east' }, override_fields: ['env.Region', 'env.Tier'] }
+    expect(effectiveRuntimeValue('env', { scenario })).toEqual({ value: { Region: 'west', Tier: 'gold' }, provenance: 'scenario_default' })
+    expect(effectiveRuntimeValue('env', { group, scenario })).toEqual({ value: { Region: 'east', Tier: '' }, provenance: 'group_override' })
+  })
+})

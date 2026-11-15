@@ -30,7 +30,7 @@ import {
 import { inheritLabel, inheritedPlaceholder as inh } from '../runtimeFieldParsers'
 import { HTTP_TRANSPORT_PANEL_HEADINGS, type HTTPTransportTabId } from '../scriptEditorRuntimeSettingsModel'
 import { applyRuntimeOverrideEdit, resetOverrideField, setOverrideField } from '../runtimeSettingsModel'
-import { BROWSER_OPTION_CARDS, SCENARIO_BROWSER_CONTROL_PATHS, browserSettingGroup } from './scenarioBrowserControls'
+import { BROWSER_OPTION_CARDS, SCENARIO_BROWSER_GRID_PATHS, browserSettingGroup } from './scenarioBrowserControls'
 import { HttpSoapSpecOverrideFields, type HttpSoapSpecOverrideContext } from './HttpSoapSpecOverrideFields'
 import { HTTP_CACHE_PATHS, type RuntimeOverrideTabContext } from './runtimeOverrideTabContext'
 
@@ -71,6 +71,7 @@ function browserCardInherited(settings: BrowserSettings, path: string): boolean 
 const HEADER_UNIT_PATHS = ['http.default_header_list', 'http.default_headers'] as const
 const REQUEST_DEFAULT_PATHS = [...HEADER_UNIT_PATHS, 'http.user_agent', 'http.accept_encoding', 'http.accept_language'] as const
 const NEW_USER_EACH_ITERATION_PATH = 'browser_emulation.cache.new_user_each_iteration'
+const CLEAR_CACHE_FOR_NEW_USER_PATH = 'browser_emulation.cache.clear_cache_for_new_user'
 
 /** The browser section patch an option card writes (nested for review_policy). */
 function browserCardPatch(path: string, checked: boolean): Partial<BrowserSettings> {
@@ -92,6 +93,12 @@ export interface HttpTransportOverrideTabProps {
   scriptActions?: ScriptActionDefinition[]
   scriptBaseURL?: string
   browserApplicable: boolean
+  /**
+   * Session & cache also offers the clear-cache-for-a-new-user toggle beside
+   * the new-user toggle: a browser group reads both cache rows but has no
+   * Browser emulation panel, which holds it for HTTP groups.
+   */
+  clearCacheForNewUserShown?: boolean
   /**
    * The canonical group whose Browser (Playwright) settings to show; unset
    * shows them all. The catalog files them under five groups (engine and
@@ -125,7 +132,7 @@ export interface HttpTransportOverrideTabProps {
  * defaults, session and cache, connection, timeouts, TLS, proxy,
  * authentication and (for browser groups) the Playwright browser.
  */
-export default function HttpTransportOverrideTab({ ctx, subTabs, protocol, scriptActions, scriptBaseURL, browserApplicable, browserGroup, effectiveHttp, inheritedHttp, effectiveSoap, inheritedSoap, effectiveBrowser, inheritedBrowser, effectiveBrowserEmulation, inheritedBrowserEmulation, effectiveWebRuntime, httpSettingsValue, httpOriginLabel, webOriginLabel, originLabelFor, children }: HttpTransportOverrideTabProps) {
+export default function HttpTransportOverrideTab({ ctx, subTabs, protocol, scriptActions, scriptBaseURL, browserApplicable, clearCacheForNewUserShown, browserGroup, effectiveHttp, inheritedHttp, effectiveSoap, inheritedSoap, effectiveBrowser, inheritedBrowser, effectiveBrowserEmulation, inheritedBrowserEmulation, effectiveWebRuntime, httpSettingsValue, httpOriginLabel, webOriginLabel, originLabelFor, children }: HttpTransportOverrideTabProps) {
   const { row, draft, commit, editSection, resetPaths, overridden, overrideValue, boolOverride, stringOverride, triInherited, field } = ctx
   const show = (id: HttpSubTabId) => subTabs.includes(id) && (id !== 'browser_emulation' || browserApplicable)
   const subHeading = (id: HttpSubTabId) => (
@@ -240,7 +247,7 @@ export default function HttpTransportOverrideTab({ ctx, subTabs, protocol, scrip
   const browserShown = (path: string) => !browserGroup || browserSettingGroup(path) === browserGroup
   const browserField: typeof field = (path, ...rest) => (browserShown(path) ? field(path, ...rest) : null)
   const browserCards = BROWSER_OPTION_CARDS.filter(card => browserShown(card.path))
-  const browserGridShown = SCENARIO_BROWSER_CONTROL_PATHS.some(path => browserShown(path) && !BROWSER_OPTION_CARDS.some(card => card.path === path))
+  const browserGridShown = SCENARIO_BROWSER_GRID_PATHS.some(browserShown)
   // The HTTP summary sits after the fields it sums up, and a group showing only
   // the Playwright browser has no HTTP settings to sum up.
   const httpSummaryShown = subTabs.some(id => id !== 'browser_emulation')
@@ -297,6 +304,15 @@ export default function HttpTransportOverrideTab({ ctx, subTabs, protocol, scrip
                   value={boolOverride(NEW_USER_EACH_ITERATION_PATH)}
                   inheritedValue={triInherited(NEW_USER_EACH_ITERATION_PATH, Boolean(inheritedBrowserEmulation.cache?.new_user_each_iteration), Boolean(effectiveBrowserEmulation.cache?.new_user_each_iteration))}
                   onChange={next => (next === undefined ? resetPaths(NEW_USER_EACH_ITERATION_PATH) : patchBrowserEmulation({ cache: { new_user_each_iteration: next } }))}
+                />
+              ))}
+              {clearCacheForNewUserShown && field(CLEAR_CACHE_FOR_NEW_USER_PATH, catalogLabel(CLEAR_CACHE_FOR_NEW_USER_PATH), (
+                <TriStateOverrideSelect
+                  label={catalogLabel(CLEAR_CACHE_FOR_NEW_USER_PATH)}
+                  value={boolOverride(CLEAR_CACHE_FOR_NEW_USER_PATH)}
+                  // Unset clears the cache for a new user (dsl BrowserCacheSimulationConfig).
+                  inheritedValue={triInherited(CLEAR_CACHE_FOR_NEW_USER_PATH, inheritedBrowserEmulation.cache?.clear_cache_for_new_user ?? true, effectiveBrowserEmulation.cache?.clear_cache_for_new_user ?? true)}
+                  onChange={next => (next === undefined ? resetPaths(CLEAR_CACHE_FOR_NEW_USER_PATH) : patchBrowserEmulation({ cache: { clear_cache_for_new_user: next } }))}
                 />
               ))}
             </div>

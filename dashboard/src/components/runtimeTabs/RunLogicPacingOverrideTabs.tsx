@@ -1,5 +1,7 @@
 import type { ReactNode } from 'react'
 
+import '../runtimeRateStages.css'
+
 import type { RuntimeSettingsOverride, ScenarioRuntimeSettingsDraft } from '../../types'
 import type { PacingRateStage, QuotaPacingConfig } from '../../types/scripts'
 import {
@@ -15,7 +17,7 @@ import { TriStateOverrideSelect } from '../runtime-settings/ScenarioOverrideFiel
 import { inheritLabel, inheritedPlaceholder as inh, parseIntegerInput } from '../runtimeFieldParsers'
 import { EMPTY_RUNTIME_DRAFT, applyRuntimeOverrideEdit, resetOverrideField, setOverrideField } from '../runtimeSettingsModel'
 import { formatMillisecondsAsSecondsValue } from '../runtimeTiming'
-import { canonicalPacingType } from '../runtimeWorkspaceModel'
+import { RATE_STAGE_COLUMNS, canonicalPacingType } from '../runtimeWorkspaceModel'
 import SecondsFromMillisecondsInput from '../SecondsFromMillisecondsInput'
 import { hasRuntimeOverrideValue as hasValue, type RuntimeOverrideTabContext } from './runtimeOverrideTabContext'
 
@@ -267,11 +269,17 @@ export function PacingOverrideTab({ ctx, effective, inherited, openWorkload, use
           {field('pacing.rate_stages', catalogLabel('pacing.rate_stages'), (
             <div className="runtime-override-kv-table" role="group" aria-label={catalogLabel('pacing.rate_stages')} data-testid="pacing-rate-stages-editor">
               <span>{catalogLabel('pacing.rate_stages')}</span>
+              {(effectivePacing.rate_stages ?? []).length > 0 && (
+                <div className="runtime-override-kv-row runtime-rate-stage-row runtime-rate-stage-header" data-testid="pacing-rate-stage-columns">
+                  {RATE_STAGE_COLUMNS.map(column => <span key={column}>{column}</span>)}
+                </div>
+              )}
               {(effectivePacing.rate_stages ?? []).map((stage, stageIndex) => (
-                <div key={stageIndex} className="runtime-override-kv-row">
+                <div key={stageIndex} className="runtime-override-kv-row runtime-rate-stage-row">
                   <input className="settings-input" type="number" min={1} max={3600} aria-label={`Rate stage ${stageIndex + 1} duration`} placeholder="Duration (s)" value={stage.duration_seconds ?? ''} onChange={event => patchRateStage(stageIndex, { duration_seconds: event.target.value === '' ? undefined : Math.min(3600, Math.max(1, Number(event.target.value) || 1)) })} />
                   <input className="settings-input" type="number" min={0} step={0.1} aria-label={`Rate stage ${stageIndex + 1} target TPS`} placeholder="Target TPS" value={stage.target_tps ?? ''} onChange={event => patchRateStage(stageIndex, { target_tps: event.target.value === '' ? undefined : Math.max(0, Number(event.target.value) || 0) })} />
                   <input className="settings-input" type="number" min={0} step={0.1} aria-label={`Rate stage ${stageIndex + 1} end TPS`} placeholder="End TPS (optional)" value={stage.end_tps ?? ''} onChange={event => patchRateStage(stageIndex, { end_tps: event.target.value === '' ? undefined : Math.max(0, Number(event.target.value) || 0) })} />
+                  <input type="checkbox" aria-label={`Rate stage ${stageIndex + 1} warm-up`} checked={Boolean(stage.warmup)} onChange={event => patchRateStage(stageIndex, { warmup: event.target.checked ? true : undefined })} />
                   <button type="button" className="btn btn-sm btn-ghost" aria-label={`Remove rate stage ${stageIndex + 1}`} onClick={() => writeRateStages((effectivePacing.rate_stages ?? []).filter((_, position) => position !== stageIndex))}>Remove</button>
                 </div>
               ))}

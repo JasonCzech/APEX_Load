@@ -153,6 +153,8 @@ export const SCRIPT_KEY_PATHS = [
 // read-only views (preview, manifest, run report, archive) agree with every
 // other surface. These name the whole-section rows the catalog does not list.
 const FIELD_LABELS: Readonly<Record<string, string>> = {
+  env: 'Environment variables',
+  redaction_rules: 'Redaction rules',
   'http.tls': 'TLS settings',
   soap: 'SOAP settings',
   'soap.ws_security': 'WS-Security',

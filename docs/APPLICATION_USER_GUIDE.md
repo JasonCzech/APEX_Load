@@ -1060,7 +1060,14 @@ A scenario brings together:
   elapsed time; during and after a run, the observed VUsers are drawn over it.
 - **Runtime settings** — per-group options such as think time, pacing, network
   simulation, and IP spoofing (a pool of source IPs so the run presents many client
-  addresses).
+  addresses). The scenario defaults and each group also set environment variables
+  (under Target & identity; names are case-sensitive, and a credential value is
+  stored as a project secret) and redaction rules (under Errors, logging &
+  diagnostics; they apply on top of the project's rules). A browser group overrides
+  its Playwright locale, timezone, storage state, HTTP credentials, proxy, HAR capture
+  and diagnostics there too; its geolocation, client certificates and observer
+  sessions, like every script's run blocks, are edited on the script. A queued run's
+  settings dialog changes neither environment variables nor redaction rules.
 - **Placement** — which generators, regions, or load zones run each group, including
   weighted distribution across zones.
 - **Application and release** — the scenario is assigned to the workspace's application

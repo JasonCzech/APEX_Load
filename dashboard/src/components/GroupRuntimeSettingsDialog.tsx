@@ -599,6 +599,8 @@ export default function GroupRuntimeSettingsDialog({ testId, groupName, onClose,
               overrideLabel={RUNTIME_FIELD_SOURCE_LABEL.group}
               scenarioDefaultLabel={RUN_DEFAULT_LABEL}
               hideApplyPanel
+              // The run's PATCH refuses env and redaction_rules (both are dropped from it).
+              editsEnvAndRedaction={false}
             />
           )}
           {!loading && view && !editable && !compiledSettingsKnown && (

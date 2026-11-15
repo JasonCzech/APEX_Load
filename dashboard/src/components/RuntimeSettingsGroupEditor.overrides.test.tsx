@@ -162,10 +162,10 @@ describe('RuntimeSettingsGroupEditor canonical rail', () => {
     expect(container.querySelector('[data-testid="runtime-settings-canonical-group-security_proxy_auth"]')?.getAttribute('aria-pressed')).toBe('true')
 
     click(container.querySelector('[data-testid="runtime-settings-canonical-group-errors_logging_diagnostics"]')!)
-    expect(shownRuntimePanels(container)).toEqual(['error_handling'])
+    expect(shownRuntimePanels(container)).toEqual(['error_handling', 'redaction_rules'])
     // The group's script steps are unknown, so its WebSocket settings are offered too.
     click(container.querySelector('[data-testid="runtime-settings-canonical-group-target_identity"]')!)
-    expect(shownRuntimePanels(container)).toEqual(['target', 'websocket'])
+    expect(shownRuntimePanels(container)).toEqual(['target', 'env', 'websocket'])
 
     // Summary is the entry before the groups; while it shows, no pill is active.
     click(container.querySelector('[data-testid="runtime-editor-summary-entry"]')!)

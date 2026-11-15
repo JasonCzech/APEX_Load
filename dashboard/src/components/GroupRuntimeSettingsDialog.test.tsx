@@ -284,6 +284,18 @@ describe('GroupRuntimeSettingsDialog', () => {
     expect(dialog.querySelector('[data-testid="pacing-quota-editor"]')).not.toBeNull()
   })
 
+  it('offers no environment variable or redaction rule editor, which the run PATCH refuses', async () => {
+    mockGroupView({ test_id: 'env-run', group: 'G', protocol: 'http', status: 'QUEUED', editable: true, runtime_settings: {} }, () => {})
+    await act(async () => root.render(<GroupRuntimeSettingsDialog testId="env-run" groupName="G" onClose={() => {}} onSaved={() => {}} />))
+    await flush()
+    const dialog = document.querySelector('.group-run-settings-dialog') as HTMLElement
+    await openTab(dialog, 'Target & identity')
+    expect(dialog.querySelector('[data-override-path="base_url"]')).not.toBeNull()
+    expect(dialog.querySelector('[data-override-path="env"]')).toBeNull()
+    await openTab(dialog, 'Error Handling')
+    expect(dialog.querySelector('[data-testid="redaction-rules-editor"]')).toBeNull()
+  })
+
   it('names both pacing and kafka when a save edits both', async () => {
     let patchBody: PatchBody | undefined
     mockGroupView({ test_id: 'mixed-run', group: 'Orders', protocol: 'kafka', status: 'QUEUED', editable: true, runtime_settings: { pacing: { type: 'fixed_delay', delay_ms: 500 } } }, body => { patchBody = body })

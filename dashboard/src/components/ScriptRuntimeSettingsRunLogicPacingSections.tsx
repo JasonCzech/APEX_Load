@@ -1,4 +1,5 @@
 import { runtimeConfigFieldDisplayLabel } from '../types/generated/runtimeConfigCatalog'
+import './runtimeRateStages.css'
 import type { QuotaPacingConfig, ScriptConfig } from '../types/scripts'
 import { DraftTextInput } from './RuntimeDraftTextInput'
 import { RuntimeCountLimit } from './RuntimeCountLimit'
@@ -6,7 +7,7 @@ import { RuntimeSectionIcon } from './RuntimeSectionIcon'
 import SecondsFromMillisecondsInput from './SecondsFromMillisecondsInput'
 import { formatPacingTiming } from './runtimeTiming'
 import { scriptUsesWebSocketSteps } from './runtimeSettingsModel'
-import { canonicalPacingType, canonicalWorkloadModel, isOpenWorkloadModel } from './runtimeWorkspaceModel'
+import { RATE_STAGE_COLUMNS, canonicalPacingType, canonicalWorkloadModel, isOpenWorkloadModel } from './runtimeWorkspaceModel'
 import {
   formatRunBlockActions,
   getRuntimeProtocolCapabilities,
@@ -234,15 +235,20 @@ export function PacingRuntimeSection({ script, sectionIsActive, onSelectSection,
                       Add rate stage
                     </button>
                   </div>
+                  {(pacingConfig?.rate_stages || []).length > 0 && (
+                    <div className="pair-row runtime-rate-stage-row runtime-rate-stage-header" style={{ marginTop: 8 }} data-testid="pacing-rate-stage-columns">
+                      {RATE_STAGE_COLUMNS.map(column => <span key={column}>{column}</span>)}
+                    </div>
+                  )}
                   {(pacingConfig?.rate_stages || []).map((stage, stageIdx) => (
-                    <div key={`rate-stage-${stageIdx}`} className="pair-row" style={{ marginTop: 8 }}>
+                    <div key={`rate-stage-${stageIdx}`} className="pair-row runtime-rate-stage-row" style={{ marginTop: 8 }}>
                       <input
                         type="number"
                         min="1"
                         max="3600"
                         aria-label={`Rate stage ${stageIdx + 1} duration`}
                         value={stage.duration_seconds ?? ''}
-                        placeholder="30"
+                        placeholder="Duration (s)"
                         onChange={e => {
                           const nextStages = [...(pacingConfig?.rate_stages || [])]
                           nextStages[stageIdx] = {
@@ -284,6 +290,19 @@ export function PacingRuntimeSection({ script, sectionIsActive, onSelectSection,
                             ...stage,
                             end_tps: e.target.value === '' ? undefined : Math.max(0, Number(e.target.value) || 0),
                           }
+                          updatePacingConfig({ rate_stages: nextStages })
+                        }}
+                      />
+                      <input
+                        type="checkbox"
+                        aria-label={`Rate stage ${stageIdx + 1} warm-up`}
+                        checked={Boolean(stage.warmup)}
+                        onChange={e => {
+                          const nextStages = [...(pacingConfig?.rate_stages || [])]
+                          const nextStage = { ...stage }
+                          if (e.target.checked) nextStage.warmup = true
+                          else delete nextStage.warmup
+                          nextStages[stageIdx] = nextStage
                           updatePacingConfig({ rate_stages: nextStages })
                         }}
                       />

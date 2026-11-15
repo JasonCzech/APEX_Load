@@ -161,6 +161,17 @@ describe('canonicalRuntimeTaxonomy panel placement parity with the catalog', () 
     expect(mismatches).toEqual([])
   })
 
+  it.each(['kafka', 'jms', 'eventhubs', 'grpc', 'database', 'network', 'appium', 'java_http', 'websocket'])('places every %s field on its own section, so a jump to one opens that section', section => {
+    const fields = RUNTIME_CONFIG_FIELDS.filter(field => field.path.startsWith(`config.${section}.`))
+    expect(fields.length).toBeGreaterThan(0)
+    const misplaced = fields.flatMap(field => field.protocols.filter(protocol => protocol !== '*').flatMap(protocol => {
+      const location = getRuntimeFieldLocation(field.path, protocol, { webSocketSteps: true })
+      // A database driver and a network target render on Script configuration beside the base URL.
+      return location && (location.section === section || location.section === 'script_config') ? [] : [`${field.path} (${protocol}): ${location?.section ?? 'no panel'}`]
+    }))
+    expect(misplaced).toEqual([])
+  })
+
   it('opens a group pill on a panel holding the group fields without a pin', () => {
     for (const path of ['config.http.max_redirects', 'config.http.challenge_delay_ms', 'config.http.dns_cache', 'config.http.user_agent', 'config.http.traceparent']) {
       const group = getCanonicalGroupForPath(path)!

@@ -52,9 +52,11 @@ import TargetIdentityOverrideTab from './runtimeTabs/TargetIdentityOverrideTab'
 import ThinkTimeOverrideTab from './runtimeTabs/ThinkTimeOverrideTab'
 import { HTTP_CACHE_PATHS, type RuntimeOverrideTabContext } from './runtimeTabs/runtimeOverrideTabContext'
 import { protocolOverrideSectionGroups, renderProtocolOverrideFields } from './runtimeTabs/ProtocolOverrideTab'
-import { PROTOCOL_OVERRIDE_TAB_LABELS } from './runtime-settings/protocolOverrideFieldSpecs'
+import { PROTOCOL_OVERRIDE_TAB_LABELS, SCENARIO_BROWSER_SCRIPT_ONLY, type ProtocolOverrideFieldSpec } from './runtime-settings/protocolOverrideFieldSpecs'
+import MapOverrideEditor from './runtimeTabs/MapOverrideEditor'
+import RedactionRulesOverrideEditor from './runtimeTabs/RedactionRulesOverrideEditor'
 import { RUNTIME_CONFIG_FIELDS, runtimeConfigField } from '../types/generated/runtimeConfigCatalog'
-import { type RuntimeProtocolSectionKey } from '../types/runtimeSettings'
+import { type RedactionRule, type RuntimeProtocolSectionKey } from '../types/runtimeSettings'
 import { canonicalWorkloadModel } from './runtimeWorkspaceModel'
 import { baseUrlFieldLabel, formatScriptProtocolLabel, scriptHasLLMActions, type HTTPTransportTabId } from './scriptEditorRuntimeSettingsModel'
 import { CanonicalRuntimeGroupRail } from './runtime-settings/CanonicalRuntimeGroupRail'
@@ -155,6 +157,13 @@ export interface RuntimeSettingsGroupEditorProps {
    * placeholder, and a typed credential is flagged beside its field.
    */
   credentialReferencesOnly?: boolean
+  /**
+   * Offers the scenario environment variables (Target & identity) and
+   * redaction rules (Errors, logging & diagnostics). Off on a mount whose save
+   * cannot carry them (the run view's PATCH refuses both); a value set
+   * elsewhere is then only listed.
+   */
+  editsEnvAndRedaction?: boolean
   /**
    * Opens the group showing the first of these paths and focuses its control;
    * a new object asks again (a host pointing at a field it refused).
@@ -354,6 +363,13 @@ function pathUnder(path: string, root: string): boolean {
   return path === root || path.startsWith(`${root}.`)
 }
 
+/** The scenario environment variables, edited key by key (`env.NAME`); credential-named values are typed hidden. */
+const ENV_OVERRIDE_SPEC: ProtocolOverrideFieldSpec = { path: 'env', label: catalogLabel('env'), kind: 'map', credentialKeys: 'setting' }
+
+function plainRecord(value: unknown): Record<string, unknown> {
+  return value !== null && typeof value === 'object' && !Array.isArray(value) ? value as Record<string, unknown> : {}
+}
+
 const MULTI_GROUP_INHERITED_LABEL = 'Script or engine default'
 /** The rail's protocol badge on a mount whose groups run more than one protocol. */
 const MULTI_PROTOCOL_BADGE_LABEL = 'Multiple protocols'
@@ -391,6 +407,7 @@ export default function RuntimeSettingsGroupEditor({
   fieldErrors,
   initialView,
   credentialReferencesOnly = false,
+  editsEnvAndRedaction = true,
   focusRequest,
 }: RuntimeSettingsGroupEditorProps) {
   const [applyOpen, setApplyOpen] = useState(false)
@@ -1052,9 +1069,9 @@ export default function RuntimeSettingsGroupEditor({
     </AfterInlineFields>
   )
 
-  const protocolField = (path: string, label: string, control: ReactNode, wide?: boolean, onReset?: () => void, ownsChildren?: boolean) => {
+  const protocolField = (path: string, label: string, control: ReactNode, wide?: boolean, onReset?: () => void, ownsChildren?: boolean, alsoPaths?: string[]) => {
     if (ownsChildren) inlinePaths.addPrefix(path)
-    return field(path, label, control, wide, onReset)
+    return field(path, label, control, wide, onReset, alsoPaths)
   }
   const protocolTab = (section: RuntimeProtocolSectionKey | 'websocket', groupId: CanonicalRuntimeGroupId) => (
     <>
@@ -1096,6 +1113,7 @@ export default function RuntimeSettingsGroupEditor({
           scriptActions={focusGroup.scriptActions}
           scriptBaseURL={focusGroup.scriptConfig?.base_url}
           browserApplicable={browserApplicable}
+          clearCacheForNewUserShown={browserApplicable && !browserEmulationApplicable}
           effectiveHttp={effectiveHttp}
           inheritedHttp={inheritedHttp}
           effectiveSoap={effectiveSoap}
@@ -1114,6 +1132,15 @@ export default function RuntimeSettingsGroupEditor({
         </HttpTransportOverrideTab>
       ),
     }]
+  }
+  // The browser settings of a group the scenario editor leaves to the script, said where they would sit.
+  const browserScriptOnlyNote = (groupId: CanonicalRuntimeGroupId): ReactNode => {
+    const labels = SCENARIO_BROWSER_SCRIPT_ONLY
+      .filter(entry => RUNTIME_CONFIG_FIELDS.some(field => pathUnder(field.path, `config.${entry.prefix}`) && field.group === groupId && field.scopes.includes('scenario')))
+      .map(entry => entry.label)
+    if (labels.length === 0) return null
+    const list = labels.length === 1 ? labels[0] : `${labels.slice(0, -1).join(', ')} and ${labels[labels.length - 1]}`
+    return <p className="form-hint" data-testid={`browser-script-only-note-${groupId}`}>{`Browser ${list} ${labels.length === 1 && !labels[0].endsWith('s') ? 'is' : 'are'} edited on the script.`}</p>
   }
   // The Playwright browser's settings, in the group the catalog files each
   // under; a group with no browser control holds the sub-section only while
@@ -1147,6 +1174,17 @@ export default function RuntimeSettingsGroupEditor({
           webOriginLabel={webOriginLabel}
           originLabelFor={originLabelFor}
         >
+          {renderProtocolOverrideFields({
+            section: 'browser',
+            effectiveAt,
+            inheritedAt,
+            overridden,
+            overrideValue,
+            edit: update => commit(update(overrides[index])),
+            renderField: protocolField,
+            groupId,
+          })}
+          {browserScriptOnlyNote(groupId)}
           {panelOverrides('http_transport', groupId, ['browser_emulation'])}
         </HttpTransportOverrideTab>
       ),
@@ -1236,6 +1274,24 @@ export default function RuntimeSettingsGroupEditor({
           </TargetIdentityOverrideTab>
         ),
       },
+      ...(editsEnvAndRedaction ? [{
+        key: 'env',
+        heading: 'Environment variables',
+        // One field for the whole map: it reads as overridden while this layer lists any name, and its reset returns every name.
+        render: () => protocolField('env', ENV_OVERRIDE_SPEC.label, (
+          <>
+            <MapOverrideEditor
+              spec={ENV_OVERRIDE_SPEC}
+              effective={plainRecord(effectiveAt('env'))}
+              inherited={plainRecord(inheritedAt('env'))}
+              overridden={overridden}
+              setPath={(path, value) => commit(setOverrideField(overrides[index], path, value))}
+              resetPath={path => commit(resetOverrideField(overrides[index], path, { lowerMapKeys: mapPath => Object.keys(plainRecord(inheritedAt(mapPath))) }))}
+            />
+            <small className="form-hint">Names are case-sensitive. A credential value is stored as a project secret; removing an inherited variable runs it empty for this layer.</small>
+          </>
+        ), true, () => resetPaths(...envPaths), true, envPaths),
+      }] : []),
       ...browserPanel('target_identity'),
       ...protocolPanels('target_identity'),
     ],
@@ -1400,6 +1456,18 @@ export default function RuntimeSettingsGroupEditor({
           </ErrorsLoggingOverrideTab>
         ),
       },
+      ...(editsEnvAndRedaction ? [{
+        key: 'redaction_rules',
+        heading: 'Redaction rules',
+        render: () => field('redaction_rules', catalogLabel('redaction_rules'), (
+          <RedactionRulesOverrideEditor
+            effective={Array.isArray(effectiveAt('redaction_rules')) ? effectiveAt('redaction_rules') as RedactionRule[] : []}
+            inheritsRules={Array.isArray(inheritedAt('redaction_rules')) && (inheritedAt('redaction_rules') as RedactionRule[]).length > 0}
+            onRules={rules => commit(setOverrideField(overrides[index], 'redaction_rules', rules))}
+            onReset={() => resetPaths('redaction_rules')}
+          />
+        ), true),
+      }] : []),
       ...browserPanel('errors_logging_diagnostics'),
       ...protocolPanels('errors_logging_diagnostics'),
     ],

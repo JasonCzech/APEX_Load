@@ -77,6 +77,18 @@ describe('ScriptRuntimeSettingsView canonical pacing and exponential cap', () =>
     expect(latest?.config.pacing).toEqual({ type: 'TPS', tps: 5 })
   })
 
+  it('heads the rate stages with visible column labels and ticks warm-up on one stage only', () => {
+    const stages = [{ duration_seconds: 30, target_tps: 5 }, { duration_seconds: 60, target_tps: 10 }]
+    render(httpScript({ run_logic: { workload_model: 'open' }, pacing: { type: 'tps', tps: 5, rate_stages: stages } as ScriptDefinition['config']['pacing'] }), 'pacing')
+    const columns = container.querySelector('[data-testid="pacing-rate-stage-columns"]')!
+    expect(Array.from(columns.children).map(cell => cell.textContent)).toEqual(['Duration (s)', 'Target TPS', 'End TPS', 'Warm-up'])
+    const warmup = container.querySelector<HTMLInputElement>('input[aria-label="Rate stage 1 warm-up"]')!
+    act(() => warmup.click())
+    expect((latest?.config.pacing as { rate_stages?: unknown[] }).rate_stages).toEqual([{ duration_seconds: 30, target_tps: 5, warmup: true }, { duration_seconds: 60, target_tps: 10 }])
+    act(() => container.querySelector<HTMLInputElement>('input[aria-label="Rate stage 1 warm-up"]')!.click())
+    expect((latest?.config.pacing as { rate_stages?: unknown[] }).rate_stages).toEqual(stages)
+  })
+
   it('reads a stored "Gamma" arrival process as gamma and shows Burstiness', () => {
     render(httpScript({ run_logic: { workload_model: 'open' }, pacing: { type: 'tps', tps: 5, arrival_process: ' Gamma ' } as ScriptDefinition['config']['pacing'] }), 'pacing')
     expect(container.querySelector<HTMLSelectElement>('select[aria-label="Arrival process"]')!.value).toBe('gamma')

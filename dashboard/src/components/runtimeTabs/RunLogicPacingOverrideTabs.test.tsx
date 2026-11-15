@@ -21,6 +21,20 @@ describe('PacingOverrideTab', () => {
     expect(next.override_fields).not.toContain('pacing.burstiness')
   })
 
+  it('heads the rate stage table with visible column labels and writes a ticked warm-up on that stage only', () => {
+    const stages = [{ duration_seconds: 30, target_tps: 5 }, { duration_seconds: 60, target_tps: 10, end_tps: 20 }]
+    const layer = overrideTabContext()
+    harness.render(<PacingOverrideTab ctx={layer.ctx} effective={{ type: 'tps', tps: 5, rate_stages: stages }} inherited={{ type: 'tps', tps: 5, rate_stages: stages }} openWorkload usesLLMActions={false} />)
+    const columns = harness.container.querySelector('[data-testid="pacing-rate-stage-columns"]')!
+    expect(Array.from(columns.children).map(cell => cell.textContent)).toEqual(['Duration (s)', 'Target TPS', 'End TPS', 'Warm-up'])
+    const warmup = harness.container.querySelector<HTMLInputElement>('input[aria-label="Rate stage 2 warm-up"]')!
+    expect(warmup.checked).toBe(false)
+    act(() => warmup.click())
+    const next = layer.lastCommit()!
+    expect(next.override_fields).toContain('pacing.rate_stages')
+    expect(next.pacing?.rate_stages).toEqual([{ duration_seconds: 30, target_tps: 5 }, { duration_seconds: 60, target_tps: 10, end_tps: 20, warmup: true }])
+  })
+
   it('offers the LLM quota only where a member script runs LLM actions or a layer sets it', () => {
     const quotaFields = () => harness.container.querySelectorAll('[data-override-path^="pacing.quota"]').length
     harness.render(<PacingOverrideTab ctx={overrideTabContext().ctx} effective={{ type: 'none' }} inherited={{}} openWorkload={false} usesLLMActions={false} />)
