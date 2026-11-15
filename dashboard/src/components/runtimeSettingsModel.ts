@@ -133,6 +133,33 @@ function optionLabel(options: readonly { value: string; label: string }[], value
   return options.find(option => option.value === value)?.label ?? value.replace(/_/g, ' ')
 }
 
+/**
+ * The scenario review line for a pacing or think time section: the layer-0
+ * row's value when that row sets the section, else the inherited wording. A
+ * partial row that leaves the type to the script reads as the script's
+ * setting with overridden fields, never as "None".
+ */
+export function formatReviewTiming(
+  section: 'pacing' | 'think_time',
+  layers: Array<ScenarioRuntimeSettingsDraft | undefined>,
+  inherits: string,
+): string {
+  const source = runtimeSectionSource(section, layers)
+  if (source?.layer !== 0) return inherits
+  const value = effectiveRuntimeSection<unknown>(section, layers)
+  const scriptFallback = section === 'pacing' ? 'script pacing with overridden fields' : 'script think time with overridden fields'
+  if (section === 'think_time' && !source.whole) {
+    const thinkTime = value as RuntimeSettingsOverride['think_time']
+    if (thinkTime && !thinkTime.type && !thinkTime.ignore && thinkTime.distribution !== 'exponential') return scriptFallback
+  }
+  const text = section === 'pacing'
+    ? formatPacing(value as RuntimeSettingsOverride['pacing'])
+    : formatThinkTime(value as RuntimeSettingsOverride['think_time'])
+  if (text) return text
+  if (source.whole) return inherits
+  return scriptFallback
+}
+
 export function formatLogLevel(level?: string): string | null {
   return level ? optionLabel(LOG_LEVEL_OPTIONS, level) : null
 }

@@ -462,8 +462,9 @@ func validateExecutionPlanRuntimeOverrideApplies(overrides *RuntimeSettingsOverr
 		}
 		fields = appendImplicitCompactOverrideFields(normalized, overrides)
 	}
-	var common []string
-	for index, protocol := range []string{"http", "browser"} {
+	dryRunProtocols := []string{"http", "browser"}
+	added := make(map[string][]string, len(dryRunProtocols))
+	for _, protocol := range dryRunProtocols {
 		baseline := map[string]bool{}
 		for _, issue := range dsl.ValidateScriptIssues(executionPlanDryRunScript(protocol)) {
 			baseline[issue] = true
@@ -472,22 +473,119 @@ func validateExecutionPlanRuntimeOverrideApplies(overrides *RuntimeSettingsOverr
 		if err := applyRuntimeOverrides(script, cloneRuntimeSettings(overrides)); err != nil {
 			return fmt.Errorf("runtime_overrides cannot be applied: %w", err)
 		}
-		var added []string
 		for _, issue := range dsl.ValidateScriptIssues(script) {
 			if !baseline[issue] && !executionPlanIssueDependsOnScenario(issue, fields) {
-				added = append(added, issue)
+				added[protocol] = append(added[protocol], issue)
 			}
 		}
-		if index == 0 {
-			common = added
-			continue
-		}
-		common = slices.DeleteFunc(common, func(issue string) bool { return !slices.Contains(added, issue) })
 	}
-	if len(common) == 0 {
+	// An issue every dry run produces is the row's own. One only some dry runs
+	// produce is the row's own too when it names only sections the other dry
+	// runs never apply (applyRuntimeOverrides drops sections a protocol does
+	// not read): an invalid browser value can only surface on the browser dry
+	// run, yet it fails every browser group the entry runs.
+	var refused []string
+	for _, protocol := range dryRunProtocols {
+		for _, issue := range added[protocol] {
+			if slices.Contains(refused, issue) {
+				continue
+			}
+			ownIssue := true
+			for _, other := range dryRunProtocols {
+				if other == protocol || slices.Contains(added[other], issue) {
+					continue
+				}
+				if !executionPlanIssueSectionsUnreadBy(issue, other) || !executionPlanIssueNamesOnlyRowScalars(issue, overrides) {
+					ownIssue = false
+					break
+				}
+			}
+			if ownIssue {
+				refused = append(refused, issue)
+			}
+		}
+	}
+	if len(refused) == 0 {
 		return nil
 	}
-	return fmt.Errorf("runtime_overrides is invalid: %s", strings.Join(common, "; "))
+	return fmt.Errorf("runtime_overrides is invalid: %s", strings.Join(refused, "; "))
+}
+
+// executionPlanIssueNamesOnlyRowScalars reports an issue every config path of
+// which the row itself sets to a plain scalar. A path the row leaves out, sets
+// to an object or list (whose other members may come from the scenario or the
+// script), or sets to a {{...}} reference resolved only at run time is left to
+// the run.
+func executionPlanIssueNamesOnlyRowScalars(issue string, overrides *RuntimeSettingsOverride) bool {
+	named := executionPlanIssueConfigPath.FindAllString(issue, -1)
+	if len(named) == 0 || overrides == nil {
+		return false
+	}
+	raw, err := json.Marshal(overrides)
+	if err != nil {
+		return false
+	}
+	var row map[string]any
+	if json.Unmarshal(raw, &row) != nil {
+		return false
+	}
+	for _, path := range named {
+		parts := strings.Split(strings.TrimPrefix(path, "config."), ".")
+		if parts[0] == "browser" {
+			parts[0] = "browser_config"
+		}
+		var value any = row
+		for _, part := range parts {
+			key, index := part, -1
+			if open := strings.IndexByte(part, '['); open > 0 {
+				key = part[:open]
+				if n, convErr := strconv.Atoi(strings.TrimSuffix(part[open+1:], "]")); convErr == nil {
+					index = n
+				}
+			}
+			object, ok := value.(map[string]any)
+			if !ok {
+				return false
+			}
+			if value, ok = object[key]; !ok {
+				return false
+			}
+			if index >= 0 {
+				list, isList := value.([]any)
+				if !isList || index >= len(list) {
+					return false
+				}
+				value = list[index]
+			}
+		}
+		switch typed := value.(type) {
+		case string:
+			if strings.Contains(typed, "{{") {
+				return false
+			}
+		case bool, float64:
+		default:
+			return false
+		}
+	}
+	return true
+}
+
+// executionPlanIssueSectionsUnreadBy reports an issue that names config paths
+// only in shared transport sections protocol does not read, so a dry run of
+// protocol could never produce it.
+func executionPlanIssueSectionsUnreadBy(issue, protocol string) bool {
+	named := executionPlanIssueConfigPath.FindAllString(issue, -1)
+	if len(named) == 0 {
+		return false
+	}
+	for _, path := range named {
+		section := overrideFieldTopSection(strings.TrimPrefix(executionPlanIssueIndex.ReplaceAllString(path, ""), "config."))
+		if !slices.Contains(sharedTransportRuntimeOverrideSections, section) || runtimeTransportSectionRead(section, protocol) {
+			return false
+		}
+	}
+	return true
 }
 
 // executionPlanIssueDependsOnScenario reports a script issue that weighs one

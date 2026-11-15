@@ -52,7 +52,7 @@ import { buildRuntimeSettingsPayload } from './scenarioPayloadUtils'
 import RuntimeSettingsGroupEditor from './RuntimeSettingsGroupEditor'
 import { readImportedJavaVMParameters } from './scriptEditorImportModel'
 import GroupPlacementEditor from './GroupPlacementEditor'
-import { ALL_RUNTIME_SECTION_PROTOCOLS, effectiveRuntimeSection, formatPacing, formatThinkTime, formatReviewErrorHandling, resolveRuntimeOverrideFields, runtimeBrowserSettings, runtimeOverrideRowFromDraft, runtimeSectionSource, scriptUsesWebSocketSteps } from './runtimeSettingsModel'
+import { ALL_RUNTIME_SECTION_PROTOCOLS, effectiveRuntimeSection, formatReviewErrorHandling, formatReviewTiming, resolveRuntimeOverrideFields, runtimeBrowserSettings, runtimeOverrideRowFromDraft, scriptUsesWebSocketSteps } from './runtimeSettingsModel'
 import { applyEffectiveRuntimeSettingsToGroupsWithReport, type RuntimeApplyReport } from './runtimeSettingsApply'
 import { INHERIT_SCRIPT_VALUE } from './runtime-settings/inheritedScriptValueState'
 import { adaptScenarioShapeDefaults, availableScenarioModelFamilies, BROWSER_DEFAULT_GROUP_VUSERS, DEFAULT_GROUP_VUSERS, shapeFamilyFor, type ScenarioModelFamilyId,buildClosedVUserPlan, buildScenarioModelPreview, buildScenarioShapeCatalog, buildShapeStages, buildSteppedRampPlan, formatModelTimeLabel, getScenarioShapePreset, isGuidedClosedVUserOwned, MAX_STEPPED_RAMP_STEPS, remapClosedRampDownHistory, remapGoalDrivenIndexedState, ScenarioModelPreview, ScenarioSeed, ScenarioShapePreset, ScenarioSourceMode, ScenarioWizardStep, shapeStageStrategyFor, validateStageTimeline } from './scenarioWizardUtils'
@@ -364,22 +364,6 @@ function scenarioSeedFromPreset(preset: ScenarioShapePreset): ScenarioSeed {
  * resolver (each partial layer contributes only the paths it lists, laid over the layers below),
  * or `inherits` when the top layer lists nothing inside it.
  */
-function formatReviewTiming(
-  section: 'pacing' | 'think_time',
-  layers: Array<ScenarioRuntimeSettingsDraft | undefined>,
-  inherits: string,
-): string {
-  const source = runtimeSectionSource(section, layers)
-  if (source?.layer !== 0) return inherits
-  const value = effectiveRuntimeSection<unknown>(section, layers)
-  const text = section === 'pacing'
-    ? formatPacing(value as RuntimeSettingsOverride['pacing'])
-    : formatThinkTime(value as RuntimeSettingsOverride['think_time'])
-  if (text) return text
-  if (source.whole) return inherits
-  return section === 'pacing' ? 'script pacing with overridden fields' : 'script think time with overridden fields'
-}
-
 function scenarioSeedFromForm(form: ScenarioFormState): ScenarioSeed {
   return {
     duration: form.duration,

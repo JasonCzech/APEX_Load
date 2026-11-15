@@ -37,6 +37,10 @@ func TestValidateExecutionPlanRefusesRowsTheRunCannotApply(t *testing.T) {
 		// path, is the row's own: the scenario cannot clear it.
 		{`{"run_logic":{"termination_mode":"bogus"},"override_fields":["run_logic.termination_mode"]}`, "termination_mode must be duration or iterations"},
 		{`{"run_logic":{"termination_mode":"bogus"},"override_fields":["run_logic"]}`, "termination_mode must be duration or iterations"},
+		// A browser value only the browser dry run applies (the http dry run
+		// drops the section) still fails every browser group the entry runs.
+		{`{"browser_config":{"engine":"firefox"}}`, "config.browser.engine"},
+		{`{"browser_config":{"engine":"firefox"},"override_fields":["browser.engine"]}`, "config.browser.engine"},
 	}
 	for _, tc := range refused {
 		status, message := validateExecutionPlanRawRow(t, tc.row)

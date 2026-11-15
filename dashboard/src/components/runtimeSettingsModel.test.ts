@@ -40,6 +40,7 @@ import {
   runtimeBrowserSettings,
   resolveRuntimeOverrideFields,
   runtimeDraftFromOverride,
+  formatReviewTiming,
   runtimeOverrideFromScriptConfig,
   setOverrideField,
   effectiveRuntimeSection,
@@ -268,6 +269,14 @@ describe('runtimeSettingsModel', () => {
     expect(formatPacing({ type: 'random_interval', min_interval_ms: 500, max_interval_ms: 900 })).toBe('Random interval · 500–900 ms')
     expect(formatPacing({ type: 'tps', tps: 50 })).toBe('Target TPS · 50')
     expect(formatPacing(undefined)).toBeNull()
+  })
+
+  it('reviews a partial think time row that leaves the type to the script as the script setting', () => {
+    const partial = runtimeDraftFromOverride({ think_time: { mean_ms: 1500 }, override_fields: ['think_time.mean_ms'] } as PartialRuntimeSettingsOverride)
+    expect(formatReviewTiming('think_time', [partial], 'inherits script')).toBe('script think time with overridden fields')
+    const typed = runtimeDraftFromOverride({ think_time: { type: 'fixed', mean_ms: 1500 }, override_fields: ['think_time.type', 'think_time.mean_ms'] } as PartialRuntimeSettingsOverride)
+    expect(formatReviewTiming('think_time', [typed], 'inherits script')).toBe('Fixed · 1500 ms (1.5 s)')
+    expect(formatReviewTiming('think_time', [undefined], 'inherits script')).toBe('inherits script')
   })
 
   it('formats think time, auto-transactions, and error handling', () => {
