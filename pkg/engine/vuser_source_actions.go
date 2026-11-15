@@ -1725,17 +1725,23 @@ func (vu *VUser) handleSourceParameterAction(function string, action dsl.Action)
 		if len(args) >= 2 {
 			// Like LoadRunner, the format applies to resolved values, so a
 			// precision (%.Ns) slices the value rather than its template text.
-			// The result is not interpolated again: resolved bytes that look
-			// like a template stay as they are.
-			format := vu.interpolate(values[1])
-			inputs := []string{format}
+			// The specs come from the authored format: its parameters resolve
+			// only inside the literal text between specs, so a resolved '%'
+			// (a URL-encoded value) never consumes an argument. Nothing is
+			// interpolated again: resolved bytes that look like a template
+			// stay as they are.
+			inputs := make([]string, 0, len(values))
 			formatted := make([]any, 0, len(values)-2)
 			for _, arg := range values[2:] {
 				resolved := vu.interpolate(arg)
 				inputs = append(inputs, resolved)
 				formatted = append(formatted, resolved)
 			}
-			rendered := renderPrintfLikeMessage(format, formatted)
+			rendered := renderPrintfLikeSegments(values[1], formatted, func(text string) string {
+				resolved := vu.interpolate(text)
+				inputs = append(inputs, resolved)
+				return resolved
+			})
 			// Register the result before the variable can reach evidence: a
 			// slice of a secret-store value is not one of the spellings the
 			// matcher derives.

@@ -988,8 +988,12 @@ func TestRuntimeOverrideCredentialsMatchControllerLeafInventory(t *testing.T) {
 		for _, value := range []string{typed, "https://ops:" + typed + "@leaf.example.test/"} {
 			overrides, err := parseRuntimeOverridesJSON(runtimeLeafRow(path, value))
 			if err != nil {
-				// The controller seals every inventoried leaf for a run, so
-				// the CLI must list it, never refuse it.
+				// apexctl sends run overrides only (apexctl run), and for a
+				// run the controller seals a typed value at every inventoried
+				// leaf; the refusal of typed credentials applies to execution
+				// plan overrides alone, which the CLI never builds. So the CLI
+				// must list such a value, never refuse it. A CLI path that
+				// builds plan overrides needs its own parity test.
 				t.Errorf("%s (%s) = %q: refused instead of listed: %v", path, class, value, err)
 				continue
 			}

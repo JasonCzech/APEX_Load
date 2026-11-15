@@ -159,14 +159,29 @@ func TestUnredactedDebugHidesWSSecurityPasswordDigestFromSecretPassword(t *testi
 	for _, source := range []struct {
 		name     string
 		password string
+		saved    string
 		visible  bool
-	}{{name: "secret", password: "{{secret.pw}}"}, {name: "literal", password: "literal-wsse-pw-6632", visible: true}} {
+		// derivedOnly checks only that no visible digest derives from the
+		// secret-store value: a variable assigned from {{secret.*}} is an
+		// origin the adapter does not flag, so the debugger's digest
+		// recompute is what must hide it.
+		derivedOnly bool
+	}{
+		{name: "secret", password: "{{secret.pw}}"},
+		{name: "literal", password: "literal-wsse-pw-6632", visible: true},
+		{name: "secret-variable", password: "{{var.pw}}", saved: "{{secret.pw}}", derivedOnly: true},
+	} {
 		t.Run(source.name, func(t *testing.T) {
+			actions := []dsl.Action{{Name: "Call", Type: "soap", Target: "/svc", Body: `<soapenv:Envelope xmlns:soapenv="http://schemas.xmlsoap.org/soap/envelope/"><soapenv:Header/><soapenv:Body><ping/></soapenv:Body></soapenv:Envelope>`}}
+			if source.saved != "" {
+				save := dsl.Action{Name: "SavePW", Type: "source_parameter", Params: map[string]any{"function": "lr_save_string", "args": []any{source.saved, "pw"}}}
+				actions = append([]dsl.Action{save}, actions...)
+			}
 			script := setRunEvidenceRedaction(&dsl.Script{
 				Name: "wsse", Protocol: scopeSOAPProtocol,
 				Config: dsl.ScriptConfig{BaseURL: server.URL, ErrorHandling: dsl.ErrorHandlingConfig{ContinueOnError: dsl.ContinueOnErrorValue(true)},
 					SOAP: dsl.SOAPConfig{WSSecurity: &dsl.SOAPWSSecurityConfig{UsernameToken: &dsl.SOAPUsernameTokenConfig{Username: "svc-user", Password: source.password, PasswordType: "digest"}}}},
-				Actions: []dsl.Action{{Name: "Call", Type: "soap", Target: "/svc", Body: `<soapenv:Envelope xmlns:soapenv="http://schemas.xmlsoap.org/soap/envelope/"><soapenv:Header/><soapenv:Body><ping/></soapenv:Body></soapenv:Envelope>`}},
+				Actions: actions,
 			}, false)
 			report, err := ReplayScript(context.Background(), script, unredactedDebugReplayOptions("wsse-"+source.name, secret))
 			if err != nil {
@@ -184,6 +199,12 @@ func TestUnredactedDebugHidesWSSecurityPasswordDigestFromSecretPassword(t *testi
 					i = 0
 				}
 				t.Fatalf("debug report carries no PasswordDigest element: %s", text[i:min(len(text), i+900)])
+			}
+			if derived := visibleWSSEDigestsDerivedFrom(text, secret); len(derived) > 0 {
+				t.Fatalf("debug report published a digest of the secret-store value: %v", derived)
+			}
+			if source.derivedOnly {
+				return
 			}
 			for _, match := range matches {
 				visible := match[1] != "" && match[1] != redactedPayloadValue

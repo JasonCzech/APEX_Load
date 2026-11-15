@@ -64,6 +64,32 @@ func wsseTestDigest(nonce, created, password string) string {
 	return base64.StdEncoding.EncodeToString(sum[:])
 }
 
+// visibleWSSEDigestsDerivedFrom lists the PasswordDigest values in evidence
+// text that are still visible and were computed from password with the Nonce
+// and Created beside them. JSON-escaped markup is read as markup.
+func visibleWSSEDigestsDerivedFrom(text, password string) []string {
+	text = strings.ReplaceAll(jsonMarkupUnescaper.Replace(text), `\"`, `"`)
+	var derived []string
+	for _, match := range wsseDigestPasswordPattern.FindAllStringSubmatchIndex(text, -1) {
+		digest := strings.TrimSpace(text[match[4]:match[5]])
+		if digest == "" || digest == redactedPayloadValue {
+			continue
+		}
+		window := wsseTokenWindow(text, match[0], match[1])
+		nonce, created := "", ""
+		if found := wsseNoncePattern.FindStringSubmatch(text[window.start:window.end]); found != nil {
+			nonce = strings.TrimSpace(found[2])
+		}
+		if found := wsseCreatedPattern.FindStringSubmatch(text[window.start:window.end]); found != nil {
+			created = strings.TrimSpace(found[1])
+		}
+		if digest == wsseTestDigest(nonce, created, password) {
+			derived = append(derived, digest)
+		}
+	}
+	return derived
+}
+
 // The engine recompute masks a digest (and its nonce) derived from a
 // registered value, keeps Created and any digest not derived from one, and
 // fails closed on a cut-off element, on a matcher too large to check and on a

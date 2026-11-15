@@ -51,3 +51,30 @@ func TestWebParameterHelpers(t *testing.T) {
 		t.Fatalf("an unparseable date must be left unchanged, got %q", got)
 	}
 }
+
+// The format's specs come from the authored text: a parameter in the format
+// that resolves to a value containing '%' (a URL-encoded correlated value) is
+// literal text and never consumes an argument, while precision still slices
+// the resolved argument and resolved argument bytes that look like a template
+// are not resolved again.
+func TestParamSprintfSpecsComeFromTheAuthoredFormat(t *testing.T) {
+	for _, tc := range []struct {
+		name, format string
+		args         []any
+		want         string
+	}{
+		{"encoded value in the format", "/a?x={{var.enc}}&id=%s", []any{"{{var.id}}"}, "/a?x=a%2Fb&id=42"},
+		{"encoded value as an argument", "/a?x=%s&id=%s", []any{"{{var.enc}}", "{{var.id}}"}, "/a?x=a%2Fb&id=42"},
+		{"precision slices the resolved value", "id=%.4s;%%", []any{"{{var.long}}"}, "id=ABCD;%"},
+		{"resolved template text stays literal", "v=%s", []any{"{{var.tmpl}}"}, "v={{var.id}}"},
+	} {
+		t.Run(tc.name, func(t *testing.T) {
+			vu := &VUser{Variables: map[string]string{"enc": "a%2Fb", "id": "42", "long": "ABCDEFGH", "tmpl": "{{var.id}}"}}
+			args := append([]any{"Out", tc.format}, tc.args...)
+			vu.handleSourceParameterAction("lr_param_sprintf", sourceParameterAction("lr_param_sprintf", args...))
+			if got := vu.Variables["out"]; got != tc.want {
+				t.Fatalf("Out = %q, want %q", got, tc.want)
+			}
+		})
+	}
+}
