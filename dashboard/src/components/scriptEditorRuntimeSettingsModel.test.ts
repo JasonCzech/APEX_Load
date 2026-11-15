@@ -156,7 +156,15 @@ describe('scriptEditorRuntimeSettingsModel', () => {
 
     const summary = buildScriptRuntimeSummary({ config: runtimeConfig() })
     expect(summary.runLogicLabel).toBe('0 shared iterations')
-    expect(summary.thinkTimeLabel).toBe('fixed / 0s')
+    // A fixed type with no mean still reads like every other summary, in milliseconds.
+    expect(summary.thinkTimeLabel).toBe('Fixed · 0 ms × 1')
+    expect(buildScriptRuntimeSummary({ config: { base_url: '' } }).thinkTimeLabel).toBe('No think-time delay')
+  })
+
+  it('words think time and log level as the other summaries do', () => {
+    const summary = buildScriptRuntimeSummary({ config: { base_url: '', think_time: { type: 'gaussian', mean_ms: 3000 }, log: { level: 'extended' } } })
+    expect(summary).toMatchObject({ thinkTimeLabel: 'Gaussian · 3000 ms (3 s) × 1', logLevelLabel: 'Extended' })
+    expect(buildScriptRuntimeSummary({ config: { base_url: '' } }).logLevelLabel).toBe('Standard')
   })
 
   it('summarizes the proxy mode the engine applies when only a proxy URL is set', () => {
@@ -168,7 +176,8 @@ describe('scriptEditorRuntimeSettingsModel', () => {
   it('summarizes recorded think time without a meaningless zero duration', () => {
     const config = runtimeConfig()
     config.think_time = { type: 'recorded', mean_ms: 0, multiplier: 1 }
-    expect(buildScriptRuntimeSummary({ config }).thinkTimeLabel).toBe('Replay recorded think time')
+    // Worded as the Runtime settings view's context details word it on the same screen.
+    expect(buildScriptRuntimeSummary({ config }).thinkTimeLabel).toBe('Recorded action delays × 1')
   })
 
   it('normalizes protocol defaults without overwriting explicit false and zero settings', () => {
