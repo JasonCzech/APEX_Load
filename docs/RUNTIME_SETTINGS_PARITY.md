@@ -337,23 +337,20 @@ refuses the flags, naming `apexctl run --api`, without repeating their value.
 The other controller-only run flags (`--telemetry-policy`, `--browser-policy`,
 `--journey-policy`) follow the same rule.
 
-### apexctl console text is shape-scrubbed in both modes
+### apexctl console text follows the run evidence setting
 
-`config.log.redact_run_evidence` governs run evidence: the logs, snapshots,
-failure samples, reports and archives the engine writes follow it exactly. Text
-apexctl writes itself passes through the generic shape scrubber last, whatever
-the setting says: error and warning lines, the `Starting test` line,
-`apexctl script validate` and `apexctl script explain` output, `apexctl ci run`
-error messages, and the suite and script names in apexctl's JUnit report. In
-both modes a credential `key=value` pair, URL userinfo or query credential, JWT
-or high-entropy token in that text shows as `[REDACTED]`, whatever its source.
+`config.log.redact_run_evidence` governs the text apexctl prints itself the
+same way it governs run evidence: error and warning lines, the `Starting test`
+line, `apexctl script validate` and `apexctl script explain` output,
+`apexctl ci run` error messages, and the suite and script names in apexctl's
+JUnit report. In both modes a credential `key=value` pair, URL userinfo or a
+query credential in that text shows as `[REDACTED]`, as in run evidence text.
 With the setting on, exact script literals and credential-like `--env` values
-are also hidden wherever they appear. With it off, such a value printed bare
-(not in one of those shapes) is shown, unless the value itself is a JWT or a
-high-entropy token, which the shape pass still hides. As everywhere,
-secret-store values are always hidden. This text lands in
-shared CI logs and mixes script content with controller and transport error
-text that is not script-authored, so apexctl keeps the stricter pass for it.
+are also hidden wherever they appear, and so is any JWT or high-entropy token.
+With it off, such a value printed bare is shown as written. As everywhere,
+secret-store values are always hidden, and so are runtime override credentials. When
+apexctl has no parsed script to read the setting from (the script file is not
+valid JSON, for example), it keeps the full scrub.
 
 ### Run logic blocks are edited in the script
 

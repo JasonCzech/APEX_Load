@@ -96,6 +96,12 @@ type RedactionConfig struct {
 	// content keeps the full scrubber. Derived layers inherit it through
 	// cloneRedactionPolicy and the runtimeParent chain.
 	authoredEvidenceVisible bool
+	// consoleShapesVisible marks a config apexctl built for a script that
+	// leaves config.log.redact_run_evidence off: the text apexctl prints
+	// itself then skips the generic shape pass (see ConsoleTextShapeScrubbing).
+	// The engine never reads it, so run evidence keeps its own rules. Derived
+	// layers inherit it like authoredEvidenceVisible.
+	consoleShapesVisible bool
 }
 
 type dynamicSecretRegistry struct {
@@ -632,6 +638,7 @@ func cloneRedactionPolicy(config *RedactionConfig) *RedactionConfig {
 		detached.compiled = append([]payloadReplacement(nil), config.compiled...)
 		detached.dynamic = config.findDynamicRegistry()
 		detached.authoredEvidenceVisible = !config.scrubsAuthoredEvidence()
+		detached.consoleShapesVisible = !config.ConsoleTextShapeScrubbing()
 	}
 	return detached
 }
@@ -649,6 +656,43 @@ func (c *RedactionConfig) scrubsAuthoredEvidence() bool {
 		c = c.runtimeParent
 	}
 	return true
+}
+
+// ConsoleTextShapeScrubbing reports whether text apexctl prints itself (error
+// and warning lines, script validate/explain output, JUnit names) takes the
+// generic shape pass. It is true unless the config, or a layer it was derived
+// from, was built for a script that leaves config.log.redact_run_evidence off,
+// so a nil config or one built without a script keeps the full scrub.
+func (c *RedactionConfig) ConsoleTextShapeScrubbing() bool {
+	for depth := 0; c != nil && depth < maxRuntimeSecretRedactionLayers; depth++ {
+		if c.consoleShapesVisible {
+			return false
+		}
+		c = c.runtimeParent
+	}
+	return true
+}
+
+// WithConsoleTextShapeScrubbing applies a script's
+// config.log.redact_run_evidence setting to apexctl's console text. With the
+// setting on the config is returned unchanged; with it off a detached copy is
+// marked so ConsoleTextShapeScrubbing reports false (a nil config, which has
+// no rules, becomes an empty config carrying the mark). Exact value matching
+// (secret-store values, runtime override credentials, and script literals
+// when the setting is on) is unchanged.
+func WithConsoleTextShapeScrubbing(config *RedactionConfig, redactRunEvidence bool) *RedactionConfig {
+	if redactRunEvidence || !config.ConsoleTextShapeScrubbing() {
+		return config
+	}
+	if config == nil {
+		return &RedactionConfig{consoleShapesVisible: true}
+	}
+	detached := &RedactionConfig{}
+	*detached = *config
+	detached.Rules = append([]RedactionRule(nil), config.Rules...)
+	detached.compiled = append([]payloadReplacement(nil), config.compiled...)
+	detached.consoleShapesVisible = true
+	return detached
 }
 
 // withAuthoredEvidenceScrubbing applies the script's config.log.redact_run_evidence
@@ -916,6 +960,7 @@ func attachRuntimeSecretRedaction(config, runtime *RedactionConfig) *RedactionCo
 	}
 	detached := &RedactionConfig{
 		authoredEvidenceVisible:    !config.scrubsAuthoredEvidence(),
+		consoleShapesVisible:       !config.ConsoleTextShapeScrubbing(),
 		Rules:                      append([]RedactionRule(nil), config.Rules...),
 		compiled:                   append([]payloadReplacement(nil), config.compiled...),
 		secretReplacers:            runtime.secretReplacers,
