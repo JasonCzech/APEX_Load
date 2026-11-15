@@ -12,6 +12,7 @@ import { effectiveNetworkSimulationMode } from './runtimeTabs/networkProfileMode
 import { CredentialField, KeyValueMapField, SelectField, UnsupportedStoredValue } from './RuntimeConfigFieldControls'
 import { jmsProviderForProtocol } from './scriptEditorHelpers'
 import { JMS_MESSAGE_VPN_HELP } from './runtime-settings/protocolOverrideFieldSpecs'
+import { SOAP_PASSWORD_TYPE_OPTIONS } from './runtime-settings/scenarioOverrideOptions'
 import {
   formatDFEChain,
   formatKeyValueLines,
@@ -233,8 +234,7 @@ export function SoapRuntimeSection({ script, sectionIsActive, onSelectSection, o
               <label data-catalog-path="config.soap.ws_security.username_token.password_type">
                 <span>{runtimeConfigFieldDisplayLabel('config.soap.ws_security.username_token.password_type')}</span>
                 <select value={token?.password_type || 'text'} onChange={e => updateTokenField('password_type', e.target.value)}>
-                  <option value="text">text</option>
-                  <option value="digest">digest</option>
+                  {SOAP_PASSWORD_TYPE_OPTIONS.map(option => <option key={option.value} value={option.value}>{option.label}</option>)}
                 </select>
               </label>
               <div className="runtime-checkbox-list">

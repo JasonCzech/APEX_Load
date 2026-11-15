@@ -15,6 +15,7 @@ import {
   thinkTimeUsesStdDeviation,
 } from './thinkTimeConfig'
 import { type RuntimeSettingsSectionProps } from './ScriptRuntimeSettingsProtocolSections'
+import { THINK_TIME_TYPE_OPTIONS } from './runtime-settings/scenarioOverrideOptions'
 
 // The DSL think-time type carries every field this editor sets (distribution included).
 type ExtendedThinkTimeConfig = NonNullable<ScriptConfig['think_time']>
@@ -115,12 +116,8 @@ export function ThinkTimeRuntimeSection({ script, sectionIsActive, onSelectSecti
                   'config.think_time',
                   buildThinkTimeConfigForType(script.config.think_time, e.target.value),
                 )}>
-                <option value="fixed">Fixed</option>
-                <option value="recorded">Replay think time as recorded</option>
-                <option value="random_percentage">Random percentage of recorded think time</option>
-                <option value="gaussian">Gaussian (normal)</option>
-                <option value="uniform">Uniform (random)</option>
-                <option value="exponential">Exponential</option>
+                {/* None is the Enable think time checkbox above, not a mode. */}
+                {THINK_TIME_TYPE_OPTIONS.filter(option => option.value !== 'none').map(option => <option key={option.value} value={option.value}>{option.label}</option>)}
               </select>
             </label>
             {thinkTimeType === 'random_percentage' && <ThinkTimePercentageInputs value={script.config.think_time} onChange={updateThinkTime} />}

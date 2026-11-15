@@ -581,7 +581,7 @@ describe('ScriptRuntimeSettingsView Java Vuser settings', () => {
       )
     })
 
-    expect(container.textContent).toContain('Target iteration rate (TPS)')
+    expect(container.querySelector<HTMLSelectElement>('[data-catalog-path="config.pacing.type"] select')?.selectedOptions[0]?.textContent).toBe('Target TPS')
     expect(container.textContent).toContain('Target iterations per second')
     expect(container.querySelector<HTMLInputElement>('[data-runtime-section="pacing"] input[type="number"]')?.value).toBe('12.5')
   })

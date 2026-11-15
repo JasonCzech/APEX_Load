@@ -10,6 +10,7 @@ import { DraftTextInput } from './RuntimeDraftTextInput'
 import { RuntimeSectionIcon } from './RuntimeSectionIcon'
 import { defaultValueLabel } from './runtime-settings/runtimeEffectiveDefaults'
 import { DurationHint, RuntimeUnitHint } from './MillisecondsInput'
+import { LOG_LEVEL_OPTIONS, RETRY_BACKOFF_OPTIONS } from './runtime-settings/scenarioOverrideOptions'
 import { isExchangeCaptureApplicable } from './runtimeSettingsModel'
 import { ENGINE_RETRY_DELAY_MS, formatMillisecondsAsSecondsValue } from './runtimeTiming'
 import {
@@ -350,9 +351,7 @@ export function ErrorHandlingRuntimeSection({ script, sectionIsActive, onSelectS
                   <span>{runtimeConfigFieldDisplayLabel('config.error_handling.retry_backoff')}</span>
                   <select value={script.config.error_handling?.retry_backoff || 'fixed'}
                     onChange={e => updateField('config.error_handling', { ...script.config.error_handling, retry_backoff: e.target.value })}>
-                    <option value="fixed">Fixed</option>
-                    <option value="exponential">Exponential</option>
-                    <option value="retry_after">Retry-After</option>
+                    {RETRY_BACKOFF_OPTIONS.map(option => <option key={option.value} value={option.value}>{option.label}</option>)}
                   </select>
                 </label>
               </>
@@ -504,9 +503,7 @@ export function LoggingRuntimeSection({ script, sectionIsActive, onSelectSection
               <span>{runtimeConfigFieldDisplayLabel('config.log.level')}</span>
               <select value={script.config.log?.level || 'standard'}
                 onChange={e => updateField('config.log', { ...script.config.log, level: e.target.value })}>
-                <option value="disabled">Disabled</option>
-                <option value="standard">Standard</option>
-                <option value="extended">Extended (verbose)</option>
+                {LOG_LEVEL_OPTIONS.map(option => <option key={option.value} value={option.value}>{option.label}</option>)}
               </select>
             </label>
             <label data-catalog-path="config.log.error_buffer_bytes"><span>{runtimeConfigFieldDisplayLabel('config.log.error_buffer_bytes')}</span><input type="number" min={0} max={1048576} value={script.config.log?.error_buffer_bytes ?? ''} placeholder="102400 by default" onChange={e => updateField('config.log', { ...script.config.log, error_buffer_bytes: e.target.value === '' ? undefined : Number(e.target.value) })} /><RuntimeUnitHint path="config.log.error_buffer_bytes" value={script.config.log?.error_buffer_bytes} /></label>

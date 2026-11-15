@@ -7,6 +7,7 @@ import { afterEach, beforeEach, describe, expect, it, vi } from 'vitest'
 import type { HTTPTransportTabId, RuntimeSettingsSectionId } from './scriptEditorRuntimeSettingsModel'
 import type { ScriptDefinition } from '../types/scripts'
 import { ScriptRuntimeSettingsView } from './ScriptRuntimeSettingsView'
+import { runtimeSelectOptionLabel } from './runtime-settings/scenarioOverrideOptions'
 
 ;(globalThis as typeof globalThis & { IS_REACT_ACT_ENVIRONMENT?: boolean }).IS_REACT_ACT_ENVIRONMENT = true
 
@@ -203,6 +204,38 @@ describe('ScriptRuntimeSettingsView runtime semantics', () => {
     expect(help?.textContent).toContain('Minimum delay (ms) must not exceed this value')
     expect(help?.textContent).not.toContain('(s) must not exceed')
     expect(Array.from(container.querySelectorAll('label span')).some(span => span.textContent === 'Max (s)')).toBe(false)
+  })
+
+  it('names every select value with the shared option label the other surfaces use', () => {
+    const mismatches: string[] = []
+    let checked = 0
+    const collect = () => {
+      container.querySelectorAll<HTMLSelectElement>('[data-catalog-path] select').forEach(select => {
+        const path = select.closest('[data-catalog-path]')?.getAttribute('data-catalog-path') ?? ''
+        Array.from(select.options).forEach(option => {
+          const shared = option.value ? runtimeSelectOptionLabel(path, option.value) : undefined
+          if (shared === undefined) return
+          checked++
+          if (option.textContent !== shared) mismatches.push(`${path}=${option.value}: "${option.textContent}" vs "${shared}"`)
+        })
+      })
+    }
+    const cases: Array<[ScriptDefinition, RuntimeSettingsSectionId, HTTPTransportTabId?]> = [
+      [httpScript({ think_time: { type: 'gaussian', mean_ms: 1000 } }), 'think'],
+      [httpScript({ pacing: { type: 'fixed_delay', delay_ms: 1000 } }), 'pacing'],
+      [httpScript({}), 'runlogic'],
+      [httpScript({ error_handling: { max_retries: 2 } }), 'errors'],
+      [httpScript({}), 'log'],
+      [{ ...httpScript({}), protocol: 'browser' }, 'http', 'browser'],
+    ]
+    for (const [script, section, tab] of cases) {
+      act(() => root.unmount())
+      root = createRoot(container)
+      render(script, section, tab)
+      collect()
+    }
+    expect(checked).toBeGreaterThan(20)
+    expect(mismatches).toEqual([])
   })
 
   it('stores the streaming buffer as a whole number of seconds within the catalog bounds', () => {
