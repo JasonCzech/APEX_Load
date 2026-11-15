@@ -24,17 +24,17 @@ const scenarioAuthoringTagPrefix = "scenario-authoring-v1:"
 // document can be edited and sent back as a scenario update. Array position is
 // the group order; joined script names and protocols are display context.
 type ScenarioAuthoringGroup struct {
-	Name                         string                       `json:"name"`
-	ScriptID                     string                       `json:"script_id"`
-	Role                         string                       `json:"role,omitempty"`
-	VUsers                       int                          `json:"vusers"`
-	RampUp                       string                       `json:"ramp_up,omitempty"`
-	RampDown                     string                       `json:"ramp_down,omitempty"`
-	StartOffset                  string                       `json:"start_offset,omitempty"`
-	Stages                       []storage.LoadStage          `json:"stages,omitempty"`
-	Iterations                   *int                         `json:"iterations,omitempty"`
-	Initialization               string                       `json:"initialization,omitempty"`
-	RuntimeSettings              *RuntimeSettingsOverride     `json:"runtime_settings,omitempty"`
+	Name                         string                        `json:"name"`
+	ScriptID                     string                        `json:"script_id"`
+	Role                         string                        `json:"role,omitempty"`
+	VUsers                       int                           `json:"vusers"`
+	RampUp                       string                        `json:"ramp_up,omitempty"`
+	RampDown                     string                        `json:"ramp_down,omitempty"`
+	StartOffset                  string                        `json:"start_offset,omitempty"`
+	Stages                       []storage.LoadStage           `json:"stages,omitempty"`
+	Iterations                   *int                          `json:"iterations,omitempty"`
+	Initialization               string                        `json:"initialization,omitempty"`
+	RuntimeSettings              *RuntimeSettingsOverride      `json:"runtime_settings,omitempty"`
 	Assignment                   *GeneratorAssignmentSettings  `json:"assignment,omitempty"`
 	TransactionResponseTimeSLAMs *float64                      `json:"transaction_response_time_sla_ms,omitempty"`
 	ParameterOverrides           map[string]dsl.ParameterPatch `json:"parameter_overrides,omitempty"`

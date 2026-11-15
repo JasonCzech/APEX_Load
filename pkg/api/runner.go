@@ -649,16 +649,16 @@ type ManagedTest struct {
 	FolderID              *string                           `json:"folder_id,omitempty"`
 	DataPools             []storage.ScenarioDataPoolBinding `json:"data_pools,omitempty"`
 	scenarioDataPools     []storage.ScenarioDataPoolBinding
-	Groups                []TestGroup                       `json:"groups"`
-	CapacityAdvisory      *CapacityAdvisory                 `json:"capacity_advisory,omitempty"`
-	RuntimeSettingsReview *RuntimeSettingsReview            `json:"runtime_settings_review,omitempty"`
-	Assignment            *GeneratorAssignmentSettings      `json:"assignment,omitempty"`
-	ScenarioMode          string                            `json:"scenario_mode,omitempty"`
-	ScriptShakeout        bool                              `json:"script_shakeout,omitempty"`
-	ResourceBaseline      bool                              `json:"resource_baseline,omitempty"`
-	StartDelay            string                            `json:"start_delay,omitempty"`
-	GoalConfig            *GoalConfig                       `json:"goal_config,omitempty"`
-	GoalTargets           map[string]GoalTargetStatus       `json:"goal_targets,omitempty"`
+	Groups                []TestGroup                  `json:"groups"`
+	CapacityAdvisory      *CapacityAdvisory            `json:"capacity_advisory,omitempty"`
+	RuntimeSettingsReview *RuntimeSettingsReview       `json:"runtime_settings_review,omitempty"`
+	Assignment            *GeneratorAssignmentSettings `json:"assignment,omitempty"`
+	ScenarioMode          string                       `json:"scenario_mode,omitempty"`
+	ScriptShakeout        bool                         `json:"script_shakeout,omitempty"`
+	ResourceBaseline      bool                         `json:"resource_baseline,omitempty"`
+	StartDelay            string                       `json:"start_delay,omitempty"`
+	GoalConfig            *GoalConfig                  `json:"goal_config,omitempty"`
+	GoalTargets           map[string]GoalTargetStatus  `json:"goal_targets,omitempty"`
 	// Continuity is the HA run-continuity state (docs/HA_RUN_CONTINUITY_PLAN.md);
 	// derived on read, never persisted from this field.
 	Continuity           *RunContinuityStatus     `json:"continuity,omitempty"`
@@ -1911,20 +1911,20 @@ type StoredScenario struct {
 }
 
 type ScenarioScriptRef struct {
-	Order                        int                          `json:"order"`
-	Name                         string                       `json:"name,omitempty"`
-	ScriptID                     string                       `json:"script_id"`
-	ScriptName                   string                       `json:"script_name,omitempty"`
-	Protocol                     string                       `json:"protocol,omitempty"`
-	Role                         string                       `json:"role,omitempty"`
-	VUsers                       int                          `json:"vusers"`
-	RampUp                       string                       `json:"ramp_up,omitempty"`
-	RampDown                     string                       `json:"ramp_down,omitempty"`
-	StartOffset                  string                       `json:"start_offset,omitempty"`
-	Stages                       []storage.LoadStage          `json:"stages,omitempty"`
-	Iterations                   *int                         `json:"iterations,omitempty"`
-	Initialization               string                       `json:"initialization,omitempty"`
-	RuntimeSettings              *RuntimeSettingsOverride     `json:"runtime_settings,omitempty"`
+	Order                        int                           `json:"order"`
+	Name                         string                        `json:"name,omitempty"`
+	ScriptID                     string                        `json:"script_id"`
+	ScriptName                   string                        `json:"script_name,omitempty"`
+	Protocol                     string                        `json:"protocol,omitempty"`
+	Role                         string                        `json:"role,omitempty"`
+	VUsers                       int                           `json:"vusers"`
+	RampUp                       string                        `json:"ramp_up,omitempty"`
+	RampDown                     string                        `json:"ramp_down,omitempty"`
+	StartOffset                  string                        `json:"start_offset,omitempty"`
+	Stages                       []storage.LoadStage           `json:"stages,omitempty"`
+	Iterations                   *int                          `json:"iterations,omitempty"`
+	Initialization               string                        `json:"initialization,omitempty"`
+	RuntimeSettings              *RuntimeSettingsOverride      `json:"runtime_settings,omitempty"`
 	Assignment                   *GeneratorAssignmentSettings  `json:"assignment,omitempty"`
 	TransactionResponseTimeSLAMs *float64                      `json:"transaction_response_time_sla_ms,omitempty"`
 	ParameterOverrides           map[string]dsl.ParameterPatch `json:"parameter_overrides,omitempty"`
@@ -2559,8 +2559,8 @@ type CreateTestRequest struct {
 	GoalConfig       *GoalConfig                  `json:"goal_config,omitempty"`
 	TrafficProfile   *TrafficProfile              `json:"traffic_profile,omitempty"`
 	// JointEvidence chooses the run's joint evidence v4 projection.
-	JointEvidence *engine.JointProjection           `json:"joint_evidence,omitempty"`
-	Groups []CreateGroupEntry `json:"groups,omitempty"`
+	JointEvidence *engine.JointProjection `json:"joint_evidence,omitempty"`
+	Groups        []CreateGroupEntry      `json:"groups,omitempty"`
 	// DataPools, when non-nil (including an empty array []), supplies the
 	// complete data-pool binding list for the run, replacing any bindings
 	// inherited from scenario_id. Omit or pass null to inherit scenario bindings.
@@ -2830,16 +2830,16 @@ type CreateGroupEntry struct {
 	RevisionSourceGroupIndex *int `json:"revision_source_group_index,omitempty"`
 	// RevisionNewGroup disambiguates an intentionally added/replaced group from
 	// a source group whose immutable index was accidentally omitted.
-	RevisionNewGroup             bool                         `json:"revision_new_group,omitempty"`
-	VUsers                       int                          `json:"vusers"`
-	RampUp                       string                       `json:"ramp_up,omitempty"`
-	RampDown                     string                       `json:"ramp_down,omitempty"`
-	StartOffset                  string                       `json:"start_offset,omitempty"`
-	Stages                       []storage.LoadStage          `json:"stages,omitempty"`
-	Iterations                   *int                         `json:"iterations,omitempty"`
-	RuntimeSettings              *RuntimeSettingsOverride     `json:"runtime_settings,omitempty"`
-	Assignment                   *GeneratorAssignmentSettings `json:"assignment,omitempty"`
-	TransactionResponseTimeSLAMs *float64                     `json:"transaction_response_time_sla_ms,omitempty"`
+	RevisionNewGroup             bool                          `json:"revision_new_group,omitempty"`
+	VUsers                       int                           `json:"vusers"`
+	RampUp                       string                        `json:"ramp_up,omitempty"`
+	RampDown                     string                        `json:"ramp_down,omitempty"`
+	StartOffset                  string                        `json:"start_offset,omitempty"`
+	Stages                       []storage.LoadStage           `json:"stages,omitempty"`
+	Iterations                   *int                          `json:"iterations,omitempty"`
+	RuntimeSettings              *RuntimeSettingsOverride      `json:"runtime_settings,omitempty"`
+	Assignment                   *GeneratorAssignmentSettings  `json:"assignment,omitempty"`
+	TransactionResponseTimeSLAMs *float64                      `json:"transaction_response_time_sla_ms,omitempty"`
 	ParameterOverrides           map[string]dsl.ParameterPatch `json:"parameter_overrides,omitempty"`
 	// scenarioParameterOverrides is the saved scenario group's layer; it is
 	// set by createTestRequestFromScenarioRevision, never by JSON.

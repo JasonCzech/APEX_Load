@@ -190,10 +190,10 @@ func trimPtr(s *string) string {
 func executionPlanRunEntrySnapshot(entry storage.ExecutionPlanEntry, runName, attribSubject, attribName string, effectiveTimeslot *string, approval *storage.ExecutionPlanApproval, actors ...testCreationActor) storage.ExecutionPlanRunEntry {
 	actor := executionPlanCreationActor(attribSubject, attribName, actors...)
 	return storage.ExecutionPlanRunEntry{
-		Order:            entry.Order,
-		ScenarioID:       entry.ScenarioID,
-		ScenarioName:     entry.ScenarioName,
-		Status:           "pending",
+		Order:              entry.Order,
+		ScenarioID:         entry.ScenarioID,
+		ScenarioName:       entry.ScenarioName,
+		Status:             "pending",
 		FailurePolicy:      entry.FailurePolicy,
 		RuntimeOverrides:   append(json.RawMessage(nil), entry.RuntimeOverrides...),
 		DataPools:          append([]storage.ScenarioDataPoolBinding(nil), entry.DataPools...),

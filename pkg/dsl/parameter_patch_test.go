@@ -35,7 +35,7 @@ func TestParameterPatchFieldsMatchCatalogOverridable(t *testing.T) {
 		}
 		actualTags[jsonName] = true
 
-		if pf.Type.Kind() != reflect.Ptr {
+		if pf.Type.Kind() != reflect.Pointer {
 			t.Fatalf("ParameterPatch.%s must be a pointer, got %s", pf.Name, pf.Type)
 		}
 		paramField, ok := paramType.FieldByName(pf.Name)
@@ -43,7 +43,7 @@ func TestParameterPatchFieldsMatchCatalogOverridable(t *testing.T) {
 			t.Fatalf("ParameterPatch field %s missing on Parameter", pf.Name)
 		}
 		wantElem := paramField.Type
-		if paramField.Type.Kind() == reflect.Ptr {
+		if paramField.Type.Kind() == reflect.Pointer {
 			// Seed is *int64 on both ParameterPatch and Parameter.
 			wantElem = paramField.Type.Elem()
 		}

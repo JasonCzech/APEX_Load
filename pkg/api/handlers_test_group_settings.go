@@ -1211,7 +1211,7 @@ func parameterFieldEqual(a, b reflect.Value) bool {
 	if a.Kind() == reflect.Slice && a.Type().Elem().Kind() == reflect.String {
 		return slices.Equal(a.Interface().([]string), b.Interface().([]string))
 	}
-	if a.Kind() == reflect.Ptr && a.Type().Elem().Kind() == reflect.Int64 {
+	if a.Kind() == reflect.Pointer && a.Type().Elem().Kind() == reflect.Int64 {
 		pa := a.Interface().(*int64)
 		pb := b.Interface().(*int64)
 		if pa == nil || pb == nil {
@@ -1309,7 +1309,7 @@ func stampRunParameterOverrides(existing map[string]dsl.ParameterPatch, before, 
 func setPatchFieldFromParam(patch *dsl.ParameterPatch, patchIndex int, nextField reflect.Value) {
 	pf := reflect.ValueOf(patch).Elem().Field(patchIndex)
 	if pf.Type() == nextField.Type() {
-		if nextField.Kind() == reflect.Ptr && nextField.IsNil() {
+		if nextField.Kind() == reflect.Pointer && nextField.IsNil() {
 			pf.Set(reflect.Zero(pf.Type()))
 			return
 		}
@@ -1318,7 +1318,7 @@ func setPatchFieldFromParam(patch *dsl.ParameterPatch, patchIndex int, nextField
 		pf.Set(copied)
 		return
 	}
-	if pf.Type() == reflect.PtrTo(nextField.Type()) {
+	if pf.Type() == reflect.PointerTo(nextField.Type()) {
 		ptr := reflect.New(nextField.Type())
 		if nextField.Kind() == reflect.Slice {
 			copied := reflect.MakeSlice(nextField.Type(), nextField.Len(), nextField.Len())
