@@ -682,6 +682,13 @@ func (tr *TestRunner) UpdateTestGroupRuntimeSettings(id string, groupName string
 	if err := report.err(runtimeReconcileGroupOwner(oldGroup.Name, index)); err != nil {
 		return nil, err
 	}
+	// The run pins the controller-managed HAR directory, so the stored row
+	// never holds it; an edit may name the leaf only when the run's rows
+	// already did (stored before the rule).
+	merged, err = stripManagedHARArtifactDirOverride(merged, managedTestRuntimeRows(test))
+	if err != nil {
+		return nil, err
+	}
 	if err := rejectBrowserInertHTTPWrites(runtimeSettingsAsApplied(storedSettings), runtimeSettingsAsApplied(merged), normalizedFields, oldGroup.Protocol); err != nil {
 		return nil, err
 	}

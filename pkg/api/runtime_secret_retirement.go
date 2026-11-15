@@ -27,16 +27,23 @@ func reservedRuntimeSecretNamesIn(names map[string]struct{}, values ...any) erro
 		if err != nil {
 			return fmt.Errorf("inspect runtime secret references: %w", err)
 		}
-		for _, match := range runtimeOverrideSecretReferencePattern.FindAllSubmatch(raw, -1) {
-			if len(match) < 2 {
-				continue
-			}
-			if name, err := engine.NormalizeLogicalSecretName(string(match[1])); err == nil && strings.HasPrefix(name, runtimeOverrideSecretPrefix) {
-				names[name] = struct{}{}
-			}
-		}
+		reservedRuntimeSecretNamesInText(names, raw)
 	}
 	return nil
+}
+
+// reservedRuntimeSecretNamesInText adds the controller-reserved runtime
+// secret names raw text references, whether or not the text decodes as a
+// runtime settings row.
+func reservedRuntimeSecretNamesInText(names map[string]struct{}, raw []byte) {
+	for _, match := range runtimeOverrideSecretReferencePattern.FindAllSubmatch(raw, -1) {
+		if len(match) < 2 {
+			continue
+		}
+		if name, err := engine.NormalizeLogicalSecretName(string(match[1])); err == nil && strings.HasPrefix(name, runtimeOverrideSecretPrefix) {
+			names[name] = struct{}{}
+		}
+	}
 }
 
 // storedScenarioRuntimeSecretNames lists the reserved names a cached scenario's
@@ -49,10 +56,14 @@ func storedScenarioRuntimeSecretNames(scenario *StoredScenario) map[string]struc
 	for name := range heldReservedRuntimeSecretNames(scenario.RuntimeSettings) {
 		names[name] = struct{}{}
 	}
+	// A row this build cannot use is kept as stored (and runs again on a
+	// build that can), so its references are still held.
+	reservedRuntimeSecretNamesInText(names, scenario.unreadableRuntimeSettings)
 	for _, ref := range scenario.Scripts {
 		for name := range heldReservedRuntimeSecretNames(ref.RuntimeSettings) {
 			names[name] = struct{}{}
 		}
+		reservedRuntimeSecretNamesInText(names, ref.unreadableRuntimeSettings)
 	}
 	return names
 }
@@ -67,6 +78,7 @@ func managedTestRuntimeSecretNames(test *ManagedTest) map[string]struct{} {
 	for name := range heldReservedRuntimeSecretNames(test.RuntimeSettings) {
 		names[name] = struct{}{}
 	}
+	reservedRuntimeSecretNamesInText(names, test.unreadableRuntimeSettings)
 	for _, group := range test.Groups {
 		for name := range heldReservedRuntimeSecretNames(group.RuntimeSettings) {
 			names[name] = struct{}{}
@@ -82,13 +94,26 @@ type runtimeTextReferenceTestPersistence interface {
 	ListTestsMentioningRuntimeText(projectID string, needles []string) ([]*storage.TestRecord, error)
 }
 
+// runtimeTextReferenceScenarioPersistence reads only the stored scenario
+// runtime rows (root and group, as stored, decodable or not) that mention
+// given text, so checking a few names does not load every scenario.
+type runtimeTextReferenceScenarioPersistence interface {
+	ListScenarioRuntimeRowsMentioning(needles []string) ([]storage.ScenarioRuntimeRowMention, error)
+}
+
 // runtimeSecretNamesStillReferenced returns the reserved names that any
 // scenario or run of the project still references. The scenario named by
 // excludeScenarioID is read from durable storage instead of the cache, because
 // the caller has just committed (or deleted) it; keep adds the references of
 // that committed row for runners without durable scenario storage. Durable
 // runs are read by the candidate names when the store supports it, so the scan
-// is bounded by the runs that mention them. Any read failure is returned so
+// is bounded by the runs that mention them. Other scenarios are read from
+// durable storage by the candidate names as well, not only from this
+// replica's cache: in HA another replica may have stored a copy that holds
+// the same references (and a kept row this build cannot decode still holds
+// its references). A durable scenario row counts in any project: names are
+// scoped by scenario, so only a copy shares them, and keeping a value is safe
+// where retiring one a scenario needs is not. Any read failure is returned so
 // the caller keeps every candidate.
 func (tr *TestRunner) runtimeSecretNamesStillReferenced(projectID, excludeScenarioID string, keep map[string]struct{}, candidates []string) (map[string]struct{}, error) {
 	projectID = normalizeProjectID(projectID)
@@ -134,6 +159,15 @@ func (tr *TestRunner) runtimeSecretNamesStillReferenced(projectID, excludeScenar
 			if err := reservedRuntimeSecretNamesIn(referenced, record.RuntimeSettings, record.Groups); err != nil {
 				return nil, err
 			}
+		}
+	}
+	if targeted, ok := scenarioStore.(runtimeTextReferenceScenarioPersistence); ok && len(candidates) > 0 {
+		rows, err := targeted.ListScenarioRuntimeRowsMentioning(candidates)
+		if err != nil {
+			return nil, fmt.Errorf("list scenarios for runtime credential references: %w", err)
+		}
+		for _, row := range rows {
+			reservedRuntimeSecretNamesInText(referenced, []byte(row.RuntimeSettings))
 		}
 	}
 	if scenarioStore != nil && excludeScenarioID != "" {
@@ -373,11 +407,22 @@ func (tr *TestRunner) retireRuntimeOverrideSecretNames(projectID string, names [
 	}
 	ctx, cancel := context.WithTimeout(context.Background(), runtimeOverrideSecretProviderTimeout)
 	defer cancel()
+	// retired keeps each removed value until the references are read again:
+	// a scenario copy committed on another replica between the scan above and
+	// the delete still references it, and is given the value back below.
+	type retiredValue struct{ value, createdBy string }
+	retired := map[string]retiredValue{}
+	defer func() {
+		for name := range retired {
+			retired[name] = retiredValue{}
+			delete(retired, name)
+		}
+	}()
 	for _, name := range names {
 		if _, inUse := referenced[name]; inUse {
 			continue
 		}
-		_, metadata, err := store.Get(ctx, projectID, name)
+		value, metadata, err := store.Get(ctx, projectID, name)
 		if errors.Is(err, secretstore.ErrNotFound) {
 			continue
 		}
@@ -397,7 +442,38 @@ func (tr *TestRunner) retireRuntimeOverrideSecretNames(projectID string, names [
 			slog.Warn("governed runtime credential retirement failed", "secret", name, "resource_type", resourceType, "resource_id", resourceID)
 		}
 		if outcome == "retired" {
+			retired[name] = retiredValue{value: value, createdBy: metadata.CreatedBy}
+		}
+		tr.auditRuntimeOverrideSecretRetirement(projectID, name, resourceType, resourceID, auditActor, status, outcome, trigger)
+	}
+	if len(retired) == 0 {
+		return
+	}
+	// Read the references again after the deletes. A copy that committed
+	// before this read is seen and its value restored; one that commits
+	// after it finds the value gone when it verifies its references
+	// (verifyScenarioCopyRuntimeSecrets) and is refused for a retry.
+	retiredNames := make([]string, 0, len(retired))
+	for name := range retired {
+		retiredNames = append(retiredNames, name)
+	}
+	sort.Strings(retiredNames)
+	again, err := tr.runtimeSecretNamesStillReferenced(projectID, excludeScenarioID, keep, retiredNames)
+	for _, name := range retiredNames {
+		if err == nil {
+			if _, inUse := again[name]; !inUse {
+				tr.retiredRuntimeSecrets.record(projectID, name, time.Now())
+				continue
+			}
+		}
+		// A failed read keeps every value: a leaked value is safe, a
+		// retired one a scenario needs is not.
+		entry := retired[name]
+		status, outcome := "success", "restored"
+		if _, createErr := store.Create(ctx, projectID, name, entry.value, entry.createdBy); createErr != nil {
+			status, outcome = "failure", "restore_failed"
 			tr.retiredRuntimeSecrets.record(projectID, name, time.Now())
+			slog.Warn("governed runtime credential still referenced after retirement could not be restored", "secret", name, "resource_type", resourceType, "resource_id", resourceID)
 		}
 		tr.auditRuntimeOverrideSecretRetirement(projectID, name, resourceType, resourceID, auditActor, status, outcome, trigger)
 	}
@@ -437,4 +513,40 @@ func (tr *TestRunner) auditRuntimeOverrideSecretRetirement(projectID, name, reso
 	}); err != nil {
 		slog.Warn("audit governed runtime credential retirement failed", "secret", name, "error", err)
 	}
+}
+
+// errScenarioCopyCredentialRetired refuses a scenario copy whose restored
+// credential references point at a value retired while it was being saved
+// (the source's credential was changed or deleted on another controller).
+// It is a concurrent change: the copy is removed and a retry reads the
+// source as it is now.
+var errScenarioCopyCredentialRetired = fmt.Errorf("%w: a credential of the source scenario was changed while it was being copied; reload the source and copy it again", errScenarioConcurrentChange)
+
+// missingScenarioCopyRuntimeSecrets returns the controller-reserved names a
+// committed scenario copy holds, other than the ones its own save provisioned
+// (provisioned), that the governed store no longer has. A provider error is
+// not a missing value. The caller must not hold tr.mu.
+func (tr *TestRunner) missingScenarioCopyRuntimeSecrets(projectID string, provisioned map[string]string, rows ...any) []string {
+	store := tr.projectSecretStore
+	if store == nil || !secretstore.SupportsCreatedValueRollback(store) {
+		// Without retirement nothing is deleted under a copy.
+		return nil
+	}
+	names := map[string]struct{}{}
+	if err := reservedRuntimeSecretNamesIn(names, rows...); err != nil {
+		return nil
+	}
+	ctx, cancel := context.WithTimeout(context.Background(), runtimeOverrideSecretProviderTimeout)
+	defer cancel()
+	var missing []string
+	for name := range names {
+		if _, own := provisioned[name]; own {
+			continue
+		}
+		if _, _, err := store.Get(ctx, normalizeProjectID(projectID), name); errors.Is(err, secretstore.ErrNotFound) {
+			missing = append(missing, name)
+		}
+	}
+	sort.Strings(missing)
+	return missing
 }
