@@ -1,7 +1,7 @@
 import { type NetworkProfileWeight, type NetworkSimulationConfig } from '../../types/scripts'
 import { inheritLabel } from '../runtimeFieldParsers'
 import { ScriptValueInheritText } from '../runtime-settings/inheritedScriptValue'
-import { useInheritsUnknownScriptValue } from '../runtime-settings/inheritedScriptValueState'
+import { useInheritedScriptValueAt } from '../runtime-settings/inheritedScriptValueState'
 import { NEW_NETWORK_PROFILE, effectiveNetworkProfileMode } from './networkProfileModel'
 import { formatMillisecondsAsSecondsValue } from '../runtimeTiming'
 
@@ -48,6 +48,8 @@ export interface NetworkProfileRowsProps {
   removeButtonClassName?: string
   /** The single network simulation a mode-less row inherits and layers onto, named in its Inherit options. */
   inherited?: NetworkSimulationConfig
+  /** True when `inherited` is the edited layer's own network simulation, so its values are known. */
+  inheritedFromThisLayer?: boolean
 }
 
 /** The readable hint beside a millisecond field, e.g. "300 ms (0.3 s)". */
@@ -72,9 +74,14 @@ export default function NetworkProfileRows({
   addButtonClassName = 'btn btn-sm btn-secondary',
   removeButtonClassName = 'link-button',
   inherited,
+  inheritedFromThisLayer = false,
 }: NetworkProfileRowsProps) {
-  // On a mount with no single script, an inheriting field resolves to each script's value.
-  const scriptValueUnknown = useInheritsUnknownScriptValue(['web_runtime.network_profiles'])
+  // A mode-less row inherits the network simulation: on a mount with no single
+  // script, each field resolves to each script's value unless this layer or the
+  // row below states it.
+  const unknownAt = useInheritedScriptValueAt()
+  const simulationUnknownAt = (paths: readonly string[]) => !inheritedFromThisLayer && unknownAt(paths)
+  const scriptValueUnknown = simulationUnknownAt(['web_runtime.network_simulation'])
   const patchProfile = (index: number, next: Partial<NetworkProfileWeight>) => {
     onChange(profiles.map((profile, i) => {
       if (i !== index) return profile
@@ -87,14 +94,14 @@ export default function NetworkProfileRows({
   }
 
   return (
-    <ScriptValueInheritText unknown={scriptValueUnknown}>
+    <ScriptValueInheritText unknown={scriptValueUnknown} unknownAt={simulationUnknownAt}>
       {profiles.map((profile, index) => {
         const mode = effectiveNetworkProfileMode(profile)
         return (
           <div className={rowClassName} key={`profile-${index}`} data-testid="network-profile-row">
             <label><span>Name</span><input aria-label="Profile name" className="settings-input" type="text" value={profile.name || ''} onChange={event => patchProfile(index, { name: event.target.value })} placeholder="profile name" /></label>
             <label><span>Weight</span><input aria-label="Profile weight" className="settings-input" type="number" min={0} value={profile.weight ?? ''} onChange={event => patchProfile(index, { weight: event.target.value === '' ? 0 : Number(event.target.value) })} placeholder="0" /></label>
-            <label>
+            <label data-inherit-path="web_runtime.network_simulation.mode">
               <span>Mode</span>
               <select aria-label="Profile mode" className="settings-input" value={mode} onChange={event => patchProfile(index, modePatch(event.target.value))}>
                 <option value="">{inheritLabel(inherited?.mode, MODE_OPTIONS)}</option>
@@ -102,7 +109,7 @@ export default function NetworkProfileRows({
               </select>
             </label>
             {(mode === '' || mode === 'preset') && (
-              <label>
+              <label data-inherit-path="web_runtime.network_simulation.preset">
                 <span>Preset</span>
                 <select
                   aria-label="Profile preset"
@@ -120,12 +127,12 @@ export default function NetworkProfileRows({
             )}
             {(mode === '' || mode === 'custom') && (
               <>
-                <label><span>Bandwidth (kbps)</span><input aria-label="Profile bandwidth" className="settings-input" type="number" min={0} value={profile.bandwidth_kbps ?? ''} onChange={event => patchProfile(index, { bandwidth_kbps: optionalNumber(event.target.value) })} placeholder={inheritLabel(inherited?.bandwidth_kbps)} /></label>
-                <label><span>Latency (ms)</span><input aria-label="Profile latency" className="settings-input" type="number" min={0} value={profile.latency_ms ?? ''} onChange={event => patchProfile(index, { latency_ms: optionalNumber(event.target.value) })} placeholder={inheritLabel(inherited?.latency_ms)} />{millisecondsHint(profile.latency_ms)}</label>
+                <label data-inherit-path="web_runtime.network_simulation.bandwidth_kbps"><span>Bandwidth (kbps)</span><input aria-label="Profile bandwidth" className="settings-input" type="number" min={0} value={profile.bandwidth_kbps ?? ''} onChange={event => patchProfile(index, { bandwidth_kbps: optionalNumber(event.target.value) })} placeholder={inheritLabel(inherited?.bandwidth_kbps)} /></label>
+                <label data-inherit-path="web_runtime.network_simulation.latency_ms"><span>Latency (ms)</span><input aria-label="Profile latency" className="settings-input" type="number" min={0} value={profile.latency_ms ?? ''} onChange={event => patchProfile(index, { latency_ms: optionalNumber(event.target.value) })} placeholder={inheritLabel(inherited?.latency_ms)} />{millisecondsHint(profile.latency_ms)}</label>
               </>
             )}
-            <label><span>Jitter (ms)</span><input aria-label="Profile jitter" className="settings-input" type="number" min={0} value={profile.jitter_ms ?? ''} onChange={event => patchProfile(index, { jitter_ms: optionalNumber(event.target.value) })} placeholder={inheritLabel(inherited?.jitter_ms)} />{millisecondsHint(profile.jitter_ms)}</label>
-            <label><span>Packet loss (%)</span><input aria-label="Profile packet loss" className="settings-input" type="number" min={0} max={100} step={0.1} value={profile.packet_loss_pct ?? ''} onChange={event => patchProfile(index, { packet_loss_pct: optionalNumber(event.target.value) })} placeholder={inheritLabel(inherited?.packet_loss_pct)} /></label>
+            <label data-inherit-path="web_runtime.network_simulation.jitter_ms"><span>Jitter (ms)</span><input aria-label="Profile jitter" className="settings-input" type="number" min={0} value={profile.jitter_ms ?? ''} onChange={event => patchProfile(index, { jitter_ms: optionalNumber(event.target.value) })} placeholder={inheritLabel(inherited?.jitter_ms)} />{millisecondsHint(profile.jitter_ms)}</label>
+            <label data-inherit-path="web_runtime.network_simulation.packet_loss_pct"><span>Packet loss (%)</span><input aria-label="Profile packet loss" className="settings-input" type="number" min={0} max={100} step={0.1} value={profile.packet_loss_pct ?? ''} onChange={event => patchProfile(index, { packet_loss_pct: optionalNumber(event.target.value) })} placeholder={inheritLabel(inherited?.packet_loss_pct)} /></label>
             {mode === 'preset' && !profile.preset && <small className="settings-field-error" role="alert">Choose a preset, or this profile applies no shaping.</small>}
             <button type="button" className={removeButtonClassName} onClick={() => onChange(profiles.filter((_, i) => i !== index))}>Remove</button>
           </div>

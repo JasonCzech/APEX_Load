@@ -4,6 +4,7 @@ import { type PartialRuntimeSettingsOverride } from '../types/runtimeSettings'
 import { type ScriptConfig } from '../types/scripts'
 import { parseDurationToSeconds } from '../utils/timeUtils'
 import { normalizeRequiredLabels } from './assignmentLabels'
+import { INHERIT_SCRIPT_VALUE } from './runtime-settings/inheritedScriptValueState'
 import {
   applyRuntimeOverrideDiff,
   effectiveRuntimeSection,
@@ -508,19 +509,36 @@ function statedRowContinueOnError(row?: RuntimeSettingsOverride): boolean | unde
   return listed && typeof value === 'boolean' ? value : undefined
 }
 
+/** An inherit option naming the boolean the run resolves, as the runtime editors word it. */
+const inheritBooleanLabel = (value: boolean) => `Inherit (${value ? 'Enabled' : 'Disabled'})`
+
+/** The continue-on-error inherit option where each group's script decides it. */
+export const CONTINUE_ON_ERROR_POLICY_INHERIT_LABEL = 'Inherit (on unless a script disables it)'
+
 /**
  * The label of a continue-on-error inherit option: what the run resolves when this level states
  * nothing. `rows` are the rows below the edited level, highest first; then the script's own
- * value when it is loaded, then the scenario's enabled-by-default policy.
+ * value when it is loaded, then the enabled-by-default policy. With no script loaded, each
+ * group's script still decides, so the option says so instead of naming a value.
  */
 export function continueOnErrorInheritLabel(rows: ReadonlyArray<RuntimeSettingsOverride | undefined>, scriptConfig?: ScriptConfig): string {
   for (const row of rows) {
     const value = statedRowContinueOnError(row)
-    if (value !== undefined) return `Scenario default (${value ? 'enabled' : 'disabled'})`
+    if (value !== undefined) return inheritBooleanLabel(value)
   }
-  const scriptValue = scriptConfig?.error_handling?.continue_on_error
-  if (typeof scriptValue === 'boolean') return `Script default (${scriptValue ? 'enabled' : 'disabled'})`
-  return 'Scenario default (enabled)'
+  if (!scriptConfig) return CONTINUE_ON_ERROR_POLICY_INHERIT_LABEL
+  const scriptValue = scriptConfig.error_handling?.continue_on_error
+  return inheritBooleanLabel(typeof scriptValue === 'boolean' ? scriptValue : true)
+}
+
+/**
+ * The label of a snapshot-on-error inherit option: the value a row below states, else the
+ * loaded script's (the engine default is off), else the script's value as an unknown.
+ */
+export function snapshotOnErrorInheritLabel(rowValue: boolean | undefined, scriptConfig?: ScriptConfig): string {
+  if (rowValue !== undefined) return inheritBooleanLabel(rowValue)
+  if (!scriptConfig) return INHERIT_SCRIPT_VALUE
+  return inheritBooleanLabel(scriptConfig.error_handling?.snapshot_on_error === true)
 }
 
 const BROWSER_TABLE_FIELDS = ['headless', 'device_profile', 'touch_mode', 'orientation'] as const

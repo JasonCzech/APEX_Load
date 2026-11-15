@@ -11,6 +11,7 @@ import { type ScriptConfig } from '../types/scripts'
 import { runtimeDraftFromOverride } from './runtimeSettingsModel'
 import { buildRuntimeSettingsPayload } from './scenarioPayloadUtils'
 import { buildEffectiveRuntimeSummary, effectiveRuntimeFieldLabel } from './runtime-settings/effectiveRuntimeSummaryModel'
+import { INHERIT_SCRIPT_VALUE } from './runtime-settings/inheritedScriptValueState'
 
 // The scenario/group override surface: canonical 7-group rail, the override
 // fields Phase 3 adds (base URL, SOAP, TLS max version, auth domain/hosts,
@@ -1383,13 +1384,33 @@ describe('RuntimeSettingsGroupEditor inherited values with no single script', ()
   it('says each script decides an inheriting tri-state, select and number on a scope-wide mount', () => {
     mount(SCOPE)
     clickTab('Connection')
-    expect(control<HTMLSelectElement>('Keep connections alive', 'select').options[0].textContent).toBe('Inherit (script value)')
+    expect(control<HTMLSelectElement>('Keep connections alive', 'select').options[0].textContent).toBe(INHERIT_SCRIPT_VALUE)
     clickTab('Timeouts')
-    expect(control<HTMLInputElement>('Request timeout (ms)', 'input').placeholder).toBe('Inherit (script value)')
+    expect(control<HTMLInputElement>('Request timeout (ms)', 'input').placeholder).toBe(INHERIT_SCRIPT_VALUE)
     clickTab('SOAP')
     const failOnFault = fieldFor('soap.fault_handling.fail_on_fault').querySelector('select')!
-    expect(failOnFault.options[0].textContent).toBe('Inherit (script value)')
+    expect(failOnFault.options[0].textContent).toBe(INHERIT_SCRIPT_VALUE)
     expect(container.textContent).not.toContain('Inherit (Disabled)')
+  })
+
+  it('says each script decides the selects whose inherit text names an option label', () => {
+    mount({ ...SCOPE, engineDefaults: { ...ENGINE, soap: { version: '1.1' }, pacing: { type: 'none' } } as ScriptConfig })
+    clickTab('SOAP')
+    expect(fieldFor('soap.version').querySelector('select')!.options[0].textContent).toBe(INHERIT_SCRIPT_VALUE)
+    clickTab('Iteration Pacing')
+    expect(fieldFor('pacing.type').querySelector('select')!.options[0].textContent).toBe(INHERIT_SCRIPT_VALUE)
+    clickTab('Run Logic')
+    expect(fieldFor('run_logic.termination_mode').querySelector('select')!.options[0].textContent).toBe(INHERIT_SCRIPT_VALUE)
+    clickTab('Think Time')
+    expect(fieldFor('think_time.distribution').querySelector('select')!.options[0].textContent).toBe(INHERIT_SCRIPT_VALUE)
+    expect(container.textContent).not.toContain('Inherit (SOAP 1.1)')
+  })
+
+  it('keeps an HTTP policy field unknown when the scenario row states a different HTTP leaf', () => {
+    mount({ ...SCOPE, scenarioDefault: { http: { keep_alive: false }, override_fields: ['http.keep_alive'] } as RuntimeSettingsOverride })
+    clickTab('Connection')
+    expect(control<HTMLSelectElement>('Per-VUser DNS cache', 'select').options[0].textContent).toBe(INHERIT_SCRIPT_VALUE)
+    expect(control<HTMLSelectElement>('IP family', 'select').options[0].textContent).toBe(INHERIT_SCRIPT_VALUE)
   })
 
   it('keeps the value a scenario row below states, and the script value where a script is known', () => {
@@ -1397,7 +1418,7 @@ describe('RuntimeSettingsGroupEditor inherited values with no single script', ()
     clickTab('Connection')
     expect(control<HTMLSelectElement>('Keep connections alive', 'select').options[0].textContent).toBe('Inherit (Disabled)')
     clickTab('Timeouts')
-    expect(control<HTMLInputElement>('Request timeout (ms)', 'input').placeholder).toBe('Inherit (script value)')
+    expect(control<HTMLInputElement>('Request timeout (ms)', 'input').placeholder).toBe(INHERIT_SCRIPT_VALUE)
     act(() => root.unmount())
     root = createRoot(container)
     mount({ group: { ...HTTP_GROUP, scriptConfig: { base_url: '', http: { keep_alive: false } } }, engineDefaults: ENGINE })
@@ -1408,7 +1429,7 @@ describe('RuntimeSettingsGroupEditor inherited values with no single script', ()
   it('treats a group whose script is not loaded like a scope-wide mount', () => {
     mount({ group: { name: 'Checkout', scriptId: 's1', protocol: 'http' }, engineDefaults: ENGINE, scriptLayerUnknown: true })
     clickTab('Connection')
-    expect(control<HTMLSelectElement>('Keep connections alive', 'select').options[0].textContent).toBe('Inherit (script value)')
+    expect(control<HTMLSelectElement>('Keep connections alive', 'select').options[0].textContent).toBe(INHERIT_SCRIPT_VALUE)
     expect(badgeText('http.keep_alive')).toBe('Script or engine default')
   })
 
@@ -1417,7 +1438,7 @@ describe('RuntimeSettingsGroupEditor inherited values with no single script', ()
     clickTab('Summary')
     const rows = Array.from(container.querySelectorAll<HTMLTableRowElement>('.runtime-override-summary tbody tr'))
     const transport = rows.find(row => row.cells[0].textContent === 'HTTP transport')!
-    expect(transport.cells[1].textContent).toMatch(/^Script value, else /)
+    expect(transport.cells[1].textContent).toMatch(/^Script default, else /)
     expect(transport.cells[2].textContent).toBe('Script or engine default')
   })
 

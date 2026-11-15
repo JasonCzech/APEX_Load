@@ -74,6 +74,7 @@ import {
   buildRuntimeSettingsForRun,
   cloneRuntimeSettingsForRun,
   continueOnErrorInheritLabel,
+  snapshotOnErrorInheritLabel,
   emptyGroupEditDraft,
   errorHandlingSectionIsPinned,
   errorHandlingSurvivesBooleanClear,
@@ -128,6 +129,7 @@ import { effectiveGroupVUsers, maxVUsersForRole, validateAggregateVUserDemand, v
 import { trafficProfileMappingForGroup, trafficProfilePeak } from './trafficProfilePreviewModel'
 import { effectiveRuntimeSection, isPartialRuntimeDraft, partialRuntimeOverrideFromDraft, runtimeRowCoversPath, upgradeRuntimeDraftToPartial } from './runtimeSettingsModel'
 import RuntimeSettingsGroupEditor from './RuntimeSettingsGroupEditor'
+import { INHERIT_SCRIPT_VALUE } from './runtime-settings/inheritedScriptValueState'
 import { buildRuntimeSettingsDraft, sameRuntimeOverrideRow } from './scenarioDraftUtils'
 import { buildRuntimeSettingsPayload } from './scenarioPayloadUtils'
 import type { ScenarioRuntimeSettingsDraft } from '../types/runtimeSettings'
@@ -264,7 +266,7 @@ const GROUP_TEXT_SELECT_OPTIONS: Record<GroupInheritableTextField, Array<{ value
 }
 
 function groupTextInheritLabel(field: GroupInheritableTextField, inherited: string | undefined) {
-  if (!inherited) return 'Inherit (script default)'
+  if (!inherited) return INHERIT_SCRIPT_VALUE
   return `Inherit (${GROUP_TEXT_SELECT_OPTIONS[field].find(option => option.value === inherited)?.label ?? inherited})`
 }
 
@@ -585,7 +587,7 @@ function normalizeDraftText(value?: string) {
 
 function thinkTimeFromEdit(mean: string, ignore: boolean, baseline?: RuntimeSettingsOverride['think_time']): RuntimeSettingsOverride['think_time'] | undefined {
   // No mode selected means the editor sits on its inherit option ('Script think time' /
-  // 'Script default'), so there is no think-time section to build. A mean left behind in the
+  // 'Inherit (script default)'), so there is no think-time section to build. A mean left behind in the
   // draft must not reconstitute one — that is how the inherit option used to save a FIXED pin
   // instead of clearing the section. 'Ignore think time' is its own explicit pin, so it still
   // produces a section.
@@ -1479,15 +1481,18 @@ export default function NewTestPage({ activeApplication: workspaceApplication, a
       think_time: groupHiddenPartialTiming('think_time', editingGroup, scenario, runDefaultOverrides, override),
     }
   }, [editingGroup, editingGroupKey, groupRunOverrides, runDefaultOverrides, scenario])
+  // Snapshot on error inherits the run-level row when it lists the field, else the group's script.
   const groupErrorHandlingInherit = useMemo(() => {
-    if (!scenario) return { label: 'Script default', disabled: false }
+    const scriptLabel = snapshotOnErrorInheritLabel(undefined, editingGroup ? groupScriptConfigs[editingGroup.script_id] ?? undefined : undefined)
+    if (!scenario) return { label: scriptLabel, disabled: false }
     const rootRuntime = buildRuntimeSettingsForRun(scenario, runDefaultOverrides) || scenario.runtime_settings
+    const rootLabel = () => snapshotOnErrorInheritLabel(Boolean(effectiveRuntimeSection<{ snapshot_on_error?: boolean }>('error_handling', [rootRuntime])?.snapshot_on_error))
     if (groupEditPartialRuntime) {
       // Partial rows reset each half on its own, so a retry policy never pins the booleans.
       const rootLists = isPartialRuntimeDraft(rootRuntime)
         ? runtimeRowCoversPath(rootRuntime, 'error_handling.snapshot_on_error')
         : errorHandlingSectionIsPinned(effectiveRuntimeSection('error_handling', [rootRuntime]))
-      return { label: rootLists ? 'Scenario default' : 'Script default', disabled: false }
+      return { label: rootLists ? rootLabel() : scriptLabel, disabled: false }
     }
     const groupRuntime = mergeRuntimeSettingsForRun(
       editingGroup?.runtime_settings,
@@ -1497,10 +1502,10 @@ export default function NewTestPage({ activeApplication: workspaceApplication, a
       return { label: 'Pinned by group retry policy', disabled: true }
     }
     return {
-      label: errorHandlingSectionIsPinned(effectiveRuntimeSection('error_handling', [rootRuntime])) ? 'Scenario default' : 'Script default',
+      label: errorHandlingSectionIsPinned(effectiveRuntimeSection('error_handling', [rootRuntime])) ? rootLabel() : scriptLabel,
       disabled: false,
     }
-  }, [editingGroup, editingGroupKey, groupEditPartialRuntime, groupRunOverrides, runDefaultOverrides, scenario])
+  }, [editingGroup, editingGroupKey, groupEditPartialRuntime, groupRunOverrides, groupScriptConfigs, runDefaultOverrides, scenario])
   // The readiness review judges the scenario as this run will launch it: the
   // run's defaults and each group's run overrides laid over the stored ones.
   const readinessScenario = useMemo(() => scenario && {
@@ -1510,8 +1515,8 @@ export default function NewTestPage({ activeApplication: workspaceApplication, a
   }, [groupRunOverrides, runDefaultOverrides, scenario])
   // continue_on_error has a scenario-level policy the other error-handling
   // booleans do not: it is enabled unless a layer explicitly disables it. Naming
-  // the inherit option "Script default" there would promise a fallback the run
-  // never takes, so it says what the group would actually run with instead: the
+  // the inherit option after the script's value alone would promise a fallback the
+  // run never takes, so it says what the group would actually run with instead: the
   // run-level row when it states the value, else the loaded script, else enabled.
   const continueOnErrorInherit = useMemo(() => {
     const rootRuntime = scenario ? buildRuntimeSettingsForRun(scenario, runDefaultOverrides) || scenario.runtime_settings : undefined
@@ -2440,7 +2445,7 @@ export default function NewTestPage({ activeApplication: workspaceApplication, a
       return (
         <label>
           <span>Iterations</span>
-          <input className="settings-input" type="number" min="1" value={defaultEditDraft.value} onChange={event => setDefaultEditDraft(prev => ({ ...prev, value: event.target.value }))} placeholder="Script default" />
+          <input className="settings-input" type="number" min="1" value={defaultEditDraft.value} onChange={event => setDefaultEditDraft(prev => ({ ...prev, value: event.target.value }))} placeholder={INHERIT_SCRIPT_VALUE} />
         </label>
       )
     }
@@ -2449,7 +2454,7 @@ export default function NewTestPage({ activeApplication: workspaceApplication, a
         <label>
           <span>Log level</span>
           <select className="settings-input" value={defaultEditDraft.value} onChange={event => setDefaultEditDraft(prev => ({ ...prev, value: event.target.value }))}>
-            <option value="">Script default</option>
+            <option value="">{INHERIT_SCRIPT_VALUE}</option>
             <option value="disabled">Disabled</option>
             <option value="standard">Standard</option>
             <option value="extended">Extended</option>
@@ -2462,7 +2467,7 @@ export default function NewTestPage({ activeApplication: workspaceApplication, a
         <label>
           <span>Auto transactions</span>
           <select className="settings-input" value={defaultEditDraft.value} onChange={event => setDefaultEditDraft(prev => ({ ...prev, value: event.target.value }))}>
-            <option value="">Script default</option>
+            <option value="">{INHERIT_SCRIPT_VALUE}</option>
             <option value="none">None</option>
             <option value="per_action">Per Action</option>
             <option value="per_iteration">Per Iteration</option>
@@ -2484,7 +2489,7 @@ export default function NewTestPage({ activeApplication: workspaceApplication, a
                 pacingConfig: pacingConfigForSelection(type, prev.pacingConfig, prev.pacingAmount),
               }))
             }}>
-              <option value="">Script default</option>
+              <option value="">{INHERIT_SCRIPT_VALUE}</option>
               <option value="none">None</option>
               <option value="fixed_delay">Fixed delay</option>
               <option value="random_delay">Random delay</option>
@@ -2581,7 +2586,7 @@ export default function NewTestPage({ activeApplication: workspaceApplication, a
               const type = event.target.value
               setDefaultEditDraft(prev => ({
                 ...prev,
-                // Same reconstitution hazard as the group dialog: 'Script default' has to drop
+                // Same reconstitution hazard as the group dialog: the inherit option has to drop
                 // the mean, or thinkTimeFromEdit rebuilds a fixed think time from it and the
                 // run-default override pins instead of clearing.
                 value: type && type !== 'recorded' ? prev.value : '',
@@ -2594,7 +2599,7 @@ export default function NewTestPage({ activeApplication: workspaceApplication, a
                   : undefined,
               }))
             }}>
-              <option value="">Script default</option>
+              <option value="">{INHERIT_SCRIPT_VALUE}</option>
               <option value="none">None</option>
               <option value="recorded">Replay think time as recorded</option>
               <option value="random_percentage">Random percentage of recorded think time</option>
@@ -2613,7 +2618,7 @@ export default function NewTestPage({ activeApplication: workspaceApplication, a
                 thinkTimeConfig: prev.thinkTimeConfig
                   ? { ...prev.thinkTimeConfig, mean_ms: event.target.value === '' ? undefined : Number(event.target.value) }
                   : prev.thinkTimeConfig,
-              }))} placeholder="Script default" disabled={defaultEditDraft.thinkIgnore} />
+              }))} placeholder={INHERIT_SCRIPT_VALUE} disabled={defaultEditDraft.thinkIgnore} />
             </label>
           )}
           {thinkTimeUsesStdDeviation(thinkType) && (
@@ -2661,7 +2666,8 @@ export default function NewTestPage({ activeApplication: workspaceApplication, a
         <label>
           <span>{editingDefaultKey === 'continue_on_error' ? 'Continue on error' : 'Snapshot on error'}</span>
           <select className="settings-input" value={defaultEditDraft.value} onChange={event => setDefaultEditDraft(prev => ({ ...prev, value: event.target.value }))}>
-            <option value="">{editingDefaultKey === 'continue_on_error' ? continueOnErrorInheritLabel([scenario?.runtime_settings]) : 'Script default'}</option>
+            {/* An unset run default clears the scenario's value too, so each group's script decides. */}
+            <option value="">{editingDefaultKey === 'continue_on_error' ? continueOnErrorInheritLabel([]) : INHERIT_SCRIPT_VALUE}</option>
             <option value="true">Enabled</option>
             <option value="false">Disabled</option>
           </select>

@@ -1659,6 +1659,8 @@ describe('NewTestPage', () => {
     const logLevelSelect = container.querySelector('.run-default-modal select') as HTMLSelectElement | null
     expect(logLevelSelect).toBeTruthy()
     if (!logLevelSelect) return
+    // An unset run default clears through to each group's script.
+    expect(logLevelSelect.options[0].textContent).toBe('Inherit (script default)')
 
     await act(async () => {
       setSelectValue(logLevelSelect, 'extended')
@@ -2005,8 +2007,8 @@ describe('NewTestPage', () => {
     // halves name different levels: continue-on-error inherits the scenario policy that enables
     // it, while snapshot-on-error still falls back to the script's own config.
     for (const [select, expectedLabel] of [
-      [continueSelect, 'Scenario default (enabled)'],
-      [snapshotSelect, 'Script default'],
+      [continueSelect, 'Inherit (on unless a script disables it)'],
+      [snapshotSelect, 'Inherit (script default)'],
     ] as const) {
       const inheritOption = Array.from(select.options).find(option => option.value === '')
       expect(inheritOption?.textContent).toBe(expectedLabel)
@@ -2299,8 +2301,8 @@ describe('NewTestPage', () => {
     // Nothing above the group pins a section, so clearing the group's really does hand the run
     // back to the script's own config.error_handling — except for continue-on-error, which the
     // scenario policy enables whenever no layer explicitly disables it.
-    expect(Array.from(continueSelect.options).find(option => option.value === '')?.textContent).toBe('Scenario default (enabled)')
-    expect(Array.from(snapshotSelect.options).find(option => option.value === '')?.textContent).toBe('Script default')
+    expect(Array.from(continueSelect.options).find(option => option.value === '')?.textContent).toBe('Inherit (on unless a script disables it)')
+    expect(Array.from(snapshotSelect.options).find(option => option.value === '')?.textContent).toBe('Inherit (script default)')
 
     await act(async () => {
       setSelectValue(continueSelect, '')
@@ -3044,7 +3046,7 @@ describe('NewTestPage', () => {
     const inheritOf = (select?: HTMLSelectElement | null) => Array.from(select?.options || []).find(option => option.value === '')
     for (const select of [continueSelect, snapshotSelect]) expect(inheritOf(select)?.disabled).toBe(true)
     expect(inheritOf(snapshotSelect)?.textContent).toBe('Pinned by group retry policy')
-    expect(inheritOf(continueSelect)?.textContent).toBe('Scenario default (enabled), kept by the group retry policy')
+    expect(inheritOf(continueSelect)?.textContent).toBe('Inherit (on unless a script disables it), kept by the group retry policy')
   })
 
   it('releases a group error handling section back to the scenario default without re-seeding it', async () => {
@@ -3109,10 +3111,14 @@ describe('NewTestPage', () => {
     expect(snapshotSelect).toBeTruthy()
     expect(continueSelect).toBeTruthy()
     if (!continueSelect || !snapshotSelect) return
-    // The group itself pins nothing, so the option is available and names the level that wins.
+    // The group itself pins nothing, so the option is available and names the value that wins.
     const inheritOption = Array.from(continueSelect.options).find(option => option.value === '')
     expect(inheritOption?.disabled).toBe(false)
-    expect(inheritOption?.textContent).toBe('Scenario default (enabled)')
+    expect(inheritOption?.textContent).toBe('Inherit (Enabled)')
+    // The run-level section pins snapshot off; the full editor names that row Run default, so the
+    // option names the value rather than a second name for the same layer.
+    expect(Array.from(snapshotSelect.options).find(option => option.value === '')?.textContent).toBe('Inherit (Disabled)')
+    expect(modal.textContent).not.toContain('Scenario default (')
 
     await act(async () => {
       setSelectValue(continueSelect, '')
@@ -3204,7 +3210,7 @@ describe('NewTestPage', () => {
     if (!continueSelect || !snapshotSelect) return
     const inheritOption = Array.from(continueSelect.options).find(option => option.value === '')
     expect(inheritOption?.disabled).toBe(false)
-    expect(inheritOption?.textContent).toBe('Scenario default (enabled)')
+    expect(inheritOption?.textContent).toBe('Inherit (Enabled)')
 
     await act(async () => {
       setSelectValue(continueSelect, '')

@@ -3,7 +3,7 @@ import { IP_VERSION_OPTIONS } from './runtime-settings/scenarioOverrideOptions'
 import { inheritLabel } from './runtimeFieldParsers'
 import { runtimeConfigField } from '../types/generated/runtimeConfigCatalog'
 import { ScriptValueInheritText } from './runtime-settings/inheritedScriptValue'
-import { useInheritsUnknownScriptValue } from './runtime-settings/inheritedScriptValueState'
+import { useInheritedScriptValueAt, useInheritsUnknownScriptValue } from './runtime-settings/inheritedScriptValueState'
 
 const TOGGLE_OPTIONS = [{ value: 'true', label: 'Enabled' }, { value: 'false', label: 'Disabled' }] as const
 const HTML_PARSE_MODE_OPTIONS = [{ value: 'html', label: 'HTML only' }, { value: 'text', label: 'Text except text/xml' }, { value: 'any', label: 'Any content type' }] as const
@@ -23,29 +23,31 @@ type Props = {
 
 /** Shared native HTTP policies for script settings and scenario overrides. */
 export function HTTPReplayPolicyFields(props: Props) {
-  // On a mount with no single script, an inheriting field resolves to each script's value.
+  // On a mount with no single script, an inheriting field resolves to each
+  // script's value, unless the row below states that field.
   const scriptValueUnknown = useInheritsUnknownScriptValue(['http'])
-  return <ScriptValueInheritText unknown={scriptValueUnknown}>{replayPolicyFields(props)}</ScriptValueInheritText>
+  const unknownAt = useInheritedScriptValueAt()
+  return <ScriptValueInheritText unknown={scriptValueUnknown} unknownAt={unknownAt}>{replayPolicyFields(props)}</ScriptValueInheritText>
 }
 
 function replayPolicyFields({ value = {}, inherited, onChange, section }: Props) {
   const number = (key: 'receive_buffer_bytes' | 'max_meta_refresh' | 'content_check_error_limit' | 'page_timeout_ms' | 'cache_max_unused_iterations' | 'challenge_delay_ms', label: string, max: number) => (
-    <label><span>{label}</span><input className="settings-input" type="number" min={0} max={max}
+    <label data-inherit-path={`http.${key}`}><span>{label}</span><input className="settings-input" type="number" min={0} max={max}
       placeholder={inherited ? inheritLabel(inherited[key] ?? 0) : '0 (disabled)'} value={value[key] ?? ''}
       onChange={event => onChange({ [key]: event.target.value === '' ? undefined : Number(event.target.value) })} /></label>
   )
   const list = (key: 'cache_excluded_mime_types' | 'html_excluded_mime_types', label: string) => (
-    <label><span>{label}</span><textarea className="settings-input" rows={3} value={value[key]?.join('\n') ?? ''}
+    <label data-inherit-path={`http.${key}`}><span>{label}</span><textarea className="settings-input" rows={3} value={value[key]?.join('\n') ?? ''}
       placeholder={inherited?.[key]?.join('\n') || 'One exact MIME type per line'}
       onChange={event => onChange({ [key]: event.target.value.split('\n').map(item => item.trim()).filter(Boolean) })} /></label>
   )
-  const toggle = (key: 'http_errors_as_warnings' | 'fail_noncritical_resources' | 'resource_timeout_as_warning' | 'legacy_html_checks' | 'dns_cache', label: string) => <label><span>{label}</span><select className="settings-input" value={value[key] == null ? '' : String(value[key])} onChange={event => onChange({ [key]: event.target.value === '' ? undefined : event.target.value === 'true' })}>
+  const toggle = (key: 'http_errors_as_warnings' | 'fail_noncritical_resources' | 'resource_timeout_as_warning' | 'legacy_html_checks' | 'dns_cache', label: string) => <label data-inherit-path={`http.${key}`}><span>{label}</span><select className="settings-input" value={value[key] == null ? '' : String(value[key])} onChange={event => onChange({ [key]: event.target.value === '' ? undefined : event.target.value === 'true' })}>
     <option value="">{inherited ? inheritLabel(inheritedOrDefault(inherited[key], key), TOGGLE_OPTIONS) : 'Default'}</option>{TOGGLE_OPTIONS.map(option => <option key={option.value} value={option.value}>{option.label}</option>)}
   </select></label>
   if (section === 'timeouts') return <>{number('page_timeout_ms', 'Whole-page timeout (ms)', 3600000)}{number('challenge_delay_ms', 'Digest authentication delay (ms)', 3600000)}<div className="form-hint">Covers the request, redirects, and embedded resources. Zero disables this additional deadline.</div></>
   // Transport & connections: the connection-level policies (catalog group transport_connections).
   if (section === 'connection') return <>
-    <label><span>IP family</span><select className="settings-input" value={value.ip_version ?? ''}
+    <label data-inherit-path="http.ip_version"><span>IP family</span><select className="settings-input" value={value.ip_version ?? ''}
       onChange={event => onChange({ ip_version: (event.target.value || undefined) as HTTPConfig['ip_version'] })}>
       <option value="">{inherited ? inheritLabel(inherited.ip_version || 'auto', IP_VERSION_OPTIONS) : 'Default (auto)'}</option>
       {IP_VERSION_OPTIONS.map(option => <option key={option.value} value={option.value}>{option.label}</option>)}
@@ -62,14 +64,14 @@ function replayPolicyFields({ value = {}, inherited, onChange, section }: Props)
     {toggle('resource_timeout_as_warning', 'Resource timeouts as warnings')}
     {toggle('legacy_html_checks', 'Legacy HTML checks')}
     <div className="form-hint">Warnings preserve explicit assertion failures. Legacy checks affect imported HTML checks only.</div>
-    <label><span>Aura actions that failed in the recording</span><select className="settings-input" value={value.aura_recorded_failures ?? ''}
+    <label data-inherit-path="http.aura_recorded_failures"><span>Aura actions that failed in the recording</span><select className="settings-input" value={value.aura_recorded_failures ?? ''}
       onChange={event => onChange({ aura_recorded_failures: (event.target.value || undefined) as HTTPConfig['aura_recorded_failures'] })}>
       <option value="">{inherited ? inheritLabel(inherited.aura_recorded_failures || 'require_success', AURA_FAILURE_OPTIONS) : 'Default (require success)'}</option>
       {AURA_FAILURE_OPTIONS.map(option => <option key={option.value} value={option.value}>{option.label}</option>)}
     </select><small>Applies to imported Aura actions that already failed in the recording. Require success fails them and labels the failure as recorded; accepting passes an action that ends in the same state as the recording.</small></label>
     {number('cache_max_unused_iterations', 'Unused iterations before cache eviction', 1000000)}
     {list('cache_excluded_mime_types', 'Do not cache MIME types')}
-    <label><span>Discover HTML resources in</span><select className="settings-input" value={value.html_parse_mode ?? ''}
+    <label data-inherit-path="http.html_parse_mode"><span>Discover HTML resources in</span><select className="settings-input" value={value.html_parse_mode ?? ''}
       onChange={event => onChange({ html_parse_mode: (event.target.value || undefined) as HTTPConfig['html_parse_mode'] })}>
       <option value="">{inherited ? inheritLabel(inherited.html_parse_mode || 'HTML/XHTML', HTML_PARSE_MODE_OPTIONS) : 'Default (HTML/XHTML)'}</option>
       {HTML_PARSE_MODE_OPTIONS.map(option => <option key={option.value} value={option.value}>{option.label}</option>)}

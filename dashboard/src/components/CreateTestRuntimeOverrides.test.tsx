@@ -126,7 +126,8 @@ describe('CreateTestRuntimeOverrides', () => {
     })
     expect(field().querySelector('.runtime-field-provenance')?.textContent).toBe('Test override')
     const legend = Array.from(container.querySelectorAll('[data-testid="runtime-settings-provenance-legend"] li')).map(item => item.textContent)
-    expect(legend).toContain('Test override')
+    // The test-wide row is the lowest row this mount has: no scenario row lies below it.
+    expect(legend).toEqual(['Test override', 'Script or engine default'])
     expect(container.querySelector('[data-testid="runtime-editor-mode-badge"]')?.textContent).toBe('Test overrides')
     await act(async () => { tabButton('Summary').click() })
     const baseUrlRow = Array.from(container.querySelectorAll('.runtime-override-summary tr')).find(row => row.textContent?.startsWith('Base URL'))

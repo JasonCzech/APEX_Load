@@ -1,7 +1,7 @@
 import { useId } from 'react'
 import type { HTTPQUICConfig } from '../types/scripts'
 import { ScriptValueInheritText } from './runtime-settings/inheritedScriptValue'
-import { useInheritsUnknownScriptValue } from './runtime-settings/inheritedScriptValueState'
+import { useInheritedScriptValueAt, useInheritsUnknownScriptValue } from './runtime-settings/inheritedScriptValueState'
 import { inheritLabel } from './runtimeFieldParsers'
 import { ALT_SVC_CACHE_OPTIONS, QUIC_LIMITS, quicFieldIssues, quicUnsupportedKeys, type QUICField } from './httpQUICModel'
 import './HTTPQUICSettingsFields.css'
@@ -34,6 +34,7 @@ const NUMBER_FIELDS: ReadonlyArray<{ field: Exclude<QUICField, 'alt_svc_cache'>;
 export function HTTPQUICSettingsFields({ value, inherited, overrideLayer = inherited !== undefined, onChange, disabledReason, disabled = false }: Props) {
   const id = useId()
   const scriptValueUnknown = useInheritsUnknownScriptValue(['http.quic'])
+  const unknownAt = useInheritedScriptValueAt()
   const effective = value ?? inherited
   const issues = quicFieldIssues(effective)
   const unsupported = quicUnsupportedKeys(effective)
@@ -43,7 +44,7 @@ export function HTTPQUICSettingsFields({ value, inherited, overrideLayer = inher
     const shown = layered !== undefined && layered !== '' ? layered : fallback
     return `${overrideLayer ? 'Inherit' : 'Default'} (${typeof shown === 'number' ? shown.toLocaleString() : shown})`
   }
-  return <ScriptValueInheritText unknown={scriptValueUnknown}><fieldset className="http-quic-settings" aria-describedby={`${id}-scope`} disabled={locked}>
+  return <ScriptValueInheritText unknown={scriptValueUnknown} unknownAt={unknownAt}><fieldset className="http-quic-settings" aria-describedby={`${id}-scope`} disabled={locked}>
     <legend>QUIC (HTTP/3)</legend>
     <p id={`${id}-scope`} className="form-hint">Applies to requests that use HTTP/3 (auto+h3 or 3). {overrideLayer ? 'Empty fields inherit the value shown.' : 'Empty fields take the default.'}</p>
     {disabledReason && <p className="http-quic-disabled" role="note">{disabledReason}</p>}
@@ -51,7 +52,7 @@ export function HTTPQUICSettingsFields({ value, inherited, overrideLayer = inher
       {NUMBER_FIELDS.map(({ field, label, hint, fallback, max }) => {
         const issue = issues[field]
         const current = value?.[field]
-        return <label key={field} className="http-quic-field">
+        return <label key={field} className="http-quic-field" data-inherit-path={`http.quic.${field}`}>
           <span>{label}</span>
           <input className="settings-input" type="number" inputMode="numeric" min={0} max={max} step={1}
             value={current ?? ''} placeholder={placeholder(field, fallback)}
@@ -64,7 +65,7 @@ export function HTTPQUICSettingsFields({ value, inherited, overrideLayer = inher
           {issue && <small id={`${id}-${field}-error`} className="http-quic-error" role="alert">{issue}</small>}
         </label>
       })}
-      <label className="http-quic-field">
+      <label className="http-quic-field" data-inherit-path="http.quic.alt_svc_cache">
         <span>Alt-Svc cache</span>
         <select className="settings-input" value={value?.alt_svc_cache ?? ''} aria-invalid={issues.alt_svc_cache ? true : undefined}
           aria-describedby={`${id}-alt-svc-hint${issues.alt_svc_cache ? ` ${id}-alt-svc-error` : ''}`}

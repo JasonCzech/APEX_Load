@@ -629,7 +629,7 @@ export default function RuntimeSettingsGroupEditor({
   // Where no row sets a field and the script is unknown, the engine value
   // applies only to groups whose script leaves it unset.
   const summaryValueText = (effective: { value: string; source: RuntimeFieldSource }): string =>
-    scriptValueUnknown && effective.source === 'engine' ? `Script value, else ${effective.value}` : effective.value
+    scriptValueUnknown && effective.source === 'engine' ? `Script default, else ${effective.value}` : effective.value
   const summarySourceLabel = (source: keyof typeof RUNTIME_FIELD_SOURCE_LABEL): string => {
     if (source === 'group') return groupBadgeLabel
     if (source === 'scenario') return scenarioBadgeLabel
@@ -920,10 +920,12 @@ export default function RuntimeSettingsGroupEditor({
   const baseUrlLabel = baseUrlLabels.size === 1 ? [...baseUrlLabels][0] : catalogLabel('base_url')
   // The legend lists the kinds this mount's fields can carry, in its own words.
   // A field reads as Script default only when the mount has a script to read
-  // (fieldSource); scope-wide mounts fold it into their inherited label.
+  // (fieldSource); scope-wide mounts fold it into their inherited label. The
+  // scenario-row kind shows only where that row is this layer or the host
+  // passes one below it (fieldSource reads no other).
   const railProvenanceKinds: RuntimeValueProvenance[] = [
     ...(groupProvenance === 'scenario_default' ? [] : ['group_override' as const]),
-    'scenario_default',
+    ...(groupProvenance === 'scenario_default' || scenarioDefault !== undefined ? ['scenario_default' as const] : []),
     ...(focusGroup.scriptConfig ? ['script' as const] : []),
     'engine_default',
   ]

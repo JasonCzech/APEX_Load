@@ -19,9 +19,13 @@ export function OverrideFieldPathsProvider({ paths, children }: { paths: readonl
   return <OverrideFieldPathsContext.Provider value={paths}>{children}</OverrideFieldPathsContext.Provider>
 }
 
-/** The control tree as withScriptValueInheritText reads it when `unknown`, else unchanged. */
-export function ScriptValueInheritText({ unknown, children }: { unknown: boolean; children: ReactNode }) {
-  const shown = unknown ? withScriptValueInheritText(children) : children
+/**
+ * The control tree as withScriptValueInheritText reads it when `unknown`, else
+ * unchanged; with `unknownAt`, each element marked with INHERIT_PATH_ATTRIBUTE
+ * follows its own field's path.
+ */
+export function ScriptValueInheritText({ unknown, unknownAt, children }: { unknown: boolean; unknownAt?: InheritedScriptValueState['unknown']; children: ReactNode }) {
+  const shown = unknown || unknownAt ? withScriptValueInheritText(children, unknownAt, unknown) : children
   // A static child list stays a list of arguments, so it needs no keys.
   return Array.isArray(shown) ? createElement(Fragment, null, ...shown) : <>{shown}</>
 }

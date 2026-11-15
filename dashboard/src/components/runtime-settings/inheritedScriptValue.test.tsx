@@ -4,7 +4,11 @@ import { act } from 'react'
 import { createRoot, type Root } from 'react-dom/client'
 import { afterEach, beforeEach, describe, expect, it, vi } from 'vitest'
 
+import { HTTPQUICSettingsFields } from '../HTTPQUICSettingsFields'
+import { HTTPReplayPolicyFields } from '../HTTPReplayPolicyFields'
 import { RUNTIME_FIELD_SOURCE_LABEL } from '../runtimeSettingsModel'
+import NetworkProfileRows from '../runtimeTabs/NetworkProfileRows'
+import WebHttpTab from '../runtimeTabs/WebHttpTab'
 import { InheritedScriptValueProvider, ScriptValueInheritText } from './inheritedScriptValue'
 import { INHERIT_SCRIPT_VALUE } from './inheritedScriptValueState'
 import { RuntimeOverrideField, TriStateOverrideSelect } from './ScenarioOverrideFields'
@@ -46,6 +50,16 @@ describe('ScriptValueInheritText', () => {
     expect(errors).not.toHaveBeenCalled()
   })
 
+  it('rewrites an empty option whose inherit text is built from JSX expressions', () => {
+    const version = 'SOAP 1.1'
+    act(() => root.render(
+      <ScriptValueInheritText unknown>
+        <select defaultValue=""><option value="">Inherit ({version})</option><option value="1.2">SOAP 1.2</option></select>
+      </ScriptValueInheritText>,
+    ))
+    expect(container.querySelector('option')!.textContent).toBe(INHERIT_SCRIPT_VALUE)
+  })
+
   it('leaves the tree as it is while the script value is known', () => {
     act(() => root.render(<ScriptValueInheritText unknown={false}><input placeholder="Inherit (60000)" /></ScriptValueInheritText>))
     expect(container.querySelector('input')!.placeholder).toBe('Inherit (60000)')
@@ -83,5 +97,74 @@ describe('provenance vocabulary', () => {
     expect(RUNTIME_FIELD_SOURCE_LABEL.scenario).toBe(RUNTIME_VALUE_PROVENANCE_LABELS.scenario_default)
     expect(RUNTIME_FIELD_SOURCE_LABEL.script).toBe(RUNTIME_VALUE_PROVENANCE_LABELS.script)
     expect(RUNTIME_FIELD_SOURCE_LABEL.engine).toBe(RUNTIME_VALUE_PROVENANCE_LABELS.engine_default)
+  })
+})
+
+describe('section-wide controls on a mount with no single script', () => {
+  // The scope-wide editor's rule: unknown unless the row below states an overlapping path.
+  const below = (listed: string[]) => (paths: readonly string[]) => !paths.some(path => listed.some(row =>
+    path === row || path.startsWith(`${row}.`) || row.startsWith(`${path}.`)))
+  const optionOf = (labelText: string) => Array.from(container.querySelectorAll('label'))
+    .find(label => label.querySelector(':scope > span')?.textContent === labelText)!.querySelector('option')!.textContent
+  const placeholderOf = (labelText: string) => Array.from(container.querySelectorAll('label'))
+    .find(label => label.querySelector(':scope > span')?.textContent === labelText)!.querySelector('input')!.placeholder
+
+  it('keeps each HTTP policy field unknown when the row below states another HTTP leaf', () => {
+    const inherited = { dns_cache: true, ip_version: 'ipv4' as const, receive_buffer_bytes: 4096 }
+    const render = (listed: string[]) => act(() => root.render(
+      <InheritedScriptValueProvider unknown={below(listed)}>
+        <HTTPReplayPolicyFields section="connection" inherited={inherited} onChange={() => {}} />
+      </InheritedScriptValueProvider>,
+    ))
+    render(['http.keep_alive'])
+    expect(optionOf('Per-VUser DNS cache')).toBe(INHERIT_SCRIPT_VALUE)
+    expect(optionOf('IP family')).toBe(INHERIT_SCRIPT_VALUE)
+    expect(placeholderOf('Response read buffer (bytes)')).toBe(INHERIT_SCRIPT_VALUE)
+    render(['http.dns_cache'])
+    expect(optionOf('Per-VUser DNS cache')).toBe('Inherit (Enabled)')
+    expect(optionOf('IP family')).toBe(INHERIT_SCRIPT_VALUE)
+  })
+
+  it('keeps each QUIC field unknown when the row below states another HTTP leaf', () => {
+    const render = (listed: string[]) => act(() => root.render(
+      <InheritedScriptValueProvider unknown={below(listed)}>
+        <HTTPQUICSettingsFields inherited={{ keep_alive_ms: 15000 }} overrideLayer onChange={() => {}} />
+      </InheritedScriptValueProvider>,
+    ))
+    render(['http.quic.alt_svc_cache'])
+    expect(placeholderOf('Keep-alive interval (ms)')).toBe(INHERIT_SCRIPT_VALUE)
+    render(['http.quic.keep_alive_ms'])
+    expect(placeholderOf('Keep-alive interval (ms)')).toBe('Inherit (15,000)')
+    expect(optionOf('Alt-Svc cache')).toBe(INHERIT_SCRIPT_VALUE)
+  })
+
+  it('keeps each Web/HTTP field unknown when the row below states another Web/HTTP leaf', () => {
+    act(() => root.render(
+      <InheritedScriptValueProvider unknown={below(['web_runtime.streaming.mode'])}>
+        <WebHttpTab web={undefined} inheritedWeb={{ streaming: { mode: 'adaptive' }, network_simulation: { mode: 'custom', latency_ms: 40 } }} setWeb={() => {}} />
+      </InheritedScriptValueProvider>,
+    ))
+    const selects = Array.from(container.querySelectorAll<HTMLLabelElement>('label[data-inherit-path]'))
+    const at = (path: string) => selects.find(label => label.dataset.inheritPath === path)!
+    expect(at('web_runtime.streaming.mode').querySelector('option')!.textContent).not.toBe(INHERIT_SCRIPT_VALUE)
+    expect(at('web_runtime.streaming.mode').querySelector('option')!.textContent).toMatch(/^Inherit \(/)
+    expect(at('web_runtime.network_simulation.mode').querySelector('option')!.textContent).toBe(INHERIT_SCRIPT_VALUE)
+    expect(at('web_runtime.network_simulation.latency_ms').querySelector('input')!.placeholder).toBe(INHERIT_SCRIPT_VALUE)
+  })
+
+  it('names a profile row\'s inherited network simulation only where a layer states it', () => {
+    const render = (listed: string[], inheritedFromThisLayer = false) => act(() => root.render(
+      <InheritedScriptValueProvider unknown={below(listed)}>
+        <NetworkProfileRows profiles={[{ name: 'Slow', weight: 1 }]} inherited={{ mode: 'custom', latency_ms: 40 }} inheritedFromThisLayer={inheritedFromThisLayer} onChange={() => {}} />
+      </InheritedScriptValueProvider>,
+    ))
+    render(['web_runtime.source_ips'])
+    expect(optionOf('Mode')).toBe(INHERIT_SCRIPT_VALUE)
+    expect(placeholderOf('Latency (ms)')).toBe(INHERIT_SCRIPT_VALUE)
+    render(['web_runtime.network_simulation.latency_ms'])
+    expect(placeholderOf('Latency (ms)')).toBe('Inherit (40)')
+    expect(optionOf('Mode')).toBe(INHERIT_SCRIPT_VALUE)
+    render([], true)
+    expect(optionOf('Mode')).toBe('Inherit (Custom)')
   })
 })

@@ -2382,7 +2382,7 @@ describe('RuntimeSettingsGroupEditor', () => {
     })
     // Each group's script decides an unset field, so the engine default is not shown as its value.
     expect(Array.from(container.querySelectorAll<HTMLInputElement>('input[type="number"]'))
-      .find(input => input.closest('label')?.textContent?.includes('Request timeout'))?.placeholder).toBe('Inherit (script value)')
+      .find(input => input.closest('label')?.textContent?.includes('Request timeout'))?.placeholder).toBe('Inherit (script default)')
   })
 
   it('emits one listed path per edit on the scenario-defaults mount, never an engine-default section', () => {

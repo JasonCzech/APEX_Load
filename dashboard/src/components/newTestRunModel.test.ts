@@ -2,6 +2,7 @@ import { describe, expect, it } from 'vitest'
 
 import {
   continueOnErrorInheritLabel,
+  snapshotOnErrorInheritLabel,
   applyGroupErrorHandlingDraftEdit,
   applyGroupErrorHandlingSelect,
   buildEffectiveScenarioGroups,
@@ -651,14 +652,26 @@ describe('newTestRunModel', () => {
     expect(hasOwnKey(sectionWrite, 'browser')).toBe(false)
   })
 
-  it('names the continue-on-error inherit option after what the run resolves', () => {
-    expect(continueOnErrorInheritLabel([undefined])).toBe('Scenario default (enabled)')
+  it('names the continue-on-error inherit option after what the run resolves, in the editors\' Inherit wording', () => {
+    // No row states it and no script is loaded: each group's script decides, on by default.
+    expect(continueOnErrorInheritLabel([undefined])).toBe('Inherit (on unless a script disables it)')
     // A section that omits the field states nothing.
-    expect(continueOnErrorInheritLabel([{ error_handling: { max_retries: 2 } }])).toBe('Scenario default (enabled)')
-    expect(continueOnErrorInheritLabel([{ error_handling: { continue_on_error: false } }])).toBe('Scenario default (disabled)')
+    expect(continueOnErrorInheritLabel([{ error_handling: { max_retries: 2 } }])).toBe('Inherit (on unless a script disables it)')
+    expect(continueOnErrorInheritLabel([{ error_handling: { continue_on_error: false } }])).toBe('Inherit (Disabled)')
     // With no row stating it, a loaded script that disables it wins over the policy.
-    expect(continueOnErrorInheritLabel([{ error_handling: { snapshot_on_error: true } }], { base_url: '', error_handling: { continue_on_error: false } })).toBe('Script default (disabled)')
-    expect(continueOnErrorInheritLabel([{ error_handling: { continue_on_error: true } }], { base_url: '', error_handling: { continue_on_error: false } })).toBe('Scenario default (enabled)')
+    expect(continueOnErrorInheritLabel([{ error_handling: { snapshot_on_error: true } }], { base_url: '', error_handling: { continue_on_error: false } })).toBe('Inherit (Disabled)')
+    expect(continueOnErrorInheritLabel([{ error_handling: { snapshot_on_error: true } }], { base_url: '' })).toBe('Inherit (Enabled)')
+    expect(continueOnErrorInheritLabel([{ error_handling: { continue_on_error: true } }], { base_url: '', error_handling: { continue_on_error: false } })).toBe('Inherit (Enabled)')
+    for (const label of [continueOnErrorInheritLabel([undefined]), snapshotOnErrorInheritLabel(undefined)]) {
+      expect(label).not.toMatch(/Scenario default|Script default \(/)
+    }
+  })
+
+  it('names the snapshot-on-error inherit option after the row below, else the loaded script', () => {
+    expect(snapshotOnErrorInheritLabel(true)).toBe('Inherit (Enabled)')
+    expect(snapshotOnErrorInheritLabel(undefined, { base_url: '', error_handling: { snapshot_on_error: true } })).toBe('Inherit (Enabled)')
+    expect(snapshotOnErrorInheritLabel(undefined, { base_url: '' })).toBe('Inherit (Disabled)')
+    expect(snapshotOnErrorInheritLabel(undefined)).toBe('Inherit (script default)')
   })
 
   it('reports a retry-only run-default section as the booleans the run will execute', () => {
