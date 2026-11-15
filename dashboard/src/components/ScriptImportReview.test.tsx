@@ -1487,3 +1487,41 @@ it('navigates compact DSL by section and action while preserving literal request
     expect(container.textContent).toContain('includes every generated action as converted')
   } finally { await act(async () => root.unmount()) }
 })
+
+it('keeps host data content visible on every data subtab', async () => {
+  const container = document.createElement('div')
+  document.body.appendChild(container)
+  const root = createRoot(container)
+  const draft: ScriptDefinition = {
+    ...script,
+    data_sources: [{ name: 'users', type: 'csv', strategy: 'sequential', first_row_header: true, inline_data: 'id\n1\n' }],
+    parameters: [{ name: 'user', type: 'file', data_source: 'users', column: 'id' }],
+  }
+  try {
+    await act(async () => {
+      root.render(
+        <ScriptImportReview
+          title="Review"
+          tabbed
+          script={draft}
+          onSettingsApplied={vi.fn()}
+          dataContent={<p>Host data content</p>}
+        />,
+      )
+    })
+    const dataTab = Array.from(container.querySelectorAll('[role="tab"]')).find(tab => /^Data/.test(tab.textContent || '')) as HTMLButtonElement
+    await act(async () => dataTab.click())
+
+    for (const label of [/Data sources/, /Allocation preview/]) {
+      const subtab = Array.from(container.querySelectorAll('[role="tab"]')).find(tab => label.test(tab.textContent || '')) as HTMLButtonElement
+      expect(subtab).toBeDefined()
+      await act(async () => subtab.click())
+      const hostNode = Array.from(container.querySelectorAll('p')).find(p => p.textContent === 'Host data content')!
+      expect(hostNode).toBeDefined()
+      expect(hostNode.closest('[hidden]')).toBeNull()
+    }
+  } finally {
+    await act(async () => root.unmount())
+    container.remove()
+  }
+})

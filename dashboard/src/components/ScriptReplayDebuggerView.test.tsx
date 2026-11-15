@@ -61,10 +61,18 @@ function Harness({
   script = SAMPLE_SCRIPT,
   onReplayOptions,
   onPromoteSessionOverrides,
+  selectedOutlineParameterName = null,
+  selectOutlineParameter = () => {},
+  onSelectDebugParameter = () => {},
+  onEditParameterDefinition = () => {},
 }: {
   script?: ScriptDefinition
   onReplayOptions?: (options: ReplayOptionsState) => void
   onPromoteSessionOverrides?: (update: (config: ScriptConfig) => ScriptConfig) => void
+  selectedOutlineParameterName?: string | null
+  selectOutlineParameter?: (parameterName: string) => void
+  onSelectDebugParameter?: (parameterName: string) => void
+  onEditParameterDefinition?: (name: string) => void
   detailHost: HTMLDivElement
   report: BrowserReplayReport | null
   session: ScriptDebugSession | null
@@ -136,7 +144,7 @@ function Harness({
       canRevealInScript={canRevealInScript}
       onRevealInScript={onRevealInScript}
       onEditReplayAction={() => {}}
-      onEditParameterDefinition={() => {}}
+      onEditParameterDefinition={onEditParameterDefinition}
       onActivateDebug={() => {}}
       onSelectProblemAction={() => {}}
       problemCount={0}
@@ -162,8 +170,9 @@ function Harness({
       script={script}
       scriptId="script-1"
       scriptLevelIssues={[]}
-      selectedOutlineParameterName={null}
-      selectOutlineParameter={() => {}}
+      selectedOutlineParameterName={selectedOutlineParameterName}
+      selectOutlineParameter={selectOutlineParameter}
+      onSelectDebugParameter={onSelectDebugParameter}
       parameterReferenceCounts={new Map()}
       onSelectDebugItem={() => {}}
       setBreakOnFailure={async () => {}}
@@ -726,5 +735,69 @@ describe('ScriptReplayDebuggerView', () => {
       expect(options.runtimeOverrides).toBeUndefined()
       expect(host.querySelector('[data-testid="debug-session-runtime-overrides"] [role="status"]')?.textContent).toContain('Promoted 1 setting')
     })
+  })
+
+  it('opens the parameter inspector from the outline without leaving the debugger', async () => {
+    const onSelectDebugParameter = vi.fn()
+    const selectOutlineParameter = vi.fn()
+    const onEditParameterDefinition = vi.fn()
+    const parameterizedScript: ScriptDefinition = {
+      ...SAMPLE_SCRIPT,
+      parameters: [{ name: 'account', type: 'list', values: ['acct-1'] }],
+    }
+    await act(async () => {
+      root.render(
+        <Harness
+          detailHost={portalHost}
+          report={null}
+          session={null}
+          script={parameterizedScript}
+          onSelectDebugParameter={onSelectDebugParameter}
+          selectOutlineParameter={selectOutlineParameter}
+          onEditParameterDefinition={onEditParameterDefinition}
+        />,
+      )
+    })
+
+    const accountBtn = Array.from(host.querySelectorAll<HTMLButtonElement>('.debug-outline-parameters button')).find(
+      button => button.textContent?.startsWith('account'),
+    )!
+    await act(async () => { accountBtn.click() })
+    expect(onSelectDebugParameter).toHaveBeenCalledWith('account')
+    expect(selectOutlineParameter).not.toHaveBeenCalled()
+
+    await act(async () => {
+      root.render(
+        <Harness
+          detailHost={portalHost}
+          report={null}
+          session={null}
+          script={parameterizedScript}
+          selectedOutlineParameterName="account"
+          onSelectDebugParameter={onSelectDebugParameter}
+          selectOutlineParameter={selectOutlineParameter}
+          onEditParameterDefinition={onEditParameterDefinition}
+        />,
+      )
+    })
+    const varsTab = Array.from(host.querySelectorAll<HTMLButtonElement>('[role="tablist"][aria-label="Debug detail views"] [role="tab"]'))
+      .find(button => button.textContent?.includes('Variables'))!
+    await act(async () => { varsTab.click() })
+
+    const inspector = host.querySelector<HTMLElement>('section[aria-label="Debug parameter account"]')!
+    expect(inspector).not.toBeNull()
+    const watchList = host.querySelector<HTMLElement>('section[aria-label="Variable watches"]')!
+    expect(watchList).not.toBeNull()
+    expect(Boolean(inspector.compareDocumentPosition(watchList) & Node.DOCUMENT_POSITION_FOLLOWING)).toBe(true)
+
+    await act(async () => {
+      Array.from(inspector.querySelectorAll('button')).find(b => b.textContent === 'Edit definition in Author')!.click()
+    })
+    expect(onEditParameterDefinition).toHaveBeenCalledWith('account')
+
+    await act(async () => {
+      Array.from(inspector.querySelectorAll('button')).find(b => b.textContent === 'Find usages in source')!.click()
+    })
+    expect(selectOutlineParameter).toHaveBeenCalledWith('account')
   })
 })

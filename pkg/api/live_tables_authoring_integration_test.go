@@ -1,12 +1,14 @@
 package api
 
 import (
+	"context"
 	"net/http"
 	"reflect"
 	"strings"
 	"testing"
 	"time"
 
+	"github.com/jasonczech/apexload/pkg/dsl"
 	"github.com/jasonczech/apexload/pkg/storage"
 )
 
@@ -121,5 +123,230 @@ func TestLiveTableScenarioAuthoringProjectionIncludesOptionOnlyChanges(t *testin
 	projection.Scenario.DataPools[0].LiveOptions.Columns[0] = "mutated"
 	if snapshot.DataPools[0].LiveOptions.Columns[0] != "id" {
 		t.Fatal("authoring projection aliases the durable live options")
+	}
+}
+
+func TestForEachLiveBindingRejectedAndReadOnlyAllowed(t *testing.T) {
+	server, store, _, _ := newScenarioPolicyAvailabilityFixture(t)
+	now := time.Now().UTC()
+	ctx := context.Background()
+
+	if err := store.SaveDataPool(&storage.SharedDataPool{
+		ID:        "pool-foreach",
+		Name:      "ForEach Users",
+		ProjectID: storage.DefaultProjectID,
+		Columns:   []string{"id", "name"},
+		CreatedAt: now,
+		UpdatedAt: now,
+	}); err != nil {
+		t.Fatalf("SaveDataPool: %v", err)
+	}
+	if err := store.SaveDataPoolRow(&storage.SharedDataPoolRow{
+		ID:        "row-foreach-1",
+		PoolID:    "pool-foreach",
+		Data:      map[string]string{"id": "1", "name": "Alice"},
+		CreatedAt: now,
+		UpdatedAt: now,
+	}); err != nil {
+		t.Fatalf("SaveDataPoolRow: %v", err)
+	}
+
+	held, lease, err := store.TryAcquireSchedulerLeaseTerm("live-execution", "owner-foreach", now, time.Minute)
+	if err != nil || !held {
+		t.Fatalf("TryAcquireSchedulerLeaseTerm: held=%v err=%v", held, err)
+	}
+	tableDef, err := store.CreateProjectLiveTable(ctx, storage.ProjectLiveTableCreate{
+		Definition: storage.ProjectLiveTableDefinition{
+			ID:                "pt-foreach-users",
+			ProjectID:         storage.DefaultProjectID,
+			Name:              "ForEach Project Users",
+			CurrentInstanceID: "inst-foreach-1",
+			RetentionDays:     7,
+			Config: storage.ProjectLiveTableConfig{
+				Profile:     "native_queue",
+				Columns:     []string{"id", "name"},
+				MaxReceipts: 100,
+			},
+		},
+		Instance: storage.ProjectLiveTableInstance{
+			ID:         "inst-foreach-1",
+			TableID:    "pt-foreach-users",
+			ProjectID:  storage.DefaultProjectID,
+			SeedDigest: "seed",
+		},
+		Checkpoint: []byte(`{}`),
+	}, storage.LiveTableExecutionTerm{LeaseName: lease.Name, OwnerID: lease.OwnerID, Generation: lease.Generation})
+	if err != nil {
+		t.Fatalf("CreateProjectLiveTable: %v", err)
+	}
+
+	script := &dsl.Script{
+		ID:        "script-foreach-guard",
+		Name:      "ForEach Flow",
+		Protocol:  "http",
+		Version:   "1.0.0",
+		ProjectID: storage.DefaultProjectID,
+		DataSources: []dsl.DataSource{{
+			Name:           "users",
+			Type:           "csv",
+			FirstRowHeader: true,
+			InlineData:     "id,name\n0,Seed\n",
+		}},
+		Actions: []dsl.Action{{
+			Name: "Loop",
+			Type: "control_loop",
+			Control: &dsl.ControlFlow{
+				ForEach: &dsl.ForEachLoop{Source: "users", Var: "u"},
+				Steps: []dsl.Action{{
+					Name:   "Hit",
+					Type:   "GET",
+					Target: "https://example.test/{{var.u.id}}",
+				}},
+			},
+		}},
+	}
+	server.runner.StoreScript(script)
+
+	readOnlyBinding := []storage.ScenarioDataPoolBinding{{
+		PoolID:            "pool-foreach",
+		Alias:             "users",
+		AccessMode:        "read_only",
+		SelectionStrategy: "sequential",
+	}}
+	savedScenario, err := server.runner.StoreScenario(CreateScenarioRequest{
+		Name:      "ForEach ReadOnly Scenario",
+		ProjectID: storage.DefaultProjectID,
+		Duration:  "1m",
+		Groups:    []CreateGroupEntry{{Name: "Buyers", ScriptID: script.ID, VUsers: 1}},
+		DataPools: readOnlyBinding,
+	})
+	if err != nil {
+		t.Fatalf("StoreScenario(read_only) unexpected error: %v", err)
+	}
+	readOnlyReport, err := server.runner.ValidateScenarioLoadModel(CreateScenarioRequest{
+		Name:      "ForEach ReadOnly Report",
+		ProjectID: storage.DefaultProjectID,
+		Duration:  "1m",
+		Groups:    []CreateGroupEntry{{Name: "Buyers", ScriptID: script.ID, VUsers: 1}},
+		DataPools: readOnlyBinding,
+	})
+	if err != nil {
+		t.Fatalf("ValidateScenarioLoadModel(read_only) error: %v", err)
+	}
+	for _, item := range readOnlyReport.Items {
+		if item.Dimension == "data_source_fit" && item.Status == "blocked" {
+			t.Fatalf("unexpected blocked data_source_fit for read_only binding: %+v", item)
+		}
+	}
+	readOnlyEff, err := server.runner.EvaluateEffectiveInputs(EffectiveInputsRequest{
+		ProjectID: storage.DefaultProjectID,
+		Groups:    []EffectiveInputsGroupRequest{{Name: "Buyers", ScriptID: script.ID}},
+		DataPools: readOnlyBinding,
+	}, store)
+	if err != nil {
+		t.Fatalf("EvaluateEffectiveInputs(read_only) error: %v", err)
+	}
+	for _, issue := range readOnlyEff.Issues {
+		if issue.Code == effectiveInputsIssueLiveForEach {
+			t.Fatalf("unexpected live_binding_for_each issue on read_only binding: %+v", issue)
+		}
+	}
+	if _, err := server.runner.CreateTest(CreateTestRequest{
+		Name:      "ForEach ReadOnly Run",
+		ProjectID: storage.DefaultProjectID,
+		Duration:  "1m",
+		Groups:    []CreateGroupEntry{{Name: "Buyers", ScriptID: script.ID, VUsers: 1}},
+		DataPools: readOnlyBinding,
+	}); err != nil {
+		t.Fatalf("CreateTest(read_only) unexpected error: %v", err)
+	}
+
+	for _, tc := range []struct {
+		name    string
+		binding storage.ScenarioDataPoolBinding
+	}{
+		{
+			name: "run_scoped_live",
+			binding: storage.ScenarioDataPoolBinding{
+				Alias:       "users",
+				AccessMode:  "live",
+				LiveOptions: &storage.LiveTableOptions{SeedPolicy: "empty", Columns: []string{"id", "name"}},
+			},
+		},
+		{
+			name: "project_scoped_live",
+			binding: storage.ScenarioDataPoolBinding{
+				Alias:          "users",
+				Scope:          "project",
+				AccessMode:     "live",
+				ProjectTableID: tableDef.ID,
+			},
+		},
+	} {
+		t.Run(tc.name, func(t *testing.T) {
+			bindings := []storage.ScenarioDataPoolBinding{tc.binding}
+			if _, err := server.runner.StoreScenario(CreateScenarioRequest{
+				Name:      "ForEach Live Reject " + tc.name,
+				ProjectID: storage.DefaultProjectID,
+				Duration:  "1m",
+				Groups:    []CreateGroupEntry{{Name: "Buyers", ScriptID: script.ID, VUsers: 1}},
+				DataPools: bindings,
+			}); err == nil || !strings.Contains(err.Error(), "for_each") {
+				t.Fatalf("StoreScenario(%s) err = %v, want for_each rejection", tc.name, err)
+			}
+
+			putResp := authoringAPIRequest(t, server, http.MethodPut, "/api/v1/scenarios/"+savedScenario.ID+"/data-pools", map[string]any{"data_pools": bindings}, "")
+			if putResp.Code != http.StatusBadRequest || !strings.Contains(putResp.Body.String(), "for_each") {
+				t.Fatalf("PUT data-pools(%s) = %d %s, want 400 citing for_each", tc.name, putResp.Code, putResp.Body.String())
+			}
+
+			report, err := server.runner.ValidateScenarioLoadModel(CreateScenarioRequest{
+				Name:      "ForEach LoadModel " + tc.name,
+				ProjectID: storage.DefaultProjectID,
+				Duration:  "1m",
+				Groups:    []CreateGroupEntry{{Name: "Buyers", ScriptID: script.ID, VUsers: 1}},
+				DataPools: bindings,
+			})
+			if err != nil {
+				t.Fatalf("ValidateScenarioLoadModel(%s) err = %v", tc.name, err)
+			}
+			var foundBlocked bool
+			for _, item := range report.Items {
+				if item.Dimension == "data_source_fit" && item.Status == "blocked" && strings.Contains(item.Summary, "for_each") {
+					foundBlocked = true
+				}
+			}
+			if !foundBlocked {
+				t.Fatalf("ValidateScenarioLoadModel(%s) items = %+v, want blocked item citing for_each", tc.name, report.Items)
+			}
+
+			eff, err := server.runner.EvaluateEffectiveInputs(EffectiveInputsRequest{
+				ProjectID: storage.DefaultProjectID,
+				Groups:    []EffectiveInputsGroupRequest{{Name: "Buyers", ScriptID: script.ID}},
+				DataPools: bindings,
+			}, store)
+			if err != nil {
+				t.Fatalf("EvaluateEffectiveInputs(%s) err = %v", tc.name, err)
+			}
+			var foundIssue bool
+			for _, issue := range eff.Issues {
+				if issue.Severity == effectiveInputsSeverityError && issue.Code == effectiveInputsIssueLiveForEach && issue.Alias == "users" {
+					foundIssue = true
+				}
+			}
+			if !foundIssue {
+				t.Fatalf("EvaluateEffectiveInputs(%s) issues = %+v, want %s error", tc.name, eff.Issues, effectiveInputsIssueLiveForEach)
+			}
+
+			if _, err := server.runner.CreateTest(CreateTestRequest{
+				Name:      "ForEach Run Reject " + tc.name,
+				ProjectID: storage.DefaultProjectID,
+				Duration:  "1m",
+				Groups:    []CreateGroupEntry{{Name: "Buyers", ScriptID: script.ID, VUsers: 1}},
+				DataPools: bindings,
+			}); err == nil || !strings.Contains(err.Error(), "for_each") {
+				t.Fatalf("CreateTest(%s) err = %v, want for_each rejection", tc.name, err)
+			}
+		})
 	}
 }

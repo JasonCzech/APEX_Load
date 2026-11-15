@@ -4,6 +4,8 @@ import { createRoot, type Root } from 'react-dom/client'
 import { afterEach, beforeEach, expect, it, vi } from 'vitest'
 import ProjectLiveTablesPanel from './ProjectLiveTablesPanel'
 import { ApiError } from '../hooks/apiClient'
+import { NavigationGuardProvider } from '../hooks/NavigationGuardRoot'
+import { useNavigationGuardRunner } from '../hooks/NavigationGuardProvider'
 import type { ProjectLiveTableView } from '../types/projectLiveTables'
 
 const { api } = vi.hoisted(() => ({ api: { listProjectLiveTables: vi.fn(), getProjectLiveTable: vi.fn(), listDataPools: vi.fn(), createProjectLiveTable: vi.fn(), getProjectLiveTableRows: vi.fn(), mutateProjectLiveTable: vi.fn(), changeProjectLiveTableLifecycle: vi.fn(), exportProjectLiveTable: vi.fn() } }))
@@ -290,4 +292,97 @@ it('says which scenarios bind a table, links them, and lists them before a lifec
   } finally {
     sharedAssetUsage.value = null
   }
+})
+
+it('fills the columns from the seed data pool when none are typed', async () => {
+  leaveProceed.mockReset()
+  api.listProjectLiveTables.mockResolvedValue({ tables: [] })
+  api.listDataPools.mockResolvedValue({ data_pools: [{ id: 'pool-1', name: 'Customers', columns: ['id', 'email'], created_at: '', updated_at: '' }] })
+  api.createProjectLiveTable.mockResolvedValue({ id: 'created', project_id: 'project', name: 'Orders', profile: 'native_queue', columns: ['id', 'email'], state: 'active', config_revision: '1', instance_id: 'i', permissions: { can_view: true, can_mutate: true, can_admin: true } })
+  await act(async () => root.render(<NavigationGuardProvider><LiveTableLeaveHarness canCreate /></NavigationGuardProvider>))
+  const label = (prefix: string) => [...container.querySelectorAll('label')].find(element => element.textContent?.startsWith(prefix))!
+  await act(async () => changeInput(label('Columns').querySelector('input')!, ' , '))
+  const seed = label('Seed from').querySelector('select')!
+  await act(async () => { seed.value = 'pool-1'; seed.dispatchEvent(new Event('change', { bubbles: true })) })
+  expect(label('Columns').querySelector('input')!.value).toBe('id, email')
+  await act(async () => changeInput(label('Name').querySelector('input')!, 'Orders'))
+  await click('Create table')
+  expect(api.createProjectLiveTable).toHaveBeenCalledWith('project', expect.objectContaining({ columns: ['id', 'email'], seed_pool_id: 'pool-1' }))
+  expect(label('Columns').querySelector('input')!.value).toBe('')
+  await click('Leave')
+  expect(leaveProceed).toHaveBeenCalledOnce()
+})
+
+function LiveTableLeaveHarness({ canCreate = false }: { canCreate?: boolean }) {
+  const { runGuarded } = useNavigationGuardRunner()
+  return <>
+    <button type="button" onClick={() => runGuarded(leaveProceed)}>Leave</button>
+    <ProjectLiveTablesPanel projectId="project" canCreate={canCreate} />
+  </>
+}
+const leaveProceed = vi.fn()
+
+it('asks before a typed table definition is lost', async () => {
+  leaveProceed.mockReset()
+  await act(async () => root.render(<NavigationGuardProvider><LiveTableLeaveHarness canCreate /></NavigationGuardProvider>))
+  const nameInput = [...container.querySelectorAll('label')].find(element => element.textContent?.startsWith('Name'))!.querySelector('input')!
+  await act(async () => changeInput(nameInput, 'Orders'))
+  await click('Leave')
+  expect(document.body.textContent).toContain('New project live table has work that is not saved yet')
+  await act(async () => {
+    Array.from(document.body.querySelectorAll<HTMLButtonElement>('button')).find(element => element.textContent === 'Discard changes')!.click()
+  })
+  expect(leaveProceed).toHaveBeenCalledOnce()
+  expect(nameInput.value).toBe('')
+})
+
+it('describes a pending command before it is lost', async () => {
+  leaveProceed.mockReset()
+  api.mutateProjectLiveTable.mockRejectedValueOnce(new TypeError('Network disconnected'))
+  await act(async () => root.render(<NavigationGuardProvider><LiveTableLeaveHarness /></NavigationGuardProvider>))
+  await act(async () => { const select = container.querySelector('select')!; select.value = 'table'; select.dispatchEvent(new Event('change', { bubbles: true })) })
+  await act(async () => container.querySelector<HTMLInputElement>('input[aria-label="Include id"]')!.click())
+  await click('Append row')
+  await click('Leave')
+  expect(document.body.textContent).toContain('has an unknown outcome. Its retry key is kept only on this page')
+  await act(async () => {
+    Array.from(document.body.querySelectorAll<HTMLButtonElement>('button')).find(element => element.textContent === 'Keep editing')!.click()
+  })
+  expect(leaveProceed).not.toHaveBeenCalled()
+  expect(button('Retry same command')).toBeDefined()
+})
+
+it('asks before switching tables with a row draft', async () => {
+  const tableTwo: ProjectLiveTableView = { ...table, id: 'table-2', name: 'Second table' }
+  api.listProjectLiveTables.mockResolvedValue({ tables: [table, tableTwo] })
+  await act(async () => root.render(<NavigationGuardProvider><ProjectLiveTablesPanel projectId="project" /></NavigationGuardProvider>))
+  const tableSelect = [...container.querySelectorAll('label')].find(element => element.textContent?.startsWith('Project live table'))!.querySelector('select')!
+  await act(async () => { tableSelect.value = 'table'; tableSelect.dispatchEvent(new Event('change', { bubbles: true })) })
+  await act(async () => container.querySelector<HTMLInputElement>('input[aria-label="Include id"]')!.click())
+  await act(async () => { tableSelect.value = 'table-2'; tableSelect.dispatchEvent(new Event('change', { bubbles: true })) })
+  expect(document.body.textContent).toContain('New live table row has work that is not saved yet')
+  await act(async () => {
+    Array.from(document.body.querySelectorAll<HTMLButtonElement>('button')).find(element => element.textContent === 'Keep editing')!.click()
+  })
+  expect(tableSelect.value).toBe('table')
+})
+
+it('shows who can create empty project live tables and renders EmptyState when no runs are attached', async () => {
+  api.listProjectLiveTables.mockResolvedValueOnce({ tables: [] }).mockResolvedValueOnce({ tables: [] })
+  await act(async () => root.render(<ProjectLiveTablesPanel projectId="project" canCreate={false} />))
+  expect(container.textContent).toContain('No project live tables yet.')
+  expect(container.textContent).toContain('Editors and project admins can create one to share runtime data between runs.')
+
+  await act(async () => root.unmount())
+  root = createRoot(container)
+  await act(async () => root.render(<ProjectLiveTablesPanel projectId="project" canCreate />))
+  expect(container.textContent).toContain('No project live tables yet.')
+  expect(container.textContent).toContain('Create one below to share runtime data between runs.')
+
+  await act(async () => root.unmount())
+  root = createRoot(container)
+  api.listProjectLiveTables.mockResolvedValue({ tables: [table] })
+  await open()
+  expect(container.textContent).toContain('No runs attached.')
+  expect(container.textContent).toContain('Runs that bind this table are listed here while they are attached.')
 })

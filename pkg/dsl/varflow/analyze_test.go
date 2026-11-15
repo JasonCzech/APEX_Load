@@ -553,6 +553,39 @@ func TestAnalyzeHTTPSequenceChildBodyMultipart(t *testing.T) {
 	}
 }
 
+func TestAnalyzeForEachSourceMatchesCaseInsensitively(t *testing.T) {
+	t.Parallel()
+	script := &dsl.Script{
+		Name:     "foreach case",
+		Version:  "1.0.0",
+		Protocol: "http",
+		Config:   dsl.ScriptConfig{BaseURL: "https://example.com"},
+		DataSources: []dsl.DataSource{{
+			Name:           "users",
+			Type:           "csv",
+			InlineData:     "email\nada@example.test\n",
+			FirstRowHeader: true,
+		}},
+		Actions: []dsl.Action{{
+			Name: "Loop",
+			Type: "control_loop",
+			Control: &dsl.ControlFlow{
+				ForEach: &dsl.ForEachLoop{Source: " Users ", Var: "row"},
+				Steps: []dsl.Action{{
+					Name:   "Call",
+					Type:   "request",
+					Method: "GET",
+					Target: "/users/{{var.row.email}}",
+				}},
+			},
+		}},
+	}
+	got := Analyze(script, nil)
+	if len(got.Missing) != 0 || len(got.Blocking) != 0 {
+		t.Fatalf("case-insensitive for_each reported missing=%v blocking=%v", got.Missing, got.Blocking)
+	}
+}
+
 func nonNil(values []string) []string {
 	if values == nil {
 		return []string{}

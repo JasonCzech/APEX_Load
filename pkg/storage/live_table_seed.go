@@ -238,7 +238,7 @@ func (s *SQLiteStore) FinalizeLiveTable(ctx context.Context, in LiveTableFinaliz
 		return nil, err
 	}
 	defer tx.Rollback()
-	if _, err := lockProjectForOwnedMutation(tx, in.ProjectID); err != nil {
+	if _, err := lockProjectForOwnedMutationContext(ctx, tx, in.ProjectID); err != nil {
 		return nil, err
 	}
 	var sourceMissing bool

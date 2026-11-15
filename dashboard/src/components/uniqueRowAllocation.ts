@@ -10,5 +10,22 @@ type AllocationFields = Pick<ScriptParameterDefinition, 'type' | 'selection' | '
 export function autoAllocatesUniqueRows(parameter: AllocationFields): boolean {
   if (parameter.auto_allocate) return true
   if (parameter.selection !== 'unique' || (parameter.block_size ?? 0) > 0 || parameter.value_for_each_vuser) return false
-  return parameter.type === 'file' || parameter.type === 'list'
+  const paramType = (parameter.type || 'list').trim().toLowerCase()
+  return paramType === 'file' || paramType === 'list'
+}
+
+/**
+ * Reports whether a unique parameter reserves a contiguous per-VUser block of
+ * rows or numbers for the whole run (either explicitly via block_size or via
+ * auto-allocation). Mirrors dsl.AllocatesUniqueRows and CompileParameterAllocation.
+ */
+export function allocatesUniqueRows(parameter: AllocationFields): boolean {
+  const paramType = (parameter.type || 'list').trim().toLowerCase()
+  if (paramType === 'counter') {
+    return parameter.selection === 'unique'
+  }
+  if (paramType !== 'file' && paramType !== 'list') {
+    return false
+  }
+  return parameter.selection === 'unique' && ((parameter.block_size ?? 0) > 0 || autoAllocatesUniqueRows(parameter))
 }

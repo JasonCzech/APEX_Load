@@ -3208,3 +3208,41 @@ func TestHTTPSequenceSucceedingReportsSummedChildDuration(t *testing.T) {
 		t.Fatalf("aggregate duration = %v, want the 2ms sum of child durations", aggregate.Duration)
 	}
 }
+
+func TestResolveTemplateDataSourceNameIsCaseInsensitive(t *testing.T) {
+	dp, err := NewDataProvider([]dsl.DataSource{{Name: "users", Type: "csv", InlineData: "email\na@example.test\n", FirstRowHeader: true}})
+	if err != nil {
+		t.Fatal(err)
+	}
+	vu := &VUser{
+		DataProvider: dp,
+		Variables:    map[string]string{"users.email": "a@example.test"},
+	}
+	for _, tc := range []struct {
+		expr   string
+		want   string
+		wantOK bool
+	}{
+		{"data.users.email", "a@example.test", true},
+		{"data.Users.email", "a@example.test", true},
+		{"data.USERS.email", "a@example.test", true},
+		{"data.users.Email", "", false},
+		{"data.other.email", "", false},
+	} {
+		got, ok := vu.resolveTemplateValue(tc.expr)
+		if got != tc.want || ok != tc.wantOK {
+			t.Fatalf("resolveTemplateValue(%q) = (%q, %v), want (%q, %v)", tc.expr, got, ok, tc.want, tc.wantOK)
+		}
+	}
+	vu.Variables["Users.email"] = "exact"
+	if got, ok := vu.resolveTemplateValue("data.Users.email"); !ok || got != "exact" {
+		t.Fatalf("exact hit = (%q, %v), want (\"exact\", true)", got, ok)
+	}
+	vu2 := &VUser{
+		Variables:  map[string]string{"orders.id": "7"},
+		liveTables: &liveTableRuntime{bindings: map[string]LiveTableBinding{"orders": {}}},
+	}
+	if got, ok := vu2.resolveTemplateValue("data.Orders.id"); !ok || got != "7" {
+		t.Fatalf("live table alias lookup = (%q, %v), want (\"7\", true)", got, ok)
+	}
+}

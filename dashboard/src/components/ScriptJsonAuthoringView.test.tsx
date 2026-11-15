@@ -118,3 +118,56 @@ it('unlocks direct JSON editing in a single click on Edit in Full Script JSON wh
   expect(container.querySelector('.script-code-editor')?.getAttribute('data-readonly')).toBe('true')
   expect(captured[captured.length - 1].editable).toBe(false)
 })
+
+it('offers no edit, apply or parameterize controls when read-only', async () => {
+  const sourcePane: ScriptCodePaneProps = {
+    value: '{"name":"Full script"}',
+    status: 'dirty',
+    statusMessage: 'Unapplied edits',
+    activePath: 'script.actions[0]',
+    activeRange: null,
+    actionCount: 1,
+    onChange: vi.fn(),
+    onApply: vi.fn(),
+    onCopy: vi.fn(),
+    onDownload: vi.fn(),
+    onFormat: vi.fn(),
+    onReset: vi.fn(),
+    onRequestParameterize: vi.fn(),
+  }
+
+  await act(async () => {
+    root.render(
+      <ScriptJsonDocument
+        readOnly
+        scope={null}
+        selectedJsonText=""
+        showSelectedActionJson={false}
+        showFullScriptJson
+        selectedJsonUnavailable={false}
+        onShowFullScriptJson={vi.fn()}
+        onCopySelected={vi.fn()}
+        onDownloadSelected={vi.fn()}
+        sourcePane={sourcePane}
+        selectionState={null}
+        onOpenParameterEditor={vi.fn()}
+        onOpenExistingParameter={vi.fn()}
+        onOpenOccurrenceReview={vi.fn()}
+      />,
+    )
+  })
+
+  const buttonNames = Array.from(container.querySelectorAll<HTMLButtonElement>('button')).map(
+    button => button.textContent?.trim(),
+  )
+  expect(buttonNames).not.toContain('Edit JSON')
+  expect(buttonNames).not.toContain('Apply changes')
+  expect(buttonNames).not.toContain('Discard JSON edits')
+  expect(buttonNames).not.toContain('Format')
+  expect(buttonNames).not.toContain('Parameterize')
+  expect(container.querySelector('.script-code-editor')?.getAttribute('data-readonly')).toBe('true')
+  expect(captured[captured.length - 1].editable).toBe(false)
+  expect(container.querySelector('.script-code-readonly-pill')?.getAttribute('title')).toBe(
+    'Editing is off while debugging.',
+  )
+})

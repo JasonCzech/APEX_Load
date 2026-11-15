@@ -103,6 +103,17 @@ export interface EditorHistory {
   future: ScriptDefinition[]
 }
 
+export interface EditCoalesceEntry<T> { key: string; at: number; before: T; after?: T }
+export const EDIT_COALESCE_WINDOW_MS = 1000
+
+/** True when an edit continues the previous one and needs no new undo entry. */
+export function continuesEditBurst<T>(last: EditCoalesceEntry<T> | null, key: string, now: number, before: T): boolean {
+  if (!last) return false
+  if (last.before === before) return true // a second field written by the same event
+  if (last.after !== undefined && last.after !== before) return false
+  return last.key === key && now - last.at <= EDIT_COALESCE_WINDOW_MS
+}
+
 export interface ScriptEditorDocumentHistoryState {
   script: ScriptDefinition
   jsonDirty: boolean

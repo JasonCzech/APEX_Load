@@ -7,10 +7,12 @@ import (
 	"errors"
 	"io"
 	"sort"
+	"strings"
 	"sync"
 	"time"
 
 	pb "github.com/jasonczech/apexload/api/proto"
+	"github.com/jasonczech/apexload/pkg/dsl"
 	"github.com/jasonczech/apexload/pkg/engine"
 	"github.com/jasonczech/apexload/pkg/livetable"
 	"google.golang.org/grpc/codes"
@@ -293,15 +295,16 @@ func decodeLiveTableBindings(body []byte) ([]engine.LiveTableBinding, error) {
 	if err := dec.Decode(new(any)); err != io.EOF {
 		return nil, errors.New("invalid trailing live table binding data")
 	}
-	if len(bindings) > 16 {
+	if len(bindings) > dsl.MaxLiveTableBindings {
 		return nil, errors.New("too many live table bindings")
 	}
 	seen := make(map[string]bool)
 	for _, b := range bindings {
-		if b.TableID == "" || len(b.TableID) > 256 || b.Alias == "" || len(b.Alias) > 128 || seen[b.Alias] {
+		key := strings.ToLower(strings.TrimSpace(b.Alias))
+		if b.TableID == "" || len(b.TableID) > 256 || b.Alias == "" || len(b.Alias) > 128 || seen[key] {
 			return nil, errors.New("invalid live table binding identity")
 		}
-		seen[b.Alias] = true
+		seen[key] = true
 	}
 	return bindings, nil
 }

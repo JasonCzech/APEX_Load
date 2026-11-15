@@ -215,3 +215,141 @@ func TestValidateSameLineAsAcrossDataSources(t *testing.T) {
 		t.Fatalf("issues = %v, want only the non-row reference rejected", issues)
 	}
 }
+
+func TestValidateScriptIssues_PadCharIsOneCharacter(t *testing.T) {
+	base := func(padChar string) *Script {
+		return &Script{
+			Name: "pad", Version: "1.0.0", Protocol: "http",
+			Config:     ScriptConfig{BaseURL: "https://example.com"},
+			Parameters: []Parameter{{Name: "seq", Type: "counter", Start: 1, Step: 1, PadWidth: 4, PadChar: padChar}},
+			Actions:    []Action{{Name: "call", Type: "request", Method: "GET", Target: "/ping"}},
+		}
+	}
+	for _, valid := range []string{"", "_", "é", "·"} {
+		if issues := ValidateScriptIssues(base(valid)); len(issues) != 0 {
+			t.Fatalf("valid pad_char %q rejected: %v", valid, issues)
+		}
+	}
+	for _, invalid := range []string{"ab", "00", "\xff"} {
+		issues := ValidateScriptIssues(base(invalid))
+		if len(issues) != 1 || !strings.Contains(issues[0], "pad_char must be exactly one character") {
+			t.Fatalf("invalid pad_char %q issues = %v", invalid, issues)
+		}
+	}
+}
+
+func TestValidateScriptIssues_AutoAllocateUsesCanonicalType(t *testing.T) {
+	script := &Script{
+		Name: "auto allocate", Version: "1.0.0", Protocol: "http",
+		Config:      ScriptConfig{BaseURL: "https://example.com"},
+		DataSources: []DataSource{{Name: "users", Type: "csv", InlineData: "id\n1\n", FirstRowHeader: true}},
+		Parameters: []Parameter{
+			{Name: "id", Type: " File ", DataSource: "users", Column: "id", Selection: "unique", AutoAllocate: true},
+			{Name: "linked", Type: "LIST", Values: []string{"a", "b"}, SameLineAs: "id"},
+		},
+		Actions: []Action{{Name: "call", Type: "request", Method: "GET", Target: "/ping"}},
+	}
+	if issues := ValidateScriptIssues(script); len(issues) != 0 {
+		t.Fatalf("canonical file/list type rejected: %v", issues)
+	}
+
+	invalid := &Script{
+		Name: "auto allocate sequential", Version: "1.0.0", Protocol: "http",
+		Config:      ScriptConfig{BaseURL: "https://example.com"},
+		DataSources: []DataSource{{Name: "users", Type: "csv", InlineData: "id\n1\n", FirstRowHeader: true}},
+		Parameters: []Parameter{
+			{Name: "u1", Type: " File ", DataSource: "users", Column: "id", Selection: "unique", AutoAllocate: true},
+			{Name: "u2", Type: "LIST", Values: []string{"a", "b"}, SameLineAs: "u1"},
+			{Name: "u3", Type: " File ", DataSource: "users", Column: "id", Selection: "sequential", AutoAllocate: true},
+		},
+		Actions: []Action{{Name: "call", Type: "request", Method: "GET", Target: "/ping"}},
+	}
+	issues := ValidateScriptIssues(invalid)
+	if len(issues) != 1 || !strings.Contains(issues[0], `parameters[2] "u3"`) || !strings.Contains(issues[0], "auto_allocate requires") {
+		t.Fatalf("sequential auto_allocate issues = %v, want single issue on parameters[2] \"u3\" with auto_allocate requires", issues)
+	}
+}
+
+func TestValidateScriptIssues_RejectsDataSourcesDifferingOnlyByCase(t *testing.T) {
+	script := &Script{
+		Name: "dup ds", Version: "1.0.0", Protocol: "http",
+		Config: ScriptConfig{BaseURL: "https://example.com"},
+		DataSources: []DataSource{
+			{Name: " users ", Type: "csv", InlineData: "id\n1\n", FirstRowHeader: true},
+			{Name: "Users", Type: "csv", InlineData: "id\n2\n", FirstRowHeader: true},
+			{Name: "orders", Type: "csv", InlineData: "id\n3\n", FirstRowHeader: true},
+		},
+		Actions: []Action{{Name: "call", Type: "request", Method: "GET", Target: "/ping"}},
+	}
+	issues := ValidateScriptIssues(script)
+	want := `data_sources[1] "Users": duplicate name`
+	if len(issues) != 1 || issues[0] != want {
+		t.Fatalf("case-insensitive duplicate data_sources issues = %v, want [%q]", issues, want)
+	}
+}
+
+func TestValidateScriptIssues_FileTemplateAndCSVLeadingSpaceHeader(t *testing.T) {
+	script := &Script{
+		Name: "file ref case", Version: "1.0.0", Protocol: "http",
+		Config: ScriptConfig{BaseURL: "https://example.com"},
+		DataSources: []DataSource{
+			{Name: "Avatar", Type: "file", InlineData: "pngbytes", Encoding: "text"},
+			{Name: "Profiles", Type: "csv", InlineData: ` id , "full,name"` + "\n1,Ada\n", Delimiter: "comma", FirstRowHeader: true},
+		},
+		Parameters: []Parameter{
+			{Name: "full", Type: "file", DataSource: "profiles", Column: "full,name"},
+		},
+		Actions: []Action{{Name: "call", Type: "request", Method: "POST", Target: "/upload", Body: "{{file.avatar}}"}},
+	}
+	if issues := ValidateScriptIssues(script); len(issues) != 0 {
+		t.Fatalf("case-insensitive file ref + leading-space quoted header rejected: %v", issues)
+	}
+}
+
+func TestValidateDataSourceStrategy(t *testing.T) {
+	wantMsg := `data_sources[0] "users": strategy must be sequential, random, unique, or pop`
+	hasMsg := func(issues []string) bool {
+		for _, issue := range issues {
+			if issue == wantMsg {
+				return true
+			}
+		}
+		return false
+	}
+
+	cases := []struct {
+		name       string
+		sourceType string
+		inline     string
+		strategy   string
+		wantIssue  bool
+	}{
+		{name: "empty strategy defaults sequential", sourceType: "csv", inline: "id\n1\n", strategy: "", wantIssue: false},
+		{name: "file asset ignores strategy", sourceType: "file", inline: "id\n1\n", strategy: "anything", wantIssue: false},
+		{name: "csv rejects leading space", sourceType: "csv", inline: "id\n1\n", strategy: " random", wantIssue: true},
+		{name: "jsonl trims strategy", sourceType: "jsonl", inline: "{\"id\":1}\n", strategy: " random ", wantIssue: false},
+		{name: "empty type rejects unknown strategy", sourceType: "", inline: "id\n1\n", strategy: "roundrobin", wantIssue: true},
+	}
+
+	for _, tc := range cases {
+		t.Run(tc.name, func(t *testing.T) {
+			issues := ValidateScriptIssues(&Script{
+				Name:     "ds strategy",
+				Version:  "1.0.0",
+				Protocol: "http",
+				Config:   ScriptConfig{BaseURL: "https://example.com"},
+				DataSources: []DataSource{{
+					Name:           "users",
+					Type:           tc.sourceType,
+					InlineData:     tc.inline,
+					FirstRowHeader: true,
+					Strategy:       tc.strategy,
+				}},
+				Actions: []Action{{Name: "call", Type: "request", Method: "GET", Target: "/ping"}},
+			})
+			if got := hasMsg(issues); got != tc.wantIssue {
+				t.Fatalf("hasMsg=%v (issues=%v), want %v", got, issues, tc.wantIssue)
+			}
+		})
+	}
+}

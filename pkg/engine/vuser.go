@@ -405,6 +405,23 @@ func (vu *VUser) RunLifecycleBlockWithContexts(actionCtx, boundaryCtx context.Co
 			return false
 		}
 		vu.restoreDataBindings(cleanupBindings)
+	} else if ignoreErrors && len(cleanupBindings) > 0 {
+		// Unreferenced pop sources do not fail prepareRuntimeState on exhaustion,
+		// so restore cleared teardown bindings if no new row populated them.
+		missing := false
+		for key := range cleanupBindings {
+			if _, ok := vu.Variables[key]; !ok {
+				missing = true
+				break
+			}
+		}
+		if missing {
+			for key, val := range cleanupBindings {
+				if _, ok := vu.Variables[key]; !ok {
+					vu.Variables[key] = val
+				}
+			}
+		}
 	}
 	vu.startLiveTableRenewal(actionCtx)
 	defer vu.closeLiveTables()

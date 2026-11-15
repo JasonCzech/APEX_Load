@@ -15,7 +15,7 @@ import { HTTPResponseContentEvidence } from './HTTPResponseContentEvidence'
 import { HTTPNetworkTraceEvidence } from './HTTPNetworkTraceEvidence'
 import SnapshotBodyPreview from './SnapshotBodyPreview'
 import SnapshotTextPreview from './SnapshotTextPreview'
-import { inferDelimiter } from './scriptEditorUtils'
+import { dataSourceColumns, hasHeaderRow, parseInlineRecords, resolveInlineDataDelimiter } from './inlineDataCodec'
 import InspectorHeaderTable from './InspectorHeaderTable'
 import { isPasswordLikeFieldName, MASKED_VALUE } from './inspectorHeadersModel'
 import type { RuntimeInspectionMode } from './debugRuntimeState'
@@ -43,35 +43,12 @@ function collectScriptAuthoredVariables(script?: ScriptDefinition): Map<string, 
 function parseFirstDataSourceValue(script: ScriptDefinition, parameter: ScriptParameterDefinition): string | undefined {
   const source = script.data_sources?.find(item => item.name === parameter.data_source)
   if (!source?.inline_data || !['csv', 'dat'].includes(source.type) || source.encoding === 'base64' || source.inline_data.length > 1024 * 1024) return undefined
-  const delimiter = inferDelimiter(source)
-  const rows: string[][] = []
-  let row: string[] = []
-  let cell = ''
-  let quoted = false
-  let started = false
-  for (let i = 0; i < source.inline_data.length; i++) {
-    const ch = source.inline_data[i]
-    if (ch === '"') {
-      started = true
-      if (quoted && source.inline_data[i + 1] === '"') { cell += '"'; i++ } else quoted = !quoted
-    } else if (ch === delimiter && !quoted) {
-      row.push(cell); cell = ''
-    } else if ((ch === '\n' || ch === '\r') && !quoted) {
-      if (ch === '\r' && source.inline_data[i + 1] === '\n') i++
-      if (started || cell || row.length) { row.push(cell); rows.push(row) }
-      row = []; cell = ''; started = false
-      if (rows.length >= 4) break
-    } else {
-      cell += ch
-    }
-  }
-  if (started || cell || row.length) rows.push([...row, cell])
+  const rows = parseInlineRecords(source.inline_data, resolveInlineDataDelimiter(source), 4)
   if (!rows.length) return undefined
-  const first = rows[0]
-  const columns = (source.first_row_header ? first || source.columns || [] : source.columns?.length ? source.columns : first?.map((_, idx) => `col_${idx + 1}`) || []).map(col => col.trim())
+  const columns = dataSourceColumns(source)
   const colIndex = parameter.column ? columns.indexOf(parameter.column.trim()) : 0
   if (colIndex < 0) return undefined
-  const dataRows = rows.slice(source.first_row_header ? 1 : 0)
+  const dataRows = rows.slice(hasHeaderRow(source) ? 1 : 0)
   const targetRow = dataRows[Math.max(0, (parameter.start_row ?? 1) - 1)] ?? dataRows[0]
   const raw = targetRow?.[colIndex]
   if (raw === undefined) return undefined

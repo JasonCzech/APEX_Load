@@ -71,3 +71,19 @@ describe('result prefixes', () => {
     expect((block as Array<{ params?: { result_prefix?: string } }>)[0].params?.result_prefix).toBe('row')
   })
 })
+
+describe('scriptDataUsage case-insensitive source matching', () => {
+  it('treats {{data.<alias>.<col>}} as suppliedByScript when data_sources matches case-insensitively', () => {
+    const usages = scriptDataUsage({
+      name: 'case-test',
+      version: '1',
+      protocol: 'http',
+      config: { base_url: 'https://example.test' },
+      data_sources: [{ name: 'Cards', type: 'csv', strategy: 'sequential', first_row_header: true }],
+      actions: [{ name: 'Charge', type: 'http', target: '/charge/{{data.cards.number}}' }],
+    })
+    expect(usages).toHaveLength(1)
+    expect(usages[0].alias).toBe('cards')
+    expect(usages[0].suppliedByScript).toBe(true)
+  })
+})

@@ -487,6 +487,43 @@ func TestDistributedEvacuationRefusesUncheckpointedBoundedAndParameterState(t *t
 	}
 }
 
+func TestAllocatedParameterGroupsAreRefusedOnEveryEvacuationPath(t *testing.T) {
+	script := &dsl.Script{
+		ID:       "buyers-script",
+		Name:     "Buyers",
+		Protocol: "http",
+		Config:   dsl.ScriptConfig{BaseURL: "https://example.test"},
+		Parameters: []dsl.Parameter{{
+			Name:      "account",
+			Type:      "list",
+			Values:    []string{"acct-a", "acct-b"},
+			Selection: "unique",
+			BlockSize: 1,
+			Update:    "once",
+		}},
+		Actions: []dsl.Action{{Name: "home", Type: "GET", Target: "/"}},
+	}
+	group := TestGroup{Name: "buyers", Protocol: "http", VUsers: 2, script: script}
+	const want = "unique parameter block progress"
+	if allowed, reason := groupAllowsGeneratorLossReshard(group); allowed || !strings.Contains(reason, want) {
+		t.Fatalf("groupAllowsGeneratorLossReshard = (%v, %q), want (false, contains %q)", allowed, reason, want)
+	}
+	test := &ManagedTest{
+		Groups:     []TestGroup{group},
+		Assignment: &GeneratorAssignmentSettings{TolerateGeneratorLoss: true, RecoverySpareVUsers: 1},
+	}
+	guard := runEvacuationCheckpoint{
+		Source:       "gen-a",
+		BeforeShards: map[string][]GeneratorShardSummary{"buyers": {{Group: "buyers", Target: "gen-a", VUsers: 2}}},
+	}
+	if err := runEvacuationRollForwardWorkloadEligible(test, guard); err == nil || !strings.Contains(err.Error(), want) {
+		t.Fatalf("runEvacuationRollForwardWorkloadEligible err = %v, want contains %q", err, want)
+	}
+	if err := validateRecoverySpareWorkload(test); err == nil || !strings.Contains(err.Error(), want) {
+		t.Fatalf("validateRecoverySpareWorkload err = %v, want contains %q", err, want)
+	}
+}
+
 func TestDistributedEvacuationRefusesUnsafeLifecycleWindows(t *testing.T) {
 	now := time.Now()
 	for _, tc := range []struct {
@@ -1482,7 +1519,7 @@ func runEvacuationProvisionScenarioWithOptions(t *testing.T, continuity bool, ch
 		Groups:       []TestGroup{{Name: "buyers", ScriptID: script.ID, ScriptName: script.Name, Protocol: "http", VUsers: 4, script: script}},
 		distributedTestRuntime: distributedTestRuntime{
 			remoteGroupShards: map[string][]GeneratorShardSummary{
-				"buyers": {{Group: "buyers", Target: "gen-a", VUsers: 4}},
+				"buyers": {{Group: "buyers", Target: "gen-a", VUsers: 4, ParameterOffset: 6, ParameterPopulation: 10}},
 			},
 			remoteClientsByTarget:        map[string]generatorClient{"gen-a": failedClient},
 			remoteMetricsStreamsByTarget: make(map[string]*generatorrpc.MetricsStream),
@@ -1750,6 +1787,9 @@ func runEvacuationProvisionScenarioWithOptions(t *testing.T, continuity bool, ch
 	if replacementClient == nil {
 		t.Fatal("replacement client was not created")
 	}
+	if got := replacementClient.assignment; got.ParameterOffset != 6 || got.ParameterPopulation != 10 {
+		t.Fatalf("replacement lost the shard's parameter range: offset=%d population=%d", got.ParameterOffset, got.ParameterPopulation)
+	}
 	if got := time.Duration(replacementClient.setupTimeout.Load()); got != 200*time.Millisecond {
 		t.Fatalf("replacement stream setup timeout = %v, want 200ms inside the commit barrier", got)
 	}
@@ -1771,7 +1811,7 @@ func runEvacuationProvisionScenarioWithOptions(t *testing.T, continuity bool, ch
 			t.Fatal(err)
 		}
 		checkpoint, present, err := decodeRunContinuityCheckpoint(record.ContinuityCheckpoint)
-		if err != nil || !present || len(checkpoint.Shards["buyers"]) != 1 || checkpoint.Shards["buyers"][0].Target != "gen-b" || len(checkpoint.ArchiveTargets) != 1 || checkpoint.ArchiveTargets[0] != "gen-a" {
+		if err != nil || !present || len(checkpoint.Shards["buyers"]) != 1 || checkpoint.Shards["buyers"][0].Target != "gen-b" || checkpoint.Shards["buyers"][0].ParameterOffset != 6 || checkpoint.Shards["buyers"][0].ParameterPopulation != 10 || len(checkpoint.ArchiveTargets) != 1 || checkpoint.ArchiveTargets[0] != "gen-a" {
 			t.Fatalf("evacuation checkpoint = %+v, present=%v, error=%v", checkpoint, present, err)
 		}
 	}

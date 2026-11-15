@@ -1,6 +1,12 @@
 import { expect, it } from 'vitest'
-import { decimalInteger, projectTableCreateErrors, projectTableLifecycleBlock } from './projectLiveTableModel'
+import { decimalInteger, parseTableColumns, projectTableCreateErrors, projectTableLifecycleBlock } from './projectLiveTableModel'
 import type { ProjectLiveTableView } from '../types/projectLiveTables'
+
+it('reads typed column names without empty ones', () => {
+  expect(parseTableColumns('')).toEqual([])
+  expect(parseTableColumns(' , ')).toEqual([])
+  expect(parseTableColumns('id, email,')).toEqual(['id', 'email'])
+})
 
 it('validates bounded declared schema and capacity', () => {
   const draft = { name: 'Work', profile: 'native_queue' as const, columns: ['id'], limits: { max_rows: 10, max_bytes: 1024 } }

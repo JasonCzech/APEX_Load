@@ -907,6 +907,9 @@ type ScenarioScript struct {
 	// TransactionResponseTimeSLAMs overrides the scenario-wide default for this
 	// group. Nil means inherit the scenario default.
 	TransactionResponseTimeSLAMs *float64 `json:"transaction_response_time_sla_ms,omitempty"`
+	// ParameterOverrides are this group's sparse script-parameter overrides,
+	// keyed by parameter name. Nil means the group overrides nothing.
+	ParameterOverrides map[string]dsl.ParameterPatch `json:"parameter_overrides,omitempty"`
 }
 
 type LoadStage struct {

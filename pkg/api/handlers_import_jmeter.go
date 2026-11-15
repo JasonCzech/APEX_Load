@@ -20,6 +20,7 @@ import (
 	"github.com/jasonczech/apexload/pkg/convert/credentialpolicy"
 	"github.com/jasonczech/apexload/pkg/convert/enterprisearchive"
 	"github.com/jasonczech/apexload/pkg/convert/jmeter"
+	"github.com/jasonczech/apexload/pkg/convert/requestimport"
 	"github.com/jasonczech/apexload/pkg/dsl"
 	"github.com/jasonczech/apexload/pkg/dslwalk"
 	"github.com/jasonczech/apexload/pkg/internal/archiveingest"
@@ -1158,6 +1159,12 @@ func (s *Server) handleSaveJMeterImport(w http.ResponseWriter, r *http.Request) 
 	preparedScripts := make([]*dsl.Script, 0, len(req.Scripts))
 	for i := range req.Scripts {
 		script := req.Scripts[i]
+		priorForPreflight := cloneScriptDefinition(&script)
+		if err := requestimport.ClearResolvedFileBindingGates(&script); err != nil {
+			writeError(w, http.StatusBadRequest, "failed to prepare imported script: "+err.Error())
+			return
+		}
+		refreshImportReplayPreflightAfterFileBinding(s, &script, priorForPreflight, "jmeter", projectID)
 		safeScript, err := preparePersistentImportedLibraryScript(&script, nil, "jmeter")
 		if err != nil {
 			writeError(w, http.StatusBadRequest, "failed to prepare imported script: "+err.Error())

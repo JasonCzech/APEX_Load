@@ -119,6 +119,7 @@ var schemaReleases = []schemaRelease{
 	{Version: 87, Name: "durable-llm-interval-summaries", Fingerprint: "f4a5491397cee54920613f667c09bd4f88dc763c26106677eade9d8115080f30"},
 	{Version: 88, Name: "durable-network-phase-interval-summaries", Fingerprint: "23887bb451dc17d7b388ba141e2eb5ffd1f8037c16743041c2614fe9ae02ef20"},
 	{Version: 89, Name: partialRuntimeOverrideRowsPhase, Fingerprint: "58723582eb43bb4f05b8c03b25fd74419219ca3c819637f0d27c0c18b2d927ba"},
+	{Version: 90, Name: "scenario-group-parameter-overrides", Fingerprint: "e31e9be013a6ec0afd683321394fe9fae4c282fd048a0b83ee7d543e685ef396"},
 }
 
 // partialRuntimeOverrideRowsPhase names the marker release that first lets

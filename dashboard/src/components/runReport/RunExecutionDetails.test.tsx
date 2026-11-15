@@ -156,6 +156,35 @@ describe('RunExecutionDetails load timeline', () => {
     expect(view.textContent).not.toContain('[REDACTED]')
   })
 
+  it('shows the inputs the run manifest recorded, and not on the evidence tabs', async () => {
+    const withInputs = {
+      manifest: {
+        runtime_changes: [],
+        inputs: {
+          groups: [{
+            name: 'Browse',
+            group_index: 0,
+            script_id: 's',
+            data: [],
+            parameters: [{
+              name: 'region',
+              effective: { name: 'region', type: 'list', values: ['a'] },
+              overridden_fields: { selection: 'scenario' },
+            }],
+          }],
+        },
+      },
+      manifestError: '',
+      manifestLoading: false,
+      reloadManifest: vi.fn(),
+    } as never
+    await act(async () => root.render(<RunExecutionDetails manifestModel={withInputs} test={run} report={null} />))
+    expect(container.querySelector('[aria-label="Run inputs"]')?.textContent).toContain('selection (scenario)')
+
+    await act(async () => root.render(<RunExecutionDetails manifestModel={withInputs} test={run} report={null} evidenceOnly />))
+    expect(container.querySelector('[aria-label="Run inputs"]')).toBeNull()
+  })
+
   it("lists every setting with its effective value and source when the manifest recorded the script's own config", async () => {
     const recorded = { ...(manifestModel as object), manifest: {
       runtime_changes: [],

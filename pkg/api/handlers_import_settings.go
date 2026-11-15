@@ -453,6 +453,7 @@ func applyImportSettingsWithContext(ctx context.Context, source *dsl.Script, cat
 			continue
 		}
 		var field *importSettingField
+		var parameterType string
 		var catalogMeta *dsl.ConfigFieldMeta
 		if change.Parameter != "" {
 			key = change.Parameter + "." + change.Path
@@ -462,6 +463,7 @@ func applyImportSettingsWithContext(ctx context.Context, source *dsl.Script, cat
 						copy := f
 						field = &copy
 						path = []string{"parameters", fmt.Sprint(i), change.Path}
+						parameterType = p.Type
 					}
 					break
 				}
@@ -508,6 +510,20 @@ func applyImportSettingsWithContext(ctx context.Context, source *dsl.Script, cat
 		if !unchangedSelect && !validImportSettingValue(*field, value) {
 			errors[key] = "Enter a valid " + field.Type + " value"
 			continue
+		}
+		if change.Parameter != "" && value != nil && value != "" {
+			meta, _ := dsl.ParameterFieldForName(change.Path)
+			unchanged := reflect.DeepEqual(value, importSettingValue(wire, path))
+			if !unchanged && !dsl.ParameterFieldApplies(parameterType, change.Path) {
+				errors[key] = meta.Label + " is not used by " + dsl.CanonicalParameterType(parameterType) + " parameters"
+				continue
+			}
+			if text, ok := value.(string); ok && !unchanged {
+				if allowed, narrowed := meta.TypeOptions[dsl.CanonicalParameterType(parameterType)]; narrowed && !slices.Contains(allowed, text) {
+					errors[key] = "Enter a valid select value"
+					continue
+				}
+			}
 		}
 		if catalogMeta != nil && catalogMeta.Type == dsl.ConfigFieldTypeInt && value != nil {
 			number, ok := value.(json.Number)
@@ -1954,11 +1970,36 @@ func setImportSettingValue(v any, path []string, value any) {
 	}
 }
 
-var importParameterSettingFields = map[string]importSettingField{
-	"values": {Type: "lines"}, "data_source": {Type: "text"}, "column": {Type: "text"},
-	"selection":     {Type: "select", Options: []string{"sequential", "random", "unique"}},
-	"update":        {Type: "select", Options: []string{"once", "each_iteration", "each_occurrence"}},
-	"on_exhaustion": {Type: "select", Options: []string{"wrap", "empty", "error", "last"}},
-	"same_line_as":  {Type: "text"}, "start_row": {Type: "number"}, "block_size": {Type: "number"}, "auto_allocate": {Type: "boolean"}, "value_for_each_vuser": {Type: "boolean"},
-	"format": {Type: "text"}, "timezone": {Type: "text"}, "offset_seconds": {Type: "signed"}, "min": {Type: "signed"}, "max": {Type: "signed"}, "start": {Type: "signed"}, "end": {Type: "signed"}, "step": {Type: "signed"}, "length": {Type: "number"}, "charset": {Type: "text"}, "pad_width": {Type: "number"}, "pad_char": {Type: "text"}, "seed": {Type: "signed"},
+// importParameterSettingFields is derived from the parameter catalog: every
+// field outside the identity and source_owned groups is editable in review.
+var importParameterSettingFields = importParameterSettingFieldsFromCatalog()
+
+// importNonNegativeParameterFields keep the "number" (>= 0) wire type.
+var importNonNegativeParameterFields = map[string]bool{"start_row": true, "block_size": true, "length": true, "pad_width": true}
+
+func importParameterSettingFieldsFromCatalog() map[string]importSettingField {
+	fields := map[string]importSettingField{}
+	for _, meta := range dsl.ParameterCatalog().Fields {
+		if meta.Group == dsl.ParameterGroupIdentity || meta.Group == dsl.ParameterGroupSourceOwned {
+			continue
+		}
+		field := importSettingField{}
+		switch meta.Kind {
+		case dsl.ParameterFieldKindEnum:
+			field.Type, field.Options = "select", meta.Options
+		case dsl.ParameterFieldKindBool:
+			field.Type = "boolean"
+		case dsl.ParameterFieldKindStringList:
+			field.Type = "lines"
+		case dsl.ParameterFieldKindInt, dsl.ParameterFieldKindOptionalInt64:
+			field.Type = "signed"
+			if importNonNegativeParameterFields[meta.Name] {
+				field.Type = "number"
+			}
+		default: // string, reference
+			field.Type = "text"
+		}
+		fields[meta.Name] = field
+	}
+	return fields
 }

@@ -96,21 +96,40 @@ func (s *SQLiteStore) AppendProjectLiveTableOperatorEntry(ctx context.Context, e
 }
 
 func (s *SQLiteStore) ListExpiredProjectLiveTableOperatorReceipts(ctx context.Context, instance string, before time.Time) ([]ProjectLiveTableOperatorReceipt, error) {
-	rows, err := s.db.QueryContext(ctx, `SELECT instance_id,actor_subject,key_hash,digest,client_scope,issued_at,expires_at FROM project_live_table_operator_receipts WHERE instance_id=? AND expires_at<=? ORDER BY expires_at,key_hash LIMIT 64`, instance, before.UTC())
+	tx, err := s.db.BeginTx(ctx, nil)
 	if err != nil {
 		return nil, err
 	}
-	defer rows.Close()
+	defer tx.Rollback()
+	// The database clock decides expiry: a controller whose clock runs ahead
+	// must not retire a receipt that is still retryable.
+	now, err := preciseDatabaseTimeContext(ctx, tx, tx.dialect)
+	if err != nil {
+		return nil, err
+	}
+	if before.After(now) {
+		before = now
+	}
+	rows, err := tx.QueryContext(ctx, `SELECT instance_id,actor_subject,key_hash,digest,client_scope,issued_at,expires_at FROM project_live_table_operator_receipts WHERE instance_id=? AND expires_at<=? ORDER BY expires_at,key_hash LIMIT 64`, instance, before.UTC())
+	if err != nil {
+		return nil, err
+	}
 	out := []ProjectLiveTableOperatorReceipt{}
 	for rows.Next() {
 		var receipt ProjectLiveTableOperatorReceipt
 		err := rows.Scan(&receipt.InstanceID, &receipt.ActorSubject, &receipt.KeyHash, &receipt.Digest, &receipt.ClientScope, &receipt.IssuedAt, &receipt.ExpiresAt)
 		if err != nil {
+			rows.Close()
 			return nil, err
 		}
 		out = append(out, receipt)
 	}
-	return out, rows.Err()
+	if err := rows.Err(); err != nil {
+		rows.Close()
+		return nil, err
+	}
+	rows.Close()
+	return out, tx.Commit()
 }
 
 // Call only after the core has journaled retirement of this rejected-at-ingress
@@ -126,7 +145,11 @@ func (s *SQLiteStore) DeleteProjectLiveTableOperatorReceipt(ctx context.Context,
 	if err != nil {
 		return err
 	}
-	if instance.Revision != revision || receipt.ExpiresAt.After(time.Now().UTC()) {
+	now, err := preciseDatabaseTimeContext(ctx, tx, tx.dialect)
+	if err != nil {
+		return err
+	}
+	if instance.Revision != revision || receipt.ExpiresAt.After(now) {
 		return ErrLiveTableConflict
 	}
 	if _, err = tx.ExecContext(ctx, `DELETE FROM project_live_table_operator_receipts WHERE instance_id=? AND actor_subject=? AND key_hash=? AND digest=? AND expires_at=?`, receipt.InstanceID, receipt.ActorSubject, receipt.KeyHash, receipt.Digest, receipt.ExpiresAt); err != nil {

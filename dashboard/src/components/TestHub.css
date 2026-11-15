@@ -2593,6 +2593,7 @@ fieldset.scenario-builder { min-width: 0; border: 0; margin-inline: 0; }
 }
 .csv-driven-panel .settings-grid, .scenario-data-editor .settings-grid { grid-template-columns: repeat(auto-fit, minmax(min(100%, 220px), 1fr)); gap: 16px; }
 .scenario-data-editor fieldset { min-width: 0; border: 1px solid var(--border); border-radius: 8px; padding: 16px; margin: 12px 0; }
+.scenario-data-editor fieldset.scenario-data-editor-fields { border: 0; margin: 0; padding: 0; min-width: 0; }
 .scenario-data-needs { margin: 12px 0; }
 .scenario-data-needs h4 { margin: 0 0 6px; }
 .scenario-data-needs ul { display: grid; gap: 8px; margin: 0; padding: 0; list-style: none; }

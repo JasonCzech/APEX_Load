@@ -33,9 +33,16 @@ func prepareMissingFileBindings(script *dsl.Script) ([]importreview.Finding, err
 			continue
 		}
 		sourceIndex[name] = index
+		if (strings.TrimSpace(source.Path) != "" || strings.TrimSpace(source.StorageRef) != "") &&
+			IsImportFilePlaceholder(source.InlineData) {
+			source.InlineData = ""
+			if strings.EqualFold(strings.TrimSpace(source.Encoding), "text") {
+				source.Encoding = ""
+			}
+		}
 		if strings.TrimSpace(source.Path) == "" &&
 			strings.TrimSpace(source.StorageRef) == "" &&
-			(strings.TrimSpace(source.InlineData) == "" || isImportFilePlaceholder(source.InlineData)) {
+			(strings.TrimSpace(source.InlineData) == "" || IsImportFilePlaceholder(source.InlineData)) {
 			if strings.TrimSpace(source.InlineData) == "" {
 				source.InlineData = MissingFilePlaceholder
 			}
@@ -103,6 +110,9 @@ func prepareMissingFileBindings(script *dsl.Script) ([]importreview.Finding, err
 		}
 		missing = uniqueSorted(missing)
 		if len(missing) == 0 {
+			if len(refsByPath[ref.Path]) > 0 {
+				clearResolvedFileBindingGate(ref.Action)
+			}
 			return nil
 		}
 		if ref.Action.Metadata == nil {
@@ -134,6 +144,150 @@ func prepareMissingFileBindings(script *dsl.Script) ([]importreview.Finding, err
 		return nil, err
 	}
 	return importreview.NormalizeFindings(findings), nil
+}
+
+// ReconcileMissingFileBindings refreshes missing-file bindings across the
+// script's file data sources and clears resolved missing-file review gates once
+// every referenced file asset is bound.
+func ReconcileMissingFileBindings(script *dsl.Script) error {
+	if script == nil {
+		return nil
+	}
+	findings, err := prepareMissingFileBindings(script)
+	if err != nil {
+		return err
+	}
+	return importreview.ApplyToScript(script, findings)
+}
+
+// ClearResolvedFileBindingGates strips placeholders on bound file sources and
+// narrows or clears existing missing-file review gates once their referenced
+// file assets are bound, without creating new data sources or first-time gates.
+func ClearResolvedFileBindingGates(script *dsl.Script) error {
+	if script == nil {
+		return nil
+	}
+	boundFiles := make(map[string]struct{}, len(script.DataSources))
+	unboundFiles := make(map[string]struct{})
+	for index := range script.DataSources {
+		source := &script.DataSources[index]
+		if !strings.EqualFold(strings.TrimSpace(source.Type), "file") {
+			continue
+		}
+		key := strings.ToLower(strings.TrimSpace(source.Name))
+		if key == "" {
+			continue
+		}
+		if (strings.TrimSpace(source.Path) != "" || strings.TrimSpace(source.StorageRef) != "") &&
+			IsImportFilePlaceholder(source.InlineData) {
+			source.InlineData = ""
+			if strings.EqualFold(strings.TrimSpace(source.Encoding), "text") {
+				source.Encoding = ""
+			}
+		}
+		if strings.TrimSpace(source.Path) == "" &&
+			strings.TrimSpace(source.StorageRef) == "" &&
+			(strings.TrimSpace(source.InlineData) == "" || IsImportFilePlaceholder(source.InlineData)) {
+			unboundFiles[key] = struct{}{}
+			continue
+		}
+		boundFiles[key] = struct{}{}
+	}
+	refsByPath := make(map[string][]string)
+	if err := dslwalk.Walk(script, func(ref dslwalk.SurfaceRef) error {
+		refs := surfaceFileReferences(ref)
+		if len(refs) == 0 {
+			return nil
+		}
+		refsByPath[ref.OwnerPath] = uniqueSorted(append(refsByPath[ref.OwnerPath], refs...))
+		return nil
+	}); err != nil {
+		return err
+	}
+	return dslwalk.Walk(script, func(surface dslwalk.SurfaceRef) error {
+		if surface.Kind != dslwalk.ActionSurface || surface.Action == nil || surface.Action.Metadata == nil {
+			return nil
+		}
+		hadMissingFileCode := actionHasMissingFileCode(surface.Action.Metadata)
+		_, hasMissingList := surface.Action.Metadata["missing_file_bindings"]
+		if !hadMissingFileCode && !hasMissingList {
+			return nil
+		}
+		var remaining []string
+		for _, name := range refsByPath[surface.Path] {
+			key := strings.ToLower(strings.TrimSpace(name))
+			if key == "" {
+				continue
+			}
+			if _, stillUnbound := unboundFiles[key]; stillUnbound {
+				remaining = append(remaining, name)
+				continue
+			}
+			if _, bound := boundFiles[key]; !bound {
+				remaining = append(remaining, name)
+			}
+		}
+		remaining = uniqueSorted(remaining)
+		if len(remaining) == 0 {
+			clearResolvedFileBindingGate(surface.Action)
+			return nil
+		}
+		if hasMissingList || len(remaining) > 0 {
+			surface.Action.Metadata["missing_file_bindings"] = remaining
+		}
+		return nil
+	})
+}
+
+func actionHasMissingFileCode(metadata map[string]any) bool {
+	if metadata == nil {
+		return false
+	}
+	isMissingFileCode := func(code string) bool {
+		return code == "missing_file_binding" ||
+			code == "import_missing_file_bindings" ||
+			code == "multipart_binary_binding_required"
+	}
+	if isMissingFileCode(dslwalk.MetadataString(metadata, "execution_blocker")) {
+		return true
+	}
+	for _, code := range dslwalk.MetadataStrings(metadata, "execution_blockers") {
+		if isMissingFileCode(code) {
+			return true
+		}
+	}
+	if review, ok := metadata["import_review"].(map[string]any); ok {
+		for _, code := range dslwalk.MetadataStrings(review, "reason_codes") {
+			if isMissingFileCode(code) {
+				return true
+			}
+		}
+	}
+	return false
+}
+
+// clearResolvedFileBindingGate removes the missing-file gate an earlier pass
+// set, once every file the action references is bound. Other review reasons
+// and blockers on the action are left untouched.
+func clearResolvedFileBindingGate(action *dsl.Action) {
+	if action == nil || action.Metadata == nil {
+		return
+	}
+	hadMissingFileCode := actionHasMissingFileCode(action.Metadata)
+	delete(action.Metadata, "missing_file_bindings")
+	importreview.RemoveActionCodes(action, func(code string) bool {
+		return code == "missing_file_binding" ||
+			code == "import_missing_file_bindings" ||
+			code == "multipart_binary_binding_required"
+	})
+	if hadMissingFileCode &&
+		action.Metadata["import_review"] == nil &&
+		len(dslwalk.MetadataStrings(action.Metadata, "review_reasons")) == 0 &&
+		dslwalk.MetadataString(action.Metadata, "review_gate") == "" {
+		importreview.RemoveActionCodes(action, func(code string) bool {
+			return code == "import_review_required"
+		})
+	}
 }
 
 func surfaceFileReferences(ref dslwalk.SurfaceRef) []string {
@@ -175,7 +329,9 @@ func paramsWithoutSequenceRequests(params map[string]any) map[string]any {
 	return out
 }
 
-func isImportFilePlaceholder(value string) bool {
+// IsImportFilePlaceholder reports whether value is an internal placeholder
+// inserted when an imported file reference could not be materialized inline.
+func IsImportFilePlaceholder(value string) bool {
 	value = strings.TrimSpace(value)
 	if value == MissingFilePlaceholder {
 		return true

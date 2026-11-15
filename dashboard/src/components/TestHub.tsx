@@ -18,6 +18,7 @@ import FormErrorSummary from './ux/FormErrorSummary'
 import TabList from './ux/TabList'
 import InfoPopover from './ux/InfoPopover'
 import BadgeIcon from './ux/BadgeIcon'
+import Notice from './ux/Notice'
 import { useScrollEdges } from './ux/useScrollEdges'
 import { confirmAction } from './ux/confirmAction'
 import { handleTabKey } from './tabKeyboard'
@@ -29,7 +30,7 @@ import { scenarioScriptReadiness } from './scenarioScriptReadiness'
 import { Fragment, memo, useCallback, useContext, useEffect, useLayoutEffect, useMemo, useRef, useState } from 'react'
 import { flushSync } from 'react-dom'
 import LoadPlanChart from './LoadPlanChart'
-import { ApplicationRepository, DashboardAuthEffectiveAccessResource, DraftCapacityEstimate, GeneratorAssignmentSettings, GoalConfig, LoadModelSupportEntry, LoadModelTemplate, LoadModelValidationReport, LoadStageDraft, RunArchiveReport, RuntimeSettingsOverride, ScenarioDataPoolBinding, ScenarioRuntimeSettingsDraft, ScenarioValidationContext, SharedDataPool, StoredScenario, StoredScript, SystemInventoryGenerator, TestSummary, TrafficProfileDeriveResponse } from '../types'
+import { ApplicationRepository, DashboardAuthEffectiveAccessResource, DraftCapacityEstimate, GeneratorAssignmentSettings, GoalConfig, LoadModelSupportEntry, LoadModelTemplate, LoadModelValidationReport, LoadStageDraft, RunArchiveReport, RuntimeSettingsOverride, ScenarioDataPoolBinding, ScenarioRuntimeSettingsDraft, ScenarioValidationContext, StoredScenario, StoredScript, SystemInventoryGenerator, TestSummary, TrafficProfileDeriveResponse } from '../types'
 import { describeValidationContextChanges, scenarioValidationContextChanges, type ValidationStaleCause } from './scriptAuthoringSession'
 import { type ScriptConfig } from '../types/scripts'
 import { useApi } from '../hooks/useApi'
@@ -73,6 +74,7 @@ import ReferenceKeyBadge from './ReferenceKeyBadge'
 import StatusBadge from './StatusBadge'
 import { ObjectInfoBadge, ScriptReadinessBadge } from './LibraryRowBadges'
 import { ScenarioNameMeta, ScenarioUsageSummary, ScenarioWorkloadSummary } from './ScenarioRowSummary'
+import { invalidateDataPools, useDataPools } from './useDataPools'
 import { scenarioNameCounts, scenarioNameKey } from './scenarioNames'
 import SelectAllCheckbox from './SelectAllCheckbox'
 import { useHasTopbarContributionProvider, useTopbarContribution } from '../hooks/TopbarContributionProvider'
@@ -89,6 +91,7 @@ import { clampVUsersForRole, maxSharedVUsersForRoles, maxVUsersForRole, OBSERVER
 import { validateGeneratorAssignment } from './generatorAssignmentValidation'
 import {
   scenarioScriptConflict,
+  mergeCloneWithScriptSelections,
   assignmentFromForm,
   cloneAssignment,
   ensureScenarioGroups,
@@ -120,7 +123,11 @@ import { formatEstimate } from './generatorNames'
 import { trafficProfileMappingForGroup } from './trafficProfilePreviewModel'
 import TrafficProfileSourcePanel from './TrafficProfileSourcePanel'
 import CSVDrivenSourcePanel from './CSVDrivenSourcePanel'
-import ScenarioDataBindings from './ScenarioDataBindings'
+import InputsPanel from './InputsPanel'
+import { useEffectiveInputs } from './useEffectiveInputs'
+import { groupOverridesFor, normalizeGroupName, overrideCount } from './inputsModel'
+import { isUntouchedDataBinding } from './scenarioDataBindingModel'
+import { type EffectiveInputsGroup, type EffectiveInputsIssue, type EffectiveInputsRequest, type GroupParameterOverrides } from '../types/inputs'
 import { ScenarioMonitorBindings } from './RunMonitoring'
 import { aliasForPool, dataBindingErrors } from './scenarioDataBindingModel'
 import { COLUMN_NAME_RULE, isReferenceableColumnName } from './ux/dataRowGridModel'
@@ -163,6 +170,30 @@ type ScriptLibrarySortField = 'name' | 'created_at' | 'last_run_at' | 'associate
 const PRODUCTION_REPLAY_SHAPE_ID = 'production-replay'
 
 const scenarioBaselineMissing = 'This draft has no current scenario baseline. Load the current baseline, review the differences and reapply your draft before saving.'
+
+function disambiguatedFormGroupNames(groups: ScenarioFormGroup[]): string[] {
+  const reserved = new Set(groups.map(group => normalizeGroupName(group.name)).filter(Boolean))
+  const seen = new Set<string>()
+  return groups.map((group, index) => {
+    const trimmed = group.name.trim()
+    if (!trimmed) return ''
+    const normalized = normalizeGroupName(trimmed)
+    if (!seen.has(normalized)) {
+      seen.add(normalized)
+      return trimmed
+    }
+    let suffix = index + 1
+    let candidate = `${trimmed} (#${suffix})`
+    while (reserved.has(normalizeGroupName(candidate)) || seen.has(normalizeGroupName(candidate))) {
+      suffix += 1
+      candidate = `${trimmed} (#${suffix})`
+    }
+    const candidateNorm = normalizeGroupName(candidate)
+    reserved.add(candidateNorm)
+    seen.add(candidateNorm)
+    return candidate
+  })
+}
 
 // A scenario save that needs reconciliation keeps the draft. current holds
 // the reviewed latest scenario once the user loads it.
@@ -223,29 +254,6 @@ const runSettingsSections: Array<{ label: string; tab: RunSettingsTab; section?:
 
 function runSettingsTabId(item: { tab: RunSettingsTab; section?: ScenarioSettingsSection }) {
   return item.section ? `scenario-settings-${item.section}-tab` : `scenario-run-settings-${item.tab}-tab`
-}
-
-
-function mergeCloneWithScriptSelections(current: ScenarioFormState, cloned: ScenarioFormState): ScenarioFormState {
-  const groups = cloned.groups.map((clonedGroup, index) => {
-    const authoredGroup = current.groups[index]
-    if (!authoredGroup?.script_id) return clonedGroup
-    return {
-      ...clonedGroup,
-      name: authoredGroup.name,
-      script_id: authoredGroup.script_id,
-      initialization: authoredGroup.initialization,
-      role: authoredGroup.role,
-    }
-  })
-  for (const authoredGroup of current.groups.slice(cloned.groups.length)) {
-    if (authoredGroup.script_id) groups.push(authoredGroup)
-  }
-  return {
-    ...cloned,
-    name: current.name.trim() ? current.name : cloned.name,
-    groups: ensureScenarioGroups(groups),
-  }
 }
 
 type LoadStageType = 'ramp_up' | 'hold' | 'ramp_down'
@@ -450,6 +458,7 @@ function getLoadModelStatusClass(status?: string) {
 }
 
 function formatLoadModelDimension(value: string) {
+  if (value === 'parameter_overrides') return 'Parameter overrides'
   return value.replace(/_/g, ' ').replace(/\b\w/g, char => char.toUpperCase())
 }
 
@@ -823,7 +832,7 @@ function TestHub({ onScriptWorkflowChange, applicationRepository, onSelectTest, 
     [allScenarios, archiveState],
   )
   const [scripts, setScripts] = useState<StoredScript[]>([])
-  const [dataPools, setDataPools] = useState<SharedDataPool[]>([])
+  const dataPoolsState = useDataPools(activeProjectId)
   const [loadModelTemplates, setLoadModelTemplates] = useState<LoadModelTemplate[]>([])
   const [loadModelSupportMatrix, setLoadModelSupportMatrix] = useState<LoadModelSupportEntry[]>([])
   const [selectedLoadModelTemplateId, setSelectedLoadModelTemplateId] = useState('')
@@ -935,6 +944,8 @@ function TestHub({ onScriptWorkflowChange, applicationRepository, onSelectTest, 
   const [savePending, setSavePending] = useState(false)
   const savingRef = useRef(false)
   const [savedNotice, setSavedNotice] = useState('')
+  const [inputsNotice, setInputsNotice] = useState('')
+  const [savedInputWarnings, setSavedInputWarnings] = useState<EffectiveInputsIssue[]>([])
   // Why the last browser checkpoint was not written (typed credentials, storage).
   const [autosaveSkipped, setAutosaveSkipped] = useState('')
   // A starter template whose runtime settings would replace authored scenario defaults, held until
@@ -1047,7 +1058,6 @@ function TestHub({ onScriptWorkflowChange, applicationRepository, onSelectTest, 
     setAssigningScenarioIds(new Set())
     setAssignmentNotice('')
     setScripts([])
-    setDataPools([])
     setSelectedCloneScenarioId('')
     setExpandedScenarioId(null)
     setSelectedScenarioIds(new Set())
@@ -1294,6 +1304,7 @@ function TestHub({ onScriptWorkflowChange, applicationRepository, onSelectTest, 
     [effectiveAuthAccessResources],
   )
   const canManageScripts = isEffectiveOperationAllowed(effectiveAuthAccessResources, 'manage_scripts')
+  const canManageDataPools = isEffectiveOperationAllowed(effectiveAuthAccessResources, 'manage_data_pools')
   const canManageProjects = useMemo(
     () => isEffectiveOperationAllowed(effectiveAuthAccessResources, 'manage_projects'),
     [effectiveAuthAccessResources],
@@ -1391,9 +1402,135 @@ function TestHub({ onScriptWorkflowChange, applicationRepository, onSelectTest, 
   const showModelPreview = showForm && wizardStep !== 'scripts' && !sourcePending && (wizardStep !== 'source' || Boolean(scenarioStartChoice))
   const showCompositionPreview = wizardStep === 'run' && runSettingsTab === 'scenario' && form.scenario_mode === 'vuser_driven' && !isSteppedRamp && !isGuidedClosedVUser && !isGoalDriven
 
-  const scenarioBindings: ScenarioDataPoolBinding[] = (form.data_pools || []).map(binding => ({ ...binding, access_mode: binding.access_mode === 'live' ? 'live' : 'read_only' }))
+  const scenarioBindings: ScenarioDataPoolBinding[] = useMemo(
+    () => (form.data_pools || []).map(binding => ({ ...binding, access_mode: binding.access_mode === 'live' ? 'live' : 'read_only' })),
+    [form.data_pools],
+  )
   const bindingErrors = dataBindingErrors(scenarioBindings)
-  const updateDataBindings = (bindings: ScenarioDataPoolBinding[]) => setForm(current => ({ ...current, data_pools: bindings.map(binding => ({...binding})) }))
+  const updateDataBindings = (bindings: ScenarioDataPoolBinding[]) => {
+    setSavedInputWarnings([])
+    setForm(current => ({ ...current, data_pools: bindings.map(binding => ({...binding})) }))
+  }
+
+  const requestGroupNames = useMemo(
+    () => disambiguatedFormGroupNames(formGroups),
+    [formGroups],
+  )
+
+  const scenarioInputsRequest = useMemo<EffectiveInputsRequest | null>(() => {
+    if (!showForm || wizardStep !== 'data') return null
+    const groups = formGroups.flatMap((group, index) => (
+      group.script_id.trim()
+        ? [{ name: requestGroupNames[index], script_id: group.script_id }]
+        : []
+    ))
+    if (groups.length === 0) return null
+    return {
+      ...(activeProjectId ? { project_id: activeProjectId } : {}),
+      groups,
+    }
+  }, [activeProjectId, formGroups, requestGroupNames, showForm, wizardStep])
+  const scenarioInputs = useEffectiveInputs(scenarioInputsRequest, { debounceMs: 300 })
+
+  const scenarioCheckRequest = useMemo<EffectiveInputsRequest | null>(() => {
+    if (!showForm || wizardStep !== 'data') return null
+    const groups = formGroups.flatMap((group, index) => (
+      group.script_id.trim()
+        ? [{
+            name: requestGroupNames[index],
+            script_id: group.script_id,
+            ...(group.parameterOverrides && Object.keys(group.parameterOverrides).length > 0
+              ? { parameter_overrides: group.parameterOverrides }
+              : {}),
+          }]
+        : []
+    ))
+    if (groups.length === 0) return null
+    return {
+      ...(activeProjectId ? { project_id: activeProjectId } : {}),
+      groups,
+      data_pools: scenarioBindings.filter(binding => !isUntouchedDataBinding(binding)),
+    }
+  }, [activeProjectId, formGroups, requestGroupNames, scenarioBindings, showForm, wizardStep])
+  const scenarioCheck = useEffectiveInputs(scenarioCheckRequest, { debounceMs: 600 })
+
+  const inheritedByFormIndex = useMemo(() => {
+    const byIndex = new Map<number, EffectiveInputsGroup>()
+    const responseGroups = scenarioInputs.data?.groups
+    if (!responseGroups) return byIndex
+    let responsePos = 0
+    formGroups.forEach((group, formIndex) => {
+      if (!group.script_id.trim()) return
+      const match = responseGroups.find(candidate => candidate.group_index === responsePos)
+      if (match) byIndex.set(formIndex, match)
+      responsePos += 1
+    })
+    return byIndex
+  }, [formGroups, scenarioInputs.data?.groups])
+
+  const scenarioGroupDisplayKeys = useMemo(() => {
+    const keys = Array<string>(formGroups.length).fill('')
+    const seen = new Set<string>()
+    const claimUnique = (base: string, index: number) => {
+      let candidate = base
+      let suffix = index + 1
+      while (seen.has(normalizeGroupName(candidate))) {
+        candidate = `${base} (#${suffix})`
+        suffix += 1
+      }
+      seen.add(normalizeGroupName(candidate))
+      keys[index] = candidate
+    }
+    formGroups.forEach((_, index) => {
+      const explicitOrInherited = requestGroupNames[index] || inheritedByFormIndex.get(index)?.name
+      if (explicitOrInherited) claimUnique(explicitOrInherited, index)
+    })
+    formGroups.forEach((_, index) => {
+      if (!keys[index]) claimUnique(`Group ${index + 1}`, index)
+    })
+    return keys
+  }, [formGroups, inheritedByFormIndex, requestGroupNames])
+
+  const scenarioParameterOverrides = useMemo<GroupParameterOverrides>(() => {
+    const out: GroupParameterOverrides = {}
+    formGroups.forEach((group, index) => {
+      if (!group.parameterOverrides || Object.keys(group.parameterOverrides).length === 0) return
+      out[scenarioGroupDisplayKeys[index]] = group.parameterOverrides
+    })
+    return out
+  }, [formGroups, scenarioGroupDisplayKeys])
+
+  const updateScenarioParameterOverrides = useCallback((nextOverrides: GroupParameterOverrides) => {
+    setSavedInputWarnings([])
+    setInputsNotice('')
+    setForm(current => ({
+      ...current,
+      groups: ensureScenarioGroups(
+        (current.groups.length > 0 ? current.groups : [emptyScenarioGroup()]).map((group, index) => {
+          const key = scenarioGroupDisplayKeys[index] || group.name.trim() || `Group ${index + 1}`
+          const nextGroup = groupOverridesFor(nextOverrides, key)
+          const updated = { ...group }
+          if (!nextGroup || Object.keys(nextGroup).length === 0) {
+            delete updated.parameterOverrides
+            delete updated.parameterOverridesScriptId
+            return updated
+          }
+          updated.parameterOverrides = nextGroup
+          if (group.script_id) {
+            updated.parameterOverridesScriptId = group.script_id
+          } else {
+            delete updated.parameterOverridesScriptId
+          }
+          return updated
+        }),
+      ),
+    }))
+  }, [scenarioGroupDisplayKeys])
+
+  const scenarioIssues = useMemo<EffectiveInputsIssue[]>(
+    () => [...(scenarioCheck.data?.issues || []), ...savedInputWarnings],
+    [savedInputWarnings, scenarioCheck.data?.issues],
+  )
   const buildScenarioDraftPayload = useCallback((draftForm: ScenarioFormState = form, shapeId: string = selectedShapeId) => (
     scenarioUpsertPayload(scenarioDraftFromForm(draftForm), { projectId: activeProjectId, workloadShapeId: shapeId, fallbackName: 'Draft scenario' })
   ), [activeProjectId, form, selectedShapeId])
@@ -1410,15 +1547,6 @@ function TestHub({ onScriptWorkflowChange, applicationRepository, onSelectTest, 
       if (generation === projectDraftsGenerationRef.current && currentProjectIdRef.current === projectId) setLoadedProjectDrafts({ projectId, drafts: [] })
     }
   }, [activeProjectId, api])
-  // The project's pools alone, after one changed in Shared assets over the builder.
-  const reloadDataPools = useCallback(async () => {
-    const projectId = activeProjectId
-    if (!projectId) return
-    try {
-      const response = await api.listDataPools(projectId)
-      if (currentProjectIdRef.current === projectId) setDataPools(response.data_pools || [])
-    } catch { /* The pools shown stay; the next refresh retries. */ }
-  }, [activeProjectId, api])
   const refresh = useCallback(async () => {
     const projectId = activeProjectId
     const requestGeneration = ++refreshGenerationRef.current
@@ -1426,10 +1554,9 @@ function TestHub({ onScriptWorkflowChange, applicationRepository, onSelectTest, 
     // The drafts list follows the library (a deleted scenario, others' drafts).
     void loadProjectDrafts()
     try {
-      const [scenarioRes, scriptRes, dataPoolRes, templateRes, supportRes] = await Promise.all([
+      const [scenarioRes, scriptRes, templateRes, supportRes] = await Promise.all([
         api.listScenarios(projectId, 'all'),
         api.listScripts(projectId, undefined, { archiveState: 'all' }),
-        api.listDataPools(projectId),
         api.listLoadModelTemplates({ project_id: projectId }),
         api.getLoadModelSupportMatrix(projectId),
       ])
@@ -1439,15 +1566,30 @@ function TestHub({ onScriptWorkflowChange, applicationRepository, onSelectTest, 
       setAllScenarios(nextScenarios)
       setScenariosLoadedFor(projectId)
       setScripts(nextScripts)
-      setDataPools(dataPoolRes.data_pools || [])
       setLoadModelTemplates(templateRes.templates || [])
       setLoadModelSupportMatrix(supportRes.support_matrix || [])
+      const droppedOnRefresh = currentDraftRef.current.form.groups.reduce<string[]>((acc, group, index) => {
+        if (!group.script_id || nextScripts.some(script => script.id === group.script_id)) return acc
+        if (group.parameterOverrides && Object.keys(group.parameterOverrides).length > 0) {
+          acc.push(group.name || `Group ${index + 1}`)
+        }
+        return acc
+      }, [])
+      if (droppedOnRefresh.length > 0) {
+        setInputsNotice(`Parameter overrides for ${droppedOnRefresh.join(', ')} were cleared because the script was removed.`)
+      }
       setForm(prev => ({
         ...prev,
-        groups: ensureScenarioGroups(prev.groups.map(group => ({
-          ...group,
-          script_id: group.script_id && nextScripts.some(script => script.id === group.script_id) ? group.script_id : '',
-        }))),
+        groups: ensureScenarioGroups(prev.groups.map(group => {
+          const keptScript = group.script_id && nextScripts.some(script => script.id === group.script_id) ? group.script_id : ''
+          if (!group.script_id || keptScript) {
+            return { ...group, script_id: keptScript }
+          }
+          const updatedGroup = { ...group, script_id: '' }
+          delete updatedGroup.parameterOverrides
+          delete updatedGroup.parameterOverridesScriptId
+          return updatedGroup
+        })),
       }))
     } catch (err: unknown) {
       if (requestGeneration === refreshGenerationRef.current && currentProjectIdRef.current === projectId) {
@@ -1767,6 +1909,8 @@ function TestHub({ onScriptWorkflowChange, applicationRepository, onSelectTest, 
     setRunSettingsTab('scenario')
     setLoadModelValidation(null)
     setLoadModelValidationError('')
+    setInputsNotice('')
+    setSavedInputWarnings([])
   }, [])
 
   const openCreate = useCallback(() => {
@@ -2099,9 +2243,19 @@ function TestHub({ onScriptWorkflowChange, applicationRepository, onSelectTest, 
     editingBaselineFormRef.current = ''
     resumedBaselineTagRef.current = ''
     editingBaselineUpdatedAtRef.current = ''
-    setForm(current => scriptChoice === 'keep'
-      ? mergeCloneWithScriptSelections(current, clonedForm)
-      : { ...clonedForm, name: current.name.trim() ? current.name : clonedForm.name })
+    if (scriptChoice === 'keep') {
+      const merged = mergeCloneWithScriptSelections(currentDraftRef.current.form, clonedForm)
+      setForm(merged.form)
+      setInputsNotice(
+        merged.droppedOverrideGroups.length > 0
+          ? `The copied scenario's parameter overrides were not applied to ${merged.droppedOverrideGroups.join(', ')}: you kept a different script there.`
+          : '',
+      )
+    } else {
+      setForm(current => ({ ...clonedForm, name: current.name.trim() ? current.name : clonedForm.name }))
+      setInputsNotice('')
+    }
+    setSavedInputWarnings([])
     setStageGroupIndex(0)
     setSelectedLoadModelTemplateId('')
     setSelectedShapeId(scenario.workload_shape_id || (scenario.traffic_profile ? PRODUCTION_REPLAY_SHAPE_ID : ''))
@@ -2336,7 +2490,15 @@ function TestHub({ onScriptWorkflowChange, applicationRepository, onSelectTest, 
     setForm(prev => ({
       ...prev,
       groups: ensureScenarioGroups(
-        prev.groups.map((group, groupIndex) => groupIndex === index ? { ...group, ...patch } : group),
+        prev.groups.map((group, groupIndex) => {
+          if (groupIndex !== index) return group
+          const next = { ...group, ...patch }
+          if (!next.parameterOverrides) {
+            delete next.parameterOverrides
+            delete next.parameterOverridesScriptId
+          }
+          return next
+        }),
       ),
     }))
     setLoadModelValidation(null)
@@ -2676,8 +2838,14 @@ function TestHub({ onScriptWorkflowChange, applicationRepository, onSelectTest, 
       const targetGroup = formGroups[targetIndex]
       const previousScript = findScriptById(scripts, targetGroup.script_id)
       const previousScriptName = previousScript?.name || ''
+      const scriptChanged = Boolean(targetGroup.script_id && targetGroup.script_id !== script.id)
+      if (scriptChanged && targetGroup.parameterOverrides && Object.keys(targetGroup.parameterOverrides).length > 0) {
+        setSavedInputWarnings([])
+        setInputsNotice(`Parameter overrides for ${targetGroup.name || `Group ${targetIndex + 1}`} were cleared because the script changed.`)
+      }
       updateScenarioGroup(targetIndex, {
         script_id: script.id,
+        ...(scriptChanged ? { parameterOverrides: undefined, parameterOverridesScriptId: undefined } : {}),
         vusers: vusersForScriptGroup(targetGroup, script, previousScript),
         name: scenarioGroupNameAfterScriptSelection(
           targetGroup.name,
@@ -3188,11 +3356,19 @@ function TestHub({ onScriptWorkflowChange, applicationRepository, onSelectTest, 
       setScenarioBaseline(persisted.baseline)
       originalShapeIdRef.current = selectedShapeId
       // A replay's notice is set where the builder continues from it.
-      if (!persisted.replayed) setSavedNotice(`Saved ${saved.name || form.name}${saved.ref_key ? ` (${saved.ref_key})` : ''}.`)
+      if (!persisted.replayed) {
+        setSavedNotice(`Saved ${saved.name || form.name}${saved.ref_key ? ` (${saved.ref_key})` : ''}.`)
+        setSavedInputWarnings(saved.input_warnings || [])
+      }
       return { saved, replayed: persisted.replayed, baseline: persisted.baseline }
     } catch (err: unknown) {
       if (!stillCurrent() || builderSessionRef.current !== submittedSession) return null
-      const message = getErrorMessage(err, 'Unable to save scenario')
+      const rawMessage = getErrorMessage(err, 'Unable to save scenario')
+      const message = (rawMessage.startsWith('group[') || rawMessage.startsWith('group "'))
+        && wizardStep !== 'data'
+        && /parameter override|data binding/i.test(rawMessage)
+        ? `${rawMessage} Open Test data and parameters to fix it.`
+        : rawMessage
       if (err instanceof AuthoringCreateNeedsNewIntent && !editingId) setCreateNeedsNewIntent(message)
       if (editingId && scenarioSaveNeedsReconciliation(err)) setScenarioConflict({ reason: scenarioConflictReason(err), loading: false, current: null })
       else setError(message)
@@ -3325,6 +3501,7 @@ function TestHub({ onScriptWorkflowChange, applicationRepository, onSelectTest, 
     setWizardStep(step)
     if (!baseline) setScenarioConflict({ reason: scenarioRevisionUnsupported, loading: false, current: null })
     setSavedNotice(`This draft had already been saved as ${label} by an earlier attempt; showing that scenario as it is now.${notice}`)
+    setSavedInputWarnings(saved.input_warnings || [])
   }
 
   // One Save: a complete scenario saves as a scenario; anything else saves as a
@@ -3760,7 +3937,7 @@ function TestHub({ onScriptWorkflowChange, applicationRepository, onSelectTest, 
     }
   }, [api, showForm])
 
-  const dataPoolLabel = scenarioBindings.length ? scenarioBindings.map((binding, index) => `${binding.alias || `Binding ${index + 1}`}: ${binding.scope === 'project' ? 'Project live table' : binding.access_mode === 'live' && binding.live_options?.seed_policy === 'empty' ? 'Empty live table' : binding.access_mode === 'live' && binding.live_options?.seed_policy === 'original_seed' ? 'Prior run seed' : !binding.pool_id ? 'no pool chosen yet' : dataPools.find(pool => pool.id === binding.pool_id)?.name || 'Unavailable pool'}`).join(', ') : 'No data pool'
+  const dataPoolLabel = scenarioBindings.length ? scenarioBindings.map((binding, index) => `${binding.alias || `Binding ${index + 1}`}: ${binding.scope === 'project' ? 'Project live table' : binding.access_mode === 'live' && binding.live_options?.seed_policy === 'empty' ? 'Empty live table' : binding.access_mode === 'live' && binding.live_options?.seed_policy === 'original_seed' ? 'Prior run seed' : !binding.pool_id ? 'no data pool chosen yet' : dataPoolsState.nameOf(binding.pool_id) || 'Unavailable data pool'}`).join(', ') : 'No data pool'
   const shapeLabel = selectedTemplate?.name || selectedShape?.support.name || (scenarioSourceMode === 'existing' ? 'Modeled from scenario' : scenarioSourceMode === 'csv_driven' ? 'CSV Driven' : 'Manual shape')
   const goalSizingIncomplete = isGoalDriven && formGroups.some((_, index) => !(Number(goalDrivenConfig.groups[goalDrivenGroupKey(index)]?.art?.art_ms) > 0))
   const validationLabel = loadModelValidationLoading ? 'Checking' : loadModelValidationError ? 'Validation failed' : loadModelValidation ? formatLoadModelDimension(loadModelValidation.status) : 'Not validated'
@@ -4112,7 +4289,12 @@ function TestHub({ onScriptWorkflowChange, applicationRepository, onSelectTest, 
                       const emptyIndex = groups.findIndex(group => !group.script_id)
                       const index = emptyIndex >= 0 ? emptyIndex : groups.length
                       const group = emptyIndex >= 0 ? groups[index] : emptyScenarioGroup('', index)
-                      groups[index] = { ...group, script_id: script.id, vusers: vusersForScriptGroup(group, script, findScriptById(scripts, group.script_id)), name: scenarioGroupNameAfterScriptSelection(group.name, index, script.name, '', groups.map(item => item.name)) }
+                      const nextGroup = { ...group, script_id: script.id, vusers: vusersForScriptGroup(group, script, findScriptById(scripts, group.script_id)), name: scenarioGroupNameAfterScriptSelection(group.name, index, script.name, '', groups.map(item => item.name)) }
+                      if (group.script_id !== script.id) {
+                        delete nextGroup.parameterOverrides
+                        delete nextGroup.parameterOverridesScriptId
+                      }
+                      groups[index] = nextGroup
                     }
                     return { ...current, groups: ensureScenarioGroups(groups) }
                   })
@@ -5215,15 +5397,16 @@ function TestHub({ onScriptWorkflowChange, applicationRepository, onSelectTest, 
       return (
         <section className="scenario-wizard-panel scenario-data-editor">
           <div className="scenario-wizard-panel-header">
-            <h4>Data pools</h4>
-            <p>Attach data pools for scripts that need coordinated parameter data.</p>
+            <h4>Test data and parameters</h4>
+            <p>Bind data pools and live tables, and adjust script parameters for this scenario.</p>
           </div>
           <details><summary>Create a data pool without leaving this draft</summary>
-            {!canManageScripts && <p>Data pool creation requires editor permission. Ask an editor or a project administrator to create it in Shared assets › Test data.</p>}
-            <p>Requires permission to manage data pools. Name the pool and its columns; add rows afterwards in the pool's row editor, or import a CSV from the binding's preview.</p>
+            <p>{canManageDataPools
+              ? "Name the data pool and its columns; add rows afterwards in the data pool's row editor, or import a CSV from the binding's preview."
+              : 'Creating a data pool requires data-pool management permission. Ask an editor or a project administrator to create it in Shared assets › Test data.'}</p>
             <label>New data pool name<input value={newPoolName} onChange={event => setNewPoolName(event.target.value)} /></label>
             <label>Columns (parameter names, separated by commas)<input value={newPoolColumns} placeholder="customer_id, email" onChange={event => setNewPoolColumns(event.target.value)} /></label>
-            <button className="btn btn-secondary" disabled={!canManageScripts || poolCreating || !newPoolName.trim()} onClick={async () => {
+            <button className="btn btn-secondary" disabled={!canManageDataPools || poolCreating || !newPoolName.trim()} onClick={async () => {
               const project = activeProjectId
               const generation = scenarioDraftGenerationRef.current
               const isCurrentDraft = () => currentProjectIdRef.current === project && scenarioDraftGenerationRef.current === generation
@@ -5238,7 +5421,7 @@ function TestHub({ onScriptWorkflowChange, applicationRepository, onSelectTest, 
                 }
                 const pool = await api.createDataPool({ name: newPoolName.trim(), project_id: project, ...(columns.length ? { columns } : {}) })
                 if (!isCurrentDraft()) return
-                setDataPools(previous => [...previous.filter(item => item.id !== pool.id), pool])
+                invalidateDataPools(pool.project_id || activeProjectId)
                 setForm(previous => ({...previous, data_pools: [...(previous.data_pools || []), {pool_id: pool.id, alias: aliasForPool(pool.name, (previous.data_pools || []).map(binding => binding.alias)), access_mode: 'read_only', selection_strategy: 'sequential'}]}))
                 setNewPoolName(''); setNewPoolColumns(''); setError('')
               } catch (error) { if (isCurrentDraft()) setError(getErrorMessage(error, 'Unable to create data pool. Your scenario draft is retained.')) }
@@ -5247,7 +5430,28 @@ function TestHub({ onScriptWorkflowChange, applicationRepository, onSelectTest, 
           </details>
 
           {editingId && activeProjectId && <ScenarioMonitorBindings key={editingId} projectId={activeProjectId} scenarioId={editingId} canEdit={canManageTests} scenarioTag={scenarioBaseline?.etag} onSaved={() => void adoptBaselineAfterBindingsSave()} onScenarioChanged={() => setScenarioConflict(conflict => conflict || { reason: scenarioConflictReason(new ApiError('scenario changed', 412)), loading: false, current: null })} />}
-          <ScenarioDataBindings projectId={activeProjectId} bindings={scenarioBindings} pools={dataPools} scripts={scripts.filter(script => form.groups.some(group => group.script_id === script.id))} canManage={canManageScripts} canManageLiveOutput={isEffectiveOperationAllowed(effectiveAuthAccessResources, 'manage_data_pools')} onChange={updateDataBindings} onPoolsChanged={() => void reloadDataPools()} />
+          {scenarioGroupNameError && (
+            <Notice tone="warning" action={<button type="button" className="btn btn-sm btn-secondary" onClick={openScriptComposition}>Rename groups</button>}>
+              {scenarioGroupNameError} Duplicate groups are labeled with (#position) until renamed.
+            </Notice>
+          )}
+          <InputsPanel
+            projectId={activeProjectId}
+            layer="scenario"
+            inherited={scenarioInputs.data}
+            inheritedLoading={scenarioInputs.loading}
+            inheritedError={scenarioInputs.error}
+            onRetryInherited={scenarioInputs.retry}
+            bindings={scenarioBindings}
+            onBindingsChange={updateDataBindings}
+            parameterOverrides={scenarioParameterOverrides}
+            onParameterOverridesChange={updateScenarioParameterOverrides}
+            scripts={scripts.filter(script => formGroups.some(group => group.script_id === script.id))}
+            capabilities={{ editBindings: canManageTests, tableChoices: ['snapshot', 'run', 'project'], editParameters: canManageTests }}
+            canManageDataPools={canManageDataPools}
+            canImportRows={canManageDataPools}
+            issues={scenarioIssues}
+          />
         </section>
       )
     }
@@ -5274,6 +5478,7 @@ function TestHub({ onScriptWorkflowChange, applicationRepository, onSelectTest, 
           <div className="scenario-review-card"><span>{form.termination_mode === 'iterations' ? 'Completion' : 'Duration'}</span><strong>{form.termination_mode === 'iterations' ? 'All per-user iterations' : form.duration}</strong></div>
           <div className="scenario-review-card"><span>Mode</span><strong>{form.scenario_mode === 'goal_oriented' ? 'Goal oriented' : 'VUser driven'}</strong></div>
           <div className="scenario-review-card"><span>Data</span><strong>{dataPoolLabel}</strong></div>
+          <div className="scenario-review-card"><span>Parameter overrides</span><strong>{overrideCount(scenarioParameterOverrides) || 'None'}</strong></div>
           <div className="scenario-review-card"><span>Shakeout</span><strong>{form.script_shakeout ? 'Enabled' : 'Disabled'}</strong></div>
         </div>
         <section className="scenario-review-details" aria-label="Runtime and placement review">
@@ -5294,9 +5499,10 @@ function TestHub({ onScriptWorkflowChange, applicationRepository, onSelectTest, 
         </section>
         <NewTestReadiness projectId={activeProjectId || ''} scenario={{ id: editingId || 'authoring-draft', updated_at: '',
           scripts: formGroups.map((group, order) => ({ order, name: group.name, script_id: group.script_id, vusers: group.vusers, transaction_response_time_sla_ms: group.transactionResponseTimeSlaMs,
+            ...(group.parameterOverrides ? { parameter_overrides: group.parameterOverrides } : {}),
             runtime_settings: group.runtimeSettings ? buildRuntimeSettingsPayload(group.runtimeSettings) as StoredScenario['scripts'][number]['runtime_settings'] : undefined })),
           data_pools: scenarioBindings, runtime_settings: form.runtime_settings,
-        }} compact />
+        }} inputsStepLabel="Test data and parameters" compact />
         <div className="data-table scenario-review-groups">
           <table aria-label="Scenario review groups">
             <thead>
@@ -5409,6 +5615,15 @@ function TestHub({ onScriptWorkflowChange, applicationRepository, onSelectTest, 
         )}
       </div>}
       {savedNotice && <p className="scenario-save-notice" role="status">{savedNotice}</p>}
+      {inputsNotice && <p className="scenario-save-notice" role="status">{inputsNotice}</p>}
+      {savedInputWarnings.length > 0 && wizardStep !== 'data' && (
+        <p className="scenario-save-notice" role="status">
+          {savedInputWarnings.map(warning => warning.message).join(' ')}{' '}
+          <button type="button" className="btn btn-sm btn-secondary" onClick={() => setWizardStep('data')}>
+            Review in Test data and parameters
+          </button>
+        </p>
+      )}
       {showForm && autosaveSkipped && <p className="scenario-save-notice" role="status" data-testid="scenario-autosave-skipped">{`Not autosaved in this browser: ${autosaveSkipped}`}</p>}
       {pendingScenarioDraft && <p className="scenario-save-notice" role="note">{`${pendingScenarioDraft.updated_by || 'Someone'} saved a draft of changes to this scenario ${formatDisplayDateTime(pendingScenarioDraft.updated_at)}. To pick up those changes, continue “${pendingScenarioDraft.name}” from the library's Drafts; saving here leaves that draft as it is.`}</p>}
 

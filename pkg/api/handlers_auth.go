@@ -361,7 +361,7 @@ var authAccessMatrix = []AuthAccessResource{
 		Description: "Reusable project data sets and row-level mutations for scenario execution.",
 		Operations: []AuthAccessOperation{
 			{ID: "view_data_pools", Label: "View data pools and rows", GlobalRoles: []string{RoleViewer, RoleEditor, RoleProjectAdmin, RoleSystemAdmin}, ProjectRoles: []string{RoleViewer, RoleEditor, RoleProjectAdmin}},
-			{ID: "manage_data_pools", Label: "Create, update, and delete pools or rows", GlobalRoles: []string{RoleEditor, RoleProjectAdmin, RoleSystemAdmin}, ProjectRoles: []string{RoleEditor, RoleProjectAdmin}},
+			{ID: "manage_data_pools", Label: "Create, update, and delete data pools or rows", GlobalRoles: []string{RoleEditor, RoleProjectAdmin, RoleSystemAdmin}, ProjectRoles: []string{RoleEditor, RoleProjectAdmin}},
 		},
 	},
 	{

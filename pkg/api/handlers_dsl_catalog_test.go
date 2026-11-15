@@ -4,7 +4,9 @@ import (
 	"encoding/json"
 	"net/http"
 	"net/http/httptest"
+	"reflect"
 	"slices"
+	"strings"
 	"testing"
 )
 
@@ -146,6 +148,53 @@ func TestHandleConfigDefaultsReturnsEngineDefaults(t *testing.T) {
 	}
 	if result.Config.Log.Level != "standard" {
 		t.Errorf("log level default not served: %q", result.Config.Log.Level)
+	}
+}
+
+func TestHandleParameterCatalogReturnsCatalog(t *testing.T) {
+	server := NewServer(ServerConfig{})
+
+	req := httptest.NewRequest(http.MethodGet, "/api/v1/dsl/parameter-catalog", nil)
+	resp := httptest.NewRecorder()
+	server.mux.ServeHTTP(resp, req)
+
+	if resp.Code != http.StatusOK {
+		t.Fatalf("status = %d, want %d body=%s", resp.Code, http.StatusOK, resp.Body.String())
+	}
+
+	var result dslParameterCatalogResponse
+	if err := json.Unmarshal(resp.Body.Bytes(), &result); err != nil {
+		t.Fatal(err)
+	}
+	if len(result.Types) != 12 {
+		t.Errorf("len(Types) = %d, want 12", len(result.Types))
+	}
+	if len(result.Fields) != 30 {
+		t.Errorf("len(Fields) = %d, want 30", len(result.Fields))
+	}
+	if len(result.DataSourceFields) != 14 {
+		t.Errorf("len(DataSourceFields) = %d, want 14", len(result.DataSourceFields))
+	}
+	if !strings.Contains(resp.Body.String(), `"data_backed":true`) {
+		t.Errorf("expected raw catalog body to contain \"data_backed\":true, body=%s", resp.Body.String())
+	}
+	var sawSelection, sawScope bool
+	for _, field := range result.Fields {
+		switch field.Name {
+		case "selection":
+			sawSelection = true
+			if got := field.TypeOptions["counter"]; !reflect.DeepEqual(got, []string{"sequential", "unique"}) {
+				t.Errorf("selection.type_options.counter = %v, want [sequential unique]", got)
+			}
+		case "scope":
+			sawScope = true
+			if field.Group != "source_owned" || field.Overridable {
+				t.Errorf("scope = %+v, want group=source_owned overridable=false", field)
+			}
+		}
+	}
+	if !sawSelection || !sawScope {
+		t.Fatalf("missing selection (%v) or scope (%v) field in catalog", sawSelection, sawScope)
 	}
 }
 

@@ -4,6 +4,7 @@
 // engine's template roots (pkg/engine/vuser_resolve.go): var, param, data,
 // env, secret, file, run, fn and fake.
 import type { ScriptActionDefinition, ScriptDefinition } from '../types/scripts'
+import { dataSourceColumns } from './inlineDataCodec'
 
 type Action = ScriptActionDefinition
 type Json = Record<string, unknown>
@@ -46,6 +47,8 @@ export interface ReferenceScope {
   laterVariables: Map<string, StepPosition & { name: string }>
   parameterNames: Set<string>
   dataSources: Map<string, string[]>
+  /** Row prefixes bound by the for_each loops around the step: prefix -> the looped source and its known columns (empty = unknown). */
+  rowPrefixes: Map<string, { source: string; columns: string[] }>
 }
 
 const TEMPLATE = /\{\{\s*([^{}]+?)\s*\}\}/g
@@ -277,12 +280,18 @@ export function buildReferenceScope(script: ScriptDefinition, position: StepPosi
   const dataSources = new Map<string, string[]>()
   for (const source of script.data_sources || []) {
     if (!source.name) continue
-    dataSources.set(source.name, (source.columns || []).filter((column): column is string => typeof column === 'string'))
-    for (const column of source.columns || []) items.push({ group: 'data', expression: `data.${source.name}.${column}`, detail: `Column of data source ${source.name}` })
+    const key = source.name.trim().toLowerCase()
+    const columns = dataSourceColumns(source).filter(Boolean)
+    dataSources.set(key, columns)
+    for (const column of columns) items.push({ group: 'data', expression: `data.${source.name}.${column}`, detail: `Column of data source ${source.name}` })
   }
+  const aliasColumnsByKey = new Map<string, string[]>()
+  const unboundAliasKeys = new Set(Array.from(options.unboundAliases || [], alias => alias.trim().toLowerCase()))
   for (const [alias, columns] of Object.entries(options.dataAliases || {})) {
-    if (dataSources.has(alias)) continue
-    const binding = options.unboundAliases?.has(alias) ? 'no scenario binds it yet' : 'bound by a scenario at run time'
+    const key = alias.trim().toLowerCase()
+    aliasColumnsByKey.set(key, columns)
+    if (dataSources.has(key)) continue
+    const binding = unboundAliasKeys.has(key) ? 'no scenario binds it yet' : 'bound by a scenario at run time'
     for (const column of columns) items.push({ group: 'data', expression: `data.${alias}.${column}`, detail: `Column of ${alias}, ${binding}` })
   }
   const placed = placeSteps(script)
@@ -328,6 +337,37 @@ export function buildReferenceScope(script: ScriptDefinition, position: StepPosi
       seen.set(output.expression, item)
     }
   }
+  const rowPrefixes = new Map<string, { source: string; columns: string[] }>()
+  if (current) {
+    const at = current.position
+    const atPath = at.stepPath || []
+    const addLoopItem = (expression: string, detail: string) => {
+      if (seen.has(expression)) return
+      const item: ReferenceItem = { group: 'steps', expression, detail }
+      items.push(item)
+      seen.set(expression, item)
+    }
+    // The loop itself (its condition reads these) and every loop around the step, outermost first.
+    const loops = placed.filter(item => item.action.type === 'control_loop'
+      && item.position.phase === at.phase && item.position.actionIndex === at.actionIndex
+      && (item.position.stepPath || []).length <= atPath.length
+      && (item.position.stepPath || []).every((segment, index) => segment === atPath[index]))
+    for (const loop of loops) {
+      const loopName = loop.action.name || 'Loop'
+      addLoopItem('var.loop_index', `The loop’s current pass, starting at 1 · ${loopName}`)
+      const forEach = (loop.action.control as Json | undefined)?.for_each
+      const prefix = isRecord(forEach) && typeof forEach.var === 'string' ? forEach.var.trim() : ''
+      const sourceName = isRecord(forEach) && typeof forEach.source === 'string' ? forEach.source.trim() : ''
+      if (!prefix || !sourceName) continue
+      const sourceKey = sourceName.toLowerCase()
+      const scriptColumns = dataSources.get(sourceKey)
+      const aliasColumns = aliasColumnsByKey.get(sourceKey)
+      if (!scriptColumns && !aliasColumns) continue
+      // A scenario-bound alias lists only the columns the script names, so its full set is unknown.
+      rowPrefixes.set(prefix, { source: sourceName, columns: scriptColumns || [] })
+      for (const column of scriptColumns || aliasColumns || []) addLoopItem(`var.${prefix}.${column}`, `Column ${column} of the row the loop is on · ${loopName}`)
+    }
+  }
   for (const key of seen.keys()) laterVariables.delete(key)
   for (const key of envKeys(script)) items.push({ group: 'environment', expression: `env.${key}`, detail: 'Set by the run’s environment' })
   items.push({ group: 'environment', expression: 'run.id', detail: 'The run’s ID, set at run time' })
@@ -335,7 +375,7 @@ export function buildReferenceScope(script: ScriptDefinition, position: StepPosi
   for (const placedStep of placed) for (const name of stepSecretNames(placedStep.action)) secrets.add(name)
   for (const name of [...secrets].sort()) items.push({ group: 'secrets', expression: `secret.${name}`, detail: 'Name only; the value is never shown' })
   for (const fn of BUILTIN_FUNCTIONS) items.push({ group: 'functions', ...fn })
-  return { items, byExpression: new Map(items.map(item => [item.expression, item])), laterVariables, parameterNames, dataSources }
+  return { items, byExpression: new Map(items.map(item => [item.expression, item])), laterVariables, parameterNames, dataSources, rowPrefixes }
 }
 
 export interface UnresolvedReference {
@@ -386,14 +426,19 @@ export function unresolvedReferences(text: string, scope: ReferenceScope): Unres
     if (token.root === 'param') {
       if (!scope.parameterNames.has(rest)) message = `{{${token.expression}}} is not a parameter of this script`
     } else if (token.root === 'var') {
-      // A var name falls back to a parameter of that name at run time.
-      if (!scope.byExpression.has(token.expression) && !scope.parameterNames.has(rest)) {
+      const prefix = [...scope.rowPrefixes.keys()].find(candidate => rest.startsWith(`${candidate}.`))
+      if (prefix) {
+        const row = scope.rowPrefixes.get(prefix)!
+        const column = rest.slice(prefix.length + 1)
+        if (row.columns.length && !row.columns.includes(column)) message = `{{${token.expression}}}: ${row.source} has no column ${column}`
+      } else if (!scope.byExpression.has(token.expression) && !scope.parameterNames.has(rest)) {
+        // A var name falls back to a parameter of that name at run time.
         const later = scope.laterVariables.get(token.expression)
         message = later ? `{{${token.expression}}} is set only by a later step (${later.name})` : `{{${token.expression}}} is not set by an earlier step`
       }
     } else if (token.root === 'data') {
       const [source, ...column] = rest.split('.')
-      const columns = scope.dataSources.get(source)
+      const columns = scope.dataSources.get(source.trim().toLowerCase())
       if (columns && column.length && columns.length && !columns.includes(column.join('.'))) message = `{{${token.expression}}}: ${source} has no column ${column.join('.')}`
     } else if (!['env', 'secret', 'file', 'run', 'fn', 'fake'].includes(token.root)) {
       message = `{{${token.expression}}} does not start with var, param, data, env, secret, file, run, fn or fake`

@@ -2691,6 +2691,127 @@ describe('ScriptRuntimeSettingsView canonical HTTP & SOAP gaps', () => {
     // Script-level force is ignored at runtime, so no control authors it.
     expect(container.querySelector('input[aria-label="Force exact think time"]')).toBeNull()
   })
+
+  it('changes nothing when read-only', () => {
+    const onUpdateField = vi.fn()
+    const onUpdateProtocol = vi.fn()
+    act(() => {
+      root.render(
+        <ScriptRuntimeSettingsView
+          readOnly
+          activeHTTPTransportTab="timeouts"
+          activeSection="log"
+          canEditProtocol={false}
+          onSave={vi.fn()}
+          onSelectHTTPTransportTab={vi.fn()}
+          onSelectSection={vi.fn()}
+          onUpdateField={onUpdateField}
+          onUpdateProtocol={onUpdateProtocol}
+          saveDisabled={false}
+          saving={false}
+          script={{
+            name: 'Log settings read-only',
+            version: '1.0.0',
+            protocol: 'http',
+            config: { base_url: 'https://example.test' },
+            actions: [],
+          }}
+        />,
+      )
+    })
+
+    const fieldset = container.querySelector('fieldset.runtime-readonly-fieldset')
+    expect(fieldset).not.toBeNull()
+    const logLevelSelect = Array.from(container.querySelectorAll<HTMLSelectElement>('select')).find(
+      select => select.closest('label')?.textContent?.includes(runtimeConfigFieldDisplayLabel('config.log.level')!),
+    )!
+    expect(logLevelSelect.matches(':disabled')).toBe(true)
+
+    act(() => {
+      logLevelSelect.value = 'extended'
+      logLevelSelect.dispatchEvent(new Event('change', { bubbles: true }))
+    })
+    expect(onUpdateField).not.toHaveBeenCalled()
+    expect(onUpdateProtocol).not.toHaveBeenCalled()
+  })
+
+  it('adds no fieldset when editable', () => {
+    act(() => {
+      root.render(
+        <ScriptRuntimeSettingsView
+          activeHTTPTransportTab="timeouts"
+          activeSection="log"
+          canEditProtocol={false}
+          onSave={vi.fn()}
+          onSelectHTTPTransportTab={vi.fn()}
+          onSelectSection={vi.fn()}
+          onUpdateField={vi.fn()}
+          onUpdateProtocol={vi.fn()}
+          saveDisabled={false}
+          saving={false}
+          script={{
+            name: 'Editable settings',
+            version: '1.0.0',
+            protocol: 'http',
+            config: { base_url: 'https://example.test' },
+            actions: [],
+          }}
+        />,
+      )
+    })
+    expect(container.querySelector('.runtime-readonly-fieldset')).toBeNull()
+  })
+
+  it('keeps canonical group navigation, search, and Modified only enabled when read-only while inputs stay disabled', () => {
+    act(() => {
+      root.render(
+        <StatefulRuntimeView
+          readOnly
+          initialSection="http"
+          initialTab="request_defaults"
+          canEditProtocol={false}
+          onSave={vi.fn()}
+          onUpdateField={vi.fn()}
+          onUpdateProtocol={vi.fn()}
+          saveDisabled={false}
+          saving={false}
+          script={{
+            name: 'HTTP read-only',
+            version: '1.0.0',
+            protocol: 'http',
+            config: { base_url: 'https://example.test' },
+            actions: [],
+          }}
+        />,
+      )
+    })
+
+    const searchInput = container.querySelector<HTMLInputElement>('[data-testid="runtime-settings-canonical-group-search"]')!
+    expect(searchInput).not.toBeNull()
+    expect(searchInput.disabled).toBe(false)
+    expect(searchInput.matches(':disabled')).toBe(false)
+
+    const modifiedOnlyCheckbox = container.querySelector<HTMLInputElement>('.runtime-settings-modified-toggle input[type="checkbox"]')!
+    expect(modifiedOnlyCheckbox).not.toBeNull()
+    expect(modifiedOnlyCheckbox.disabled).toBe(false)
+    expect(modifiedOnlyCheckbox.matches(':disabled')).toBe(false)
+
+    const pills = Array.from(container.querySelectorAll<HTMLButtonElement>('[data-testid="runtime-settings-canonical-groups"] button'))
+    expect(pills.length).toBeGreaterThan(1)
+    for (const pill of pills) {
+      expect(pill.disabled).toBe(false)
+      expect(pill.matches(':disabled')).toBe(false)
+    }
+
+    openGroup(container, 'run_logic_pacing')
+    expect(container.querySelector('[data-active-canonical-group="run_logic_pacing"]')).not.toBeNull()
+
+    const panel = container.querySelector('fieldset.runtime-readonly-fieldset')!
+    expect(panel).not.toBeNull()
+    const panelControls = Array.from(panel.querySelectorAll<HTMLInputElement | HTMLSelectElement | HTMLButtonElement>('input, select, button'))
+    expect(panelControls.length).toBeGreaterThan(0)
+    expect(panelControls.every(control => control.matches(':disabled'))).toBe(true)
+  })
 })
 
 describe('ScriptRuntimeSettingsView section placement', () => {

@@ -59,6 +59,10 @@ func (d *LiveTableDelta) UnmarshalJSON(data []byte) error {
 	return nil
 }
 
+// MaxLiveTableBindings is the number of live table aliases one run or group
+// may bind. The controller, the engine and generators all enforce it.
+const MaxLiveTableBindings = 16
+
 var liveAliasPattern = regexp.MustCompile(`^[A-Za-z_][A-Za-z0-9_-]{0,127}$`)
 var livePrefixPattern = regexp.MustCompile(`^[A-Za-z_][A-Za-z0-9_.-]{0,127}$`)
 
@@ -138,9 +142,12 @@ func parseLiveTableAction(params map[string]any, templates bool) (LiveTableActio
 			return action, fmt.Errorf("live_table increment requires one column and exactly one of record_id or position")
 		}
 	case "clear":
-		allow("position", "columns", "expected", "on_condition")
-		if action.Position <= 0 {
-			return action, fmt.Errorf("live_table clear requires a positive position")
+		allow("record_id", "position", "columns", "expected", "expected_version", "on_condition")
+		if (action.RecordID == "") == (action.Position == 0) {
+			return action, fmt.Errorf("live_table clear requires exactly one of record_id or position")
+		}
+		if (action.RecordID != "" && action.ExpectedVersion == "") || (action.Position != 0 && action.ExpectedVersion != "") {
+			return action, fmt.Errorf("live_table native clear requires expected_version; positional clear uses expected cells")
 		}
 	case "rotate":
 		allow("columns", "on_empty")
@@ -226,12 +233,21 @@ func ScriptLiveTableAliases(script *Script) ([]string, error) {
 		return nil, fmt.Errorf("live table action inspection: %s", issues[0])
 	}
 	seen := map[string]bool{}
+	seenLower := map[string]bool{}
+	addAlias := func(alias string) {
+		key := strings.ToLower(alias)
+		if seenLower[key] {
+			return
+		}
+		seenLower[key] = true
+		seen[alias] = true
+	}
 	requirements, err := ScriptNativeServiceRequirements(script)
 	if err != nil {
 		return nil, err
 	}
 	for _, requirement := range requirements {
-		seen[requirement.Alias] = true
+		addAlias(requirement.Alias)
 	}
 	var walk func([]Action) error
 	walk = func(actions []Action) error {
@@ -241,7 +257,7 @@ func ScriptLiveTableAliases(script *Script) ([]string, error) {
 				if err != nil {
 					return err
 				}
-				seen[parsed.Alias] = true
+				addAlias(parsed.Alias)
 			}
 			if action.Control != nil {
 				for _, branch := range action.Control.ActionBranches() {

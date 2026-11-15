@@ -648,6 +648,7 @@ type ManagedTest struct {
 	ProjectID             string                            `json:"project_id,omitempty"`
 	FolderID              *string                           `json:"folder_id,omitempty"`
 	DataPools             []storage.ScenarioDataPoolBinding `json:"data_pools,omitempty"`
+	scenarioDataPools     []storage.ScenarioDataPoolBinding
 	Groups                []TestGroup                       `json:"groups"`
 	CapacityAdvisory      *CapacityAdvisory                 `json:"capacity_advisory,omitempty"`
 	RuntimeSettingsReview *RuntimeSettingsReview            `json:"runtime_settings_review,omitempty"`
@@ -1037,6 +1038,16 @@ type TestGroup struct {
 	// TransactionResponseTimeSLAMs overrides the scenario default for every
 	// named business transaction emitted by this group. Nil inherits the root.
 	TransactionResponseTimeSLAMs *float64 `json:"transaction_response_time_sla_ms,omitempty"`
+	// ParameterOverrides is the merged sparse override set applied to this
+	// group's script when the run was created (scenario, then plan entry, then
+	// request), kept internally for run persistence and ParameterOverrideSources
+	// maintenance without exposing raw parameter values in TestGroup JSON.
+	ParameterOverrides map[string]dsl.ParameterPatch `json:"-"`
+	// ParameterOverrideSources records, per parameter and JSON field, the layer
+	// that set the effective value: scenario | plan_entry | run.
+	ParameterOverrideSources map[string]map[string]string `json:"parameter_override_sources,omitempty"`
+	// ReplacedScriptSources lists the script data sources a binding alias replaced.
+	ReplacedScriptSources []string `json:"replaced_script_sources,omitempty"`
 	// ContinueOnError records how the scenario's enabled-by-default
 	// continue-on-error policy resolved for this group, including whether a more
 	// specific layer diverged from it. The test run manifest reads it to surface
@@ -1110,6 +1121,12 @@ type GeneratorShardSummary struct {
 	ShardOrdinal  uint32              `json:"shard_ordinal,omitempty"`
 	ShardCount    uint32              `json:"shard_count,omitempty"`
 	VUserIDOffset uint64              `json:"vuser_id_offset,omitempty"`
+	// ParameterOffset, ParameterSpan, and ParameterPopulation are this shard's
+	// range of dense logical VUser ordinals (engine.ParameterAllocation). They
+	// are fixed at placement and resent unchanged when the shard is scaled or moved.
+	ParameterOffset     uint32 `json:"parameter_offset,omitempty"`
+	ParameterPopulation uint32 `json:"parameter_population,omitempty"`
+	ParameterSpan       uint32 `json:"parameter_span,omitempty"`
 }
 
 // JavaVMShardOutcome is a generator's value-free shared-JVM outcome: "shared"
@@ -1875,6 +1892,7 @@ type StoredScenario struct {
 	// the body (equal updated_at).
 	ContentRevision     string                       `json:"content_revision,omitempty"`
 	AuthoringProjection *ScenarioAuthoringProjection `json:"authoring_projection,omitempty"`
+	InputWarnings       []EffectiveInputsIssue       `json:"input_warnings,omitempty"`
 	// RuntimeSettingsIssues lists the stored runtime settings rows of this
 	// scenario this controller cannot use: a row it cannot decode, or
 	// override_fields naming a path it does not know (written by a newer
@@ -1907,8 +1925,9 @@ type ScenarioScriptRef struct {
 	Iterations                   *int                         `json:"iterations,omitempty"`
 	Initialization               string                       `json:"initialization,omitempty"`
 	RuntimeSettings              *RuntimeSettingsOverride     `json:"runtime_settings,omitempty"`
-	Assignment                   *GeneratorAssignmentSettings `json:"assignment,omitempty"`
-	TransactionResponseTimeSLAMs *float64                     `json:"transaction_response_time_sla_ms,omitempty"`
+	Assignment                   *GeneratorAssignmentSettings  `json:"assignment,omitempty"`
+	TransactionResponseTimeSLAMs *float64                      `json:"transaction_response_time_sla_ms,omitempty"`
+	ParameterOverrides           map[string]dsl.ParameterPatch `json:"parameter_overrides,omitempty"`
 	// unreadableRuntimeSettings is the group row as stored when this build
 	// cannot use it (see StoredScenario.unreadableRuntimeSettings).
 	unreadableRuntimeSettings json.RawMessage
@@ -2541,8 +2560,11 @@ type CreateTestRequest struct {
 	TrafficProfile   *TrafficProfile              `json:"traffic_profile,omitempty"`
 	// JointEvidence chooses the run's joint evidence v4 projection.
 	JointEvidence *engine.JointProjection           `json:"joint_evidence,omitempty"`
-	Groups        []CreateGroupEntry                `json:"groups,omitempty"`
-	DataPools     []storage.ScenarioDataPoolBinding `json:"data_pools,omitempty"`
+	Groups []CreateGroupEntry `json:"groups,omitempty"`
+	// DataPools, when non-nil (including an empty array []), supplies the
+	// complete data-pool binding list for the run, replacing any bindings
+	// inherited from scenario_id. Omit or pass null to inherit scenario bindings.
+	DataPools []storage.ScenarioDataPoolBinding `json:"data_pools,omitempty"`
 	// Single-script shorthand (backwards compatible)
 	ScriptID string `json:"script_id,omitempty"`
 	VUsers   int    `json:"vusers,omitempty"`
@@ -2605,7 +2627,8 @@ type CreateTestRequest struct {
 	// bindings, matched by alias, rather than the run's whole binding list. Set
 	// by execution-plan entries, whose overrides leave the scenario's other
 	// bindings (its live tables included) in place.
-	dataPoolOverridesByAlias bool
+	dataPoolOverridesByAlias    bool
+	planEntryParameterOverrides map[string]map[string]dsl.ParameterPatch
 	// runtimeLayersOverScenario makes RuntimeSettings an override layered over
 	// the scenario's root runtime row (mergeRuntimeSettings) rather than its
 	// replacement. Set by execution-plan entries; run-only editors submit a
@@ -2817,7 +2840,20 @@ type CreateGroupEntry struct {
 	RuntimeSettings              *RuntimeSettingsOverride     `json:"runtime_settings,omitempty"`
 	Assignment                   *GeneratorAssignmentSettings `json:"assignment,omitempty"`
 	TransactionResponseTimeSLAMs *float64                     `json:"transaction_response_time_sla_ms,omitempty"`
-	InitStrategy                 string                       `json:"initialization,omitempty"` // "at_runtime", "at_once"
+	ParameterOverrides           map[string]dsl.ParameterPatch `json:"parameter_overrides,omitempty"`
+	// scenarioParameterOverrides is the saved scenario group's layer; it is
+	// set by createTestRequestFromScenarioRevision, never by JSON.
+	scenarioParameterOverrides map[string]dsl.ParameterPatch
+	// planEntryParameterOverrides is the plan entry's group-keyed layer,
+	// shared by every group of the request.
+	planEntryParameterOverrides map[string]map[string]dsl.ParameterPatch
+	// dataBindings are the run's normalized data bindings, so group build can
+	// drop the script data sources they replace.
+	dataBindings []storage.ScenarioDataPoolBinding
+	// deferParameterOverrides keeps group build from applying overrides
+	// (scenario save and load-model preview validate them separately).
+	deferParameterOverrides bool
+	InitStrategy            string `json:"initialization,omitempty"` // "at_runtime", "at_once"
 	// Role distinguishes load-bearing groups ("load", default) from experience
 	// canaries ("observer", alias "canary"): small browser groups that emit
 	// Web Vitals continuously, are pinned during goal-based scaling, and stay

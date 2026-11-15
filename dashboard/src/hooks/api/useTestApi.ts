@@ -39,6 +39,7 @@ import {
   TransactionEvent,
 } from '../../types'
 import type { ScriptParameterDefinition } from '../../types/scripts'
+import type { EffectiveInputsRequest, EffectiveInputsResponse, ParameterOverrides } from '../../types/inputs'
 import type { JourneyRiskReport } from '../../components/runReport/journeyRiskModel'
 import type { GoalConfig, GoalTargetStatus, ScenarioMode } from '../../types/goals'
 import type { GeneratorAssignmentSettings } from '../../types/testConfiguration'
@@ -149,6 +150,7 @@ type TestCreateGroupEntry = {
   initialization?: 'at_runtime' | 'at_once'
   assignment?: GeneratorAssignmentSettings
 	transaction_response_time_sla_ms?: number
+  parameter_overrides?: ParameterOverrides
 }
 
 type TestCreateRequest = {
@@ -416,6 +418,11 @@ export function useTestApi() {
     [],
   )
 
+  const getScenarioEffectiveInputs = useCallback(
+    (data: EffectiveInputsRequest, options?: ApiCallOptions) => request<EffectiveInputsResponse>('/scenarios/effective-inputs', withCallOptions({ method: 'POST', body: JSON.stringify(data) }, options)),
+    [],
+  )
+
   const getScenarioValidationContext = useCallback(
     async (data: unknown, options?: ApiCallOptions): Promise<ScenarioValidationContext | null> => {
       const report = await request<LoadModelValidationReport>(
@@ -625,6 +632,12 @@ export function useTestApi() {
   const getTestGroupParameters = useCallback(
     (id: string, group: string, options?: ApiCallOptions) =>
       request<TestGroupParametersView>(`/tests/${id}/groups/${encodeURIComponent(group)}/parameters`, withCallOptions(undefined, options)),
+    [],
+  )
+
+  const getTestInputs = useCallback(
+    (id: string, options?: ApiCallOptions) =>
+      request<EffectiveInputsResponse>(`/tests/${encodeURIComponent(id)}/inputs`, withCallOptions(undefined, options)),
     [],
   )
 
@@ -956,6 +969,7 @@ export function useTestApi() {
       getLoadModelSupportMatrix,
       listLoadModelTemplates,
       validateScenarioLoadModel,
+      getScenarioEffectiveInputs,
       getScenarioValidationContext,
       sizeScenarioFromGoal,
       getTrafficProfileSources,
@@ -976,6 +990,7 @@ export function useTestApi() {
       getTestGroupRuntimeSettings,
       updateTestGroupRuntimeSettings,
       getTestGroupParameters,
+      getTestInputs,
       updateTestGroupParameters,
       getTestArchiveManifest,
       verifyTestArchive,
@@ -1044,6 +1059,7 @@ export function useTestApi() {
       getLoadModelSupportMatrix,
       listLoadModelTemplates,
       validateScenarioLoadModel,
+      getScenarioEffectiveInputs,
       getScenarioValidationContext,
       sizeScenarioFromGoal,
       getTrafficProfileSources,
@@ -1082,6 +1098,7 @@ export function useTestApi() {
       getTestGroupRuntimeSettings,
       updateTestGroupRuntimeSettings,
       getTestGroupParameters,
+      getTestInputs,
       updateTestGroupParameters,
       getTestArchiveManifest,
       verifyTestArchive,

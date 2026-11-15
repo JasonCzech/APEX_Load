@@ -1,10 +1,15 @@
 import type { ScriptDefinition, ScriptDataSource, ScriptParameterDefinition } from '../types/scripts'
+import { hasHeaderRow, resolveInlineDataDelimiter } from './inlineDataCodec'
 import {
   EMPTY_DATA_SOURCE,
-  inferDelimiter,
+  EMPTY_PARAMETER,
   parseInlineData,
+  sanitizeVarName,
   stringifyInlineData,
 } from './scriptEditorUtils'
+import { applyParameterTypeDefaults } from './scriptParameterFormat'
+import { getCachedDslParameterCatalog, pruneParameterForType } from './dslParameterCatalog'
+import { FALLBACK_DSL_PARAMETER_CATALOG } from './dslParameterCatalogFallback'
 import { normalizeParameterDataLookup } from './scriptEditorImportModel'
 
 type ScriptData = ScriptDefinition
@@ -47,30 +52,47 @@ export function getSameLineParameterSelectOptions(
   return [{ label: `${currentValue} (unmatched)`, value: currentValue }, ...sameLineOptions]
 }
 
-export type DataSourceDelimiterChoice = 'auto' | 'comma' | 'tab'
+export type DataSourceDelimiterChoice = 'auto' | 'comma' | 'tab' | 'custom'
 export type DataSourceSortDirection = 'asc' | 'desc'
 
 const dataSourceSortCollator = new Intl.Collator(undefined, { numeric: true, sensitivity: 'base' })
 
 export function getDataSourceDelimiterChoice(source: DataSourceConfig): DataSourceDelimiterChoice {
   const rawDelimiter = source.delimiter || ''
-  const delimiter = rawDelimiter === '\t' ? '\t' : rawDelimiter.trim()
+  if (rawDelimiter === '\t') return 'tab'
+  const delimiter = rawDelimiter.trim()
   const normalized = delimiter.toLowerCase()
   if (!delimiter || normalized === 'auto') return 'auto'
-  if (normalized === 'comma') return 'comma'
-  if (delimiter === '\t' || delimiter === '\\t' || normalized === 'tab') return 'tab'
-  return delimiter === ',' && inferDelimiter(source) === '\t' ? 'auto' : 'comma'
+  if (normalized === 'comma' || delimiter === ',') return 'comma'
+  if (delimiter === '\\t' || normalized === 'tab') return 'tab'
+  return 'custom'
 }
 
-export function getDataSourceDelimiterValue(choice: DataSourceDelimiterChoice): string {
+export function getDataSourceDelimiterValue(choice: DataSourceDelimiterChoice, custom = ''): string {
   if (choice === 'auto') return 'auto'
-  return choice === 'tab' ? 'tab' : 'comma'
+  if (choice === 'tab') return 'tab'
+  if (choice === 'comma') return 'comma'
+  return custom
+}
+
+export function customDelimiterError(value: string): string {
+  if (value === '\r' || value === '\n') return 'Quotes and line breaks cannot be used as a delimiter.'
+  if (value === '\t') return 'Use Comma or Tab for that separator.'
+  const trimmed = value.trim()
+  if (!trimmed) return 'Enter a single delimiter character.'
+  if (trimmed === '\\t' || trimmed === ',') return 'Use Comma or Tab for that separator.'
+  if (Array.from(trimmed).length !== 1) return 'Use a single delimiter character.'
+  if (trimmed === '"') return 'Quotes and line breaks cannot be used as a delimiter.'
+  return ''
 }
 
 export function formatDataSourceDelimiterLabel(source: DataSourceConfig): string {
   const choice = getDataSourceDelimiterChoice(source)
-  const detected = inferDelimiter(source) === '\t' ? 'Tab' : 'Comma'
-  return choice === 'auto' ? `Auto: ${detected}` : detected
+  const resolved = resolveInlineDataDelimiter(source)
+  if (choice === 'auto') return `Auto: ${resolved === '\t' ? 'Tab' : 'Comma'}`
+  if (choice === 'tab') return 'Tab'
+  if (choice === 'comma') return 'Comma'
+  return `Custom (${resolved})`
 }
 
 export function compareDataSourceCellValues(first: string | undefined, second: string | undefined): number {
@@ -121,12 +143,12 @@ export function mergeFocusedParameterData(
 ): string {
   const viewSource: DataSourceConfig = {
     ...source,
-    columns: source.first_row_header === false ? columnIndexes.map(colIdx => parsed.columns[colIdx] || `col_${colIdx + 1}`) : [],
+    columns: !hasHeaderRow(source) ? columnIndexes.map(colIdx => parsed.columns[colIdx] || `col_${colIdx + 1}`) : [],
     inline_data: rawValue,
   }
   const focused = parseInlineData(viewSource)
   const nextColumns = [...parsed.columns]
-  if (source.first_row_header !== false) {
+  if (hasHeaderRow(source)) {
     columnIndexes.forEach((colIdx, position) => {
       const nextName = focused.columns[position]?.trim()
       if (nextName) nextColumns[colIdx] = nextName
@@ -186,6 +208,47 @@ function uniqueParameterMergeColumnName(requested: string, used: Set<string>): s
   }
   used.add(normalizeParameterDataLookup(candidate))
   return candidate
+}
+
+export interface DatasetRawDraftState {
+  value: string
+  base: string
+  sourceBase?: string
+}
+
+export function rawDraftKey(name: string): string {
+  return name.trim().toLowerCase()
+}
+
+export function hasUnreviewedRawDraft<T extends DatasetRawDraftState>(
+  source: DataSourceConfig | undefined | null,
+  drafts?: Record<string, T>,
+): boolean {
+  if (!source || !drafts) return false
+  const key = rawDraftKey(source.name)
+  if (!key) return false
+  const draft = drafts[key]
+  return Boolean(draft && (source.inline_data || '') === (draft.sourceBase ?? draft.base) && draft.value !== draft.base)
+}
+
+export function pruneDatasetRawDrafts<T extends DatasetRawDraftState>(
+  current: Record<string, T>,
+  dataSources?: DataSourceConfig[],
+): Record<string, T> {
+  const sources = dataSources || []
+  let changed = false
+  const next: Record<string, T> = {}
+  for (const [key, draft] of Object.entries(current)) {
+    const source = sources.find(candidate => rawDraftKey(candidate.name) === key)
+    const currentSourceBase = source ? (source.inline_data || '') : null
+    const expectedSourceBase = draft.sourceBase ?? draft.base
+    if (!source || currentSourceBase !== expectedSourceBase || draft.value === draft.base) {
+      changed = true
+      continue
+    }
+    next[key] = draft
+  }
+  return changed ? next : current
 }
 
 function uniqueMergedParameterSourceName(sources: DataSourceConfig[]): string {
@@ -335,4 +398,52 @@ export function buildMergedParameterSourceScript(script: ScriptData): ParameterS
     },
     sourceCount: sourceIndexes.size,
   }
+}
+
+export interface BuiltinParameterRequestResult {
+  /** The same array when an existing parameter is reused; a new array with the created parameter appended otherwise. */
+  parameters: ParameterConfig[]
+  index: number
+  name: string
+  reused: boolean
+  existingType?: string
+}
+
+/** A built-in (generated) parameter request never changes a parameter that already has the requested name. */
+export function resolveBuiltinParameterRequest(
+  parameters: ParameterConfig[],
+  requestedName: string,
+  parameterType: string,
+  typeConfig?: Partial<ParameterConfig>,
+): BuiltinParameterRequestResult {
+  const requested = sanitizeVarName(requestedName)
+  const index = parameters.findIndex(parameter => sanitizeVarName(parameter.name || '') === requested)
+  if (index >= 0) return { parameters, index, name: parameters[index].name || requested, reused: true, existingType: parameters[index].type || 'list' }
+  const catalog = getCachedDslParameterCatalog() ?? FALLBACK_DSL_PARAMETER_CATALOG
+  const created = pruneParameterForType(
+    applyParameterTypeDefaults(
+      { name: requested, type: parameterType, update: typeConfig?.update || EMPTY_PARAMETER.update, ...typeConfig },
+      parameterType,
+    ),
+    catalog,
+  )
+  const allowedFormats = catalog.fields.find(field => field.name === 'format')?.type_options?.[parameterType]
+  if (allowedFormats && created.format && !allowedFormats.includes(created.format)) {
+    delete created.format
+  }
+  return { parameters: [...parameters, created], index: parameters.length, name: requested, reused: false }
+}
+
+export const DATA_ROW_STRATEGY_HELP: Record<string, string> = {
+  sequential: 'All VUsers share one position and take rows in order for {{data.<name>.<column>}} references (one row loaded per iteration), wrapping around at the end.',
+  random: 'Each iteration takes a row at random for {{data.<name>.<column>}} references and uses it across all steps in that iteration.',
+  unique: 'Each VUser keeps one row for the whole run for {{data.<name>.<column>}} references. Rows repeat when VUsers outnumber rows.',
+  pop: 'All VUsers consume each row once across the run for {{data.<name>.<column>}} references and stop when rows are exhausted.',
+}
+
+export const STRATEGY_OPTION_LABELS: Record<string, string> = {
+  sequential: 'Sequential',
+  random: 'Random',
+  unique: 'Unique',
+  pop: 'Take once',
 }

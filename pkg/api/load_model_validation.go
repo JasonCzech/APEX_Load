@@ -82,7 +82,14 @@ func (tr *TestRunner) ValidateScenarioLoadModel(req CreateScenarioRequest) (*Loa
 	if err := validateDataPoolProjects(poolStore, preview.ProjectID, bindings); err != nil {
 		return nil, err
 	}
-	dataSourceItems, peakTPS := validateLoadModelDataSources(poolStore, req.DataPools, preview.Groups)
+	var draftOverrides []map[string]dsl.ParameterPatch
+	if len(req.Groups) == len(preview.Groups) {
+		draftOverrides = make([]map[string]dsl.ParameterPatch, len(req.Groups))
+		for i := range req.Groups {
+			draftOverrides[i] = req.Groups[i].ParameterOverrides
+		}
+	}
+	dataSourceItems, peakTPS := validateLoadModelDataSources(poolStore, preview.ProjectID, req.DataPools, preview.Groups, draftOverrides)
 	report.PeakTargetTPS = peakTPS
 	report.Items = append(report.Items, dataSourceItems...)
 	if !tr.managedTestBuildFenceCurrent(buildRevision) {
@@ -94,6 +101,10 @@ func (tr *TestRunner) ValidateScenarioLoadModel(req CreateScenarioRequest) (*Loa
 }
 
 func createTestRequestFromScenarioDraft(req CreateScenarioRequest) CreateTestRequest {
+	groups := append([]CreateGroupEntry(nil), req.Groups...)
+	for i := range groups {
+		groups[i].deferParameterOverrides = true
+	}
 	return CreateTestRequest{
 		Name:             req.Name,
 		Duration:         req.Duration,
@@ -105,7 +116,7 @@ func createTestRequestFromScenarioDraft(req CreateScenarioRequest) CreateTestReq
 		GoalConfig:       cloneGoalConfig(req.GoalConfig),
 		TrafficProfile:   cloneTrafficProfile(req.TrafficProfile),
 		RuntimeSettings:  cloneRuntimeSettings(req.RuntimeSettings),
-		Groups:           append([]CreateGroupEntry(nil), req.Groups...),
+		Groups:           groups,
 	}
 }
 
@@ -293,13 +304,14 @@ func (tr *TestRunner) validateGroupPlacementLocked(test *ManagedTest) []LoadMode
 	return items
 }
 
-func validateLoadModelDataSources(poolStore dataPoolPersistence, bindings []storage.ScenarioDataPoolBinding, groups []TestGroup) ([]LoadModelValidationItem, float64) {
+func validateLoadModelDataSources(poolStore dataPoolPersistence, projectID string, bindings []storage.ScenarioDataPoolBinding, groups []TestGroup, overrides []map[string]dsl.ParameterPatch) ([]LoadModelValidationItem, float64) {
 	items := make([]LoadModelValidationItem, 0)
 	sharedSources, poolItems, poolRowCounts := validateLoadModelDataPoolBindings(poolStore, bindings)
 	items = append(items, poolItems...)
+	bindingAliases := dataBindingAliases(bindings)
 
 	peakTPS := 0.0
-	for _, group := range groups {
+	for i, group := range groups {
 		for _, stage := range group.Stages {
 			if stage.TargetTPS != nil {
 				peakTPS = math.Max(peakTPS, *stage.TargetTPS)
@@ -308,9 +320,45 @@ func validateLoadModelDataSources(poolStore dataPoolPersistence, bindings []stor
 		if group.script == nil {
 			continue
 		}
+		var groupOverrides map[string]dsl.ParameterPatch
+		if i < len(overrides) {
+			groupOverrides = overrides[i]
+		}
+		if len(groupOverrides) > 0 {
+			overrideWarnings, overrideErr := validateGroupParameterOverridesForSave(i, group.Name, group.script, groupOverrides, bindingAliases)
+			for _, w := range overrideWarnings {
+				items = append(items, LoadModelValidationItem{
+					Dimension: "parameter_overrides",
+					Group:     group.Name,
+					Status:    "needs_review",
+					Summary:   w.Message,
+				})
+			}
+			if overrideErr != nil {
+				items = append(items, LoadModelValidationItem{
+					Dimension: "parameter_overrides",
+					Group:     group.Name,
+					Status:    "blocked",
+					Summary:   overrideErr.Error(),
+				})
+			}
+		}
 		scriptCopy := *group.script
+		scriptCopy.Parameters, _ = dsl.ApplyParameterPatches(scriptCopy.Parameters, groupOverrides)
+		if len(sharedSources) > 0 || len(bindings) > 0 {
+			kept, _, replErr := replaceBoundScriptDataSources(scriptCopy.DataSources, bindings, sharedSources)
+			if replErr != nil {
+				items = append(items, LoadModelValidationItem{
+					Dimension: "data_source_fit",
+					Group:     group.Name,
+					Status:    "blocked",
+					Summary:   replErr.Error(),
+				})
+				continue
+			}
+			scriptCopy.DataSources = append(kept, sharedSources...)
+		}
 		if len(sharedSources) > 0 {
-			scriptCopy.DataSources = append(cloneDataSources(scriptCopy.DataSources), sharedSources...)
 			items = append(items, dataPoolStrategyItems(
 				group.Name,
 				dataPoolStrategyVUsers(group),
@@ -329,17 +377,33 @@ func validateLoadModelDataSources(poolStore dataPoolPersistence, bindings []stor
 			scriptCopy.GoalConfig.MaxVUsers = &maxVUsers
 		}
 		report := buildDataSourceFitReport(&scriptCopy)
-		if report == nil {
-			continue
+		if report != nil {
+			for _, item := range report.Items {
+				items = append(items, LoadModelValidationItem{
+					Dimension:     "data_source_fit",
+					Group:         group.Name,
+					Status:        item.Status,
+					Summary:       item.Summary,
+					RequiredRows:  item.RequiredRows,
+					AvailableRows: item.AvailableRows,
+				})
+			}
 		}
-		for _, item := range report.Items {
+		checkIssues, checkErr := checkScenarioBindingReplacement(poolStore, projectID, group.Name, group.script, scriptCopy.Parameters, bindings)
+		if checkErr != nil {
 			items = append(items, LoadModelValidationItem{
-				Dimension:     "data_source_fit",
-				Group:         group.Name,
-				Status:        item.Status,
-				Summary:       item.Summary,
-				RequiredRows:  item.RequiredRows,
-				AvailableRows: item.AvailableRows,
+				Dimension: "data_source_fit",
+				Group:     group.Name,
+				Status:    "blocked",
+				Summary:   checkErr.Error(),
+			})
+		}
+		for _, issue := range checkIssues {
+			items = append(items, LoadModelValidationItem{
+				Dimension: "data_source_fit",
+				Group:     group.Name,
+				Status:    "needs_review",
+				Summary:   issue.Message,
 			})
 		}
 	}

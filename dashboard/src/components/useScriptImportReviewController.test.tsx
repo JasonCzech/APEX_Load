@@ -13,7 +13,7 @@ function importedScript(): ScriptDefinition {
   return {
     ...EMPTY_SCRIPT,
     actions: [{ name: 'Login', type: 'GET', target: '/login', headers: {}, body: '' }],
-    data_sources: [{ name: 'users', type: 'csv', strategy: 'sequential' }],
+    data_sources: [{ name: 'users', type: 'csv', strategy: 'sequential', first_row_header: true }],
     metadata: {
       import: {
         source: 'enterprise_archive',

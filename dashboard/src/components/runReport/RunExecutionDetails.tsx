@@ -1,4 +1,5 @@
 import TelemetryPolicy from '../TelemetryPolicy'
+import RunInputsSummary from '../RunInputsSummary'
 import TelemetryAcceptanceVerdict from '../TelemetryAcceptanceVerdict'
 import { TelemetryPolicySegmentList } from '../TelemetryPolicySegments'
 import SeriesChartExport from "../SeriesChartExport"
@@ -11,6 +12,8 @@ import { formatTimeLong } from '../../utils/timeUtils'
 import { EffectiveRuntimeSettingsView } from '../runtime-settings/EffectiveRuntimeSettingsView'
 import { RUN_DEFAULT_LABEL } from '../runtime-settings/runtimeValueProvenance'
 import { effectiveRuntimeGroupSources, withManifestScriptConfigs } from '../runtime-settings/effectiveRuntimeSources'
+import EmptyState from '../ux/EmptyState'
+import LoadingState from '../ux/LoadingState'
 
 export function RunExecutionFacts({ test, report, manifest }: { test: TestSummary; report: RunArchiveReport | null; manifest?: TestRunManifest | null }) {
   const facts = executionFacts(test, report, manifest)
@@ -105,7 +108,7 @@ export default function RunExecutionDetails({ test, report, history = [], histor
       <section className="run-report-panel" aria-label="Execution load timeline">
         <h2>Planned and observed load</h2>
         <p>The plan is the engine's schedule for {facts.immutable ? 'the preserved configuration' : 'the retained configuration, which may reflect later changes'}: {recordedNumber(facts.vusers)} VUsers, started and stopped as each group ramps. Observed samples cover only the captured intervals.{pauseNote}</p>
-        {historyLoading && <p role="status">Loading captured load history…</p>}
+        {historyLoading && <LoadingState what="captured load history" inline />}
         {historyError && <p role="alert">{historyError}</p>}
         {(plan.points.length > 0 || observed.length > 0) && <div className="run-execution-chart">
           <SeriesChartExport id="execution-load" title="Planned and observed load" rows={exportRows} axes={[{ key: "utc", label: "UTC timestamp", value: point => 'timestampMs' in point && point.timestampMs !== undefined ? new Date(point.timestampMs).toISOString() : undefined }, { key: "elapsed", label: "Elapsed seconds", value: point => point.second }]} series={[{ key: "vusers", label: "Observed VUsers", unit: "VUsers" }, { key: "planned", label: "Planned VUsers", unit: "VUsers" }]} context={{ run_id: test.id, configured_vusers: facts.vusers, configuration_immutable: facts.immutable }}>
@@ -120,7 +123,7 @@ export default function RunExecutionDetails({ test, report, history = [], histor
             />
           </SeriesChartExport>
         </div>}
-        {!historyLoading && !historyError && observed.length === 0 && <p>No interval history was retained. Planned workload completion cannot be inferred from the final controller sample.</p>}
+        {!historyLoading && !historyError && observed.length === 0 && <EmptyState compact title="No interval history was retained." hint="Planned workload completion cannot be inferred from the final controller sample." />}
       </section>
       <section className="run-report-panel" aria-label="Execution groups">
         <h2>Groups and configuration</h2>
@@ -131,8 +134,9 @@ export default function RunExecutionDetails({ test, report, history = [], histor
             <th scope="row">{group.name || 'Unnamed group'}</th><td>{group.script_name || group.script_id || 'Not recorded'}</td><td>{recordedNumber(group.vusers)}</td>
             <td><a href={`#run-execution-runtime-${index}`}>Runtime settings</a></td>
           </tr>)}</tbody>
-        </table></div> : <p>No group configuration was retained.</p>}
+        </table></div> : <EmptyState compact title="No group configuration was retained." />}
       </section>
+      <RunInputsSummary inputs={manifest?.inputs} loading={manifestLoading} />
       {/* Each group's run configuration and runtime settings have their own
           labelled section, by canonical group, rather than a disclosure in a table cell. */}
       {facts.groups.length > 0 && <section className="run-report-panel" aria-label="Group runtime settings" data-testid="run-execution-runtime-settings">
@@ -164,11 +168,11 @@ export default function RunExecutionDetails({ test, report, history = [], histor
         <div><dt>Started</dt><dd>{executionDate(facts.started)}</dd></div>
         <div><dt>Ended</dt><dd>{executionDate(facts.ended)}</dd></div>
       </dl>
-      {manifestLoading && <p role="status">Loading retained events…</p>}
+      {manifestLoading && <LoadingState what="retained events" inline />}
       {manifestError && <p role="alert">{manifestError} <button type="button" className="btn btn-secondary" onClick={() => void reloadManifest()}>Retry records</button></p>}
       {events.length > 0 ? <ol className="run-execution-events">{events.map(event => <li key={event.id}>
         <strong>{event.label}</strong><span>{executionDate(event.created_at)}{event.status ? ` · ${event.status}` : ''}</span>
-      </li>)}</ol> : !manifestLoading && !manifestError && manifest && <p>No lifecycle event history was retained. Missing events do not establish that an action never occurred.</p>}
+      </li>)}</ol> : !manifestLoading && !manifestError && manifest && <EmptyState compact title="No lifecycle event history was retained." hint="Missing events do not establish that an action never occurred." />}
     </section>
     {/* On the evidence tabs the telemetry budget receipt is shown; on Execution it
         is evidence about the run, not its story, so it waits with the manifest. */}

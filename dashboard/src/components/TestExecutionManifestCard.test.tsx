@@ -243,7 +243,46 @@ describe('TestExecutionManifestCard', () => {
     expect(container.textContent).toContain('Resolved from the current configuration; the configuration the run started with could not be verified as unchanged.')
   })
 
-  async function renderCard(manifest: TestRunManifest | null, options: { error?: string; loading?: boolean; compact?: boolean } = {}) {
+  it('shows the run inputs in full and compact views', async () => {
+    const manifest: TestRunManifest = {
+      ...makeManifest(),
+      inputs: {
+        groups: [{
+          name: 'Checkout',
+          group_index: 0,
+          script_id: 'script-1',
+          data: [{ alias: 'users', source: 'data_pool', pool_name: 'Customers', strategy: 'sequential' }],
+          parameters: [],
+        }],
+      },
+    }
+    await renderCard(manifest)
+    expect(container.textContent).toContain('Inputs')
+    expect(container.textContent).toContain('Data pool Customers')
+
+    await renderCard(manifest, { compact: true })
+    expect(container.textContent).toContain('Inputs')
+    expect(container.textContent).toContain('Data pool Customers')
+  })
+
+  it('says when a manifest carries no inputs snapshot', async () => {
+    await renderCard(makeManifest())
+    expect(container.textContent).toContain('No inputs recorded.')
+  })
+
+  it('offers a refresh when there is no manifest', async () => {
+    const onReload = vi.fn().mockResolvedValue(undefined)
+    await renderCard(null, { onReload })
+    expect(container.textContent).toContain('No manifest available.')
+    expect(container.textContent).toContain('The run has no stored manifest to show.')
+    await click(buttonNamed('Refresh'))
+    expect(onReload).toHaveBeenCalledOnce()
+  })
+
+  async function renderCard(
+    manifest: TestRunManifest | null,
+    options: { error?: string; loading?: boolean; compact?: boolean; onReload?: () => Promise<void> } = {},
+  ) {
     await act(async () => {
       root.render(
         <TestExecutionManifestCard
@@ -251,7 +290,7 @@ describe('TestExecutionManifestCard', () => {
           compact={options.compact}
           error={options.error || ''}
           loading={options.loading || false}
-          onReload={vi.fn()}
+          onReload={options.onReload ?? vi.fn()}
         />,
       )
     })

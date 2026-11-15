@@ -13,6 +13,7 @@ import (
 	"strings"
 	"sync"
 	"sync/atomic"
+	"unicode"
 
 	"github.com/jasonczech/apexload/pkg/dsl"
 	"github.com/jasonczech/apexload/pkg/fileasset"
@@ -26,8 +27,10 @@ type DataProvider struct {
 	// rng, when non-nil, makes the "random" strategy deterministic (replay). It is
 	// set only via SeedRandom during replay setup (single goroutine); load runs
 	// leave it nil and use the concurrency-safe global rand. rngMu guards rng.
-	rngMu sync.Mutex
-	rng   *rand.Rand
+	rngMu      sync.Mutex
+	rng        *rand.Rand
+	rowRefOnce sync.Once
+	rowRefs    map[string]bool // dataSourceKey -> script text mentions "<name>."
 }
 
 // DataShardConfig partitions one logical data source across distributed
@@ -66,6 +69,18 @@ const (
 	maxDataSourceColumns      = 4_096
 	maxDataSourceCells        = 2_000_000
 )
+
+// dataSourceKey is the provider's map key for a data source name. Names are
+// unique and matched without regard to letter case; dataSource.name keeps the
+// declared spelling, which is what row bindings ("<name>.<column>") use.
+func dataSourceKey(name string) string { return strings.ToLower(strings.TrimSpace(name)) }
+
+func (dp *DataProvider) source(name string) *dataSource {
+	if dp == nil {
+		return nil
+	}
+	return dp.sources[dataSourceKey(name)]
+}
 
 // NewDataProvider creates a provider from DSL DataSource definitions.
 func NewDataProvider(sources []dsl.DataSource) (*DataProvider, error) {
@@ -107,10 +122,11 @@ func NewShardedDataProviderWithAssets(sources []dsl.DataSource, shard DataShardC
 		if name == "" {
 			return nil, fmt.Errorf("data source name is required")
 		}
-		if _, exists := dp.sources[name]; exists {
+		key := dataSourceKey(name)
+		if _, exists := dp.sources[key]; exists {
 			return nil, fmt.Errorf("duplicate data source name %q", name)
 		}
-		if _, exists := dp.files[name]; exists {
+		if _, exists := dp.files[key]; exists {
 			return nil, fmt.Errorf("duplicate data source name %q", name)
 		}
 		src.Name = name
@@ -124,7 +140,7 @@ func NewShardedDataProviderWithAssets(sources []dsl.DataSource, shard DataShardC
 				return nil, fmt.Errorf("data provider exceeds %d byte input limit", maxDataProviderInputBytes)
 			}
 			totalInputBytes += inputBytes
-			dp.files[src.Name] = fileSource
+			dp.files[key] = fileSource
 			continue
 		}
 		ds, err := loadDataSource(src, assets)
@@ -139,7 +155,7 @@ func NewShardedDataProviderWithAssets(sources []dsl.DataSource, shard DataShardC
 		}
 		totalInputBytes += ds.inputBytes
 		totalCells += ds.cellCount
-		dp.sources[src.Name] = ds
+		dp.sources[key] = ds
 	}
 
 	return dp, nil
@@ -184,7 +200,7 @@ func loadDataSource(src dsl.DataSource, assets map[string][]byte) (*dataSource, 
 	reader := csv.NewReader(bytes.NewReader(content))
 	reader.Comma = delimiter
 	reader.LazyQuotes = true
-	reader.TrimLeadingSpace = true
+	reader.TrimLeadingSpace = !unicode.IsSpace(delimiter)
 
 	records := make([][]string, 0, min(1024, maxDataSourceRecords))
 	cellCount := 0
@@ -538,8 +554,8 @@ func (dp *DataProvider) getRowAllocated(sourceName string, vuserID int) (map[str
 	if dp == nil {
 		return nil, receipt
 	}
-	ds, ok := dp.sources[sourceName]
-	if !ok {
+	ds := dp.source(sourceName)
+	if ds == nil {
 		return nil, receipt
 	}
 	receipt.state = "exhausted"
@@ -682,7 +698,7 @@ func (dp *DataProvider) rowView(sourceName string) dataRowView {
 	if dp == nil {
 		return dataRowView{}
 	}
-	return dataRowView{source: dp.sources[sourceName], shard: dp.shard}
+	return dataRowView{source: dp.source(sourceName), shard: dp.shard}
 }
 
 func (view dataRowView) Len() int {
@@ -729,8 +745,8 @@ func shardedViewRowCount(total int, shard DataShardConfig) int {
 // SourceNames returns the names of all loaded data sources.
 func (dp *DataProvider) SourceNames() []string {
 	names := make([]string, 0, len(dp.sources))
-	for name := range dp.sources {
-		names = append(names, name)
+	for _, source := range dp.sources {
+		names = append(names, source.name)
 	}
 	return names
 }
@@ -740,13 +756,52 @@ func (dp *DataProvider) HasSources() bool {
 	return len(dp.sources) > 0
 }
 
+// rowBindingsReferenced reports whether the script could read sourceName's
+// per-iteration row bindings ("<source>.<column>" variables, however they are
+// spelled: {{data.…}}, {{var.…}} or inside code). It is a deliberately
+// conservative text scan, computed once per provider: the source counts as
+// referenced when "<name>." appears anywhere in the script's config,
+// parameters or actions, ignoring letter case. Unknown means referenced.
+func (dp *DataProvider) rowBindingsReferenced(script *dsl.Script, sourceName string) bool {
+	if dp == nil || script == nil {
+		return true
+	}
+	dp.rowRefOnce.Do(func() {
+		surface, err := json.Marshal(struct {
+			Config     dsl.ScriptConfig `json:"config"`
+			Parameters []dsl.Parameter  `json:"parameters"`
+			Init       []dsl.Action     `json:"init"`
+			Actions    []dsl.Action     `json:"actions"`
+			Teardown   []dsl.Action     `json:"teardown"`
+		}{script.Config, script.Parameters, script.Init, script.Actions, script.Teardown})
+		if err != nil {
+			return
+		}
+		surface = bytes.ToLower(surface)
+		refs := make(map[string]bool, len(dp.sources))
+		for key, source := range dp.sources {
+			name, err := json.Marshal(source.name)
+			if err != nil || len(name) < 2 {
+				refs[key] = true
+				continue
+			}
+			refs[key] = bytes.Contains(surface, append(bytes.ToLower(name[1:len(name)-1]), '.'))
+		}
+		dp.rowRefs = refs
+	})
+	if dp.rowRefs == nil {
+		return true
+	}
+	return dp.rowRefs[dataSourceKey(sourceName)]
+}
+
 // GetColumnValues returns all values for a given source column in row order.
 func (dp *DataProvider) GetColumnValues(sourceName, column string) ([]string, bool) {
 	if dp == nil {
 		return nil, false
 	}
-	ds, ok := dp.sources[sourceName]
-	if !ok {
+	ds := dp.source(sourceName)
+	if ds == nil {
 		return nil, false
 	}
 	values, ok := ds.columnValues[strings.TrimSpace(column)]
@@ -774,7 +829,7 @@ func (dp *DataProvider) GetFileContent(name string) (string, bool) {
 	if dp == nil {
 		return "", false
 	}
-	fileSource, ok := dp.files[strings.TrimSpace(name)]
+	fileSource, ok := dp.files[dataSourceKey(name)]
 	if !ok || fileSource == nil {
 		return "", false
 	}

@@ -20,6 +20,7 @@ export interface ScriptConfigRuntimeSectionProps extends RuntimeSettingsSectionP
   /** Whether the protocol is a select (a new script) or read-only. */
   canEditProtocol: boolean
   onUpdateProtocol: (protocol: string) => void
+  onOpenDataAlias?: (alias: string) => void
 }
 
 /**
@@ -27,7 +28,7 @@ export interface ScriptConfigRuntimeSectionProps extends RuntimeSettingsSectionP
  * (or the native target a protocol uses), native service bindings, and the
  * read-only schedule compatibility notice.
  */
-export function ScriptConfigRuntimeSection({ script, sectionIsActive, onSelectSection, onUpdateField, canEditProtocol, onUpdateProtocol }: ScriptConfigRuntimeSectionProps) {
+export function ScriptConfigRuntimeSection({ script, sectionIsActive, onSelectSection, onUpdateField, canEditProtocol, onUpdateProtocol, onOpenDataAlias }: ScriptConfigRuntimeSectionProps) {
   const runtimeSectionIsActive = sectionIsActive
   const selectRuntimeSettingsSection = onSelectSection
   const updateField = onUpdateField
@@ -124,7 +125,7 @@ export function ScriptConfigRuntimeSection({ script, sectionIsActive, onSelectSe
           </div>
           {/* Base URL, protocol and version come first; native services follow, folded while the script declares none. */}
           <div data-catalog-path="config.native_services.live_tables">
-          <NativeServicesEditor declarations={script.config.native_services?.live_tables} onChange={live_tables => updateField('config.native_services', { ...script.config.native_services, live_tables })} />
+          <NativeServicesEditor declarations={script.config.native_services?.live_tables} onChange={live_tables => updateField('config.native_services', { ...script.config.native_services, live_tables })} onOpenAlias={onOpenDataAlias} />
           </div>
           {isJmsScript && (
             <div className="parameter-empty-state" style={{ marginTop: 12 }}>

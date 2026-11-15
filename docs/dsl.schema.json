@@ -5739,7 +5739,7 @@
                     "type": "object"
                   },
                   "expected_version": {
-                    "description": "Required native update version as a positive decimal string or template.",
+                    "description": "Required native update or clear version as a positive decimal string or template.",
                     "type": "string"
                   },
                   "lease_ms": {

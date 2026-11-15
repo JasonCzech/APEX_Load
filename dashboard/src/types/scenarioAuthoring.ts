@@ -1,4 +1,5 @@
 import type { ScenarioDataPoolBinding } from './dataPools'
+import type { ParameterOverrides } from './inputs'
 import type { GoalConfig, ScenarioMode } from './goals'
 import type { LoadStageDraft } from './loadModels'
 import type { RuntimeSettingsOverride, ScenarioRuntimeSettingsDraft } from './runtimeSettings'
@@ -65,6 +66,9 @@ export interface ScenarioFormGroup {
   runtimeSettings?: ScenarioRuntimeSettingsDraft
   assignment?: GeneratorAssignmentSettings
 	transactionResponseTimeSlaMs?: number
+  parameterOverrides?: ParameterOverrides
+  /** The script the overrides were written for; overrides for another script are dropped. */
+  parameterOverridesScriptId?: string
   /** Why this group's stored runtime row cannot be used; it reads as no runtime settings. */
   storedRuntimeIssue?: string
   /** Saving sends an explicit empty row, replacing (discarding) the unusable stored one. */

@@ -119,16 +119,26 @@ func javaRandomValue(p dsl.Parameter, r *javaRandom) (string, bool) {
 // Parallel branches reuse the parent iteration's assigned source values.
 // Sequence state stays session-owned; no branch consumes an extra iteration.
 func (pr *ParameterRuntime) inheritSourceParameterState(parent *ParameterRuntime) {
+	_ = pr.inheritSourceParameterStateMask(parent)
+}
+
+func (pr *ParameterRuntime) inheritSourceParameterStateMask(parent *ParameterRuntime) map[string]bool {
 	if pr == nil || parent == nil {
-		return
+		return nil
 	}
 	pr.sourceState, pr.sourcePlan = parent.sourceState, parent.sourcePlan
+	var inherited map[string]bool
 	for name, parameter := range parent.params {
 		if parameter.Scope != "source_engine" {
 			continue
 		}
+		if inherited == nil {
+			inherited = make(map[string]bool)
+		}
+		inherited[name] = true
 		if source, destination := parent.states[name], pr.states[name]; source != nil && destination != nil {
 			destination.cached, destination.hasCached = source.cached, source.hasCached
 		}
 	}
+	return inherited
 }

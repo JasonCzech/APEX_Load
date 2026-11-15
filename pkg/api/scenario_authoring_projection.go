@@ -10,6 +10,7 @@ import (
 	"time"
 
 	"github.com/google/uuid"
+	"github.com/jasonczech/apexload/pkg/dsl"
 	"github.com/jasonczech/apexload/pkg/engine"
 	"github.com/jasonczech/apexload/pkg/storage"
 )
@@ -34,8 +35,9 @@ type ScenarioAuthoringGroup struct {
 	Iterations                   *int                         `json:"iterations,omitempty"`
 	Initialization               string                       `json:"initialization,omitempty"`
 	RuntimeSettings              *RuntimeSettingsOverride     `json:"runtime_settings,omitempty"`
-	Assignment                   *GeneratorAssignmentSettings `json:"assignment,omitempty"`
-	TransactionResponseTimeSLAMs *float64                     `json:"transaction_response_time_sla_ms,omitempty"`
+	Assignment                   *GeneratorAssignmentSettings  `json:"assignment,omitempty"`
+	TransactionResponseTimeSLAMs *float64                      `json:"transaction_response_time_sla_ms,omitempty"`
+	ParameterOverrides           map[string]dsl.ParameterPatch `json:"parameter_overrides,omitempty"`
 }
 
 // ScenarioAuthoringDataPoolBinding keeps the binding's stable identity but not
@@ -182,6 +184,7 @@ func buildScenarioAuthoringProjection(snapshot *storage.ScenarioAuthoringSnapsho
 			RuntimeSettings:              maskRuntimeSettingsForEditor(decodeStoredRuntimeSettings(group.RuntimeSettings)),
 			Assignment:                   decodeStoredGeneratorAssignment(group.Assignment),
 			TransactionResponseTimeSLAMs: cloneFloat64Ptr(group.TransactionResponseTimeSLAMs),
+			ParameterOverrides:           dsl.CloneParameterPatches(group.ParameterOverrides),
 		})
 	}
 	for _, binding := range cloneScenarioDataPoolBindings(snapshot.DataPools) {

@@ -105,22 +105,20 @@ func validateLiveTableBindings(script *dsl.Script, client livetable.Client, clie
 	if client == nil || clientID == "" || len(clientID) > 128 {
 		return fmt.Errorf("live tables require an admitted client and client incarnation")
 	}
-	if len(bindings) > 32 {
-		return fmt.Errorf("at most 32 live table bindings are supported per group")
+	if len(bindings) > dsl.MaxLiveTableBindings {
+		return fmt.Errorf("at most %d live table bindings are supported per group", dsl.MaxLiveTableBindings)
 	}
 	seen := map[string]bool{}
-	exactAliases := map[string]bool{}
 	for _, binding := range bindings {
 		// Reuse the static alias grammar without accepting authored identities.
 		if _, err := dsl.ParseLiveTableAction(map[string]any{"alias": binding.Alias, "operation": "next"}); err != nil {
 			return err
 		}
-		key := strings.ToLower(binding.Alias)
+		key := dataSourceKey(binding.Alias)
 		if seen[key] || binding.TableID == "" {
 			return fmt.Errorf("live table bindings require distinct aliases and table IDs")
 		}
 		seen[key] = true
-		exactAliases[binding.Alias] = true
 		if binding.Profile != livetable.ProfileNative && binding.Profile != livetable.ProfileVTS {
 			return fmt.Errorf("live table profile must be explicit")
 		}
@@ -151,7 +149,7 @@ func validateLiveTableBindings(script *dsl.Script, client livetable.Client, clie
 		}
 	}
 	for _, alias := range aliases {
-		if !exactAliases[alias] {
+		if !seen[dataSourceKey(alias)] {
 			return fmt.Errorf("live_table action requires an admitted binding for alias %q", alias)
 		}
 	}
@@ -184,7 +182,7 @@ func (vu *VUser) prepareLiveTables() error {
 		if binding.OpTimeout == 0 {
 			binding.OpTimeout = 65 * time.Second
 		}
-		runtime.bindings[binding.Alias] = binding
+		runtime.bindings[dataSourceKey(binding.Alias)] = binding
 	}
 	vu.liveTables, vu.liveTableLane = runtime, &liveTableLane{id: owner + ":main"}
 	return nil
@@ -465,7 +463,7 @@ func (vu *VUser) executeLiveTableAction(ctx context.Context, action dsl.Action) 
 	if vu.liveTables == nil {
 		return fmt.Errorf("live_table requires an admitted live binding")
 	}
-	binding, found := vu.liveTables.bindings[parsed.Alias]
+	binding, found := vu.liveTables.bindings[dataSourceKey(parsed.Alias)]
 	if !found {
 		return fmt.Errorf("live_table alias is not bound")
 	}
@@ -581,23 +579,24 @@ func (vu *VUser) beginLiveTableIteration(ctx context.Context) (outErr error) {
 	if vu.liveTables == nil {
 		return nil
 	}
-	aliases := make([]string, 0, len(vu.liveTables.bindings))
-	for alias := range vu.liveTables.bindings {
-		aliases = append(aliases, alias)
+	keys := make([]string, 0, len(vu.liveTables.bindings))
+	for key := range vu.liveTables.bindings {
+		keys = append(keys, key)
 	}
-	sort.Strings(aliases)
-	for _, alias := range aliases {
-		vu.clearLiveOutput(alias)
+	sort.Strings(keys)
+	for _, key := range keys {
+		vu.clearLiveOutput(vu.liveTables.bindings[key].Alias)
 	}
 	defer func() {
 		if outErr != nil {
-			for _, alias := range aliases {
-				vu.clearLiveOutput(alias)
+			for _, key := range keys {
+				vu.clearLiveOutput(vu.liveTables.bindings[key].Alias)
 			}
 		}
 	}()
-	for _, alias := range aliases {
-		binding := vu.liveTables.bindings[alias]
+	for _, key := range keys {
+		binding := vu.liveTables.bindings[key]
+		alias := binding.Alias
 		vu.clearLiveOutput(alias)
 		if binding.Strategy == "none" {
 			continue
@@ -625,7 +624,12 @@ func (vu *VUser) beginLiveTableIteration(ctx context.Context) (outErr error) {
 			vu.liveTables.leases["automatic:"+alias] = liveTableAcquisition{guard: &sync.Mutex{}, binding: binding, lease: *result.Lease, laneID: vu.liveTableLane.id, auto: true}
 			vu.liveTables.mu.Unlock()
 		}
-		values := make(map[string]string, len(result.Row.Values))
+		values := make(map[string]string, len(result.Row.Values)+2)
+		if binding.Profile == livetable.ProfileNative {
+			// Set first: a table column with the same name keeps its own value.
+			values[alias+".record_id"] = result.Row.ID
+			values[alias+".record_version"] = strconv.FormatUint(result.Row.Version, 10)
+		}
 		for column, value := range result.Row.Values {
 			values[alias+"."+column] = value
 		}

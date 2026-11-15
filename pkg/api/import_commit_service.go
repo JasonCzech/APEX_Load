@@ -493,6 +493,10 @@ func (s *Server) handleImportCommit(w http.ResponseWriter, r *http.Request, spec
 		if req.Name != nil {
 			candidate.Name = strings.TrimSpace(*req.Name)
 		}
+		if err := s.applyVerifiedImportFileAssetBindings(candidate, &req.Script, projectID); err != nil {
+			writeError(w, http.StatusConflict, err.Error())
+			return
+		}
 		candidate, err = applyProtectedImportCandidateOverrides(candidate, candidateRequirements, sharedReq)
 		if err != nil {
 			writeError(w, http.StatusConflict, err.Error())

@@ -1870,10 +1870,17 @@ func (tr *TestRunner) persistManagedTestStartOutsideLockLocked(test *ManagedTest
 	}
 	snapshot := newManagedTestStartPersistenceSnapshot(test)
 	policySelections := cloneRunAnalysisPolicySelections(test.AnalysisPolicySelections)
-	var freshAdmission *RunArchiveProvenance
+	var (
+		freshAdmission     *RunArchiveProvenance
+		startProjectID     string
+		startScenarioID    string
+		startInputsGroups  []TestGroup
+		startDataPools     []storage.ScenarioDataPoolBinding
+		startScenarioPools []storage.ScenarioDataPoolBinding
+	)
 	if durableStatus == "INITIALIZING" {
 		fresh := test.initialArchiveProvenance == nil
-		initial, err := tr.telemetryAdmissionProvenanceLocked(test)
+		initial, err := tr.telemetryAdmissionProvenanceWithoutInputsLocked(test)
 		if err != nil {
 			return true, err
 		}
@@ -1883,6 +1890,11 @@ func (tr *TestRunner) persistManagedTestStartOutsideLockLocked(test *ManagedTest
 		snapshot.record.InitialProvenance = initialProvenanceForStorage(initial)
 		if fresh {
 			freshAdmission = initial
+			startProjectID = test.ProjectID
+			startScenarioID = test.ScenarioID
+			startInputsGroups = cloneTestGroupInputSnapshotsLocked(test.Groups)
+			startDataPools = cloneScenarioDataPoolBindings(test.DataPools)
+			startScenarioPools = cloneScenarioDataPoolBindings(test.scenarioDataPools)
 		}
 	}
 	operationToken := test.passiveOperationToken
@@ -1895,6 +1907,16 @@ func (tr *TestRunner) persistManagedTestStartOutsideLockLocked(test *ManagedTest
 	tr.mu.Unlock()
 	var persistErr error
 	if freshAdmission != nil {
+		// Resolve bounded inputs outside tr.mu before persisting so Start
+		// never runs ScriptDataReferences / data pool lookups under the runner lock.
+		freshAdmission.Inputs = maskRunInputsSnapshot(tr.boundRunInputsSnapshotFromParts(
+			startProjectID,
+			startScenarioID,
+			startInputsGroups,
+			startDataPools,
+			startScenarioPools,
+		))
+		snapshot.record.InitialProvenance = initialProvenanceForStorage(freshAdmission)
 		// Policy pins need a store read, so they are resolved here, outside the
 		// runner lock, and frozen into the same write-once admission receipt.
 		// A resolution failure refuses Start: silently dropping a fail_ci

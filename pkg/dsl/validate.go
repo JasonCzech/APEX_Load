@@ -14,6 +14,7 @@ import (
 	"strings"
 	"time"
 	"unicode"
+	"unicode/utf8"
 
 	"github.com/jasonczech/apexload/pkg/fileasset"
 	"github.com/jasonczech/apexload/pkg/internal/bodyencoding"
@@ -1229,10 +1230,11 @@ func validateDataSourceIssues(script *Script) []string {
 		if name == "" {
 			issues = append(issues, label+": name is required")
 		} else {
-			if _, ok := seen[name]; ok {
+			key := strings.ToLower(name)
+			if _, ok := seen[key]; ok {
 				issues = append(issues, fmt.Sprintf("%s %q: duplicate name", label, name))
 			}
-			seen[name] = struct{}{}
+			seen[key] = struct{}{}
 		}
 		sourceType := strings.ToLower(strings.TrimSpace(source.Type))
 		if staged := strings.TrimSpace(source.StagedAsset); staged != "" {
@@ -1258,6 +1260,16 @@ func validateDataSourceIssues(script *Script) []string {
 				if matches {
 					issues = append(issues, fmt.Sprintf("%s %q: first record matches declared columns while first_row_header is false", label, name))
 				}
+			}
+		}
+		if sourceType != "file" {
+			strategy := source.Strategy
+			if sourceType == "jsonl" {
+				// The JSONL loader trims the strategy; the CSV/DAT loader does not.
+				strategy = strings.TrimSpace(strategy)
+			}
+			if strategy != "" && !isAllowedValue(strategy, dataSourceStrategyOptions...) {
+				issues = append(issues, fmt.Sprintf("%s %q: strategy must be sequential, random, unique, or pop", label, name))
 			}
 		}
 		switch sourceType {
@@ -1323,8 +1335,8 @@ func validateFileReferenceIssues(script *Script) []string {
 	}
 	fileSources := make(map[string]DataSource, len(script.DataSources))
 	for _, source := range script.DataSources {
-		if strings.EqualFold(strings.TrimSpace(source.Type), "file") && strings.TrimSpace(source.Name) != "" {
-			fileSources[strings.TrimSpace(source.Name)] = source
+		if key := strings.ToLower(strings.TrimSpace(source.Name)); strings.EqualFold(strings.TrimSpace(source.Type), "file") && key != "" {
+			fileSources[key] = source
 		}
 	}
 	issues := make([]string, 0)
@@ -1353,11 +1365,12 @@ func validateActionFileReferences(path string, action Action, fileSources map[st
 		if ref == "" {
 			continue
 		}
-		if _, ok := seen[ref]; ok {
+		key := strings.ToLower(ref)
+		if _, ok := seen[key]; ok {
 			continue
 		}
-		seen[ref] = struct{}{}
-		source, ok := fileSources[ref]
+		seen[key] = struct{}{}
+		source, ok := fileSources[key]
 		if !ok {
 			issues = append(issues, fmt.Sprintf("%s: references unknown file asset %q", label, ref))
 			continue
@@ -2156,23 +2169,23 @@ func validateParameterIssues(script *Script) []string {
 			issues = append(issues, fmt.Sprintf("%s %q: type is required", label, name))
 			continue
 		}
-		if !isAllowedValue(paramType, "file", "list", "random_number", "date_time", "timestamp", "counter", "current_iteration", "vuser_id", "host", "time", "uuid", "random_string") {
+		if !isAllowedValue(paramType, parameterTypeNames...) {
 			issues = append(issues, fmt.Sprintf("%s %q: unsupported type %q", label, name, param.Type))
 		}
 
-		if param.Update != "" && !isAllowedValue(param.Update, "once", "each_iteration", "each_occurrence") {
+		if param.Update != "" && !isAllowedValue(param.Update, parameterUpdateOptions...) {
 			issues = append(issues, fmt.Sprintf("%s %q: update must be once, each_iteration, or each_occurrence", label, name))
 		}
-		if param.Selection != "" && !isAllowedValue(param.Selection, "sequential", "random", "unique") {
+		if param.Selection != "" && !isAllowedValue(param.Selection, parameterSelectionOptions...) {
 			issues = append(issues, fmt.Sprintf("%s %q: selection must be sequential, random, or unique", label, name))
 		}
-		if param.OnExhaustion != "" && !isAllowedValue(param.OnExhaustion, "wrap", "empty", "error", "last") {
+		if param.OnExhaustion != "" && !isAllowedValue(param.OnExhaustion, parameterOnExhaustionOptions...) {
 			issues = append(issues, fmt.Sprintf("%s %q: on_exhaustion must be wrap, empty, error, or last", label, name))
 		}
 		if param.StartRow < 0 || param.StartRow > MaxParameterRowIndex {
 			issues = append(issues, fmt.Sprintf("%s %q: start_row must be between 0 and %d", label, name, MaxParameterRowIndex))
 		}
-		if param.AutoAllocate && (param.Selection != "unique" || (param.Type != "file" && param.Type != "list")) {
+		if param.AutoAllocate && (param.Selection != "unique" || (paramType != "file" && paramType != "list")) {
 			issues = append(issues, fmt.Sprintf("%s %q: auto_allocate requires a unique file/list parameter", label, name))
 		}
 		if param.BlockSize < 0 || param.BlockSize > MaxParameterRowIndex {
@@ -2180,6 +2193,9 @@ func validateParameterIssues(script *Script) []string {
 		}
 		if param.PadWidth < 0 || param.PadWidth > MaxGeneratedParameterBytes {
 			issues = append(issues, fmt.Sprintf("%s %q: pad_width must be between 0 and %d", label, name, MaxGeneratedParameterBytes))
+		}
+		if param.PadChar != "" && (!utf8.ValidString(param.PadChar) || utf8.RuneCountInString(param.PadChar) != 1) {
+			issues = append(issues, fmt.Sprintf("%s %q: pad_char must be exactly one character", label, name))
 		}
 		if len(param.Charset) > MaxParameterCharsetBytes {
 			issues = append(issues, fmt.Sprintf("%s %q: charset must not exceed %d bytes", label, name, MaxParameterCharsetBytes))
@@ -2198,7 +2214,7 @@ func validateParameterIssues(script *Script) []string {
 				issues = append(issues, fmt.Sprintf("%s %q: same_line_as cannot reference itself", label, name))
 			} else if paramType != "file" && paramType != "list" {
 				issues = append(issues, fmt.Sprintf("%s %q: same_line_as requires a file or list parameter", label, name))
-			} else if referenceType := strings.ToLower(strings.TrimSpace(reference.Type)); referenceType != "file" && referenceType != "list" {
+			} else if referenceType := CanonicalParameterType(reference.Type); referenceType != "file" && referenceType != "list" {
 				// same_line_as uses the row number the referenced parameter
 				// picked, so it must reference a row-based parameter. Like
 				// LoadRunner, the row number may index another data file.
@@ -2233,7 +2249,7 @@ func validateParameterIssues(script *Script) []string {
 			validateParameterTimezone(&issues, label, name, param.Timezone)
 		case "timestamp":
 			validateParameterTimezone(&issues, label, name, param.Timezone)
-			if param.Format != "" && !isAllowedValue(param.Format, "unix", "unix_ms", "iso8601", "rfc3339", "rfc3339_nano") {
+			if param.Format != "" && !isAllowedValue(param.Format, parameterTimestampFormatOptions...) {
 				issues = append(issues, fmt.Sprintf("%s %q: format must be unix, unix_ms, iso8601, rfc3339, or rfc3339_nano", label, name))
 			}
 		case "counter":
@@ -2370,6 +2386,7 @@ func parameterDataSourceFirstRecord(source DataSource) []string {
 	reader := csv.NewReader(strings.NewReader(source.InlineData))
 	reader.Comma = ResolveDataSourceDelimiter(source, source.InlineData)
 	reader.LazyQuotes = true
+	reader.TrimLeadingSpace = !unicode.IsSpace(reader.Comma)
 	record, err := reader.Read()
 	if err != nil {
 		return nil

@@ -320,6 +320,7 @@ type executionPlanApprovalEntryFingerprint struct {
 	// stored before the schema existed keep their hash.
 	RuntimeOverridesSchema int                               `json:"runtime_overrides_schema,omitempty"`
 	DataPools              []storage.ScenarioDataPoolBinding `json:"data_pools,omitempty"`
+	ParameterOverrides     any                               `json:"parameter_overrides,omitempty"`
 	Scenario               *executionPlanScenarioFingerprint `json:"scenario,omitempty"`
 }
 
@@ -349,10 +350,11 @@ type executionPlanScenarioScriptFingerprint struct {
 	RampDown        string              `json:"ramp_down,omitempty"`
 	StartOffset     string              `json:"start_offset,omitempty"`
 	Stages          []storage.LoadStage `json:"stages,omitempty"`
-	Iterations      *int                `json:"iterations,omitempty"`
-	Initialization  string              `json:"initialization,omitempty"`
-	RuntimeSettings any                 `json:"runtime_settings,omitempty"`
-	Assignment      any                 `json:"assignment,omitempty"`
+	Iterations         *int                `json:"iterations,omitempty"`
+	Initialization     string              `json:"initialization,omitempty"`
+	RuntimeSettings    any                 `json:"runtime_settings,omitempty"`
+	Assignment         any                 `json:"assignment,omitempty"`
+	ParameterOverrides any                 `json:"parameter_overrides,omitempty"`
 }
 
 func (tr *TestRunner) executionPlanApprovalContentHash(plan *storage.ExecutionPlan) string {
@@ -392,6 +394,9 @@ func (tr *TestRunner) executionPlanApprovalContentHashForPeak(plan *storage.Exec
 			RuntimeOverrides:       canonicalJSONValue(entry.RuntimeOverrides),
 			RuntimeOverridesSchema: entry.RuntimeOverridesSchema,
 			DataPools:              append([]storage.ScenarioDataPoolBinding(nil), entry.DataPools...),
+		}
+		if len(entry.ParameterOverrides) > 0 {
+			entryFP.ParameterOverrides = canonicalJSONValue(entry.ParameterOverrides)
 		}
 		if scenario, ok := tr.GetScenario(entry.ScenarioID); ok {
 			entryFP.Scenario = executionPlanScenarioApprovalFingerprint(scenario)
@@ -459,7 +464,7 @@ func executionPlanScenarioApprovalFingerprint(scenario *StoredScenario) *executi
 	scripts := append([]ScenarioScriptRef(nil), scenario.Scripts...)
 	sort.SliceStable(scripts, func(i, j int) bool { return scripts[i].Order < scripts[j].Order })
 	for _, script := range scripts {
-		fp.Scripts = append(fp.Scripts, executionPlanScenarioScriptFingerprint{
+		scriptFP := executionPlanScenarioScriptFingerprint{
 			Order:           script.Order,
 			ScriptID:        strings.TrimSpace(script.ScriptID),
 			ScriptName:      strings.TrimSpace(script.ScriptName),
@@ -474,7 +479,11 @@ func executionPlanScenarioApprovalFingerprint(scenario *StoredScenario) *executi
 			Initialization:  strings.TrimSpace(script.Initialization),
 			RuntimeSettings: canonicalJSONValue(script.RuntimeSettings),
 			Assignment:      canonicalJSONValue(script.Assignment),
-		})
+		}
+		if len(script.ParameterOverrides) > 0 {
+			scriptFP.ParameterOverrides = canonicalJSONValue(script.ParameterOverrides)
+		}
+		fp.Scripts = append(fp.Scripts, scriptFP)
 	}
 	return fp
 }

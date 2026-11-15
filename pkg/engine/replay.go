@@ -772,6 +772,10 @@ func replayScript(ctx context.Context, script *dsl.Script, opts ReplayOptions, d
 	for key, value := range opts.Variables {
 		vu.Variables[key] = value
 	}
+	dataOverrides := vu.replayDataOverrides(opts.Variables)
+	for key, value := range dataOverrides {
+		vu.Variables[key] = value
+	}
 	if err := vu.refreshImportedCredentialRuntimeValues(); err != nil {
 		return nil, fmt.Errorf("prepare replay credential redaction: %s", err)
 	}
@@ -817,6 +821,9 @@ func replayScript(ctx context.Context, script *dsl.Script, opts ReplayOptions, d
 				report.Error = "prepare replay iteration: " + vu.replayPublicationError(err)
 				shouldContinue = false
 				break
+			}
+			for key, value := range dataOverrides {
+				vu.Variables[key] = value
 			}
 			if vu.Parameters != nil {
 				vu.Parameters.RefreshIteration()
@@ -900,6 +907,108 @@ func replayScript(ctx context.Context, script *dsl.Script, opts ReplayOptions, d
 	}
 	reported = true
 	return report, nil
+}
+
+// replayDataOverrides returns the replay variables that pin a data-source
+// column, keyed as loadDataRow writes it ("<declared source>.<column>"). A
+// key may be written "<source>.<column>" or "data.<source>.<column>", with
+// the source in any letter case; the column must match exactly. loadDataRow
+// rewrites these keys every iteration, so the replay re-applies them. When a
+// "data.<alias>.<column>" key targets an alias not supplied by the script (e.g.
+// a shared data pool binding), it is mapped to "<alias>.<column>" as well.
+func (vu *VUser) replayDataOverrides(variables map[string]string) map[string]string {
+	if len(variables) == 0 {
+		return nil
+	}
+	hasDataPrefix := func(k string) bool {
+		return len(k) > 5 && k[4] == '.' && strings.EqualFold(k[:4], "data")
+	}
+	keys := make([]string, 0, len(variables))
+	for key := range variables {
+		keys = append(keys, key)
+	}
+	sort.Strings(keys)
+	// "data."-prefixed spellings first, so an exact "<source>.<column>" key wins.
+	sort.SliceStable(keys, func(i, j int) bool {
+		return hasDataPrefix(keys[i]) && !hasDataPrefix(keys[j])
+	})
+	var overrides map[string]string
+	setOverride := func(k, v string) {
+		if overrides == nil {
+			overrides = make(map[string]string)
+		}
+		overrides[k] = v
+	}
+	findDotMatch := func(raw string, candidate string) (string, bool) {
+		if candidate == "" {
+			return "", false
+		}
+		for i := 0; i < len(raw); i++ {
+			if raw[i] != '.' || i == 0 || i == len(raw)-1 {
+				continue
+			}
+			if strings.ToLower(raw[:i]) == strings.ToLower(candidate) {
+				return raw[i+1:], true
+			}
+		}
+		return "", false
+	}
+	for _, key := range keys {
+		prefixed := hasDataPrefix(key)
+		name := key
+		if prefixed {
+			name = key[5:]
+		}
+		matched := false
+		if vu.DataProvider != nil {
+			for _, source := range vu.DataProvider.sources {
+				column, ok := findDotMatch(name, source.name)
+				if !ok {
+					continue
+				}
+				for _, declared := range source.columns {
+					if declared == column {
+						setOverride(source.name+"."+column, variables[key])
+						matched = true
+					}
+				}
+			}
+		}
+		if !matched && vu.liveTables != nil {
+			for alias, binding := range vu.liveTables.bindings {
+				declared := binding.Alias
+				if declared == "" {
+					declared = alias
+				}
+				if column, ok := findDotMatch(name, declared); ok {
+					setOverride(declared+"."+column, variables[key])
+					matched = true
+				}
+			}
+		}
+		if !matched {
+			for _, binding := range vu.LiveTableBindings {
+				if binding.Alias == "" {
+					continue
+				}
+				if column, ok := findDotMatch(name, binding.Alias); ok {
+					setOverride(binding.Alias+"."+column, variables[key])
+					matched = true
+				}
+			}
+		}
+		if !matched {
+			if dot := strings.IndexByte(name, '.'); dot > 0 && dot < len(name)-1 {
+				if prefixed {
+					setOverride(name, variables[key])
+				} else if _, exists := overrides[name]; exists {
+					// A bare "<alias>.<column>" override wins over "data.<alias>.<column>".
+					setOverride(name, variables[key])
+				}
+			}
+		}
+	}
+	return overrides
 }
 
 // appendReplayAsyncEvent reports one background conversation response

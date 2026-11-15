@@ -3,6 +3,7 @@ package engine
 import (
 	"context"
 	"fmt"
+	"strings"
 	"sync"
 	"testing"
 	"time"
@@ -301,4 +302,138 @@ func TestScaledGroupReusesReleasedRuntimeIdentity(t *testing.T) {
 		time.Sleep(time.Millisecond)
 	}
 	t.Fatalf("released runtime identity was not reused: captures = %#v", state.snapshot("buyers"))
+}
+
+func TestShardedGroupParametersUseDenseLogicalOrdinals(t *testing.T) {
+	state := installGroupIdentityCapture(t, 3)
+	script := identityCaptureScript("shard")
+	script.DataSources = nil
+	script.Parameters = []dsl.Parameter{
+		{Name: "vu", Type: "vuser_id", PadWidth: 4},
+		{Name: "row", Type: "list", Values: []string{"a", "b", "c", "d", "e", "f"}, ValueForEachVUser: true, Update: "once"},
+	}
+	script.Actions[0].Target = "/identity/{{param.vu}}/{{param.row}}"
+	mge, err := NewMultiGroup(MultiGroupConfig{
+		Groups: []GroupConfig{{
+			Name:                "shard",
+			Script:              script,
+			VUsers:              3,
+			VUserIDOffset:       1 << 31,
+			VUserIDSpan:         3,
+			ParameterAllocation: ParameterAllocation{Population: 6, Offset: 3},
+		}},
+		Duration: 5 * time.Second,
+	})
+	if err != nil {
+		t.Fatalf("NewMultiGroup: %v", err)
+	}
+	cancel, finished, runErr := runGroupIdentityEngine(t, mge)
+	defer stopGroupIdentityEngine(t, cancel, finished, runErr)
+	waitForIdentityCaptures(t, state)
+	got := state.snapshot("shard")
+	for _, wantKey := range []string{"/identity/0004/d", "/identity/0005/e", "/identity/0006/f"} {
+		if got[wantKey] == 0 {
+			t.Fatalf("missing expected dense ordinal capture %s; got %#v", wantKey, got)
+		}
+	}
+	if len(got) != 3 {
+		t.Fatalf("unexpected capture keys = %#v, want 3 exact dense ordinal keys", got)
+	}
+}
+
+type parallelSafeReplayProtocol struct {
+	replayTestProtocol
+}
+
+func (*parallelSafeReplayProtocol) ParallelSafe() bool { return true }
+
+func TestShardedGroupParametersParallelBranchMatchesParentAcrossIterations(t *testing.T) {
+	var mu sync.Mutex
+	captured := make(map[string]int)
+	protoName := strings.ToLower("parallel-safe-replay-" + t.Name())
+	protocol.Register(protoName, func() protocol.Protocol {
+		return &parallelSafeReplayProtocol{replayTestProtocol{execute: func(action *protocol.Action) (*protocol.Result, error) {
+			mu.Lock()
+			captured[action.Target]++
+			mu.Unlock()
+			return &protocol.Result{ActionName: action.Name, Success: true, StatusCode: 200}, nil
+		}}}
+	})
+	script := &dsl.Script{
+		Name:     "parallel-branch-ordinal",
+		Protocol: protoName,
+		Config:   dsl.ScriptConfig{BaseURL: "http://127.0.0.1", RunLogic: dsl.RunLogicConfig{TerminationMode: "iterations", Iterations: 2}},
+		Parameters: []dsl.Parameter{
+			{Name: "vu", Type: "vuser_id", PadWidth: 4, Update: "once"},
+			{Name: "row", Type: "list", Values: []string{"a", "b", "c", "d", "e", "f"}, ValueForEachVUser: true, Update: "once"},
+			{Name: "blk", Type: "list", Values: []string{"b0", "b1", "b2", "b3", "b4", "b5", "b6", "b7", "b8", "b9", "b10", "b11"}, Selection: "sequential", BlockSize: 2, Update: "each_iteration"},
+		},
+		Actions: []dsl.Action{
+			{Name: "parent", Type: "GET", Target: "/parent/{{param.vu}}/{{param.row}}/{{param.blk}}"},
+			{
+				Name: "parallel",
+				Type: "control_parallel",
+				Control: &dsl.ControlFlow{
+					Branches: []dsl.ParallelBranch{
+						{
+							Name: "branch-1",
+							Steps: []dsl.Action{
+								{Name: "branch1", Type: "GET", Target: "/branch1/{{param.vu}}/{{param.row}}/{{param.blk}}"},
+							},
+						},
+						{
+							Name: "branch-2",
+							Steps: []dsl.Action{
+								{Name: "branch2", Type: "GET", Target: "/branch2/{{param.vu}}/{{param.row}}/{{param.blk}}"},
+							},
+						},
+					},
+				},
+			},
+		},
+	}
+	mge, err := NewMultiGroup(MultiGroupConfig{
+		Groups: []GroupConfig{{
+			Name:                "shard",
+			Script:              script,
+			VUsers:              2,
+			VUserIDOffset:       1 << 31,
+			VUserIDSpan:         2,
+			ParameterAllocation: ParameterAllocation{Population: 4, Offset: 2, Iterations: 2},
+		}},
+		TerminationMode: "iterations",
+	})
+	if err != nil {
+		t.Fatalf("NewMultiGroup: %v", err)
+	}
+	ctx, cancel := context.WithTimeout(context.Background(), 10*time.Second)
+	defer cancel()
+	if _, err := mge.Run(ctx); err != nil {
+		t.Fatalf("mge.Run: %v", err)
+	}
+	mu.Lock()
+	defer mu.Unlock()
+	// Offset 2 (1-based 0003, row "c", block ["b4","b5"]) and offset 3 (0004, row "d", block ["b6","b7"]).
+	wantTargets := []string{
+		"/parent/0003/c/b4",
+		"/branch1/0003/c/b4",
+		"/branch2/0003/c/b4",
+		"/parent/0003/c/b5",
+		"/branch1/0003/c/b5",
+		"/branch2/0003/c/b5",
+		"/parent/0004/d/b6",
+		"/branch1/0004/d/b6",
+		"/branch2/0004/d/b6",
+		"/parent/0004/d/b7",
+		"/branch1/0004/d/b7",
+		"/branch2/0004/d/b7",
+	}
+	for _, want := range wantTargets {
+		if captured[want] != 1 {
+			t.Fatalf("captured[%q] = %d, want 1; all=%#v", want, captured[want], captured)
+		}
+	}
+	if len(captured) != len(wantTargets) {
+		t.Fatalf("captured keys = %#v, want exact %d keys", captured, len(wantTargets))
+	}
 }

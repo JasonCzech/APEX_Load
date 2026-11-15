@@ -120,7 +120,7 @@ func exerciseScenarioRevisionTriggers(t *testing.T, store *SQLiteStore) {
 	groups := []struct {
 		column string
 		value  any
-	}{{"sort_order", 3}, {"name", "Different"}, {"script_id", "scn-script-two"}, {"vusers", 0}, {"ramp_up", "1s"}, {"ramp_down", "2s"}, {"start_offset", "3s"}, {"stages_json", `null`}, {"iterations", nil}, {"initialization", "before"}, {"role", "observer"}, {"runtime_settings_json", `{"enabled":false}`}, {"assignment_json", `{}`}, {"transaction_response_time_sla_ms", 1.0}}
+	}{{"sort_order", 3}, {"name", "Different"}, {"script_id", "scn-script-two"}, {"vusers", 0}, {"ramp_up", "1s"}, {"ramp_down", "2s"}, {"start_offset", "3s"}, {"stages_json", `null`}, {"iterations", nil}, {"initialization", "before"}, {"role", "observer"}, {"runtime_settings_json", `{"enabled":false}`}, {"assignment_json", `{}`}, {"transaction_response_time_sla_ms", 1.0}, {"parameter_overrides_json", `{"user":{"selection":"unique"}}`}}
 	for _, field := range groups {
 		before := rawScenarioRevision(t, store, "scn-parent")
 		if _, err := store.db.Exec(`UPDATE scenario_scripts SET `+field.column+`=? WHERE scenario_id='scn-parent'`, field.value); err != nil {

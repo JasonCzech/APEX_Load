@@ -2,6 +2,7 @@ package engine
 
 import (
 	"context"
+	"reflect"
 	"strconv"
 	"strings"
 	"testing"
@@ -73,7 +74,7 @@ func TestPopExhaustionStopsVUserAndRecordsFailure(t *testing.T) {
 	dp := popTestProvider(t)
 	for _, wantRequests := range []int{2, 0} {
 		proto := &captureProtocol{}
-		vu := newControlFlowVUser(proto, nil, []dsl.Action{click("submit")})
+		vu := newControlFlowVUser(proto, nil, []dsl.Action{{Name: "submit", Type: "GET", Method: "GET", Target: "/submit/{{data.accounts.id}}"}})
 		vu.DataProvider = dp
 		vu.Script.Config.RunLogic.Iterations = 5
 		vu.Run(context.Background())
@@ -213,4 +214,69 @@ func TestCleanupDataBindingsRestoreAllSourcesWithoutChangingExtractions(t *testi
 	if vu.Variables["accounts.id"] != "one" || vu.Variables["orders.id"] != "order" || vu.Variables["extracted"] != "after" {
 		t.Fatalf("restored bindings: %v", vu.Variables)
 	}
+}
+
+func TestDataBindingsKeepTheDeclaredSourceName(t *testing.T) {
+	dp, err := NewDataProvider([]dsl.DataSource{{Name: "Queue", Type: "csv", Strategy: "pop", FirstRowHeader: true, InlineData: "id\none\ntwo\n"}})
+	if err != nil {
+		t.Fatal(err)
+	}
+	vu := &VUser{ID: 1, DataProvider: dp}
+	if err := vu.loadDataRow(); err != nil {
+		t.Fatalf("loadDataRow: %v", err)
+	}
+	if vu.Variables["Queue.id"] != "one" {
+		t.Fatalf("vu.Variables = %#v, want Queue.id=one", vu.Variables)
+	}
+	if got := vu.currentDataBindings(); !reflect.DeepEqual(got, map[string]string{"Queue.id": "one"}) {
+		t.Fatalf("currentDataBindings = %#v", got)
+	}
+	vu.Variables["Queue.id"] = "changed"
+	vu.restoreDataBindings(map[string]string{"Queue.id": "one"})
+	if vu.Variables["Queue.id"] != "one" {
+		t.Fatalf("restored Queue.id = %q, want one", vu.Variables["Queue.id"])
+	}
+}
+
+func TestUnreferencedPopSourceDoesNotEndTheVUser(t *testing.T) {
+	t.Run("unreferenced source continues past exhaustion", func(t *testing.T) {
+		dp := popTestProvider(t)
+		proto := &captureProtocol{}
+		vu := newControlFlowVUser(proto, nil, []dsl.Action{click("submit")})
+		vu.DataProvider = dp
+		vu.Script.Config.RunLogic.Iterations = 5
+		vu.Run(context.Background())
+		if len(proto.names) != 5 {
+			t.Fatalf("got %d requests, want 5", len(proto.names))
+		}
+		for len(vu.Metrics.ch) > 0 {
+			result := <-vu.Metrics.ch
+			if strings.Contains(result.ErrorMessage, "exhausted") {
+				t.Fatalf("unexpected exhaustion error: %+v", result)
+			}
+		}
+		if _, exists := vu.Variables["accounts.id"]; exists {
+			t.Fatalf("unexpected leftover accounts.id binding: %v", vu.Variables)
+		}
+	})
+
+	t.Run("referenced via file parameter only continues past pop exhaustion", func(t *testing.T) {
+		dp := popTestProvider(t)
+		proto := &captureProtocol{}
+		vu := newControlFlowVUser(proto, nil, []dsl.Action{{Name: "submit", Type: "GET", Method: "GET", Target: "/submit/{{param.acct}}"}})
+		vu.DataProvider = dp
+		vu.Script.Parameters = []dsl.Parameter{{Name: "acct", Type: "file", DataSource: "accounts", Column: "id"}}
+		vu.Parameters = NewParameterRuntime(vu.Script.Parameters, dp, 0)
+		vu.Script.Config.RunLogic.Iterations = 5
+		vu.Run(context.Background())
+		if len(proto.names) != 5 {
+			t.Fatalf("got %d requests, want 5", len(proto.names))
+		}
+		for len(vu.Metrics.ch) > 0 {
+			result := <-vu.Metrics.ch
+			if strings.Contains(result.ErrorMessage, "exhausted") {
+				t.Fatalf("unexpected exhaustion error: %+v", result)
+			}
+		}
+	})
 }

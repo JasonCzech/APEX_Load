@@ -659,6 +659,158 @@ func TestWidenedImportSettingsFamiliesAndCredentialGuards(t *testing.T) {
 	}
 }
 
+func TestImportParameterSettingFieldsMatchCatalog(t *testing.T) {
+	catalog := dsl.ParameterCatalog()
+	for _, meta := range catalog.Fields {
+		if meta.Group == dsl.ParameterGroupIdentity || meta.Group == dsl.ParameterGroupSourceOwned {
+			if _, exists := importParameterSettingFields[meta.Name]; exists {
+				t.Fatalf("unexpected non-editable catalog field %q in importParameterSettingFields", meta.Name)
+			}
+			continue
+		}
+		if _, exists := importParameterSettingFields[meta.Name]; !exists {
+			t.Fatalf("catalog field %q missing from importParameterSettingFields", meta.Name)
+		}
+	}
+	if got := len(importParameterSettingFields); got != 25 {
+		t.Fatalf("len(importParameterSettingFields) = %d, want 25", got)
+	}
+	for _, name := range []string{"start_row", "block_size", "length", "pad_width"} {
+		if got := importParameterSettingFields[name].Type; got != "number" {
+			t.Fatalf("%s Type = %q, want number", name, got)
+		}
+	}
+	for _, name := range []string{"offset_seconds", "min", "max", "start", "end", "step", "seed"} {
+		if got := importParameterSettingFields[name].Type; got != "signed" {
+			t.Fatalf("%s Type = %q, want signed", name, got)
+		}
+	}
+	if got := importParameterSettingFields["values"].Type; got != "lines" {
+		t.Fatalf("values Type = %q, want lines", got)
+	}
+	if got := importParameterSettingFields["auto_allocate"].Type; got != "boolean" {
+		t.Fatalf("auto_allocate Type = %q, want boolean", got)
+	}
+	sel := importParameterSettingFields["selection"]
+	if sel.Type != "select" || len(sel.Options) != 3 {
+		t.Fatalf("selection = %+v, want select with 3 options", sel)
+	}
+}
+
+func TestApplyImportSettingsParameterApplicability(t *testing.T) {
+	newScript := func() *dsl.Script {
+		return &dsl.Script{
+			Name:     "param-applicability",
+			Version:  "1.0",
+			Protocol: "http",
+			Actions:  []dsl.Action{{Name: "request", Type: "http_request", Method: "GET", Target: "/"}},
+			Parameters: []dsl.Parameter{
+				{Name: "amount", Type: "random_number", Min: 1, Max: 9, Selection: "random"},
+				{Name: "seq", Type: "counter", Start: 1, Step: 1, Selection: "random"},
+				{Name: "stamp", Type: "timestamp"},
+				{Name: "iter", Type: "current_iteration"},
+				{Name: "vu", Type: "vuser_id"},
+			},
+		}
+	}
+	cases := []struct {
+		name     string
+		category string
+		changes  []ImportSettingsChange
+		wantErrs map[string]string
+	}{
+		{
+			name:     "inapplicable format on random_number rejected",
+			category: "parameters:random_number",
+			changes:  []ImportSettingsChange{{Parameter: "amount", Path: "format", Value: json.RawMessage(`"000"`)}},
+			wantErrs: map[string]string{"amount.format": "Format is not used by random_number parameters"},
+		},
+		{
+			name:     "clearing inapplicable field accepted",
+			category: "parameters:random_number",
+			changes:  []ImportSettingsChange{{Parameter: "amount", Path: "selection", Value: json.RawMessage(`null`)}},
+		},
+		{
+			name:     "re-sending existing selection accepted on counter",
+			category: "parameters:counter",
+			changes:  []ImportSettingsChange{{Parameter: "seq", Path: "selection", Value: json.RawMessage(`"random"`)}},
+		},
+		{
+			name:     "narrowed counter selection random rejected when changed",
+			category: "parameters:counter",
+			changes: []ImportSettingsChange{{
+				Parameter: "seq",
+				Path:      "selection",
+				Value:     json.RawMessage(`"unique"`),
+			}},
+		},
+		{
+			name:     "timestamp timezone accepted",
+			category: "parameters:timestamp",
+			changes:  []ImportSettingsChange{{Parameter: "stamp", Path: "timezone", Value: json.RawMessage(`"UTC"`)}},
+		},
+		{
+			name:     "current_iteration start accepted",
+			category: "parameters:current_iteration",
+			changes:  []ImportSettingsChange{{Parameter: "iter", Path: "start", Value: json.RawMessage(`5`)}},
+		},
+		{
+			name:     "vuser_id pad_width accepted",
+			category: "parameters:vuser_id",
+			changes:  []ImportSettingsChange{{Parameter: "vu", Path: "pad_width", Value: json.RawMessage(`4`)}},
+		},
+		{
+			name:     "source_owned and identity fields not editable",
+			category: "parameters:random_number",
+			changes: []ImportSettingsChange{
+				{Parameter: "amount", Path: "scope", Value: json.RawMessage(`"source_engine"`)},
+				{Parameter: "amount", Path: "scope_id", Value: json.RawMessage(`"n1"`)},
+				{Parameter: "amount", Path: "random_algorithm", Value: json.RawMessage(`"java48"`)},
+				{Parameter: "amount", Path: "name", Value: json.RawMessage(`"other"`)},
+				{Parameter: "amount", Path: "type", Value: json.RawMessage(`"list"`)},
+			},
+			wantErrs: map[string]string{
+				"amount.scope":            "This field is not editable in this category",
+				"amount.scope_id":         "This field is not editable in this category",
+				"amount.random_algorithm": "This field is not editable in this category",
+				"amount.name":             "This field is not editable in this category",
+				"amount.type":             "This field is not editable in this category",
+			},
+		},
+	}
+	for _, tc := range cases {
+		t.Run(tc.name, func(t *testing.T) {
+			s := newScript()
+			if tc.name == "narrowed counter selection random rejected when changed" {
+				// Stored selection is "sequential" so setting "random" is a real change.
+				s.Parameters[1].Selection = "sequential"
+				tc.changes[0].Value = json.RawMessage(`"random"`)
+				tc.wantErrs = map[string]string{"seq.selection": "Enter a valid select value"}
+			}
+			draft, errs := applyImportSettings(s, tc.category, tc.changes)
+			if len(tc.wantErrs) > 0 {
+				if draft != nil || !reflect.DeepEqual(errs, tc.wantErrs) {
+					t.Fatalf("got draft=%v errs=%v, want errors %v", draft != nil, errs, tc.wantErrs)
+				}
+				return
+			}
+			if len(errs) > 0 || draft == nil {
+				t.Fatalf("unexpected errs=%v draft=%v", errs, draft)
+			}
+		})
+	}
+	// Extra explicit check: unique on counter passes type_options (though counter unique validates block_size/step if absent; supply block_size & step here).
+	s := newScript()
+	s.Parameters[1].Selection = "sequential"
+	s.Parameters[1].BlockSize = 10
+	draft, errs := applyImportSettings(s, "parameters:counter", []ImportSettingsChange{
+		{Parameter: "seq", Path: "selection", Value: json.RawMessage(`"unique"`)},
+	})
+	if len(errs) > 0 || draft == nil {
+		t.Fatalf("counter selection=unique with block_size failed: errs=%v", errs)
+	}
+}
+
 // The editor files Java over HTTP settings under "Java HTTP" and the messaging
 // trace carrier under "Diagnostics", and applies each edit under that
 // category, so the served list and the POST must agree on those names.

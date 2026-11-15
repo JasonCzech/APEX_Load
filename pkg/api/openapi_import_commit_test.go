@@ -675,3 +675,38 @@ func TestMergeOpenAPIConfigKeepsExistingBaseURL(t *testing.T) {
 		t.Fatalf("empty existing base URL should fall back to import, got %q", filled.BaseURL)
 	}
 }
+
+func TestMergeImportDataSourcesPreservesTabEmptyCellsAndCaseMatches(t *testing.T) {
+	existing := dsl.DataSource{
+		Name:           "Users",
+		Type:           "csv",
+		InlineData:     "a\tb\tc\n1\t\t3\n",
+		Strategy:       "sequential",
+		Delimiter:      "tab",
+		FirstRowHeader: true,
+		Columns:        []string{"a", "b", "c"},
+	}
+	imported := dsl.DataSource{
+		Name:           " users ",
+		Type:           "csv",
+		InlineData:     "a\td\ns1\tsd\n",
+		Strategy:       "sequential",
+		Delimiter:      "tab",
+		FirstRowHeader: true,
+		Columns:        []string{"a", "d"},
+	}
+	out, added := mergeImportDataSources([]dsl.DataSource{existing}, []dsl.DataSource{imported})
+	if len(out) != 1 {
+		t.Fatalf("len(out) = %d, want 1 (case-insensitive merge)", len(out))
+	}
+	if len(added) != 1 || added[0] != "d" {
+		t.Fatalf("added = %#v, want [d]", added)
+	}
+	header, rows := parseCSVDataSource(out[0])
+	if strings.Join(header, ",") != "a,b,c,d" {
+		t.Fatalf("header = %#v", header)
+	}
+	if len(rows) != 1 || len(rows[0]) != 4 || rows[0][0] != "1" || rows[0][1] != "" || rows[0][2] != "3" || rows[0][3] != "sd" {
+		t.Fatalf("merged tab row = %#v, want [1 \"\" 3 sd]", rows)
+	}
+}

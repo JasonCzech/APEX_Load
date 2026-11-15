@@ -8,6 +8,7 @@ import type { DslCatalogAction, DslCatalogField, DslCatalogVariant } from './dsl
 import { isControlAction, isSourceFunctionAction } from './scriptActionHelpers'
 import { stepsBefore, type InsertionPoint } from './referenceScopeModel'
 import { scriptDataUsage, usesTableSteps } from './scriptDataUsageModel'
+import type { AliasBinding } from './useScriptScenarioBindings'
 
 type Action = ScriptActionDefinition
 type Json = Record<string, unknown>
@@ -197,7 +198,11 @@ const ROW_OPERATIONS = new Set(['read', 'next', 'pop', 'lease', 'push', 'update'
  * The aliases and columns a script uses, and the outputs of the live-table
  * steps that run before `point` (on its path: init, then actions, then teardown).
  */
-export function liveTableFormContext(script: ScriptDefinition, point: InsertionPoint): LiveTableFormContext {
+export function liveTableFormContext(
+  script: ScriptDefinition,
+  point: InsertionPoint,
+  bindings?: Map<string, AliasBinding[]>,
+): LiveTableFormContext {
   const usage = scriptDataUsage(script)
   const aliases = new Set(usage.filter(usesTableSteps).map(item => item.alias))
   const native = (script.config as unknown as Json | undefined)?.native_services as Json | undefined
@@ -214,6 +219,32 @@ export function liveTableFormContext(script: ScriptDefinition, point: InsertionP
     if (ROW_OPERATIONS.has(String(params.operation))) {
       outputs.record_id.push(`{{var.${prefix}.record_id}}`)
       outputs.record_version.push(`{{var.${prefix}.record_version}}`)
+    }
+  }
+  const bindingEntriesFor = (alias: string): AliasBinding[] => {
+    if (!bindings) return []
+    const exact = bindings.get(alias)
+    if (exact) return exact
+    const needle = alias.trim().toLowerCase()
+    for (const [key, entries] of bindings.entries()) {
+      if (key.trim().toLowerCase() === needle) return entries
+    }
+    return []
+  }
+  const usageByAlias = new Map(usage.map(item => [item.alias.trim().toLowerCase(), item]))
+  for (const alias of aliases) {
+    const item = usageByAlias.get(alias.trim().toLowerCase())
+    const entries = bindingEntriesFor(alias)
+    const offersAutoRecord = entries.length > 0
+      ? entries.some(entry => {
+        if (entry.choice === 'snapshot') return false
+        const kind = entry.kind ?? (item?.kinds.includes('vts_columns') ? 'vts_columns' : 'native_queue')
+        return kind === 'native_queue' && entry.binding.selection_strategy !== 'manual'
+      })
+      : Boolean(item && !item.suppliedByScript && item.readsEachIteration && usesTableSteps(item) && !item.kinds.includes('vts_columns'))
+    if (offersAutoRecord) {
+      outputs.record_id.push(`{{data.${alias}.record_id}}`)
+      outputs.record_version.push(`{{data.${alias}.record_version}}`)
     }
   }
   const unique = (values: string[]) => [...new Set(values)]

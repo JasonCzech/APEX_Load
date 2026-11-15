@@ -75,3 +75,9 @@ def test_schema_generator_rejects_missing_path_parameter_and_unresolved_referenc
     with pytest.raises(ValueError, match="self-contained"):
         json_schema({"$ref": "#/components/schemas/Example"})
     assert json_schema({"type": "string", "nullable": True}) == {"anyOf": [{"type": "string"}, {"type": "null"}]}
+
+
+def test_data_pool_rows_import_adapter_matches_controller():
+    from apexload_mcp.tools import DATA_POOL_ROWS_IMPORT_PATH
+
+    assert ("POST", "/api/v1" + DATA_POOL_ROWS_IMPORT_PATH) in ROUTES

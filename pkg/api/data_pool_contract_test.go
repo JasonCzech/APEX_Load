@@ -297,6 +297,9 @@ func TestQueuedRevisionTreatsReorderedLegacyModesAsImmutableReadOnlySnapshot(t *
 	if len(revision.DataPools) != 2 || revision.DataPools[0].Alias != "orders" || revision.DataPools[1].Alias != "customers" {
 		t.Fatalf("revision did not retain canonical reordered intent: %+v", revision.DataPools)
 	}
+	if revision.DataPools[0].PoolName != "Secondary rows" || revision.DataPools[1].PoolName != "Contract rows" {
+		t.Fatalf("revision did not hydrate PoolName from snapshot: %+v", revision.DataPools)
+	}
 	for _, binding := range revision.DataPools {
 		if binding.AccessMode != "read_only" {
 			t.Fatalf("revision binding retained legacy mode: %+v", binding)

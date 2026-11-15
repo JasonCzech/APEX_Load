@@ -54,13 +54,46 @@ export function scenarioDataNeeds(scripts: StoredScript[]): ScenarioDataNeed[] {
 export type DataTableChoice = 'snapshot' | 'run' | 'project'
 
 export const DATA_TABLE_CHOICES: { value: DataTableChoice; label: string; lifetime: string }[] = [
-  { value: 'snapshot', label: 'Read-only snapshot', lifetime: 'The pool’s rows are copied when the run starts; nothing the run does changes them.' },
+  { value: 'snapshot', label: 'Read-only snapshot', lifetime: 'The data pool’s rows are copied when the run starts; nothing the run does changes them.' },
   { value: 'run', label: 'Live table for this run', lifetime: 'One table every group in this run shares; it is discarded or saved when the run ends.' },
   { value: 'project', label: 'Project live table', lifetime: 'A table the project’s runs share; it keeps its rows after this run ends.' },
 ]
 
 export function dataTableChoice(binding: ScenarioDataPoolBinding): DataTableChoice {
   return binding.access_mode !== 'live' ? 'snapshot' : binding.scope === 'project' ? 'project' : 'run'
+}
+
+/** How a read-only snapshot hands out its rows, as the Scenario Builder and the plan editor label it. */
+export type SnapshotStrategy = 'sequential' | 'random' | 'unique' | 'pop'
+
+const REUSING_ROWS_HELP = 'Sequential and random selection can reuse rows. Use unique selection when identities must not be reused.'
+
+export const SNAPSHOT_STRATEGY_CHOICES: { value: SnapshotStrategy; label: string; help: string }[] = [
+  { value: 'sequential', label: 'Sequential rows', help: REUSING_ROWS_HELP },
+  { value: 'random', label: 'Random rows', help: REUSING_ROWS_HELP },
+  { value: 'unique', label: 'Unique rows', help: 'Unique selection assigns a stable row per VUser, reused across its iterations. The runtime wraps when rows are insufficient; scenario validation blocks known unique-row shortages. Validate the data pool against peak VUsers before running.' },
+  { value: 'pop', label: 'Each row once', help: 'Each row is used once and is not handed out again in the run. When the rows run out, an iteration that needs a row fails with a data-source-exhausted error; scenario validation flags a load model that draws more rows than the data pool holds.' },
+]
+
+export const LIVE_STRATEGY_LABELS: Record<string, string> = {
+  manual: 'Use explicit script actions',
+  next: 'Read next row',
+  pop: 'Remove next row',
+  lease: 'Lease a work item',
+}
+
+/** Formats a selection strategy for display according to snapshot vs live-table semantics. */
+export function formatDataSelectionStrategy(strategy: string | undefined, source?: string): string {
+  if (!strategy) return '—'
+  if (source === 'live_table' || source === 'project_table' || source === 'live') {
+    return LIVE_STRATEGY_LABELS[strategy] ?? strategy.replace(/_/g, ' ')
+  }
+  return SNAPSHOT_STRATEGY_CHOICES.find(choice => choice.value === strategy)?.label ?? strategy.replace(/_/g, ' ')
+}
+
+/** The choice for a stored strategy; an unknown or missing one reads as sequential. */
+export function snapshotStrategyChoice(strategy: string | undefined) {
+  return SNAPSHOT_STRATEGY_CHOICES.find(choice => choice.value === strategy) ?? SNAPSHOT_STRATEGY_CHOICES[0]
 }
 
 /** A run table's starting kind: shared columns only for column steps. */
@@ -163,7 +196,7 @@ function dataBindingIssues(bindings: ScenarioDataPoolBinding[]): { index: number
       if (options.seed_policy === 'original_seed' && !options.seed_run_id?.trim()) add(`Binding ${index + 1}: enter the source run ID for its original seed.`)
       if (options.seed_policy === 'empty' && columns.length === 0) add(`Binding ${index + 1}: an empty live table requires declared columns.`)
       if (columns.length > 128 || columns.some(column => !column || new TextEncoder().encode(column).length > 128 || ['\0', '\r', '\n'].some(character => column.includes(character))) || new Set(columns).size !== columns.length) add(`Binding ${index + 1}: use at most 128 distinct, nonempty column names of at most 128 bytes without line breaks.`)
-      if (options.profile === 'vts_columns' && (binding.selection_strategy === 'lease' || options.end_mode === 'write_back')) add(`Binding ${index + 1}: leases and write-back require a native work queue.`)
+      if (options.profile === 'vts_columns' && (binding.selection_strategy === 'lease' || options.end_mode === 'write_back')) add(`Binding ${index + 1}: leases and write-back require a work queue.`)
       if (options.end_mode === 'write_back' && (!binding.pool_id || options.seed_policy === 'empty')) add(`Binding ${index + 1}: write-back requires a source data pool.`)
       if (options.end_mode === 'save_as_new' && !options.output_pool_name?.trim()) add(`Binding ${index + 1}: enter a name for the new data pool.`)
       if ((options.durability === 'durable' || binding.scope === 'project') && (options.operation_timeout_ms ?? 120000) < 65000) add(`Binding ${index + 1}: durable recovery requires an operation timeout of at least 65000 ms.`)
@@ -208,6 +241,16 @@ export function aliasForPool(name: string, taken: readonly string[]): string {
   return alias
 }
 
+export function poolForImportAlias(pools: readonly SharedDataPool[], alias: string | undefined, column: string | undefined, choice: string | undefined): SharedDataPool | undefined {
+  if (!alias || choice === '') return undefined
+  const gives = (pool: SharedDataPool) => aliasForPool(pool.name, []) === alias
+  if (choice !== undefined) {
+    const chosen = pools.find(pool => pool.id === choice)
+    if (chosen && gives(chosen)) return chosen
+  }
+  return pools.find(pool => gives(pool) && dataPoolColumnNames(pool).includes(column || '')) ?? pools.find(gives)
+}
+
 /** A pool's columns in its own order (or its schema's, for older pools). */
 export function dataPoolColumnNames(pool?: SharedDataPool): string[] {
   return pool?.columns?.length ? [...pool.columns] : Object.keys(pool?.schema || {})
@@ -239,9 +282,9 @@ export function scenarioLiveTables(bindings?: ScenarioDataPoolBinding[]): { list
  */
 export function describeDataBinding(binding: ScenarioDataPoolBinding, poolName: (id: string) => string | undefined): { text: string; writesBack: boolean } {
   const alias = binding.alias || 'Unnamed alias'
-  const pool = binding.pool_name || (binding.pool_id ? poolName(binding.pool_id) || binding.pool_id : '')
+  const pool = (binding.pool_id ? poolName(binding.pool_id) : undefined) || binding.pool_name || binding.pool_id || ''
   if (binding.access_mode !== 'live') {
-    return { text: `${alias}: ${pool || 'no pool'} (read-only snapshot, ${binding.selection_strategy || 'sequential'} rows)`, writesBack: false }
+    return { text: `${alias}: ${pool || 'no data pool'} (read-only snapshot, ${snapshotStrategyChoice(binding.selection_strategy).label.toLowerCase()})`, writesBack: false }
   }
   if (binding.scope === 'project') {
     return { text: `${alias}: project live table, shared across project runs`, writesBack: false }
@@ -253,9 +296,9 @@ export function describeDataBinding(binding: ScenarioDataPoolBinding, poolName: 
       ? `starts from run ${options.seed_run_id || '(not set)'}'s original rows`
       : `starts from ${pool}`
   const end = options.end_mode === 'write_back'
-    ? `written back to ${pool || 'its pool'} at the end, changing that pool`
+    ? `written back to ${pool || 'its data pool'} at the end, changing that data pool`
     : options.end_mode === 'save_as_new'
-      ? `saved as a new pool${options.output_pool_name ? ` "${options.output_pool_name}"` : ''} at the end`
+      ? `saved as a new data pool${options.output_pool_name ? ` "${options.output_pool_name}"` : ''} at the end`
       : 'discarded at the end'
   return { text: `${alias}: live table for this run, ${seed}, ${end}`, writesBack: options.end_mode === 'write_back' }
 }

@@ -3,6 +3,8 @@ package storage
 import (
 	"encoding/json"
 	"time"
+
+	"github.com/jasonczech/apexload/pkg/dsl"
 )
 
 // ExecutionPlanApproval gates an execution-plan run that governance flagged
@@ -157,6 +159,9 @@ type ExecutionPlanEntry struct {
 	// bindings for this entry's run (the materialize step passes them through,
 	// and an explicit override wins over the scenario defaults).
 	DataPools []ScenarioDataPoolBinding `json:"data_pools,omitempty"`
+	// ParameterOverrides holds sparse parameter overrides for this entry's run,
+	// keyed by effective group name, then parameter name.
+	ParameterOverrides map[string]map[string]dsl.ParameterPatch `json:"parameter_overrides,omitempty"`
 	// TimeslotID, when set, binds this entry's run to an approved capacity
 	// timeslot at create (strict); falls back to the plan-level TimeslotID.
 	TimeslotID *string `json:"timeslot_id,omitempty"`
@@ -207,6 +212,9 @@ type ExecutionPlanRunEntry struct {
 	// ExecutionPlanEntry.RuntimeOverridesSchema).
 	RuntimeOverridesSchema int                       `json:"runtime_overrides_schema,omitempty" openapi:"readonly"`
 	DataPools              []ScenarioDataPoolBinding `json:"data_pools,omitempty"`
+	// ParameterOverrides holds sparse parameter overrides for this entry's run,
+	// keyed by effective group name, then parameter name.
+	ParameterOverrides map[string]map[string]dsl.ParameterPatch `json:"parameter_overrides,omitempty"`
 	TimeslotID             *string                   `json:"timeslot_id,omitempty"`
 	RunName                string                    `json:"run_name,omitempty"`
 	AttribSubject          string                    `json:"attrib_subject,omitempty"`

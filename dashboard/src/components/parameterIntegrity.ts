@@ -1,4 +1,5 @@
 import type { ScriptDefinition, ScriptDataSource } from '../types/scripts'
+import { hasHeaderRow } from './inlineDataCodec'
 import { parseInlineData, stringifyInlineData } from './scriptEditorUtils'
 
 const canonical = (value: string) => value.trim().toLowerCase()
@@ -63,14 +64,19 @@ export function renameDatasetColumn(script: ScriptDefinition, sourceIndex: numbe
   const source = script.data_sources?.[sourceIndex]
   if (!source) throw new Error('Dataset no longer exists.')
   const { columns, rows } = parseInlineData(source)
+  if (columnIndex < 0 || columnIndex >= columns.length) throw new Error('Column no longer exists.')
   const oldName = columns[columnIndex]
   const nextName = name.trim()
-  if (!oldName || !/^[A-Za-z_][A-Za-z0-9_]*$/.test(nextName)) throw new Error('Column names must start with a letter or underscore and contain only letters, numbers, or underscores.')
+  if (!/^[A-Za-z_][A-Za-z0-9_]*$/.test(nextName)) throw new Error('Column names must start with a letter or underscore and contain only letters, numbers, or underscores.')
   if (columns.some((column, index) => index !== columnIndex && canonical(column) === canonical(nextName))) throw new Error('A column with that name already exists.')
   columns[columnIndex] = nextName
-  const next = mapExecutable(script, value => value.replace(tokenPattern, (token, namespace: string, expression: string) => ['data', 'var'].includes(namespace) && expression.trim() === `${source.name}.${oldName}` ? `{{${namespace}.${source.name}.${nextName}}}` : token))
-  next.data_sources = script.data_sources?.map((item, index) => index === sourceIndex ? { ...source, columns: source.first_row_header === false ? columns : [], inline_data: stringifyInlineData(source, columns, rows) } : item)
-  next.parameters = script.parameters?.map(parameter => canonical(parameter.data_source || '') === canonical(source.name) && canonical(parameter.column || '') === canonical(oldName) ? { ...parameter, column: nextName } : parameter)
+  const next = oldName
+    ? mapExecutable(script, value => value.replace(tokenPattern, (token, namespace: string, expression: string) => ['data', 'var'].includes(namespace) && expression.trim() === `${source.name}.${oldName}` ? `{{${namespace}.${source.name}.${nextName}}}` : token))
+    : { ...script }
+  next.data_sources = script.data_sources?.map((item, index) => index === sourceIndex ? { ...source, columns: !hasHeaderRow(source) ? columns : [], inline_data: stringifyInlineData(source, columns, rows) } : item)
+  next.parameters = oldName
+    ? script.parameters?.map(parameter => canonical(parameter.data_source || '') === canonical(source.name) && canonical(parameter.column || '') === canonical(oldName) ? { ...parameter, column: nextName } : parameter)
+    : script.parameters
   return next
 }
 
@@ -83,4 +89,57 @@ export function validateDatasetReplacement(script: ScriptDefinition, sourceIndex
   const removed = before.filter(column => !after.some(next => next === column))
   const affected = removed.flatMap(column => datasetColumnDependencies(script, source, column))
   if (affected.length) throw new Error(`Remap these references before removing or replacing columns: ${[...new Set(affected)].join(', ')}. No data was changed.`)
+}
+
+export interface ParameterRemovalImpact { stepPaths: string[]; sameRowParameters: string[] }
+
+/** What stops resolving when a parameter is deleted: step fields that reference it and parameters that take its row. */
+export function parameterRemovalImpact(script: ScriptDefinition, name: string): ParameterRemovalImpact {
+  const stepPaths: string[] = []
+  const sameRowParameters: string[] = []
+  for (const usage of parameterUsages(script, name)) {
+    const match = /^parameters\[(\d+)\]\.same_line_as$/.exec(usage.path)
+    if (match) sameRowParameters.push(script.parameters?.[Number(match[1])]?.name || usage.path)
+    else stepPaths.push(usage.path)
+  }
+  mapExecutable(script, (value, path) => {
+    for (const match of value.matchAll(tokenPattern)) {
+      if (match[1] === 'var' && canonical(match[2]) === canonical(name)) stepPaths.push(path)
+    }
+    return value
+  })
+  return { stepPaths: [...new Set(stepPaths)], sameRowParameters }
+}
+
+export interface DatasetRemovalImpact { parameters: string[]; stepPaths: string[] }
+
+/** What stops resolving when a dataset is deleted: parameters mapped to it, {{data.name.*}} / {{var.name.*}} tokens and for_each loops over it. */
+export function datasetRemovalImpact(script: ScriptDefinition, name: string): DatasetRemovalImpact {
+  const target = canonical(name)
+  const parameters = (script.parameters || []).filter(parameter => canonical(parameter.data_source || '') === target).map(parameter => parameter.name)
+  const stepPaths: string[] = []
+  mapExecutable(script, (value, path) => {
+    if (path.endsWith('.for_each.source') && canonical(value) === target) stepPaths.push(path)
+    for (const match of value.matchAll(tokenPattern)) {
+      if (['data', 'var'].includes(match[1]) && canonical(match[2].split('.')[0]) === target && match[2].includes('.')) stepPaths.push(path)
+    }
+    return value
+  })
+  return { parameters, stepPaths: [...new Set(stepPaths)] }
+}
+
+export function removeScriptParameter(script: ScriptDefinition, name: string, index?: number): ScriptDefinition {
+  const parameters = script.parameters || []
+  const targetIndex = index !== undefined && index >= 0 && index < parameters.length && canonical(parameters[index].name) === canonical(name)
+    ? index
+    : parameters.findIndex(parameter => parameter.name === name)
+  if (targetIndex < 0) throw new Error('Parameter no longer exists.')
+  return { ...script, parameters: parameters.filter((_, other) => other !== targetIndex) }
+}
+
+export function removeScriptDataSource(script: ScriptDefinition, name: string): ScriptDefinition {
+  const sources = script.data_sources || []
+  const index = sources.findIndex(source => source.name === name)
+  if (index < 0) throw new Error('Dataset no longer exists.')
+  return { ...script, data_sources: sources.filter((_, other) => other !== index) }
 }

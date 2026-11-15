@@ -87,7 +87,7 @@
     {
       "name": "params.expected_version",
       "kind": "string",
-      "doc": "Required native update version as a positive decimal string or template.",
+      "doc": "Required native update or clear version as a positive decimal string or template.",
       "label": "Expected version",
       "widget": "output-ref",
       "output_kind": "record_version"
@@ -327,18 +327,26 @@
       "value": "clear",
       "label": "Clear cells in a row",
       "group": "Change",
-      "summary": "Removes the given cells (or all of them) from the row at a position.",
+      "summary": "Blanks the given cells (or every cell) of a row, if it still has the version (or, by position, the cells) you expect. The cells stay in the row with empty values.",
       "mutates": true,
-      "required": [
-        "params.position"
+      "choices": [
+        [
+          "params.record_id",
+          "params.expected_version"
+        ],
+        [
+          "params.position"
+        ]
       ],
       "allowed": [
         "params.alias",
         "params.operation",
         "params.result_prefix",
+        "params.record_id",
         "params.position",
         "params.columns",
         "params.expected",
+        "params.expected_version",
         "params.on_condition"
       ]
     },

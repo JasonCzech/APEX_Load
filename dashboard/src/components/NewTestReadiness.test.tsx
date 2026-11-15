@@ -64,4 +64,22 @@ describe('NewTestReadiness browser evidence', () => {
     await render([{ name: 'API', script_id: 'api' }])
     expect(container.textContent).not.toContain('Browser evidence')
   })
+
+  it('names the configured inputs step label in data requirements and shows Loading while scripts load', async () => {
+    let resolveScript!: (value: object) => void
+    apiMock.getScript.mockImplementationOnce(() => new Promise(resolve => { resolveScript = resolve }))
+
+    await act(async () => {
+      root.render(<NewTestReadiness projectId="p" summary inputsStepLabel="Test data and parameters" scenario={{ id: 's', updated_at: '',
+        data_pools: [{ alias: 'accounts', pool_id: 'pool-1', access_mode: 'read_only', selection_strategy: 'sequential' }],
+        scripts: [{ order: 0, name: 'API', script_id: 'api', vusers: 1 }] }} />)
+    })
+
+    expect(container.textContent).toContain('Loading script targets and assertions…')
+    expect(container.textContent).toContain('Open Test data and parameters to see what each group reads')
+
+    await act(async () => {
+      resolveScript(scripts.api)
+    })
+  })
 })

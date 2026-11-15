@@ -7,6 +7,7 @@ import (
 	"net/http"
 	"strings"
 
+	"github.com/jasonczech/apexload/pkg/convert/requestimport"
 	"github.com/jasonczech/apexload/pkg/dsl"
 )
 
@@ -218,6 +219,12 @@ func (s *Server) handleCommitAsyncAPIImportBatch(w http.ResponseWriter, r *http.
 			writeError(w, http.StatusBadRequest, fmt.Sprintf("script %d: %v", index+1, err))
 			return
 		}
+		priorForPreflight := cloneScriptDefinition(draft)
+		if err := requestimport.ClearResolvedFileBindingGates(draft); err != nil {
+			writeError(w, http.StatusBadRequest, fmt.Sprintf("script %d: %v", index+1, err))
+			return
+		}
+		refreshImportReplayPreflightAfterFileBinding(s, draft, priorForPreflight, asyncAPIBatchCommitProfile, projectID)
 		persistent, err := preparePersistentImportedLibraryScript(draft, nil, asyncAPIBatchCommitProfile)
 		if err != nil {
 			writeError(w, http.StatusBadRequest, fmt.Sprintf("script %d: %v", index+1, err))

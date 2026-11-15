@@ -27,6 +27,8 @@ import BrowserReplayProgress from './BrowserReplayProgress'
 import ReplayPreflightCard from './ReplayPreflightCard'
 import { type PreparedSecretBindings, type SecretBindingReviewHandle } from './SecretBindingReview'
 import ScriptImportReview from './ScriptImportReview'
+import ImportFileAssets from './ImportFileAssets'
+import { fileAssetSources, importAssetID } from './importFileAssetUtils'
 import { reimportReplaceFields, useImportSaveChoices } from './importReimport'
 import SelectorCandidatesReview, { type SelectorCandidate } from './SelectorCandidatesReview'
 import SourceMappingReview from './SourceMappingReview'
@@ -1003,6 +1005,12 @@ export default function ProtocolAssetImport({ kind, initialFile, initialComparis
   const labels = copy[kind]
   const resetConvertTask = convertTask.reset
   const resetSaveTask = saveTask.reset
+  const [pendingAssetUploads, setPendingAssetUploads] = useState(0)
+  const inFlightAssetUploadRef = useRef<{
+    scriptIndex: number
+    generation: number
+    projectId?: string
+  } | null>(null)
   const reviewMutationBusy = internalReviewBusy || exclusionInFlight
   const reviewMutationBusyNow = () => internalReviewBusyRef.current || exclusionInFlightRef.current !== 0
   const operationBusy = convertTask.pending
@@ -1011,6 +1019,7 @@ export default function ProtocolAssetImport({ kind, initialFile, initialComparis
     || saveAllPreparing
     || reviewMutationBusy
     || replayTask.pending
+    || pendingAssetUploads > 0
   const sourceMutationLocked = convertTask.pending || settingsEditing || persistenceInProgress || saveTask.pending || saveAllPreparing
   // What each source zone says while the conversion request is in flight. The
   // optional environment and comparison files travel in the same request as the
@@ -3081,6 +3090,64 @@ export default function ProtocolAssetImport({ kind, initialFile, initialComparis
               commitReviewMutation(nextResult, 'Settings applied. Run replay validation again before saving normally.', { preserveDraftExpiry: true, mutatedScriptIndexes: [selectedScriptIndex] })
             }}
             settingsDisabled={asyncAPISelectedScriptSaved || Boolean(savedResult && !asyncAPIMultiScript)}
+            dataContent={!asyncAPISelectedScriptSaved && !(savedResult && !asyncAPIMultiScript) && reviewedScript && fileAssetSources(reviewedScript).length > 0 ? (
+              <ImportFileAssets
+                script={reviewedScript}
+                disabled={saveAllPreparing || saveTask.pending || persistenceInProgress || exclusionInFlight || pendingAssetUploads > 0 || Boolean(savedResult && !asyncAPIMultiScript) || asyncAPISelectedScriptSaved}
+                upload={async (source, uploadFile) => {
+                  const uploadContext = {
+                    scriptIndex: selectedScriptIndexRef.current,
+                    generation: reviewGenerationRef.current,
+                    projectId,
+                  }
+                  inFlightAssetUploadRef.current = uploadContext
+                  setPendingAssetUploads(count => count + 1)
+                  try {
+                    const response = await api.uploadImportAsset(importAssetID(reviewedScript), uploadFile, {
+                      project_id: projectId,
+                      name: source.name,
+                      content_type: source.content_type || uploadFile.type || undefined,
+                    })
+                    return response.data_source
+                  } catch (uploadError) {
+                    if (inFlightAssetUploadRef.current === uploadContext) {
+                      inFlightAssetUploadRef.current = null
+                    }
+                    throw uploadError
+                  } finally {
+                    setPendingAssetUploads(count => Math.max(0, count - 1))
+                  }
+                }}
+                onUploaded={updatedScript => {
+                  const uploadContext = inFlightAssetUploadRef.current
+                  inFlightAssetUploadRef.current = null
+                  const latestResult = latestResultRef.current
+                  if (
+                    !latestResult
+                    || !uploadContext
+                    || selectedScriptIndexRef.current !== uploadContext.scriptIndex
+                    || reviewGenerationRef.current !== uploadContext.generation
+                    || reviewProjectIdRef.current !== uploadContext.projectId
+                  ) {
+                    return
+                  }
+                  advanceReviewGeneration()
+                  const latestScripts = latestResult.scripts?.length
+                    ? latestResult.scripts
+                    : latestResult.script
+                      ? [latestResult.script]
+                      : []
+                  const scripts = latestScripts.length
+                    ? latestScripts.map((entry, index) => index === uploadContext.scriptIndex ? updatedScript : entry)
+                    : [updatedScript]
+                  commitReviewMutation(
+                    { ...latestResult, script: scripts[0], scripts } as ProtocolImportResult,
+                    undefined,
+                    { preserveProtectedCandidate: true, preserveDraftExpiry: true },
+                  )
+                }}
+              />
+            ) : undefined}
             sharedValues={asyncAPISelectedScriptSaved ? undefined : result.shared_values}
             sharedValueScripts={generatedScripts}
             onSharedValuesApplied={handleSharedValuesApplied}
@@ -3100,8 +3167,8 @@ export default function ProtocolAssetImport({ kind, initialFile, initialComparis
             onReviewBusyChange={handleInternalReviewBusyChange}
             onCredentialActionStart={captureProtectedSaveTarget}
             saving={saveTask.pending || persistenceInProgress}
-            reviewBusy={saveAllPreparing || saveTask.pending || persistenceInProgress || exclusionInFlight}
-            saveDisabled={(Boolean(savedResult) && !asyncAPIMultiScript) || asyncAPISelectedSaveDisabled || (kind === 'postman' && postmanSaveMode === 'replace' && !postmanReplaceTarget.scriptId) || (kind === 'openapi' && openAPISaveMode === 'replace' && !openAPIReplaceTarget.scriptId)}
+            reviewBusy={saveAllPreparing || saveTask.pending || persistenceInProgress || exclusionInFlight || pendingAssetUploads > 0}
+            saveDisabled={pendingAssetUploads > 0 || (Boolean(savedResult) && !asyncAPIMultiScript) || asyncAPISelectedSaveDisabled || (kind === 'postman' && postmanSaveMode === 'replace' && !postmanReplaceTarget.scriptId) || (kind === 'openapi' && openAPISaveMode === 'replace' && !openAPIReplaceTarget.scriptId)}
             saveDisabledReason={savedResult && !asyncAPIMultiScript ? 'This import is already saved. Open it above or import more files.' : scriptImportSaveDisabledReason}
             onSave={asyncAPIPrepareSelectedForBatch
               ? handlePrepareAsyncAPICredentialsForBatch

@@ -6,6 +6,8 @@ import { createRoot, type Root } from 'react-dom/client'
 import { afterEach, beforeEach, describe, expect, it, vi } from 'vitest'
 
 import DataPoolsManager from './DataPoolsManager'
+import { NavigationGuardProvider } from '../hooks/NavigationGuardRoot'
+import { useNavigationGuardRunner } from '../hooks/NavigationGuardProvider'
 import type { Project } from '../types'
 import { ApiError } from '../hooks/apiClient'
 
@@ -90,8 +92,8 @@ describe('DataPoolsManager', () => {
     await flushPromises()
     await flushPromises()
     const section = container.querySelector('#settings-section-data-pools')
-    expect(section?.textContent).toContain('You can view and export these pools. Editors and project admins can create and change them.')
-    expect(section?.querySelector('input[placeholder="Pool name, e.g. Customer Accounts"]')).toBeNull()
+    expect(section?.textContent).toContain('You can view and export these data pools. Editors and project admins can create and change them.')
+    expect(section?.querySelector('input[placeholder="Data pool name, e.g. Customer Accounts"]')).toBeNull()
     const buttons = Array.from(section?.querySelectorAll('button') || []).map(button => button.textContent?.trim())
     expect(buttons).not.toContain('Delete')
     expect(buttons).not.toContain('Import CSV…')
@@ -317,12 +319,12 @@ describe('DataPoolsManager', () => {
     await flushPromises()
 
     const section = container.querySelector('#settings-section-data-pools')
-    const nameInput = section?.querySelector('input[placeholder^="Pool name"]') as HTMLInputElement | null
+    const nameInput = section?.querySelector('input[placeholder^="Data pool name"]') as HTMLInputElement | null
     expect(nameInput).toBeTruthy()
     if (!nameInput) return
     await setFieldValue(nameInput, 'Customers')
     const addPool = Array.from(section?.querySelectorAll('button') || [])
-      .find(button => button.textContent === 'Add pool')
+      .find(button => button.textContent === 'Create data pool')
     expect(addPool).toBeTruthy()
     if (!addPool) return
     await act(async () => {
@@ -1445,6 +1447,120 @@ describe('DataPoolsManager', () => {
     expect(apiMock.getDataPool).toHaveBeenNthCalledWith(4, 'pool-1', { limit: 100, cursor: 'after-100' })
     expect(dataPoolCell(section, 'customer_id, row 101')?.value).toBe('C-mine')
     expect(section?.textContent).toContain('101 rows')
+  })
+
+  it('asks before a typed data pool is lost', async () => {
+    const leave = vi.fn()
+    function Probe() {
+      const runner = useNavigationGuardRunner()
+      return (
+        <button type="button" onClick={() => { void runner.runGuarded(leave) }}>
+          Leave page
+        </button>
+      )
+    }
+
+    await act(async () => {
+      root.render(
+        <NavigationGuardProvider>
+          <div id="settings-section-data-pools">
+            <DataPoolsManager
+              activeProject={projectContextMock.activeProject}
+              projects={projectContextMock.projects}
+              canManage={true}
+            />
+          </div>
+          <Probe />
+        </NavigationGuardProvider>,
+      )
+    })
+    await Promise.resolve()
+
+    const section = container.querySelector('#settings-section-data-pools') as HTMLElement
+    const createBtn = Array.from(section.querySelectorAll('button'))
+      .find(btn => btn.textContent?.includes('Create data pool')) as HTMLButtonElement
+    await act(async () => {
+      createBtn.click()
+    })
+
+    const nameInput = section.querySelector('input') as HTMLInputElement
+    await act(async () => {
+      const setter = Object.getOwnPropertyDescriptor(HTMLInputElement.prototype, 'value')?.set
+      setter?.call(nameInput, 'Fresh accounts')
+      nameInput.dispatchEvent(new Event('input', { bubbles: true }))
+      nameInput.dispatchEvent(new Event('change', { bubbles: true }))
+    })
+
+    const leaveBtn = Array.from(container.querySelectorAll('button'))
+      .find(btn => btn.textContent?.trim() === 'Leave page') as HTMLButtonElement
+    await act(async () => {
+      leaveBtn.click()
+    })
+
+    expect(leave).not.toHaveBeenCalled()
+    expect(document.body.textContent).toContain('New data pool has unsaved changes')
+
+    const keepEditingBtn = Array.from(document.body.querySelectorAll<HTMLButtonElement>('button'))
+      .find(btn => btn.textContent?.trim() === 'Keep editing')!
+    await act(async () => {
+      keepEditingBtn.click()
+    })
+    expect(leave).not.toHaveBeenCalled()
+
+    await act(async () => {
+      leaveBtn.click()
+    })
+    expect(document.body.textContent).toContain('New data pool has unsaved changes')
+
+    const discardBtn = Array.from(document.body.querySelectorAll<HTMLButtonElement>('button'))
+      .find(btn => btn.textContent?.trim() === 'Discard changes')!
+    await act(async () => {
+      discardBtn.click()
+    })
+    expect(leave).toHaveBeenCalledOnce()
+    expect(nameInput.value).toBe('')
+  })
+
+  it('says there are no data pools yet and who can create one', async () => {
+    apiMock.listDataPools.mockResolvedValue({ data_pools: [] })
+
+    await act(async () => {
+      renderManager(root)
+    })
+    await flushPromises()
+    await flushPromises()
+
+    const creatorSection = container.querySelector('#settings-section-data-pools')
+    expect(creatorSection?.textContent).toContain('0 data pools')
+    expect(creatorSection?.textContent).toContain('No data pools yet.')
+    expect(creatorSection?.textContent).toContain('Create a data pool above, then add or import its rows.')
+
+    await act(async () => {
+      renderManager(root, { canManage: false })
+    })
+    await flushPromises()
+    await flushPromises()
+
+    const viewerSection = container.querySelector('#settings-section-data-pools')
+    expect(viewerSection?.textContent).toContain('No data pools yet.')
+    expect(viewerSection?.textContent).toContain('Editors and project admins can create data pools in this project.')
+
+    apiMock.listDataPools.mockResolvedValue({
+      data_pools: [{ id: 'pool-1', name: 'Accounts', columns: ['email'], row_count: 0, created_at: '', updated_at: '' }],
+    })
+    apiMock.getDataPool.mockResolvedValue({
+      data_pool: { id: 'pool-1', name: 'Accounts', columns: ['email'], rows: [], row_count: 0, total_rows: 0, created_at: '', updated_at: '' },
+    })
+    await act(async () => {
+      root.unmount()
+    })
+    root = createRoot(container)
+    await act(async () => {
+      renderManager(root)
+    })
+    await flushPromises()
+    await flushPromises()
+    expect(container.querySelector('#settings-section-data-pools')?.textContent).toContain('1 data pool')
   })
 })
 

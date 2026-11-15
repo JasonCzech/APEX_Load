@@ -18,6 +18,8 @@ import { hoverTooltip, type Tooltip } from '@codemirror/view'
 import type { SyntaxNode } from '@lezer/common'
 
 import { APEX_DSL_SEMANTIC_MAX_DOC_CHARS } from './apexDslSemanticHighlighting'
+import { dataSourceColumns } from './inlineDataCodec'
+import type { ScriptDataSource } from '../types/scripts'
 import {
   dslActionTypesForProtocol,
   dslSpecForActionType,
@@ -619,13 +621,15 @@ function describeBase(namespace: string, rest: string, trimmed: string, model: S
     case 'data': {
       const segments = rest.split('.')
       const sourceName = segments[0]
+      const normalizedSourceName = sourceName.trim().toLowerCase()
       const column = segments.slice(1).join('.')
-      const source = model.dataSources.find(dataSource => dataSource.name === sourceName)
+      const source = model.dataSources.find(dataSource => (dataSource.name || '').trim().toLowerCase() === normalizedSourceName)
       if (!source) {
         return { title: `data.${rest}`, detail: `Data source "${sourceName}" is not defined in this script.`, status: 'unknown' }
       }
-      if (column && Array.isArray(source.columns) && source.columns.length > 0 && !source.columns.includes(column)) {
-        return { title: `data.${rest}`, detail: `Column "${column}" is not in data source "${sourceName}" (${source.columns.join(', ')}).`, status: 'unknown' }
+      const columns = dataSourceColumns(source as ScriptDataSource).filter(Boolean)
+      if (column && columns.length > 0 && !columns.includes(column)) {
+        return { title: `data.${rest}`, detail: `Column "${column}" is not in data source "${sourceName}" (${columns.join(', ')}).`, status: 'unknown' }
       }
       return { title: `data.${rest}`, detail: `Data binding — source "${sourceName}"${source.type ? ` (${source.type})` : ''}${column ? `, column "${column}"` : ''}.`, status: 'known' }
     }

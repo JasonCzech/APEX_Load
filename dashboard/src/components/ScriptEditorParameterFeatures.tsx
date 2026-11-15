@@ -1,13 +1,25 @@
 import { ParameterValuePreview } from './ParameterValuePreview'
+import ParameterAllocationPreview from './ParameterAllocationPreview'
 import ParameterRenameInput from './ParameterRenameInput'
-import { parameterUsages } from './parameterIntegrity'
+import { dataSourceColumns, hasHeaderRow, isDelimitedDataSource } from './inlineDataCodec'
+import { parameterRemovalImpact, parameterUsages } from './parameterIntegrity'
+import { confirmAction } from './ux/confirmAction'
+import EmptyState from './ux/EmptyState'
 import { buildDslDocument, lineRangeForTargetPath } from './dslJsonPointers'
 import { parameterUsageActionName } from './scriptSidebarModel'
 import { ParameterDatasetWorkspace } from './ParameterDatasetWorkspace'
+import {
+  buildDataWorkspaceNav,
+  filterDataWorkspaceNav,
+  resolveDataWorkspaceSelection,
+  type DataWorkspaceNavItem,
+  type DataWorkspaceSection,
+} from './dataWorkspaceModel'
+import type { DataAliasUsage } from './scriptDataUsageModel'
 import TabList from './ux/TabList'
 import DialogLayer from './ux/DialogLayer'
 import { handleTabKey } from './tabKeyboard'
-import { Fragment, useEffect, useMemo, useRef, useState, type MouseEvent as ReactMouseEvent, type ReactNode } from 'react'
+import { useEffect, useMemo, useRef, useState, type Dispatch, type ReactNode, type SetStateAction } from 'react'
 import { useModalDialog } from '../hooks/useModalDialog'
 import type {
   ScriptDefinition,
@@ -17,10 +29,8 @@ import type {
 import { dialogBackdropProps } from './dialogBackdropProps'
 import {
   EMPTY_DATA_SOURCE,
-  EMPTY_PARAMETER,
   countUniqueColumnValues,
   ensureUniqueParameterName,
-  inferDelimiter,
   parseInlineData,
   sanitizeVarName,
   summarizeInlineData,
@@ -28,11 +38,18 @@ import {
   type JsonStringOccurrence,
 } from './scriptEditorUtils'
 import {
-  applyParameterTypeDefaults,
-  CUSTOM_PARAMETER_FORMAT_VALUE,
-  parameterFormatForType,
-  parameterFormatPresetsForType,
-} from './scriptParameterFormat'
+  PARAMETER_CHOICE_DEFINITIONS,
+  type ParameterChoiceField,
+  type ParameterChoiceOption,
+} from './parameterChoiceCopy'
+import ParameterForm, { type ParameterPatch } from './ParameterForm'
+import type { DataGridPaste } from './ux/DataRowGrid'
+import {
+  parameterTypeMeta,
+  pruneParameterForType,
+  useDslParameterCatalog,
+} from './dslParameterCatalog'
+import { applyParameterTypeDefaults } from './scriptParameterFormat'
 import type {
   ActionEditorParameterDraft,
   DataSourceHistory,
@@ -45,16 +62,16 @@ import {
 } from './scriptEditorImportModel'
 import {
   formatDataSourceColumnLabel,
-  getDataSourceDelimiterChoice,
-  getDataSourceDelimiterValue,
   getParameterDataColumnIndexes,
   getSameLineParameterOptions,
-  getSameLineParameterSelectOptions,
-  type DataSourceDelimiterChoice,
-  type ParameterSameLineOption,
+  hasUnreviewedRawDraft,
   type ParameterSourceMergeSummary,
+  pruneDatasetRawDrafts,
+  rawDraftKey,
 } from './scriptEditorParameterDataModel'
-import { ParameterDataEditor } from './ScriptEditorParameterDataSources'
+
+export type ParameterDetailTab = 'info' | 'data' | 'usage'
+import { ParameterDataEditor, type DatasetRawDraft } from './ScriptEditorParameterDataSources'
 import { useEditorDialogRef } from './useEditorDialogRef'
 
 type ScriptData = ScriptDefinition
@@ -131,7 +148,23 @@ export interface CreateParameterRequest {
 }
 
 export interface ParameterDataDialogProps {
+  section?: DataWorkspaceSection
+  onSectionChange?: (section: DataWorkspaceSection) => void
+  selectedSharedAlias?: string | null
+  onSelectSharedAlias?: (alias: string | null) => void
+  sharedUsage?: DataAliasUsage[]
+  dataUsage?: DataAliasUsage[]
+  unboundAliases?: ReadonlySet<string>
+  mismatchAliases?: ReadonlySet<string>
+  /** Detail for the selected shared alias; the dialog only chooses which alias. */
+  sharedDetail?: ((alias: string) => ReactNode) | null
+  onMoveDatasetToPool?: (index: number) => void
+  moveDatasetBlocker?: (index: number) => string
   onAddDataset?: () => void
+  /** Deletes the named parameter. The dialog confirms first when it is referenced. */
+  onRemoveParameter?: (name: string, index?: number) => void
+  /** Deletes the named dataset. The dialog confirms first when it is referenced. */
+  onRemoveDataSource?: (name: string) => void
   onCreateParameter?: (request: CreateParameterRequest) => void
   onScanAutoParameters?: () => void
   onDeepScan?: () => void
@@ -165,8 +198,9 @@ export interface ParameterDataDialogProps {
   onRemoveDataRow: (idx: number, rowIdx: number) => void
   onToggleDataEditorMode: (idx: number) => void
   onUndoDataSource: (idx: number) => void
-  onUpdateDataCell: (idx: number, rowIdx: number, colIdx: number, value: string) => void
-  onUpdateDataColumnName: (idx: number, colIdx: number, value: string) => void
+  onUpdateDataCell: (idx: number, rowIdx: number, colIdx: number, value: string) => Promise<boolean | string | void> | boolean | string | void
+  onUpdateDataColumnName: (idx: number, colIdx: number, value: string) => Promise<boolean | string | void> | boolean | string | void
+  onPasteDataCells?: (idx: number, paste: DataGridPaste) => Promise<boolean | string | void> | boolean | string | void
   onUpdateDataSource: (idx: number, field: keyof DataSourceConfig, value: unknown, trackHistory?: boolean) => void
   onUpdateParameter: (idx: number, field: keyof ParameterConfig, value: unknown) => void
   onUpdateParameterDraftName: (value: string) => void
@@ -178,10 +212,43 @@ export interface ParameterDataDialogProps {
   selectedParameterIdx: number | null
   script: ScriptData
   variant?: 'modal' | 'document'
+  /** Show the saved draft without any way to change it (Debug). */
+  readOnly?: boolean
+  rawDrafts?: Record<string, DatasetRawDraft>
+  onRawDraftsChange?: Dispatch<SetStateAction<Record<string, DatasetRawDraft>>>
+  detailTab?: ParameterDetailTab
+  onDetailTabChange?: (tab: ParameterDetailTab) => void
+}
+
+function DataWorkspaceNavButton({
+  item,
+  current,
+  onClick,
+}: {
+  item: DataWorkspaceNavItem
+  current: boolean
+  onClick: () => void
+}) {
+  const badges = item.badges ?? (item.badge ? [item.badge] : [])
+  return (
+    <button type="button" aria-current={current ? 'true' : undefined} onClick={onClick}>
+      <strong>{item.label}</strong>
+      <small>{item.subtitle}</small>
+      {badges.map(badge => <small key={badge} role="status">{badge}</small>)}
+    </button>
+  )
 }
 
 export function ParameterDataDialog(props: ParameterDataDialogProps) {
   const {
+  section: controlledSection,
+  onSectionChange,
+  selectedSharedAlias: controlledSharedAlias,
+  onSelectSharedAlias,
+  sharedUsage = [],
+  unboundAliases,
+  mismatchAliases,
+  sharedDetail = null,
   dataEditorMode,
   dataSourceHistory,
   onAddDataColumn,
@@ -208,6 +275,7 @@ export function ParameterDataDialog(props: ParameterDataDialogProps) {
   onUndoDataSource,
   onUpdateDataCell,
   onUpdateDataColumnName,
+  onPasteDataCells,
   onUpdateDataSource,
   onUpdateParameter,
   onUpdateParameterDraftName,
@@ -219,16 +287,57 @@ export function ParameterDataDialog(props: ParameterDataDialogProps) {
   selectedParameterIdx,
   script,
   variant = 'modal',
+  readOnly = false,
+  rawDrafts: controlledRawDrafts,
+  onRawDraftsChange,
+  detailTab: controlledDetailTab,
+  onDetailTabChange,
 } = props
   const [showAddParameterDialog, setShowAddParameterDialog] = useState(false)
-  const [workspaceView, setWorkspaceView] = useState<'parameters' | 'datasets'>('parameters')
+  const [internalSection, setInternalSection] = useState<DataWorkspaceSection>('parameters')
+  const [internalSharedAlias, setInternalSharedAlias] = useState<string | null>(null)
+  const [userChoseSection, setUserChoseSection] = useState(false)
   const [parameterSearch, setParameterSearch] = useState('')
+  const [internalRawDrafts, setInternalRawDrafts] = useState<Record<string, DatasetRawDraft>>({})
+  const rawDrafts = controlledRawDrafts ?? internalRawDrafts
+  const setRawDrafts = onRawDraftsChange ?? setInternalRawDrafts
+  const activeSection = controlledSection ?? internalSection
+  const setActiveSection = (next: DataWorkspaceSection, explicit = true) => {
+    if (explicit) setUserChoseSection(true)
+    if (onSectionChange) onSectionChange(next)
+    else setInternalSection(next)
+  }
+  const activeSharedAlias = controlledSharedAlias !== undefined ? controlledSharedAlias : internalSharedAlias
+  const setActiveSharedAlias = (alias: string | null) => {
+    if (onSelectSharedAlias) onSelectSharedAlias(alias)
+    else setInternalSharedAlias(alias)
+  }
   const dialogRef = useRef<HTMLDivElement | null>(null)
   useModalDialog({
     dialogRef,
     enabled: variant !== 'document',
     onClose,
   })
+  const latestProps = useRef(props)
+  latestProps.current = props
+  const plural = (count: number, word: string) => `${count} ${word}${count === 1 ? '' : 's'}`
+  const requestRemoveParameter = async (name: string, index?: number) => {
+    const duplicateExists = (script.parameters || []).some((parameter, otherIndex) =>
+      otherIndex !== index && normalizeParameterDataLookup(parameter.name) === normalizeParameterDataLookup(name),
+    )
+    if (!duplicateExists) {
+      const impact = parameterRemovalImpact(script, name)
+      if (impact.stepPaths.length > 0 || impact.sameRowParameters.length > 0) {
+        const used = [
+          impact.stepPaths.length ? `${plural(impact.stepPaths.length, 'step field')} (${impact.stepPaths.slice(0, 3).join(', ')}${impact.stepPaths.length > 3 ? ', …' : ''})` : '',
+          impact.sameRowParameters.length ? `the same-row setting of ${impact.sameRowParameters.join(', ')}` : '',
+        ].filter(Boolean).join(' and ')
+        const accepted = await confirmAction(`"${name}" is used by ${used}. Those references will stop resolving until you fix them. Undo structural edit restores the parameter.`, { title: 'Delete parameter?', confirmLabel: 'Delete parameter', destructive: true })
+        if (!accepted) return
+      }
+    }
+    latestProps.current.onRemoveParameter?.(name, index)
+  }
   const selectedParameter = selectedParameterIdx !== null ? script.parameters?.[selectedParameterIdx] || null : null
   const previousSelectedSourceRef = useRef<{ index: number; source: string } | null>(null)
   const headerDetails = useMemo(
@@ -273,9 +382,59 @@ export function ParameterDataDialog(props: ParameterDataDialogProps) {
   }, [onSelectParameter, script.parameters, selectedParameterIdx])
 
   const openAddParameterModal = () => {
-    setWorkspaceView('parameters')
+    setActiveSection('parameters')
     setShowAddParameterDialog(true)
   }
+
+  const setRawDraftsRef = useRef(setRawDrafts)
+  setRawDraftsRef.current = setRawDrafts
+
+  useEffect(() => {
+    setRawDraftsRef.current(current => pruneDatasetRawDrafts(current, script.data_sources))
+  }, [script.data_sources])
+
+  const unreviewedRawDatasets = useMemo(() => {
+    const sources = script.data_sources || []
+    const dirty = new Set<number>()
+    sources.forEach((source, idx) => {
+      if (hasUnreviewedRawDraft(source, rawDrafts)) dirty.add(idx)
+    })
+    return dirty
+  }, [rawDrafts, script.data_sources])
+
+  const updateRawDraftForSource = (sourceName: string, next: DatasetRawDraft | null) => {
+    const key = rawDraftKey(sourceName)
+    if (!key) return
+    setRawDrafts(current => {
+      if (!next || next.value === next.base) {
+        if (!(key in current)) return current
+        const copy = { ...current }
+        delete copy[key]
+        return copy
+      }
+      return { ...current, [key]: next }
+    })
+  }
+
+  const nav = useMemo(
+    () => buildDataWorkspaceNav({ script, sharedUsage, unreviewedRawDatasets, unboundAliases, mismatchAliases }),
+    [mismatchAliases, script, sharedUsage, unreviewedRawDatasets, unboundAliases],
+  )
+  const shown = useMemo(() => filterDataWorkspaceNav(nav, parameterSearch), [nav, parameterSearch])
+  const selection = useMemo(
+    () => resolveDataWorkspaceSelection(
+      {
+        section: activeSection,
+        parameterIndex: selectedParameterIdx,
+        datasetIndex: openDataEditor,
+        sharedAlias: activeSharedAlias,
+      },
+      nav,
+      { preferNonEmpty: activeSection === 'parameters' && !userChoseSection },
+    ),
+    [activeSection, activeSharedAlias, nav, openDataEditor, selectedParameterIdx, userChoseSection],
+  )
+  const selectedSourceIndexForParameter = findDataSourceIndexByName(script.data_sources, selectedParameter?.data_source)
 
   const dialog = (
       <div
@@ -283,33 +442,75 @@ export function ParameterDataDialog(props: ParameterDataDialogProps) {
         className={`editor-dialog parameter-data-dialog ${variant === 'document' ? 'parameter-data-document' : ''}`}
         role={variant === 'document' ? 'region' : 'dialog'}
         aria-modal={variant === 'document' ? undefined : true}
-        aria-label="Parameters"
+        aria-label="Data and parameters"
       >
         <div className="parameter-workspace-toolbar">
-          <div><h3>Parameters &amp; datasets</h3><p>Define values, allocate rows, and inspect where each parameter is used.</p></div>
+          <div><h3>Data and parameters</h3><p>Define parameters, edit this script&apos;s datasets, and see the shared data its scenarios supply.</p></div>
           <div className="parameter-workspace-actions">
-            <button type="button" className="btn btn-sm btn-secondary" aria-pressed={workspaceView === 'parameters'} onClick={() => setWorkspaceView('parameters')}>Parameters</button>
-            <button type="button" className="btn btn-sm btn-secondary" aria-pressed={workspaceView === 'datasets'} onClick={() => setWorkspaceView('datasets')}>Datasets</button>
-            <button type="button" className="btn btn-sm btn-secondary" disabled={!props.canUndoStructure} onClick={props.onUndoStructure}>Undo structural edit</button>
-            <button type="button" className="btn btn-sm btn-primary" onClick={openAddParameterModal}>+ Add Parameter</button>
+            <button type="button" className="btn btn-sm btn-secondary" disabled={readOnly || !props.canUndoStructure} onClick={props.onUndoStructure}>Undo structural edit</button>
+            <button type="button" className="btn btn-sm btn-primary" disabled={readOnly} onClick={openAddParameterModal}>+ Add parameter</button>
+            {props.onAddDataset && (
+              <button type="button" className="btn btn-sm btn-secondary" disabled={readOnly} onClick={() => { props.onAddDataset!(); setActiveSection('datasets') }}>
+                Add dataset
+              </button>
+            )}
+            {props.onMergeSources && <button type="button" className="btn btn-sm btn-secondary" disabled={readOnly || !props.mergeSummary?.canMerge} onClick={props.onMergeSources}>Merge compatible sources</button>}
             {props.toolbarActions}
           </div>
         </div>
-        {workspaceView === 'datasets' ? <ParameterDatasetWorkspace {...props} onShowParameter={index => { onSelectParameter(index); setWorkspaceView('parameters') }} /> : <div className="parameter-workspace-layout">
-          <nav className="parameter-workspace-nav" aria-label="Parameter selection">
-            <label>Find parameter<input type="search" autoComplete="off" value={parameterSearch} onChange={event => setParameterSearch(event.target.value)} /></label>
-            {(script.parameters || []).map((parameter, index) => ({ parameter, index })).filter(({ parameter }) => `${parameter.name} ${parameter.type} ${parameter.data_source || ''}`.toLowerCase().includes(parameterSearch.toLowerCase())).map(({ parameter, index }) => (
-              <button type="button" aria-current={index === selectedParameterIdx ? 'true' : undefined} key={index} onClick={() => {
-                onSelectParameter(index)
-                onSelectDataSource(findDataSourceIndexByName(script.data_sources, parameter.data_source))
-              }}>
-                <strong>{parameter.name}</strong><small>{parameter.type} · {parameterUsages(script, parameter.name).length} references</small>
-                <small>{parameter.data_source || 'Generated / inline value'}</small>{parameter.data_source && findDataSourceIndexByName(script.data_sources, parameter.data_source) === null && <small role="status">Missing dataset</small>}
-              </button>
-            ))}
-            {!(script.parameters || []).some(parameter => `${parameter.name} ${parameter.type} ${parameter.data_source || ''}`.toLowerCase().includes(parameterSearch.toLowerCase())) && <p>No matching parameters.</p>}
-          </nav>
+        <div className="parameter-workspace-layout">
+          <div className="parameter-workspace-nav">
+            <label>Find by name<input type="search" autoComplete="off" value={parameterSearch} onChange={event => setParameterSearch(event.target.value)} /></label>
+            <nav aria-label="Parameter selection">
+              <h4>Parameters <span className="data-workspace-count">{nav.counts.parameters}</span></h4>
+              {shown.parameters.map(item => (
+                <DataWorkspaceNavButton
+                  key={item.key}
+                  item={item}
+                  current={selection.section === 'parameters' && selection.parameterIndex === item.index}
+                  onClick={() => {
+                    setActiveSection('parameters')
+                    onSelectParameter(item.index!)
+                    onSelectDataSource(findDataSourceIndexByName(script.data_sources, script.parameters?.[item.index!]?.data_source))
+                  }}
+                />
+              ))}
+              {nav.parameters.length === 0 ? <p>No parameters yet.</p> : shown.parameters.length === 0 && <p>No matching parameters.</p>}
+            </nav>
+            <nav aria-label="Dataset selection">
+              <h4>Datasets <span className="data-workspace-count">{nav.counts.datasets}</span></h4>
+              {shown.datasets.map(item => (
+                <DataWorkspaceNavButton
+                  key={item.key}
+                  item={item}
+                  current={selection.section === 'datasets' && selection.datasetIndex === item.index}
+                  onClick={() => {
+                    setActiveSection('datasets')
+                    onSelectDataSource(item.index!)
+                  }}
+                />
+              ))}
+              {nav.datasets.length === 0 ? <p>No datasets yet.</p> : shown.datasets.length === 0 && <p>No matching datasets.</p>}
+            </nav>
+            <nav aria-label="Shared data selection">
+              <h4>Shared data the script reads <span className="data-workspace-count">{nav.counts.shared}</span></h4>
+              {shown.shared.map(item => (
+                <DataWorkspaceNavButton
+                  key={item.key}
+                  item={item}
+                  current={selection.section === 'shared' && selection.sharedAlias === item.alias}
+                  onClick={() => {
+                    setActiveSection('shared')
+                    setActiveSharedAlias(item.alias ?? null)
+                  }}
+                />
+              ))}
+              {nav.shared.length === 0 ? <p>This script reads no shared data.</p> : shown.shared.length === 0 && <p>No matching shared data.</p>}
+            </nav>
+          </div>
           <div className="parameter-workspace-detail">
+            {selection.section === 'parameters' && (
+              <>
         <div className="editor-dialog-header">
           <div className="parameter-data-selected-heading">
             <h3 className="panel-title">
@@ -318,6 +519,11 @@ export function ParameterDataDialog(props: ParameterDataDialogProps) {
             </h3>
             <p className="editor-dialog-subtitle">{headerDetails.details.join(' · ')}</p>
           </div>
+          {selectedParameter && props.onRemoveParameter && (
+            <div className="parameter-dialog-actions">
+              <button type="button" className="btn btn-sm btn-danger" disabled={readOnly} onClick={() => void requestRemoveParameter(selectedParameter.name, selectedParameterIdx ?? undefined)}>Delete parameter</button>
+            </div>
+          )}
           {onClose && (
             <div className="parameter-dialog-actions">
               <button className="btn btn-sm btn-ghost" onClick={onClose}>Close</button>
@@ -325,7 +531,7 @@ export function ParameterDataDialog(props: ParameterDataDialogProps) {
           )}
         </div>
         <div className="editor-dialog-body">
-          {pendingParameterDraft && (
+          {!readOnly && pendingParameterDraft && (
             <ParameterDraftPanel
               draft={pendingParameterDraft}
               onApplyPendingParameterDraft={onApplyPendingParameterDraft}
@@ -335,7 +541,15 @@ export function ParameterDataDialog(props: ParameterDataDialogProps) {
             />
           )}
           <ParameterDataDetail
+            readOnly={readOnly}
+            detailTab={controlledDetailTab}
+            onDetailTabChange={onDetailTabChange}
             onInspectUsage={props.onInspectUsage}
+            onShowUsesInSource={props.onShowUsesInSource}
+            onOpenDataset={() => {
+              setActiveSection('datasets')
+              if (selectedSourceIndexForParameter !== null) onSelectDataSource(selectedSourceIndexForParameter)
+            }}
             dataEditorMode={dataEditorMode}
             dataSourceHistory={dataSourceHistory}
             onAddParameter={openAddParameterModal}
@@ -354,7 +568,10 @@ export function ParameterDataDialog(props: ParameterDataDialogProps) {
             onUndoDataSource={onUndoDataSource}
             onUpdateDataCell={onUpdateDataCell}
             onUpdateDataColumnName={onUpdateDataColumnName}
+            onPasteDataCells={onPasteDataCells}
             onUpdateDataSource={onUpdateDataSource}
+            rawDrafts={rawDrafts}
+            onRawDraftChange={updateRawDraftForSource}
             onUpdateParameter={(field, value) => {
               if (selectedParameterIdx === null) return
               onUpdateParameter(selectedParameterIdx, field, value)
@@ -367,8 +584,46 @@ export function ParameterDataDialog(props: ParameterDataDialogProps) {
             script={script}
           />
         </div>
-        </div></div>}
-        {showAddParameterDialog && (
+              </>
+            )}
+            {selection.section === 'datasets' && (
+              selection.datasetIndex === null
+                ? (
+                  <EmptyState
+                    title="No datasets yet."
+                    hint="A dataset is a table of rows stored in this script."
+                    action={props.onAddDataset && <button type="button" className="btn btn-sm btn-primary" disabled={readOnly} onClick={props.onAddDataset}>Add dataset</button>}
+                  />
+                )
+                : (
+                  <ParameterDatasetWorkspace
+                    {...props}
+                    readOnly={readOnly}
+                    onPasteDataCells={onPasteDataCells}
+                    rawDrafts={rawDrafts}
+                    onRawDraftChange={updateRawDraftForSource}
+                    index={selection.datasetIndex}
+                    onShowParameter={index => {
+                      setActiveSection('parameters')
+                      onSelectParameter(index)
+                      onSelectDataSource(findDataSourceIndexByName(script.data_sources, script.parameters?.[index]?.data_source))
+                    }}
+                  />
+                )
+            )}
+            {selection.section === 'shared' && (
+              !selection.sharedAlias || !sharedDetail
+                ? (
+                  <EmptyState
+                    title="No shared data yet."
+                    hint="Steps that read {{data.alias.column}} from a name this script does not hold, and table steps, appear here."
+                  />
+                )
+                : sharedDetail(selection.sharedAlias)
+            )}
+          </div>
+        </div>
+        {!readOnly && showAddParameterDialog && (
           <AddParameterDialog
             canDeepScan={canDeepScan}
             deepScanning={deepScanning}
@@ -420,13 +675,17 @@ function AddParameterDialog({
   script,
 }: AddParameterDialogProps) {
   const dialogRef = useEditorDialogRef(onClose)
+  const { catalog } = useDslParameterCatalog()
   const existingParameters = useMemo(() => script.parameters || [], [script.parameters])
   const defaultParameterName = useMemo(
     () => ensureUniqueParameterName(`param_${existingParameters.length + 1}`, existingParameters),
     [existingParameters],
   )
   const [draft, setDraft] = useState<ParameterConfig>(() =>
-    applyParameterTypeDefaults({ ...EMPTY_PARAMETER, name: defaultParameterName, type: 'list' }, 'list'),
+    pruneParameterForType(
+      applyParameterTypeDefaults({ name: defaultParameterName, type: 'list' } as ParameterConfig, 'list'),
+      catalog,
+    ),
   )
   const [importedFileName, setImportedFileName] = useState('')
   const [importedSource, setImportedSource] = useState<DataSourceConfig | null>(null)
@@ -434,9 +693,7 @@ function AddParameterDialog({
 
   const parameterType = draft.type || 'list'
   const isDataBacked = parameterType === 'file' || parameterType === 'list'
-  const isGenerated = ['random_number', 'counter', 'current_iteration', 'vuser_id', 'random_string', 'uuid'].includes(parameterType)
-  const isTime = parameterType === 'date_time' || parameterType === 'timestamp' || parameterType === 'time'
-  const selectedTypeOption = PARAMETER_CHOICE_DEFINITIONS.type.options.find(option => option.value === parameterType)
+  const typeSummary = parameterTypeMeta(parameterType, catalog)?.summary
 
   const existingSources = useMemo(() => script.data_sources || [], [script.data_sources])
   const activeDataSource = useMemo(() => {
@@ -446,28 +703,40 @@ function AddParameterDialog({
     return index !== null ? existingSources[index] || null : null
   }, [draft.data_source, existingSources, importedSource])
 
-  const parsedSource = useMemo(
-    () => (activeDataSource ? parseInlineData(activeDataSource) : null),
-    [activeDataSource],
-  )
   const sourceSummary = useMemo(
     () => (activeDataSource ? summarizeInlineData(activeDataSource) : null),
     [activeDataSource],
   )
 
-  const updateDraftField = (field: keyof ParameterConfig, value: unknown) => {
-    setDraft(prev => ({ ...prev, [field]: value }))
-  }
-
   const handleTypeChange = (nextType: string) => {
     setDraft(prev => {
-      const next = applyParameterTypeDefaults({ ...prev, type: nextType }, nextType)
-      if (nextType !== 'file' && nextType !== 'list' && importedSource) {
-        return { ...next, data_source: undefined, column: undefined }
-      }
-      return next
+      const rowType = nextType === 'file' || nextType === 'list'
+      const importedColumns = importedSource ? dataSourceColumns(importedSource).filter(Boolean) : []
+      const base = {
+        name: prev.name,
+        type: nextType,
+        update: prev.update,
+        ...(rowType
+          ? {
+            data_source: prev.data_source || importedSource?.name,
+            column: prev.column || (importedSource ? (importedColumns[0] || '') : undefined),
+          }
+          : {}),
+      } as ParameterConfig
+      return pruneParameterForType(applyParameterTypeDefaults(base, nextType), catalog)
     })
   }
+
+  const applyDraftPatch = (patch: ParameterPatch) => setDraft(prev => {
+    const next: ParameterConfig = { ...prev, ...patch } as ParameterConfig
+    if ('data_source' in patch && typeof patch.data_source === 'string') {
+      const allSources = importedSource ? [...existingSources, importedSource] : existingSources
+      const index = findDataSourceIndexByName(allSources, patch.data_source)
+      const columns = index !== null && allSources[index] ? dataSourceColumns(allSources[index]).filter(Boolean) : []
+      if (columns.length && !columns.includes(next.column || '')) next.column = columns[0]
+    }
+    return next
+  })
 
   const handleFileChange = async (file: File | null) => {
     if (!file) return
@@ -494,19 +763,19 @@ function AddParameterDialog({
         first_row_header: true,
         inline_data: text,
       }
-      const parsed = parseInlineData(nextSource)
-      const firstColumn = parsed.columns[0] || ''
+      const columns = dataSourceColumns(nextSource).filter(Boolean)
+      const firstColumn = columns[0] || ''
       setImportedFileName(file.name)
       setImportedSource(nextSource)
       setFileError('')
       setDraft(prev => {
         const nextType = prev.type === 'file' || prev.type === 'list' ? prev.type : 'file'
-        return {
+        return pruneParameterForType({
           ...applyParameterTypeDefaults({ ...prev, type: nextType }, nextType),
           type: nextType,
           data_source: uniqueSourceName,
           column: firstColumn,
-        }
+        }, catalog)
       })
     } catch {
       setFileError('Failed to read parameter data file.')
@@ -519,8 +788,8 @@ function AddParameterDialog({
     setFileError('')
     setDraft(prev => ({
       ...prev,
-      data_source: '',
-      column: '',
+      data_source: undefined,
+      column: undefined,
     }))
   }
 
@@ -530,11 +799,11 @@ function AddParameterDialog({
       ...importedSource,
       first_row_header: firstRowHeader,
     }
-    const parsed = parseInlineData(nextSource)
+    const columns = dataSourceColumns(nextSource).filter(Boolean)
     setImportedSource(nextSource)
     setDraft(prev => ({
       ...prev,
-      column: parsed.columns.includes(prev.column || '') ? prev.column : (parsed.columns[0] || ''),
+      column: columns.includes(prev.column || '') ? prev.column : (columns[0] || ''),
     }))
   }
 
@@ -542,11 +811,11 @@ function AddParameterDialog({
 
   const handleSubmit = () => {
     onCreateParameter({
-      parameter: {
+      parameter: pruneParameterForType({
         ...draft,
         name: resolvedName,
         type: parameterType,
-      },
+      }, catalog),
       importedDataSource: isDataBacked ? importedSource : null,
     })
   }
@@ -573,16 +842,16 @@ function AddParameterDialog({
           <div className="editor-dialog-body add-parameter-dialog-body">
             <section className="parameter-info-group add-parameter-section">
               <div className="add-parameter-section-header">
-                <h4 className="parameter-info-group-title">Identity &amp; type</h4>
+                <h4 className="parameter-info-group-title">Identity and type</h4>
                 <span className="cell-mono">{`{{param.${resolvedName}}}`}</span>
               </div>
               <div className="parameter-settings-grid">
                 <label>
-                  <span>Parameter Name</span>
+                  <span>Parameter name</span>
                   <input
-                    aria-label="Parameter Name"
+                    aria-label="Parameter name"
                     value={draft.name}
-                    onChange={event => updateDraftField('name', sanitizeVarName(event.target.value))}
+                    onChange={event => setDraft(prev => ({ ...prev, name: sanitizeVarName(event.target.value) }))}
                     placeholder={defaultParameterName}
                   />
                 </label>
@@ -593,191 +862,86 @@ function AddParameterDialog({
                     value={parameterType}
                     onChange={event => handleTypeChange(event.target.value)}
                   >
-                    {PARAMETER_CHOICE_DEFINITIONS.type.options.map(option => (
-                      <option key={option.value} value={option.value}>{option.label}</option>
+                    {catalog.types.map(option => (
+                      <option key={option.type} value={option.type}>{option.label}</option>
                     ))}
                   </select>
                 </label>
               </div>
-              {selectedTypeOption && (
-                <p className="parameter-info-help">{selectedTypeOption.description}</p>
+              {typeSummary && (
+                <p className="parameter-info-help">{typeSummary}</p>
               )}
             </section>
 
-            <section className="parameter-info-group add-parameter-section">
-              <h4 className="parameter-info-group-title">Behavior</h4>
-              <div className="parameter-settings-grid">
-                <label>
-                  <span>Update Cadence</span>
-                  <select
-                    aria-label="Update Cadence"
-                    value={getParameterChoiceValue(draft, 'update')}
-                    onChange={event => updateDraftField('update', event.target.value)}
-                  >
-                    {PARAMETER_CHOICE_DEFINITIONS.update.options.map(option => (
-                      <option key={option.value} value={option.value}>{option.label}</option>
-                    ))}
-                  </select>
-                </label>
-                {isDataBacked && (
-                  <>
-                    <label>
-                      <span>Iteration Strategy</span>
-                      <select
-                        aria-label="Iteration Strategy"
-                        value={getParameterChoiceValue(draft, 'selection')}
-                        onChange={event => updateDraftField('selection', event.target.value)}
-                      >
-                        {PARAMETER_CHOICE_DEFINITIONS.selection.options.map(option => (
-                          <option key={option.value} value={option.value}>{option.label}</option>
-                        ))}
-                      </select>
-                    </label>
-                    <label>
-                      <span>On Exhaustion</span>
-                      <select
-                        aria-label="On Exhaustion"
-                        value={getParameterChoiceValue(draft, 'on_exhaustion')}
-                        onChange={event => updateDraftField('on_exhaustion', event.target.value)}
-                      >
-                        {PARAMETER_CHOICE_DEFINITIONS.on_exhaustion.options.map(option => (
-                          <option key={option.value} value={option.value}>{option.label}</option>
-                        ))}
-                      </select>
-                    </label>
-                  </>
-                )}
-              </div>
-            </section>
-
-            {(isDataBacked || parameterType === 'host') && (
+            {isDataBacked && (
               <section className="parameter-info-group add-parameter-section">
-                <h4 className="parameter-info-group-title">Data Mapping</h4>
-                {isDataBacked && (
-                  <>
-                    <div className="add-parameter-import-box">
-                      <label className="add-parameter-file-label">
-                        <span>Import Data File</span>
-                        <input
-                          type="file"
-                          aria-label="Import Data File"
-                          accept=".csv,.dat,.txt,text/csv,text/plain"
-                          onChange={event => {
-                            const file = event.target.files?.[0] || null
-                            void handleFileChange(file)
-                            event.target.value = ''
-                          }}
-                        />
-                      </label>
-                      {fileError && <p className="add-parameter-file-error" role="alert">{fileError}</p>}
-                      {importedSource && (
-                        <div className="add-parameter-import-summary">
-                          <div>
-                            <strong>{importedFileName || `${importedSource.name}.${importedSource.type}`}</strong>
-                            <small>
-                              Dataset <span className="cell-mono">{importedSource.name}</span>
-                              {sourceSummary ? ` · ${sourceSummary.rows} row${sourceSummary.rows === 1 ? '' : 's'} · ${sourceSummary.columns} column${sourceSummary.columns === 1 ? '' : 's'}` : ''}
-                            </small>
-                          </div>
-                          <div className="add-parameter-import-controls">
-                            <label className="checkbox-label compact">
-                              <input
-                                type="checkbox"
-                                checked={importedSource.first_row_header !== false}
-                                onChange={event => handleImportedHeaderToggle(event.target.checked)}
-                              />
-                              <span>First row is header</span>
-                            </label>
-                            <button type="button" className="btn btn-sm btn-ghost" onClick={handleClearImportedFile}>
-                              Clear file
-                            </button>
-                          </div>
-                        </div>
-                      )}
-                    </div>
-
-                    <div className="parameter-settings-grid">
-                      {!importedSource && (
-                        <label>
-                          <span>Data Source</span>
-                          {existingSources.length > 0 ? (
-                            <select
-                              aria-label="Data Source"
-                              value={draft.data_source || ''}
-                              onChange={event => {
-                                const nextSourceName = event.target.value
-                                const sourceIdx = findDataSourceIndexByName(existingSources, nextSourceName)
-                                const source = sourceIdx !== null ? existingSources[sourceIdx] : null
-                                const firstCol = source ? (parseInlineData(source).columns[0] || '') : ''
-                                setDraft(prev => ({
-                                  ...prev,
-                                  data_source: nextSourceName,
-                                  column: firstCol || prev.column,
-                                }))
-                              }}
-                            >
-                              <option value="">— Inline or select dataset —</option>
-                              {existingSources.map(source => (
-                                <option key={source.name} value={source.name}>{source.name}</option>
-                              ))}
-                            </select>
-                          ) : (
-                            <input
-                              aria-label="Data Source"
-                              value={draft.data_source || ''}
-                              onChange={event => updateDraftField('data_source', event.target.value)}
-                              placeholder="dataset_1"
-                            />
-                          )}
-                        </label>
-                      )}
-                      <label>
-                        <span>Column</span>
-                        {parsedSource && parsedSource.columns.length > 0 ? (
-                          <select
-                            aria-label="Column"
-                            value={draft.column || ''}
-                            onChange={event => updateDraftField('column', event.target.value)}
-                          >
-                            <option value="">— Select column —</option>
-                            {parsedSource.columns.map(col => (
-                              <option key={col} value={col}>{col}</option>
-                            ))}
-                          </select>
-                        ) : (
+                <h4 className="parameter-info-group-title">Data file</h4>
+                <div className="add-parameter-import-box">
+                  <label className="add-parameter-file-label">
+                    <span>Import data file</span>
+                    <input
+                      type="file"
+                      aria-label="Import data file"
+                      accept=".csv,.dat,.txt,text/csv,text/plain"
+                      onChange={event => {
+                        const file = event.target.files?.[0] || null
+                        void handleFileChange(file)
+                        event.target.value = ''
+                      }}
+                    />
+                  </label>
+                  {fileError && <p className="add-parameter-file-error" role="alert">{fileError}</p>}
+                  {importedSource && (
+                    <div className="add-parameter-import-summary">
+                      <div>
+                        <strong>{importedFileName || `${importedSource.name}.${importedSource.type}`}</strong>
+                        <small>
+                          Dataset <span className="cell-mono">{importedSource.name}</span>
+                          {sourceSummary ? ` · ${sourceSummary.rows} row${sourceSummary.rows === 1 ? '' : 's'} · ${sourceSummary.columns} column${sourceSummary.columns === 1 ? '' : 's'}` : ''}
+                        </small>
+                      </div>
+                      <div className="add-parameter-import-controls">
+                        <label className="checkbox-label compact">
                           <input
-                            aria-label="Column"
-                            value={draft.column || ''}
-                            onChange={event => updateDraftField('column', event.target.value)}
-                            placeholder="column name"
+                            type="checkbox"
+                            checked={hasHeaderRow(importedSource)}
+                            onChange={event => handleImportedHeaderToggle(event.target.checked)}
                           />
-                        )}
-                      </label>
+                          <span>First row is header</span>
+                        </label>
+                        <button type="button" className="btn btn-sm btn-ghost" onClick={handleClearImportedFile}>
+                          Clear file
+                        </button>
+                      </div>
                     </div>
-                  </>
-                )}
-                {(parameterType === 'list' || parameterType === 'host') && !importedSource && (
-                  <div className="parameter-settings-grid">
-                    <label className="parameter-settings-wide">
-                      <span>{parameterType === 'host' ? 'Host Overrides' : 'Inline Values'}</span>
-                      <textarea
-                        aria-label={parameterType === 'host' ? 'Host Overrides' : 'Inline Values'}
-                        value={(draft.values || []).join('\n')}
-                        onChange={event => updateDraftField('values', parseParameterListInput(event.target.value))}
-                        placeholder={parameterType === 'host' ? 'host-a\nhost-b' : 'value1\nvalue2'}
-                      />
-                    </label>
-                  </div>
-                )}
+                  )}
+                </div>
               </section>
             )}
 
-            {(isGenerated || isTime) && (
-              <section className="parameter-info-group add-parameter-section">
-                <h4 className="parameter-info-group-title">Type Options</h4>
-                <ParameterTypeFields parameter={draft} onUpdate={updateDraftField} />
-              </section>
-            )}
+            <ParameterForm
+              mode="author"
+              groups={['selection', 'allocation', 'generation', 'format']}
+              parameter={{ ...draft, name: resolvedName, type: parameterType }}
+              catalog={catalog}
+              dataSources={importedSource ? [...existingSources, importedSource] : existingSources}
+              parameterNames={[]}
+              readOnlyFields={importedSource ? ['data_source'] : undefined}
+              onChange={applyDraftPatch}
+            />
+
+            <ParameterValuePreview
+              key={`${resolvedName}:${parameterType}`}
+              name={resolvedName}
+              script={{
+                ...script,
+                parameters: [
+                  ...existingParameters,
+                  pruneParameterForType({ ...draft, name: resolvedName, type: parameterType }, catalog),
+                ],
+                data_sources: importedSource ? [...existingSources, importedSource] : existingSources,
+              }}
+            />
 
             {(onScanAutoParameters || (canDeepScan && onDeepScan)) && (
               <section className="parameter-info-group add-parameter-section add-parameter-scan-section">
@@ -798,7 +962,7 @@ function AddParameterDialog({
                       }}
                       title="Quick scan for hardcoded values to externalize"
                     >
-                      Auto Params
+                      Auto params
                     </button>
                   )}
                   {canDeepScan && onDeepScan && (
@@ -812,7 +976,7 @@ function AddParameterDialog({
                       }}
                       title="Server scan of the saved script; also flags secrets"
                     >
-                      {deepScanning ? 'Scanning…' : 'Deep Scan'}
+                      {deepScanning ? 'Scanning…' : 'Deep scan'}
                     </button>
                   )}
                 </div>
@@ -821,7 +985,7 @@ function AddParameterDialog({
           </div>
           <div className="editor-dialog-footer add-parameter-dialog-footer">
             <button type="button" className="btn btn-sm btn-ghost" onClick={onClose}>Cancel</button>
-            <button type="button" className="btn btn-sm btn-primary" onClick={handleSubmit}>Create Parameter</button>
+            <button type="button" className="btn btn-sm btn-primary" onClick={handleSubmit}>Create parameter</button>
           </div>
         </div>
       </div>
@@ -831,6 +995,8 @@ function AddParameterDialog({
 
 interface ParameterDataDetailProps {
   onInspectUsage?: (path: string, parameterName?: string, line?: number) => void
+  onShowUsesInSource?: (name: string) => void
+  onOpenDataset?: () => void
   dataEditorMode: Record<number, 'grid' | 'raw'>
   dataSourceHistory: Record<number, DataSourceHistory>
   onAddDataColumn: (idx: number) => void
@@ -847,17 +1013,25 @@ interface ParameterDataDetailProps {
   onRemoveDataRow: (idx: number, rowIdx: number) => void
   onToggleDataEditorMode: (idx: number) => void
   onUndoDataSource: (idx: number) => void
-  onUpdateDataCell: (idx: number, rowIdx: number, colIdx: number, value: string) => void
-  onUpdateDataColumnName: (idx: number, colIdx: number, value: string) => void
+  onUpdateDataCell: (idx: number, rowIdx: number, colIdx: number, value: string) => Promise<boolean | string | void> | boolean | string | void
+  onUpdateDataColumnName: (idx: number, colIdx: number, value: string) => Promise<boolean | string | void> | boolean | string | void
+  onPasteDataCells?: (idx: number, paste: DataGridPaste) => Promise<boolean | string | void> | boolean | string | void
+  rawDrafts?: Record<string, DatasetRawDraft>
+  onRawDraftChange?: (sourceName: string, draft: DatasetRawDraft | null) => void
   onUpdateDataSource: (idx: number, field: keyof DataSourceConfig, value: unknown, trackHistory?: boolean) => void
   onUpdateParameter: (field: keyof ParameterConfig, value: unknown) => void
   script: ScriptData
   selectedParameter: ParameterConfig | null
   selectedParameterIdx: number | null
+  readOnly?: boolean
+  detailTab?: ParameterDetailTab
+  onDetailTabChange?: (tab: ParameterDetailTab) => void
 }
 
 function ParameterDataDetail({
   onInspectUsage,
+  onShowUsesInSource,
+  onOpenDataset,
   dataEditorMode,
   dataSourceHistory,
   onAddDataColumn,
@@ -876,20 +1050,28 @@ function ParameterDataDetail({
   onUndoDataSource,
   onUpdateDataCell,
   onUpdateDataColumnName,
+  onPasteDataCells,
+  rawDrafts,
+  onRawDraftChange,
   onUpdateDataSource,
   onUpdateParameter,
   script,
   selectedParameter,
   selectedParameterIdx,
+  readOnly = false,
+  detailTab: controlledDetailTab,
+  onDetailTabChange,
 }: ParameterDataDetailProps) {
-  const [detailTab, setDetailTab] = useState<'info' | 'data' | 'usage'>('info')
+  const [internalDetailTab, setInternalDetailTab] = useState<ParameterDetailTab>('info')
+  const detailTab = controlledDetailTab ?? internalDetailTab
+  const setDetailTab = onDetailTabChange ?? setInternalDetailTab
   if (!selectedParameter || selectedParameterIdx === null) {
     return (
       <div className="parameter-detail-panel empty">
         <div className="parameter-empty-state">
           Select a parameter from the Parameters sidebar, or add one to start configuring runtime data.
         </div>
-        <button type="button" className="btn btn-sm btn-primary" onClick={onAddParameter}>+ Add Parameter</button>
+        <button type="button" className="btn btn-sm btn-primary" disabled={readOnly} onClick={onAddParameter}>+ Add parameter</button>
       </div>
     )
   }
@@ -913,21 +1095,24 @@ function ParameterDataDetail({
     if (hasInlineListValues) {
       return (
         <div className="parameter-empty-state">
-          {parameterName} uses inline list values. Edit those values in the Data Mapping section above.
+          {parameterName} uses inline list values. Edit those values in the Data mapping section above.
         </div>
       )
     }
     if (!selectedParameter.data_source?.trim()) {
       return (
         <div className="parameter-empty-state">
-          {parameterName} is not mapped to a data source yet. Set Data Source and Column above to display file data.
+          {parameterName} is not mapped to a data source yet. Set Data source and Column above to display file data.
         </div>
       )
+    }
+    if (selectedSource && !isDelimitedDataSource(selectedSource)) {
+      return <div className="parameter-empty-state">{selectedSource.type.toUpperCase()} data is read-only here. Edit this data source in the DSL tab.</div>
     }
     if (!selectedSource || selectedSourceIndex === null || !selectedParsed || !selectedSourceSummary) {
       return (
         <div className="parameter-empty-state">
-          The mapped data source for {parameterName} could not be found. Update the Data Source field above.
+          The mapped data source for {parameterName} could not be found. Update the Data source field above.
         </div>
       )
     }
@@ -948,8 +1133,14 @@ function ParameterDataDetail({
 
     return (
       <div className="parameter-data-selected-view">
-        <p className="parameter-scope-note">Shared dataset: {selectedSource.name}. Edits affect {(script.parameters || []).filter(parameter => normalizeParameterDataLookup(parameter.data_source) === normalizeParameterDataLookup(selectedSource.name)).length} parameters. Selected column: <strong>{selectedParameter.column}</strong>. Open Datasets for a wider view.</p>
+        <p className="parameter-scope-note">
+          Shared dataset: {selectedSource.name}. Edits affect {(script.parameters || []).filter(parameter => normalizeParameterDataLookup(parameter.data_source) === normalizeParameterDataLookup(selectedSource.name)).length} parameters. Selected column: <strong>{selectedParameter.column}</strong>.{' '}
+          {onOpenDataset && (
+            <button type="button" className="link-button" onClick={onOpenDataset}>Open the dataset</button>
+          )}
+        </p>
         <ParameterDataEditor
+          readOnly={readOnly}
           dataEditorMode={dataEditorMode[selectedSourceIndex] || 'grid'}
           history={dataSourceHistory[selectedSourceIndex]}
           index={selectedSourceIndex}
@@ -969,7 +1160,10 @@ function ParameterDataDetail({
           onUndoDataSource={onUndoDataSource}
           onUpdateDataCell={onUpdateDataCell}
           onUpdateDataColumnName={onUpdateDataColumnName}
+          onPasteDataCells={onPasteDataCells}
           onUpdateDataSource={onUpdateDataSource}
+          rawDraft={rawDrafts?.[rawDraftKey(selectedSource.name)] ?? null}
+          onRawDraftChange={next => onRawDraftChange?.(selectedSource.name, next)}
           parsed={selectedParsed}
           highlightedColumnIndexes={selectedColumnIndexes}
           selectedParameterName={parameterName}
@@ -1019,6 +1213,11 @@ function ParameterDataDetail({
         return (
           <section role="tabpanel" aria-label="Parameter usage">
             <h4>Usage of <code>{`{{param.${parameterName}}}`}</code></h4>
+            {onShowUsesInSource && (
+              <button type="button" className="btn btn-sm btn-ghost" onClick={() => onShowUsesInSource(parameterName)}>
+                Show uses in DSL
+              </button>
+            )}
             {usages.length > 0 ? (
               <div className="parameter-usage-table-wrap">
                 <table className="parameter-usage-table" data-table-pagination="off">
@@ -1091,9 +1290,10 @@ function ParameterDataDetail({
       <section className="parameter-detail-info" aria-label="Parameter settings" role="tabpanel" hidden={activeTab !== 'info'}>
         <ParameterValuePreview key={selectedParameterIdx} script={script} name={parameterName} />
         <ParameterInfoPanel
+          readOnly={readOnly}
           columnIndexes={selectedColumnIndexes}
           dataSources={script.data_sources || []}
-          onUpdateDataSource={onUpdateDataSource}
+          onOpenDataset={onOpenDataset}
           onUpdateParameter={onUpdateParameter}
           parameter={selectedParameter}
           parameters={script.parameters || []}
@@ -1103,6 +1303,7 @@ function ParameterDataDetail({
           selectedSourceIndex={selectedSourceIndex}
           summary={selectedSourceSummary}
         />
+        <ParameterAllocationPreview key={`${selectedParameterIdx}:allocation`} script={script} parameter={selectedParameter} />
       </section>
       {isDataBacked && (
         <section className="parameter-detail-data" aria-label="Parameter data" role="tabpanel" hidden={activeTab !== 'data'}>
@@ -1116,352 +1317,102 @@ function ParameterDataDetail({
 interface ParameterInfoPanelProps {
   columnIndexes: number[]
   dataSources: DataSourceConfig[]
-  onUpdateDataSource: (idx: number, field: keyof DataSourceConfig, value: unknown, trackHistory?: boolean) => void
+  onOpenDataset?: () => void
   onUpdateParameter: (field: keyof ParameterConfig, value: unknown) => void
   parameter: ParameterConfig
-  parameters: ParameterConfig[]
+  parameters?: ParameterConfig[]
   parsed: { columns: string[]; rows: string[][] } | null
   selectedParameterIdx: number | null
   selectedSource: DataSourceConfig | null
   selectedSourceIndex: number | null
   summary: { rows: number; columns: number } | null
+  readOnly?: boolean
 }
 
 function ParameterInfoPanel({
   columnIndexes,
   dataSources,
-  onUpdateDataSource,
+  onOpenDataset,
   onUpdateParameter,
   parameter,
-  parameters,
+  parameters = [],
   parsed,
   selectedParameterIdx,
   selectedSource,
   selectedSourceIndex,
   summary,
+  readOnly = false,
 }: ParameterInfoPanelProps) {
-  const parameterName = parameter.name || 'Parameter'
+  const { catalog } = useDslParameterCatalog()
   const parameterType = parameter.type || 'list'
   const isDataBacked = parameterType === 'file' || parameterType === 'list'
-  const isGenerated = ['random_number', 'counter', 'current_iteration', 'vuser_id', 'random_string', 'uuid'].includes(parameterType)
-  const isTime = parameterType === 'date_time' || parameterType === 'timestamp' || parameterType === 'time'
-  const showsDataMapping = isDataBacked || parameterType === 'host'
-  const showsTypeOptions = isGenerated || isTime
-  const showsOutput = parameterType === 'counter' || parameterType === 'current_iteration' || parameterType === 'random_number' || parameter.seed !== undefined
   const hasSource = Boolean(selectedSource && selectedSourceIndex !== null)
+  const delimited = isDelimitedDataSource(selectedSource)
   const showsStats = isDataBacked && hasSource && Boolean(parsed && summary)
-  const statsUnavailable = Boolean(getExternalDataSourceReference(selectedSource))
+  const statsUnavailable = Boolean(getExternalDataSourceReference(selectedSource)) || !delimited
   const uniqueCount = parsed ? countUniqueColumnValues(parsed, columnIndexes) : 0
   const mappedColumnLabel = parsed && columnIndexes.length
     ? columnIndexes.map(idx => formatDataSourceColumnLabel(parsed.columns[idx], idx)).join(', ')
     : '—'
-
-  const dataSourceNames = (dataSources || []).map(ds => ds.name).filter(Boolean)
-  const currentDataSource = parameter.data_source || ''
-  const dataSourceOptions = currentDataSource && !dataSourceNames.includes(currentDataSource)
-    ? [currentDataSource, ...dataSourceNames]
-    : dataSourceNames
-  const columnNames = parsed?.columns || []
-  const currentColumn = parameter.column || ''
-  const columnOptions = currentColumn && !columnNames.includes(currentColumn)
-    ? [currentColumn, ...columnNames]
-    : columnNames
-  const sourceFileLabel = selectedSource?.path || selectedSource?.storage_ref || selectedSource?.staged_asset || selectedSource?.name || currentDataSource || '—'
+  const sourceFileLabel = selectedSource?.path || selectedSource?.storage_ref || selectedSource?.staged_asset || selectedSource?.name || parameter.data_source || '—'
   const sameLineOptions = getSameLineParameterOptions(parameters, selectedParameterIdx)
-  const sameLineSelectOptions = getSameLineParameterSelectOptions(parameter, sameLineOptions)
-  const selectionControlValue = getParameterSelectionControlValue(parameter)
-
-  const handleStrategyChange = (value: string) => {
-    if (value === SAME_ROW_SELECTION_VALUE) {
-      const nextSameLine = sameLineSelectOptions[0]?.value || ''
-      onUpdateParameter('same_line_as', nextSameLine || undefined)
-      return
-    }
-    if (parameter.same_line_as) onUpdateParameter('same_line_as', undefined)
-    onUpdateParameter('selection', value)
-  }
 
   return (
     <div className="parameter-info-panel">
-      <section className="parameter-info-group">
-        <h5 className="parameter-info-group-title">Identity</h5>
+      <ParameterForm
+        mode="author"
+        disabled={readOnly}
+        parameter={parameter}
+        catalog={catalog}
+        dataSources={dataSources}
+        parameterNames={sameLineOptions.map(option => option.value)}
+        columnsForSource={dataSourceColumns}
+        nameControl={<ParameterRenameInput key={parameter.name} name={parameter.name} disabled={readOnly} onRename={name => onUpdateParameter('name', name)} />}
+        onChange={patch => {
+          for (const [field, value] of Object.entries(patch)) {
+            onUpdateParameter(field as keyof ParameterConfig, value)
+          }
+        }}
+      />
+
+      <section className="parameter-info-group" aria-label="Reference">
+        <h5 className="parameter-info-group-title">Reference</h5>
         <table className="parameter-info-table">
           <tbody>
             <tr>
-              <th scope="row">Parameter Name</th>
-              <td><ParameterRenameInput key={parameter.name} name={parameter.name} onRename={name => onUpdateParameter('name', name)} /></td>
-            </tr>
-            <tr>
-              <th scope="row">Parameter Type</th>
-              <td>
-                <ParameterTypeReadonlyValue parameterName={parameterName} parameterType={parameterType} />
-              </td>
-            </tr>
-            <tr>
-              <th scope="row">Template Token</th>
+              <th scope="row">Template token</th>
               <td><span className="parameter-info-readonly cell-mono">{parameter.name ? `{{param.${parameter.name}}}` : 'Name this parameter to generate a template token'}</span></td>
             </tr>
-          </tbody>
-        </table>
-      </section>
-
-      <section className="parameter-info-group">
-        <h5 className="parameter-info-group-title">Behavior</h5>
-        <table className="parameter-info-table">
-          <tbody>
-            <tr>
-              <th scope="row">Update Cadence</th>
-              <td>
-                <select aria-label={`Update Cadence for ${parameterName}`} value={getParameterChoiceValue(parameter, 'update')} onChange={event => onUpdateParameter('update', event.target.value)}>
-                  {PARAMETER_CHOICE_DEFINITIONS.update.options.map(option => (
-                    <option key={option.value} value={option.value}>{option.label}</option>
-                  ))}
-                </select>
-                <p className="parameter-info-help">{PARAMETER_CHOICE_DEFINITIONS.update.options.find(option => option.value === getParameterChoiceValue(parameter, 'update'))?.description}</p>
-              </td>
-            </tr>
             {isDataBacked && (
-              <>
-                <tr>
-                  <th scope="row">Iteration Strategy</th>
-                  <td>
-                    <select aria-label={`Iteration Strategy for ${parameterName}`} value={selectionControlValue} onChange={event => handleStrategyChange(event.target.value)}>
-                      {getParameterSelectionOptions(true).map(option => (
-                        <option
-                          disabled={option.value === SAME_ROW_SELECTION_VALUE && sameLineSelectOptions.length === 0}
-                          key={option.value}
-                          value={option.value}
-                        >
-                          {option.label}
-                        </option>
-                      ))}
-                    </select>
-                  </td>
-                </tr>
-                {selectionControlValue === SAME_ROW_SELECTION_VALUE && (
-                  <tr>
-                    <th scope="row">Same Row As</th>
-                    <td>
-                      <select
-                        aria-label={`Same Row As for ${parameterName}`}
-                        disabled={sameLineSelectOptions.length === 0}
-                        value={parameter.same_line_as || ''}
-                        onChange={event => onUpdateParameter('same_line_as', event.target.value || undefined)}
-                      >
-                        {sameLineSelectOptions.length === 0 ? (
-                          <option value="">No compatible parameters</option>
-                        ) : (
-                          sameLineSelectOptions.map(option => (
-                            <option key={option.value} value={option.value}>{option.label}</option>
-                          ))
-                        )}
-                      </select>
-                      {sameLineSelectOptions.length === 0 && (
-                        <p className="parameter-info-help">Add another file or list parameter mapped to this data source to link row selection.</p>
-                      )}
-                    </td>
-                  </tr>
-                )}
-                <tr>
-                  <th scope="row">On Exhaustion</th>
-                  <td>
-                    <select aria-label={`On Exhaustion for ${parameterName}`} value={getParameterChoiceValue(parameter, 'on_exhaustion')} onChange={event => onUpdateParameter('on_exhaustion', event.target.value)}>
-                      {PARAMETER_CHOICE_DEFINITIONS.on_exhaustion.options.map(option => (
-                        <option key={option.value} value={option.value}>{option.label}</option>
-                      ))}
-                    </select>
-                  </td>
-                </tr>
-              </>
+              <tr>
+                <th scope="row">Source file</th>
+                <td><span className="parameter-info-readonly cell-mono">{sourceFileLabel}</span></td>
+              </tr>
             )}
           </tbody>
         </table>
       </section>
 
-      {showsDataMapping && (
-        <section className="parameter-info-group">
-          <h5 className="parameter-info-group-title">Data Mapping</h5>
-          <table className="parameter-info-table">
-            <tbody>
-              {isDataBacked && (
-                <>
-                  <tr>
-                    <th scope="row">Data Source</th>
-                    <td>
-                      {dataSourceOptions.length > 0 ? (
-                        <select aria-label={`Data Source for ${parameterName}`} value={currentDataSource} onChange={event => onUpdateParameter('data_source', event.target.value)}>
-                          <option value="">— Select source —</option>
-                          {dataSourceOptions.map(name => (
-                            <option key={name} value={name}>{name}</option>
-                          ))}
-                        </select>
-                      ) : (
-                        <input aria-label={`Data Source for ${parameterName}`} value={currentDataSource} onChange={event => onUpdateParameter('data_source', event.target.value)} placeholder="users" />
-                      )}
-                    </td>
-                  </tr>
-                  <tr>
-                    <th scope="row">Column</th>
-                    <td>
-                      {columnOptions.length > 0 ? (
-                        <select aria-label={`Column for ${parameterName}`} value={currentColumn} onChange={event => onUpdateParameter('column', event.target.value)}>
-                          <option value="">— Select column —</option>
-                          {columnOptions.map(name => (
-                            <option key={name} value={name}>{name}</option>
-                          ))}
-                        </select>
-                      ) : (
-                        <input aria-label={`Column for ${parameterName}`} value={currentColumn} onChange={event => onUpdateParameter('column', event.target.value)} placeholder="column name" />
-                      )}
-                    </td>
-                  </tr>
-                  <tr>
-                    <th scope="row">Source file</th>
-                    <td><span className="parameter-info-readonly cell-mono">{sourceFileLabel}</span></td>
-                  </tr>
-                </>
-              )}
-              {(parameterType === 'list' || parameterType === 'host') && (
-                <tr>
-                  <th scope="row">{parameterType === 'host' ? 'Host Overrides' : 'Inline Values'}</th>
-                  <td>
-                    <textarea
-                      aria-label={`${parameterType === 'host' ? 'Host Overrides' : 'Inline Values'} for ${parameterName}`}
-                      value={(parameter.values || []).join('\n')}
-                      onChange={event => onUpdateParameter('values', parseParameterListInput(event.target.value))}
-                      placeholder={parameterType === 'host' ? 'host-a\nhost-b' : 'value1\nvalue2'}
-                    />
-                  </td>
-                </tr>
-              )}
-            </tbody>
-          </table>
-          {isDataBacked && selectedSource && selectedSourceIndex !== null && (
-            <div className="parameter-data-file-controls parameter-info-file-controls">
-              <label>
-                <span>File Type</span>
-                <select aria-label={`File Type for ${parameterName}`} value={selectedSource.type || 'csv'} onChange={event => onUpdateDataSource(selectedSourceIndex, 'type', event.target.value)}>
-                  <option value="csv">csv</option>
-                  <option value="dat">dat</option>
-                </select>
-              </label>
-              <label>
-                <span>Delimiter</span>
-                <select aria-label={`Delimiter for ${parameterName}`} value={getDataSourceDelimiterChoice(selectedSource)} onChange={event => onUpdateDataSource(selectedSourceIndex, 'delimiter', getDataSourceDelimiterValue(event.target.value as DataSourceDelimiterChoice), true)}>
-                  <option value="auto">Auto ({inferDelimiter(selectedSource) === '\t' ? 'Tab' : 'Comma'})</option>
-                  <option value="comma">Comma</option>
-                  <option value="tab">Tab</option>
-                </select>
-              </label>
-              <label className="checkbox-label compact parameter-data-header-toggle">
-                <input
-                  type="checkbox"
-                  aria-label={`First row is header for ${parameterName}`}
-                  checked={selectedSource.first_row_header !== false}
-                  onChange={event => onUpdateDataSource(selectedSourceIndex, 'first_row_header', event.target.checked)}
-                />
-                <span>{selectedSource.first_row_header !== false ? 'First row is header' : 'No header row'}</span>
-              </label>
-            </div>
+      {isDataBacked && selectedSource && selectedSourceIndex !== null && (
+        <p className="parameter-scope-note">
+          File type, delimiter, header row and row selection belong to the dataset <code>{selectedSource.name}</code> and apply to every parameter that reads it.
+          {onOpenDataset && (
+            <>
+              {' '}
+              <button type="button" className="link-button" onClick={onOpenDataset}>Open the dataset</button>
+            </>
           )}
-        </section>
+        </p>
       )}
-
-      {showsTypeOptions && (
-        <section className="parameter-info-group">
-          <h5 className="parameter-info-group-title">Type Options</h5>
-          <table className="parameter-info-table">
-            <tbody>
-              {parameterType === 'random_number' && (
-                <>
-                  <tr><th scope="row">Minimum</th><td><input aria-label={`Minimum for ${parameterName}`} type="number" value={numberInputValue(parameter.min, 0)} onChange={event => onUpdateParameter('min', Number(event.target.value))} placeholder="min" /></td></tr>
-                  <tr><th scope="row">Maximum</th><td><input aria-label={`Maximum for ${parameterName}`} type="number" value={numberInputValue(parameter.max, 100)} onChange={event => onUpdateParameter('max', Number(event.target.value))} placeholder="max" /></td></tr>
-                </>
-              )}
-              {(parameterType === 'counter' || parameterType === 'current_iteration') && (
-                <>
-                  <tr><th scope="row">Start</th><td><input aria-label={`Start for ${parameterName}`} type="number" value={numberInputValue(parameter.start, parameterType === 'current_iteration' ? 1 : 0)} onChange={event => onUpdateParameter('start', Number(event.target.value))} placeholder="start" /></td></tr>
-                  <tr><th scope="row">End</th><td><input aria-label={`End for ${parameterName}`} type="number" value={numberInputValue(parameter.end, 0)} onChange={event => onUpdateParameter('end', Number(event.target.value))} placeholder="end (optional)" /></td></tr>
-                  <tr><th scope="row">Step</th><td><input aria-label={`Step for ${parameterName}`} type="number" value={numberInputValue(parameter.step, 1)} onChange={event => onUpdateParameter('step', Number(event.target.value))} placeholder="step" /></td></tr>
-                </>
-              )}
-              {parameterType === 'random_string' && (
-                <>
-                  <tr><th scope="row">Length</th><td><input aria-label={`Length for ${parameterName}`} type="number" value={numberInputValue(parameter.length, 12)} onChange={event => onUpdateParameter('length', Number(event.target.value))} placeholder="length" /></td></tr>
-                  <tr><th scope="row">Charset</th><td><input aria-label={`Charset for ${parameterName}`} value={parameter.charset || ''} onChange={event => onUpdateParameter('charset', event.target.value)} placeholder="charset override" /></td></tr>
-                </>
-              )}
-              {parameterType === 'uuid' && (
-                <tr><td colSpan={2}><p className="parameter-settings-empty">UUID values are generated automatically using the selected update cadence.</p></td></tr>
-              )}
-              {parameterType === 'vuser_id' && (
-                <tr><td colSpan={2}><p className="parameter-settings-empty">The current virtual user identifier is supplied automatically.</p></td></tr>
-              )}
-              {isTime && (
-                <>
-                  <tr>
-                    <th scope="row">Format</th>
-                    <td>
-                      <ParameterFormatControl parameter={parameter} onUpdate={onUpdateParameter} />
-                    </td>
-                  </tr>
-                  <tr><th scope="row">Timezone</th><td><input aria-label={`Timezone for ${parameterName}`} value={parameter.timezone || ''} onChange={event => onUpdateParameter('timezone', event.target.value)} placeholder="UTC, America/New_York" /></td></tr>
-                  <tr><th scope="row">Offset Seconds</th><td><input aria-label={`Offset Seconds for ${parameterName}`} type="number" value={numberInputValue(parameter.offset_seconds, 0)} onChange={event => onUpdateParameter('offset_seconds', Number(event.target.value))} placeholder="offset seconds" /></td></tr>
-                </>
-              )}
-            </tbody>
-          </table>
-        </section>
-      )}
-
-      {showsOutput && (
-        <section className="parameter-info-group">
-          <h5 className="parameter-info-group-title">Output &amp; Reproducibility</h5>
-          <table className="parameter-info-table">
-            <tbody>
-              {(parameterType === 'counter' || parameterType === 'current_iteration' || parameterType === 'random_number') && (
-                <>
-                  <tr><th scope="row">Pad Width</th><td><input aria-label={`Pad Width for ${parameterName}`} type="number" value={numberInputValue(parameter.pad_width, 0)} onChange={event => onUpdateParameter('pad_width', Number(event.target.value))} placeholder="pad width" /></td></tr>
-                  <tr><th scope="row">Pad Character</th><td><input aria-label={`Pad Character for ${parameterName}`} value={parameter.pad_char || ''} onChange={event => onUpdateParameter('pad_char', event.target.value)} placeholder="pad char" /></td></tr>
-                </>
-              )}
-              <tr>
-                <th scope="row">Seed</th>
-                <td>
-                  <input
-                    aria-label={`Seed for ${parameterName}`}
-                    type="number"
-                    value={numberInputValue(parameter.seed, '')}
-                    onChange={event => updateOptionalNumber(onUpdateParameter, 'seed', event.target.value)}
-                    placeholder="seed (optional)"
-                  />
-                </td>
-              </tr>
-            </tbody>
-          </table>
-        </section>
-      )}
-
-      {isDataBacked && <section className="parameter-info-group">
-        <h5>Allocation</h5>
-        <p>Rows are allocated within the generator's data shard. Row numbers below start at 1.</p>
-        <div className="form-grid">
-          <label>Start row<input aria-label="Start row" type="number" min="1" value={parameter.start_row ?? 1} onChange={event => onUpdateParameter('start_row', Math.max(1, Number(event.target.value) || 1))} /></label>
-          <label>Rows per virtual user<input aria-label="Rows per virtual user" type="number" min="0" value={parameter.block_size ?? 0} onChange={event => onUpdateParameter('block_size', Math.max(0, Number(event.target.value) || 0))} /><small>0 uses the available source rows.</small></label>
-          <label className="checkbox-label"><input type="checkbox" disabled={Boolean(parameter.block_size)} checked={parameter.value_for_each_vuser ?? false} onChange={event => onUpdateParameter('value_for_each_vuser', event.target.checked)} />One stable row per virtual user</label>
-        </div>
-        {Boolean(parameter.block_size) && <p>The row block takes precedence over one stable row per virtual user.</p>}
-      </section>}
-      {showsDataMapping && selectedSource && <p className="parameter-scope-note">File type, delimiter, and header options affect all {parameters.filter(candidate => normalizeParameterDataLookup(candidate.data_source) === normalizeParameterDataLookup(selectedSource.name)).length} parameters using this dataset.</p>}
       {showsStats && (
         <section className="parameter-info-group">
-          <h5 className="parameter-info-group-title">Data Statistics</h5>
+          <h5 className="parameter-info-group-title">Data statistics</h5>
           <table className="parameter-info-table parameter-info-stats-table">
             <tbody>
-              <tr><th scope="row">Record Count</th><td className="cell-mono parameter-info-stat-value">{statsUnavailable ? '—' : (summary?.rows ?? 0)}</td></tr>
+              <tr><th scope="row">Record count</th><td className="cell-mono parameter-info-stat-value">{statsUnavailable ? '—' : (summary?.rows ?? 0)}</td></tr>
               <tr><th scope="row">Distinct mapped values</th><td className="cell-mono parameter-info-stat-value">{statsUnavailable ? '—' : uniqueCount}</td></tr>
               <tr><th scope="row">Columns</th><td className="cell-mono parameter-info-stat-value">{statsUnavailable ? '—' : (summary?.columns ?? 0)}</td></tr>
-              <tr><th scope="row">Mapped Column</th><td className="cell-mono">{mappedColumnLabel}</td></tr>
+              <tr><th scope="row">Mapped column</th><td className="cell-mono">{mappedColumnLabel}</td></tr>
             </tbody>
           </table>
         </section>
@@ -1512,7 +1463,7 @@ export function ParameterSidebar({
         <strong>Parameters</strong>
       </div>
       <div className="parameter-sidebar-actions">
-        <button type="button" className="btn btn-sm btn-primary" onClick={onAddParameter}>+ Add Parameter</button>
+        <button type="button" className="btn btn-sm btn-primary" onClick={onAddParameter}>+ Add parameter</button>
         <button
           className="btn btn-sm btn-ghost"
           disabled={!mergeSummary.canMerge}
@@ -1522,7 +1473,7 @@ export function ParameterSidebar({
             : 'Requires at least two compatible .dat or .csv sources with equal row counts and no unbound or directly referenced columns'}
           type="button"
         >
-          Merge Source Files
+          Merge source files
         </button>
       </div>
       {parameters.length === 0 ? (
@@ -1585,7 +1536,7 @@ function ParameterDraftPanel({
     <div className="parameter-draft-panel">
       <div className="panel-title-row" style={{ marginBottom: 8 }}>
         <div>
-          <strong style={{ display: 'block', marginBottom: 4 }}>Parameterize Selection</strong>
+          <strong style={{ display: 'block', marginBottom: 4 }}>Parameterize selection</strong>
           <span style={{ fontSize: 12, color: 'var(--text-muted)' }}>
             {draft.source === 'json'
               ? 'This selection came from Source. Add it as a parameter, then pick the parameter type (data file, time, random, uuid, …) below.'
@@ -1686,7 +1637,7 @@ export function AutoParameterizationSidebar({
     return (
       <div className="utility-card auto-parameter-sidebar-card">
         <div className="utility-card-header">
-          <strong>Suggested Fields</strong>
+          <strong>Suggested fields</strong>
           <span>0</span>
         </div>
         <div className="utility-empty-state">
@@ -1700,7 +1651,7 @@ export function AutoParameterizationSidebar({
     <div className="auto-parameter-sidebar">
       <div className="utility-card auto-parameter-sidebar-card">
         <div className="utility-card-header">
-          <strong>Suggested Fields</strong>
+          <strong>Suggested fields</strong>
           <span>{parameterCandidates.length}</span>
         </div>
         <div className="auto-parameter-sidebar-summary">
@@ -1739,7 +1690,7 @@ export function AutoParameterizationSidebar({
           onClick={onApplyAutoParameterization}
           disabled={selectedCount === 0}
         >
-          Apply Selected
+          Apply selected
         </button>
       </div>
 
@@ -1788,653 +1739,17 @@ export function AutoParameterizationSidebar({
   )
 }
 
-interface ParameterDefinitionsSectionProps {
-  focusedSourceName?: string | null
-  isOpen: boolean
-  onAddParameter: () => void
-  onRemoveParameter: (idx: number) => void
-  onSelectParameter: (idx: number, parameter: ParameterConfig) => void
-  onToggleOpen: () => void
-  onUpdateParameter: (idx: number, field: keyof ParameterConfig, value: unknown) => void
-  selectedParameterIdx: number | null
-  script: ScriptData
-}
-
-interface ParameterDefinitionGroup {
-  key: string
-  sourceFile: string
-  sourceName: string
-  sourceType: string
-  rowCount: number | null
-  hasDataSource: boolean
-  parameters: Array<{ index: number; parameter: ParameterConfig }>
-}
-
-const PARAMETER_DEFINITION_COLUMN_COUNT = 8
-
-function buildParameterDefinitionGroups(parameters: ParameterConfig[], dataSources: ScriptDataSource[] = []): ParameterDefinitionGroup[] {
-  const dataSourceByName = new Map(dataSources.map(source => [source.name, source]))
-  const groups: ParameterDefinitionGroup[] = []
-  const groupByKey = new Map<string, ParameterDefinitionGroup>()
-
-  parameters.forEach((parameter, index) => {
-    const sourceName = (parameter.data_source || '').trim()
-    const matchedSource = sourceName ? dataSourceByName.get(sourceName) : undefined
-    const sourceFile = (matchedSource?.path || matchedSource?.name || sourceName || formatGeneratedParameterSource(parameter)).trim()
-    const sourceType = (matchedSource?.type || parameter.type || 'list').trim()
-    // A path/storage_ref/staged_asset source has no inline preview, so its row
-    // count is unknown ('—') rather than zero.
-    const rowCount = matchedSource && !getExternalDataSourceReference(matchedSource)
-      ? summarizeInlineData(matchedSource).rows
-      : null
-    const key = matchedSource?.name || sourceName || `type:${sourceType || sourceFile}`
-    let group = groupByKey.get(key)
-
-    if (!group) {
-      group = {
-        key,
-        sourceFile,
-        sourceName: matchedSource?.name || sourceName,
-        sourceType,
-        rowCount,
-        hasDataSource: Boolean(matchedSource),
-        parameters: [],
-      }
-      groupByKey.set(key, group)
-      groups.push(group)
-    }
-
-    group.parameters.push({ index, parameter })
-  })
-
-  return groups
-}
-
-function isUserDefinedParameterFileGroup(group: ParameterDefinitionGroup): boolean {
-  if (!group.hasDataSource) return false
-  const sourceType = (group.sourceType || '').trim().toLowerCase()
-  const sourceFile = (group.sourceFile || '').trim().toLowerCase()
-  return sourceType === 'csv' || sourceType === 'dat' || sourceFile.endsWith('.csv') || sourceFile.endsWith('.dat')
-}
-
-interface ParameterDefinitionSectionGroup {
-  key: string
-  groups: ParameterDefinitionGroup[]
-  summary: string
-  title: string
-}
-
-function buildParameterDefinitionSections(groups: ParameterDefinitionGroup[]): ParameterDefinitionSectionGroup[] {
-  const userDefinedFiles = groups.filter(isUserDefinedParameterFileGroup)
-  const builtInTypes = groups.filter(group => !isUserDefinedParameterFileGroup(group))
-  return [
-    {
-      key: 'user-defined-files',
-      title: 'User-Defined Files (.dat / .csv)',
-      summary: `${userDefinedFiles.length} source${userDefinedFiles.length === 1 ? '' : 's'}`,
-      groups: userDefinedFiles,
-    },
-    {
-      key: 'built-in-parameters',
-      title: 'Built-In / Generated Parameters',
-      summary: `${builtInTypes.length} type${builtInTypes.length === 1 ? '' : 's'}`,
-      groups: builtInTypes,
-    },
-  ].filter(section => section.groups.length > 0)
-}
-
-function formatParameterRowCount(rowCount?: number | null): string {
-  return rowCount === null || rowCount === undefined ? '—' : String(rowCount)
-}
-
-function formatParameterTypeLabel(value?: string | null): string {
-  const normalized = (value || 'list').trim()
-  switch (normalized) {
-    case 'date_time':
-      return 'Date/Time'
-    case 'current_iteration':
-      return 'Current Iteration'
-    case 'random_number':
-      return 'Random Number'
-    case 'random_string':
-      return 'Random String'
-    default:
-      return normalized.replace(/_/g, ' ').replace(/\b\w/g, char => char.toUpperCase())
-  }
-}
-
-function ParameterTypeReadonlyValue({
-  parameterName,
-  parameterType,
-}: {
-  parameterName: string
-  parameterType: string
-}) {
-  return (
-    <span
-      className="parameter-info-readonly parameter-type-readonly"
-      aria-label={`Parameter Type for ${parameterName}: ${formatParameterTypeLabel(parameterType)}`}
-      title="Parameter type is set when the parameter is created"
-    >
-      <strong>{formatParameterTypeLabel(parameterType)}</strong>
-      <span className="cell-mono">{parameterType}</span>
-    </span>
-  )
-}
-
-function formatGeneratedParameterSource(parameter: ParameterConfig): string {
-  return formatParameterTypeLabel(parameter.type)
-}
-
-function normalizeParameterSourceIdentity(value?: string | null): string {
-  return (value || '').trim().toLowerCase()
-}
-
-function findParameterDefinitionGroupBySource(groups: ParameterDefinitionGroup[], sourceName?: string | null): ParameterDefinitionGroup | null {
-  const normalizedSource = normalizeParameterSourceIdentity(sourceName)
-  if (!normalizedSource) return null
-  return groups.find(group => [
-    group.key,
-    group.sourceName,
-    group.sourceFile,
-  ].some(candidate => normalizeParameterSourceIdentity(candidate) === normalizedSource)) || null
-}
-
-function summarizeParameterValues(values: string[], fallback = '—'): string {
-  const unique = Array.from(new Set(values.map(value => value.trim()).filter(Boolean)))
-  if (unique.length === 0) return fallback
-  if (unique.length === 1) return unique[0]
-  return `${unique.length} values`
-}
-
-function summarizeParameterGroupSelection(group: ParameterDefinitionGroup): string {
-  return summarizeParameterValues(group.parameters.map(({ parameter }) => {
-    if (parameter.type !== 'file' && parameter.type !== 'list') return ''
-    const sync = parameter.same_line_as ? `same row as ${parameter.same_line_as}` : ''
-    return [sync, `${parameter.selection || 'sequential'} / ${parameter.on_exhaustion || 'wrap'}`]
-      .filter(Boolean)
-      .join(' · ')
-  }))
-}
-
-function summarizeParameterGroupColumns(group: ParameterDefinitionGroup): string {
-  const columns = summarizeParameterValues(group.parameters.map(({ parameter }) => parameter.column || ''))
-  return columns === '—' ? '—' : `Columns: ${columns}`
-}
-
 const SAME_ROW_SELECTION_VALUE = 'same_line_as'
 const SAME_ROW_SELECTION_OPTION: ParameterChoiceOption = {
   value: SAME_ROW_SELECTION_VALUE,
-  label: 'Same Row As Parameter',
+  label: 'Same row as parameter',
   description: 'Use the row selected by another parameter in this source file, keeping related random or unique values together.',
-}
-
-function getParameterSelectionOptions(includeSameRow = false): ParameterChoiceOption[] {
-  if (!includeSameRow) return PARAMETER_CHOICE_DEFINITIONS.selection.options
-  return [...PARAMETER_CHOICE_DEFINITIONS.selection.options, SAME_ROW_SELECTION_OPTION]
-}
-
-function getParameterSelectionDefinition(includeSameRow = false): ParameterChoiceDefinition {
-  if (!includeSameRow) return PARAMETER_CHOICE_DEFINITIONS.selection
-  return {
-    ...PARAMETER_CHOICE_DEFINITIONS.selection,
-    options: getParameterSelectionOptions(true),
-  }
-}
-
-function getParameterSelectionControlValue(parameter: ParameterConfig): string {
-  return parameter.same_line_as?.trim() ? SAME_ROW_SELECTION_VALUE : getParameterChoiceValue(parameter, 'selection')
-}
-
-type ParameterChoiceField = 'type' | 'update' | 'selection' | 'on_exhaustion'
-type MutableParameterChoiceField = Exclude<ParameterChoiceField, 'type'>
-
-interface ParameterChoiceOption {
-  description: string
-  label: string
-  value: string
-}
-
-interface ParameterChoiceDefinition {
-  description: string
-  options: ParameterChoiceOption[]
-  title: string
-}
-
-const PARAMETER_CHOICE_DEFINITIONS: Record<ParameterChoiceField, ParameterChoiceDefinition> = {
-  type: {
-    title: 'Parameter Type',
-    description: 'Choose how this named parameter gets its value during execution.',
-    options: [
-      { value: 'list', label: 'List', description: 'Uses inline values or a mapped data source column, then advances according to the selection rule.' },
-      { value: 'file', label: 'File', description: 'Reads values from a data source file or imported source parameter file mapping.' },
-      { value: 'random_number', label: 'Random Number', description: 'Generates a number between the configured minimum and maximum values.' },
-      { value: 'date_time', label: 'Date/Time', description: 'Formats the current date and time with the configured layout, timezone, and offset.' },
-      { value: 'timestamp', label: 'Timestamp', description: 'Generates a timestamp in a standard format such as Unix, Unix ms, or ISO 8601.' },
-      { value: 'counter', label: 'Counter', description: 'Increments from the configured start value by the configured step.' },
-      { value: 'current_iteration', label: 'Current Iteration', description: 'Uses the current VUser iteration number, with optional padding and offset settings.' },
-      { value: 'vuser_id', label: 'VUser ID', description: 'Uses the stable one-based identifier of the current virtual user.' },
-      { value: 'host', label: 'Host', description: 'Uses the current host value, or a host override list when one is provided.' },
-      { value: 'time', label: 'Time', description: 'Formats the current time of day using the configured time layout.' },
-      { value: 'random_string', label: 'Random String', description: 'Generates a string using the configured length and optional character set.' },
-      { value: 'uuid', label: 'UUID', description: 'Generates a UUID when the parameter refreshes.' },
-    ],
-  },
-  update: {
-    title: 'Update Cadence',
-    description: 'Choose when the runtime refreshes this parameter value.',
-    options: [
-      { value: 'once', label: 'Once', description: 'Resolve the value once and reuse it for the full VUser run.' },
-      { value: 'each_iteration', label: 'Each Iteration', description: 'Refresh the value at the start of every VUser iteration.' },
-      { value: 'each_occurrence', label: 'Each Occurrence', description: 'Refresh the value every time the parameter token appears in an action.' },
-    ],
-  },
-  selection: {
-    title: 'Selection Strategy',
-    description: 'Choose how row-backed parameter values are selected from the source.',
-    options: [
-      { value: 'sequential', label: 'Sequential', description: 'Read rows in order, which is useful for deterministic replay and imported source behavior.' },
-      { value: 'random', label: 'Random', description: 'Pick a row at random for each refresh, which spreads usage across the data set.' },
-      { value: 'unique', label: 'Unique', description: 'Reserve unique rows so concurrent VUsers do not reuse the same value until the source is exhausted.' },
-    ],
-  },
-  on_exhaustion: {
-    title: 'Exhaustion Behavior',
-    description: 'Choose what happens when the source runs out of available parameter values.',
-    options: [
-      { value: 'wrap', label: 'Wrap', description: 'Start over at the beginning of the source when all rows have been used.' },
-      { value: 'last', label: 'Continue With Last Row', description: 'Keep resolving to the last available row or value after the source is exhausted.' },
-      { value: 'empty', label: 'Empty', description: 'Resolve the parameter as an empty string after the source is exhausted.' },
-      { value: 'error', label: 'Error', description: 'Fail the VUser action when no value is available.' },
-    ],
-  },
-}
-
-function getParameterChoiceValue(parameter: ParameterConfig, field: ParameterChoiceField): string {
-  if (field === 'type') return parameter.type || 'list'
-  if (field === 'update') return parameter.update || 'each_iteration'
-  if (field === 'selection') return parameter.selection || 'sequential'
-  return parameter.on_exhaustion || 'wrap'
 }
 
 function formatParameterChoiceLabel(field: ParameterChoiceField, value: string): string {
   const option = PARAMETER_CHOICE_DEFINITIONS[field].options.find(candidate => candidate.value === value)
     || (field === 'selection' && value === SAME_ROW_SELECTION_VALUE ? SAME_ROW_SELECTION_OPTION : null)
   return option?.label || value
-}
-
-export function ParameterDefinitionsSection({
-  focusedSourceName,
-  isOpen,
-  onAddParameter,
-  onRemoveParameter,
-  onSelectParameter,
-  onToggleOpen,
-  onUpdateParameter,
-  selectedParameterIdx,
-  script,
-}: ParameterDefinitionsSectionProps) {
-  const [expandedParameterSources, setExpandedParameterSources] = useState<Set<string>>(() => new Set())
-  const [activeParameterChoice, setActiveParameterChoice] = useState<{ field: MutableParameterChoiceField; idx: number } | null>(null)
-  const [activeSelectionSettingsIdx, setActiveSelectionSettingsIdx] = useState<number | null>(null)
-  const [activeParameterSettingsIdx, setActiveParameterSettingsIdx] = useState<number | null>(null)
-  const previousParameterCountRef = useRef(script.parameters?.length || 0)
-  const parameterGroups = useMemo(
-    () => buildParameterDefinitionGroups(script.parameters || [], script.data_sources || []),
-    [script.data_sources, script.parameters],
-  )
-  const parameterSections = useMemo(
-    () => buildParameterDefinitionSections(parameterGroups),
-    [parameterGroups],
-  )
-  const focusedParameterSourceKey = useMemo(
-    () => findParameterDefinitionGroupBySource(parameterGroups, focusedSourceName)?.key || null,
-    [focusedSourceName, parameterGroups],
-  )
-  const selectedParameterSourceKey = useMemo(
-    () => parameterGroups.find(group => group.parameters.some(({ index }) => index === selectedParameterIdx))?.key || null,
-    [parameterGroups, selectedParameterIdx],
-  )
-  const activeChoiceParameter = activeParameterChoice ? (script.parameters || [])[activeParameterChoice.idx] : null
-  const activeSelectionSettingsParameter = activeSelectionSettingsIdx !== null ? (script.parameters || [])[activeSelectionSettingsIdx] : null
-  const activeSameLineOptions = useMemo(
-    () => getSameLineParameterOptions(script.parameters || [], activeSelectionSettingsIdx),
-    [activeSelectionSettingsIdx, script.parameters],
-  )
-  const activeParameterSettingsParameter = activeParameterSettingsIdx !== null ? (script.parameters || [])[activeParameterSettingsIdx] : null
-  useEffect(() => {
-    if (!focusedParameterSourceKey) return
-    setExpandedParameterSources(previous => {
-      if (previous.has(focusedParameterSourceKey)) return previous
-      const next = new Set(previous)
-      next.add(focusedParameterSourceKey)
-      return next
-    })
-  }, [focusedParameterSourceKey])
-  useEffect(() => {
-    if (!selectedParameterSourceKey) return
-    setExpandedParameterSources(previous => {
-      if (previous.has(selectedParameterSourceKey)) return previous
-      const next = new Set(previous)
-      next.add(selectedParameterSourceKey)
-      return next
-    })
-  }, [selectedParameterSourceKey])
-  useEffect(() => {
-    const nextCount = script.parameters?.length || 0
-    const previousCount = previousParameterCountRef.current
-    previousParameterCountRef.current = nextCount
-    if (nextCount <= previousCount) return
-
-    const addedParameterIndex = nextCount - 1
-    const addedParameterSourceKey = parameterGroups.find(group =>
-      group.parameters.some(({ index }) => index === addedParameterIndex),
-    )?.key
-    if (!addedParameterSourceKey) return
-
-    setExpandedParameterSources(previous => {
-      if (previous.has(addedParameterSourceKey)) return previous
-      const next = new Set(previous)
-      next.add(addedParameterSourceKey)
-      return next
-    })
-  }, [parameterGroups, script.parameters])
-  const toggleParameterSource = (sourceKey: string) => {
-    setExpandedParameterSources(previous => {
-      const next = new Set(previous)
-      if (next.has(sourceKey)) next.delete(sourceKey)
-      else next.add(sourceKey)
-      return next
-    })
-  }
-  const applyParameterChoice = (value: string) => {
-    if (!activeParameterChoice) return
-    onUpdateParameter(activeParameterChoice.idx, activeParameterChoice.field, value)
-    setActiveParameterChoice(null)
-  }
-  const selectParameter = (idx: number, parameter: ParameterConfig) => {
-    onSelectParameter(idx, parameter)
-  }
-  const handleAddParameter = () => {
-    if (!isOpen) onToggleOpen()
-    onAddParameter()
-  }
-  const renderParameterGroup = (group: ParameterDefinitionGroup) => {
-    const isExpanded = expandedParameterSources.has(group.key)
-    return (
-      <Fragment key={group.key}>
-        <tr className="parameter-source-row">
-          <td>
-            <button
-              type="button"
-              className="parameter-source-toggle"
-              aria-expanded={isExpanded}
-              aria-label={`${isExpanded ? 'Collapse' : 'Expand'} source ${group.sourceFile}`}
-              onClick={() => toggleParameterSource(group.key)}
-            >
-              <span aria-hidden="true" className="parameter-section-chevron">{isExpanded ? '▾' : '▸'}</span>
-              <span className="parameter-source-label">
-                <strong>{group.sourceFile}</strong>
-                <small>
-                  {[group.sourceType, group.sourceName && group.sourceName !== group.sourceFile ? group.sourceName : '']
-                    .filter(Boolean)
-                    .join(' · ')}
-                </small>
-              </span>
-            </button>
-          </td>
-          <td>{group.parameters.length} parameter{group.parameters.length === 1 ? '' : 's'}</td>
-          <td className="cell-mono">{formatParameterRowCount(group.rowCount)}</td>
-          <td>{summarizeParameterValues(group.parameters.map(({ parameter }) => parameter.update || 'each_iteration'))}</td>
-          <td>{summarizeParameterGroupSelection(group)}</td>
-          <td>{summarizeParameterGroupColumns(group)}</td>
-          <td className="cell-mono">—</td>
-          <td className="parameter-cell-empty" style={{ textAlign: 'right' }}>{isExpanded ? 'Expanded' : 'Select to edit'}</td>
-        </tr>
-        {isExpanded && group.parameters.map(({ index: idx, parameter }) => (
-          <ParameterDefinitionRow
-            idx={idx}
-            key={`${group.key}-${parameter.name || 'parameter'}-${idx}`}
-            isSelected={selectedParameterIdx === idx}
-            onOpenChoice={setActiveParameterChoice}
-            onOpenSettings={setActiveParameterSettingsIdx}
-            onOpenSelectionSettings={setActiveSelectionSettingsIdx}
-            onRemoveParameter={onRemoveParameter}
-            onSelectParameter={selectParameter}
-            onUpdateParameter={onUpdateParameter}
-            parameter={parameter}
-            rowCount={group.rowCount}
-          />
-        ))}
-      </Fragment>
-    )
-  }
-
-  return (
-    <>
-      <div className="panel-title-row parameter-section-header" style={{ marginBottom: 12 }}>
-        <button
-          type="button"
-          className="parameter-section-toggle"
-          aria-expanded={isOpen}
-          aria-label={`${isOpen ? 'Collapse' : 'Expand'} Parameters`}
-          onClick={onToggleOpen}
-        >
-          <span aria-hidden="true" className="parameter-section-chevron">{isOpen ? '▾' : '▸'}</span>
-          <span>
-            <strong style={{ display: 'block', marginBottom: 4 }}>Parameters</strong>
-            <span style={{ fontSize: 12, color: 'var(--text-muted)' }}>Define parameters with source-style update cadence and generated values.</span>
-          </span>
-        </button>
-        <button type="button" className="btn btn-sm btn-primary" onClick={handleAddParameter}>+ Add Parameter</button>
-      </div>
-
-      {isOpen && ((script.parameters?.length || 0) === 0 ? (
-        <div className="parameter-empty-state" style={{ marginBottom: 20 }}>No parameters defined. Add one for random, date/time, host, counter, file, or list-driven values.</div>
-      ) : (
-        <div className="parameter-table-wrap parameter-definitions-wrap" style={{ marginBottom: 20 }}>
-          <table className="parameter-table parameter-definitions-table">
-            <thead>
-              <tr>
-                <th className="parameter-source-type-column">Source File / Type</th>
-                <th>Parameter Name</th>
-                <th>Rows</th>
-                <th>Update</th>
-                <th>Selection</th>
-                <th>Settings</th>
-                <th>Template</th>
-                <th style={{ textAlign: 'right' }}>Actions</th>
-              </tr>
-            </thead>
-            <tbody>
-              {parameterSections.map(section => (
-                <Fragment key={section.key}>
-                  <tr className="parameter-category-row">
-                    <td colSpan={PARAMETER_DEFINITION_COLUMN_COUNT}>
-                      <span>{section.title}</span>
-                      <small>{section.summary}</small>
-                    </td>
-                  </tr>
-                  {section.groups.map(renderParameterGroup)}
-                </Fragment>
-              ))}
-            </tbody>
-          </table>
-          {activeParameterChoice && activeChoiceParameter && (
-            <ParameterChoiceDialog
-              definition={PARAMETER_CHOICE_DEFINITIONS[activeParameterChoice.field]}
-              onClose={() => setActiveParameterChoice(null)}
-              onSelect={applyParameterChoice}
-              selectedValue={getParameterChoiceValue(activeChoiceParameter, activeParameterChoice.field)}
-            />
-          )}
-          {activeSelectionSettingsIdx !== null && activeSelectionSettingsParameter && (
-            <ParameterSelectionSettingsDialog
-              onClose={() => setActiveSelectionSettingsIdx(null)}
-              onUpdate={(field, value) => onUpdateParameter(activeSelectionSettingsIdx, field, value)}
-              parameter={activeSelectionSettingsParameter}
-              sameLineOptions={activeSameLineOptions}
-            />
-          )}
-          {activeParameterSettingsIdx !== null && activeParameterSettingsParameter && (
-            <ParameterSettingsDialog
-              onClose={() => setActiveParameterSettingsIdx(null)}
-              onUpdate={(field, value) => onUpdateParameter(activeParameterSettingsIdx, field, value)}
-              parameter={activeParameterSettingsParameter}
-            />
-          )}
-        </div>
-      ))}
-    </>
-  )
-}
-
-interface ParameterDefinitionRowProps {
-  idx: number
-  isSelected: boolean
-  onOpenChoice: (choice: { field: MutableParameterChoiceField; idx: number }) => void
-  onOpenSettings: (idx: number) => void
-  onOpenSelectionSettings: (idx: number) => void
-  onRemoveParameter: (idx: number) => void
-  onSelectParameter: (idx: number, parameter: ParameterConfig) => void
-  onUpdateParameter: (idx: number, field: keyof ParameterConfig, value: unknown) => void
-  parameter: ParameterConfig
-  rowCount: number | null
-}
-
-function ParameterDefinitionRow({
-  idx,
-  isSelected,
-  onOpenChoice,
-  onOpenSettings,
-  onOpenSelectionSettings,
-  onRemoveParameter,
-  onSelectParameter,
-  onUpdateParameter,
-  parameter,
-  rowCount,
-}: ParameterDefinitionRowProps) {
-  const parameterName = parameter.name || `Parameter ${idx + 1}`
-  const selectParameter = () => onSelectParameter(idx, parameter)
-  return (
-    <tr
-      className={`parameter-child-row ${isSelected ? 'selected' : ''}`}
-      onClick={selectParameter}
-      onFocus={selectParameter}
-    >
-      <td className="parameter-source-type-cell" aria-label="Source file or type inherited from expanded row" />
-      <td>
-        <ParameterRenameInput key={parameter.name} name={parameter.name} onRename={name => onUpdateParameter(idx, 'name', name)} />
-      </td>
-      <td className="cell-mono">{formatParameterRowCount(rowCount)}</td>
-      <td>
-        <ParameterChoiceButton
-          field="update"
-          onClick={() => onOpenChoice({ field: 'update', idx })}
-          parameterName={parameterName}
-          value={getParameterChoiceValue(parameter, 'update')}
-        />
-      </td>
-      <td>
-        <div className="parameter-selection-controls">
-          {(parameter.type === 'file' || parameter.type === 'list') ? (
-            <ParameterSelectionSettingsButton
-              onClick={() => onOpenSelectionSettings(idx)}
-              parameter={parameter}
-              parameterName={parameterName}
-            />
-          ) : (
-            <span className="parameter-cell-empty">—</span>
-          )}
-        </div>
-      </td>
-      <td>
-        <ParameterSettingsButton
-          onClick={(event) => {
-            event.stopPropagation()
-            onOpenSettings(idx)
-          }}
-          parameter={parameter}
-          parameterName={parameterName}
-        />
-      </td>
-      <td className="cell-mono">{parameter.name ? `{{param.${parameter.name}}}` : '—'}</td>
-              <td aria-label="Parameter actions" style={{ textAlign: 'right' }}>
-        <button
-          className="btn btn-sm btn-ghost"
-          style={{ color: 'var(--danger-text)' }}
-          onClick={(event: ReactMouseEvent<HTMLButtonElement>) => {
-            event.stopPropagation()
-            onRemoveParameter(idx)
-          }}
-        >
-          Remove
-        </button>
-      </td>
-    </tr>
-  )
-}
-
-interface ParameterChoiceButtonProps {
-  field: ParameterChoiceField
-  onClick: () => void
-  parameterName: string
-  value: string
-}
-
-function ParameterChoiceButton({
-  field,
-  onClick,
-  parameterName,
-  value,
-}: ParameterChoiceButtonProps) {
-  const fieldLabel = PARAMETER_CHOICE_DEFINITIONS[field].title
-  return (
-    <button
-      type="button"
-      className="parameter-choice-button"
-      aria-label={`Change ${fieldLabel} for ${parameterName}`}
-      onClick={onClick}
-    >
-      <strong>{formatParameterChoiceLabel(field, value)}</strong>
-      <small>{value}</small>
-    </button>
-  )
-}
-
-interface ParameterSelectionSettingsButtonProps {
-  onClick: () => void
-  parameter: ParameterConfig
-  parameterName: string
-}
-
-function ParameterSelectionSettingsButton({
-  onClick,
-  parameter,
-  parameterName,
-}: ParameterSelectionSettingsButtonProps) {
-  return (
-    <button
-      type="button"
-      className="parameter-choice-button parameter-settings-button"
-      aria-label={`Open Selection settings for ${parameterName}`}
-      onClick={onClick}
-    >
-      <strong>Settings</strong>
-      <small>
-        {parameter.same_line_as ? 'Same Row As Parameter' : formatParameterChoiceLabel('selection', getParameterChoiceValue(parameter, 'selection'))}
-        {' / '}
-        {formatParameterChoiceLabel('on_exhaustion', getParameterChoiceValue(parameter, 'on_exhaustion'))}
-        {parameter.same_line_as ? ` · Same row as ${parameter.same_line_as}` : ''}
-      </small>
-    </button>
-  )
-}
-
-interface ParameterSettingsButtonProps {
-  onClick: (event: ReactMouseEvent<HTMLButtonElement>) => void
-  parameter: ParameterConfig
-  parameterName: string
 }
 
 function summarizeParameterSettings(parameter: ParameterConfig): string {
@@ -2447,26 +1762,8 @@ function summarizeParameterSettings(parameter: ParameterConfig): string {
   if (parameter.type === 'counter' || parameter.type === 'current_iteration') details.push(`Step ${parameter.step ?? 1}`)
   if (parameter.format) details.push(`Format: ${parameter.format}`)
   if (parameter.timezone) details.push(parameter.timezone)
-  if (parameter.seed !== undefined) details.push(`Seed ${parameter.seed}`)
+  if (parameter.seed != null) details.push(`Seed ${parameter.seed}`)
   return details.slice(0, 2).join(' • ') || 'Configure fields'
-}
-
-function ParameterSettingsButton({
-  onClick,
-  parameter,
-  parameterName,
-}: ParameterSettingsButtonProps) {
-  return (
-    <button
-      type="button"
-      className="parameter-choice-button parameter-settings-button"
-      aria-label={`Open settings for ${parameterName}`}
-      onClick={onClick}
-    >
-      <strong>Configure</strong>
-      <small>{summarizeParameterSettings(parameter)}</small>
-    </button>
-  )
 }
 
 // Built-in (runtime-generated) parameter types — every type except the data-backed file/list.
@@ -2474,111 +1771,6 @@ const BUILTIN_PARAMETER_TYPE_OPTIONS = PARAMETER_CHOICE_DEFINITIONS.type.options
   option => option.value !== 'list' && option.value !== 'file',
 )
 
-interface ParameterTypeFieldsProps {
-  parameter: ParameterConfig
-  onUpdate: (field: keyof ParameterConfig, value: unknown) => void
-}
-
-interface ParameterFormatControlProps {
-  parameter: ParameterConfig
-  onUpdate: (field: keyof ParameterConfig, value: unknown) => void
-}
-
-function ParameterFormatControl({ parameter, onUpdate }: ParameterFormatControlProps) {
-  const type = parameter.type || 'list'
-  const presets = parameterFormatPresetsForType(type)
-  const currentFormat = parameter.format || parameterFormatForType(type, '')
-  const selectedPreset = presets.find(preset => preset.value === currentFormat)
-  const allowsCustom = type === 'date_time' || type === 'time'
-  const [customSelected, setCustomSelected] = useState(false)
-  useEffect(() => setCustomSelected(false), [parameter.name, type])
-  const selectValue = customSelected || !selectedPreset ? CUSTOM_PARAMETER_FORMAT_VALUE : selectedPreset.value
-
-  const applyPreset = (value: string) => {
-    if (value === CUSTOM_PARAMETER_FORMAT_VALUE) {
-      setCustomSelected(true)
-      onUpdate('format', currentFormat || '')
-      return
-    }
-    const preset = presets.find(candidate => candidate.value === value)
-    if (!preset) return
-    setCustomSelected(false)
-    onUpdate('format', preset.value)
-    if (preset.timezone !== undefined) {
-      onUpdate('timezone', preset.timezone)
-    }
-  }
-
-  return (
-    <div className="parameter-format-control">
-      <select aria-label="Parameter format preset" value={selectValue} onChange={event => applyPreset(event.target.value)}>
-        {presets.map(preset => (
-          <option key={preset.value} value={preset.value}>{preset.label}</option>
-        ))}
-        {allowsCustom && <option value={CUSTOM_PARAMETER_FORMAT_VALUE}>Custom Go layout</option>}
-      </select>
-      {allowsCustom && selectValue === CUSTOM_PARAMETER_FORMAT_VALUE && (
-        <input
-          aria-label="Custom parameter format"
-          value={parameter.format || ''}
-          onChange={event => onUpdate('format', event.target.value)}
-          placeholder="Go time layout"
-        />
-      )}
-      <small>{selectedPreset?.description || (allowsCustom ? 'Use any Go time layout compatible with the DSL runtime.' : 'Choose a supported timestamp format.')}</small>
-    </div>
-  )
-}
-
-// ParameterTypeFields renders the key inline configuration inputs for a built-in parameter type
-// (min/max, start/step, length/charset, format/timezone/offset). Mirrors the inputs in the
-// Parameter Settings dialog so both surfaces stay consistent.
-function ParameterTypeFields({ parameter, onUpdate }: ParameterTypeFieldsProps) {
-  const type = parameter.type || 'list'
-  const isTime = type === 'date_time' || type === 'timestamp' || type === 'time'
-  if (type === 'uuid' || type === 'host') {
-    return (
-      <p className="parameter-settings-empty">
-        {type === 'uuid'
-          ? 'UUID values are generated automatically — no extra configuration needed.'
-          : 'Host uses the runtime host value. Configure optional host overrides later in Parameters.'}
-      </p>
-    )
-  }
-  return (
-    <div className="parameter-settings-grid parameterize-type-fields">
-      {type === 'random_number' && (
-        <>
-          <label><span>Minimum</span><input type="number" value={numberInputValue(parameter.min, 0)} onChange={event => onUpdate('min', Number(event.target.value))} placeholder="min" /></label>
-          <label><span>Maximum</span><input type="number" value={numberInputValue(parameter.max, 100)} onChange={event => onUpdate('max', Number(event.target.value))} placeholder="max" /></label>
-        </>
-      )}
-      {(type === 'counter' || type === 'current_iteration') && (
-        <>
-          <label><span>Start</span><input type="number" value={numberInputValue(parameter.start, type === 'current_iteration' ? 1 : 0)} onChange={event => onUpdate('start', Number(event.target.value))} placeholder="start" /></label>
-          <label><span>Step</span><input type="number" value={numberInputValue(parameter.step, 1)} onChange={event => onUpdate('step', Number(event.target.value))} placeholder="step" /></label>
-          <label><span>End</span><input type="number" value={numberInputValue(parameter.end, 0)} onChange={event => onUpdate('end', Number(event.target.value))} placeholder="end (optional)" /></label>
-        </>
-      )}
-      {type === 'random_string' && (
-        <>
-          <label><span>Length</span><input type="number" value={numberInputValue(parameter.length, 12)} onChange={event => onUpdate('length', Number(event.target.value))} placeholder="length" /></label>
-          <label><span>Charset</span><input value={parameter.charset || ''} onChange={event => onUpdate('charset', event.target.value)} placeholder="charset override" /></label>
-        </>
-      )}
-      {isTime && (
-        <>
-          <div className="parameter-settings-field">
-            <span>Format</span>
-            <ParameterFormatControl parameter={parameter} onUpdate={onUpdate} />
-          </div>
-          <label><span>Timezone</span><input value={parameter.timezone || ''} onChange={event => onUpdate('timezone', event.target.value)} placeholder="UTC, America/New_York" /></label>
-          <label><span>Offset Seconds</span><input type="number" value={numberInputValue(parameter.offset_seconds, 0)} onChange={event => onUpdate('offset_seconds', Number(event.target.value))} placeholder="offset seconds" /></label>
-        </>
-      )}
-    </div>
-  )
-}
 
 interface ExistingParameterDialogProps {
   draft: ActionEditorParameterDraft
@@ -2611,11 +1803,11 @@ export function ExistingParameterDialog({
         className="editor-dialog parameter-choice-dialog parameter-existing-dialog"
         role="dialog"
         aria-modal="true"
-        aria-label="Use Existing Parameter"
+        aria-label="Use existing parameter"
       >
         <div className="editor-dialog-header">
           <div>
-            <h3 className="panel-title">Use Existing Parameter</h3>
+            <h3 className="panel-title">Use existing parameter</h3>
             <p className="editor-dialog-subtitle">
               Replace <span className="cell-mono">{draft.selectedText}</span> with an existing parameter token.
             </p>
@@ -2624,7 +1816,7 @@ export function ExistingParameterDialog({
         </div>
         <div className="editor-dialog-body parameter-choice-dialog-body">
           <label className="parameterize-name-field">
-            <span>Find Parameter</span>
+            <span>Find parameter</span>
             <input value={query} onChange={event => setQuery(event.target.value)} placeholder="Search by name, type, or source" />
           </label>
           {parameters.length === 0 ? (
@@ -2714,11 +1906,11 @@ export function JsonOccurrenceReviewDialog({
         className="editor-dialog parameter-choice-dialog parameter-occurrence-dialog"
         role="dialog"
         aria-modal="true"
-        aria-label="Review Matching Occurrences"
+        aria-label="Review matching occurrences"
       >
         <div className="editor-dialog-header">
           <div>
-            <h3 className="panel-title">Review Matching Occurrences</h3>
+            <h3 className="panel-title">Review matching occurrences</h3>
             <p className="editor-dialog-subtitle">
               The original selection is always replaced. Choose which matching JSON string values should also use the parameter.
             </p>
@@ -2756,7 +1948,7 @@ export function JsonOccurrenceReviewDialog({
               Create new parameter
             </button>
             <label>
-              <span>Existing Parameter</span>
+              <span>Existing parameter</span>
               <select value={existingName} onChange={event => setExistingName(event.target.value)} disabled={parameters.length === 0}>
                 {parameters.map((parameter, index) => {
                   const name = parameter.name || `Parameter ${index + 1}`
@@ -2791,20 +1983,21 @@ interface ParameterizeDialogProps {
 // to a type picker plus that type's key configuration fields.
 export function ParameterizeDialog({ draft, onClose, onChooseFile, onConfirmBuiltin }: ParameterizeDialogProps) {
   const dialogRef = useEditorDialogRef(onClose)
+  const { catalog } = useDslParameterCatalog()
   const [mode, setMode] = useState<'choose' | 'builtin'>('choose')
   const [name, setName] = useState(() => sanitizeVarName(draft.requestedName || draft.seedValue))
   const [typeParam, setTypeParam] = useState<ParameterConfig | null>(null)
 
   const selectType = (type: string) => {
-    setTypeParam(prev => applyParameterTypeDefaults({ ...(prev || EMPTY_PARAMETER), name, type }, type))
-  }
-  const updateField = (field: keyof ParameterConfig, value: unknown) => {
-    setTypeParam(prev => (prev ? { ...prev, [field]: value } : prev))
+    setTypeParam(prev => {
+      const clean = { name, type, ...(prev?.update ? { update: prev.update } : {}) } as ParameterConfig
+      return pruneParameterForType(applyParameterTypeDefaults(clean, type), catalog)
+    })
   }
   const canCreate = Boolean(name.trim() && typeParam?.type)
   const create = () => {
     if (!typeParam?.type || !name.trim()) return
-    onConfirmBuiltin(sanitizeVarName(name), typeParam.type, typeParam)
+    onConfirmBuiltin(sanitizeVarName(name), typeParam.type, pruneParameterForType(typeParam, catalog))
   }
 
   return (
@@ -2814,11 +2007,11 @@ export function ParameterizeDialog({ draft, onClose, onChooseFile, onConfirmBuil
         className="editor-dialog parameter-choice-dialog parameterize-dialog"
         role="dialog"
         aria-modal="true"
-        aria-label="Parameterize Selection"
+        aria-label="Parameterize selection"
       >
         <div className="editor-dialog-header">
           <div>
-            <h3 className="panel-title">Parameterize Selection</h3>
+            <h3 className="panel-title">Parameterize selection</h3>
             <p className="editor-dialog-subtitle">
               Replace <span className="cell-mono">{draft.selectedText}</span> with a parameter.
             </p>
@@ -2829,18 +2022,18 @@ export function ParameterizeDialog({ draft, onClose, onChooseFile, onConfirmBuil
           {mode === 'choose' ? (
             <>
               <button type="button" className="parameter-choice-option" onClick={onChooseFile}>
-                <span className="parameter-choice-option-heading"><strong>File / Data</strong><span className="cell-mono">file</span></span>
+                <span className="parameter-choice-option-heading"><strong>File / data</strong><span className="cell-mono">file</span></span>
                 <span>Use inline values or a data source file/column, advancing per the selection rule.</span>
               </button>
               <button type="button" className="parameter-choice-option" onClick={() => setMode('builtin')}>
-                <span className="parameter-choice-option-heading"><strong>Built-in Function</strong><span className="cell-mono">fn</span></span>
+                <span className="parameter-choice-option-heading"><strong>Built-in function</strong><span className="cell-mono">fn</span></span>
                 <span>Generate the value at runtime — random number, iteration number, time, UUID, and more.</span>
               </button>
             </>
           ) : (
             <div className="parameterize-builtin">
               <label className="parameterize-name-field">
-                <span>Parameter Name</span>
+                <span>Parameter name</span>
                 <input value={name} onChange={event => setName(sanitizeVarName(event.target.value))} placeholder="param_name" />
               </label>
               <div className="parameterize-type-grid">
@@ -2860,9 +2053,19 @@ export function ParameterizeDialog({ draft, onClose, onChooseFile, onConfirmBuil
                   )
                 })}
               </div>
-              {typeParam && <ParameterTypeFields parameter={typeParam} onUpdate={updateField} />}
+              {typeParam && (
+                <ParameterForm
+                  mode="author"
+                  groups={['generation', 'format']}
+                  parameter={{ ...typeParam, name: name || 'parameter' }}
+                  catalog={catalog}
+                  dataSources={[]}
+                  parameterNames={[]}
+                  onChange={patch => setTypeParam(prev => (prev ? { ...prev, ...patch } as ParameterConfig : prev))}
+                />
+              )}
               <div className="parameter-draft-actions">
-                <button type="button" className="btn btn-sm btn-primary" onClick={create} disabled={!canCreate}>Create Parameter</button>
+                <button type="button" className="btn btn-sm btn-primary" onClick={create} disabled={!canCreate}>Create parameter</button>
                 <button type="button" className="btn btn-sm btn-ghost" onClick={() => setMode('choose')}>Back</button>
                 <button type="button" className="btn btn-sm btn-ghost" onClick={onClose}>Cancel</button>
               </div>
@@ -2874,584 +2077,4 @@ export function ParameterizeDialog({ draft, onClose, onChooseFile, onConfirmBuil
   )
 }
 
-interface ParameterChoiceDialogProps {
-  definition: ParameterChoiceDefinition
-  onClose: () => void
-  onSelect: (value: string) => void
-  selectedValue: string
-}
 
-function ParameterChoiceDialog({
-  definition,
-  onClose,
-  onSelect,
-  selectedValue,
-}: ParameterChoiceDialogProps) {
-  const dialogRef = useEditorDialogRef(onClose)
-  return (
-    <DialogLayer><div className="editor-dialog-backdrop parameter-choice-backdrop" {...dialogBackdropProps(onClose)}>
-      <div
-        ref={dialogRef}
-        className="editor-dialog parameter-choice-dialog"
-        role="dialog"
-        aria-modal="true"
-        aria-label={definition.title}
-      >
-        <div className="editor-dialog-header">
-          <div>
-            <h3 className="panel-title">{definition.title}</h3>
-            <p className="editor-dialog-subtitle">{definition.description}</p>
-          </div>
-          <button className="btn btn-sm btn-ghost" onClick={onClose}>Close</button>
-        </div>
-        <div className="editor-dialog-body parameter-choice-dialog-body">
-          {definition.options.map(option => {
-            const selected = option.value === selectedValue
-            return (
-              <button
-                type="button"
-                className={`parameter-choice-option ${selected ? 'selected' : ''}`}
-                aria-pressed={selected}
-                key={option.value}
-                onClick={() => onSelect(option.value)}
-              >
-                <span className="parameter-choice-option-heading">
-                  <strong>{option.label}</strong>
-                  <span className="cell-mono">{option.value}</span>
-                </span>
-                <span>{option.description}</span>
-              </button>
-            )
-          })}
-        </div>
-      </div>
-    </div></DialogLayer>
-  )
-}
-
-interface ParameterSettingsDialogProps {
-  onClose: () => void
-  onUpdate: (field: keyof ParameterConfig, value: unknown) => void
-  parameter: ParameterConfig
-}
-
-function parseParameterListInput(value: string): string[] {
-  // One value per line, kept verbatim: surrounding whitespace and deliberately
-  // blank entries are real values, and dropping the trailing blank line would
-  // swallow the newline the operator just typed to start the next value.
-  const entries = value.split(/\r?\n/)
-  return entries.length === 1 && entries[0] === '' ? [] : entries
-}
-
-function numberInputValue(value: number | undefined, fallback: number | ''): number | string {
-  return value ?? fallback
-}
-
-function updateOptionalNumber(onUpdate: (field: keyof ParameterConfig, value: unknown) => void, field: keyof ParameterConfig, value: string) {
-  onUpdate(field, value.trim() === '' ? undefined : Number(value))
-}
-
-interface ParameterSettingsBodyProps {
-  className?: string
-  onUpdate: (field: keyof ParameterConfig, value: unknown) => void
-  parameter: ParameterConfig
-}
-
-export function ParameterSettingsBody({
-  className = '',
-  onUpdate,
-  parameter,
-}: ParameterSettingsBodyProps) {
-  const parameterName = parameter.name || 'Parameter'
-  const parameterType = parameter.type || 'list'
-  const isDataBacked = parameterType === 'file' || parameterType === 'list'
-  const isGenerated = ['random_number', 'counter', 'current_iteration', 'vuser_id', 'random_string', 'uuid'].includes(parameterType)
-  const isTime = parameterType === 'date_time' || parameterType === 'timestamp' || parameterType === 'time'
-  const showsDataMapping = isDataBacked || parameterType === 'host'
-  const showsOutput = parameterType === 'counter' || parameterType === 'current_iteration' || parameterType === 'random_number' || parameter.seed !== undefined
-
-  return (
-    <div className={`parameter-settings-dialog-body ${className}`}>
-      <details className="parameter-settings-accordion" open>
-        <summary>
-          <strong>General</strong>
-          <span>Parameter type and runtime behavior</span>
-        </summary>
-        <div className="parameter-settings-grid">
-          <div className="parameter-settings-field">
-            <span>Parameter Type</span>
-            <ParameterTypeReadonlyValue parameterName={parameterName} parameterType={parameterType} />
-          </div>
-          <label>
-            <span>Update Cadence</span>
-            <select
-              aria-label={`Update Cadence for ${parameterName}`}
-              value={getParameterChoiceValue(parameter, 'update')}
-              onChange={event => onUpdate('update', event.target.value)}
-            >
-              {PARAMETER_CHOICE_DEFINITIONS.update.options.map(option => (
-                <option key={option.value} value={option.value}>{option.label}</option>
-              ))}
-            </select>
-          </label>
-        </div>
-      </details>
-
-      <details className="parameter-settings-accordion" open={showsDataMapping}>
-        <summary>
-          <strong>Data Mapping</strong>
-          <span>Source, column, row selection, and inline values</span>
-        </summary>
-        {showsDataMapping ? (
-          <div className="parameter-settings-grid">
-            {isDataBacked && (
-              <>
-                <label>
-                  <span>Data Source</span>
-                  <input value={parameter.data_source || ''} onChange={event => onUpdate('data_source', event.target.value)} placeholder="users" />
-                </label>
-                <label>
-                  <span>Column</span>
-                  <input value={parameter.column || ''} onChange={event => onUpdate('column', event.target.value)} placeholder="column name" />
-                </label>
-                <label>
-                  <span>Selection</span>
-                  <select value={getParameterChoiceValue(parameter, 'selection')} onChange={event => onUpdate('selection', event.target.value)}>
-                    {PARAMETER_CHOICE_DEFINITIONS.selection.options.map(option => (
-                      <option key={option.value} value={option.value}>{option.label}</option>
-                    ))}
-                  </select>
-                </label>
-                <label>
-                  <span>On Exhaustion</span>
-                  <select value={getParameterChoiceValue(parameter, 'on_exhaustion')} onChange={event => onUpdate('on_exhaustion', event.target.value)}>
-                    {PARAMETER_CHOICE_DEFINITIONS.on_exhaustion.options.map(option => (
-                      <option key={option.value} value={option.value}>{option.label}</option>
-                    ))}
-                  </select>
-                </label>
-                <label className="parameter-settings-wide">
-                  <span>Same Row As</span>
-                  <input value={parameter.same_line_as || ''} onChange={event => onUpdate('same_line_as', event.target.value.trim() || undefined)} placeholder="optional parameter name" />
-                </label>
-              </>
-            )}
-            {(parameterType === 'list' || parameterType === 'host') && (
-              <label className="parameter-settings-wide">
-                <span>{parameterType === 'host' ? 'Host Overrides' : 'Inline Values'}</span>
-                <textarea
-                  value={(parameter.values || []).join('\n')}
-                  onChange={event => onUpdate('values', parseParameterListInput(event.target.value))}
-                  placeholder={parameterType === 'host' ? 'host-a\nhost-b' : 'value1\nvalue2'}
-                />
-              </label>
-            )}
-          </div>
-        ) : (
-          <p className="parameter-settings-empty">This parameter type does not use source mapping fields.</p>
-        )}
-      </details>
-
-      <details className="parameter-settings-accordion" open={isGenerated || isTime}>
-        <summary>
-          <strong>Type Options</strong>
-          <span>Generated values, time formats, and runtime options</span>
-        </summary>
-        {isGenerated || isTime ? (
-          <div className="parameter-settings-grid">
-            {parameterType === 'random_number' && (
-              <>
-                <label><span>Minimum</span><input type="number" value={numberInputValue(parameter.min, 0)} onChange={event => onUpdate('min', Number(event.target.value))} placeholder="min" /></label>
-                <label><span>Maximum</span><input type="number" value={numberInputValue(parameter.max, 100)} onChange={event => onUpdate('max', Number(event.target.value))} placeholder="max" /></label>
-              </>
-            )}
-            {(parameterType === 'counter' || parameterType === 'current_iteration') && (
-              <>
-                <label><span>Start</span><input type="number" value={numberInputValue(parameter.start, parameterType === 'current_iteration' ? 1 : 0)} onChange={event => onUpdate('start', Number(event.target.value))} placeholder="start" /></label>
-                <label><span>End</span><input type="number" value={numberInputValue(parameter.end, 0)} onChange={event => onUpdate('end', Number(event.target.value))} placeholder="end (optional)" /></label>
-                <label><span>Step</span><input type="number" value={numberInputValue(parameter.step, 1)} onChange={event => onUpdate('step', Number(event.target.value))} placeholder="step" /></label>
-              </>
-            )}
-            {parameterType === 'random_string' && (
-              <>
-                <label><span>Length</span><input type="number" value={numberInputValue(parameter.length, 12)} onChange={event => onUpdate('length', Number(event.target.value))} placeholder="length" /></label>
-                <label><span>Charset</span><input value={parameter.charset || ''} onChange={event => onUpdate('charset', event.target.value)} placeholder="charset override" /></label>
-              </>
-            )}
-            {parameterType === 'uuid' && <p className="parameter-settings-empty">UUID values are generated automatically using the selected update cadence.</p>}
-            {parameterType === 'vuser_id' && <p className="parameter-settings-empty">The current virtual user identifier is supplied automatically.</p>}
-            {isTime && (
-              <>
-                <div className="parameter-settings-field">
-                  <span>Format</span>
-                  <ParameterFormatControl parameter={parameter} onUpdate={onUpdate} />
-                </div>
-                <label><span>Timezone</span><input value={parameter.timezone || ''} onChange={event => onUpdate('timezone', event.target.value)} placeholder="UTC, America/New_York" /></label>
-                <label><span>Offset Seconds</span><input type="number" value={numberInputValue(parameter.offset_seconds, 0)} onChange={event => onUpdate('offset_seconds', Number(event.target.value))} placeholder="offset seconds" /></label>
-              </>
-            )}
-          </div>
-        ) : (
-          <p className="parameter-settings-empty">No additional type-specific options are required.</p>
-        )}
-      </details>
-
-      <details className="parameter-settings-accordion" open={showsOutput}>
-        <summary>
-          <strong>Output And Reproducibility</strong>
-          <span>Padding and optional seed</span>
-        </summary>
-        <div className="parameter-settings-grid">
-          {(parameterType === 'counter' || parameterType === 'current_iteration' || parameterType === 'random_number') && (
-            <>
-              <label><span>Pad Width</span><input type="number" value={numberInputValue(parameter.pad_width, 0)} onChange={event => onUpdate('pad_width', Number(event.target.value))} placeholder="pad width" /></label>
-              <label><span>Pad Character</span><input value={parameter.pad_char || ''} onChange={event => onUpdate('pad_char', event.target.value)} placeholder="pad char" /></label>
-            </>
-          )}
-          <label>
-            <span>Seed</span>
-            <input
-              type="number"
-              value={numberInputValue(parameter.seed, '')}
-              onChange={event => updateOptionalNumber(onUpdate, 'seed', event.target.value)}
-              placeholder="seed (optional)"
-            />
-          </label>
-        </div>
-      </details>
-    </div>
-  )
-}
-
-function ParameterSettingsDialog({
-  onClose,
-  onUpdate,
-  parameter,
-}: ParameterSettingsDialogProps) {
-  const dialogRef = useEditorDialogRef(onClose)
-  const parameterName = parameter.name || 'Parameter'
-  const parameterType = parameter.type || 'list'
-  const hasDataMappingSettings = parameterType === 'file' || parameterType === 'list' || parameterType === 'host'
-  const hasGeneratedValueSettings = ['random_number', 'counter', 'current_iteration', 'vuser_id', 'random_string', 'uuid'].includes(parameterType)
-  const hasTimeSettings = parameterType === 'date_time' || parameterType === 'timestamp' || parameterType === 'time'
-  const hasOutputSettings = parameterType === 'counter' || parameterType === 'current_iteration' || parameterType === 'random_number' || parameter.seed !== undefined
-
-  return (
-    <DialogLayer><div className="editor-dialog-backdrop parameter-choice-backdrop" {...dialogBackdropProps(onClose)}>
-      <div
-        ref={dialogRef}
-        className="editor-dialog parameter-choice-dialog parameter-settings-dialog"
-        role="dialog"
-        aria-modal="true"
-        aria-label={`Settings for ${parameterName}`}
-      >
-        <div className="editor-dialog-header">
-          <div>
-            <h3 className="panel-title">Parameter Settings</h3>
-            <p className="editor-dialog-subtitle">Edit advanced settings for {parameterName} without crowding the Parameters table.</p>
-          </div>
-          <button className="btn btn-sm btn-ghost" onClick={onClose}>Close</button>
-        </div>
-        <div className="editor-dialog-body parameter-settings-dialog-body">
-          <details className="parameter-settings-accordion" open>
-            <summary>
-              <strong>General</strong>
-              <span>Parameter type and runtime behavior</span>
-            </summary>
-            <div className="parameter-settings-grid">
-              <div className="parameter-settings-field">
-                <span>Parameter Type</span>
-                <ParameterTypeReadonlyValue parameterName={parameterName} parameterType={parameterType} />
-              </div>
-            </div>
-          </details>
-
-          <details className="parameter-settings-accordion" open={hasDataMappingSettings}>
-            <summary>
-              <strong>Data Mapping</strong>
-              <span>Source, column, and inline values</span>
-            </summary>
-            {hasDataMappingSettings ? (
-              <div className="parameter-settings-grid">
-                {(parameterType === 'file' || parameterType === 'list') && (
-                  <>
-                    <label>
-                      <span>Data Source</span>
-                      <input
-                        value={parameter.data_source || ''}
-                        onChange={event => onUpdate('data_source', event.target.value)}
-                        placeholder="users"
-                      />
-                    </label>
-                    <label>
-                      <span>Column</span>
-                      <input
-                        value={parameter.column || ''}
-                        onChange={event => onUpdate('column', event.target.value)}
-                        placeholder="column name"
-                      />
-                    </label>
-                  </>
-                )}
-                {(parameterType === 'list' || parameterType === 'host') && (
-                  <label className="parameter-settings-wide">
-                    <span>{parameterType === 'host' ? 'Host Overrides' : 'Inline Values'}</span>
-                    <textarea
-                      value={(parameter.values || []).join('\n')}
-                      onChange={event => onUpdate('values', parseParameterListInput(event.target.value))}
-                      placeholder={parameterType === 'host' ? 'host-a\nhost-b' : 'value1\nvalue2'}
-                    />
-                  </label>
-                )}
-              </div>
-            ) : (
-              <p className="parameter-settings-empty">This parameter type does not use source mapping fields.</p>
-            )}
-          </details>
-
-          <details className="parameter-settings-accordion" open={hasGeneratedValueSettings}>
-            <summary>
-              <strong>Generated values</strong>
-              <span>Ranges, counters, and string generation</span>
-            </summary>
-            {hasGeneratedValueSettings ? (
-              <div className="parameter-settings-grid">
-                {parameterType === 'random_number' && (
-                  <>
-                    <label>
-                      <span>Minimum</span>
-                      <input type="number" value={numberInputValue(parameter.min, 0)} onChange={event => onUpdate('min', Number(event.target.value))} placeholder="min" />
-                    </label>
-                    <label>
-                      <span>Maximum</span>
-                      <input type="number" value={numberInputValue(parameter.max, 100)} onChange={event => onUpdate('max', Number(event.target.value))} placeholder="max" />
-                    </label>
-                  </>
-                )}
-                {(parameterType === 'counter' || parameterType === 'current_iteration') && (
-                  <>
-                    <label>
-                      <span>Start</span>
-                      <input type="number" value={numberInputValue(parameter.start, parameterType === 'current_iteration' ? 1 : 0)} onChange={event => onUpdate('start', Number(event.target.value))} placeholder="start" />
-                    </label>
-                    <label>
-                      <span>End</span>
-                      <input type="number" value={numberInputValue(parameter.end, 0)} onChange={event => onUpdate('end', Number(event.target.value))} placeholder="end (optional)" />
-                    </label>
-                    <label>
-                      <span>Step</span>
-                      <input type="number" value={numberInputValue(parameter.step, 1)} onChange={event => onUpdate('step', Number(event.target.value))} placeholder="step" />
-                    </label>
-                  </>
-                )}
-                {parameterType === 'random_string' && (
-                  <>
-                    <label>
-                      <span>Length</span>
-                      <input type="number" value={numberInputValue(parameter.length, 12)} onChange={event => onUpdate('length', Number(event.target.value))} placeholder="length" />
-                    </label>
-                    <label>
-                      <span>Charset</span>
-                      <input value={parameter.charset || ''} onChange={event => onUpdate('charset', event.target.value)} placeholder="charset override" />
-                    </label>
-                  </>
-                )}
-                {parameterType === 'uuid' && <p className="parameter-settings-empty">UUID values are generated automatically using the selected update cadence.</p>}
-                {parameterType === 'vuser_id' && <p className="parameter-settings-empty">The current virtual user identifier is supplied automatically.</p>}
-              </div>
-            ) : (
-              <p className="parameter-settings-empty">This parameter type does not use generated value fields.</p>
-            )}
-          </details>
-
-          <details className="parameter-settings-accordion" open={hasTimeSettings}>
-            <summary>
-              <strong>Time And Format</strong>
-              <span>Format, timezone, and offset</span>
-            </summary>
-            {hasTimeSettings ? (
-              <div className="parameter-settings-grid">
-                <div className="parameter-settings-field">
-                  <span>Format</span>
-                  <ParameterFormatControl parameter={parameter} onUpdate={onUpdate} />
-                </div>
-                <label>
-                  <span>Timezone</span>
-                  <input value={parameter.timezone || ''} onChange={event => onUpdate('timezone', event.target.value)} placeholder="timezone (UTC, America/New_York)" />
-                </label>
-                <label>
-                  <span>Offset Seconds</span>
-                  <input type="number" value={numberInputValue(parameter.offset_seconds, 0)} onChange={event => onUpdate('offset_seconds', Number(event.target.value))} placeholder="offset seconds" />
-                </label>
-              </div>
-            ) : (
-              <p className="parameter-settings-empty">This parameter type does not use time formatting fields.</p>
-            )}
-          </details>
-
-          <details className="parameter-settings-accordion" open={hasOutputSettings}>
-            <summary>
-              <strong>Output And Reproducibility</strong>
-              <span>Padding and optional seed</span>
-            </summary>
-            <div className="parameter-settings-grid">
-              {(parameterType === 'counter' || parameterType === 'current_iteration' || parameterType === 'random_number') && (
-                <>
-                  <label>
-                    <span>Pad Width</span>
-                    <input type="number" value={numberInputValue(parameter.pad_width, 0)} onChange={event => onUpdate('pad_width', Number(event.target.value))} placeholder="pad width" />
-                  </label>
-                  <label>
-                    <span>Pad Character</span>
-                    <input value={parameter.pad_char || ''} onChange={event => onUpdate('pad_char', event.target.value)} placeholder="pad char" />
-                  </label>
-                </>
-              )}
-              <label>
-                <span>Seed</span>
-                <input
-                  type="number"
-                  value={numberInputValue(parameter.seed, '')}
-                  onChange={event => updateOptionalNumber(onUpdate, 'seed', event.target.value)}
-                  placeholder="seed (optional)"
-                />
-              </label>
-            </div>
-          </details>
-        </div>
-      </div>
-    </div></DialogLayer>
-  )
-}
-
-interface ParameterSelectionSettingsDialogProps {
-  onClose: () => void
-  onUpdate: (field: 'selection' | 'on_exhaustion' | 'same_line_as', value: string | undefined) => void
-  parameter: ParameterConfig
-  sameLineOptions: ParameterSameLineOption[]
-}
-
-function ParameterSelectionSettingsDialog({
-  onClose,
-  onUpdate,
-  parameter,
-  sameLineOptions,
-}: ParameterSelectionSettingsDialogProps) {
-  const dialogRef = useEditorDialogRef(onClose)
-  const parameterName = parameter.name || 'Parameter'
-  const selectionValue = getParameterSelectionControlValue(parameter)
-  const exhaustionValue = getParameterChoiceValue(parameter, 'on_exhaustion')
-  const sameLineSelectOptions = getSameLineParameterSelectOptions(parameter, sameLineOptions)
-  const sameLineDisabledValues = sameLineSelectOptions.length === 0 ? [SAME_ROW_SELECTION_VALUE] : []
-  const handleSelectionUpdate = (value: string) => {
-    if (value === SAME_ROW_SELECTION_VALUE) {
-      const nextSameLine = sameLineSelectOptions[0]?.value || ''
-      onUpdate('same_line_as', nextSameLine || undefined)
-      return
-    }
-    if (parameter.same_line_as) onUpdate('same_line_as', undefined)
-    onUpdate('selection', value)
-  }
-
-  return (
-    <DialogLayer><div className="editor-dialog-backdrop parameter-choice-backdrop" {...dialogBackdropProps(onClose)}>
-      <div
-        ref={dialogRef}
-        className="editor-dialog parameter-choice-dialog parameter-selection-settings-dialog"
-        role="dialog"
-        aria-modal="true"
-        aria-label={`Selection Settings for ${parameterName}`}
-      >
-        <div className="editor-dialog-header">
-          <div>
-            <h3 className="panel-title">Selection Settings</h3>
-            <p className="editor-dialog-subtitle">Configure how this parameter selects rows and what happens when the source runs out of values.</p>
-          </div>
-          <button className="btn btn-sm btn-ghost" onClick={onClose}>Close</button>
-        </div>
-        <div className="editor-dialog-body parameter-choice-dialog-body">
-          <ParameterSelectionChoiceGroup
-            definition={getParameterSelectionDefinition(true)}
-            disabledValues={sameLineDisabledValues}
-            onSelect={handleSelectionUpdate}
-            selectedValue={selectionValue}
-          />
-          <ParameterSelectionChoiceGroup
-            definition={PARAMETER_CHOICE_DEFINITIONS.on_exhaustion}
-            onSelect={value => onUpdate('on_exhaustion', value)}
-            selectedValue={exhaustionValue}
-          />
-          <section className="parameter-selection-choice-group">
-            <div>
-              <h4>Same Row Sync</h4>
-              <p>Use the row selected by another parameter from the same source file, so random or unique row selection keeps related columns together.</p>
-            </div>
-            <label className="parameter-settings-wide">
-              <span>Sync Row With</span>
-              <select
-                aria-label={`Same Row Sync for ${parameterName}`}
-                disabled={sameLineSelectOptions.length === 0}
-                value={parameter.same_line_as || ''}
-                onChange={event => onUpdate('same_line_as', event.target.value || undefined)}
-              >
-                <option value="">Independent row selection</option>
-                {sameLineSelectOptions.map(option => (
-                  <option key={option.value} value={option.value}>{option.label}</option>
-                ))}
-              </select>
-            </label>
-            {sameLineSelectOptions.length === 0 && (
-              <p className="parameter-settings-empty">No other parameters are mapped to this source file.</p>
-            )}
-          </section>
-        </div>
-      </div>
-    </div></DialogLayer>
-  )
-}
-
-interface ParameterSelectionChoiceGroupProps {
-  definition: ParameterChoiceDefinition
-  disabledValues?: string[]
-  onSelect: (value: string) => void
-  selectedValue: string
-}
-
-function ParameterSelectionChoiceGroup({
-  definition,
-  disabledValues = [],
-  onSelect,
-  selectedValue,
-}: ParameterSelectionChoiceGroupProps) {
-  const disabledValueSet = new Set(disabledValues)
-  return (
-    <section className="parameter-selection-choice-group">
-      <div>
-        <h4>{definition.title}</h4>
-        <p>{definition.description}</p>
-      </div>
-      <div className="parameter-choice-dialog-body">
-        {definition.options.map(option => {
-          const selected = option.value === selectedValue
-          const disabled = disabledValueSet.has(option.value)
-          return (
-            <button
-              type="button"
-              className={`parameter-choice-option ${selected ? 'selected' : ''}`}
-              disabled={disabled}
-              aria-pressed={selected}
-              key={option.value}
-              onClick={() => onSelect(option.value)}
-            >
-              <span className="parameter-choice-option-heading">
-                <strong>{option.label}</strong>
-                <span className="cell-mono">{option.value}</span>
-              </span>
-              <span>{option.description}</span>
-            </button>
-          )
-        })}
-      </div>
-    </section>
-  )
-}

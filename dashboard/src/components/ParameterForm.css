@@ -1,0 +1,36 @@
+.parameter-form-field {
+  display: grid;
+  gap: .25rem;
+}
+
+.parameter-form-field.overridden > span:first-child {
+  font-weight: 600;
+}
+
+.parameter-form-advanced > summary {
+  cursor: pointer;
+}
+
+.parameter-form-readonly-row {
+  display: flex;
+  gap: .75rem;
+  align-items: baseline;
+}
+
+.parameter-form-ignored ul {
+  list-style: none;
+  padding: 0;
+  display: grid;
+  gap: .35rem;
+}
+
+.parameter-form-ignored li {
+  display: flex;
+  gap: .5rem;
+  align-items: center;
+  justify-content: space-between;
+}
+
+.parameter-form-inherited {
+  color: var(--text-muted, var(--muted, inherit));
+}

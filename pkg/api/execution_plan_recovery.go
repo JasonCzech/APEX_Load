@@ -491,6 +491,7 @@ func (tr *TestRunner) recoveredSequentialEntries(run *storage.ExecutionPlanRun, 
 		entry := *matched
 		entry.RuntimeOverrides = append([]byte(nil), matched.RuntimeOverrides...)
 		entry.DataPools = append([]storage.ScenarioDataPoolBinding(nil), matched.DataPools...)
+		entry.ParameterOverrides = cloneGroupParameterOverrides(matched.ParameterOverrides)
 		entry.TimeslotID = cloneStringPtr(matched.TimeslotID)
 		if trimPtr(entry.TimeslotID) == "" && !planTimeslotUsed && trimPtr(plan.TimeslotID) != "" {
 			entry.TimeslotID = cloneStringPtr(plan.TimeslotID)
@@ -731,6 +732,7 @@ func cloneExecutionPlanRunEntries(entries []storage.ExecutionPlanRunEntry) []sto
 		cloned[i] = entry
 		cloned[i].RuntimeOverrides = append([]byte(nil), entry.RuntimeOverrides...)
 		cloned[i].DataPools = append([]storage.ScenarioDataPoolBinding(nil), entry.DataPools...)
+		cloned[i].ParameterOverrides = cloneGroupParameterOverrides(entry.ParameterOverrides)
 		cloned[i].TimeslotID = cloneStringPtr(entry.TimeslotID)
 	}
 	return cloned

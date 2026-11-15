@@ -167,6 +167,9 @@ func validateScenarioScriptJSON(scenarioID string, scripts []ScenarioScript) err
 		if _, err := json.Marshal(script.Assignment); err != nil {
 			return fmt.Errorf("marshal scenario %s script %d assignment_json: %w", scenarioID, i, err)
 		}
+		if _, err := json.Marshal(script.ParameterOverrides); err != nil {
+			return fmt.Errorf("marshal scenario %s script %d parameter_overrides_json: %w", scenarioID, i, err)
+		}
 	}
 	return nil
 }
@@ -219,8 +222,15 @@ func replaceScenarioScriptsTx(tx *storeTx, scenarioID string, scripts []Scenario
 		if err != nil {
 			return fmt.Errorf("marshal scenario %s script %d assignment_json: %w", scenarioID, i, err)
 		}
-		if _, err := tx.Exec(`INSERT INTO scenario_scripts (scenario_id, sort_order, name, script_id, vusers, ramp_up, ramp_down, start_offset, stages_json, iterations, initialization, role, runtime_settings_json, assignment_json, transaction_response_time_sla_ms)
-			VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?)`, script.ScenarioID, script.Order, script.Name, script.ScriptID, script.VUsers, script.RampUp, script.RampDown, script.StartOffset, string(stagesJSON), script.Iterations, script.Initialization, script.Role, string(runtimeJSON), string(assignmentJSON), script.TransactionResponseTimeSLAMs); err != nil {
+		overridesJSON := []byte("")
+		if len(script.ParameterOverrides) > 0 {
+			overridesJSON, err = json.Marshal(script.ParameterOverrides)
+			if err != nil {
+				return fmt.Errorf("marshal scenario %s script %d parameter_overrides_json: %w", scenarioID, i, err)
+			}
+		}
+		if _, err := tx.Exec(`INSERT INTO scenario_scripts (scenario_id, sort_order, name, script_id, vusers, ramp_up, ramp_down, start_offset, stages_json, iterations, initialization, role, runtime_settings_json, assignment_json, transaction_response_time_sla_ms, parameter_overrides_json)
+			VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?)`, script.ScenarioID, script.Order, script.Name, script.ScriptID, script.VUsers, script.RampUp, script.RampDown, script.StartOffset, string(stagesJSON), script.Iterations, script.Initialization, script.Role, string(runtimeJSON), string(assignmentJSON), script.TransactionResponseTimeSLAMs, string(overridesJSON)); err != nil {
 			return err
 		}
 	}
@@ -459,7 +469,7 @@ func (s *SQLiteStore) listScenarioScripts(scenarioID string) ([]ScenarioScript, 
 }
 
 func listScenarioScriptsReader(reader libraryAssignmentReader, scenarioID string) ([]ScenarioScript, error) {
-	rows, err := reader.Query(`SELECT scenario_id, sort_order, COALESCE(name, ''), script_id, COALESCE(vusers, 0), COALESCE(ramp_up, ''), COALESCE(ramp_down, ''), COALESCE(start_offset, ''), COALESCE(stages_json, ''), iterations, COALESCE(initialization, ''), COALESCE(role, ''), COALESCE(runtime_settings_json, ''), COALESCE(assignment_json, ''), transaction_response_time_sla_ms FROM scenario_scripts WHERE scenario_id = ? ORDER BY sort_order ASC`, scenarioID)
+	rows, err := reader.Query(`SELECT scenario_id, sort_order, COALESCE(name, ''), script_id, COALESCE(vusers, 0), COALESCE(ramp_up, ''), COALESCE(ramp_down, ''), COALESCE(start_offset, ''), COALESCE(stages_json, ''), iterations, COALESCE(initialization, ''), COALESCE(role, ''), COALESCE(runtime_settings_json, ''), COALESCE(assignment_json, ''), transaction_response_time_sla_ms, COALESCE(parameter_overrides_json, '') FROM scenario_scripts WHERE scenario_id = ? ORDER BY sort_order ASC`, scenarioID)
 	if err != nil {
 		return nil, err
 	}
@@ -468,8 +478,8 @@ func listScenarioScriptsReader(reader libraryAssignmentReader, scenarioID string
 	for rows.Next() {
 		var script ScenarioScript
 		var iterations sql.NullInt64
-		var stagesJSON, runtimeSettingsJSON, assignmentJSON string
-		if err := rows.Scan(&script.ScenarioID, &script.Order, &script.Name, &script.ScriptID, &script.VUsers, &script.RampUp, &script.RampDown, &script.StartOffset, &stagesJSON, &iterations, &script.Initialization, &script.Role, &runtimeSettingsJSON, &assignmentJSON, &script.TransactionResponseTimeSLAMs); err != nil {
+		var stagesJSON, runtimeSettingsJSON, assignmentJSON, overridesJSON string
+		if err := rows.Scan(&script.ScenarioID, &script.Order, &script.Name, &script.ScriptID, &script.VUsers, &script.RampUp, &script.RampDown, &script.StartOffset, &stagesJSON, &iterations, &script.Initialization, &script.Role, &runtimeSettingsJSON, &assignmentJSON, &script.TransactionResponseTimeSLAMs, &overridesJSON); err != nil {
 			return nil, err
 		}
 		if iterations.Valid {
@@ -489,6 +499,11 @@ func listScenarioScriptsReader(reader libraryAssignmentReader, scenarioID string
 		if strings.TrimSpace(assignmentJSON) != "" && assignmentJSON != "null" {
 			if err := json.Unmarshal([]byte(assignmentJSON), &script.Assignment); err != nil {
 				return nil, fmt.Errorf("decode scenario %s script %d assignment_json: %w", scenarioID, script.Order, err)
+			}
+		}
+		if strings.TrimSpace(overridesJSON) != "" && overridesJSON != "null" {
+			if err := json.Unmarshal([]byte(overridesJSON), &script.ParameterOverrides); err != nil {
+				return nil, fmt.Errorf("decode scenario %s script %d parameter_overrides_json: %w", scenarioID, script.Order, err)
 			}
 		}
 		scripts = append(scripts, script)

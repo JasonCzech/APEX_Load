@@ -86,6 +86,30 @@ describe('analyzeVariableReadiness', () => {
     ] }
     expect(analyzeVariableReadiness(script).missing).toEqual([])
   })
+
+  it('matches data_sources and for_each source names case-insensitively', () => {
+    const script: ScriptDefinition = {
+      name: 's',
+      version: '1',
+      protocol: 'http',
+      config: { base_url: '' },
+      data_sources: [
+        { name: 'Users', type: 'csv', strategy: 'sequential', first_row_header: false, columns: ['email'], inline_data: 'a@b.test' },
+      ],
+      actions: [
+        {
+          name: 'Each user',
+          type: 'control_loop',
+          target: '',
+          control: {
+            for_each: { source: 'users', var: 'row' },
+            steps: [{ name: 'Use', type: 'GET', method: 'GET', target: '/{{var.row.email}}?u={{data.USERS.email}}' }],
+          },
+        },
+      ],
+    }
+    expect(analyzeVariableReadiness(script).missing).toEqual([])
+  })
 })
 
 describe('stepOutputs', () => {

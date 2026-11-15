@@ -6,7 +6,7 @@ import './ImportReviewWorkspace.css'
 import ImportRuntimeSettingsTable from './ImportRuntimeSettingsTable'
 import ImportParameterInventory from './ImportParameterInventory'
 import ImportSourceInventory from './ImportSourceInventory'
-import { ImportSettingsProvider, ImportDataExtras, type SettingsResult } from './ImportSettingsContext'
+import { ImportSettingsProvider, type SettingsResult } from './ImportSettingsContext'
 import { type MutableRefObject, type ReactNode, useCallback, useEffect, useId, useMemo, useRef, useState } from 'react'
 
 import {
@@ -181,6 +181,8 @@ interface ReviewProps {
   onSettingsBusyChange?: (busy: boolean) => void
   runtimeContent?: ReactNode
   dataContent?: ReactNode
+  /** The host renders its own allocation preview for the Allocation subtab. */
+  hostAllocationPreview?: boolean
   batchControls?: ReactNode
   /**
    * The scripts an earlier import already saved and what the save does to
@@ -309,6 +311,7 @@ export default function ScriptImportReview({
   settingsHeader,
   onSettingsBusyChange,
   dataContent,
+  hostAllocationPreview = false,
   batchControls,
   existingScripts,
   credentialIntroduction,
@@ -912,7 +915,7 @@ export default function ScriptImportReview({
         {optionalDataCount > 0 && <button type="button" onClick={() => setActiveReviewTab('data')}><strong>{optionalDataCount}</strong> optional data suggestion{optionalDataCount === 1 ? '' : 's'}</button>}
       </div>}
       {reviewNavigation}
-      {!tabbed && onSettingsApplied && <div hidden={!showDataReview}><ImportParameterInventory script={script} /></div>}
+      {!tabbed && onSettingsApplied && <div hidden={!showDataReview}><ImportParameterInventory script={script} allocationPreview={!hostAllocationPreview} /></div>}
       {showOriginalDiagnostics && actionableReviewIssues.length > 0 && <div hidden={tabbed && activeReviewTab !== 'review'}><ImportIssueWorkspace normalizedEvidence={Boolean(normalizedDiagnostics)} issues={actionableReviewIssues} issueAction={issueAction} onNavigate={(tab, issue) => { if (tab === 'source' && issue) focusIssueSource(issue); setActiveReviewTab(tab) }} navigableTabs={credentialsTabHidden ? REVIEW_TABS_WITHOUT_CREDENTIALS : undefined} onSourceSelect={focusIssueSource} /></div>}
       <div hidden={tabbed && activeReviewTab !== 'review'}>{children}</div>
       {tabbed && <div hidden={activeReviewTab !== 'runtime'}>{onTransportApplied && <ImportTransportPanel script={script} diagnostics={transportDiagnostics ?? diagnostics} disabled={credentialEditing || settingsBusy || importDraftExpired || saving || parameterizationApplying || sharedValuesApplying || reviewBusy || credentialAction !== null} onApplyingChange={handleTransportApplyingChange} importSessionId={settingsImportSessionId} onApplied={onTransportApplied} />}{runtimeContent}{onSettingsApplied && <>{settingsHeader}{settingsDisabled && settingsDisabledReason && <p className="import-settings-hint" role="note">{settingsDisabledReason}</p>}{settingsScript && onSettingsScriptApplied
@@ -957,8 +960,7 @@ export default function ScriptImportReview({
       {showOriginalDiagnostics && conversionNotes.length > 0 && <details className="script-import-review-original-diagnostics" hidden={tabbed && activeReviewTab !== 'review'}><summary>Conversion reference ({conversionNotes.length})</summary><p>Technical converter notes are retained here for traceability. Actionable findings are grouped in Resolve import issues above.</p><ul>{conversionNotes.map(note => <li key={note.id}><strong>{note.title}:</strong> {note.description}</li>)}</ul></details>}
 
       <div hidden={!showDataReview}>
-      {tabbed && onSettingsApplied && <ImportParameterInventory script={script} />}
-      <ImportDataExtras>
+      {tabbed && onSettingsApplied && <ImportParameterInventory script={script} allocationPreview={!hostAllocationPreview} />}
       {dataContent}
       {tabbed && !onSettingsApplied && !dataContent && !sharedValues?.candidates?.length && !hasParameterizationReview && <p className="import-review-empty">No editable data substitutions were reported. Review unresolved variables in Review and configure their producers in the Visual Editor.</p>}
       {((onSharedValuesApplied && !!sharedValues?.candidates?.length) || hasParameterizationReview) && <details className="import-review-suggestions" open={tabbed || !compactReview}><summary>Suggested changes</summary>
@@ -996,7 +998,6 @@ export default function ScriptImportReview({
       )}
 
       </details>}
-      </ImportDataExtras>
       </div>
 
       {showPreview && previewPane}

@@ -5,6 +5,7 @@ import (
 	"errors"
 	"fmt"
 	"strings"
+	"unicode"
 
 	"github.com/jasonczech/apexload/pkg/dsl"
 	"github.com/jasonczech/apexload/pkg/fileasset"
@@ -112,13 +113,14 @@ func parseImportedDataSourceRecords(source dsl.DataSource, allowFileAsset bool) 
 		return nil, nil
 	}
 	reader := csv.NewReader(strings.NewReader(rawData))
-	reader.Comma = resolveDataSourceDelimiter(source, rawData)
+	delimiter := resolveDataSourceDelimiter(source, rawData)
+	reader.Comma = delimiter
 	// Ragged rows are tolerated here even though the runtime loader rejects
 	// them: a source that fails to load never runs, but while it is being
 	// inspected the rows that did parse are still real imported values.
 	reader.FieldsPerRecord = -1
 	reader.LazyQuotes = true
-	reader.TrimLeadingSpace = true
+	reader.TrimLeadingSpace = !unicode.IsSpace(delimiter)
 
 	records := make([][]string, 0, 16)
 	cells := 0

@@ -1,5 +1,6 @@
 import TelemetryPolicy from './TelemetryPolicy'
 import RuntimeResourceReservations from './RuntimeResourceReservations'
+import RunInputsSummary from './RunInputsSummary'
 import { useMemo, useState } from 'react'
 
 import {
@@ -16,6 +17,9 @@ import { formatDateTime } from '../utils/dateTime'
 import { EffectiveRuntimeSettingsView } from './runtime-settings/EffectiveRuntimeSettingsView'
 import { RUN_DEFAULT_LABEL } from './runtime-settings/runtimeValueProvenance'
 import { effectiveRuntimeSourcesFromManifest } from './runtime-settings/effectiveRuntimeSources'
+import EmptyState from './ux/EmptyState'
+import LoadingState from './ux/LoadingState'
+import './parityPanels.css'
 
 interface Props {
   /** Keeps high-value diffs visible; raw source remains available on demand. */
@@ -227,7 +231,7 @@ export default function TestExecutionManifestCard({ manifest, error, loading, on
   if (loading && !manifest) {
     return (
       <section className="manifest-card" aria-label="Test manifest">
-        <p className="loading">Loading test manifest…</p>
+        <LoadingState what="test manifest" className="loading" inline />
       </section>
     )
   }
@@ -249,7 +253,12 @@ export default function TestExecutionManifestCard({ manifest, error, loading, on
   if (!manifest) {
     return (
       <section className="manifest-card" aria-label="Test manifest">
-        <p className="empty-hint">Manifest unavailable.</p>
+        <EmptyState
+          compact
+          title="No manifest available."
+          hint="The run has no stored manifest to show."
+          action={<button type="button" className="btn btn-secondary btn-sm" onClick={() => void onReload()}>Refresh</button>}
+        />
       </section>
     )
   }
@@ -319,8 +328,9 @@ export default function TestExecutionManifestCard({ manifest, error, loading, on
         </section>}
         <div className="manifest-section">
           <h4>Initial versus current configuration</h4>
-          {configurationChanges.length > 0 ? renderDefinitions(configurationChanges.map(([label, initial, current]) => [label, `${formatValue(initial)} → ${formatValue(current)}`])) : <p className="empty-hint">No runtime configuration changes have been recorded.</p>}
+          {configurationChanges.length > 0 ? renderDefinitions(configurationChanges.map(([label, initial, current]) => [label, `${formatValue(initial)} → ${formatValue(current)}`])) : <EmptyState compact title="No runtime configuration changes have been recorded." />}
         </div>
+        <RunInputsSummary inputs={manifest.inputs} headingLevel={4} className="manifest-section" />
         <div className="manifest-section">
           <h4>Runtime changes</h4>
           <div className="manifest-timeline">
@@ -330,7 +340,7 @@ export default function TestExecutionManifestCard({ manifest, error, loading, on
                 <p>{formatRuntimeDetails(change)}</p>
               </div>
             ))}
-            {(!manifest.runtime_changes || manifest.runtime_changes.length === 0) && <p className="empty-hint">No runtime changes recorded.</p>}
+            {(!manifest.runtime_changes || manifest.runtime_changes.length === 0) && <EmptyState compact title="No runtime changes recorded." />}
           </div>
         </div>
         <details className="manifest-json-details">
@@ -415,6 +425,8 @@ export default function TestExecutionManifestCard({ manifest, error, loading, on
         </div>
       </div>
 
+      <RunInputsSummary inputs={manifest.inputs} headingLevel={4} className="manifest-section" />
+
       {renderEffectiveRuntime(manifest)}
 
       <div className="manifest-section">
@@ -470,7 +482,7 @@ export default function TestExecutionManifestCard({ manifest, error, loading, on
             </div>
           ))}
           {(!manifest.runtime_changes || manifest.runtime_changes.length === 0) && (
-            <p className="empty-hint">No runtime changes recorded.</p>
+            <EmptyState compact title="No runtime changes recorded." />
           )}
         </div>
       </div>

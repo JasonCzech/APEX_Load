@@ -100,6 +100,24 @@ func (s *Server) handleConfigCatalog(w http.ResponseWriter, r *http.Request) {
 	})
 }
 
+// dslParameterCatalogResponse is the payload of GET /api/v1/dsl/parameter-catalog:
+// the parameter types, the fields each type uses, and the data source fields.
+type dslParameterCatalogResponse struct {
+	Types            []dsl.ParameterTypeMeta   `json:"types"`
+	Fields           []dsl.ParameterFieldMeta  `json:"fields"`
+	DataSourceFields []dsl.DataSourceFieldMeta `json:"data_source_fields"`
+}
+
+// handleParameterCatalog returns the canonical parameter contract.
+func (s *Server) handleParameterCatalog(w http.ResponseWriter, r *http.Request) {
+	catalog := dsl.ParameterCatalog()
+	writeJSON(w, http.StatusOK, dslParameterCatalogResponse{
+		Types:            catalog.Types,
+		Fields:           catalog.Fields,
+		DataSourceFields: catalog.DataSourceFields,
+	})
+}
+
 // browserEmulationCatalogResponse is the payload of
 // GET /api/v1/dsl/browser-emulation-catalog: the curated browser identities
 // (types, versions, platforms, languages) the Browser Emulation runtime tab

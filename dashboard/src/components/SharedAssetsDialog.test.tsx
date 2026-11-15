@@ -88,7 +88,7 @@ describe('SharedAssetsDialog', () => {
     let fail!: (cause: Error) => void
     api.getAuthEffectiveAccess.mockReturnValue(new Promise((_, reject) => { fail = reject }))
     await render()
-    expect(dialog().textContent).toContain('Checking access…')
+    expect(dialog().textContent).toContain('Loading access…')
     expect(sectionProps).toHaveLength(0)
     await act(async () => { fail(new Error('offline')); await Promise.resolve() })
     expect(sectionProps[sectionProps.length - 1].permissions).toEqual({ manageDataPools: false, manageScripts: false, manageProjects: false })

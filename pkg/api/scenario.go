@@ -473,6 +473,12 @@ func (tr *TestRunner) storeScenarioLockedWithSources(id string, req CreateScenar
 	}
 	for index := range groups {
 		groups[index].runtimeSecretScope = id
+		groups[index].deferParameterOverrides = true
+		normalizedOverrides, err := normalizeParameterOverrides(fmt.Sprintf("group[%d]", index), groups[index].ParameterOverrides)
+		if err != nil {
+			return nil, err
+		}
+		groups[index].ParameterOverrides = normalizedOverrides
 		if stored := tr.scripts[tr.resolveRefKeyLocked(groups[index].ScriptID)]; stored != nil && stored.Script != nil && stored.Script.Config.JMeter != nil && stored.Script.Config.JMeter.Profile == dsl.JMeterMessagingProfile {
 			groups[index].preserveJMeterDraft = true
 		}
@@ -508,9 +514,32 @@ func (tr *TestRunner) storeScenarioLockedWithSources(id string, req CreateScenar
 			projectQuotas...,
 		)
 	}
+	var overrideErr error
+	if err == nil {
+		aliases := dataBindingAliases(req.DataPools)
+		for i := range groups {
+			if len(groups[i].ParameterOverrides) == 0 {
+				continue
+			}
+			stored := buildSnapshot.scripts[buildSnapshot.resolveRefKeyLocked(groups[i].ScriptID)]
+			if stored != nil && stored.Script != nil {
+				groupName := groups[i].Name
+				if i < len(testGroups) && testGroups[i].Name != "" {
+					groupName = testGroups[i].Name
+				}
+				if _, vErr := validateGroupParameterOverridesForSave(i, groupName, stored.Script, groups[i].ParameterOverrides, aliases); vErr != nil {
+					overrideErr = vErr
+					break
+				}
+			}
+		}
+	}
 	tr.mu.Lock()
 	if err != nil {
 		return nil, err
+	}
+	if overrideErr != nil {
+		return nil, overrideErr
 	}
 	if err := validateTrafficProfileCompiledGroups(req.TrafficProfile, testGroups); err != nil {
 		return nil, err
@@ -605,6 +634,7 @@ func (tr *TestRunner) storeScenarioLockedWithSources(id string, req CreateScenar
 			RuntimeSettings:              storedRuntimeSettingsForRewrite(group.RuntimeSettings, keptRuntime),
 			Assignment:                   generatorAssignmentForStorage(group.Assignment),
 			TransactionResponseTimeSLAMs: cloneFloat64Ptr(group.TransactionResponseTimeSLAMs),
+			ParameterOverrides:           dsl.CloneParameterPatches(group.ParameterOverrides),
 		})
 	}
 	projectID, singleProject := tr.scenarioProjectIDFromScriptsLocked(scripts)
@@ -618,10 +648,24 @@ func (tr *TestRunner) storeScenarioLockedWithSources(id string, req CreateScenar
 	if err != nil {
 		return nil, err
 	}
+	bindingChecks := tr.scenarioBindingChecksLocked(groups, testGroups)
 	poolStore := tr.dataPoolStore
 	tr.mu.Unlock()
 	poolProjectErr := validateDataPoolProjects(poolStore, projectID, dataPools)
 	poolArchiveErr := validateDataPoolsNotArchived(poolStore, dataPools)
+	var bindingReplaceErr error
+	if poolProjectErr == nil {
+		for _, check := range bindingChecks {
+			if check.script == nil {
+				continue
+			}
+			patched, _ := dsl.ApplyParameterPatches(check.script.Parameters, check.overrides)
+			if _, replaceErr := checkScenarioBindingReplacement(poolStore, projectID, check.name, check.script, patched, dataPools); replaceErr != nil {
+				bindingReplaceErr = fmt.Errorf("group %q: %w", check.name, replaceErr)
+				break
+			}
+		}
+	}
 	var livePolicyErr error
 	if hasLiveDataPools(dataPools) {
 		livePolicyErr = tr.validateLiveTablePolicy(projectID)
@@ -646,6 +690,9 @@ func (tr *TestRunner) storeScenarioLockedWithSources(id string, req CreateScenar
 	tr.mu.Lock()
 	if poolProjectErr != nil {
 		return nil, poolProjectErr
+	}
+	if bindingReplaceErr != nil {
+		return nil, bindingReplaceErr
 	}
 	if telemetryPolicyErr != nil {
 		return nil, telemetryPolicyErr
@@ -1785,6 +1832,7 @@ func cloneStoredScenarioForReadLocked(scenario *StoredScenario) *StoredScenario 
 	}
 	cloned.DataPools = append([]storage.ScenarioDataPoolBinding(nil), scenario.DataPools...)
 	cloned.AssociatedReleases = append([]ReleaseRef(nil), scenario.AssociatedReleases...)
+	cloned.InputWarnings = cloneEffectiveInputsIssues(scenario.InputWarnings)
 	cloned.LastRunAt = cloneTimePtr(scenario.LastRunAt)
 	cloned.LastRunEndedAt = cloneTimePtr(scenario.LastRunEndedAt)
 	return &cloned
