@@ -530,59 +530,104 @@ func TestGetTestManifestFreezesInitialInputsAfterStart(t *testing.T) {
 
 func TestMaskTestRunManifestRedactsAndBoundsInputs(t *testing.T) {
 	makeLargeSnapshot := func() *RunInputsSnapshot {
-		params := make([]EffectiveParameter, 0, maxManifestInputsParameters+15)
-		params = append(params, EffectiveParameter{
-			Name: "api_token",
-			Script: &dsl.Parameter{
-				Name:   "api_token",
-				Type:   "list",
-				Values: []string{"super-secret-value-123"},
-			},
-			Effective: dsl.Parameter{
-				Name:   "api_token",
-				Type:   "list",
-				Values: []string{"super-secret-value-123"},
-			},
-		})
-		params = append(params, EffectiveParameter{
-			Name: "auth_header",
-			Effective: dsl.Parameter{
-				Name:   "auth_header",
-				Type:   "list",
-				Values: []string{"Bearer topsecret.jwt.token"},
-			},
-		})
-		params = append(params, EffectiveParameter{
-			Name: "oversized",
-			Effective: dsl.Parameter{
-				Name:   "oversized",
-				Type:   "list",
-				Values: []string{strings.Repeat("x", maxManifestInlinePreviewLen+50)},
-			},
-		})
-		for i := len(params); i < maxManifestInputsParameters+15; i++ {
+		buildGroup := func(name string) EffectiveInputsGroup {
+			params := make([]EffectiveParameter, 0, maxManifestInputsParameters+15)
 			params = append(params, EffectiveParameter{
-				Name: fmt.Sprintf("p_%03d", i),
+				Name: "api_token",
+				Script: &dsl.Parameter{
+					Name:   "api_token",
+					Type:   "list",
+					Values: []string{"super-secret-value-123"},
+				},
 				Effective: dsl.Parameter{
-					Name: "p",
-					Type: "list",
+					Name:   "api_token",
+					Type:   "list",
+					Values: []string{"super-secret-value-123"},
 				},
 			})
-		}
-		dataNeeds := make([]EffectiveDataNeed, 0, maxManifestInputsDataNeeds+10)
-		for i := 0; i < maxManifestInputsDataNeeds+10; i++ {
-			dataNeeds = append(dataNeeds, EffectiveDataNeed{
-				Alias:  fmt.Sprintf("ds_%03d", i),
-				Source: "script",
+			params = append(params, EffectiveParameter{
+				Name: "auth_header",
+				Effective: dsl.Parameter{
+					Name:   "auth_header",
+					Type:   "list",
+					Values: []string{"Bearer topsecret.jwt.token"},
+				},
 			})
-		}
-		return &RunInputsSnapshot{
-			Groups: []EffectiveInputsGroup{{
-				Name:       "Buyers",
+			params = append(params, EffectiveParameter{
+				Name: "oversized",
+				Effective: dsl.Parameter{
+					Name:   "oversized",
+					Type:   "list",
+					Values: []string{strings.Repeat("x", maxManifestInlinePreviewLen+50)},
+				},
+			})
+			manyValues := make([]string, maxManifestParameterValues+30)
+			for i := range manyValues {
+				manyValues[i] = fmt.Sprintf("val-%02d", i)
+			}
+			params = append(params, EffectiveParameter{
+				Name: "many_values",
+				Effective: dsl.Parameter{
+					Name:   "many_values",
+					Type:   "list",
+					Values: manyValues,
+				},
+			})
+			for i := len(params); i < maxManifestInputsParameters+15; i++ {
+				params = append(params, EffectiveParameter{
+					Name: fmt.Sprintf("p_%03d", i),
+					Effective: dsl.Parameter{
+						Name: "p",
+						Type: "list",
+					},
+				})
+			}
+			dataNeeds := make([]EffectiveDataNeed, 0, maxManifestInputsDataNeeds+10)
+			for i := 0; i < maxManifestInputsDataNeeds+10; i++ {
+				dataNeeds = append(dataNeeds, EffectiveDataNeed{
+					Alias:  fmt.Sprintf("ds_%03d", i),
+					Source: "script",
+				})
+			}
+			return EffectiveInputsGroup{
+				Name:       name,
 				ScriptID:   "script-1",
 				Data:       dataNeeds,
 				Parameters: params,
-			}},
+			}
+		}
+		return &RunInputsSnapshot{
+			Groups: []EffectiveInputsGroup{
+				buildGroup("Buyers"),
+				buildGroup("Sellers"),
+			},
+		}
+	}
+
+	bound := boundRunInputsSnapshot(makeLargeSnapshot())
+	if bound == nil || !bound.Truncated {
+		t.Fatalf("boundRunInputsSnapshot Truncated = %v, want true", bound)
+	}
+	if len(bound.Groups) != 2 {
+		t.Fatalf("len(bound.Groups) = %d, want 2", len(bound.Groups))
+	}
+	for gi, grp := range bound.Groups {
+		if len(grp.Parameters) != maxManifestInputsParameters {
+			t.Fatalf("bound.Groups[%d] len(Parameters)=%d, want %d", gi, len(grp.Parameters), maxManifestInputsParameters)
+		}
+		if len(grp.Data) != maxManifestInputsDataNeeds {
+			t.Fatalf("bound.Groups[%d] len(Data)=%d, want %d", gi, len(grp.Data), maxManifestInputsDataNeeds)
+		}
+		for pi, p := range grp.Parameters {
+			if p.Script != nil {
+				t.Fatalf("bound.Groups[%d].Parameters[%d].Script = %+v, want nil", gi, pi, p.Script)
+			}
+		}
+		if got := len(grp.Parameters[3].Effective.Values); got != maxManifestParameterValues {
+			t.Fatalf("bound.Groups[%d] many_values len=%d, want %d", gi, got, maxManifestParameterValues)
+		}
+		if got := len(grp.Parameters[2].Effective.Values[0]); got > maxManifestInlinePreviewLen {
+			t.Fatalf("bound.Groups[%d] oversized preview length=%d, want <= %d", gi, got, maxManifestInlinePreviewLen)
 		}
 	}
 
@@ -605,23 +650,31 @@ func TestMaskTestRunManifestRedactsAndBoundsInputs(t *testing.T) {
 		if !snap.Truncated {
 			t.Fatalf("Truncated=%v, want true", snap.Truncated)
 		}
-		if len(snap.Groups[0].Parameters) != maxManifestInputsParameters {
-			t.Fatalf("len(Parameters)=%d, want %d", len(snap.Groups[0].Parameters), maxManifestInputsParameters)
+		if len(snap.Groups) != 2 {
+			t.Fatalf("len(snap.Groups)=%d, want 2", len(snap.Groups))
 		}
-		if len(snap.Groups[0].Data) != maxManifestInputsDataNeeds {
-			t.Fatalf("len(Data)=%d, want %d", len(snap.Groups[0].Data), maxManifestInputsDataNeeds)
-		}
-		if got := snap.Groups[0].Parameters[0].Effective.Values[0]; got != scrub.Redacted {
-			t.Fatalf("api_token effective value = %q, want %q", got, scrub.Redacted)
-		}
-		if got := snap.Groups[0].Parameters[0].Script.Values[0]; got != scrub.Redacted {
-			t.Fatalf("api_token script value = %q, want %q", got, scrub.Redacted)
-		}
-		if got := snap.Groups[0].Parameters[1].Effective.Values[0]; got != scrub.Redacted {
-			t.Fatalf("auth_header effective value = %q, want %q", got, scrub.Redacted)
-		}
-		if got := len(snap.Groups[0].Parameters[2].Effective.Values[0]); got > maxManifestInlinePreviewLen {
-			t.Fatalf("oversized preview length = %d, want <= %d", got, maxManifestInlinePreviewLen)
+		for gi := range snap.Groups {
+			if len(snap.Groups[gi].Parameters) != maxManifestInputsParameters {
+				t.Fatalf("group[%d] len(Parameters)=%d, want %d", gi, len(snap.Groups[gi].Parameters), maxManifestInputsParameters)
+			}
+			if len(snap.Groups[gi].Data) != maxManifestInputsDataNeeds {
+				t.Fatalf("group[%d] len(Data)=%d, want %d", gi, len(snap.Groups[gi].Data), maxManifestInputsDataNeeds)
+			}
+			if got := snap.Groups[gi].Parameters[0].Effective.Values[0]; got != scrub.Redacted {
+				t.Fatalf("group[%d] api_token effective value = %q, want %q", gi, got, scrub.Redacted)
+			}
+			if snap.Groups[gi].Parameters[0].Script != nil {
+				t.Fatalf("group[%d] api_token script = %+v, want nil in masked manifest snapshot", gi, snap.Groups[gi].Parameters[0].Script)
+			}
+			if got := snap.Groups[gi].Parameters[1].Effective.Values[0]; got != scrub.Redacted {
+				t.Fatalf("group[%d] auth_header effective value = %q, want %q", gi, got, scrub.Redacted)
+			}
+			if got := len(snap.Groups[gi].Parameters[2].Effective.Values[0]); got > maxManifestInlinePreviewLen {
+				t.Fatalf("group[%d] oversized preview length = %d, want <= %d", gi, got, maxManifestInlinePreviewLen)
+			}
+			if got := len(snap.Groups[gi].Parameters[3].Effective.Values); got != maxManifestParameterValues {
+				t.Fatalf("group[%d] many_values len = %d, want %d", gi, got, maxManifestParameterValues)
+			}
 		}
 	}
 }

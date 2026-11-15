@@ -1,7 +1,23 @@
 import { useMemo } from 'react'
 import type { ScriptActionDefinition, ScriptDataSource, ScriptDefinition } from '../types/scripts'
+import { DATA_ROW_STRATEGY_HELP, STRATEGY_OPTION_LABELS } from './scriptEditorParameterDataModel'
 import { scriptDataUsage, type DataAliasUsage } from './scriptDataUsageModel'
 import { normalizeParameterDataLookup } from './scriptEditorImportModel'
+
+type ScriptParameter = NonNullable<ScriptDefinition['parameters']>[number]
+
+function describeParameterRule(parameter: ScriptParameter): string {
+  if (parameter.same_line_as) {
+    return `Same row as ${parameter.same_line_as}`
+  }
+  const selection = parameter.selection || 'sequential'
+  const update = parameter.update === 'once'
+    ? 'Once per VUser'
+    : parameter.update === 'each_occurrence'
+      ? 'Every reference'
+      : 'Each iteration'
+  return `${selection}, ${update}`
+}
 
 interface ForEachLoopUse {
   name: string
@@ -17,7 +33,10 @@ function collectForEachLoops(
     const control = step.control as {
       for_each?: { source?: string; var?: string }
       steps?: ScriptActionDefinition[]
+      else?: ScriptActionDefinition[]
       else_steps?: ScriptActionDefinition[]
+      default?: ScriptActionDefinition[]
+      cases?: Array<{ steps?: ScriptActionDefinition[] }>
       branches?: Array<{ steps?: ScriptActionDefinition[] }>
     } | undefined
     if (step.type === 'control_loop' && normalizeParameterDataLookup(control?.for_each?.source) === sourceKey) {
@@ -27,7 +46,12 @@ function collectForEachLoops(
       })
     }
     collectForEachLoops(control?.steps, sourceKey, out)
+    collectForEachLoops(control?.else, sourceKey, out)
     collectForEachLoops(control?.else_steps, sourceKey, out)
+    collectForEachLoops(control?.default, sourceKey, out)
+    for (const item of control?.cases || []) {
+      collectForEachLoops(item.steps, sourceKey, out)
+    }
     for (const branch of control?.branches || []) {
       collectForEachLoops(branch.steps, sourceKey, out)
     }
@@ -71,6 +95,9 @@ export default function DatasetReadExplainer({
 
   const sourceType = (source.type || 'csv').trim().toLowerCase() || 'csv'
   const strategy = (source.strategy || 'sequential').trim().toLowerCase() || 'sequential'
+  const strategyLabel = STRATEGY_OPTION_LABELS[strategy] || strategy
+  const strategyHelp = DATA_ROW_STRATEGY_HELP[strategy] || ''
+  const hasAnyConsumer = mappedParameters.length > 0 || Boolean(directUsage) || forEachLoops.length > 0
 
   if (sourceType === 'file') {
     return (
@@ -84,9 +111,9 @@ export default function DatasetReadExplainer({
   return (
     <section className="dataset-read-explainer" aria-label={`How ${source.name} is read`}>
       <h4>How this data is read</h4>
-      <p>
-        Changes to rows and file structure apply to every consumer of <strong>{source.name}</strong>.
-      </p>
+      {!hasAnyConsumer && (
+        <p className="parameter-info-help">Nothing in this script reads this dataset yet.</p>
+      )}
       <div className="dataset-usage" aria-label="Dataset parameter mappings">
         <div className="dataset-read-channel">
           <strong>Parameters ({mappedParameters.length})</strong>
@@ -99,14 +126,14 @@ export default function DatasetReadExplainer({
                   key={`${parameter.name}-${index}`}
                   onClick={() => onShowParameter(index)}
                 >
-                  <code>{parameter.name}</code> → {parameter.column || 'default column'}
+                  <code>{parameter.name}</code> → {parameter.column || 'default column'} ({describeParameterRule(parameter)})
                 </button>
               ))}
             </div>
           ) : (
             <span className="parameter-info-help">No parameters are mapped to this dataset yet.</span>
           )}
-          <span className="parameter-info-help">Each mapped parameter chooses its own selection and update rules.</span>
+          <span className="parameter-info-help">Each mapped parameter uses its own selection and update cadence unless linked with Same row as.</span>
         </div>
 
         <div className="dataset-read-channel">
@@ -114,13 +141,14 @@ export default function DatasetReadExplainer({
           {directUsage ? (
             <span>
               Reads <code>{`{{data.${directUsage.alias}.${directUsage.columns[0] || '<column>'}}}`}</code>
-              {directUsage.columns.length > 1 ? ` (+${directUsage.columns.length - 1} more columns)` : ''} using the{' '}
-              <code>{strategy}</code> row strategy.
+              {directUsage.columns.length > 1 ? ` (+${directUsage.columns.length - 1} more columns)` : ''} using{' '}
+              <strong>{strategyLabel}</strong> (<code>{strategy}</code>).{' '}
+              {strategyHelp}
             </span>
           ) : (
             <span className="parameter-info-help">
-              No direct <code>{`{{data.${source.name}.<column>}}`}</code> references yet (uses row strategy{' '}
-              <code>{strategy}</code>).
+              No direct <code>{`{{data.${source.name}.<column>}}`}</code> references yet. Direct references use{' '}
+              <strong>{strategyLabel}</strong> (<code>{strategy}</code>){strategyHelp ? `: ${strategyHelp}` : '.'}
             </span>
           )}
         </div>
@@ -135,17 +163,17 @@ export default function DatasetReadExplainer({
                   {loop.name} (<code>{`{{var.${loop.rowVar}.<column>}}`}</code>)
                 </span>
               ))}
-              . Walks every row in order without advancing the per-VUser cursor.
+              . Walks every row in order without changing the dataset&apos;s shared row position.
             </span>
           ) : (
             <span className="parameter-info-help">
-              No <code>for_each</code> loop iterates this dataset (loops walk every row in order without advancing the per-VUser cursor).
+              No <code>for_each</code> loop iterates this dataset (loops walk every row in order without changing the dataset&apos;s shared row position).
             </span>
           )}
         </div>
       </div>
       <p className="parameter-info-help">
-        Each mapped parameter and each direct <code>{`{{data.${source.name}.<column>}}`}</code> reference keeps its own cursor. To keep values from one row together, read them with <code>{`{{data.${source.name}.<column>}}`}</code> or link parameters with Same line as.
+        At the start of each iteration, one row is loaded for direct <code>{`{{data.${source.name}.<column>}}`}</code> references from this dataset&apos;s shared position (every <code>{`{{data.${source.name}.*}}`}</code> reference in that iteration sees the same row). Mapped parameters track their own positions independently unless linked with Same row as.
       </p>
       <p className="parameter-info-help">
         A scenario data binding with the alias <code>{source.name}</code> replaces this dataset for that scenario&apos;s runs.

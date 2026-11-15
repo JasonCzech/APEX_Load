@@ -1292,8 +1292,8 @@ func validateFileReferenceIssues(script *Script) []string {
 	}
 	fileSources := make(map[string]DataSource, len(script.DataSources))
 	for _, source := range script.DataSources {
-		if strings.EqualFold(strings.TrimSpace(source.Type), "file") && strings.TrimSpace(source.Name) != "" {
-			fileSources[strings.TrimSpace(source.Name)] = source
+		if key := strings.ToLower(strings.TrimSpace(source.Name)); strings.EqualFold(strings.TrimSpace(source.Type), "file") && key != "" {
+			fileSources[key] = source
 		}
 	}
 	issues := make([]string, 0)
@@ -1322,11 +1322,12 @@ func validateActionFileReferences(path string, action Action, fileSources map[st
 		if ref == "" {
 			continue
 		}
-		if _, ok := seen[ref]; ok {
+		key := strings.ToLower(ref)
+		if _, ok := seen[key]; ok {
 			continue
 		}
-		seen[ref] = struct{}{}
-		source, ok := fileSources[ref]
+		seen[key] = struct{}{}
+		source, ok := fileSources[key]
 		if !ok {
 			issues = append(issues, fmt.Sprintf("%s: references unknown file asset %q", label, ref))
 			continue
@@ -2340,6 +2341,7 @@ func parameterDataSourceFirstRecord(source DataSource) []string {
 	reader := csv.NewReader(strings.NewReader(source.InlineData))
 	reader.Comma = ResolveDataSourceDelimiter(source, source.InlineData)
 	reader.LazyQuotes = true
+	reader.TrimLeadingSpace = !unicode.IsSpace(reader.Comma)
 	record, err := reader.Read()
 	if err != nil {
 		return nil

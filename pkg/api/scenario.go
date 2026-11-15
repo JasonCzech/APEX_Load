@@ -383,21 +383,32 @@ func (tr *TestRunner) storeScenarioLockedWithSources(id string, req CreateScenar
 			preparedBuildRequest.ScenarioMode,
 		)
 	}
+	var overrideErr error
+	if err == nil {
+		aliases := dataBindingAliases(req.DataPools)
+		for i := range groups {
+			if len(groups[i].ParameterOverrides) == 0 {
+				continue
+			}
+			stored := buildSnapshot.scripts[buildSnapshot.resolveRefKeyLocked(groups[i].ScriptID)]
+			if stored != nil && stored.Script != nil {
+				groupName := groups[i].Name
+				if i < len(testGroups) && testGroups[i].Name != "" {
+					groupName = testGroups[i].Name
+				}
+				if _, vErr := validateGroupParameterOverridesForSave(i, groupName, stored.Script, groups[i].ParameterOverrides, aliases); vErr != nil {
+					overrideErr = vErr
+					break
+				}
+			}
+		}
+	}
 	tr.mu.Lock()
 	if err != nil {
 		return nil, err
 	}
-	aliases := dataBindingAliases(req.DataPools)
-	for i := range groups {
-		if len(groups[i].ParameterOverrides) == 0 {
-			continue
-		}
-		stored := tr.scripts[tr.resolveRefKeyLocked(groups[i].ScriptID)]
-		if stored != nil && stored.Script != nil {
-			if _, err := validateGroupParameterOverridesForSave(i, testGroups[i].Name, stored.Script, groups[i].ParameterOverrides, aliases); err != nil {
-				return nil, err
-			}
-		}
+	if overrideErr != nil {
+		return nil, overrideErr
 	}
 	if err := validateTrafficProfileCompiledGroups(req.TrafficProfile, testGroups); err != nil {
 		return nil, err

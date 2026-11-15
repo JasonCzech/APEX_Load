@@ -3,17 +3,20 @@ package api
 import (
 	"encoding/json"
 	"fmt"
+	"reflect"
 	"slices"
 	"sort"
 	"strings"
 
 	"github.com/jasonczech/apexload/pkg/dsl"
+	"github.com/jasonczech/apexload/pkg/scrub"
 )
 
 const (
 	maxParameterOverridesPerGroup     = maxTestGroupParameters // 256, the pre-start cap
 	maxParameterOverrideValues        = 10000
 	maxParameterOverrideBytesPerGroup = 256 << 10
+	maxParameterOverrideStringBytes   = 64 << 10
 )
 
 type EffectiveInputsIssue struct {
@@ -57,18 +60,17 @@ func normalizeParameterOverrides(label string, overrides map[string]dsl.Paramete
 		seen[norm] = true
 
 		patch := overrides[key]
+		if err := patch.ValidateRejectedKeys(); err != nil {
+			return nil, fmt.Errorf("%s: parameter %q: %w", label, trimmed, err)
+		}
 		if patch.IsEmpty() {
 			continue
 		}
-		if patch.Values != nil {
-			if len(*patch.Values) > maxParameterOverrideValues {
-				return nil, fmt.Errorf("%s: parameter override %q has %d values; at most %d are stored on an override — use a data pool for larger lists", label, trimmed, len(*patch.Values), maxParameterOverrideValues)
-			}
-			for _, value := range *patch.Values {
-				if strings.Contains(value, maskedScriptSecret) {
-					return nil, fmt.Errorf("%s: parameter override %q contains a masked placeholder; enter the real value or remove the field", label, trimmed)
-				}
-			}
+		if patch.Values != nil && len(*patch.Values) > maxParameterOverrideValues {
+			return nil, fmt.Errorf("%s: parameter override %q has %d values; at most %d are stored on an override — use a data pool for larger lists", label, trimmed, len(*patch.Values), maxParameterOverrideValues)
+		}
+		if err := validateParameterPatchValues(label, trimmed, patch); err != nil {
+			return nil, err
 		}
 		cleaned[trimmed] = patch
 	}
@@ -87,6 +89,53 @@ func normalizeParameterOverrides(label string, overrides map[string]dsl.Paramete
 		return nil, fmt.Errorf("%s: parameter_overrides exceeds the %d-byte limit", label, maxParameterOverrideBytesPerGroup)
 	}
 	return dsl.CloneParameterPatches(cleaned), nil
+}
+
+var (
+	ptrStringType      = reflect.TypeOf((*string)(nil))
+	ptrStringSliceType = reflect.TypeOf((*[]string)(nil))
+)
+
+func validateParameterPatchValues(label, paramName string, patch dsl.ParameterPatch) error {
+	v := reflect.ValueOf(patch)
+	t := v.Type()
+	for i := 0; i < v.NumField(); i++ {
+		sf := t.Field(i)
+		if !sf.IsExported() {
+			continue
+		}
+		fv := v.Field(i)
+		if fv.IsNil() {
+			continue
+		}
+		fieldName := strings.Split(sf.Tag.Get("json"), ",")[0]
+		if fieldName == "" {
+			fieldName = sf.Name
+		}
+		switch fv.Type() {
+		case ptrStringType:
+			if err := validateParameterOverrideString(label, paramName, fieldName, fv.Elem().String()); err != nil {
+				return err
+			}
+		case ptrStringSliceType:
+			for _, elem := range fv.Elem().Interface().([]string) {
+				if err := validateParameterOverrideString(label, paramName, fieldName, elem); err != nil {
+					return err
+				}
+			}
+		}
+	}
+	return nil
+}
+
+func validateParameterOverrideString(label, paramName, fieldName, val string) error {
+	if len(val) > maxParameterOverrideStringBytes {
+		return fmt.Errorf("%s: parameter override %q %s exceeds the %d-byte limit", label, paramName, fieldName, maxParameterOverrideStringBytes)
+	}
+	if strings.Contains(val, maskedScriptSecret) || (scrub.Redacted != "" && strings.Contains(val, scrub.Redacted)) {
+		return fmt.Errorf("%s: parameter override %q contains a masked placeholder; enter the real value or remove the field", label, paramName)
+	}
+	return nil
 }
 
 // normalizeGroupParameterOverrides does the same for the group-keyed form

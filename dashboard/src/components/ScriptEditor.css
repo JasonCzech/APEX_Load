@@ -1133,9 +1133,6 @@
   gap: 8px;
   min-height: 34px;
 }
-.parameter-info-file-controls {
-  margin-top: 12px;
-}
 .parameter-detail-tabs {
   display: flex;
   align-items: center;

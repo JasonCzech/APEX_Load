@@ -70,12 +70,42 @@ describe('dataWorkspaceModel', () => {
 
     expect(nav.counts).toEqual({ parameters: 3, datasets: 2, shared: 2 })
     expect(nav.parameters[0].badge).toBeUndefined()
+    expect(nav.parameters[0].subtitle).toBe('file · 0 references · users · username')
     expect(nav.parameters[1].badge).toBe('Missing dataset')
-    expect(nav.parameters[2].subtitle).toBe('Generated / inline value')
+    expect(nav.parameters[2].subtitle).toBe('uuid · 0 references')
     expect(nav.datasets[0].badge).toBe('Unreviewed raw changes')
     expect(nav.datasets[1].badge).toBeUndefined()
     expect(nav.shared.find(item => item.alias === 'orders')?.badge).toBe('Not bound')
+    expect(nav.shared.find(item => item.alias === 'orders')?.subtitle).toBe('Read each iteration · 1 col')
     expect(nav.shared.find(item => item.alias === 'work')?.badge).toBeUndefined()
+    expect(nav.shared.find(item => item.alias === 'work')?.subtitle).toBe('Live table · pop')
+  })
+
+  it('includes reference count on parameters and binding mismatch + also-a-dataset badges case-insensitively', () => {
+    const withRefs: ScriptDefinition = {
+      ...baseScript,
+      actions: [
+        ...baseScript.actions,
+        { name: 'Call', type: 'http', target: '/hello?u={{param.user}}&r={{param.req_id}}&r2={{param.req_id}}' },
+        { name: 'PushUser', type: 'live_table', params: { alias: 'users', operation: 'push' }, target: '' },
+      ],
+    }
+    const shared = sharedDataUsage(scriptDataUsage(withRefs))
+    const nav = buildDataWorkspaceNav({
+      script: withRefs,
+      sharedUsage: shared,
+      unboundAliases: new Set(['ORDERS']),
+      mismatchAliases: new Set(['USERS', 'work']),
+    })
+
+    expect(nav.parameters[0].subtitle).toBe('file · 1 reference · users · username')
+    expect(nav.parameters[2].subtitle).toBe('uuid · 2 references')
+
+    const usersNav = nav.shared.find(item => item.alias === 'users')
+    expect(usersNav?.badges).toEqual(['Binding mismatch', 'Also a dataset in this script'])
+    expect(usersNav?.badgeTone).toBe('warning')
+    expect(nav.shared.find(item => item.alias === 'orders')?.badge).toBe('Not bound')
+    expect(nav.shared.find(item => item.alias === 'work')?.badge).toBe('Binding mismatch')
   })
 
   it('filters sections case-insensitively across labels, subtitles, and badges', () => {
@@ -160,8 +190,8 @@ describe('dataWorkspaceModel', () => {
     }
     const usage = scriptDataUsage(mixedScript)
     expect(forEachSourceOptions(mixedScript, usage)).toEqual([
-      { name: 'Users', group: 'dataset', label: 'Users' },
-      { name: 'orders', group: 'shared', label: 'orders' },
+      { name: 'Users', group: 'dataset', label: 'Users', columns: [] },
+      { name: 'orders', group: 'shared', label: 'orders', columns: ['id'] },
     ])
   })
 })

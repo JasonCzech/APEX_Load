@@ -18,6 +18,7 @@ import { EffectiveRuntimeSettingsView } from './runtime-settings/EffectiveRuntim
 import { effectiveRuntimeSourcesFromManifest } from './runtime-settings/effectiveRuntimeSources'
 import EmptyState from './ux/EmptyState'
 import LoadingState from './ux/LoadingState'
+import './parityPanels.css'
 
 interface Props {
   /** Keeps high-value diffs visible; raw source remains available on demand. */
@@ -249,7 +250,12 @@ export default function TestExecutionManifestCard({ manifest, error, loading, on
   if (!manifest) {
     return (
       <section className="manifest-card" aria-label="Test manifest">
-        <p className="empty-hint">Manifest unavailable.</p>
+        <EmptyState
+          compact
+          title="No manifest available."
+          hint="The run has no stored manifest to show."
+          action={<button type="button" className="btn btn-secondary btn-sm" onClick={() => void onReload()}>Refresh</button>}
+        />
       </section>
     )
   }

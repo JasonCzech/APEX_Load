@@ -5,6 +5,7 @@ import { createRoot, Root } from 'react-dom/client'
 import { afterEach, beforeEach, describe, expect, it, vi } from 'vitest'
 
 import SampleScriptImport from './SampleScriptImport'
+import type { ScriptDataSource, ScriptDefinition } from '../types/scripts'
 
 ;(globalThis as typeof globalThis & { IS_REACT_ACT_ENVIRONMENT?: boolean }).IS_REACT_ACT_ENVIRONMENT = true
 
@@ -1354,6 +1355,167 @@ it('preserves converter-authored think_time, pacing, max_retries, request_timeou
         http: { request_timeout_ms: 9000 },
       }),
     }))
+  } finally {
+    await act(async () => root.unmount())
+    container.remove()
+  }
+})
+
+it('tracks operationBusy during asset upload, hides ImportFileAssets after save, and drops stale session uploads', async () => {
+  const container = document.createElement('div')
+  document.body.appendChild(container)
+  const root = createRoot(container)
+  const onBusy = vi.fn()
+  const baseFileScript: ScriptDefinition = {
+    name: 'Sample Upload Draft',
+    version: '1.0.0',
+    protocol: 'http',
+    config: { base_url: 'https://example.test' },
+    actions: [{
+      name: 'Upload',
+      type: 'request',
+      method: 'POST',
+      target: '/upload',
+      body: '{{file.upload_doc}}',
+    }],
+    data_sources: [{
+      name: 'upload_doc',
+      type: 'file',
+      file_name: 'payload.pdf',
+      content_type: 'application/pdf',
+      inline_data: '[APEXLOAD_IMPORT_FILE_PLACEHOLDER]',
+      encoding: 'text',
+      first_row_header: false,
+      strategy: 'sequential',
+    }],
+  }
+  try {
+    let resolveUpload!: (res: {
+      asset_id: string
+      name: string
+      file_name: string
+      content_type: string
+      size_bytes: number
+      sha256: string
+      storage_ref: string
+      data_source: ScriptDataSource
+      uploaded_at: string
+    }) => void
+    apiMock.importSample.mockResolvedValueOnce({
+      script: baseFileScript,
+      warnings: [],
+      correlations: [],
+      stats: { format: 'rest_json', total_requests: 1, converted_actions: 1, assertions: 0, extractors: 0, correlations_detected: 0 },
+    })
+    apiMock.uploadImportAsset.mockImplementationOnce(() => new Promise(resolve => {
+      resolveUpload = resolve
+    }))
+
+    await act(async () => root.render(<SampleScriptImport projectId="project-1" onOperationBusyChange={onBusy} />))
+    const convertButton = Array.from(container.querySelectorAll('button')).find(button => button.textContent?.includes('Inspect & review'))!
+    await act(async () => {
+      convertButton.dispatchEvent(new MouseEvent('click', { bubbles: true }))
+    })
+    await flushPromises()
+
+    const dataTab = Array.from(container.querySelectorAll<HTMLButtonElement>('[role="tab"]'))
+      .find(tab => tab.textContent?.includes('Data'))
+    if (dataTab) {
+      await act(async () => dataTab.click())
+    }
+    const assetInput = container.querySelector<HTMLInputElement>('input[aria-label="Upload asset for upload_doc"]')!
+    expect(assetInput).toBeTruthy()
+    const payloadFile = new File(['%PDF'], 'payload.pdf', { type: 'application/pdf' })
+    Object.defineProperty(assetInput, 'files', { configurable: true, value: [payloadFile] })
+    await act(async () => {
+      assetInput.dispatchEvent(new Event('change', { bubbles: true }))
+    })
+    expect(onBusy).toHaveBeenCalledWith(true)
+
+    // Switch project while upload is in flight so the session is invalidated.
+    await act(async () => root.render(<SampleScriptImport projectId="project-2" onOperationBusyChange={onBusy} />))
+    await act(async () => {
+      resolveUpload({
+        asset_id: 'asset-stale',
+        name: 'upload_doc',
+        file_name: 'payload.pdf',
+        content_type: 'application/pdf',
+        size_bytes: 4,
+        sha256: 'deadbeef',
+        storage_ref: 'file:///tmp/stale.pdf',
+        data_source: {
+          name: 'upload_doc',
+          type: 'file',
+          file_name: 'payload.pdf',
+          content_type: 'application/pdf',
+          first_row_header: false,
+          storage_ref: 'file:///tmp/stale.pdf',
+          strategy: 'sequential',
+        },
+        uploaded_at: '2026-06-22T00:00:00Z',
+      })
+    })
+    await flushPromises()
+    expect(container.textContent).not.toContain('file:///tmp/stale.pdf')
+
+    // Now complete upload and save cleanly in project-2, verifying ImportFileAssets hides after save.
+    apiMock.importSample.mockResolvedValueOnce({
+      script: baseFileScript,
+      warnings: [],
+      correlations: [],
+      stats: { format: 'rest_json', total_requests: 1, converted_actions: 1, assertions: 0, extractors: 0, correlations_detected: 0 },
+    })
+    apiMock.uploadImportAsset.mockResolvedValueOnce({
+      asset_id: 'asset-2',
+      name: 'upload_doc',
+      file_name: 'payload.pdf',
+      content_type: 'application/pdf',
+      size_bytes: 4,
+      sha256: 'deadbeef',
+      storage_ref: 'file:///tmp/payload.pdf',
+      data_source: {
+        name: 'upload_doc',
+        type: 'file',
+        file_name: 'payload.pdf',
+        content_type: 'application/pdf',
+        first_row_header: false,
+        storage_ref: 'file:///tmp/payload.pdf',
+        strategy: 'sequential',
+      },
+      uploaded_at: '2026-06-22T00:00:00Z',
+    })
+    apiMock.createScript.mockResolvedValueOnce({
+      id: 'saved-sample-upload',
+      name: baseFileScript.name,
+      protocol: 'http',
+      version: '1.0.0',
+      project_id: 'project-2',
+      created_at: '2026-06-22T00:00:00Z',
+    })
+    const convertBtn2 = Array.from(container.querySelectorAll('button')).find(button => button.textContent?.includes('Inspect & review'))!
+    await act(async () => {
+      convertBtn2.dispatchEvent(new MouseEvent('click', { bubbles: true }))
+    })
+    await flushPromises()
+    const dataTab2 = Array.from(container.querySelectorAll<HTMLButtonElement>('[role="tab"]'))
+      .find(tab => tab.textContent?.includes('Data'))
+    if (dataTab2) {
+      await act(async () => dataTab2.click())
+    }
+    const assetInput2 = container.querySelector<HTMLInputElement>('input[aria-label="Upload asset for upload_doc"]')!
+    Object.defineProperty(assetInput2, 'files', { configurable: true, value: [payloadFile] })
+    await act(async () => {
+      assetInput2.dispatchEvent(new Event('change', { bubbles: true }))
+    })
+    await flushPromises()
+    expect(container.textContent).toContain('file:///tmp/payload.pdf')
+
+    const saveBtn = Array.from(container.querySelectorAll<HTMLButtonElement>('button')).find(button => button.textContent?.trim() === 'Save draft')!
+    await act(async () => {
+      saveBtn.dispatchEvent(new MouseEvent('click', { bubbles: true }))
+    })
+    await flushPromises()
+    expect(container.querySelector('.sample-import-assets')).toBeNull()
   } finally {
     await act(async () => root.unmount())
     container.remove()

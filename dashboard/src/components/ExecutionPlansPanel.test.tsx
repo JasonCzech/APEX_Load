@@ -61,6 +61,7 @@ const sharedApiMock = vi.hoisted(() => ({
   listScripts: vi.fn(),
   getScript: vi.fn(),
   getScenarioEffectiveInputs: vi.fn(),
+  getAuthEffectiveAccess: vi.fn(),
 }))
 
 vi.mock('../hooks/useApi', () => ({
@@ -107,6 +108,7 @@ beforeEach(() => {
   sharedApiMock.listScripts.mockResolvedValue({ scripts: [] })
   sharedApiMock.getScript.mockResolvedValue({})
   sharedApiMock.getScenarioEffectiveInputs.mockResolvedValue({ editable: true, groups: [] } satisfies EffectiveInputsResponse)
+  sharedApiMock.getAuthEffectiveAccess.mockResolvedValue({ resources: [] })
 })
 
 afterEach(() => {
@@ -1669,6 +1671,86 @@ describe('ExecutionPlansPanel', () => {
       await flush()
       const saved = plansApiMock.updateExecutionPlan.mock.calls[0][1] as { entries: ExecutionPlan['entries'] }
       expect(saved.entries[0].parameter_overrides).toBeUndefined()
+    })
+
+    it('shows checked.error with Retry and disables Apply when validation fails, and gates pool management via useCanManageDataPools', async () => {
+      sharedApiMock.getAuthEffectiveAccess.mockResolvedValue({
+        resources: [{ operations: [{ id: 'manage_data_pools', allowed: false }] }],
+      })
+      sharedApiMock.getScenarioEffectiveInputs
+        .mockResolvedValueOnce(effectiveResponse)
+        .mockRejectedValueOnce(new Error('More than 10000 values in override'))
+      plansApiMock.listExecutionPlans.mockResolvedValue({ execution_plans: [plan({ revision: 2 })], count: 1 })
+
+      await act(async () => {
+        root.render(<ExecutionPlansPanel projectId="proj-a" canManage canAdmin scenarioOptions={[{ id: 's1', name: 'Checkout' }]} />)
+      })
+      await flush()
+      await act(async () => {
+        Array.from(container.querySelectorAll<HTMLButtonElement>('button')).find(button => button.textContent === 'Edit')?.click()
+      })
+      await flush()
+      await act(async () => {
+        ;(document.querySelector('[data-testid="entry-1-inputs"]') as HTMLButtonElement).click()
+      })
+      await flush()
+
+      const inputsDialog = document.querySelector('[data-testid="plan-entry-inputs-dialog"]') as HTMLElement
+      // Bind "orders" -> opens pool preview & import fieldset gated by manage_data_pools: false
+      await act(async () => {
+        inputsDialog.querySelector<HTMLButtonElement>('button[aria-label="Bind orders"]')?.click()
+      })
+      await flush()
+      const poolSelect = [...inputsDialog.querySelectorAll('label')].find(l => l.querySelector('span')?.textContent === 'Data pool')?.querySelector('select') as HTMLSelectElement
+      await act(async () => {
+        poolSelect.value = 'pool-1'
+        poolSelect.dispatchEvent(new Event('change', { bubbles: true }))
+      })
+      await flush()
+      const preview = [...inputsDialog.querySelectorAll('summary')].find(el => el.textContent === 'Preview rows and import CSV')!.parentElement as HTMLDetailsElement
+      await act(async () => {
+        preview.open = true
+        preview.dispatchEvent(new Event('toggle'))
+      })
+      await flush()
+      const csvFieldset = preview.querySelector('fieldset') as HTMLFieldSetElement
+      expect(csvFieldset.disabled).toBe(true)
+      expect(preview.textContent).toContain('Importing rows requires data-pool management permission.')
+
+      // Trigger debounced validation call that fails -> error Notice + Retry + disabled Apply to entry
+      vi.useFakeTimers()
+      try {
+        await act(async () => {
+          inputsDialog.querySelector<HTMLButtonElement>('button[aria-label="Edit user"]')?.click()
+        })
+        const overrideDialog = document.querySelector('[data-testid="mock-parameter-form"]')?.closest('[role="dialog"]') as HTMLElement
+        await act(async () => {
+          Array.from(overrideDialog.querySelectorAll<HTMLButtonElement>('button')).find(button => button.textContent === 'stub change')?.click()
+        })
+        await act(async () => {
+          Array.from(overrideDialog.querySelectorAll<HTMLButtonElement>('button')).find(button => button.textContent === 'Apply')?.click()
+        })
+        await act(async () => {
+          await vi.advanceTimersByTimeAsync(650)
+          await Promise.resolve()
+          await Promise.resolve()
+        })
+      } finally {
+        vi.useRealTimers()
+      }
+
+      const checkNotice = inputsDialog.querySelector('.ux-notice-error[role="alert"]')
+      expect(checkNotice?.textContent).toContain('More than 10000 values in override')
+      const applyBtn = Array.from(inputsDialog.querySelectorAll<HTMLButtonElement>('button')).find(button => button.textContent === 'Apply to entry')!
+      expect(applyBtn.disabled).toBe(true)
+
+      sharedApiMock.getScenarioEffectiveInputs.mockResolvedValueOnce(effectiveResponse)
+      await act(async () => {
+        Array.from(checkNotice!.querySelectorAll<HTMLButtonElement>('button')).find(b => b.textContent === 'Retry')?.click()
+      })
+      await flush()
+      expect(inputsDialog.querySelector('.ux-notice-error')).toBeNull()
+      expect(applyBtn.disabled).toBe(false)
     })
   })
 })

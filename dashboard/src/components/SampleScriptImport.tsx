@@ -421,6 +421,7 @@ export default function SampleScriptImport({ initialFiles, projectId, folderId, 
   const [{ values: options, touched: touchedOptions }, dispatchOptions] = useReducer(sampleImportOptionsReducer, initialOptionsState)
   const [pendingAssetUploads, setPendingAssetUploads] = useState(0)
   const assetSessionRef = useRef(0)
+  const inFlightUploadContextRef = useRef<{ session: number; projectId?: string } | null>(null)
   const credentialReviewRef = useRef<SecretBindingReviewHandle | null>(null)
   const [settingsEditing, setSettingsEditing] = useState(false)
   const [internalReviewBusy, setInternalReviewBusy] = useState(false)
@@ -453,6 +454,7 @@ export default function SampleScriptImport({ initialFiles, projectId, folderId, 
     sourceSecretSessions.clear('conversion')
     const generation = advanceReviewGeneration()
     assetSessionRef.current += 1
+    inFlightUploadContextRef.current = null
     resetConvertTask()
     resetSaveTask()
     setMessageError('')
@@ -478,7 +480,7 @@ export default function SampleScriptImport({ initialFiles, projectId, folderId, 
   const error = messageError || convertTask.error || saveTask.error
   const converting = convertTask.pending
   const saving = saveTask.pending
-  const operationBusy = converting || saving || internalReviewBusy
+  const operationBusy = converting || saving || internalReviewBusy || pendingAssetUploads > 0
   useEffect(() => {
     onOperationBusyChange?.(operationBusy)
     return () => onOperationBusyChange?.(false)
@@ -1239,11 +1241,13 @@ export default function SampleScriptImport({ initialFiles, projectId, folderId, 
         <div className="sample-import-result">
           <ScriptImportReview
             tabbed
-            dataContent={importFileAssets.length > 0 ? <ImportFileAssets
+            dataContent={!savedResult && importFileAssets.length > 0 ? <ImportFileAssets
               script={reviewedScript}
               disabled={internalReviewBusy || saving || pendingAssetUploads > 0}
               upload={async (source, file) => {
                 setMessageError('')
+                const uploadContext = { session: assetSessionRef.current, projectId }
+                inFlightUploadContextRef.current = uploadContext
                 setPendingAssetUploads(count => count + 1)
                 try {
                   const response = await api.uploadImportAsset(importAssetID(reviewedScript), file, {
@@ -1252,11 +1256,21 @@ export default function SampleScriptImport({ initialFiles, projectId, folderId, 
                     content_type: source.content_type || file.type || undefined,
                   })
                   return response.data_source
+                } catch (uploadError) {
+                  if (inFlightUploadContextRef.current === uploadContext) {
+                    inFlightUploadContextRef.current = null
+                  }
+                  throw uploadError
                 } finally {
                   setPendingAssetUploads(count => Math.max(0, count - 1))
                 }
               }}
-              onUploaded={mergedScript => handleAssetUploaded(mergedScript, assetSessionRef.current, projectId)}
+              onUploaded={mergedScript => {
+                const uploadContext = inFlightUploadContextRef.current
+                inFlightUploadContextRef.current = null
+                if (!uploadContext) return
+                handleAssetUploaded(mergedScript, uploadContext.session, uploadContext.projectId)
+              }}
             /> : undefined}
 
             title="3. Review Generated Script"

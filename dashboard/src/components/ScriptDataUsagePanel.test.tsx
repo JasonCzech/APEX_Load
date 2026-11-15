@@ -3,7 +3,7 @@ import { act } from 'react'
 import { createRoot, type Root } from 'react-dom/client'
 import { afterEach, beforeEach, expect, it, vi } from 'vitest'
 
-import ScriptDataUsagePanel, { ScriptDataAliasDetail } from './ScriptDataUsagePanel'
+import { ScriptDataAliasDetail } from './ScriptDataUsagePanel'
 import type { DataAliasUsage } from './scriptDataUsageModel'
 import type { ScriptScenarioBindings } from './useScriptScenarioBindings'
 
@@ -24,14 +24,15 @@ const bindings = (overrides: Partial<ScriptScenarioBindings> = {}): ScriptScenar
 
 it('lists each alias’s columns, steps and bindings, and flags what a binding cannot run', async () => {
   const onSelectStep = vi.fn()
-  await act(async () => root.render(<ScriptDataUsagePanel usage={usage} saved bindings={bindings()} onSelectStep={onSelectStep} />))
-  const [jobs, users] = [...container.querySelectorAll('.script-data-alias')]
-  expect(jobs.textContent).toContain('Checkout: read-only snapshot')
-  expect(jobs.querySelector('.script-data-mismatch')!.textContent).toBe('In Checkout: This script changes rows in jobs with table steps, which a read-only snapshot cannot run. Choose a live table.')
-  await act(async () => [...jobs.querySelectorAll('button')].find(button => button.textContent === 'Lease a row')!.click())
+  await act(async () => root.render(<ScriptDataAliasDetail item={usage[0]} saved bindings={bindings()} onSelectStep={onSelectStep} />))
+  expect(container.textContent).toContain('Checkout: read-only snapshot')
+  expect(container.querySelector('.script-data-mismatch')!.textContent).toBe('In Checkout: This script changes rows in jobs with table steps, which a read-only snapshot cannot run. Choose a live table.')
+  await act(async () => [...container.querySelectorAll('button')].find(button => button.textContent === 'Lease a row')!.click())
   expect(onSelectStep).toHaveBeenCalledWith(usage[0].steps[0])
-  expect(users.textContent).toContain('Bind in a scenario before running')
-  expect(users.textContent).toContain('Expects a row from the binding')
+
+  await act(async () => root.render(<ScriptDataAliasDetail item={usage[1]} saved bindings={bindings()} onSelectStep={onSelectStep} />))
+  expect(container.textContent).toContain('Bind in a scenario before running')
+  expect(container.textContent).toContain('Expects a row from the binding')
 })
 
 it('opens the pool or project live table a scenario binds, and nothing for a table of the run alone', async () => {
@@ -44,7 +45,7 @@ it('opens the pool or project live table a scenario binds, and nothing for a tab
     { scenarioId: 'b', scenarioName: 'Fulfilment', binding: project, choice: 'project' as const },
     { scenarioId: 'c', scenarioName: 'Returns', binding: runTable, choice: 'run' as const },
   ]]])
-  await act(async () => root.render(<ScriptDataUsagePanel usage={usage} saved bindings={bindings({ byAlias })} onSelectStep={() => undefined} onOpenTable={onOpenTable} />))
+  await act(async () => root.render(<ScriptDataAliasDetail item={usage[0]} saved bindings={bindings({ byAlias })} onSelectStep={() => undefined} onOpenTable={onOpenTable} />))
   const open = [...container.querySelectorAll<HTMLButtonElement>('button')].filter(button => button.textContent?.startsWith('Open '))
   expect(open.map(button => [button.textContent, button.getAttribute('aria-label')])).toEqual([
     ['Open data pool', 'Open the data pool Checkout binds as jobs'],
@@ -54,13 +55,21 @@ it('opens the pool or project live table a scenario binds, and nothing for a tab
   expect(onOpenTable).toHaveBeenCalledWith('live-tables', 'table-1')
 })
 
+it('matches scenario bindings case-insensitively by alias', async () => {
+  await act(async () => root.render(
+    <ScriptDataAliasDetail item={{ ...usage[0], alias: 'Jobs' }} saved bindings={bindings()} onSelectStep={() => undefined} />,
+  ))
+  expect(container.textContent).toContain('Checkout: read-only snapshot')
+  expect(container.querySelector('.script-data-mismatch')?.textContent).toContain('Checkout')
+})
+
 it('says when it cannot tell, and checks again on request', async () => {
   const retry = vi.fn()
-  await act(async () => root.render(<ScriptDataUsagePanel usage={usage} saved bindings={bindings({ status: 'failed', byAlias: new Map(), retry })} onSelectStep={() => undefined} />))
+  await act(async () => root.render(<ScriptDataAliasDetail item={usage[0]} saved bindings={bindings({ status: 'failed', byAlias: new Map(), retry })} onSelectStep={() => undefined} />))
   expect(container.textContent).toContain('Not known yet')
   await act(async () => [...container.querySelectorAll('button')].find(button => button.textContent === 'Check again')!.click())
   expect(retry).toHaveBeenCalled()
-  await act(async () => root.render(<ScriptDataUsagePanel usage={usage} saved={false} bindings={bindings({ status: 'idle', byAlias: new Map() })} onSelectStep={() => undefined} />))
+  await act(async () => root.render(<ScriptDataAliasDetail item={usage[0]} saved={false} bindings={bindings({ status: 'idle', byAlias: new Map() })} onSelectStep={() => undefined} />))
   expect(container.textContent).toContain('Save the script, then bind these aliases')
 })
 

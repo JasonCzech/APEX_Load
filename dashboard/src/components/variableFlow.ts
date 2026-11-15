@@ -849,7 +849,7 @@ export function analyzeVariableReadiness(script: ScriptDefinition, seeded?: Reco
           const bodyState = cloneState(state)
           bodyState.available.add('loop_index')
           const forEach = control?.for_each
-          if (forEach && state.dataSources.has(text(forEach.source).trim()) && text(forEach.var).trim()) bodyState.rowPrefixes.add(text(forEach.var).trim())
+          if (forEach && state.dataSources.has(text(forEach.source).trim().toLowerCase()) && text(forEach.var).trim()) bodyState.rowPrefixes.add(text(forEach.var).trim())
           // A post-test loop first reads its condition after the body has run once.
           const postTest = postTestLoop(control)
           if (!postTest) record(controlShell(action), bodyState, shellConfig)
@@ -922,7 +922,7 @@ export function analyzeVariableReadiness(script: ScriptDefinition, seeded?: Reco
     saveAll: new Set(),
     parameterNames,
     rowPrefixes: new Set(),
-    dataSources: new Set(list(script.data_sources).map(source => text(source?.name))),
+    dataSources: new Set(list(script.data_sources).map(source => text(source?.name).trim().toLowerCase()).filter(Boolean)),
     resultPrefixes: new Set(),
     extracted: new Set(),
   }

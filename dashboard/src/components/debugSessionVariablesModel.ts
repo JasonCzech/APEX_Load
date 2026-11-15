@@ -26,30 +26,101 @@ export function rowsFromVariablesText(text: string): SessionVariableRow[] | null
   }))
 }
 
+function splitAliasAndColumn(rest: string): [string, string] | null {
+  const dot = rest.indexOf('.')
+  if (dot <= 0 || dot >= rest.length - 1) return null
+  return [rest.slice(0, dot), rest.slice(dot + 1)]
+}
+
+/**
+ * Resolves a session variable name (`data.<alias>.<col>` or `<alias>.<col>`)
+ * to its matching entry in `overrideNames`, following the Go replay engine's
+ * case-insensitive `data.` / alias and exact column rules.
+ */
+export function canonicalDataOverrideName(
+  rawName: string,
+  overrideNames: readonly string[],
+): string | null {
+  const trimmed = rawName.trim()
+  if (!trimmed || overrideNames.length === 0) return null
+  const withoutData = /^data\./i.test(trimmed) ? trimmed.slice(5) : trimmed
+  const parts = splitAliasAndColumn(withoutData)
+  if (!parts) return null
+  const [alias, column] = parts
+  const aliasLower = alias.toLowerCase()
+  for (const candidate of overrideNames) {
+    if (!candidate.startsWith('data.')) continue
+    const candidateParts = splitAliasAndColumn(candidate.slice(5))
+    if (!candidateParts) continue
+    const [candidateAlias, candidateColumn] = candidateParts
+    if (candidateAlias.toLowerCase() === aliasLower && candidateColumn === column) {
+      return candidate
+    }
+  }
+  return null
+}
+
 /** Why a row is not sent, by row id; rows without an entry are sent (unless wholly blank). */
-export function sessionVariableProblems(rows: readonly SessionVariableRow[]): Record<number, string> {
+export function sessionVariableProblems(
+  rows: readonly SessionVariableRow[],
+  overrideNames: readonly string[] = [],
+): Record<number, string> {
   const problems: Record<number, string> = {}
-  const seen = new Set<string>()
+  const seenExact = new Set<string>()
+  const seenOverrides = new Set<string>()
+  const seenBareFromData = new Set<string>()
+  const seenBareWithoutData = new Set<string>()
   for (const row of rows) {
     const trimmed = row.name.trim()
     if (!trimmed) {
-      if (row.value !== '') {
+      if (row.value !== '' || row.name !== '') {
         problems[row.id] = 'Name this variable. It is not sent without a name.'
       }
       continue
     }
-    if (seen.has(trimmed)) {
+    if (row.name !== trimmed) {
+      problems[row.id] = 'Remove leading or trailing spaces from this name. This row is not sent.'
+      continue
+    }
+    if (seenExact.has(trimmed)) {
       problems[row.id] = 'Another variable already has this name. This row is not sent.'
       continue
     }
-    seen.add(trimmed)
+    const override = canonicalDataOverrideName(trimmed, overrideNames)
+    if (override) {
+      if (seenOverrides.has(override)) {
+        problems[row.id] = 'Another variable already sets this data override. This row is not sent.'
+        continue
+      }
+      seenOverrides.add(override)
+    }
+    const hasDataPrefix = /^data\./i.test(trimmed)
+    const bare = hasDataPrefix ? trimmed.slice(5) : trimmed
+    const parts = splitAliasAndColumn(bare)
+    const bareKey = parts ? `${parts[0].toLowerCase()}.${parts[1]}` : null
+    if (bareKey) {
+      if (hasDataPrefix && seenBareWithoutData.has(bareKey)) {
+        problems[row.id] = 'Another variable already sets this data override. This row is not sent.'
+        continue
+      }
+      if (!hasDataPrefix && seenBareFromData.has(bareKey)) {
+        problems[row.id] = 'Another variable already sets this data override. This row is not sent.'
+        continue
+      }
+      if (hasDataPrefix) seenBareFromData.add(bareKey)
+      else seenBareWithoutData.add(bareKey)
+    }
+    seenExact.add(trimmed)
   }
   return problems
 }
 
 /** The text the debugger sends: only named rows without a problem. */
-export function variablesTextFromRows(rows: readonly SessionVariableRow[]): string {
-  const problems = sessionVariableProblems(rows)
+export function variablesTextFromRows(
+  rows: readonly SessionVariableRow[],
+  overrideNames: readonly string[] = [],
+): string {
+  const problems = sessionVariableProblems(rows, overrideNames)
   const kept = rows.filter(row => row.name.trim() !== '' && !problems[row.id])
   if (kept.length === 0) return DEFAULT_REPLAY_OPTIONS.variablesText
   return JSON.stringify(Object.fromEntries(kept.map(row => [row.name.trim(), row.value])), null, 2)

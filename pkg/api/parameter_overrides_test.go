@@ -8,6 +8,7 @@ import (
 	"testing"
 
 	"github.com/jasonczech/apexload/pkg/dsl"
+	"github.com/jasonczech/apexload/pkg/scrub"
 	"github.com/jasonczech/apexload/pkg/storage"
 )
 
@@ -119,5 +120,53 @@ func TestScenarioGroupParameterOverridesSurviveStoredRefRoundTrip(t *testing.T) 
 	}
 	if _, leaked := rebuilt.Scripts[0].ParameterOverrides["extra"]; leaked {
 		t.Fatalf("mutating clone map keys leaked into rebuilt ref")
+	}
+}
+
+func TestNormalizeParameterOverridesValidatesStringsAndRejectedKeys(t *testing.T) {
+	var nullType map[string]dsl.ParameterPatch
+	if err := json.Unmarshal([]byte(`{"user":{"type":null}}`), &nullType); err != nil {
+		t.Fatalf("Unmarshal nullType: %v", err)
+	}
+	if cleaned, err := normalizeParameterOverrides("group[0]", nullType); err != nil || cleaned != nil {
+		t.Fatalf("normalize null type = (%+v, %v), want (nil, nil)", cleaned, err)
+	}
+
+	var upperType map[string]dsl.ParameterPatch
+	if err := json.Unmarshal([]byte(`{"user":{"TYPE":"file"}}`), &upperType); err != nil {
+		t.Fatalf("Unmarshal upperType: %v", err)
+	}
+	if _, err := normalizeParameterOverrides("group[0]", upperType); err == nil || !strings.Contains(err.Error(), "TYPE cannot be overridden") {
+		t.Fatalf("upperType error = %v, want TYPE cannot be overridden", err)
+	}
+
+	oversized := strings.Repeat("a", maxParameterOverrideStringBytes+1)
+	if _, err := normalizeParameterOverrides("group[0]", map[string]dsl.ParameterPatch{
+		"ts": {Format: patchStrPtr(oversized)},
+	}); err == nil || !strings.Contains(err.Error(), "exceeds the") {
+		t.Fatalf("oversized *string field error = %v, want size limit error", err)
+	}
+	if _, err := normalizeParameterOverrides("group[0]", map[string]dsl.ParameterPatch{
+		"items": {Values: &[]string{oversized}},
+	}); err == nil || !strings.Contains(err.Error(), "exceeds the") {
+		t.Fatalf("oversized Values element error = %v, want size limit error", err)
+	}
+
+	atLimit := strings.Repeat("a", maxParameterOverrideStringBytes)
+	if cleaned, err := normalizeParameterOverrides("group[0]", map[string]dsl.ParameterPatch{
+		"ts": {Format: patchStrPtr(atLimit)},
+	}); err != nil || cleaned["ts"].Format == nil || len(*cleaned["ts"].Format) != maxParameterOverrideStringBytes {
+		t.Fatalf("at-limit *string field = (%+v, %v), want accepted", cleaned, err)
+	}
+
+	if _, err := normalizeParameterOverrides("group[0]", map[string]dsl.ParameterPatch{
+		"ts": {Format: patchStrPtr("Bearer " + maskedScriptSecret)},
+	}); err == nil || !strings.Contains(err.Error(), "masked placeholder") {
+		t.Fatalf("masked *string field error = %v, want masked placeholder", err)
+	}
+	if _, err := normalizeParameterOverrides("group[0]", map[string]dsl.ParameterPatch{
+		"items": {Values: &[]string{"prefix " + scrub.Redacted}},
+	}); err == nil || !strings.Contains(err.Error(), "masked placeholder") {
+		t.Fatalf("scrub.Redacted Values element error = %v, want masked placeholder", err)
 	}
 }

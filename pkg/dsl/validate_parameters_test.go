@@ -245,12 +245,28 @@ func TestValidateScriptIssues_AutoAllocateUsesCanonicalType(t *testing.T) {
 		DataSources: []DataSource{{Name: "users", Type: "csv", InlineData: "id\n1\n", FirstRowHeader: true}},
 		Parameters: []Parameter{
 			{Name: "id", Type: " File ", DataSource: "users", Column: "id", Selection: "unique", AutoAllocate: true},
-			{Name: "linked", Type: "list", Values: []string{"a", "b"}, SameLineAs: "id"},
+			{Name: "linked", Type: "LIST", Values: []string{"a", "b"}, SameLineAs: "id"},
 		},
 		Actions: []Action{{Name: "call", Type: "request", Method: "GET", Target: "/ping"}},
 	}
 	if issues := ValidateScriptIssues(script); len(issues) != 0 {
 		t.Fatalf("canonical file/list type rejected: %v", issues)
+	}
+
+	invalid := &Script{
+		Name: "auto allocate sequential", Version: "1.0.0", Protocol: "http",
+		Config:      ScriptConfig{BaseURL: "https://example.com"},
+		DataSources: []DataSource{{Name: "users", Type: "csv", InlineData: "id\n1\n", FirstRowHeader: true}},
+		Parameters: []Parameter{
+			{Name: "u1", Type: " File ", DataSource: "users", Column: "id", Selection: "unique", AutoAllocate: true},
+			{Name: "u2", Type: "LIST", Values: []string{"a", "b"}, SameLineAs: "u1"},
+			{Name: "u3", Type: " File ", DataSource: "users", Column: "id", Selection: "sequential", AutoAllocate: true},
+		},
+		Actions: []Action{{Name: "call", Type: "request", Method: "GET", Target: "/ping"}},
+	}
+	issues := ValidateScriptIssues(invalid)
+	if len(issues) != 1 || !strings.Contains(issues[0], `parameters[2] "u3"`) || !strings.Contains(issues[0], "auto_allocate requires") {
+		t.Fatalf("sequential auto_allocate issues = %v, want single issue on parameters[2] \"u3\" with auto_allocate requires", issues)
 	}
 }
 
@@ -259,14 +275,34 @@ func TestValidateScriptIssues_RejectsDataSourcesDifferingOnlyByCase(t *testing.T
 		Name: "dup ds", Version: "1.0.0", Protocol: "http",
 		Config: ScriptConfig{BaseURL: "https://example.com"},
 		DataSources: []DataSource{
-			{Name: "Users", Type: "csv", InlineData: "id\n1\n", FirstRowHeader: true},
-			{Name: "users", Type: "csv", InlineData: "id\n2\n", FirstRowHeader: true},
+			{Name: " users ", Type: "csv", InlineData: "id\n1\n", FirstRowHeader: true},
+			{Name: "Users", Type: "csv", InlineData: "id\n2\n", FirstRowHeader: true},
+			{Name: "orders", Type: "csv", InlineData: "id\n3\n", FirstRowHeader: true},
 		},
 		Actions: []Action{{Name: "call", Type: "request", Method: "GET", Target: "/ping"}},
 	}
 	issues := ValidateScriptIssues(script)
-	if len(issues) != 1 || !strings.Contains(issues[0], "duplicate name") {
-		t.Fatalf("case-insensitive duplicate data_sources issues = %v", issues)
+	want := `data_sources[1] "Users": duplicate name`
+	if len(issues) != 1 || issues[0] != want {
+		t.Fatalf("case-insensitive duplicate data_sources issues = %v, want [%q]", issues, want)
+	}
+}
+
+func TestValidateScriptIssues_FileTemplateAndCSVLeadingSpaceHeader(t *testing.T) {
+	script := &Script{
+		Name: "file ref case", Version: "1.0.0", Protocol: "http",
+		Config: ScriptConfig{BaseURL: "https://example.com"},
+		DataSources: []DataSource{
+			{Name: "Avatar", Type: "file", InlineData: "pngbytes", Encoding: "text"},
+			{Name: "Profiles", Type: "csv", InlineData: ` id , "full,name"` + "\n1,Ada\n", Delimiter: "comma", FirstRowHeader: true},
+		},
+		Parameters: []Parameter{
+			{Name: "full", Type: "file", DataSource: "profiles", Column: "full,name"},
+		},
+		Actions: []Action{{Name: "call", Type: "request", Method: "POST", Target: "/upload", Body: "{{file.avatar}}"}},
+	}
+	if issues := ValidateScriptIssues(script); len(issues) != 0 {
+		t.Fatalf("case-insensitive file ref + leading-space quoted header rejected: %v", issues)
 	}
 }
 

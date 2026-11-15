@@ -419,4 +419,46 @@ describe('ParameterDataDialog readOnly', () => {
     }
     expect(onSectionChange).toHaveBeenCalledWith('datasets')
   })
+
+  it('supports controlled rawDrafts and detailTab props across remounts', async () => {
+    const script: ScriptDefinition = {
+      name: 'demo',
+      version: '1',
+      protocol: 'http',
+      config: { base_url: 'https://example.test' },
+      actions: [],
+      data_sources: [
+        { name: 'users', type: 'csv', strategy: 'sequential', first_row_header: true, inline_data: 'username\nalice\n' },
+      ],
+      parameters: [
+        { name: 'user', type: 'file', data_source: 'users', column: 'username' },
+      ],
+    }
+
+    const onRawDraftsChange = vi.fn()
+    const onDetailTabChange = vi.fn()
+    const baseProps = dialogProps(script, {
+      selectedParameterIdx: 0,
+      openDataEditor: 0,
+      rawDrafts: { users: { base: 'username\nalice\n', value: 'username\nbob\n', sourceBase: 'username\nalice\n' } },
+      onRawDraftsChange,
+      detailTab: 'data',
+      onDetailTabChange,
+    })
+
+    await act(async () => root.render(<ParameterDataDialog {...baseProps} />))
+
+    const dataTab = Array.from(container.querySelectorAll<HTMLButtonElement>('[role="tab"]')).find(
+      tab => tab.textContent?.trim() === 'Data',
+    )
+    expect(dataTab?.getAttribute('aria-selected')).toBe('true')
+    const datasetBadge = container.querySelector('nav[aria-label="Dataset selection"]')?.textContent
+    expect(datasetBadge).toContain('Unreviewed raw changes')
+
+    const usageTab = Array.from(container.querySelectorAll<HTMLButtonElement>('[role="tab"]')).find(
+      tab => tab.textContent?.trim() === 'Usage',
+    ) as HTMLButtonElement
+    await act(async () => usageTab.click())
+    expect(onDetailTabChange).toHaveBeenCalledWith('usage')
+  })
 })

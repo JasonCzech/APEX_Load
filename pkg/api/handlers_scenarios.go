@@ -168,11 +168,18 @@ func (s *Server) scenarioInputWarnings(scenario *StoredScenario) []EffectiveInpu
 			continue
 		}
 		groupName := effectiveGroupName(ref.Name, stored.Name, i, total)
-		groupWarnings, err := validateGroupParameterOverridesForSave(i, groupName, stored.Script, ref.ParameterOverrides, aliases)
+		issues, err := collectGroupParameterOverrideIssues(i, groupName, ref.ScriptID, stored.Script, ref.ParameterOverrides, aliases)
 		if err != nil {
+			warnings = append(warnings, EffectiveInputsIssue{
+				Severity: effectiveInputsSeverityError,
+				Code:     effectiveInputsIssueInvalid,
+				Group:    groupName,
+				Layer:    parameterPatchLayerScenario,
+				Message:  err.Error(),
+			})
 			continue
 		}
-		warnings = append(warnings, groupWarnings...)
+		warnings = append(warnings, issues...)
 	}
 	return warnings
 }

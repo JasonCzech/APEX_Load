@@ -51,6 +51,7 @@ describe('dataRowGridModel', () => {
 
   it('writes rows as CSV with quoting where needed', () => {
     expect(rowsToCSV(['id', 'note'], [{ id: '1', note: 'a, "b"' }, { id: ' 2' }])).toBe('id,note\r\n1,"a, ""b"""\r\n" 2",\r\n')
+    expect(rowsToCSV(['id'], [{ id: '1' }, { id: '' }, { id: '2' }])).toBe('id\r\n1\r\n""\r\n2\r\n')
   })
 
   it('builds filtered and sorted views with natural numeric ordering and blanks last', () => {

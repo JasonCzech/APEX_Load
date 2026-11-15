@@ -210,8 +210,45 @@ function uniqueParameterMergeColumnName(requested: string, used: Set<string>): s
   return candidate
 }
 
+export interface DatasetRawDraftState {
+  value: string
+  base: string
+  sourceBase?: string
+}
+
 export function rawDraftKey(name: string): string {
   return name.trim().toLowerCase()
+}
+
+export function hasUnreviewedRawDraft<T extends DatasetRawDraftState>(
+  source: DataSourceConfig | undefined | null,
+  drafts?: Record<string, T>,
+): boolean {
+  if (!source || !drafts) return false
+  const key = rawDraftKey(source.name)
+  if (!key) return false
+  const draft = drafts[key]
+  return Boolean(draft && (source.inline_data || '') === (draft.sourceBase ?? draft.base) && draft.value !== draft.base)
+}
+
+export function pruneDatasetRawDrafts<T extends DatasetRawDraftState>(
+  current: Record<string, T>,
+  dataSources?: DataSourceConfig[],
+): Record<string, T> {
+  const sources = dataSources || []
+  let changed = false
+  const next: Record<string, T> = {}
+  for (const [key, draft] of Object.entries(current)) {
+    const source = sources.find(candidate => rawDraftKey(candidate.name) === key)
+    const currentSourceBase = source ? (source.inline_data || '') : null
+    const expectedSourceBase = draft.sourceBase ?? draft.base
+    if (!source || currentSourceBase !== expectedSourceBase || draft.value === draft.base) {
+      changed = true
+      continue
+    }
+    next[key] = draft
+  }
+  return changed ? next : current
 }
 
 function uniqueMergedParameterSourceName(sources: DataSourceConfig[]): string {
@@ -382,9 +419,31 @@ export function resolveBuiltinParameterRequest(
   const requested = sanitizeVarName(requestedName)
   const index = parameters.findIndex(parameter => sanitizeVarName(parameter.name || '') === requested)
   if (index >= 0) return { parameters, index, name: parameters[index].name || requested, reused: true, existingType: parameters[index].type || 'list' }
+  const catalog = getCachedDslParameterCatalog() ?? FALLBACK_DSL_PARAMETER_CATALOG
   const created = pruneParameterForType(
-    applyParameterTypeDefaults({ ...EMPTY_PARAMETER, ...typeConfig, name: requested, type: parameterType }, parameterType),
-    getCachedDslParameterCatalog() ?? FALLBACK_DSL_PARAMETER_CATALOG,
+    applyParameterTypeDefaults(
+      { name: requested, type: parameterType, update: typeConfig?.update || EMPTY_PARAMETER.update, ...typeConfig },
+      parameterType,
+    ),
+    catalog,
   )
+  const allowedFormats = catalog.fields.find(field => field.name === 'format')?.type_options?.[parameterType]
+  if (allowedFormats && created.format && !allowedFormats.includes(created.format)) {
+    delete created.format
+  }
   return { parameters: [...parameters, created], index: parameters.length, name: requested, reused: false }
+}
+
+export const DATA_ROW_STRATEGY_HELP: Record<string, string> = {
+  sequential: 'All VUsers share one position and take rows in order for {{data.<name>.<column>}} references (one row loaded per iteration), wrapping around at the end.',
+  random: 'Each iteration takes a row at random for {{data.<name>.<column>}} references and uses it across all steps in that iteration.',
+  unique: 'Each VUser keeps one row for the whole run for {{data.<name>.<column>}} references. Rows repeat when VUsers outnumber rows.',
+  pop: 'All VUsers consume each row once across the run for {{data.<name>.<column>}} references and stop when rows are exhausted.',
+}
+
+export const STRATEGY_OPTION_LABELS: Record<string, string> = {
+  sequential: 'Sequential',
+  random: 'Random',
+  unique: 'Unique',
+  pop: 'Take once',
 }

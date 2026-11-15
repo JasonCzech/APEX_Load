@@ -1520,6 +1520,48 @@ describe('DataPoolsManager', () => {
     expect(leave).toHaveBeenCalledOnce()
     expect(nameInput.value).toBe('')
   })
+
+  it('says there are no data pools yet and who can create one', async () => {
+    apiMock.listDataPools.mockResolvedValue({ data_pools: [] })
+
+    await act(async () => {
+      renderManager(root)
+    })
+    await flushPromises()
+    await flushPromises()
+
+    const creatorSection = container.querySelector('#settings-section-data-pools')
+    expect(creatorSection?.textContent).toContain('0 data pools')
+    expect(creatorSection?.textContent).toContain('No data pools yet.')
+    expect(creatorSection?.textContent).toContain('Create a data pool above, then add or import its rows.')
+
+    await act(async () => {
+      renderManager(root, { canManage: false })
+    })
+    await flushPromises()
+    await flushPromises()
+
+    const viewerSection = container.querySelector('#settings-section-data-pools')
+    expect(viewerSection?.textContent).toContain('No data pools yet.')
+    expect(viewerSection?.textContent).toContain('Editors and project admins can create data pools in this project.')
+
+    apiMock.listDataPools.mockResolvedValue({
+      data_pools: [{ id: 'pool-1', name: 'Accounts', columns: ['email'], row_count: 0, created_at: '', updated_at: '' }],
+    })
+    apiMock.getDataPool.mockResolvedValue({
+      data_pool: { id: 'pool-1', name: 'Accounts', columns: ['email'], rows: [], row_count: 0, total_rows: 0, created_at: '', updated_at: '' },
+    })
+    await act(async () => {
+      root.unmount()
+    })
+    root = createRoot(container)
+    await act(async () => {
+      renderManager(root)
+    })
+    await flushPromises()
+    await flushPromises()
+    expect(container.querySelector('#settings-section-data-pools')?.textContent).toContain('1 data pool')
+  })
 })
 
 async function setFieldValue(element: HTMLInputElement | HTMLTextAreaElement | HTMLSelectElement, value: string) {

@@ -10,11 +10,13 @@ import DialogLayer from './ux/DialogLayer'
 export default function MoveDatasetToPoolDialog({
   source,
   projectId,
+  hasForEachConsumer = false,
   onMoved,
   onClose,
 }: {
   source: ScriptDataSource
   projectId: string
+  hasForEachConsumer?: boolean
   /** Called once the pool exists and holds the rows. */
   onMoved: (pool: SharedDataPool) => void
   onClose: () => void
@@ -63,15 +65,27 @@ export default function MoveDatasetToPoolDialog({
 
     try {
       const file = new File([csv], `${source.name || trimmed}.csv`, { type: 'text/csv' })
-      await api.importDataPoolRows(createdPool.id, file, {
+      const importResult = await api.importDataPoolRows(createdPool.id, file, {
         mode: 'replace',
         delimiter: 'comma',
       })
+      if (importResult.imported !== rows) {
+        throw new Error(`Imported ${importResult.imported} of ${rows} rows.`)
+      }
     } catch (cause) {
-      await api.deleteDataPool(createdPool.id).catch(() => {})
+      let cleanupFailed = false
+      try {
+        await api.deleteDataPool(createdPool.id)
+      } catch {
+        cleanupFailed = true
+      }
       if (mountedRef.current) {
         const message = cause instanceof Error ? cause.message : 'Failed to import rows.'
-        setError(`The data pool was not created: ${message}`)
+        setError(
+          cleanupFailed
+            ? `Failed to import rows (${message}), and the empty data pool "${trimmed}" could not be deleted automatically.`
+            : `The data pool was not created: ${message}`,
+        )
         setBusy(false)
       }
       return
@@ -103,11 +117,17 @@ export default function MoveDatasetToPoolDialog({
             </div>
             <div className="editor-dialog-body">
               <p>
-                Creates a data pool in this project with this dataset's {rows} rows and {columns.length}{' '}
+                Creates a data pool in this project with this dataset&apos;s {rows} rows and {columns.length}{' '}
                 columns, then removes the dataset from the script. Steps keep reading{' '}
                 <code>{`{{data.${source.name}.<column>}}`}</code>. Bind the alias{' '}
                 <code>{source.name}</code> to the new data pool in each scenario that runs this script.
               </p>
+              {hasForEachConsumer && (
+                <p className="new-test-inline-note" role="status">
+                  One or more <code>for_each</code> loops iterate <code>{source.name}</code>. Bind{' '}
+                  <code>{source.name}</code> in each scenario that runs this script, or those loops will run no rows.
+                </p>
+              )}
               <label>
                 Data pool name
                 <input

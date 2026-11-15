@@ -675,7 +675,7 @@ for (const protocol of ['http', 'browser'] as const) test(`${protocol} HAR captu
   const openOptions = () => page.getByRole('button', { name: /^Debug options \(/ }).click()
   await openOptions()
   if (protocol === 'http') {
-    await options.getByRole('button', { name: 'Edit as JSON' }).click()
+    await options.getByRole('button', { name: 'Edit session variables as JSON' }).click()
     await options.getByRole('textbox', { name: 'Session variables (JSON)', exact: true }).fill(JSON.stringify({ debug_password: 'private-password' }))
   }
   const bodies = options.getByRole('combobox', { name: 'Retain bodies', exact: true })

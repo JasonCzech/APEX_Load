@@ -280,6 +280,7 @@ func (vu *VUser) runParallelBranch(ctx context.Context, index int, branch dsl.Pa
 		LiveTableBindings:            vu.LiveTableBindings,
 		liveTables:                   vu.liveTables,
 		Parameters:                   NewParameterRuntime(vu.Script.Parameters, vu.DataProvider, vu.ID),
+		ParameterAllocation:          vu.ParameterAllocation,
 		SecretResolver:               vu.SecretResolver,
 		RedactionConfig:              vu.RedactionConfig,
 		importedCredentialInspection: vu.importedCredentialInspection,
@@ -360,12 +361,23 @@ func (vu *VUser) runParallelBranch(ctx context.Context, index int, branch dsl.Pa
 			}
 		}
 	}
-	// Branches inherit the parent iteration's data bindings. Preparing a new
-	// lifecycle would advance shared data cursors once per branch.
+	// Branches inherit the parent iteration's data bindings and ordinal
+	// allocation before priming so vuser_id, value_for_each_vuser, and
+	// block_size match the parent VUser without advancing shared cursors.
 	if branchVU.Parameters != nil {
-		branchVU.Parameters.Prime()
-		branchVU.Parameters.inheritAllocatedParameterState(vu.Parameters)
-		branchVU.Parameters.inheritSourceParameterState(vu.Parameters)
+		skip := branchVU.Parameters.inheritSourceParameterStateMask(vu.Parameters)
+		if allocated := branchVU.Parameters.inheritAllocatedParameterStateMask(vu.Parameters); len(allocated) > 0 {
+			if skip == nil {
+				skip = allocated
+			} else {
+				for k, v := range allocated {
+					if v {
+						skip[k] = true
+					}
+				}
+			}
+		}
+		branchVU.Parameters.primeExcluding(skip)
 	}
 	_ = branchVU.refreshImportedCredentialRuntimeValues()
 	cfg := &vu.Script.Config

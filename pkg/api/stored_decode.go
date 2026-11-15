@@ -20,10 +20,11 @@ import (
 type storedTestGroup struct {
 	BrowserAuthoredDefinition protocol.BrowserAuthoredDefinition `json:"browser_authored_definition,omitzero"`
 	TestGroup
-	RuntimeScript     *dsl.Script            `json:"runtime_script,omitempty"`
-	BaseScript        *dsl.Script            `json:"base_script,omitempty"`
-	SharedDataSources []dsl.DataSource       `json:"shared_data_sources,omitempty"`
-	RedactionRules    []engine.RedactionRule `json:"redaction_rules,omitempty"`
+	ParameterOverrides map[string]dsl.ParameterPatch `json:"parameter_overrides,omitempty"`
+	RuntimeScript      *dsl.Script                   `json:"runtime_script,omitempty"`
+	BaseScript         *dsl.Script                   `json:"base_script,omitempty"`
+	SharedDataSources  []dsl.DataSource              `json:"shared_data_sources,omitempty"`
+	RedactionRules     []engine.RedactionRule        `json:"redaction_rules,omitempty"`
 }
 
 func encodeStoredGroups(groups []TestGroup) any {
@@ -35,6 +36,7 @@ func encodeStoredGroups(groups []TestGroup) any {
 		entry := storedTestGroup{
 			TestGroup:                 group,
 			BrowserAuthoredDefinition: group.browserAuthoredDefinition,
+			ParameterOverrides:        dsl.CloneParameterPatches(group.ParameterOverrides),
 			RuntimeScript:             cloneScriptForStoredGroup(group.script),
 			BaseScript:                cloneScriptForStoredGroup(group.baseScript),
 			SharedDataSources:         cloneDataSources(group.sharedDataSources),
@@ -76,6 +78,7 @@ func decodeStoredGroups(value any) []TestGroup {
 	for _, entry := range stored {
 		group := entry.TestGroup
 		group.browserAuthoredDefinition = entry.BrowserAuthoredDefinition
+		group.ParameterOverrides = dsl.CloneParameterPatches(entry.ParameterOverrides)
 		group.script = cloneScriptForStoredGroup(entry.RuntimeScript)
 		group.baseScript = cloneScriptForStoredGroup(entry.BaseScript)
 		group.sharedDataSources = cloneDataSources(entry.SharedDataSources)

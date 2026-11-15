@@ -115,22 +115,20 @@ export default function ParameterOverrideDialog({
                 tone="error"
                 action={<button type="button" className="btn btn-secondary btn-sm" onClick={retryCatalog}>Retry</button>}
               >
-                Unable to load parameter fields.
+                Unable to load parameter fields from the controller; using built-in field definitions.
               </Notice>
             )}
-            {catalogStatus === 'ready' && (
-              <ParameterForm
-                mode="override"
-                catalog={catalog}
-                parameter={applyParameterPatch(inherited, draft)}
-                inherited={inherited}
-                dataSources={adaptedSources}
-                columnsForSource={source => source.columns || []}
-                parameterNames={otherParameterNames}
-                readOnlyFields={readOnlyFields}
-                onChange={delta => setDraft(current => mergePatch(current, delta))}
-              />
-            )}
+            <ParameterForm
+              mode="override"
+              catalog={catalog}
+              parameter={applyParameterPatch(inherited, draft)}
+              inherited={inherited}
+              dataSources={adaptedSources}
+              columnsForSource={source => source.columns || []}
+              parameterNames={otherParameterNames}
+              readOnlyFields={readOnlyFields}
+              onChange={delta => setDraft(current => mergePatch(current, delta))}
+            />
           </div>
 
           <footer className="settings-status-header group-run-settings-footer">

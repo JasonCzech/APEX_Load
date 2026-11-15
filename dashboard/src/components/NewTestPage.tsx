@@ -54,7 +54,8 @@ import ErrorDiagnostic from './ErrorDiagnostic'
 import PageViewToggle from './PageViewToggle'
 import GroupPlacementEditor from './GroupPlacementEditor'
 import InputsPanel from './InputsPanel'
-import { groupOverridesFor, overrideCount } from './inputsModel'
+import Notice from './ux/Notice'
+import { groupOverridesFor, mergeParameterOverrides, overrideCount } from './inputsModel'
 import { useEffectiveInputs } from './useEffectiveInputs'
 import { CronBuilder } from './ScheduleCronBuilder'
 import { dataBindingErrors, describeDataBinding, isUntouchedDataBinding } from './scenarioDataBindingModel'
@@ -1612,10 +1613,11 @@ export default function NewTestPage({ activeApplication: workspaceApplication, a
     runtime_settings: buildRuntimeSettingsForRun(scenario, runDefaultOverrides) || scenario.runtime_settings,
     scripts: scenario.scripts.map(group => {
       const override = groupRunOverrides[groupOverrideKey(group)]
+      const mergedOverrides = mergeParameterOverrides(group.parameter_overrides, override?.parameter_overrides)
       return {
         ...group,
         runtime_settings: mergeRuntimeSettingsForRun(group.runtime_settings, override?.runtime_settings),
-        ...(override?.parameter_overrides ? { parameter_overrides: override.parameter_overrides } : {}),
+        ...(mergedOverrides ? { parameter_overrides: mergedOverrides } : {}),
       }
     }),
   }, [effectiveRunBindings, groupRunOverrides, runDefaultOverrides, scenario])
@@ -1829,7 +1831,8 @@ export default function NewTestPage({ activeApplication: workspaceApplication, a
     [effectiveScenarioGroups, scenario, timeslotValidationError],
   )
   const monitorRuleValidationError = monitorEditorError || validateGoalConfig({ monitor_rules: monitorRules ?? scenario?.goal_config?.monitor_rules })
-  const hasRunInputsErrorIssue = Boolean(runInputsCheck.data?.issues?.some(issue => issue.severity === 'error'))
+  const hasRunInputsErrorIssue = Boolean(!runInputsCheck.error && runInputsCheck.data?.issues?.some(issue => issue.severity === 'error'))
+    || Boolean(runInputsDirty && runInputsCheck.error)
   const hasRunDataBindingError = dataBindingErrors(activeRunBindings).length > 0
   const hasRunInputProblem = hasRunInputsErrorIssue || hasRunDataBindingError
   // The first reasons a launch is unavailable, shown beside the disabled
@@ -2102,7 +2105,11 @@ export default function NewTestPage({ activeApplication: workspaceApplication, a
     if (traceContextNeedsReview) { setError('Fix the trace context origins, or turn trace context off, before launching.'); return false }
     if (analysisPolicyProblem) { setError(analysisPolicyProblem); return false }
     if (hasRunInputProblem) {
-      setError(runInputsCheck.data?.issues?.find(issue => issue.severity === 'error')?.message || dataBindingErrors(activeRunBindings)[0] || 'Fix the run inputs before launching.')
+      setError(
+        (!runInputsCheck.error && runInputsCheck.data?.issues?.find(issue => issue.severity === 'error')?.message)
+        || dataBindingErrors(activeRunBindings)[0]
+        || (runInputsCheck.error ? 'Could not verify run inputs. Retry checking run inputs before launching.' : 'Fix the run inputs before launching.'),
+      )
       return false
     }
     if (creatingRef.current) return false
@@ -4157,6 +4164,15 @@ export default function NewTestPage({ activeApplication: workspaceApplication, a
                 <span>Inputs</span>
                 <small>{runInputsSummary}</small>
               </summary>
+              {runInputsDirty && runInputsCheck.error && (
+                <Notice
+                  tone="error"
+                  title="Could not verify run inputs"
+                  action={<button type="button" className="btn btn-sm btn-secondary" onClick={runInputsCheck.retry}>Retry check</button>}
+                >
+                  {runInputsCheck.error}
+                </Notice>
+              )}
               <InputsPanel
                 projectId={activeProjectID}
                 layer="run"
@@ -4173,7 +4189,7 @@ export default function NewTestPage({ activeApplication: workspaceApplication, a
                 canImportRows={false}
                 canManageDataPools={false}
                 disabled={creating}
-                issues={runInputsCheck.data?.issues}
+                issues={runInputsCheck.error ? undefined : runInputsCheck.data?.issues}
               />
             </details>
           )}

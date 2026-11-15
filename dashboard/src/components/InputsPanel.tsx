@@ -7,6 +7,7 @@ import ScenarioDataBindings from './ScenarioDataBindings'
 import {
   applyBindingsToNeeds,
   applyParameterPatch,
+  describeParameterPolicy,
   describeParameterValue,
   groupOverridesFor,
   hasParameterPatch,
@@ -27,6 +28,7 @@ import {
   bindingForNeed,
   dataBindingMismatches,
   dataPoolColumnNames,
+  formatDataSelectionStrategy,
   scenarioDataNeeds,
   type DataTableChoice,
   type ScenarioDataNeed,
@@ -86,7 +88,6 @@ export interface InputsPanelProps {
   issues?: EffectiveInputsIssue[]
   /** Opens with this group expanded and scrolled into view. */
   focusGroup?: string
-  onOverrideOpenChange?: (open: boolean) => void
 }
 
 interface EditingParameterState {
@@ -117,15 +118,21 @@ const BINDINGS_HELP: Record<InputLayer, string> = {
   run: "A binding here replaces the scenario's binding for the same alias; the scenario's other bindings stay for this run.",
 }
 
-const BINDINGS_EMPTY: Record<InputLayer, string | undefined> = {
+const BINDINGS_EMPTY: Record<InputLayer, { title: string; hint: string } | undefined> = {
   scenario: undefined,
-  plan_entry: 'No data bindings changed for this entry.',
-  run: 'No data bindings changed for this run.',
+  plan_entry: {
+    title: 'No data bindings changed for this entry.',
+    hint: 'Inherited scenario bindings still apply unless replaced here.',
+  },
+  run: {
+    title: 'No data bindings changed for this run.',
+    hint: 'Scenario and execution plan bindings still apply unless replaced here.',
+  },
 }
 
 const BINDINGS_READONLY: Record<InputLayer, string> = {
   scenario: 'You do not have permission to change data bindings.',
-  plan_entry: 'Data bindings are fixed when a run is created. To use different data, revise the run.',
+  plan_entry: 'You do not have permission to change data bindings for this execution plan entry.',
   run: 'Data bindings are fixed when a run is created. To use different data, revise the run.',
 }
 
@@ -141,7 +148,7 @@ function buildScenarioNeedFallback(groupName: string, need: EffectiveDataNeed): 
   return {
     alias: need.alias,
     columns: need.columns || [],
-    operations: need.uses_table_steps ? ['read'] : [],
+    operations: [],
     nativeOperations: [],
     mutates: false,
     kinds: [],
@@ -150,10 +157,12 @@ function buildScenarioNeedFallback(groupName: string, need: EffectiveDataNeed): 
   }
 }
 
-function renderValueSummary(parameter: ScriptParameterDefinition): { text: string; full?: string } {
-  const summary = describeParameterValue(parameter)
+function renderValueSummary(parameter: ScriptParameterDefinition, includePolicy = false): { text: string; full?: string } {
+  const value = describeParameterValue(parameter)
+  const policy = includePolicy ? describeParameterPolicy(parameter) : ''
+  const summary = policy ? `${value} · ${policy}` : value
   if (summary.length <= 120) {
-    return { text: summary }
+    return policy ? { text: summary, full: summary } : { text: summary }
   }
   return { text: `${summary.slice(0, 119)}…`, full: summary }
 }
@@ -180,7 +189,6 @@ export default function InputsPanel({
   disabled = false,
   issues,
   focusGroup,
-  onOverrideOpenChange,
 }: InputsPanelProps) {
   const id = useId()
   const panelRef = useRef<HTMLElement>(null)
@@ -188,9 +196,6 @@ export default function InputsPanel({
   const focusedGroupRef = useRef<HTMLDetailsElement | null>(null)
   const pendingFocusAliasRef = useRef<string | null>(null)
   const pendingFocusEditRef = useRef<string | null>(null)
-  const onOverrideOpenChangeRef = useRef(onOverrideOpenChange)
-  onOverrideOpenChangeRef.current = onOverrideOpenChange
-  const wasOverrideOpenRef = useRef(false)
 
   const [focusTick, setFocusTick] = useState(0)
   const [announcement, setAnnouncement] = useState('')
@@ -249,21 +254,6 @@ export default function InputsPanel({
     }
     return unique
   }, [inherited?.issues, issues])
-
-  useEffect(() => {
-    const isOpen = editing !== null
-    if (wasOverrideOpenRef.current !== isOpen) {
-      wasOverrideOpenRef.current = isOpen
-      onOverrideOpenChangeRef.current?.(isOpen)
-    }
-  }, [editing])
-
-  useEffect(() => () => {
-    if (wasOverrideOpenRef.current) {
-      wasOverrideOpenRef.current = false
-      onOverrideOpenChangeRef.current?.(false)
-    }
-  }, [])
 
   useEffect(() => {
     const targetAlias = pendingFocusAliasRef.current
@@ -651,7 +641,7 @@ export default function InputsPanel({
                               )}
                             </div>
                           </td>
-                          <td data-label="Strategy">{need.strategy || '—'}</td>
+                          <td data-label="Strategy">{formatDataSelectionStrategy(need.strategy, need.source)}</td>
                           <td className="inputs-actions">
                             {capabilities.editBindings && (
                               layerBinding ? (
@@ -721,7 +711,7 @@ export default function InputsPanel({
                 </thead>
                 <tbody>
                   {parameterViews.map(({ inheritedParameter, parameter, ownPatch, provenanceTitle, setBy, rowIssues }) => {
-                    const value = renderValueSummary(parameter)
+                    const value = renderValueSummary(parameter, !capabilities.editParameters)
                     const editKey = `${index}:${group.group_index}:${group.name}:${parameter.name}`
                     return (
                       <Fragment key={parameter.name}>
@@ -751,7 +741,12 @@ export default function InputsPanel({
                                       groupName: group.name,
                                       inherited: inheritedParameter,
                                       patch: ownPatch,
-                                      parameterNames: group.parameters.map(item => item.name),
+                                      parameterNames: group.parameters
+                                        .filter(item => {
+                                          const normalizedType = (item.effective.type || '').trim().toLowerCase()
+                                          return normalizedType === 'file' || normalizedType === 'list'
+                                        })
+                                        .map(item => item.name),
                                       dataSources: dialogDataSources,
                                       readOnlyFields,
                                       editKey,
@@ -821,22 +816,28 @@ export default function InputsPanel({
         <h5 id={`${id}-bindings`}>{BINDINGS_HEADING[layer]}</h5>
         <p>{BINDINGS_HELP[layer]}</p>
         {capabilities.editBindings ? (
-          <ScenarioDataBindings
-            projectId={projectId}
-            bindings={bindings}
-            pools={dataPools.activePools}
-            scripts={scripts}
-            onChange={next => onBindingsChange?.(next)}
-            canManage={canImportRows}
-            canManageLiveOutput={canManageDataPools}
-            onPoolsChanged={() => void dataPools.refresh()}
-            hideNeeds
-            hideScriptData
-            tableChoices={capabilities.tableChoices}
-            disabled={disabled}
-            emptyText={BINDINGS_EMPTY[layer]}
-            addLabel="Add data binding"
-          />
+          <>
+            {dataPools.error && (
+              <Notice tone="error" action={<button type="button" className="btn btn-secondary btn-sm" onClick={() => void dataPools.refresh()}>Retry</button>}>
+                {dataPools.error}
+              </Notice>
+            )}
+            <ScenarioDataBindings
+              projectId={projectId}
+              bindings={bindings}
+              pools={dataPools.activePools}
+              scripts={scripts}
+              onChange={next => onBindingsChange?.(next)}
+              canManage={canImportRows}
+              canManageLiveOutput={canManageDataPools}
+              onPoolsChanged={() => void dataPools.refresh()}
+              tableChoices={capabilities.tableChoices}
+              disabled={disabled}
+              emptyText={BINDINGS_EMPTY[layer]?.title}
+              emptyHint={BINDINGS_EMPTY[layer]?.hint}
+              addLabel="Add data binding"
+            />
+          </>
         ) : (
           <p className="inputs-readonly-note">{BINDINGS_READONLY[layer]}</p>
         )}

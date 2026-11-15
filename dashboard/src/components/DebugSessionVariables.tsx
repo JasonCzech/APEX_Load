@@ -5,6 +5,7 @@ import {
   dataOverrideNames,
   mergeVariablesJson,
   rowsFromVariablesText,
+  canonicalDataOverrideName,
   sessionVariableProblems,
   variablesTextFromRows,
   type SessionVariableRow,
@@ -16,6 +17,7 @@ export default function DebugSessionVariables({
   error,
   script,
   usage,
+  resetVersion,
   onChange,
 }: {
   /** replayOptions.variablesText */
@@ -24,6 +26,7 @@ export default function DebugSessionVariables({
   error: string | null
   script: ScriptDefinition
   usage: DataAliasUsage[]
+  resetVersion?: number
   onChange: (variablesText: string) => void
 }) {
   const idRef = useRef(0)
@@ -44,7 +47,20 @@ export default function DebugSessionVariables({
   const parsedValue = useMemo(() => rowsFromVariablesText(value), [value])
   const showJSON = view === 'json' || parsedValue === null
   const overrideNames = useMemo(() => dataOverrideNames(script, usage), [script, usage])
-  const problems = useMemo(() => sessionVariableProblems(rows), [rows])
+  const problems = useMemo(() => sessionVariableProblems(rows, overrideNames), [rows, overrideNames])
+  const hasMaskedRow = rows.some(row => isSensitiveCredentialPreviewName(row.name) && !revealed.has(row.id))
+  const lastResetVersion = useRef(resetVersion)
+
+  useEffect(() => {
+    if (resetVersion === lastResetVersion.current) return
+    lastResetVersion.current = resetVersion
+    emitted.current = value
+    const nextRows = parsedValue ? parsedValue.map(row => ({ ...row, id: nextId() })) : []
+    setRows(nextRows)
+    setView(parsedValue === null ? 'json' : 'table')
+    setRevealed(new Set())
+    setNotice('')
+  }, [parsedValue, resetVersion, value])
 
   useEffect(() => {
     if (value === emitted.current) return
@@ -59,7 +75,7 @@ export default function DebugSessionVariables({
   const update = (next: SessionVariableRow[]) => {
     setRows(next)
     setNotice('')
-    const text = variablesTextFromRows(next)
+    const text = variablesTextFromRows(next, overrideNames)
     emitted.current = text
     if (text !== value) onChange(text)
   }
@@ -74,10 +90,7 @@ export default function DebugSessionVariables({
   }
 
   const availableOverrideNames = useMemo(
-    () => overrideNames.filter(name => !rows.some(row => {
-      const trimmed = row.name.trim()
-      return trimmed === name || (!trimmed.startsWith('data.') && `data.${trimmed}` === name)
-    })),
+    () => overrideNames.filter(name => !rows.some(row => canonicalDataOverrideName(row.name, overrideNames) === name)),
     [overrideNames, rows],
   )
 
@@ -93,6 +106,7 @@ export default function DebugSessionVariables({
         <button
           type="button"
           className="btn btn-sm btn-secondary"
+          aria-label={showJSON ? 'Edit session variables as table' : 'Edit session variables as JSON'}
           disabled={parsedValue === null}
           onClick={() => setView(showJSON ? 'table' : 'json')}
         >
@@ -126,24 +140,31 @@ export default function DebugSessionVariables({
         )}
       </div>
       {showJSON ? (
-        <textarea
-          aria-label="Session variables (JSON)"
-          aria-invalid={Boolean(error)}
-          aria-describedby={error ? 'debug-variables-error' : undefined}
-          value={value}
-          onChange={event => {
-            const text = event.target.value
-            emitted.current = text
-            setNotice('')
-            onChange(text)
-            const nextRows = rowsFromVariablesText(text)
-            if (nextRows !== null) {
-              setRows(nextRows.map(row => ({ ...row, id: nextId() })))
-              setRevealed(new Set())
-            }
-          }}
-          rows={5}
-        />
+        <>
+          {hasMaskedRow && (
+            <p className="debug-readonly-note" role="status">
+              JSON view shows values in plain text.
+            </p>
+          )}
+          <textarea
+            aria-label="Session variables (JSON)"
+            aria-invalid={Boolean(error)}
+            aria-describedby={error ? 'debug-variables-error' : undefined}
+            value={value}
+            onChange={event => {
+              const text = event.target.value
+              emitted.current = text
+              setNotice('')
+              onChange(text)
+              const nextRows = rowsFromVariablesText(text)
+              if (nextRows !== null) {
+                setRows(nextRows.map(row => ({ ...row, id: nextId() })))
+                setRevealed(new Set())
+              }
+            }}
+            rows={5}
+          />
+        </>
       ) : rows.length === 0 ? (
         <p>No session variables yet.</p>
       ) : (
@@ -161,12 +182,8 @@ export default function DebugSessionVariables({
               const label = trimmedName || `variable ${at + 1}`
               const sensitive = isSensitiveCredentialPreviewName(row.name)
               const problem = problems[row.id]
-              const canonicalDataName = trimmedName.startsWith('data.')
-                ? trimmedName
-                : trimmedName.includes('.')
-                  ? `data.${trimmedName}`
-                  : ''
-              const isDataOverride = Boolean(canonicalDataName && overrideNames.includes(canonicalDataName))
+              const canonicalDataName = canonicalDataOverrideName(row.name, overrideNames) || ''
+              const isDataOverride = Boolean(canonicalDataName)
               const rowRevealed = revealed.has(row.id)
               return (
                 <tr key={row.id}>
@@ -192,7 +209,7 @@ export default function DebugSessionVariables({
                     {problem && <small role="alert">{problem}</small>}
                     {isDataOverride && (
                       <small>
-                        Overrides <code>{`{{${canonicalDataName}}}`}</code> for the whole debug session; row selection does not replace it.
+                        Overrides <code>{`{{${canonicalDataName}}}`}</code>{row.value === '' ? ' with an empty value' : ''} for the whole debug session; row selection does not replace it.
                       </small>
                     )}
                   </td>

@@ -388,7 +388,9 @@ func newState(script *dsl.Script, seeded map[string]string) *state {
 		extracted:      make(map[string]struct{}),
 	}
 	for _, source := range script.DataSources {
-		s.dataSources[source.Name] = struct{}{}
+		if key := strings.ToLower(strings.TrimSpace(source.Name)); key != "" {
+			s.dataSources[key] = struct{}{}
+		}
 	}
 	for name := range seeded {
 		if name = strings.TrimSpace(name); name != "" {
@@ -609,7 +611,7 @@ func (a *analyzer) walk(actions []dsl.Action, prefix string, s *state) {
 			bodyState.available["loop_index"] = struct{}{}
 			if action.Control != nil && action.Control.ForEach != nil {
 				forEach := action.Control.ForEach
-				if _, exists := s.dataSources[strings.TrimSpace(forEach.Source)]; exists && strings.TrimSpace(forEach.Var) != "" {
+				if _, exists := s.dataSources[strings.ToLower(strings.TrimSpace(forEach.Source))]; exists && strings.TrimSpace(forEach.Var) != "" {
 					bodyState.rowPrefixes[strings.TrimSpace(forEach.Var)] = struct{}{}
 				}
 			}

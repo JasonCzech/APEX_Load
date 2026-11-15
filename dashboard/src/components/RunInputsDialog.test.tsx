@@ -43,6 +43,9 @@ vi.mock('./ParameterForm', () => ({
       <button type="button" onClick={() => props.onChange({ selection: 'unique' })}>
         stub change
       </button>
+      <button type="button" onClick={() => props.onChange({ selection: 'random', auto_allocate: false })}>
+        stub auto off
+      </button>
     </div>
   ),
 }))
@@ -107,6 +110,7 @@ describe('RunInputsDialog', () => {
     const dialog = document.body.querySelector('.run-inputs-dialog') as HTMLElement
     const editBtn = dialog.querySelector('button[aria-label="Edit user"]') as HTMLButtonElement
     await act(async () => {
+      editBtn.focus()
       editBtn.click()
     })
     const dialogs = [...document.body.querySelectorAll('[role="dialog"]')] as HTMLElement[]
@@ -324,6 +328,7 @@ describe('RunInputsDialog', () => {
     const dialog = document.body.querySelector('.run-inputs-dialog') as HTMLElement
     const editBtn = dialog.querySelector('button[aria-label="Edit user"]') as HTMLButtonElement
     await act(async () => {
+      editBtn.focus()
       editBtn.click()
     })
 
@@ -336,7 +341,175 @@ describe('RunInputsDialog', () => {
     const remainingDialogs = [...document.body.querySelectorAll('[role="dialog"]')]
     expect(remainingDialogs).toHaveLength(1)
     expect(remainingDialogs[0].classList.contains('run-inputs-dialog')).toBe(true)
+    expect(document.activeElement).toBe(editBtn)
     expect(onClose).not.toHaveBeenCalled()
+  })
+
+  it('marks the dialog read-only when any group is missing a revision', async () => {
+    apiMock.getTestInputs.mockResolvedValue({
+      ...editableInputs,
+      groups: [
+        editableInputs.groups[0],
+        {
+          ...editableInputs.groups[0],
+          group_index: 1,
+          name: 'Sellers',
+          revision: '',
+        },
+      ],
+    })
+
+    await act(async () => {
+      root.render(
+        <RunInputsDialog
+          testId="run-123"
+          canManage
+          onClose={vi.fn()}
+          onSaved={vi.fn()}
+        />,
+      )
+    })
+
+    const dialog = document.body.querySelector('.run-inputs-dialog') as HTMLElement
+    expect(dialog.textContent).toContain('inputs cannot be edited for this run.')
+    expect([...dialog.querySelectorAll('button')].find(btn => btn.textContent === 'Save to run')).toBeUndefined()
+  })
+
+  it('clears the stale conflict banner when 409 reload returns non-editable inputs', async () => {
+    apiMock.updateTestGroupParameters.mockRejectedValueOnce(new ApiError('Test is now running', 409))
+
+    await act(async () => {
+      root.render(
+        <RunInputsDialog
+          testId="run-123"
+          canManage
+          onClose={vi.fn()}
+          onSaved={vi.fn()}
+        />,
+      )
+    })
+
+    const dialog = document.body.querySelector('.run-inputs-dialog') as HTMLElement
+    const editBtn = dialog.querySelector('button[aria-label="Edit user"]') as HTMLButtonElement
+    await act(async () => { editBtn.click() })
+    const overrideDialog = document.body.querySelector('[data-testid="mock-parameter-form"]')?.closest('[role="dialog"]') as HTMLElement
+    await act(async () => {
+      [...overrideDialog.querySelectorAll('button')].find(btn => btn.textContent === 'stub change')?.click()
+    })
+    await act(async () => {
+      [...overrideDialog.querySelectorAll('button')].find(btn => btn.textContent === 'Apply')?.click()
+    })
+
+    apiMock.getTestInputs.mockResolvedValueOnce({
+      ...editableInputs,
+      status: 'running',
+      editable: false,
+      snapshot: true,
+    })
+
+    const saveBtn = [...dialog.querySelectorAll('button')].find(btn => btn.textContent === 'Save to run') as HTMLButtonElement
+    await act(async () => { saveBtn.click() })
+
+    expect(dialog.querySelector('[role="alert"]')?.textContent).toContain('Test is now running')
+    expect(dialog.textContent).not.toContain('Inputs changed in another session')
+    expect([...dialog.querySelectorAll('button')].find(btn => btn.textContent === 'Reload inputs')).toBeUndefined()
+  })
+
+  it('reports partial save failure when a second group save rejects', async () => {
+    apiMock.getTestInputs.mockResolvedValue({
+      ...editableInputs,
+      groups: [
+        editableInputs.groups[0],
+        {
+          ...editableInputs.groups[0],
+          group_index: 1,
+          name: 'Sellers',
+          revision: 'rev-2',
+          parameters: [
+            {
+              name: 'token',
+              script: { name: 'token', type: 'list', values: ['a'], selection: 'sequential' },
+              effective: { name: 'token', type: 'list', values: ['a'], selection: 'sequential' },
+              overridden_fields: {},
+            },
+          ],
+        },
+      ],
+    })
+    apiMock.updateTestGroupParameters
+      .mockResolvedValueOnce({ ...editableInputs })
+      .mockRejectedValueOnce(new Error('Second group failed'))
+
+    await act(async () => {
+      root.render(
+        <RunInputsDialog
+          testId="run-123"
+          canManage
+          onClose={vi.fn()}
+          onSaved={vi.fn()}
+        />,
+      )
+    })
+
+    const dialog = document.body.querySelector('.run-inputs-dialog') as HTMLElement
+    for (const label of ['Edit user', 'Edit token']) {
+      const btn = dialog.querySelector(`button[aria-label="${label}"]`) as HTMLButtonElement
+      await act(async () => { btn.click() })
+      const overrideDialog = document.body.querySelector('[data-testid="mock-parameter-form"]')?.closest('[role="dialog"]') as HTMLElement
+      await act(async () => {
+        [...overrideDialog.querySelectorAll('button')].find(b => b.textContent === 'stub change')?.click()
+      })
+      await act(async () => {
+        [...overrideDialog.querySelectorAll('button')].find(b => b.textContent === 'Apply')?.click()
+      })
+    }
+
+    const saveBtn = [...dialog.querySelectorAll('button')].find(btn => btn.textContent === 'Save to run') as HTMLButtonElement
+    await act(async () => { saveBtn.click() })
+
+    expect(apiMock.updateTestGroupParameters).toHaveBeenCalledTimes(2)
+    expect(dialog.querySelector('[role="alert"]')?.textContent).toContain('Second group failed')
+  })
+
+  it('includes explicit auto_allocate: false when saving an edited parameter', async () => {
+    await act(async () => {
+      root.render(
+        <RunInputsDialog
+          testId="run-123"
+          canManage
+          onClose={vi.fn()}
+          onSaved={vi.fn()}
+        />,
+      )
+    })
+
+    const dialog = document.body.querySelector('.run-inputs-dialog') as HTMLElement
+    const editBtn = dialog.querySelector('button[aria-label="Edit user"]') as HTMLButtonElement
+    await act(async () => { editBtn.click() })
+    const overrideDialog = document.body.querySelector('[data-testid="mock-parameter-form"]')?.closest('[role="dialog"]') as HTMLElement
+    await act(async () => {
+      [...overrideDialog.querySelectorAll('button')].find(btn => btn.textContent === 'stub auto off')?.click()
+    })
+    await act(async () => {
+      [...overrideDialog.querySelectorAll('button')].find(btn => btn.textContent === 'Apply')?.click()
+    })
+    const saveBtn = [...dialog.querySelectorAll('button')].find(btn => btn.textContent === 'Save to run') as HTMLButtonElement
+    await act(async () => { saveBtn.click() })
+
+    expect(apiMock.updateTestGroupParameters).toHaveBeenCalledWith(
+      'run-123',
+      'Buyers',
+      expect.objectContaining({
+        expected_revision: 'rev-1',
+        parameters: expect.arrayContaining([
+          expect.objectContaining({
+            name: 'user',
+            selection: 'random',
+            auto_allocate: false,
+          }),
+        ]),
+      }),
+    )
   })
 
   it('dialog renders under document.body', async () => {

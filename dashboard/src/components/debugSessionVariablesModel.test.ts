@@ -108,4 +108,43 @@ describe('debugSessionVariablesModel', () => {
       'data.pool.id',
     ])
   })
+
+  it('flags data-override collisions between X.Y and data.X.Y and excludes duplicates', () => {
+    const rows = [
+      { id: 1, name: 'users.email', value: 'first@example.test' },
+      { id: 2, name: 'data.users.email', value: 'second@example.test' },
+      { id: 3, name: 'Users.email', value: 'third@example.test' },
+    ]
+    const problems = sessionVariableProblems(rows, ['data.users.email'])
+    expect(problems[1]).toBeUndefined()
+    expect(problems[2]).toContain('data override')
+    expect(problems[3]).toContain('data override')
+    expect(parseReplayVariablesText(variablesTextFromRows(rows, ['data.users.email']))).toEqual({
+      'users.email': 'first@example.test',
+    })
+
+    // Works even without explicit overrideNames when one spelling uses data.<alias>.<col>.
+    const untypedProblems = sessionVariableProblems([
+      { id: 1, name: 'data.pool.id', value: '1' },
+      { id: 2, name: 'pool.id', value: '2' },
+    ])
+    expect(untypedProblems[1]).toBeUndefined()
+    expect(untypedProblems[2]).toContain('data override')
+
+    // Distinct non-data dotted variables whose cases differ do not false-positive.
+    expect(sessionVariableProblems([
+      { id: 1, name: 'foo.bar', value: '1' },
+      { id: 2, name: 'FOO.bar', value: '2' },
+    ])).toEqual({})
+  })
+
+  it('flags outer-whitespace and whitespace-only variable names consistently without dropping valid siblings', () => {
+    const parsed = rowsFromVariablesText('{" token ": "ignored", "token": "real", "   ": ""}')!
+    expect(parsed.map(r => r.name)).toEqual([' token ', 'token', '   '])
+    const problems = sessionVariableProblems(parsed)
+    expect(problems[parsed[0].id]).toContain('leading or trailing spaces')
+    expect(problems[parsed[1].id]).toBeUndefined()
+    expect(problems[parsed[2].id]).toContain('without a name')
+    expect(parseReplayVariablesText(variablesTextFromRows(parsed))).toEqual({ token: 'real' })
+  })
 })

@@ -3,6 +3,7 @@ import {
   dataSourceColumns,
   detectInlineDataDelimiter,
   hasHeaderRow,
+  parseDatasetPaste,
   parseInlineData,
   parseInlineRecords,
   resolveInlineDataDelimiter,
@@ -132,6 +133,13 @@ describe('inlineDataCodec', () => {
       stored: 'a;b,c',
       records: [['a', 'b,c']],
       writtenBack: 'a;b,c',
+    },
+    {
+      name: '17: tab delimiter quotes commas to keep auto sniff stable',
+      delimiter: '\t',
+      stored: 'name\n"Smith, John"',
+      records: [['name'], ['Smith, John']],
+      writtenBack: 'name\n"Smith, John"',
     },
   ]
 
@@ -317,5 +325,39 @@ describe('inlineDataCodec', () => {
       columns: [],
       inline_data: 'a,b\n1,2',
     } as never)).toEqual(['col_1', 'col_2'])
+  })
+
+  it('matches Go TrimLeadingSpace and empty-cell quoting across comma and tab delimiters', () => {
+    expect(parseInlineRecords('a\t "b"', '\t')).toEqual([['a', ' "b"']])
+    expect(parseInlineRecords('a\t""\tc', '\t')).toEqual([['a', '', 'c']])
+    expect(stringifyInlineRecords([[''], ['a', '', 'c']], ',')).toBe('""\na,,c')
+    expect(stringifyInlineRecords([[''], ['a', '', 'c']], '\t')).toBe('""\na\t""\tc')
+  })
+
+  it('keeps single-column auto-delimited cells intact when edited to include a comma', () => {
+    const source = {
+      name: 's',
+      type: 'dat',
+      strategy: 'sequential',
+      delimiter: 'auto',
+      first_row_header: true,
+      inline_data: 'name\nalice',
+    } as const
+    const initial = parseInlineData(source)
+    expect(initial).toEqual({ columns: ['name'], rows: [['alice']] })
+    const rewritten = stringifyInlineData(source, initial.columns, [['Smith, John']])
+    expect(rewritten).toBe('name\n"Smith, John"')
+    expect(parseInlineData({ ...source, inline_data: rewritten })).toEqual({
+      columns: ['name'],
+      rows: [['Smith, John']],
+    })
+  })
+
+  it('parseDatasetPaste preserves single-column comma text for non-comma datasets, blank lines, and unclosed quotes', () => {
+    expect(parseDatasetPaste('Smith, John\nDoe, Jane', '\t')).toEqual([['Smith, John'], ['Doe, Jane']])
+    expect(parseDatasetPaste('alice\n\nbob\n', ',')).toEqual([['alice'], [''], ['bob']])
+    expect(parseDatasetPaste('"unclosed\nnext', ',')).toEqual([['"unclosed'], ['next']])
+    expect(parseDatasetPaste('a,1\nb,2\n', ',')).toEqual([['a', '1'], ['b', '2']])
+    expect(parseDatasetPaste('a\t1\nb\t2\n', '\t')).toEqual([['a', '1'], ['b', '2']])
   })
 })

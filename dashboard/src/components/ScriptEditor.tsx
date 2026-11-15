@@ -30,11 +30,12 @@ import { buildReferenceScope, type InsertionPoint } from './referenceScopeModel'
 import { ReferenceFieldContext, type FieldPath, type ReferenceFieldContextValue } from './referenceFieldContext'
 import { AuthorInsertDialog, type InsertSharedData } from './AuthorInsertDialog'
 import { ScriptDataAliasDetail } from './ScriptDataUsagePanel'
+import { dataBindingMismatches } from './scenarioDataBindingModel'
 import { earlierVariables, scriptActionNames, scriptDataUsage, takenVariableNames, withUniqueResultPrefixes, type DataAliasStep } from './scriptDataUsageModel'
 import { forEachSourceOptions, sharedDataUsage, type DataWorkspaceSection } from './dataWorkspaceModel'
 import { ForEachSourceContext } from './forEachSourceContext'
 import NativeServicesEditor from './NativeServicesEditor'
-import { datasetPoolMoveBlocker } from './datasetPoolMoveModel'
+import { datasetHasForEachConsumer, datasetPoolMoveBlocker } from './datasetPoolMoveModel'
 import { useCanManageDataPools } from './useCanManageDataPools'
 import MoveDatasetToPoolDialog from './MoveDatasetToPoolDialog'
 import { useScriptScenarioBindings } from './useScriptScenarioBindings'
@@ -318,13 +319,17 @@ import {
   SelectedParameterDetails,
   type CreateParameterRequest,
   type JsonParameterOccurrenceReviewState,
+  type ParameterDetailTab,
 } from './ScriptEditorParameterFeatures'
 import {
   ParameterDataCellDraftProvider,
+  type DatasetRawDraft,
   type ParameterDataCellDraftChange,
 } from './ScriptEditorParameterDataSources'
 import {
   buildMergedParameterSourceScript,
+  hasUnreviewedRawDraft,
+  pruneDatasetRawDrafts,
   resolveBuiltinParameterRequest,
   summarizeParameterSourceMerge,
 } from './scriptEditorParameterDataModel'
@@ -1147,6 +1152,11 @@ export default function ScriptEditor({ scriptId, initialScript, initialAuthoring
   const [selectedParameterIdx, setSelectedParameterIdx] = useState<number | null>(null)
   const [dataWorkspaceSection, setDataWorkspaceSection] = useState<DataWorkspaceSection>('parameters')
   const [selectedSharedAlias, setSelectedSharedAlias] = useState<string | null>(null)
+  const [parameterRawDrafts, setParameterRawDrafts] = useState<Record<string, DatasetRawDraft>>({})
+  const [parameterDetailTab, setParameterDetailTab] = useState<ParameterDetailTab>('info')
+  useEffect(() => {
+    setParameterRawDrafts(current => pruneDatasetRawDrafts(current, script.data_sources))
+  }, [script.data_sources])
   const [moveDatasetIndex, setMoveDatasetIndex] = useState<number | null>(null)
   const canManageDataPools = useCanManageDataPools(projectId || undefined)
   // Holds the pending selection while the Parameterize choice dialog (File vs Built-in function)
@@ -2067,7 +2077,9 @@ export default function ScriptEditor({ scriptId, initialScript, initialAuthoring
     const now = Date.now()
     const continues = continuesEditBurst(editCoalesceRef.current, key, now, before)
     if (!continues) pushEditorHistory(before)
-    editCoalesceRef.current = { key, at: now, before }
+    const entry: EditCoalesceEntry<ScriptData> = { key, at: now, before }
+    editCoalesceRef.current = entry
+    return entry
   }, [pushEditorHistory])
 
   const replaceScriptWithHistory = useCallback((nextScript: ScriptData, beforeScript: ScriptData = script) => {
@@ -5696,7 +5708,7 @@ export default function ScriptEditor({ scriptId, initialScript, initialAuthoring
     const parameters = script.parameters || []
     const name = ensureUniqueParameterName(`param_${parameters.length + 1}`, parameters)
     const created = pruneParameterForType(
-      applyParameterTypeDefaults({ ...EMPTY_PARAMETER, name, type }, type),
+      applyParameterTypeDefaults({ name, type, update: EMPTY_PARAMETER.update }, type),
       getCachedDslParameterCatalog() ?? FALLBACK_DSL_PARAMETER_CATALOG,
     )
     replaceScriptWithHistory({ ...script, parameters: [...parameters, created] })
@@ -5755,17 +5767,21 @@ export default function ScriptEditor({ scriptId, initialScript, initialAuthoring
     setOpenDataEditor(sources.length)
   }
 
-  const removeParameter = (name: string) => {
+  const removeParameter = (name: string, targetIndex?: number) => {
     const parameters = script.parameters || []
-    const index = parameters.findIndex(parameter => parameter.name === name)
+    const index = targetIndex !== undefined && targetIndex >= 0 && targetIndex < parameters.length && parameters[targetIndex]?.name === name
+      ? targetIndex
+      : parameters.findIndex(parameter => parameter.name === name)
     if (index < 0) return
-    const next = removeScriptParameter(script, name)
+    const next = removeScriptParameter(script, name, index)
     replaceScriptWithHistory(next)
     const remaining = next.parameters || []
     const nextIndex = remaining.length ? Math.min(index, remaining.length - 1) : null
     setSelectedParameterIdx(nextIndex)
     setOpenDataEditor(nextIndex === null ? null : findDataSourceIndexByName(next.data_sources, remaining[nextIndex].data_source))
-    if (selectedOutlineParameterName === name) setSelectedOutlineParameterName(null)
+    if (selectedOutlineParameterName === name && !remaining.some(parameter => parameter.name.trim().toLowerCase() === name.trim().toLowerCase())) {
+      setSelectedOutlineParameterName(null)
+    }
     setError('')
     setSuccess(`Deleted parameter ${name}. Undo structural edit restores it.`)
   }
@@ -5799,14 +5815,16 @@ export default function ScriptEditor({ scriptId, initialScript, initialAuthoring
       } catch (error) { setError(error instanceof Error ? error.message : 'Unable to rename parameter.') }
       return
     }
-    pushCoalescedEditorHistory(`parameter:${idx}:${String(field)}`, script)
+    const coalesceEntry = pushCoalescedEditorHistory(`parameter:${idx}:${String(field)}`, script)
     setScript(prev => {
       const parameters = [...(prev.parameters || [])]
       const next = { ...(parameters[idx] || EMPTY_PARAMETER) } as Record<string, unknown>
       if (value === undefined) delete next[field]
       else next[field] = value
       parameters[idx] = next as unknown as ParameterConfig
-      return { ...prev, parameters }
+      const updated = { ...prev, parameters }
+      if (editCoalesceRef.current === coalesceEntry) coalesceEntry.after = updated
+      return updated
     })
   }
 
@@ -6175,6 +6193,7 @@ export default function ScriptEditor({ scriptId, initialScript, initialAuthoring
     const proposed = mutator(cloneDataSource(source))
     try { validateDatasetReplacement(script, idx, proposed) }
     catch (error) { setError(error instanceof Error ? error.message : 'Unable to change dataset.'); return false }
+    editCoalesceRef.current = null
     if (recordHistory) setDataSourceHistory(history => {
       const entry = history[idx] || { past: [], future: [] }
       return { ...history, [idx]: { past: [...entry.past, cloneDataSource(source)].slice(-100), future: [] } }
@@ -7885,15 +7904,33 @@ export default function ScriptEditor({ scriptId, initialScript, initialAuthoring
   const scenarioDataUsage = useMemo(() => sharedDataUsage(dataUsage), [dataUsage])
   const forEachSources = useMemo(() => forEachSourceOptions(script, dataUsage), [dataUsage, script])
   const scenarioBindings = useScriptScenarioBindings(scriptId || undefined, projectId || undefined, scenarioDataUsage.length > 0)
+  const scenarioBindingEntriesFor = useCallback((alias: string) => {
+    const target = alias.trim().toLowerCase()
+    return Array.from(scenarioBindings.byAlias.entries()).flatMap(([key, entries]) =>
+      key.trim().toLowerCase() === target ? entries : [],
+    )
+  }, [scenarioBindings.byAlias])
   const unboundAliases = useMemo(() => !scriptId || scenarioBindings.status === 'ready'
-    ? new Set(scenarioDataUsage.filter(usage => !scenarioBindings.byAlias.has(usage.alias)).map(usage => usage.alias))
-    : undefined, [scenarioBindings.byAlias, scenarioBindings.status, scenarioDataUsage, scriptId])
+    ? new Set(scenarioDataUsage.filter(usage => scenarioBindingEntriesFor(usage.alias).length === 0).map(usage => usage.alias))
+    : undefined, [scenarioBindingEntriesFor, scenarioBindings.status, scenarioDataUsage, scriptId])
+  const mismatchAliases = useMemo(() => {
+    if (!scriptId || scenarioBindings.status !== 'ready') return undefined
+    const mismatches = new Set<string>()
+    for (const usage of scenarioDataUsage) {
+      const entries = scenarioBindingEntriesFor(usage.alias)
+      const need = { ...usage, scripts: ['This script'] }
+      if (entries.some(entry => dataBindingMismatches(entry.binding, need, { columns: [], kind: entry.kind }).length > 0)) {
+        mismatches.add(usage.alias)
+      }
+    }
+    return mismatches
+  }, [scenarioBindingEntriesFor, scenarioBindings.status, scenarioDataUsage, scriptId])
   const inspectorStepPath = activeInspectorScope?.subAction ? authorCodeFocus?.stepPath : undefined
   const inspectorStepPathKey = (inspectorStepPath || []).join('/')
   // Only a live-table step's form reads the script's aliases, columns and earlier outputs.
   const inspectorLiveTableContext = useMemo(() => activeInspectorScope?.action.type === 'live_table'
-    ? liveTableFormContext(script, { phase: activeInspectorScope.phase, position: 'before', anchor: { phase: activeInspectorScope.phase, actionIndex: activeInspectorScope.actionIndex, stepPath: inspectorStepPathKey ? inspectorStepPathKey.split('/') : undefined } })
-    : undefined, [activeInspectorScope?.action.type, activeInspectorScope?.actionIndex, activeInspectorScope?.phase, inspectorStepPathKey, script])
+    ? liveTableFormContext(script, { phase: activeInspectorScope.phase, position: 'before', anchor: { phase: activeInspectorScope.phase, actionIndex: activeInspectorScope.actionIndex, stepPath: inspectorStepPathKey ? inspectorStepPathKey.split('/') : undefined } }, scenarioBindings.byAlias)
+    : undefined, [activeInspectorScope?.action.type, activeInspectorScope?.actionIndex, activeInspectorScope?.phase, inspectorStepPathKey, scenarioBindings.byAlias, script])
   // What the selected step can reference (slice: references you pick, not type).
   const referenceScope = useMemo(() => {
     if (!activeInspectorScope) return null
@@ -8229,7 +8266,7 @@ export default function ScriptEditor({ scriptId, initialScript, initialAuthoring
         columns: dataUsage.find(usage => usage.alias === alias)?.columns || [],
         taken: takenVariableNames(script),
         names: scriptActionNames(script),
-        earlier: liveTableFormContext(script, point).outputs,
+        earlier: liveTableFormContext(script, point, scenarioBindings.byAlias).outputs,
         variables: earlierVariables(script, point),
       }
     },
@@ -9767,6 +9804,7 @@ export default function ScriptEditor({ scriptId, initialScript, initialAuthoring
           <MoveDatasetToPoolDialog
             source={source}
             projectId={projectId}
+            hasForEachConsumer={datasetHasForEachConsumer(script, source.name)}
             onClose={() => setMoveDatasetIndex(null)}
             onMoved={pool => {
               removeDataSource(source.name)
@@ -10594,7 +10632,7 @@ export default function ScriptEditor({ scriptId, initialScript, initialAuthoring
                   {workspaceTab === 'debug' && (
                     <DebugReadOnlyBanner
                       onEditInAuthor={() => editInAuthor('parameter-data')}
-                      note={<>A debug session uses these parameters and datasets as saved. To try other values in this session only, add session variables in Debug options: a variable named <code>{'data.<dataset>.<column>'}</code> overrides <code>{'{{data.<dataset>.<column>}}'}</code>. Parameters cannot be overridden for a session.</>}
+                      note={<>A debug session uses these parameters and datasets as shown in this draft. To try other values in this session only, add session variables in Debug options: a variable named <code>{'data.<dataset>.<column>'}</code> overrides <code>{'{{data.<dataset>.<column>}}'}</code>. Parameters cannot be overridden for a session.</>}
                       action={<button type="button" className="btn btn-sm btn-ghost" onClick={() => setDebuggerSettingsOpen(true)}>Open Debug options</button>}
                     />
                   )}
@@ -10604,11 +10642,18 @@ export default function ScriptEditor({ scriptId, initialScript, initialAuthoring
                     onSectionChange={setDataWorkspaceSection}
                     selectedSharedAlias={selectedSharedAlias}
                     onSelectSharedAlias={setSelectedSharedAlias}
+                    rawDrafts={parameterRawDrafts}
+                    onRawDraftsChange={setParameterRawDrafts}
+                    detailTab={parameterDetailTab}
+                    onDetailTabChange={setParameterDetailTab}
                     sharedUsage={scenarioDataUsage}
                     dataUsage={dataUsage}
                     unboundAliases={unboundAliases}
+                    mismatchAliases={mismatchAliases}
                     onMoveDatasetToPool={workspaceTab === 'debug' ? undefined : (projectId && canManageDataPools ? setMoveDatasetIndex : undefined)}
-                    moveDatasetBlocker={index => datasetPoolMoveBlocker(script, index)}
+                    moveDatasetBlocker={index => datasetPoolMoveBlocker(script, index, {
+                      hasUnreviewedRawChanges: hasUnreviewedRawDraft(script.data_sources?.[index], parameterRawDrafts),
+                    })}
                     sharedDetail={alias => {
                       const item = scenarioDataUsage.find(usage => usage.alias.toLowerCase() === alias.toLowerCase())
                       if (!item) return null

@@ -357,6 +357,7 @@ export function ScriptReplayDebuggerView({
   // The Base URL applies only to relative action targets.
   const absoluteTargetCount = [...(script.init || []), ...(script.actions || []), ...(script.teardown || [])].filter(action => /^https?:\/\//i.test(action.target || "")).length
   const [inspectorRetryCount, setInspectorRetryCount] = useState(0)
+  const [sessionVariablesResetVersion, setSessionVariablesResetVersion] = useState(0)
   const InspectorComponent = useMemo(
     () => (inspectorRetryCount === 0 ? RequestResponseInspector : lazy(() => import('./RequestResponseInspector'))),
     [inspectorRetryCount],
@@ -642,7 +643,7 @@ export function ScriptReplayDebuggerView({
               <div id="debug-session-options" role="region" aria-label="Session Overrides" className="debugger-settings-popover" ref={debuggerSettingsRef}>
                 <div className="debugger-settings-head">
                   <strong>Session Overrides</strong>
-                  <button type="button" className="btn btn-sm btn-ghost" disabled={replaying} onClick={() => setReplayOptions({ ...DEFAULT_REPLAY_OPTIONS })}>Reset session options</button>
+                  <button type="button" className="btn btn-sm btn-ghost" disabled={replaying} onClick={() => { setReplayOptions({ ...DEFAULT_REPLAY_OPTIONS }); setSessionVariablesResetVersion(version => version + 1) }}>Reset session options</button>
                   <button type="button" className="btn btn-sm btn-ghost" onClick={() => { setDebuggerSettingsOpen(false); controller.debuggerSettingsBtnRef.current?.focus() }}>Done</button>
                 </div>
                 <p className="replay-panel-subtitle">Temporary settings for this debugger session. They do not change saved Runtime Settings.</p>
@@ -733,6 +734,7 @@ export function ScriptReplayDebuggerView({
                     error={variablesError}
                     script={script}
                     usage={dataUsage}
+                    resetVersion={sessionVariablesResetVersion}
                     onChange={variablesText => setReplayOptions(prev => ({ ...prev, variablesText }))}
                   />
                   <LiveTableSandboxEditor value={replayOptions.liveTableSeedsText} usage={dataUsage} onChange={liveTableSeedsText => setReplayOptions(prev => ({ ...prev, liveTableSeedsText }))} />

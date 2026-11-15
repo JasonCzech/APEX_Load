@@ -2104,6 +2104,7 @@ func assignShardParameterRanges(active, peak []GeneratorShardSummary, allocation
 		}
 		out[i].ParameterOffset = uint32(offsets[out[i].ShardOrdinal])
 		out[i].ParameterPopulation = uint32(population)
+		out[i].ParameterSpan = uint32(spans[out[i].ShardOrdinal])
 	}
 	return out
 }
@@ -2631,13 +2632,24 @@ func (b *distributedExecutionBackend) ScaleVUsers(tr *TestRunner, test *ManagedT
 		loadByTarget[result.target] = result.snapshot
 	}
 	scaleGroup.VUsers = targetVUsers
-	nextShards := capacityWeightedShardsForGroupIncludingZero(scaleGroup, targets, loadByTarget, shardStrategyForGroupShards(shards))
+	scaleLoads, spanByTarget, boundedBySpan := capScaleLoadsByShardSpan(shards, loadByTarget, targetVUsers)
+	nextShards := capacityWeightedShardsForGroupIncludingZero(scaleGroup, targets, scaleLoads, shardStrategyForGroupShards(shards))
 	if len(nextShards) == 0 {
+		if boundedBySpan {
+			return fmt.Errorf("selected generators cannot accommodate %d VUsers within planned shard parameter spans without overlapping ordinals", targetVUsers)
+		}
 		return fmt.Errorf("selected generators have insufficient generator or runtime capacity for %d VUsers", targetVUsers)
 	}
 	nextShards, err = preserveShardCoordinatesByTarget(nextShards, shards)
 	if err != nil {
 		return fmt.Errorf("preserve distributed shard coordinates: %w", err)
+	}
+	if boundedBySpan {
+		for _, shard := range nextShards {
+			if span, ok := spanByTarget[shard.Target]; ok && shard.VUsers > span {
+				return fmt.Errorf("selected generators cannot accommodate %d VUsers within planned shard parameter spans without overlapping ordinals", targetVUsers)
+			}
+		}
 	}
 	previousByTarget := make(map[string]int, len(shards))
 	if podCapacityEnabled {
@@ -2756,12 +2768,85 @@ func preserveShardCoordinatesByTarget(next []GeneratorShardSummary, previous []G
 		out[index].VUserIDOffset = prior.VUserIDOffset
 		out[index].ParameterOffset = prior.ParameterOffset
 		out[index].ParameterPopulation = prior.ParameterPopulation
+		out[index].ParameterSpan = prior.ParameterSpan
 		out[index].RuntimeResourceClaim = shardRuntimeResourceClaim(prior)
 		out[index].RuntimeResourceAdmission = generatorrpc.CloneRuntimeResourceAdmission(prior.RuntimeResourceAdmission)
 		// Scaling keeps the JVMs staged at assignment, so their outcome stands.
 		out[index].JavaVM = cloneJavaVMShardOutcome(prior.JavaVM)
 	}
 	return out, nil
+}
+
+func inferShardParameterSpans(shards []GeneratorShardSummary) (map[string]int, int) {
+	if len(shards) == 0 {
+		return nil, 0
+	}
+	spans := make(map[string]int, len(shards))
+	hasExplicitOrPopulation := false
+	needLegacyInference := make([]GeneratorShardSummary, 0, len(shards))
+	for _, shard := range shards {
+		if shard.ParameterSpan > 0 {
+			hasExplicitOrPopulation = true
+			spans[shard.Target] = int(shard.ParameterSpan)
+			continue
+		}
+		if shard.ParameterPopulation > 0 {
+			hasExplicitOrPopulation = true
+			needLegacyInference = append(needLegacyInference, shard)
+		} else {
+			spans[shard.Target] = 0
+		}
+	}
+	if !hasExplicitOrPopulation {
+		return nil, 0
+	}
+	if len(needLegacyInference) > 0 {
+		ordered := cloneGeneratorShardSummaries(shards)
+		sort.SliceStable(ordered, func(i, j int) bool {
+			if ordered[i].ParameterOffset != ordered[j].ParameterOffset {
+				return ordered[i].ParameterOffset < ordered[j].ParameterOffset
+			}
+			return ordered[i].ShardOrdinal < ordered[j].ShardOrdinal
+		})
+		for idx, shard := range ordered {
+			if shard.ParameterSpan > 0 || shard.ParameterPopulation == 0 {
+				continue
+			}
+			var inferred uint32
+			if idx+1 < len(ordered) {
+				if ordered[idx+1].ParameterOffset >= shard.ParameterOffset {
+					inferred = ordered[idx+1].ParameterOffset - shard.ParameterOffset
+				}
+			} else if shard.ParameterPopulation >= shard.ParameterOffset {
+				inferred = shard.ParameterPopulation - shard.ParameterOffset
+			}
+			spans[shard.Target] = int(inferred)
+		}
+	}
+	total := 0
+	for _, span := range spans {
+		total += span
+	}
+	return spans, total
+}
+
+func capScaleLoadsByShardSpan(shards []GeneratorShardSummary, loadByTarget map[string]generatorLoadSnapshot, targetVUsers int) (map[string]generatorLoadSnapshot, map[string]int, bool) {
+	spans, totalSpan := inferShardParameterSpans(shards)
+	if totalSpan <= 0 || targetVUsers > totalSpan {
+		return loadByTarget, spans, false
+	}
+	bounded := make(map[string]generatorLoadSnapshot, len(loadByTarget))
+	for target, snapshot := range loadByTarget {
+		if span, ok := spans[target]; ok && int(snapshot.AvailableCapacity) > span {
+			if span < 0 {
+				snapshot.AvailableCapacity = 0
+			} else {
+				snapshot.AvailableCapacity = int32(span)
+			}
+		}
+		bounded[target] = snapshot
+	}
+	return bounded, spans, true
 }
 
 func (b *distributedExecutionBackend) AdjustDuration(tr *TestRunner, test *ManagedTest, newDuration time.Duration) error {

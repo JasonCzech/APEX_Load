@@ -58,13 +58,22 @@ describe('DatasetSettings', () => {
     expect(onUpdate).toHaveBeenCalledWith(0, 'strategy', 'unique')
     await act(async () => root.render(<DatasetSettings index={0} source={{ ...csvSource, strategy: 'unique' }} onUpdateDataSource={onUpdate} />))
     expect(container.textContent).toContain('one row for the whole run')
+    await act(async () => root.render(<DatasetSettings index={0} source={{ ...csvSource, strategy: 'pop' }} onUpdateDataSource={onUpdate} />))
+    expect(container.textContent).toContain('All VUsers consume each row once across the run')
+    await act(async () => root.render(<DatasetSettings index={0} source={{ ...csvSource, strategy: 'sequential' }} onUpdateDataSource={onUpdate} />))
+    expect(container.textContent).toContain('All VUsers share one position')
+    await act(async () => root.render(<DatasetSettings index={0} source={{ ...csvSource, strategy: 'random' }} onUpdateDataSource={onUpdate} />))
+    expect(container.textContent).toContain('Each iteration takes a row at random')
+    await act(async () => root.render(<DatasetSettings index={0} source={csvSource} onUpdateDataSource={onUpdate} />))
 
     const delimiterSelect = container.querySelector('select[aria-label="Delimiter for users"]') as HTMLSelectElement
     await act(async () => setSelect(delimiterSelect, 'custom'))
     expect(container.querySelector('[role="alert"]')?.textContent).toBe('Enter a single delimiter character.')
 
     const customInput = container.querySelector('input[aria-label="Custom delimiter for users"]') as HTMLInputElement
+    expect(customInput.maxLength).toBe(1)
     onUpdate.mockClear()
+    await act(async () => { customInput.focus() })
     await act(async () => setInput(customInput, '||'))
     expect(container.querySelector('[role="alert"]')?.textContent).toBe('Use a single delimiter character.')
     expect(onUpdate).not.toHaveBeenCalled()
@@ -73,9 +82,13 @@ describe('DatasetSettings', () => {
     expect(container.querySelector('[role="alert"]')?.textContent).toBe('Use Comma or Tab for that separator.')
     expect(onUpdate).not.toHaveBeenCalled()
 
-    await act(async () => setInput(customInput, '|'))
+    await act(async () => setInput(customInput, ' | '))
     expect(container.querySelector('[role="alert"]')).toBeNull()
     expect(onUpdate).toHaveBeenCalledWith(0, 'delimiter', '|', true)
+
+    await act(async () => { customInput.blur() })
+    expect(container.querySelector('input[aria-label="Custom delimiter for users"]')).toBeNull()
+    expect(delimiterSelect.value).toBe('comma')
   })
 
   it('writes the header flag explicitly and commits non-header column names on blur', async () => {

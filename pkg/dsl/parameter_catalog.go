@@ -128,7 +128,7 @@ var parameterFieldCatalog = []ParameterFieldMeta{
 
 	// allocation
 	{Name: "start_row", Label: "Start row", Description: "First data row to use, counting from 1.", Kind: ParameterFieldKindInt, Group: ParameterGroupAllocation, Types: parameterRowTypes, Advanced: true, Overridable: true},
-	{Name: "block_size", Label: "Block size", Description: "Rows, or counter numbers, reserved for each virtual user. Unset uses all available rows. A unique counter requires a block size.", Kind: ParameterFieldKindInt, Group: ParameterGroupAllocation, Types: []string{"file", "list", "counter"}, Overridable: true},
+	{Name: "block_size", Label: "Block size", Description: "Rows, or counter numbers, reserved for each virtual user. Unset uses automatic allocation on a unique file or list parameter, or all available rows for sequential or random selection. A unique counter requires a block size.", Kind: ParameterFieldKindInt, Group: ParameterGroupAllocation, Types: []string{"file", "list", "counter"}, Overridable: true},
 	{Name: "auto_allocate", Label: "Allocate blocks automatically", Description: "Size each virtual user's unique block from the run's virtual users and iterations. Requires unique selection.", Kind: ParameterFieldKindBool, Group: ParameterGroupAllocation, Types: parameterRowTypes, Overridable: true},
 	{Name: "value_for_each_vuser", Label: "One row per virtual user", Description: "Give each virtual user a single fixed row. Ignored when a block size is set.", Kind: ParameterFieldKindBool, Group: ParameterGroupAllocation, Types: parameterRowTypes, Advanced: true, Overridable: true},
 

@@ -428,7 +428,7 @@ deliberately — a retry that hides a real 500 turns a failed run into a slow on
 Instead of hard-coding values, use template namespaces so a script behaves like a
 real, varied user population. Templates expand in supported string fields at runtime:
 
-- **Runtime & data state**: `{{run.id}}` (active run or debug session ID), `{{var.name}}` (extractor output, falling back to a named parameter), `{{param.name}}` (declared `parameters` entry only — including `vuser_id` parameters, which resolve a dense `1..N` ordinal across the whole run even when split across multiple load generators, honor `pad_width` and `pad_char`, and share that ordinal with `value_for_each_vuser` and non-unique `block_size` allocation), `{{data.source.column}}` (current data-source or data-pool row), and `{{file.name}}` (file data-source bytes).
+- **Runtime & data state**: `{{run.id}}` (active run or debug session ID), `{{var.name}}` (extractor output, falling back to a named parameter), `{{param.name}}` (declared `parameters` entry only — including `vuser_id` parameters, which resolve a dense `1..N` ordinal within each group's script across load generators in closed workloads (open-workload workers keep their sparse worker ID, and live scale-up above the planned count can repeat ordinals), honor `pad_width` and `pad_char`, and share that ordinal with `value_for_each_vuser` and non-unique `block_size` allocation), `{{data.source.column}}` (current data-source or data-pool row), and `{{file.name}}` (file data-source bytes).
 - **Secrets & operator environment**: `{{secret.NAME}}` resolves application or project secrets (always redacted from UI and run output). `{{env.KEY}}` is **default-deny**: it resolves only operator environment keys explicitly listed in `APEXLOAD_SCRIPT_ENV_ALLOWLIST` (there is no `-env` CLI flag, and cloud/credential names such as `AWS_*`, `AZURE_*`, `*SECRET*`, and `*TOKEN*` are unconditionally blocked).
 - **Built-in generators (`{{fn.*}}` / `{{fake.*}}`)**: `fn.uuid()`, `fn.timestamp.unix()`, `fn.timestamp.unix_ms()`, `fn.timestamp.iso8601()` (`fn.timestamp.rfc3339()`), `fn.random(min,max)`, `fn.random_string(n)`, and `fake.email()`. Put richer synthetic data (names, addresses, order numbers) in a CSV data pool; unknown `fn.*` / `fake.*` tokens stay unexpanded.
 - **Fail-closed safety**: Unresolved `{{run.*}}`, `{{param.*}}`, `{{secret.*}}`, and `{{file.*}}` placeholders fail execution rather than transmitting raw templates (unless an operator explicitly sets `APEXLOAD_ALLOW_UNRESOLVED_SECRETS` or `APEXLOAD_ALLOW_UNRESOLVED_FILES`).
@@ -481,9 +481,9 @@ A dash marks a cell the row doesn't set. **Show row details** adds each row's st
 version and last update, and rows that runs skip (consumed, disabled and the like)
 say so beside their number. CSV export writes the columns in the same order.
 
-In a scenario's Data step (**Test data and parameters**), **Data the scripts need** lists every alias the scenario's
-scripts read or change: its columns, its table steps, and whether a step reads a row
-each iteration (`{{data.alias.column}}`). An alias no binding supplies has **Bind**,
+In a scenario's Data step (**Test data and parameters**), each group lists its **Data**
+(every alias the script reads or changes, its columns, its table steps, and whether a step
+reads a row each iteration (`{{data.alias.column}}`)) and **Parameters** above **Data bindings**. An alias no binding supplies has **Bind**,
 which adds a binding with that alias: a read-only snapshot, or a live table for this
 run when the scripts run table steps on it. **Add data binding** adds an empty one;
 picking its data pool names the alias after the data pool (`Customer accounts` becomes
@@ -492,7 +492,6 @@ row so you can pick another without losing its alias or strategy. Each binding's
 snapshot (the default; the data pool's rows are copied when the run starts), a live table
 for this run, or a project live table that keeps its rows after the run. A live
 table's columns are chips in table order: add one by name, move it, or remove it.
-The script's own data sources and parameters stay visible below the bindings.
 Before launch the step flags what a binding cannot give its scripts: table steps on a
 snapshot, leases on a shared-columns table (or column steps on a work queue), a column
 the table lacks, and `{{data.…}}` reads on a live table that hands out no row each
@@ -1367,8 +1366,8 @@ overrides and a run mode (**In parallel** or **One after another**), and runs th
 one coordinated unit. Clicking **Inputs** on an entry opens its overrides dialog
 (**Apply to entry**) for per-entry data bindings and parameter overrides: a read-only
 data pool override picks a strategy (**Sequential rows**, **Random rows**,
-**Unique rows**, or **Each row once**), and any incomplete override row blocks saving
-the plan. A typical release-qualification plan runs one after another:
+**Unique rows**, or **Each row once**), and any incomplete override row blocks **Apply to entry** in that dialog.
+A typical release-qualification plan runs one after another:
 
 - **Baseline** — the standard scenario at last release's VUser count, to produce a
   comparable number.

@@ -203,6 +203,13 @@ describe('resolveBuiltinParameterRequest', () => {
     expect(result.parameters[0]).toEqual({ name: 'user', type: 'list', values: ['a'] })
     expect(parameters).toHaveLength(1)
   })
+
+  it('creates a uuid parameter cleanly without leaking iso8601 format', () => {
+    const result = resolveBuiltinParameterRequest([], 'req_id', 'uuid')
+    expect(result.reused).toBe(false)
+    expect(result.parameters[0]).toMatchObject({ name: 'req_id', type: 'uuid' })
+    expect(result.parameters[0].format).toBeUndefined()
+  })
 })
 
 describe('custom delimiter helpers', () => {

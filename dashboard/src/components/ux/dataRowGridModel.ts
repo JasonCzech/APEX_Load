@@ -102,9 +102,17 @@ function csvCell(value: string): string {
  * A CSV file of rows under the given columns, for appending pasted rows in one
  * import. Cells a row doesn't set are written empty.
  */
+/** Write header + rows as CRLF-delimited CSV for data pool CSV imports. */
 export function rowsToCSV(columns: readonly string[], rows: readonly Record<string, string>[]): string {
   const lines = [columns.map(csvCell).join(',')]
-  for (const row of rows) lines.push(columns.map(column => csvCell(row[column] ?? '')).join(','))
+  for (const row of rows) {
+    // Quote single-column blank cells so Go's CSV reader keeps the row instead of skipping blank lines.
+    if (columns.length === 1 && (row[columns[0]] ?? '') === '') {
+      lines.push('""')
+      continue
+    }
+    lines.push(columns.map(column => csvCell(row[column] ?? '')).join(','))
+  }
   return `${lines.join('\r\n')}\r\n`
 }
 

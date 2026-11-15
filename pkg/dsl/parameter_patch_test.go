@@ -264,3 +264,41 @@ func TestApplyParameterPatchLayersRecordsWinningLayer(t *testing.T) {
 		t.Fatalf("expected non-nil empty maps on noop, got %+v", noop)
 	}
 }
+
+func TestParameterPatchNullAndCaseRejectedKeys(t *testing.T) {
+	var nullOnly ParameterPatch
+	if err := json.Unmarshal([]byte(`{"type":null,"TYPE":null,"Selection":null,"unknown":null,"selection":"random"}`), &nullOnly); err != nil {
+		t.Fatalf("unmarshal nullOnly: %v", err)
+	}
+	if len(nullOnly.Rejected()) != 0 {
+		t.Fatalf("Rejected() = %v, want empty when unknown/non-overridable keys are null", nullOnly.Rejected())
+	}
+	if nullOnly.Selection == nil || *nullOnly.Selection != "random" {
+		t.Fatalf("Selection = %v, want random", nullOnly.Selection)
+	}
+	if err := nullOnly.ValidateRejectedKeys(); err != nil {
+		t.Fatalf("ValidateRejectedKeys(nullOnly) = %v, want nil", err)
+	}
+
+	var upperType ParameterPatch
+	if err := json.Unmarshal([]byte(`{"TYPE":"file"}`), &upperType); err != nil {
+		t.Fatalf("unmarshal upperType: %v", err)
+	}
+	if err := upperType.ValidateRejectedKeys(); err == nil || !strings.Contains(err.Error(), "TYPE cannot be overridden") {
+		t.Fatalf("ValidateRejectedKeys(TYPE) = %v, want 'TYPE cannot be overridden'", err)
+	}
+	_, issues := ApplyParameterPatches([]Parameter{{Name: "user", Type: "list", Values: []string{"a"}}}, map[string]ParameterPatch{
+		"user": upperType,
+	})
+	if iss, ok := findIssueIn(issues, "user", ParameterPatchFieldNotOverridable); !ok || iss.Field != "TYPE" {
+		t.Fatalf("expected field_not_overridable for TYPE, got %+v", issues)
+	}
+
+	var bogus ParameterPatch
+	if err := json.Unmarshal([]byte(`{"bogus":"x"}`), &bogus); err != nil {
+		t.Fatalf("unmarshal bogus: %v", err)
+	}
+	if err := bogus.ValidateRejectedKeys(); err == nil || !strings.Contains(err.Error(), "bogus is not a parameter field") {
+		t.Fatalf("ValidateRejectedKeys(bogus) = %v, want 'bogus is not a parameter field'", err)
+	}
+}

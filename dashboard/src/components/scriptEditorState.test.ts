@@ -180,5 +180,10 @@ describe('continuesEditBurst', () => {
     expect(continuesEditBurst(last, 'a', 1001, s2)).toBe(false)
     expect(continuesEditBurst(last, 'b', 10, s2)).toBe(false)
     expect(continuesEditBurst(last, 'b', 10, s1)).toBe(true)
+
+    const s3 = makeScript('Interleaved')
+    const tracked = { key: 'a', at: 0, before: s1, after: s2 }
+    expect(continuesEditBurst(tracked, 'a', 100, s2)).toBe(true)
+    expect(continuesEditBurst(tracked, 'a', 100, s3)).toBe(false)
   })
 })

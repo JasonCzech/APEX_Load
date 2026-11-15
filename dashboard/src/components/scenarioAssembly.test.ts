@@ -304,6 +304,22 @@ describe('scenario assembly', () => {
     })
   })
 
+  it('drops overrides written for another script', () => {
+    const draft = scenarioDraftFromStoredScenario({
+      id: 'scenario-params',
+      created_at: '',
+      updated_at: '',
+      script_count: 1,
+      name: 'Params',
+      duration: '1m',
+      scripts: [{ order: 0, name: 'Checkout', script_id: 'script-a', vusers: 10 }],
+    } as Parameters<typeof scenarioDraftFromStoredScenario>[0])
+    draft.groups[0].parameterOverrides = { env: { values: ['staging'] } }
+    draft.groups[0].parameterOverridesScriptId = 'script-other'
+    const payload = scenarioUpsertPayload(draft)
+    expect(payload.groups[0].parameter_overrides).toBeUndefined()
+  })
+
   it('times the composition timeline from the groups as they would be saved', () => {
     const draft = scenarioDraftFromStoredScenario(kitchenSinkScenario(), )
     expect(scenarioTimelineGroups(draft.groups)).toEqual([

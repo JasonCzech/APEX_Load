@@ -898,10 +898,15 @@ func replayScript(ctx context.Context, script *dsl.Script, opts ReplayOptions, d
 // column, keyed as loadDataRow writes it ("<declared source>.<column>"). A
 // key may be written "<source>.<column>" or "data.<source>.<column>", with
 // the source in any letter case; the column must match exactly. loadDataRow
-// rewrites these keys every iteration, so the replay re-applies them.
+// rewrites these keys every iteration, so the replay re-applies them. When a
+// "data.<alias>.<column>" key targets an alias not supplied by the script (e.g.
+// a shared data pool binding), it is mapped to "<alias>.<column>" as well.
 func (vu *VUser) replayDataOverrides(variables map[string]string) map[string]string {
-	if vu.DataProvider == nil || len(variables) == 0 {
+	if len(variables) == 0 {
 		return nil
+	}
+	hasDataPrefix := func(k string) bool {
+		return len(k) > 5 && k[4] == '.' && strings.EqualFold(k[:4], "data")
 	}
 	keys := make([]string, 0, len(variables))
 	for key := range variables {
@@ -910,23 +915,80 @@ func (vu *VUser) replayDataOverrides(variables map[string]string) map[string]str
 	sort.Strings(keys)
 	// "data."-prefixed spellings first, so an exact "<source>.<column>" key wins.
 	sort.SliceStable(keys, func(i, j int) bool {
-		return strings.HasPrefix(keys[i], "data.") && !strings.HasPrefix(keys[j], "data.")
+		return hasDataPrefix(keys[i]) && !hasDataPrefix(keys[j])
 	})
 	var overrides map[string]string
-	for _, key := range keys {
-		name := strings.TrimPrefix(key, "data.")
-		for _, source := range vu.DataProvider.sources {
-			prefix := source.name + "."
-			if len(name) <= len(prefix) || !strings.EqualFold(name[:len(prefix)], prefix) {
+	setOverride := func(k, v string) {
+		if overrides == nil {
+			overrides = make(map[string]string)
+		}
+		overrides[k] = v
+	}
+	findDotMatch := func(raw string, candidate string) (string, bool) {
+		if candidate == "" {
+			return "", false
+		}
+		for i := 0; i < len(raw); i++ {
+			if raw[i] != '.' || i == 0 || i == len(raw)-1 {
 				continue
 			}
-			column := name[len(prefix):]
-			for _, declared := range source.columns {
-				if declared == column {
-					if overrides == nil {
-						overrides = make(map[string]string)
+			if strings.ToLower(raw[:i]) == strings.ToLower(candidate) {
+				return raw[i+1:], true
+			}
+		}
+		return "", false
+	}
+	for _, key := range keys {
+		prefixed := hasDataPrefix(key)
+		name := key
+		if prefixed {
+			name = key[5:]
+		}
+		matched := false
+		if vu.DataProvider != nil {
+			for _, source := range vu.DataProvider.sources {
+				column, ok := findDotMatch(name, source.name)
+				if !ok {
+					continue
+				}
+				for _, declared := range source.columns {
+					if declared == column {
+						setOverride(source.name+"."+column, variables[key])
+						matched = true
 					}
-					overrides[prefix+column] = variables[key]
+				}
+			}
+		}
+		if !matched && vu.liveTables != nil {
+			for alias, binding := range vu.liveTables.bindings {
+				declared := binding.Alias
+				if declared == "" {
+					declared = alias
+				}
+				if column, ok := findDotMatch(name, declared); ok {
+					setOverride(declared+"."+column, variables[key])
+					matched = true
+				}
+			}
+		}
+		if !matched {
+			for _, binding := range vu.LiveTableBindings {
+				if binding.Alias == "" {
+					continue
+				}
+				if column, ok := findDotMatch(name, binding.Alias); ok {
+					setOverride(binding.Alias+"."+column, variables[key])
+					matched = true
+				}
+			}
+		}
+		if !matched {
+			if dot := strings.IndexByte(name, '.'); dot > 0 && dot < len(name)-1 {
+				if prefixed {
+					setOverride(name, variables[key])
+				} else if _, exists := overrides[name]; exists {
+					// A bare "<alias>.<column>" override wins over "data.<alias>.<column>".
+					setOverride(name, variables[key])
 				}
 			}
 		}

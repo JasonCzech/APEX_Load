@@ -181,4 +181,39 @@ describe('ImportFileAssets', () => {
     expect(latestScript.data_sources?.[0].storage_ref).toBe('file://assets/doc_a')
     expect(latestScript.data_sources?.[1].storage_ref).toBe('file://assets/doc_b')
   })
+
+  it('drops a stale upload when its data source is removed from script before upload settles', async () => {
+    const initial = baseScript([
+      { name: 'doc_a', type: 'file', file_name: 'a.pdf', strategy: 'sequential', first_row_header: false, inline_data: '[APEXLOAD_IMPORT_FILE_PLACEHOLDER]', encoding: 'text' },
+    ])
+    let resolveUpload!: (ds: ScriptDataSource) => void
+    const upload = vi.fn(() => new Promise<ScriptDataSource>(resolve => {
+      resolveUpload = resolve
+    }))
+    const onUploaded = vi.fn()
+
+    await act(async () => {
+      root.render(<ImportFileAssets script={initial} upload={upload} onUploaded={onUploaded} />)
+    })
+
+    const input = container.querySelector('input[aria-label="Upload asset for doc_a"]') as HTMLInputElement
+    const file = new File(['a'], 'a.pdf', { type: 'application/pdf' })
+    Object.defineProperty(input, 'files', { value: [file], configurable: true })
+    await act(async () => {
+      input.dispatchEvent(new Event('change', { bubbles: true }))
+    })
+
+    const replacement = baseScript([
+      { name: 'doc_other', type: 'file', file_name: 'other.pdf', strategy: 'sequential', first_row_header: false, inline_data: '[APEXLOAD_IMPORT_FILE_PLACEHOLDER]', encoding: 'text' },
+    ])
+    await act(async () => {
+      root.render(<ImportFileAssets script={replacement} upload={upload} onUploaded={onUploaded} />)
+    })
+
+    await act(async () => {
+      resolveUpload({ name: 'doc_a', type: 'file', file_name: 'a.pdf', strategy: 'sequential', first_row_header: false, storage_ref: 'file://assets/doc_a' })
+    })
+
+    expect(onUploaded).not.toHaveBeenCalled()
+  })
 })

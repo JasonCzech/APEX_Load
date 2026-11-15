@@ -80,7 +80,15 @@ export default function LiveTableSandboxEditor({ value, onChange, usage = [] }: 
     <p>Provide explicit starting rows for the aliases used by live-table actions. Every replay starts fresh; sandbox operations never use a running table or save changes to a data pool. Seed values stay in this editor session and are excluded from saved debug profiles.</p>
     <p>Up to four tables and 64 KiB of seed data. Each table allows 32 columns, 256 rows and 256 KiB of runtime data. Leave a table without rows for producer scripts. Inspect action results through their result-prefix variables.</p>
     <div className="settings-inline-actions">
-      <button type="button" className="btn btn-sm btn-secondary" disabled={!seeds?.length} onClick={() => { setAliasDrafts({}); setStructureError(null); setView(showJSON ? 'tables' : 'json') }}>{showJSON ? 'Edit as tables' : 'Edit as JSON'}</button>
+      <button
+        type="button"
+        className="btn btn-sm btn-secondary"
+        aria-label={showJSON ? 'Edit sandbox tables as tables' : 'Edit sandbox tables as JSON'}
+        disabled={!seeds?.length}
+        onClick={() => { setAliasDrafts({}); setStructureError(null); setView(showJSON ? 'tables' : 'json') }}
+      >
+        {showJSON ? 'Edit as tables' : 'Edit as JSON'}
+      </button>
       {usage.some(usesTableSteps) && <button type="button" className="btn btn-sm btn-secondary" disabled={!fromScript?.added.length} onClick={() => {
         if (!fromScript) return
         setAliasDrafts({})

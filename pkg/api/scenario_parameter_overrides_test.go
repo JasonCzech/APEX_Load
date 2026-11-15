@@ -10,6 +10,7 @@ import (
 	"time"
 
 	"github.com/jasonczech/apexload/pkg/dsl"
+	"github.com/jasonczech/apexload/pkg/scrub"
 	"github.com/jasonczech/apexload/pkg/storage"
 )
 
@@ -187,6 +188,71 @@ func TestGetScenarioWarnsAfterScriptParameterRemoved(t *testing.T) {
 	}
 }
 
+func TestGetScenarioReportsStaleErrorOverrideInInputWarnings(t *testing.T) {
+	store, err := storage.NewSQLiteStore(t.TempDir() + "/apexload.db")
+	if err != nil {
+		t.Fatalf("NewSQLiteStore: %v", err)
+	}
+	defer store.Close()
+
+	server := NewServer(ServerConfig{Store: store, MaxConcurrent: 2, Addr: ":8080"})
+	initialScript := httpScriptWithUserParam("script-stale-err", "Checkout")
+	initialScript.Parameters = append(initialScript.Parameters, dsl.Parameter{
+		Name:      "legacy",
+		Type:      "list",
+		Values:    []string{"v1"},
+		Selection: "sequential",
+	})
+	server.runner.StoreScript(initialScript)
+
+	created, err := server.runner.StoreScenario(CreateScenarioRequest{
+		Name:     "Stale error + warning on GET",
+		Duration: "1m",
+		Groups: []CreateGroupEntry{{
+			Name:     "Buyers",
+			ScriptID: initialScript.ID,
+			VUsers:   1,
+			ParameterOverrides: map[string]dsl.ParameterPatch{
+				"user":   {Selection: patchStrPtr("random")},
+				"legacy": {Selection: patchStrPtr("random")},
+			},
+		}},
+	})
+	if err != nil {
+		t.Fatalf("StoreScenario: %v", err)
+	}
+
+	// Mutate script: remove "legacy" (warning) and change "user" to uuid (selection becomes invalid error).
+	mutated := httpScript("script-stale-err", "Checkout")
+	mutated.Parameters = []dsl.Parameter{{Name: "user", Type: "uuid"}}
+	server.runner.StoreScript(mutated)
+
+	req := httptest.NewRequest(http.MethodGet, "/api/v1/scenarios/"+created.ID, nil)
+	resp := httptest.NewRecorder()
+	server.mux.ServeHTTP(resp, req)
+	if resp.Code != http.StatusOK {
+		t.Fatalf("GET /api/v1/scenarios/%s status = %d, want 200, body=%s", created.ID, resp.Code, resp.Body.String())
+	}
+	var decoded struct {
+		InputWarnings []EffectiveInputsIssue `json:"input_warnings"`
+	}
+	if err := json.Unmarshal(resp.Body.Bytes(), &decoded); err != nil {
+		t.Fatalf("Unmarshal response: %v", err)
+	}
+	var sawError, sawWarning bool
+	for _, iss := range decoded.InputWarnings {
+		if iss.Severity == effectiveInputsSeverityError && iss.Parameter == "user" {
+			sawError = true
+		}
+		if iss.Severity == effectiveInputsSeverityWarning && iss.Code == dsl.ParameterPatchUnknownParameter && iss.Parameter == "legacy" {
+			sawWarning = true
+		}
+	}
+	if !sawError || !sawWarning {
+		t.Fatalf("GET input_warnings = %#v, want both user error and legacy unknown_parameter warning", decoded.InputWarnings)
+	}
+}
+
 func TestStoreScenarioRejectsBindingReplacingFileSource(t *testing.T) {
 	store, err := storage.NewSQLiteStore(t.TempDir() + "/apexload.db")
 	if err != nil {
@@ -361,5 +427,56 @@ func TestStoreScenarioAcceptsReplacementWhenHintIsStale(t *testing.T) {
 		Groups: []CreateGroupEntry{{Name: "Buyers", ScriptID: "script-users-email", VUsers: 1}},
 	}); err != nil {
 		t.Fatalf("StoreScenario unexpected error: %v", err)
+	}
+}
+
+func TestMaskStoredScenarioMasksSensitiveParameterOverrides(t *testing.T) {
+	scenario := &StoredScenario{
+		ID:       "scn-mask",
+		Name:     "Masked overrides",
+		Duration: "1m",
+		Scripts: []ScenarioScriptRef{{
+			ScriptID: "script-1",
+			Name:     "Buyers",
+			VUsers:   1,
+			ParameterOverrides: map[string]dsl.ParameterPatch{
+				"api_token": {
+					Selection: patchStrPtr("random"),
+					Values:    &[]string{"raw-token-1", "{{secret.api_key}}"},
+				},
+				"custom_header": {
+					Values: &[]string{"Bearer supersecret", "plain-ok"},
+					Format: patchStrPtr("Bearer inline-secret"),
+				},
+				"user": {
+					Values: &[]string{"alice"},
+				},
+			},
+		}},
+	}
+
+	masked := maskStoredScenario(scenario)
+	if masked == nil || len(masked.Scripts) != 1 {
+		t.Fatalf("masked scenario invalid: %+v", masked)
+	}
+	ov := masked.Scripts[0].ParameterOverrides
+	if ov["api_token"].Selection == nil || *ov["api_token"].Selection != "random" {
+		t.Fatalf("safe sibling field Selection was altered: %+v", ov["api_token"])
+	}
+	if vals := *ov["api_token"].Values; vals[0] != scrub.Redacted || vals[1] != "{{secret.api_key}}" {
+		t.Fatalf("api_token Values = %v, want [%s {{secret.api_key}}]", vals, scrub.Redacted)
+	}
+	if vals := *ov["custom_header"].Values; vals[0] != scrub.Redacted || vals[1] != "plain-ok" {
+		t.Fatalf("custom_header Values = %v, want [%s plain-ok]", vals, scrub.Redacted)
+	}
+	if ov["custom_header"].Format == nil || *ov["custom_header"].Format != scrub.Redacted {
+		t.Fatalf("custom_header Format = %v, want %s", ov["custom_header"].Format, scrub.Redacted)
+	}
+	if vals := *ov["user"].Values; vals[0] != "alice" {
+		t.Fatalf("non-sensitive user Values = %v, want [alice]", vals)
+	}
+	// Original stored scenario must not be mutated.
+	if (*scenario.Scripts[0].ParameterOverrides["api_token"].Values)[0] != "raw-token-1" {
+		t.Fatalf("maskStoredScenario mutated input in place")
 	}
 }

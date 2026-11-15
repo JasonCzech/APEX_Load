@@ -959,8 +959,8 @@ export default function JMeterImport({ initialFile, projectId, folderId, onImpor
             showCredentials={!result.batch}
             onCredentialSetup={result.batch && !savedResult ? openCredentialRepair : undefined}
             issueAction={issue => jmeterIssueAction(issue, { batch: Boolean(result.batch), saved: Boolean(savedResult), suggestions: result.repair_suggestions, scripts: result.scripts, openTimestampPolicy, openBatchRepair })}
-            dataContent={!result.batch && (Boolean(primaryScript && fileAssetSources(primaryScript).length > 0) || Boolean(parameterization?.suggestions.length) || extractorSummary.length > 0) ? <>
-            {primaryScript && fileAssetSources(primaryScript).length > 0 && (
+            dataContent={!result.batch && ((!savedResult && Boolean(primaryScript && fileAssetSources(primaryScript).length > 0)) || Boolean(parameterization?.suggestions.length) || extractorSummary.length > 0) ? <>
+            {!savedResult && primaryScript && fileAssetSources(primaryScript).length > 0 && (
               <ImportFileAssets
                 script={primaryScript}
                 disabled={operationBusy || Boolean(savedResult) || Boolean(result.batch)}
@@ -983,7 +983,7 @@ export default function JMeterImport({ initialFile, projectId, folderId, onImpor
                     [],
                     [],
                     result.import_draft_expires_at,
-                    result.secret_binding_requirements || [],
+                    undefined,
                   )
                 }}
               />

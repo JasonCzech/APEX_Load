@@ -1329,6 +1329,7 @@ func (tr *TestRunner) buildManagedTestLocked(req CreateTestRequest, id string, s
 		return nil, err
 	}
 	scenarioProjectID := ""
+	var scenarioDataPools []storage.ScenarioDataPoolBinding
 	if revisionSource != nil {
 		// The queued run is a complete execution snapshot. Do not depend on a fresh
 		// in-memory scenario-cache entry while revising it; supported scenario
@@ -1338,6 +1339,12 @@ func (tr *TestRunner) buildManagedTestLocked(req CreateTestRequest, id string, s
 		if req.ScenarioID != "" {
 			scenarioProjectID = normalizeProjectID(revisionSource.ProjectID)
 		}
+		scenarioDataPools = cloneScenarioDataPoolBindings(revisionSource.scenarioDataPools)
+		if len(scenarioDataPools) == 0 && req.ScenarioID != "" {
+			if sc, ok := tr.scenarios[req.ScenarioID]; ok && sc != nil {
+				scenarioDataPools = cloneScenarioDataPoolBindings(sc.DataPools)
+			}
+		}
 		req = createTestRequestFromScenarioRevision(req, nil, revisionSource)
 	} else if req.ScenarioID != "" {
 		req.ScenarioID = tr.resolveRefKeyLocked(req.ScenarioID)
@@ -1346,6 +1353,7 @@ func (tr *TestRunner) buildManagedTestLocked(req CreateTestRequest, id string, s
 			return nil, fmt.Errorf("scenario not found: %s", req.ScenarioID)
 		}
 		scenarioProjectID = normalizeProjectID(scenario.ProjectID)
+		scenarioDataPools = cloneScenarioDataPoolBindings(scenario.DataPools)
 		req = createTestRequestFromScenarioRevision(req, scenario, revisionSource)
 	}
 	archiveScripts := []string{tr.resolveRefKeyLocked(req.ScriptID)}
@@ -1555,6 +1563,7 @@ func (tr *TestRunner) buildManagedTestLocked(req CreateTestRequest, id string, s
 			return nil, err
 		}
 	}
+	tr.hydrateDataPoolBindingNamesLocked(req.DataPools)
 
 	testGroups, engineGroups, totalVUsers, err := tr.compileManagedTestGroupsForModeWithRevisionLocked(groups, req.RuntimeSettings, sharedDataSources, scenarioMode, revisionSource, revisionDataPoolsChanged, projectQuota)
 	if err == nil && len(req.planEntryParameterOverrides) > 0 {
@@ -1651,6 +1660,7 @@ func (tr *TestRunner) buildManagedTestLocked(req CreateTestRequest, id string, s
 		ProjectID:                    projectID,
 		FolderID:                     req.FolderID,
 		DataPools:                    cloneScenarioDataPoolBindings(req.DataPools),
+		scenarioDataPools:            scenarioDataPools,
 		Groups:                       testGroups,
 		Assignment:                   cloneGeneratorAssignmentSettings(req.Assignment),
 		CapacityAdvisory:             tr.estimateCapacityAdvisoryForAssignment(projectID, testGroups, capacityVUsers, dur, req.ResourceBaseline, effectiveRuntimeSettings, req.Assignment),
@@ -3051,7 +3061,10 @@ func (tr *TestRunner) compileManagedTestGroupForModeWithRevisionLocked(index int
 		allowZeroVUsers = initialVUsers == 0
 	}
 
-	name := effectiveGroupName(group.Name, script.Name, index, totalGroups)
+	name := group.Name
+	if strings.TrimSpace(name) == "" {
+		name = effectiveGroupName("", script.Name, index, totalGroups)
+	}
 
 	initStrategy := strings.ToLower(strings.TrimSpace(group.InitStrategy))
 	if initStrategy == "" {
@@ -3175,6 +3188,9 @@ func (tr *TestRunner) compileManagedTestGroupForModeWithRevisionLocked(index int
 	}
 	if !runtimeAlreadyApplied && (len(group.dataBindings) > 0 || len(sharedDataSources) > 0) {
 		if err := validateBoundParameterColumns(scriptCopy.Parameters, group.dataBindings, sharedDataSources); err != nil {
+			return TestGroup{}, engine.GroupConfig{}, fmt.Errorf("group[%d]: %w", index, err)
+		}
+		if err := validateBoundForEachSources(&scriptCopy, group.dataBindings); err != nil {
 			return TestGroup{}, engine.GroupConfig{}, fmt.Errorf("group[%d]: %w", index, err)
 		}
 	}
@@ -3454,6 +3470,24 @@ func scriptRequestsControlParallel(script *dsl.Script) bool {
 		}
 	}
 	return false
+}
+
+func (tr *TestRunner) hydrateDataPoolBindingNamesLocked(bindings []storage.ScenarioDataPoolBinding) {
+	if tr == nil || tr.dataPoolStore == nil || len(bindings) == 0 {
+		return
+	}
+	for i := range bindings {
+		if strings.TrimSpace(bindings[i].PoolName) != "" {
+			continue
+		}
+		poolID := strings.TrimSpace(bindings[i].PoolID)
+		if poolID == "" {
+			continue
+		}
+		if pool, err := tr.dataPoolStore.GetDataPool(poolID); err == nil && pool != nil && strings.TrimSpace(pool.Name) != "" {
+			bindings[i].PoolName = pool.Name
+		}
+	}
 }
 
 func (tr *TestRunner) buildSharedDataSourcesLocked(bindings []storage.ScenarioDataPoolBinding) ([]dsl.DataSource, error) {

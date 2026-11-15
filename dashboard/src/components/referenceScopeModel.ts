@@ -280,13 +280,18 @@ export function buildReferenceScope(script: ScriptDefinition, position: StepPosi
   const dataSources = new Map<string, string[]>()
   for (const source of script.data_sources || []) {
     if (!source.name) continue
+    const key = source.name.trim().toLowerCase()
     const columns = dataSourceColumns(source).filter(Boolean)
-    dataSources.set(source.name, columns)
+    dataSources.set(key, columns)
     for (const column of columns) items.push({ group: 'data', expression: `data.${source.name}.${column}`, detail: `Column of data source ${source.name}` })
   }
+  const aliasColumnsByKey = new Map<string, string[]>()
+  const unboundAliasKeys = new Set(Array.from(options.unboundAliases || [], alias => alias.trim().toLowerCase()))
   for (const [alias, columns] of Object.entries(options.dataAliases || {})) {
-    if (dataSources.has(alias)) continue
-    const binding = options.unboundAliases?.has(alias) ? 'no scenario binds it yet' : 'bound by a scenario at run time'
+    const key = alias.trim().toLowerCase()
+    aliasColumnsByKey.set(key, columns)
+    if (dataSources.has(key)) continue
+    const binding = unboundAliasKeys.has(key) ? 'no scenario binds it yet' : 'bound by a scenario at run time'
     for (const column of columns) items.push({ group: 'data', expression: `data.${alias}.${column}`, detail: `Column of ${alias}, ${binding}` })
   }
   const placed = placeSteps(script)
@@ -354,8 +359,9 @@ export function buildReferenceScope(script: ScriptDefinition, position: StepPosi
       const prefix = isRecord(forEach) && typeof forEach.var === 'string' ? forEach.var.trim() : ''
       const sourceName = isRecord(forEach) && typeof forEach.source === 'string' ? forEach.source.trim() : ''
       if (!prefix || !sourceName) continue
-      const scriptColumns = dataSources.get(sourceName)
-      const aliasColumns = options.dataAliases?.[sourceName]
+      const sourceKey = sourceName.toLowerCase()
+      const scriptColumns = dataSources.get(sourceKey)
+      const aliasColumns = aliasColumnsByKey.get(sourceKey)
       if (!scriptColumns && !aliasColumns) continue
       // A scenario-bound alias lists only the columns the script names, so its full set is unknown.
       rowPrefixes.set(prefix, { source: sourceName, columns: scriptColumns || [] })
@@ -432,7 +438,7 @@ export function unresolvedReferences(text: string, scope: ReferenceScope): Unres
       }
     } else if (token.root === 'data') {
       const [source, ...column] = rest.split('.')
-      const columns = scope.dataSources.get(source)
+      const columns = scope.dataSources.get(source.trim().toLowerCase())
       if (columns && column.length && columns.length && !columns.includes(column.join('.'))) message = `{{${token.expression}}}: ${source} has no column ${column.join('.')}`
     } else if (!['env', 'secret', 'file', 'run', 'fn', 'fake'].includes(token.root)) {
       message = `{{${token.expression}}} does not start with var, param, data, env, secret, file, run, fn or fake`

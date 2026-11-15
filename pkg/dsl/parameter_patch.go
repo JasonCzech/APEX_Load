@@ -148,21 +148,25 @@ func (p *ParameterPatch) UnmarshalJSON(data []byte) error {
 
 	meta := parameterPatchMeta()
 	var rejected []string
-	hasCaseMismatch := false
+	hasFilteredOut := false
 	filtered := make(map[string]json.RawMessage, len(raw))
 	for k, v := range raw {
 		if _, ok := meta.byJSONName[k]; ok {
 			filtered[k] = v
 			continue
 		}
+		if strings.TrimSpace(string(v)) == "null" {
+			hasFilteredOut = true
+			continue
+		}
 		rejected = append(rejected, k)
 		if _, okLower := meta.byJSONName[strings.ToLower(k)]; okLower {
-			hasCaseMismatch = true
+			hasFilteredOut = true
 		}
 	}
 
 	decodeBytes := data
-	if hasCaseMismatch {
+	if hasFilteredOut {
 		encoded, err := json.Marshal(filtered)
 		if err != nil {
 			return err
@@ -206,6 +210,25 @@ func (p ParameterPatch) IsEmpty() bool {
 		}
 	}
 	return true
+}
+
+// ValidateRejectedKeys returns an error if the patch carried unknown or
+// non-overridable JSON keys when decoded.
+func (p ParameterPatch) ValidateRejectedKeys() error {
+	rejected := p.Rejected()
+	if len(rejected) == 0 {
+		return nil
+	}
+	meta := parameterPatchMeta()
+	msgs := make([]string, 0, len(rejected))
+	for _, rejKey := range rejected {
+		if meta.nonOverridable[strings.ToLower(rejKey)] {
+			msgs = append(msgs, fmt.Sprintf("%s cannot be overridden", rejKey))
+		} else {
+			msgs = append(msgs, fmt.Sprintf("%s is not a parameter field", rejKey))
+		}
+	}
+	return fmt.Errorf("%s", strings.Join(msgs, "; "))
 }
 
 // Rejected returns a sorted copy of unknown or non-overridable JSON keys
@@ -348,7 +371,7 @@ func applyParameterPatchesSingleLayer(
 		param := &out[idx]
 		paramName := param.Name
 		for _, rejKey := range patch.Rejected() {
-			if meta.nonOverridable[rejKey] {
+			if meta.nonOverridable[strings.ToLower(rejKey)] {
 				issues = append(issues, ParameterPatchIssue{
 					Parameter: paramName,
 					Field:     rejKey,

@@ -6210,6 +6210,96 @@ describe('TestHub', () => {
       vi.useRealTimers()
     }
   })
+
+  it('clears parameter overrides with a notice when refreshing scripts removes a group script', async () => {
+    const withOverrides: StoredScenario = {
+      ...scenarioFixture('scenario-removed-script', 'Removed Script Notice'),
+      script_count: 1,
+      assignment: { mode: 'auto' },
+      scripts: [{
+        order: 0,
+        name: 'Checkout Flow',
+        script_id: 'script-1',
+        vusers: 10,
+        initialization: 'at_runtime',
+        parameter_overrides: { user: { selection: 'unique' } },
+      }],
+    }
+    apiMock.listScenarios.mockResolvedValue({ scenarios: [withOverrides], count: 1 })
+    apiMock.listScripts.mockResolvedValue({
+      scripts: [{ id: 'script-1', name: 'Checkout', protocol: 'http', version: '1.0.0', created_at: '2026-05-12T00:00:00Z' }],
+      count: 1,
+    })
+
+    await act(async () => root.render(<TestHub testStatuses={{}} onSelectTest={vi.fn()} />))
+    await flushPromises()
+
+    const editBtn = Array.from(container.querySelectorAll('button')).find(button => button.textContent === 'Edit')
+    await act(async () => { editBtn?.click() })
+    await flushPromises()
+
+    await clickWizardStep('Start')
+    apiMock.listScripts.mockResolvedValue({
+      scripts: [{ id: 'script-2', name: 'Replacement', protocol: 'http', version: '1.0.0', created_at: '2026-05-12T00:00:00Z' }],
+      count: 1,
+    })
+    await clickButton('Review script')
+    await flushPromises()
+    await clickButton('Back to scenario draft')
+    await flushPromises()
+
+    const statuses = Array.from(container.querySelectorAll('[role="status"]')).map(node => node.textContent || '')
+    expect(statuses.some(text => text.includes('Parameter overrides for Checkout Flow were cleared because the script was removed.'))).toBe(true)
+  })
+
+  it('explains why copied parameter overrides were dropped when keeping existing scripts on clone', async () => {
+    apiMock.listScripts.mockResolvedValue({
+      scripts: [
+        { id: 'script-1', name: 'Checkout Flow', protocol: 'http', version: '1.0.0', created_at: '2026-05-12T00:00:00Z' },
+        { id: 'script-2', name: 'Payments Flow', protocol: 'http', version: '1.0.0', created_at: '2026-05-12T00:00:00Z' },
+      ],
+      count: 2,
+    })
+    apiMock.listScenarios.mockResolvedValue({
+      scenarios: [{
+        ...scenarioFixture('scenario-clone-overrides', 'Source Scenario'),
+        script_count: 1,
+        assignment: { mode: 'auto' },
+        scripts: [{
+          order: 0,
+          script_id: 'script-1',
+          script_name: 'Checkout Flow',
+          name: 'Checkout',
+          vusers: 20,
+          ramp_up: '1m',
+          initialization: 'at_runtime',
+          parameter_overrides: { user: { selection: 'unique' } },
+        }],
+      }],
+      count: 1,
+    })
+
+    await act(async () => root.render(<TestHub testStatuses={{}} onSelectTest={vi.fn()} />))
+    await flushPromises()
+
+    await clickButton('Scenario builder')
+    await chooseLibraryScriptForGroup('Payments Flow')
+    await clickButton('Copy existing scenario')
+    const cloneRow = Array.from(container.querySelectorAll('.scenario-clone-table tbody tr')).find(row => row.textContent?.includes('Source Scenario'))
+    expect(cloneRow).toBeDefined()
+    await act(async () => {
+      cloneRow?.dispatchEvent(new MouseEvent('click', { bubbles: true }))
+    })
+    await flushPromises()
+
+    const replaceDialog = document.body.querySelector('[role="dialog"]')
+    const keepScripts = Array.from(replaceDialog?.querySelectorAll('button') ?? []).find(button => button.textContent === 'Keep my scripts')
+    await act(async () => { keepScripts?.click() })
+    await flushPromises()
+
+    const statuses = Array.from(container.querySelectorAll('[role="status"]')).map(node => node.textContent || '')
+    expect(statuses.some(text => text.includes("The copied scenario's parameter overrides were not applied to Payments Flow: you kept a different script there."))).toBe(true)
+  })
 })
 
 /** Opens a row's info badge and returns its details panel. */

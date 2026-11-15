@@ -194,7 +194,7 @@ Use a named parameter when multiple requests must reuse the same generated value
 }
 ```
 
-Use `{{param.request_id}}` wherever that iteration needs the ID. `once` retains a value for the VUser, `each_iteration` refreshes it on a new iteration, and `each_occurrence` refreshes it on each resolution. Repeating `{{fn.uuid()}}` directly does not promise reuse of one UUID. A `vuser_id` parameter resolves a dense `1..N` ordinal across the whole run (including runs split across multiple load generators) and honors `pad_width` and `pad_char`; `value_for_each_vuser` and non-unique `block_size` allocation use the same ordinal.
+Use `{{param.request_id}}` wherever that iteration needs the ID. `once` retains a value for the VUser, `each_iteration` refreshes it on a new iteration, and `each_occurrence` refreshes it on each resolution. Repeating `{{fn.uuid()}}` directly does not promise reuse of one UUID. A `vuser_id` parameter resolves a dense `1..N` ordinal within each group's script across load generators in closed workloads (open-workload workers keep their sparse worker ID, and live scale-up above the planned count can repeat ordinals) and honors `pad_width` and `pad_char`; `value_for_each_vuser` and non-unique `block_size` allocation use the same ordinal.
 
 For row data, choose the required allocation:
 

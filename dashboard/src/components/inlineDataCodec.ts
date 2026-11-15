@@ -40,7 +40,9 @@ export function parseInlineRecords(raw: string, delimiter: string, limit = Infin
     const record: string[] = []
     for (;;) {
       let probe = pos
-      while (probe < length && text[probe] !== '\n' && text[probe] !== delimiter && GO_SPACE_CHAR.test(text[probe])) probe += 1
+      if (!GO_SPACE_CHAR.test(delimiter)) {
+        while (probe < length && text[probe] !== '\n' && text[probe] !== delimiter && GO_SPACE_CHAR.test(text[probe])) probe += 1
+      }
       if (text[probe] === '"') {
         let cell = ''
         pos = probe + 1
@@ -72,11 +74,17 @@ export function parseInlineRecords(raw: string, delimiter: string, limit = Infin
 
 /** Serializes records so parseInlineRecords returns them unchanged. Records are joined with "\n", no trailing newline. */
 export function stringifyInlineRecords(records: string[][], delimiter: string): string {
-  // The engine's reader skips an unquoted empty cell when the delimiter is white space (tab).
-  const quoteEmpty = GO_SPACE_CHAR.test(delimiter)
-  const needsQuotes = (cell: string) => cell.includes(delimiter) || cell.includes('"') || cell.includes('\n') || cell.includes('\r')
+  // Single-cell empty rows would disappear as empty lines; tab-delimited empty cells stay explicit as "".
+  const whitespaceDelimiter = GO_SPACE_CHAR.test(delimiter)
+  // Quote comma/tab when either could re-sniff an auto delimiter on the next read.
+  const alsoQuoteSniff = delimiter === ',' || delimiter === '\t'
+  const needsQuotes = (cell: string) => cell.includes(delimiter)
+    || (alsoQuoteSniff && (cell.includes(',') || cell.includes('\t')))
+    || cell.includes('"')
+    || cell.includes('\n')
+    || cell.includes('\r')
   return records.map(record => {
-    if (record.length === 1 && record[0] === '') return '""' // an empty line would not be a record
+    const quoteEmpty = record.length === 1 || whitespaceDelimiter
     return record.map(cell => cell === '' ? (quoteEmpty ? '""' : '') : needsQuotes(cell) ? `"${cell.replace(/"/g, '""')}"` : cell).join(delimiter)
   }).join('\n')
 }
@@ -133,6 +141,57 @@ function recordsFor(source: DataSourceConfig): string[][] {
   const records = parseInlineRecords(raw, delimiter)
   recordCache.set(source, { raw, delimiter, records })
   return records
+}
+
+function hasBalancedCsvQuotes(text: string): boolean {
+  let inQuotes = false
+  let cellStart = true
+  for (let i = 0; i < text.length; i += 1) {
+    const ch = text[i]
+    if (ch === '"') {
+      if (inQuotes && text[i + 1] === '"') {
+        i += 1
+        cellStart = false
+        continue
+      }
+      if (inQuotes || cellStart) {
+        inQuotes = !inQuotes
+        cellStart = false
+        continue
+      }
+    }
+    if (ch === ',' || ch === '\n') {
+      cellStart = !inQuotes
+      continue
+    }
+    if (cellStart && GO_SPACE_CHAR.test(ch)) continue
+    cellStart = false
+  }
+  return !inQuotes
+}
+
+/**
+ * Parses clipboard text for pasting into a dataset grid. Tab-separated pastes
+ * split as TSV; plain pastes preserve single-column values (including commas
+ * when the dataset itself is not comma-delimited, blank lines, and unclosed
+ * quotes) and only split on commas when the dataset delimiter is comma, quotes
+ * are balanced, no blank line would be dropped, and at least one row has >1 cell.
+ */
+export function parseDatasetPaste(raw: string, sourceDelimiter: string): string[][] {
+  if (raw.includes('\t')) return parseInlineRecords(raw, '\t')
+  const normalized = raw.replace(/\r\n/g, '\n').replace(/\r$/, '')
+  const body = normalized.endsWith('\n') ? normalized.slice(0, -1) : normalized
+  if (body === '') return []
+  const lines = body.split('\n')
+  if (
+    sourceDelimiter === ','
+    && !lines.some(line => line === '')
+    && hasBalancedCsvQuotes(body)
+  ) {
+    const csvRecords = parseInlineRecords(body, ',')
+    if (csvRecords.some(row => row.length > 1)) return csvRecords
+  }
+  return lines.map(line => [line])
 }
 
 const fitRow = (record: string[], width: number) => {

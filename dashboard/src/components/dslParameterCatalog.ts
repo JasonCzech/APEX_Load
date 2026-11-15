@@ -217,8 +217,11 @@ export function parameterFieldOptions(
   return field.options ?? []
 }
 
-function isSetParameterValue(value: unknown): boolean {
-  if (value === undefined || value === null || value === '' || value === 0 || value === false) {
+function isSetParameterValue(value: unknown, kind?: DslParameterFieldKind): boolean {
+  if (value === undefined || value === null || value === '' || value === false) {
+    return false
+  }
+  if (value === 0 && kind !== 'optional_int64') {
     return false
   }
   if (Array.isArray(value) && value.length === 0) {
@@ -237,7 +240,7 @@ export function inapplicableParameterFields(
   return catalog.fields.filter(field => {
     if (field.types.includes(meta.type)) return false
     const value = parameter[field.name]
-    if (!isSetParameterValue(value)) return false
+    if (!isSetParameterValue(value, field.kind)) return false
     const inertDefault = PARAMETER_INERT_DEFAULTS[field.name]
     if (inertDefault !== undefined && value === inertDefault) return false
     return true

@@ -47,7 +47,8 @@ export default function ImportFileAssets({
       const resolvedIndex = currentSources[index]?.name === source.name
         ? index
         : currentSources.findIndex(entry => entry.name === source.name)
-      const nextScript = mergeUploadedFileAsset(currentScript, resolvedIndex >= 0 ? resolvedIndex : index, stored)
+      if (resolvedIndex < 0) return
+      const nextScript = mergeUploadedFileAsset(currentScript, resolvedIndex, stored)
       latestScriptRef.current = nextScript
       onUploaded(nextScript)
     } catch (error: unknown) {

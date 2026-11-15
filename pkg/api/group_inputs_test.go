@@ -1,6 +1,10 @@
 package api
 
 import (
+	"bytes"
+	"encoding/json"
+	"net/http"
+	"net/http/httptest"
 	"reflect"
 	"strings"
 	"testing"
@@ -617,5 +621,420 @@ func TestCreateTestWithBindingsKeepsPreExistingScriptIssues(t *testing.T) {
 		Groups: []CreateGroupEntry{{Name: "Buyers", ScriptID: "script-legacy-issue", VUsers: 1}},
 	}); err != nil {
 		t.Fatalf("CreateTest failed on pre-existing script issue with binding: %v", err)
+	}
+}
+
+func TestCreateTestProtectsImportProvenAndBearerCredentialParameters(t *testing.T) {
+	runner := NewTestRunner(1, NewHub(), nil)
+	script := httpScript("script-protected-creds", "Protected Creds")
+	script.Metadata = &dsl.ScriptMetadata{
+		Import: &dsl.ImportMetadata{
+			Preserved: map[string]any{
+				dsl.ImportPreservedCredentialParameterNamesKey: []string{"customer_label"},
+			},
+		},
+	}
+	script.Parameters = []dsl.Parameter{
+		{
+			Name:      "customer_label",
+			Type:      "list",
+			Values:    []string{"cust-abc-123"},
+			Selection: "sequential",
+			Update:    "once",
+		},
+		{
+			Name:      "legacy_hdr",
+			Type:      "list",
+			Values:    []string{"Bearer supersecret123"},
+			Selection: "sequential",
+			Update:    "once",
+		},
+	}
+	runner.StoreScript(script)
+
+	// Safe sibling field overrides must still succeed on protected parameters.
+	if _, err := runner.CreateTest(CreateTestRequest{
+		Name:     "Safe sibling override",
+		Duration: "1m",
+		Groups: []CreateGroupEntry{{
+			Name:     "Buyers",
+			ScriptID: script.ID,
+			VUsers:   1,
+			ParameterOverrides: map[string]dsl.ParameterPatch{
+				"customer_label": {Selection: patchStrPtr("random")},
+				"legacy_hdr":     {Selection: patchStrPtr("random")},
+			},
+		}},
+	}); err != nil {
+		t.Fatalf("CreateTest with safe sibling overrides failed: %v", err)
+	}
+
+	scen, err := runner.StoreScenario(CreateScenarioRequest{
+		Name:     "Safe scenario sibling override",
+		Duration: "1m",
+		Groups: []CreateGroupEntry{{
+			Name:     "Buyers",
+			ScriptID: script.ID,
+			VUsers:   1,
+			ParameterOverrides: map[string]dsl.ParameterPatch{
+				"customer_label": {Selection: patchStrPtr("random")},
+				"legacy_hdr":     {Selection: patchStrPtr("random")},
+			},
+		}},
+	})
+	if err != nil {
+		t.Fatalf("StoreScenario with safe sibling overrides failed: %v", err)
+	}
+
+	for _, tc := range []struct {
+		name  string
+		param string
+	}{
+		{name: "import-proven neutral parameter", param: "customer_label"},
+		{name: "legacy bearer neutral parameter", param: "legacy_hdr"},
+	} {
+		t.Run(tc.name+"/scenario_and_plan_entry", func(t *testing.T) {
+			if _, err := runner.StoreScenario(CreateScenarioRequest{
+				Name:     "Rejected scenario override " + tc.param,
+				Duration: "1m",
+				Groups: []CreateGroupEntry{{
+					Name:     "Buyers",
+					ScriptID: script.ID,
+					VUsers:   1,
+					ParameterOverrides: map[string]dsl.ParameterPatch{
+						tc.param: {Values: &[]string{"neutral-replacement"}},
+					},
+				}},
+			}); err == nil {
+				t.Fatalf("expected StoreScenario to reject value override on credential parameter %q", tc.param)
+			}
+			if err := runner.planEntryParameterOverrideError(storage.ExecutionPlanEntry{
+				ScenarioID: scen.ID,
+				ParameterOverrides: map[string]map[string]dsl.ParameterPatch{
+					"Buyers": {
+						tc.param: {Values: &[]string{"neutral-replacement"}},
+					},
+				},
+			}); err == nil {
+				t.Fatalf("expected planEntryParameterOverrideError to reject value override on credential parameter %q", tc.param)
+			}
+		})
+		t.Run(tc.name, func(t *testing.T) {
+			if _, err := runner.CreateTest(CreateTestRequest{
+				Name:     "Blocked value override " + tc.param,
+				Duration: "1m",
+				Groups: []CreateGroupEntry{{
+					Name:     "Buyers",
+					ScriptID: script.ID,
+					VUsers:   1,
+					ParameterOverrides: map[string]dsl.ParameterPatch{
+						tc.param: {Values: &[]string{"neutral-replacement"}},
+					},
+				}},
+			}); err == nil || !strings.Contains(err.Error(), "protected by credential redaction") {
+				t.Fatalf("CreateTest(%s values override) = %v, want credential redaction protection error", tc.param, err)
+			}
+
+			resp, err := runner.EvaluateEffectiveInputs(EffectiveInputsRequest{
+				Groups: []EffectiveInputsGroupRequest{{
+					Name:     "Buyers",
+					ScriptID: script.ID,
+					ParameterOverrides: map[string]dsl.ParameterPatch{
+						tc.param: {Values: &[]string{"neutral-replacement"}},
+					},
+				}},
+			}, nil)
+			if err != nil {
+				t.Fatalf("EvaluateEffectiveInputs(%s): %v", tc.param, err)
+			}
+			var found bool
+			for _, iss := range resp.Issues {
+				if iss.Code == effectiveInputsIssueCred && iss.Parameter == tc.param && iss.Field == "values" && iss.Severity == effectiveInputsSeverityError {
+					found = true
+					break
+				}
+			}
+			if !found {
+				t.Fatalf("expected credential_shaped error with field=values for %s, got %+v", tc.param, resp.Issues)
+			}
+		})
+	}
+}
+
+func TestCreateTestAppliesThreeParameterOverrideLayers(t *testing.T) {
+	runner := NewTestRunner(1, NewHub(), nil)
+	script := &dsl.Script{
+		ID:       "script-3layer",
+		Name:     "ThreeLayer",
+		Version:  "1",
+		Protocol: "http",
+		Parameters: []dsl.Parameter{{
+			Name:      "user",
+			Type:      "list",
+			Values:    []string{"script-a", "script-b"},
+			Selection: "sequential",
+			Update:    "each_iteration",
+		}},
+		Actions: []dsl.Action{{Name: "Get", Type: "GET", Target: "https://example.test/?u={{param.user}}"}},
+	}
+	runner.StoreScript(script)
+
+	scenario, err := runner.StoreScenario(CreateScenarioRequest{
+		Name:     "Three layer scenario",
+		Duration: "1m",
+		Groups: []CreateGroupEntry{{
+			Name:     "Buyers",
+			ScriptID: script.ID,
+			VUsers:   1,
+			ParameterOverrides: map[string]dsl.ParameterPatch{
+				"user": {
+					Values:    &[]string{"scn-1", "scn-2"},
+					Selection: patchStrPtr("unique"),
+				},
+			},
+		}},
+	})
+	if err != nil {
+		t.Fatalf("StoreScenario: %v", err)
+	}
+
+	test, err := runner.CreateTest(CreateTestRequest{
+		Name:       "Three layer run",
+		Duration:   "1m",
+		ScenarioID: scenario.ID,
+		planEntryParameterOverrides: map[string]map[string]dsl.ParameterPatch{
+			"Buyers": {
+				"user": {Selection: patchStrPtr("random")},
+			},
+		},
+		Groups: []CreateGroupEntry{{
+			Name:     "Buyers",
+			ScriptID: script.ID,
+			VUsers:   1,
+			ParameterOverrides: map[string]dsl.ParameterPatch{
+				"user": {Update: patchStrPtr("once")},
+			},
+		}},
+	})
+	if err != nil {
+		t.Fatalf("CreateTest: %v", err)
+	}
+	if len(test.Groups) != 1 || test.Groups[0].script == nil {
+		t.Fatalf("unexpected groups: %+v", test.Groups)
+	}
+	p := test.Groups[0].script.Parameters[0]
+	if !reflect.DeepEqual(p.Values, []string{"scn-1", "scn-2"}) || p.Selection != "random" || p.Update != "once" {
+		t.Fatalf("effective param = %+v, want values=[scn-1 scn-2] selection=random update=once", p)
+	}
+	wantSources := map[string]string{
+		"values":    parameterPatchLayerScenario,
+		"selection": parameterPatchLayerPlanEntry,
+		"update":    parameterPatchLayerRun,
+	}
+	if !reflect.DeepEqual(test.Groups[0].ParameterOverrideSources["user"], wantSources) {
+		t.Fatalf("ParameterOverrideSources = %+v, want %+v", test.Groups[0].ParameterOverrideSources["user"], wantSources)
+	}
+}
+
+func TestCreateTestRevisionWithRequestOverridesAndLiveBindingSurvivesRecompile(t *testing.T) {
+	store, err := storage.NewSQLiteStore(t.TempDir() + "/apexload.db")
+	if err != nil {
+		t.Fatalf("NewSQLiteStore: %v", err)
+	}
+	defer store.Close()
+
+	server := NewServer(ServerConfig{Store: store, MaxConcurrent: 2, Addr: ":8080"})
+	now := time.Now().UTC()
+	if err := store.SaveDataPool(&storage.SharedDataPool{
+		ID:        "pool-live",
+		ProjectID: storage.DefaultProjectID,
+		Name:      "Live Pool",
+		Schema:    map[string]string{"id": "string"},
+		Columns:   []string{"id"},
+		CreatedAt: now,
+		UpdatedAt: now,
+	}); err != nil {
+		t.Fatalf("SaveDataPool: %v", err)
+	}
+
+	script := &dsl.Script{
+		ID:        "script-rev-live",
+		ProjectID: storage.DefaultProjectID,
+		Name:      "LiveRev",
+		Version:   "1",
+		Protocol:  "http",
+		Config:    dsl.ScriptConfig{BaseURL: "https://example.test"},
+		Parameters: []dsl.Parameter{{
+			Name:      "user",
+			Type:      "list",
+			Values:    []string{"a", "b"},
+			Selection: "sequential",
+			Update:    "each_iteration",
+		}},
+		DataSources: []dsl.DataSource{{
+			Name:           "queue",
+			Type:           "csv",
+			InlineData:     "id\n1\n",
+			FirstRowHeader: true,
+		}},
+		Actions: []dsl.Action{{
+			Name:   "Step",
+			Type:   "GET",
+			Target: "https://example.test/{{data.queue.id}}?u={{param.user}}",
+		}},
+	}
+	server.runner.StoreScript(script)
+
+	paddedGroup := "  Buyers  "
+	sourceTest, err := server.runner.CreateTest(CreateTestRequest{
+		Name:     "Source live queued test",
+		Duration: "1m",
+		Groups: []CreateGroupEntry{{
+			Name:     paddedGroup,
+			ScriptID: script.ID,
+			VUsers:   1,
+			ParameterOverrides: map[string]dsl.ParameterPatch{
+				"user": {Selection: patchStrPtr("random")},
+			},
+		}},
+		DataPools: []storage.ScenarioDataPoolBinding{{
+			Alias:             "queue",
+			PoolID:            "pool-live",
+			AccessMode:        "live",
+			SelectionStrategy: "pop",
+			LiveOptions:       &storage.LiveTableOptions{Columns: []string{"id"}},
+		}},
+	})
+	if err != nil {
+		t.Fatalf("CreateTest source: %v", err)
+	}
+	if len(sourceTest.Groups) != 1 || sourceTest.Groups[0].Name != paddedGroup {
+		t.Fatalf("sourceTest Group Name = %q, want %q", sourceTest.Groups[0].Name, paddedGroup)
+	}
+	if !reflect.DeepEqual(sourceTest.Groups[0].ReplacedScriptSources, []string{"queue"}) {
+		t.Fatalf("ReplacedScriptSources = %v, want [queue]", sourceTest.Groups[0].ReplacedScriptSources)
+	}
+
+	rtView, err := server.runner.GetTestGroupRuntimeSettingsView(sourceTest.ID, paddedGroup)
+	if err != nil {
+		t.Fatalf("GetTestGroupRuntimeSettingsView: %v", err)
+	}
+	if _, err := server.runner.UpdateTestGroupRuntimeSettings(sourceTest.ID, paddedGroup, rtView.Revision, &RuntimeSettingsOverride{
+		ThinkTime: &dsl.ThinkTimeConfig{Type: "fixed", MeanMs: 250},
+	}, []string{"think_time"}); err != nil {
+		t.Fatalf("UpdateTestGroupRuntimeSettings: %v", err)
+	}
+
+	afterRT, _ := server.runner.GetTest(sourceTest.ID)
+	if afterRT.Groups[0].Name != paddedGroup {
+		t.Fatalf("after runtime recompile Name = %q, want %q", afterRT.Groups[0].Name, paddedGroup)
+	}
+	if !reflect.DeepEqual(afterRT.Groups[0].ReplacedScriptSources, []string{"queue"}) {
+		t.Fatalf("after runtime recompile ReplacedScriptSources = %v, want [queue]", afterRT.Groups[0].ReplacedScriptSources)
+	}
+	effAfterRT, err := server.runner.GetTestEffectiveInputs(sourceTest.ID, store)
+	if err != nil {
+		t.Fatalf("GetTestEffectiveInputs after runtime recompile: %v", err)
+	}
+	if len(effAfterRT.Groups[0].Data) != 1 || effAfterRT.Groups[0].Data[0].Source != "live_table" || !effAfterRT.Groups[0].Data[0].ReplacesScriptSource {
+		t.Fatalf("live binding data need did not survive recompile: %+v", effAfterRT.Groups[0].Data)
+	}
+
+	// Revision copy that supplies NEW request overrides keeps inherited selection and adds new update override.
+	revised, err := server.runner.CreateTest(CreateTestRequest{
+		Name:                 "Revised with extra request overrides",
+		Duration:             "1m",
+		RevisionSourceTestID: sourceTest.ID,
+		Groups: []CreateGroupEntry{{
+			Name:                     paddedGroup,
+			ScriptID:                 script.ID,
+			VUsers:                   1,
+			RevisionSourceGroupIndex: patchIntPtr(0),
+			ParameterOverrides: map[string]dsl.ParameterPatch{
+				"user": {Update: patchStrPtr("once")},
+			},
+		}},
+	})
+	if err != nil {
+		t.Fatalf("CreateTest revised with extra overrides: %v", err)
+	}
+	p := revised.Groups[0].script.Parameters[0]
+	if p.Selection != "random" || p.Update != "once" {
+		t.Fatalf("revised parameter = %+v, want selection=random update=once", p)
+	}
+	if revised.Groups[0].ParameterOverrideSources["user"]["selection"] != parameterPatchLayerRun || revised.Groups[0].ParameterOverrideSources["user"]["update"] != parameterPatchLayerRun {
+		t.Fatalf("revised sources = %+v, want selection=run update=run", revised.Groups[0].ParameterOverrideSources["user"])
+	}
+}
+
+func TestSaveScenarioAndExecutionPlanRejectCredentialShapedOverrides(t *testing.T) {
+	store, err := storage.NewSQLiteStore(t.TempDir() + "/apexload.db")
+	if err != nil {
+		t.Fatalf("NewSQLiteStore: %v", err)
+	}
+	defer store.Close()
+
+	server := NewServer(ServerConfig{Store: store, MaxConcurrent: 2, Addr: ":8080"})
+	script := &dsl.Script{
+		ID:        "script-cred-save",
+		ProjectID: storage.DefaultProjectID,
+		Name:      "CredSave",
+		Version:   "1",
+		Protocol:  "http",
+		Parameters: []dsl.Parameter{{
+			Name:   "api_token",
+			Type:   "list",
+			Values: []string{"initial-secret-token-value"},
+		}},
+		Actions: []dsl.Action{{Name: "Get", Type: "GET", Target: "https://example.test/?t={{param.api_token}}"}},
+	}
+	server.runner.StoreScript(script)
+
+	if _, err := server.runner.StoreScenario(CreateScenarioRequest{
+		Name:     "Blocked credential scenario",
+		Duration: "1m",
+		Groups: []CreateGroupEntry{{
+			Name:     "Buyers",
+			ScriptID: script.ID,
+			VUsers:   1,
+			ParameterOverrides: map[string]dsl.ParameterPatch{
+				"api_token": {Values: &[]string{"override-secret-value"}},
+			},
+		}},
+	}); err == nil || !strings.Contains(err.Error(), "credential-shaped") {
+		t.Fatalf("StoreScenario credential override err = %v, want credential-shaped error", err)
+	}
+
+	validScenario, err := server.runner.StoreScenario(CreateScenarioRequest{
+		Name:     "Clean scenario for plan test",
+		Duration: "1m",
+		Groups:   []CreateGroupEntry{{Name: "Buyers", ScriptID: script.ID, VUsers: 1}},
+	})
+	if err != nil {
+		t.Fatalf("StoreScenario valid: %v", err)
+	}
+
+	planPayload, err := json.Marshal(storage.ExecutionPlan{
+		Name:    "Cred override plan",
+		RunMode: "parallel",
+		Entries: []storage.ExecutionPlanEntry{{
+			Order:      0,
+			ScenarioID: validScenario.ID,
+			ParameterOverrides: map[string]map[string]dsl.ParameterPatch{
+				"Buyers": {
+					"api_token": {Values: &[]string{"override-secret-value"}},
+				},
+			},
+		}},
+	})
+	if err != nil {
+		t.Fatal(err)
+	}
+	req := httptest.NewRequest(http.MethodPost, "/api/v1/execution-plans", bytes.NewReader(planPayload))
+	req.Header.Set("Content-Type", "application/json")
+	rec := httptest.NewRecorder()
+	server.mux.ServeHTTP(rec, req)
+	if rec.Code != http.StatusBadRequest || !strings.Contains(rec.Body.String(), "credential-shaped") {
+		t.Fatalf("POST /api/v1/execution-plans status=%d body=%s, want 400 credential-shaped error", rec.Code, rec.Body.String())
 	}
 }

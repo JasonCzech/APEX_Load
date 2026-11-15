@@ -133,14 +133,15 @@ describe('useEffectiveInputs', () => {
     expect(latest.data?.groups[0].name).toBe('Latest')
   })
 
-  it('keeps data while reloading and reports errors', async () => {
+  it('keeps data when the same request retry fails, and clears stale data when a different request fails', async () => {
     const initial: EffectiveInputsResponse = {
       editable: true,
       fingerprint: 'fp-1',
       groups: [{ name: 'Buyers', group_index: 0, script_id: 's1', data: [], parameters: [] }],
     }
+    let rejectRetry!: (error: Error) => void
     getScenarioEffectiveInputsMock.mockResolvedValueOnce(initial)
-    getScenarioEffectiveInputsMock.mockRejectedValueOnce(new Error(''))
+    getScenarioEffectiveInputsMock.mockImplementationOnce(() => new Promise((_, reject) => { rejectRetry = reject }))
 
     let latest!: EffectiveInputsState
     await act(async () => {
@@ -154,16 +155,37 @@ describe('useEffectiveInputs', () => {
     expect(latest.data?.groups).toHaveLength(1)
     expect(latest.error).toBeUndefined()
 
+    // Retry for the same request keeps previous data while loading and after an error.
+    await act(async () => {
+      latest.retry()
+    })
+    expect(latest.loading).toBe(true)
+    expect(latest.data?.groups).toHaveLength(1)
+    await act(async () => {
+      rejectRetry(new Error(''))
+      await Promise.resolve()
+      await Promise.resolve()
+    })
+    expect(latest.loading).toBe(false)
+    expect(latest.data?.groups).toHaveLength(1)
+    expect(latest.error).toBe('Unable to load inputs.')
+
+    // Failing after changing the request must clear stale data from the earlier request.
+    let rejectChanged!: (error: Error) => void
+    getScenarioEffectiveInputsMock.mockImplementationOnce(() => new Promise((_, reject) => { rejectChanged = reject }))
     await act(async () => {
       root.render(<Probe request={{ project_id: 'p1', groups: [{ script_id: 's1' }, { script_id: 's2' }] }} onState={s => { latest = s }} />)
     })
+    expect(latest.loading).toBe(true)
+    expect(latest.data?.groups).toHaveLength(1)
     await act(async () => {
+      rejectChanged(new Error('network down'))
       await Promise.resolve()
       await Promise.resolve()
     })
 
-    expect(latest.data?.groups).toHaveLength(1)
-    expect(latest.error).toBe('Unable to load inputs.')
+    expect(latest.data).toBeUndefined()
+    expect(latest.error).toBe('network down')
     expect(latest.loading).toBe(false)
 
     getScenarioEffectiveInputsMock.mockResolvedValueOnce({

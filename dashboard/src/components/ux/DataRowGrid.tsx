@@ -1,6 +1,7 @@
 import { useEffect, useId, useMemo, useRef, useState, type ClipboardEvent, type KeyboardEvent, type ReactNode } from 'react'
-import { observeElementRect, useVirtualizer } from '@tanstack/react-virtual'
+import { useVirtualizer } from '@tanstack/react-virtual'
 import { useRoomToPaneBottom } from '../useRoomToPaneBottom'
+import EmptyState from './EmptyState'
 import {
   gridView,
   isTabularText,
@@ -59,7 +60,7 @@ interface DataRowGridProps {
   maxColumns?: number
   /** Enables client-side search across visible columns (not recommended for server-paged tables). */
   searchable?: boolean
-  /** Enables client-side sorting by column header (not recommended for server-paged tables). */
+  /** Enables client-side sorting by column header (not recommended for server-paged tables); blank cells sort last in both directions. */
   sortable?: boolean
   /** Virtualizes body rows when filtered/sorted row count exceeds this threshold. */
   virtualizeAbove?: number
@@ -207,29 +208,6 @@ export default function DataRowGrid({
     getScrollElement: () => scrollRef.current,
     estimateSize: () => 34,
     overscan: 12,
-    initialRect: { width: 800, height: 440 },
-    observeElementRect: (instance, cb) =>
-      observeElementRect(instance, rect => {
-        if (rect.height > 0) {
-          cb(rect)
-          return
-        }
-        const el = instance.scrollElement
-        cb({
-          width: el?.clientWidth || rect.width || 800,
-          height: el?.clientHeight || 440,
-        })
-      }),
-    scrollToFn: (offset, options, instance) => {
-      const el = instance.scrollElement
-      if (!el) return
-      if (typeof el.scrollTo === 'function') {
-        el.scrollTo({ top: offset, behavior: options?.behavior })
-      } else {
-        el.scrollTop = offset
-        el.dispatchEvent(new Event('scroll'))
-      }
-    },
   })
   const virtualItems = virtualized ? rowVirtualizer.getVirtualItems() : []
   const topSpacer = virtualItems[0]?.start ?? 0
@@ -244,7 +222,8 @@ export default function DataRowGrid({
     : view.map((entry, position) => ({ position, entry }))
   const renderedEntriesRef = useRef(renderedEntries)
   renderedEntriesRef.current = renderedEntries
-  const mountedIdsKey = renderedEntries.map(({ entry }) => entry.row.id).join('\u0001')
+  const trackScrollOut = virtualized || Boolean(searchable)
+  const mountedIdsKey = trackScrollOut ? renderedEntries.map(({ entry }) => entry.row.id).join('\u0001') : ''
   // Inputs stay enabled while rows are added, so focus stays where it is;
   // only the buttons wait for the request.
   const locked = disabled || busy
@@ -330,6 +309,7 @@ export default function DataRowGrid({
   commitCellRef.current = commitCell
 
   useEffect(() => {
+    if (!trackScrollOut) return
     const mounted = new Set(renderedEntriesRef.current.map(({ entry }) => entry.row.id))
     for (const key of Object.keys(draftsRef.current)) {
       if (failedRef.current[key]) continue
@@ -341,25 +321,26 @@ export default function DataRowGrid({
         void commitCellRef.current(rowId, column)
       }
     }
-  }, [mountedIdsKey])
+  }, [mountedIdsKey, trackScrollOut])
 
   useEffect(() => {
-    if (!scrollRequest || viewRef.current.length === 0) return
+    if (!scrollRequest || rows.length === 0) return
     if (lastScrollTokenRef.current === scrollRequest.token) return
     lastScrollTokenRef.current = scrollRequest.token
     const requested = Math.trunc(scrollRequest.row) || 0
-    const found = requested >= 0
-      ? viewRef.current.findIndex(entry => entry.index === requested)
-      : -1
-    const position = found >= 0
-      ? found
-      : Math.max(0, Math.min(viewRef.current.length - 1, requested))
+    const clamped = Math.max(0, Math.min(rows.length - 1, requested))
+    const position = viewRef.current.findIndex(entry => entry.index === clamped)
+    if (position < 0) {
+      const hiddenNotice = `Row ${firstRowNumber + clamped} is hidden by the current search.`
+      setAnnouncement(current => (current === hiddenNotice ? `${hiddenNotice}\u00a0` : hiddenNotice))
+      return
+    }
     if (virtualized) {
       rowVirtualizer.scrollToIndex(position, { align: 'start' })
     } else {
       tableRef.current?.querySelector(`[data-grid-row="${position}"]`)?.scrollIntoView?.({ block: 'nearest' })
     }
-  }, [scrollRequest, virtualized, rowVirtualizer])
+  }, [firstRowNumber, rows.length, scrollRequest, virtualized, rowVirtualizer])
 
   useEffect(() => () => {
     if (!onCellDraftChangeRef.current) return
@@ -771,8 +752,11 @@ export default function DataRowGrid({
           {rows.length > 0 && view.length === 0 && <tr className="data-grid-empty-row-tr">
             <td colSpan={columnCount} className="data-grid-empty-cell">
               <div className="data-grid-no-match">
-                <span>No rows match the search.</span>
-                <button type="button" className="btn btn-sm btn-ghost" onClick={() => setQuery('')}>Clear search</button>
+                <EmptyState
+                  compact
+                  title="No rows match the search."
+                  action={<button type="button" className="btn btn-sm btn-ghost" onClick={() => setQuery('')}>Clear search</button>}
+                />
               </div>
             </td>
           </tr>}

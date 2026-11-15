@@ -75,6 +75,22 @@ export const SNAPSHOT_STRATEGY_CHOICES: { value: SnapshotStrategy; label: string
   { value: 'pop', label: 'Each row once', help: 'Each row is used once and is not handed out again in the run. When the rows run out, an iteration that needs a row fails with a data-source-exhausted error; scenario validation flags a load model that draws more rows than the data pool holds.' },
 ]
 
+export const LIVE_STRATEGY_LABELS: Record<string, string> = {
+  manual: 'Use explicit script actions',
+  next: 'Read next row',
+  pop: 'Remove next row',
+  lease: 'Lease a work item',
+}
+
+/** Formats a selection strategy for display according to snapshot vs live-table semantics. */
+export function formatDataSelectionStrategy(strategy: string | undefined, source?: string): string {
+  if (!strategy) return '—'
+  if (source === 'live_table' || source === 'project_table' || source === 'live') {
+    return LIVE_STRATEGY_LABELS[strategy] ?? strategy.replace(/_/g, ' ')
+  }
+  return SNAPSHOT_STRATEGY_CHOICES.find(choice => choice.value === strategy)?.label ?? strategy.replace(/_/g, ' ')
+}
+
 /** The choice for a stored strategy; an unknown or missing one reads as sequential. */
 export function snapshotStrategyChoice(strategy: string | undefined) {
   return SNAPSHOT_STRATEGY_CHOICES.find(choice => choice.value === strategy) ?? SNAPSHOT_STRATEGY_CHOICES[0]
@@ -266,7 +282,7 @@ export function scenarioLiveTables(bindings?: ScenarioDataPoolBinding[]): { list
  */
 export function describeDataBinding(binding: ScenarioDataPoolBinding, poolName: (id: string) => string | undefined): { text: string; writesBack: boolean } {
   const alias = binding.alias || 'Unnamed alias'
-  const pool = binding.pool_name || (binding.pool_id ? poolName(binding.pool_id) || binding.pool_id : '')
+  const pool = (binding.pool_id ? poolName(binding.pool_id) : undefined) || binding.pool_name || binding.pool_id || ''
   if (binding.access_mode !== 'live') {
     return { text: `${alias}: ${pool || 'no data pool'} (read-only snapshot, ${snapshotStrategyChoice(binding.selection_strategy).label.toLowerCase()})`, writesBack: false }
   }

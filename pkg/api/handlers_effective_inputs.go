@@ -40,6 +40,7 @@ func resolveEffectiveInputsProjectID(r *http.Request, store storage.Store) (stri
 		}
 	}
 
+	explicitAnchor := strings.TrimSpace(req.ProjectID) != "" || strings.TrimSpace(req.ScenarioID) != ""
 	hasMissingScript := false
 	for _, grp := range req.Groups {
 		scriptID := strings.TrimSpace(grp.ScriptID)
@@ -49,8 +50,11 @@ func resolveEffectiveInputsProjectID(r *http.Request, store storage.Store) (stri
 		if store == nil {
 			return "", http.StatusServiceUnavailable, "script storage is not configured"
 		}
-		script, err := getPublishedImportScript(store, scriptID)
+		script, err := getPublishedImportScriptByIDOrRefKey(store, scriptID)
 		if err != nil || script == nil {
+			if !explicitAnchor {
+				return "", http.StatusNotFound, "script not found"
+			}
 			hasMissingScript = true
 			continue
 		}
@@ -60,7 +64,7 @@ func resolveEffectiveInputsProjectID(r *http.Request, store storage.Store) (stri
 			continue
 		}
 		if candidate != resolvedProjectID {
-			if strings.TrimSpace(req.ProjectID) != "" || strings.TrimSpace(req.ScenarioID) != "" {
+			if explicitAnchor {
 				return "", http.StatusBadRequest, "group script belongs to a different project"
 			}
 			return "", http.StatusBadRequest, "group scripts span multiple projects"
@@ -81,6 +85,9 @@ func (s *Server) handleEvaluateScenarioEffectiveInputs(w http.ResponseWriter, r 
 	var req EffectiveInputsRequest
 	if !decodeJSONBody(w, r, &req) {
 		return
+	}
+	if authorizedProject, scoped := authorizedProjectFromRequest(r); scoped {
+		req.ProjectID = authorizedProject
 	}
 	resp, err := s.runner.EvaluateEffectiveInputs(req, s.store)
 	if err != nil {

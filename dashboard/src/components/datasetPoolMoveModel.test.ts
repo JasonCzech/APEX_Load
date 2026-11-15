@@ -1,6 +1,6 @@
 import { describe, expect, it } from 'vitest'
 import type { ScriptDefinition } from '../types/scripts'
-import { datasetPoolCSV, datasetPoolMoveBlocker } from './datasetPoolMoveModel'
+import { datasetHasForEachConsumer, datasetPoolCSV, datasetPoolMoveBlocker } from './datasetPoolMoveModel'
 
 function baseScript(dataSources: ScriptDefinition['data_sources'], parameters: ScriptDefinition['parameters'] = []): ScriptDefinition {
   return {
@@ -63,5 +63,70 @@ describe('datasetPoolMoveModel', () => {
       csv: 'id,name\r\n1,"A, B"\r\n',
       rows: 1,
     })
+  })
+
+  it('blocks moving while raw data edits remain unreviewed', () => {
+    const clean = baseScript([
+      { name: 'users', type: 'csv', strategy: 'sequential', first_row_header: true, inline_data: 'id,email\n1,a@example.test\n' },
+    ])
+    expect(datasetPoolMoveBlocker(clean, 0, { hasUnreviewedRawChanges: true })).toMatch(
+      /^Apply or discard raw data edits/,
+    )
+    expect(datasetPoolMoveBlocker(clean, 0, { hasUnreviewedRawChanges: false })).toBe('')
+  })
+
+  it('detects for_each consumers case-insensitively across top-level and nested control blocks', () => {
+    const scriptWithNestedForEach: ScriptDefinition = {
+      ...baseScript([
+        { name: 'Orders', type: 'csv', strategy: 'sequential', first_row_header: true, inline_data: 'id\n1\n' },
+      ]),
+      init: [
+        {
+          name: 'Parallel',
+          type: 'control_parallel',
+          target: '',
+          control: {
+            branches: [
+              {
+                name: 'Branch 1',
+                steps: [
+                  {
+                    name: 'Switch',
+                    type: 'control_switch',
+                    target: '',
+                    control: {
+                      cases: [
+                        {
+                          condition: { expr: 'true' },
+                          steps: [{ name: 'ForEach', type: 'control_loop', target: '', control: { for_each: { source: 'orders' }, steps: [] } }],
+                        },
+                      ],
+                    },
+                  },
+                ],
+              },
+            ],
+          },
+        },
+      ],
+    }
+    expect(datasetHasForEachConsumer(scriptWithNestedForEach, 'Orders')).toBe(true)
+    expect(datasetHasForEachConsumer(scriptWithNestedForEach, 'other')).toBe(false)
+
+    const elseBranchScript: ScriptDefinition = {
+      ...baseScript([]),
+      teardown: [
+        {
+          name: 'If',
+          type: 'control_if',
+          target: '',
+          control: {
+            steps: [],
+            else: [{ name: 'ElseForEach', type: 'control_loop', target: '', control: { for_each: { source: 'TeardownRows' }, steps: [] } }],
+          },
+        },
+      ],
+    }
+    expect(datasetHasForEachConsumer(elseBranchScript, 'teardownrows')).toBe(true)
   })
 })

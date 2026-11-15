@@ -100,10 +100,17 @@ func (pr *ParameterRuntime) vuserOrdinal() int {
 }
 
 func (pr *ParameterRuntime) Prime() {
+	pr.primeExcluding(nil)
+}
+
+func (pr *ParameterRuntime) primeExcluding(skip map[string]bool) {
 	if pr == nil {
 		return
 	}
 	for _, name := range pr.order {
+		if skip[name] {
+			continue
+		}
 		param := pr.params[name]
 		if effectiveParameterUpdate(param) == "each_occurrence" || hasSameLineReference(param) {
 			continue
@@ -111,6 +118,9 @@ func (pr *ParameterRuntime) Prime() {
 		pr.refresh(name)
 	}
 	for _, name := range pr.order {
+		if skip[name] {
+			continue
+		}
 		param := pr.params[name]
 		if effectiveParameterUpdate(param) == "each_occurrence" {
 			continue
@@ -119,6 +129,24 @@ func (pr *ParameterRuntime) Prime() {
 			pr.refresh(name)
 		}
 	}
+}
+
+func cloneParameterStateWithOwnRNG(source, targetExisting *parameterState) *parameterState {
+	if source == nil {
+		return nil
+	}
+	copied := *source
+	copied.values = append([]string(nil), source.values...)
+	if targetExisting != nil && targetExisting.random != nil {
+		copied.random = targetExisting.random
+	} else if source.random != nil {
+		copied.random = rand.New(rand.NewSource(time.Now().UnixNano()))
+	}
+	if source.javaRandom != nil {
+		jr := *source.javaRandom
+		copied.javaRandom = &jr
+	}
+	return &copied
 }
 
 func (pr *ParameterRuntime) RefreshIteration() {

@@ -34,8 +34,8 @@ function pageTimingAdvice(without: { group: ReviewedGroup; source: BrowserSettin
  * data and monitoring. The scenario builder shows it in full; New Test shows
  * it once more as a one-line summary that opens to the same review.
  */
-export default function NewTestReadiness({ scenario, projectId, compact = false, summary = false }: {
-  scenario: ReviewedScenario; projectId: string; compact?: boolean; summary?: boolean
+export default function NewTestReadiness({ scenario, projectId, compact = false, summary = false, inputsStepLabel = 'Inputs' }: {
+  scenario: ReviewedScenario; projectId: string; compact?: boolean; summary?: boolean; inputsStepLabel?: string
 }) {
   const api = useApi()
   const [review, setReview] = useState<{ scope: string; scripts: ScriptReview[] } | null>(null)
@@ -104,7 +104,7 @@ export default function NewTestReadiness({ scenario, projectId, compact = false,
       <h4>Response-time acceptance</h4>
       <ul>{scenario.scripts.map(group => <li key={`${group.order}:${group.script_id}`}>{groupLabel(group)}: {group.transaction_response_time_sla_ms && group.transaction_response_time_sla_ms > 0 ? `transaction response-time SLA ${group.transaction_response_time_sla_ms} ms` : 'No group response-time SLA configured'}</li>)}</ul>
       <h4>Data requirements</h4>
-      <p>{scenario.data_pools?.length ? `${scenario.data_pools.map(pool => pool.alias || pool.pool_name || pool.pool_id).join(', ')} — bound. Open Inputs to see what each group reads and whether a binding overrides script data.` : 'No data bindings. Scripts read their own data sources; open Inputs to see them.'}</p>
+      <p>{scenario.data_pools?.length ? `${scenario.data_pools.map(pool => pool.alias || pool.pool_name || pool.pool_id).join(', ')} — bound. Open ${inputsStepLabel} to see what each group reads and whether a binding overrides script data.` : `No data bindings. Scripts read their own data sources; open ${inputsStepLabel} to see them.`}</p>
       {parameterOverridesCount > 0 && <p>{`${parameterOverridesCount} parameter override${parameterOverridesCount === 1 ? '' : 's'} applied on top of the scripts.`}</p>}
       {pageTimings.browserGroups.length > 0 && <>
         <h4>Browser evidence</h4>
@@ -122,7 +122,7 @@ export default function NewTestReadiness({ scenario, projectId, compact = false,
     const pools = scenario.data_pools?.length ?? 0
     const withoutAssertions = scripts?.filter(script => script.assertionCount === 0).length ?? 0
     const unverified = scripts?.filter(script => script.assertionCount === undefined).length ?? 0
-    const line = !scripts ? 'Checking script targets and assertions…' : [
+    const line = !scripts ? 'Loading script targets and assertions…' : [
       `${scripts.length} script${scripts.length === 1 ? '' : 's'}`,
       withoutAssertions ? `${withoutAssertions} without assertions` : '',
       unverified ? `${unverified} not verified` : '',

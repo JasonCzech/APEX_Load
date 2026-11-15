@@ -116,9 +116,9 @@ export function mergeCloneWithScriptSelections(current: ScenarioFormState, clone
     if (!sameScript && hasParameterOverrides(clonedGroup.parameterOverrides)) {
       droppedOverrideGroups.push(authoredGroup.name || clonedGroup.name || `Group ${index + 1}`)
     }
-    const parameterOverrides = hasParameterOverrides(authoredGroup.parameterOverrides)
-      ? authoredGroup.parameterOverrides
-      : (sameScript && hasParameterOverrides(clonedGroup.parameterOverrides) ? clonedGroup.parameterOverrides : undefined)
+    const parameterOverrides = sameScript && hasParameterOverrides(clonedGroup.parameterOverrides)
+      ? clonedGroup.parameterOverrides
+      : (hasParameterOverrides(authoredGroup.parameterOverrides) ? authoredGroup.parameterOverrides : undefined)
     const parameterOverridesScriptId = parameterOverrides
       ? (authoredGroup.parameterOverridesScriptId || authoredGroup.script_id)
       : undefined

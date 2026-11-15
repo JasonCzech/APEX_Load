@@ -249,7 +249,19 @@ describe('TestExecutionManifestCard', () => {
     expect(container.textContent).toContain('No inputs recorded.')
   })
 
-  async function renderCard(manifest: TestRunManifest | null, options: { error?: string; loading?: boolean; compact?: boolean } = {}) {
+  it('offers a refresh when there is no manifest', async () => {
+    const onReload = vi.fn().mockResolvedValue(undefined)
+    await renderCard(null, { onReload })
+    expect(container.textContent).toContain('No manifest available.')
+    expect(container.textContent).toContain('The run has no stored manifest to show.')
+    await click(buttonNamed('Refresh'))
+    expect(onReload).toHaveBeenCalledOnce()
+  })
+
+  async function renderCard(
+    manifest: TestRunManifest | null,
+    options: { error?: string; loading?: boolean; compact?: boolean; onReload?: () => Promise<void> } = {},
+  ) {
     await act(async () => {
       root.render(
         <TestExecutionManifestCard
@@ -257,7 +269,7 @@ describe('TestExecutionManifestCard', () => {
           compact={options.compact}
           error={options.error || ''}
           loading={options.loading || false}
-          onReload={vi.fn()}
+          onReload={options.onReload ?? vi.fn()}
         />,
       )
     })

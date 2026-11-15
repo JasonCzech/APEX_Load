@@ -1572,6 +1572,16 @@ function TestHub({ onScriptWorkflowChange, applicationRepository, onSelectTest, 
       setScripts(nextScripts)
       setLoadModelTemplates(templateRes.templates || [])
       setLoadModelSupportMatrix(supportRes.support_matrix || [])
+      const droppedOnRefresh = currentDraftRef.current.form.groups.reduce<string[]>((acc, group, index) => {
+        if (!group.script_id || nextScripts.some(script => script.id === group.script_id)) return acc
+        if (group.parameterOverrides && Object.keys(group.parameterOverrides).length > 0) {
+          acc.push(group.name || `Group ${index + 1}`)
+        }
+        return acc
+      }, [])
+      if (droppedOnRefresh.length > 0) {
+        setInputsNotice(`Parameter overrides for ${droppedOnRefresh.join(', ')} were cleared because the script was removed.`)
+      }
       setForm(prev => ({
         ...prev,
         groups: ensureScenarioGroups(prev.groups.map(group => {
@@ -2240,7 +2250,7 @@ function TestHub({ onScriptWorkflowChange, applicationRepository, onSelectTest, 
       setForm(merged.form)
       setInputsNotice(
         merged.droppedOverrideGroups.length > 0
-          ? `Parameter overrides for ${merged.droppedOverrideGroups.join(', ')} were cleared because the script changed.`
+          ? `The copied scenario's parameter overrides were not applied to ${merged.droppedOverrideGroups.join(', ')}: you kept a different script there.`
           : '',
       )
     } else {
@@ -5455,7 +5465,7 @@ function TestHub({ onScriptWorkflowChange, applicationRepository, onSelectTest, 
             ...(group.parameterOverrides ? { parameter_overrides: group.parameterOverrides } : {}),
             runtime_settings: group.runtimeSettings ? buildRuntimeSettingsPayload(group.runtimeSettings) as StoredScenario['scripts'][number]['runtime_settings'] : undefined })),
           data_pools: scenarioBindings, runtime_settings: form.runtime_settings,
-        }} compact />
+        }} inputsStepLabel="Test data and parameters" compact />
         <div className="data-table scenario-review-groups">
           <table aria-label="Scenario review groups">
             <thead>

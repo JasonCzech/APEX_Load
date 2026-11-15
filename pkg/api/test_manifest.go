@@ -340,7 +340,7 @@ func (tr *TestRunner) buildTestManifestForManagedTest(test *ManagedTest, request
 
 	initial, initialProvenance, initialWarnings := tr.initialManifestConfiguration(test, archiveManifest)
 	warnings = append(warnings, initialWarnings...)
-	current := manifestConfigurationFromManagedTest(test)
+	current := manifestConfigurationFromManagedTestWithoutInputs(test)
 	current.Status = status
 	if current.EndedAt == nil && !completedAt.IsZero() {
 		current.EndedAt = &completedAt
@@ -349,13 +349,13 @@ func (tr *TestRunner) buildTestManifestForManagedTest(test *ManagedTest, request
 	var provenance RunArchiveProvenance
 	if archiveManifest != nil {
 		provenance = archiveManifest.Provenance
+		if !anyGroupScriptMissing(test.Groups) {
+			if resolved := tr.boundRunInputsSnapshotFromTest(test); resolved != nil {
+				current.Inputs = maskRunInputsSnapshot(resolved)
+			}
+		}
 	} else {
 		provenance = buildRunArchiveProvenance(tr, test)
-	}
-	if !anyGroupScriptMissing(test.Groups) {
-		if resolved := tr.boundRunInputsSnapshotFromTest(test); resolved != nil {
-			current.Inputs = maskRunInputsSnapshot(resolved)
-		}
 	}
 	if current.Inputs == nil {
 		current.Inputs = maskRunInputsSnapshot(provenance.Inputs)
@@ -504,12 +504,24 @@ func manifestIdentityFromTest(test *ManagedTest, completedAt time.Time) TestRunM
 }
 
 func manifestConfigurationFromManagedTest(test *ManagedTest) TestRunManifestConfiguration {
+	return manifestConfigurationFromManagedTestWithInputs(test, true)
+}
+
+func manifestConfigurationFromManagedTestWithoutInputs(test *ManagedTest) TestRunManifestConfiguration {
+	return manifestConfigurationFromManagedTestWithInputs(test, false)
+}
+
+func manifestConfigurationFromManagedTestWithInputs(test *ManagedTest, includeInputs bool) TestRunManifestConfiguration {
 	if test == nil {
 		return TestRunManifestConfiguration{}
 	}
 	activeVUsers := int64(0)
 	if test.LiveMetrics != nil {
 		activeVUsers = test.LiveMetrics.ActiveVUsers
+	}
+	var inputs *RunInputsSnapshot
+	if includeInputs {
+		inputs = maskRunInputsSnapshot(runInputsSnapshotFromSnapshot(test))
 	}
 	return TestRunManifestConfiguration{
 		Status:                test.Status,
@@ -529,7 +541,7 @@ func manifestConfigurationFromManagedTest(test *ManagedTest) TestRunManifestConf
 		DynatraceCapture:      cloneDynatraceCaptureConfig(test.DynatraceCapture),
 		RuntimeSettingsReview: cloneRuntimeSettingsReview(test.RuntimeSettingsReview),
 		Groups:                maskTestGroupsRuntimeSettings(test.Groups),
-		Inputs:                maskRunInputsSnapshot(runInputsSnapshotFromSnapshot(test)),
+		Inputs:                inputs,
 		VUserRamps:            cloneVUserRampStatusMap(test.VUserRamps),
 		BaselinePinned:        test.BaselinePinned,
 		BaselinePinnedAt:      cloneTimePtr(test.BaselinePinnedAt),

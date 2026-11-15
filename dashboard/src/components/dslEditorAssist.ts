@@ -621,8 +621,9 @@ function describeBase(namespace: string, rest: string, trimmed: string, model: S
     case 'data': {
       const segments = rest.split('.')
       const sourceName = segments[0]
+      const normalizedSourceName = sourceName.trim().toLowerCase()
       const column = segments.slice(1).join('.')
-      const source = model.dataSources.find(dataSource => dataSource.name === sourceName)
+      const source = model.dataSources.find(dataSource => (dataSource.name || '').trim().toLowerCase() === normalizedSourceName)
       if (!source) {
         return { title: `data.${rest}`, detail: `Data source "${sourceName}" is not defined in this script.`, status: 'unknown' }
       }

@@ -574,10 +574,44 @@ func maskStoredScenarioWith(scenario *StoredScenario, mask func(*RuntimeSettings
 		refs := cloneScenarioScriptRefs(scenario.Scripts)
 		for i := range refs {
 			refs[i].RuntimeSettings = mask(refs[i].RuntimeSettings)
+			refs[i].ParameterOverrides = maskParameterOverridesSecrets(refs[i].ParameterOverrides)
 		}
 		masked.Scripts = refs
 	}
 	return &masked
+}
+
+func maskParameterOverridesSecrets(overrides map[string]dsl.ParameterPatch) map[string]dsl.ParameterPatch {
+	if len(overrides) == 0 {
+		return nil
+	}
+	out := dsl.CloneParameterPatches(overrides)
+	for paramName, patch := range out {
+		sensitiveKey := sensitiveEnvKey(paramName)
+		if patch.Values != nil {
+			vals := *patch.Values
+			for i, val := range vals {
+				if val != "" && !isPortableTemplateBinding(val) && (sensitiveKey || sensitiveEnvValue(val)) {
+					vals[i] = scrub.Redacted
+				}
+			}
+		}
+		for _, field := range []*string{
+			patch.FormatDialect,
+			patch.SameLineAs,
+			patch.DataSource,
+			patch.Column,
+			patch.Format,
+			patch.Timezone,
+			patch.Charset,
+			patch.PadChar,
+		} {
+			if field != nil && *field != "" && !isPortableTemplateBinding(*field) && sensitiveEnvValue(*field) {
+				*field = scrub.Redacted
+			}
+		}
+	}
+	return out
 }
 
 // maskStoredScenarios masks each scenario in a list response.

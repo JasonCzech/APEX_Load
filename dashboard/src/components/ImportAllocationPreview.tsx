@@ -1,7 +1,10 @@
-import { useEffect, useRef, useState } from 'react'
+import { useEffect, useMemo, useRef, useState } from 'react'
 import { request } from '../hooks/apiClient'
 import type { ScriptDefinition } from '../types/scripts'
+import { canonicalParameterType, useDslParameterCatalog } from './dslParameterCatalog'
 import ImportReviewSectionHeader from './ImportReviewSectionHeader'
+import { allocatesUniqueRows, allocationRowRange } from './parameterAllocationModel'
+import { normalizeParameterDataLookup } from './scriptEditorImportModel'
 
 interface AllocationRow {
   name: string
@@ -17,6 +20,7 @@ export default function ImportAllocationPreview({
   script: ScriptDefinition
   disabled?: boolean
 }) {
+  const { catalog } = useDslParameterCatalog()
   const [users, setUsers] = useState(2)
   const [runMode, setRunMode] = useState('duration')
   const [iterations, setIterations] = useState(1)
@@ -26,6 +30,22 @@ export default function ImportAllocationPreview({
   const [busy, setBusy] = useState(false)
   const requestIdRef = useRef(0)
 
+  const uniqueParameters = useMemo(
+    () => (script.parameters || []).filter(allocatesUniqueRows),
+    [script.parameters],
+  )
+  const uniqueDataSources = useMemo(() => {
+    const neededSources = new Set(
+      uniqueParameters
+        .filter(parameter => (parameter.values?.length ?? 0) === 0)
+        .map(parameter => normalizeParameterDataLookup(parameter.data_source))
+        .filter(Boolean),
+    )
+    return (script.data_sources || []).filter(source =>
+      neededSources.has(normalizeParameterDataLookup(source.name)),
+    )
+  }, [script.data_sources, uniqueParameters])
+
   useEffect(() => {
     requestIdRef.current += 1
     setResult(null)
@@ -33,8 +53,7 @@ export default function ImportAllocationPreview({
     setBusy(false)
   }, [script.parameters, script.data_sources])
 
-  const hasUniqueParameters = Boolean(script.parameters?.some(parameter => parameter.selection === 'unique'))
-  if (!hasUniqueParameters) {
+  if (uniqueParameters.length === 0) {
     return <p className="import-settings-hint">No parameters reserve unique rows, so there is nothing to allocate.</p>
   }
 
@@ -49,8 +68,8 @@ export default function ImportAllocationPreview({
       const response = await request<{ allocation: AllocationRow[] }>('/dsl/parameter-allocation-preview', {
         method: 'POST',
         body: JSON.stringify({
-          parameters: script.parameters || [],
-          data_sources: script.data_sources || [],
+          parameters: uniqueParameters,
+          data_sources: uniqueDataSources,
           vusers: users,
           iterations: runMode === 'duration' ? 0 : iterations,
         }),
@@ -157,17 +176,28 @@ export default function ImportAllocationPreview({
                   </thead>
                   <tbody>
                     {result.map(p => {
-                      const param = script.parameters?.find(x => x.name === p.name)
-                      const isCounter = param?.type === 'counter'
-                      const startBase = isCounter ? (param?.start ?? 1) : Math.max(1, param?.start_row ?? 1)
-                      const start = startBase + (inspectUser - 1) * p.block_size
+                      const param = uniqueParameters.find(x => normalizeParameterDataLookup(x.name) === normalizeParameterDataLookup(p.name))
+                        ?? script.parameters?.find(x => normalizeParameterDataLookup(x.name) === normalizeParameterDataLookup(p.name))
+                      const isCounter = canonicalParameterType(param?.type || '', catalog) === 'counter'
+                      const startBase = isCounter ? (param?.start ?? 0) : Math.max(1, param?.start_row ?? 1)
+                      const range = param
+                        ? allocationRowRange(param, p.block_size, inspectUser, catalog)
+                        : p.block_size > 0
+                          ? { start: startBase + (inspectUser - 1) * p.block_size, end: startBase + inspectUser * p.block_size - 1 }
+                          : null
+                      const clampedEnd = range
+                        ? (isCounter ? range.end : Math.min(range.end, startBase + p.rows - 1))
+                        : null
+                      const rangeText = range && clampedEnd !== null && clampedEnd >= range.start
+                        ? `${range.start}–${clampedEnd}`
+                        : '—'
                       return (
                         <tr key={p.name}>
                           <th scope="row">{p.name}</th>
                           <td>{isCounter ? '—' : p.rows}</td>
                           <td>{p.block_size}</td>
                           <td>{isCounter ? '—' : Math.max(0, p.rows - p.block_size * p.population)}</td>
-                          <td>{start}–{start + p.block_size - 1}</td>
+                          <td>{rangeText}</td>
                         </tr>
                       )
                     })}

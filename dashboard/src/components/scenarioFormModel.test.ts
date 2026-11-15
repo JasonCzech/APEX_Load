@@ -285,6 +285,34 @@ describe('mergeCloneWithScriptSelections', () => {
     expect(droppedOverrideGroups).toEqual(['Payments'])
   })
 
+  it('takes cloned parameter overrides when keeping the same script', () => {
+    const current = {
+      ...emptyScenarioForm('shared'),
+      name: 'Mine',
+      groups: [{
+        ...emptyScenarioForm('shared').groups[0],
+        name: 'Checkout',
+        script_id: 'shared',
+        parameterOverrides: { env: { selection: 'random' as const } },
+        parameterOverridesScriptId: 'shared',
+      }],
+    }
+    const cloned = {
+      ...emptyScenarioForm('shared'),
+      name: 'Theirs',
+      groups: [{
+        ...emptyScenarioForm('shared').groups[0],
+        name: 'Checkout',
+        script_id: 'shared',
+        parameterOverrides: { env: { values: ['staging'], selection: 'unique' as const } },
+        parameterOverridesScriptId: 'shared',
+      }],
+    }
+    const { form: result, droppedOverrideGroups } = mergeCloneWithScriptSelections(current, cloned)
+    expect(droppedOverrideGroups).toEqual([])
+    expect(result.groups[0].parameterOverrides).toEqual({ env: { values: ['staging'], selection: 'unique' } })
+  })
+
   it('retains parameter overrides from a stored scenario and carries script attribution', () => {
     const stored = {
       id: 'scenario-po',

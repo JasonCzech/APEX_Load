@@ -1,4 +1,4 @@
-import { useId, type ReactNode } from 'react'
+import type { ReactNode } from 'react'
 
 import { useDslActionCatalog } from './dslActionCatalog'
 import { DATA_TABLE_CHOICES, dataBindingMismatches } from './scenarioDataBindingModel'
@@ -49,7 +49,10 @@ function ScriptDataAliasBody({
   children,
 }: ScriptDataAliasDetailProps & { operationLabel: (value: string) => string; showAliasHeading?: boolean }) {
   const known = saved && bindings.status === 'ready'
-  const bound = bindings.byAlias.get(item.alias) || []
+  const aliasKey = item.alias.trim().toLowerCase()
+  const bound = Array.from(bindings.byAlias.entries()).flatMap(([key, entries]) =>
+    key.trim().toLowerCase() === aliasKey ? entries : [],
+  )
   const need = { ...item, scripts: ['This script'] }
   const mismatches = bound.flatMap(entry =>
     dataBindingMismatches(entry.binding, need, { columns: [], kind: entry.kind }).map(problem => `In ${entry.scenarioName}: ${problem}`),
@@ -116,43 +119,6 @@ export function ScriptDataAliasDetail({
         {children}
       </ScriptDataAliasBody>
     </div>
-  </section>
-}
-
-/**
- * Each alias the script reads or changes: the columns and table steps it uses,
- * whether it expects a row from the binding each iteration, and which saved
- * scenarios bind it. Aliases live in the script; scenarios choose the tables.
- */
-export default function ScriptDataUsagePanel({ usage, saved, bindings, onSelectStep, onOpenTable }: {
-  usage: DataAliasUsage[]
-  /** Whether the script is saved (only a saved script is in scenarios). */
-  saved: boolean
-  bindings: ScriptScenarioBindings
-  onSelectStep: (step: DataAliasStep) => void
-  /** Opens the pool or project live table a scenario binds, in Shared assets. */
-  onOpenTable?: (section: SharedAssetsSection, resourceId: string) => void
-}) {
-  const id = useId()
-  const { catalog } = useDslActionCatalog()
-  const variants = catalog?.actions.find(action => action.type === 'live_table')?.variants || []
-  const operationLabel = (value: string) => variants.find(variant => variant.value === value)?.label || value
-  return <section className="script-data-usage" aria-labelledby={id}>
-    <h3 id={id}>Data this script uses</h3>
-    <p>Most scripts need no table steps: a scenario binding can read, remove or lease a row every iteration, and steps read it as <code>{'{{data.alias.column}}'}</code>. The aliases live in this script; each scenario chooses the table behind them.</p>
-    <ScriptDataUsageStatus saved={saved} bindings={bindings} />
-    <ul className="script-data-aliases">{usage.map(item => (
-      <li key={item.alias} className="script-data-alias">
-        <ScriptDataAliasBody
-          item={item}
-          saved={saved}
-          bindings={bindings}
-          onSelectStep={onSelectStep}
-          onOpenTable={onOpenTable}
-          operationLabel={operationLabel}
-        />
-      </li>
-    ))}</ul>
   </section>
 }
 

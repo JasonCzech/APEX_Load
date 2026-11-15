@@ -82,4 +82,29 @@ describe('RunInputsSummary', () => {
     expect(container.querySelector('h4')?.textContent).toBe('Inputs')
     expect(container.querySelector('h5')?.textContent).toBe('Checkout')
   })
+
+  it('formats live table row selection strategies distinctly from snapshot data pools', async () => {
+    await act(async () => root.render(
+      <RunInputsSummary
+        inputs={{
+          groups: [{
+            name: 'Workers',
+            data: [
+              { alias: 'snapshot_pop', source: 'data_pool', pool_name: 'Customers', strategy: 'pop' },
+              { alias: 'live_pop', source: 'live_table', strategy: 'pop' },
+              { alias: 'project_lease', source: 'project_table', project_table_id: 'tbl-1', strategy: 'lease' },
+              { alias: 'live_next', source: 'live_table', strategy: 'next' },
+              { alias: 'live_manual', source: 'project_table', project_table_id: 'tbl-2', strategy: 'manual' },
+            ],
+          }],
+        }}
+      />,
+    ))
+    const text = container.textContent || ''
+    expect(text).toContain('Each row once')
+    expect(text).toContain('Remove next row')
+    expect(text).toContain('Lease a work item')
+    expect(text).toContain('Read next row')
+    expect(text).toContain('Use explicit script actions')
+  })
 })

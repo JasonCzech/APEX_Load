@@ -757,34 +757,7 @@ func TestLiveTableBindingLimitMatchesTheSharedConstant(t *testing.T) {
 }
 
 func TestLiveTableActionAliasIsCaseInsensitive(t *testing.T) {
-	client, _, identity, err := NewLiveTableSandbox([]LiveTableSandboxSeed{{
-		Alias:   "Orders",
-		Profile: livetable.ProfileNative,
-		Columns: []string{"id"},
-		Rows:    []livetable.Row{{Values: map[string]string{"id": "ord-1"}}},
-	}})
-	if err != nil {
-		t.Fatal(err)
-	}
-	vu := &VUser{
-		ID:                1,
-		Script:            &dsl.Script{Name: "case-alias", Protocol: "http", Actions: []dsl.Action{{Name: "next", Type: "live_table", Params: map[string]any{"alias": "orders", "operation": "next", "result_prefix": "result"}}}},
-		Variables:         map[string]string{},
-		LiveTableClient:   client,
-		LiveTableClientID: identity,
-		LiveTableBindings: []LiveTableBinding{{Alias: "Orders", TableID: "", Strategy: "next", Profile: livetable.ProfileNative, Columns: []string{"id"}}},
-	}
-	// Resolve sandbox table ID created above via client manager listing not needed; reuse NewLiveTableSandbox bindings:
-	_, sandboxBindings, identity, err := NewLiveTableSandbox([]LiveTableSandboxSeed{{
-		Alias:   "Orders",
-		Profile: livetable.ProfileNative,
-		Columns: []string{"id"},
-		Rows:    []livetable.Row{{Values: map[string]string{"id": "ord-1"}}},
-	}})
-	if err != nil {
-		t.Fatal(err)
-	}
-	client, sandboxBindings, identity, err = NewLiveTableSandbox([]LiveTableSandboxSeed{{
+	client, sandboxBindings, identity, err := NewLiveTableSandbox([]LiveTableSandboxSeed{{
 		Alias:   "Orders",
 		Profile: livetable.ProfileNative,
 		Columns: []string{"id"},
@@ -794,7 +767,7 @@ func TestLiveTableActionAliasIsCaseInsensitive(t *testing.T) {
 		t.Fatal(err)
 	}
 	sandboxBindings[0].Strategy = "sequential"
-	vu = &VUser{
+	vu := &VUser{
 		ID:                1,
 		Script:            &dsl.Script{Name: "case-alias", Protocol: "http", Actions: []dsl.Action{{Name: "pop", Type: "live_table", Params: map[string]any{"alias": "orders", "operation": "pop", "result_prefix": "result"}}}},
 		Variables:         map[string]string{},

@@ -631,6 +631,7 @@ type ManagedTest struct {
 	ProjectID             string                            `json:"project_id,omitempty"`
 	FolderID              *string                           `json:"folder_id,omitempty"`
 	DataPools             []storage.ScenarioDataPoolBinding `json:"data_pools,omitempty"`
+	scenarioDataPools     []storage.ScenarioDataPoolBinding
 	Groups                []TestGroup                       `json:"groups"`
 	CapacityAdvisory      *CapacityAdvisory                 `json:"capacity_advisory,omitempty"`
 	RuntimeSettingsReview *RuntimeSettingsReview            `json:"runtime_settings_review,omitempty"`
@@ -1017,8 +1018,9 @@ type TestGroup struct {
 	TransactionResponseTimeSLAMs *float64 `json:"transaction_response_time_sla_ms,omitempty"`
 	// ParameterOverrides is the merged sparse override set applied to this
 	// group's script when the run was created (scenario, then plan entry, then
-	// request), kept as run evidence.
-	ParameterOverrides map[string]dsl.ParameterPatch `json:"parameter_overrides,omitempty"`
+	// request), kept internally for run persistence and ParameterOverrideSources
+	// maintenance without exposing raw parameter values in TestGroup JSON.
+	ParameterOverrides map[string]dsl.ParameterPatch `json:"-"`
 	// ParameterOverrideSources records, per parameter and JSON field, the layer
 	// that set the effective value: scenario | plan_entry | run.
 	ParameterOverrideSources map[string]map[string]string `json:"parameter_override_sources,omitempty"`
@@ -1090,11 +1092,12 @@ type GeneratorShardSummary struct {
 	ShardOrdinal  uint32              `json:"shard_ordinal,omitempty"`
 	ShardCount    uint32              `json:"shard_count,omitempty"`
 	VUserIDOffset uint64              `json:"vuser_id_offset,omitempty"`
-	// ParameterOffset and ParameterPopulation are this shard's range of dense
-	// logical VUser ordinals (engine.ParameterAllocation). They are fixed at
-	// placement and resent unchanged when the shard is scaled or moved.
+	// ParameterOffset, ParameterSpan, and ParameterPopulation are this shard's
+	// range of dense logical VUser ordinals (engine.ParameterAllocation). They
+	// are fixed at placement and resent unchanged when the shard is scaled or moved.
 	ParameterOffset     uint32 `json:"parameter_offset,omitempty"`
 	ParameterPopulation uint32 `json:"parameter_population,omitempty"`
+	ParameterSpan       uint32 `json:"parameter_span,omitempty"`
 }
 
 // JavaVMShardOutcome is a generator's value-free shared-JVM outcome: "shared"
@@ -2510,8 +2513,11 @@ type CreateTestRequest struct {
 	TrafficProfile   *TrafficProfile              `json:"traffic_profile,omitempty"`
 	// JointEvidence chooses the run's joint evidence v4 projection.
 	JointEvidence *engine.JointProjection           `json:"joint_evidence,omitempty"`
-	Groups        []CreateGroupEntry                `json:"groups,omitempty"`
-	DataPools     []storage.ScenarioDataPoolBinding `json:"data_pools,omitempty"`
+	Groups []CreateGroupEntry `json:"groups,omitempty"`
+	// DataPools, when non-nil (including an empty array []), supplies the
+	// complete data-pool binding list for the run, replacing any bindings
+	// inherited from scenario_id. Omit or pass null to inherit scenario bindings.
+	DataPools []storage.ScenarioDataPoolBinding `json:"data_pools,omitempty"`
 	// Single-script shorthand (backwards compatible)
 	ScriptID string `json:"script_id,omitempty"`
 	VUsers   int    `json:"vusers,omitempty"`

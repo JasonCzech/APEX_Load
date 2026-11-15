@@ -1,7 +1,6 @@
 package api
 
 import (
-	"context"
 	"errors"
 	"fmt"
 	"reflect"
@@ -121,7 +120,7 @@ func applyGroupParameterOverrides(index int, groupName string, group CreateGroup
 			index, layerLabel, issue.Message,
 		)
 	}
-	if err := rejectCredentialShapedParameterEditsFrom(script.Parameters, result.Parameters, "parameter overrides"); err != nil {
+	if err := rejectProtectedParameterOverrideEdits(script, script.Parameters, result.Parameters, "parameter overrides"); err != nil {
 		return groupParameterOverrideOutcome{}, fmt.Errorf("group[%d]: %w", index, err)
 	}
 	return groupParameterOverrideOutcome{
@@ -287,13 +286,14 @@ func validatePatchedParametersWithProbe(baseScript *dsl.Script, baselineParams, 
 
 // validateGroupParameterOverridesForSave checks one group's own overrides
 // against its script. Errors block the save; warnings are returned.
-func validateGroupParameterOverridesForSave(index int, groupName string, script *dsl.Script, overrides map[string]dsl.ParameterPatch, bindingAliases []string) (warnings []EffectiveInputsIssue, err error) {
+func collectGroupParameterOverrideIssues(index int, groupName, scriptID string, script *dsl.Script, overrides map[string]dsl.ParameterPatch, bindingAliases []string) ([]EffectiveInputsIssue, error) {
 	if len(overrides) == 0 || script == nil {
 		return nil, nil
 	}
 	res, err := evaluateGroupInputs(evaluateGroupInputsSpec{
 		GroupIndex:     index,
 		GroupName:      groupName,
+		ScriptID:       scriptID,
 		Script:         script,
 		Layers:         []dsl.ParameterPatchLayer{{Name: parameterPatchLayerScenario, Patches: overrides}},
 		BindingAliases: bindingAliases,
@@ -302,11 +302,23 @@ func validateGroupParameterOverridesForSave(index int, groupName string, script 
 	if err != nil {
 		return nil, fmt.Errorf("group[%d]: parameter override is invalid: %w", index, err)
 	}
+	issues := make([]EffectiveInputsIssue, 0, len(res.Issues))
 	for _, issue := range res.Issues {
+		if issue.Severity == effectiveInputsSeverityWarning && issue.Code == dsl.ParameterPatchUnknownParameter {
+			issue.Message = fmt.Sprintf("Override for %q is not applied: the script no longer defines that parameter.", issue.Parameter)
+		}
+		issues = append(issues, issue)
+	}
+	return issues, nil
+}
+
+func validateGroupParameterOverridesForSave(index int, groupName string, script *dsl.Script, overrides map[string]dsl.ParameterPatch, bindingAliases []string) (warnings []EffectiveInputsIssue, err error) {
+	issues, err := collectGroupParameterOverrideIssues(index, groupName, "", script, overrides, bindingAliases)
+	if err != nil {
+		return nil, err
+	}
+	for _, issue := range issues {
 		if issue.Severity == effectiveInputsSeverityWarning {
-			if issue.Code == dsl.ParameterPatchUnknownParameter {
-				issue.Message = fmt.Sprintf("Override for %q is not applied: the script no longer defines that parameter.", issue.Parameter)
-			}
 			warnings = append(warnings, issue)
 			continue
 		}
@@ -471,81 +483,6 @@ func validateBoundParameterColumns(parameters []dsl.Parameter, bindings []storag
 	return nil
 }
 
-// boundColumnsForBinding returns the columns a binding supplies when they
-// are known without reading rows: a read-only pool's Columns plus Schema
-// keys; a run-scoped live table's declared columns (plus the pool's unless
-// seed_policy is "empty"; unknown for "original_seed"); a project table's
-// configured columns.
-func boundColumnsForBinding(poolStore dataPoolPersistence, projectID string, binding storage.ScenarioDataPoolBinding) ([]string, bool) {
-	seen := make(map[string]bool)
-	var cols []string
-
-	mergePoolCols := func(poolID string) {
-		id := strings.TrimSpace(poolID)
-		if poolStore == nil || id == "" {
-			return
-		}
-		pool, err := poolStore.GetDataPool(id)
-		if err != nil || pool == nil {
-			return
-		}
-		cols = appendUniqueColumns(cols, seen, pool.Columns...)
-		if len(pool.Schema) > 0 {
-			schemaKeys := make([]string, 0, len(pool.Schema))
-			for key := range pool.Schema {
-				schemaKeys = append(schemaKeys, key)
-			}
-			sort.Strings(schemaKeys)
-			cols = appendUniqueColumns(cols, seen, schemaKeys...)
-		}
-	}
-
-	if binding.Scope == "project" {
-		if poolStore == nil || strings.TrimSpace(binding.ProjectTableID) == "" {
-			return nil, false
-		}
-		projectStore, ok := poolStore.(storage.ProjectLiveTableStore)
-		if !ok {
-			return nil, false
-		}
-		ctx, cancel := context.WithTimeout(context.Background(), projectLiveTableServiceTimeout)
-		defer cancel()
-		def, err := projectStore.GetProjectLiveTable(ctx, normalizeProjectID(projectID), strings.TrimSpace(binding.ProjectTableID))
-		if err != nil || def == nil {
-			return nil, false
-		}
-		cols = appendUniqueColumns(cols, seen, def.Config.Columns...)
-		if len(cols) == 0 {
-			return nil, false
-		}
-		return cols, true
-	}
-
-	if binding.AccessMode == "live" {
-		if binding.LiveOptions != nil {
-			cols = appendUniqueColumns(cols, seen, binding.LiveOptions.Columns...)
-		}
-		switch {
-		case liveTableBindingUsesFrozenSeed(binding):
-			// Unknown from metadata alone unless declared columns are set on live_options.
-		case liveTableBindingHasNoPool(binding):
-			// Empty seed never inherits columns from a pool.
-		default:
-			mergePoolCols(binding.PoolID)
-		}
-		if len(cols) == 0 {
-			return nil, false
-		}
-		return cols, true
-	}
-
-	mergePoolCols(binding.PoolID)
-	if len(cols) == 0 {
-		return nil, false
-	}
-	return cols, true
-}
-
 // exactDataPoolColumns reads the pool's active rows and returns the union of
 // their keys (the columns a run would get). known is false when the pool has
 // no active rows or cannot be read.
@@ -619,6 +556,7 @@ func checkScenarioBindingReplacement(poolStore dataPoolPersistence, projectID, g
 		script,
 		parameters,
 		layered,
+		nil,
 		nil,
 		false,
 		false,
@@ -708,6 +646,43 @@ func (tr *TestRunner) planEntryParameterOverrideError(entry storage.ExecutionPla
 			}
 			return fmt.Errorf("entry parameter_overrides for group %q: %s", target.name, issue.Message)
 		}
+	}
+	return nil
+}
+
+func isLiveDataBinding(b storage.ScenarioDataPoolBinding) bool {
+	return strings.EqualFold(strings.TrimSpace(b.AccessMode), "live") ||
+		strings.EqualFold(strings.TrimSpace(b.Scope), "project") ||
+		strings.TrimSpace(b.ProjectTableID) != ""
+}
+
+// validateBoundForEachSources rejects live table bindings for data sources
+// iterated by a control_loop for_each block: for_each iterates static rows
+// rather than dynamic live-table queues.
+func validateBoundForEachSources(script *dsl.Script, bindings []storage.ScenarioDataPoolBinding) error {
+	if script == nil || len(bindings) == 0 {
+		return nil
+	}
+	sources := dsl.ScriptForEachSources(script)
+	if len(sources) == 0 {
+		return nil
+	}
+	byAlias := make(map[string]storage.ScenarioDataPoolBinding, len(bindings))
+	for _, binding := range bindings {
+		alias := strings.ToLower(strings.TrimSpace(binding.Alias))
+		if alias != "" {
+			byAlias[alias] = binding
+		}
+	}
+	for _, src := range sources {
+		binding, ok := byAlias[strings.ToLower(strings.TrimSpace(src))]
+		if !ok || !isLiveDataBinding(binding) {
+			continue
+		}
+		return fmt.Errorf(
+			"for_each loop reads %q as a static data source, but the data binding %q is a live table; bind a read-only data pool or read the table with live_table steps or {{data.%s.<column>}}",
+			src, binding.Alias, binding.Alias,
+		)
 	}
 	return nil
 }

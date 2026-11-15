@@ -204,34 +204,58 @@ describe('ParameterDataEditor', () => {
   })
 
   it('virtualizes large datasets and scrolls to the requested row with Go to row', async () => {
-    const rows = Array.from({ length: 80 }, (_, idx) => [`user-${idx + 1}`])
-    act(() => root.render(
-      <ParameterDataEditor
-        {...editorProps({
-          parsed: { columns: ['username'], rows },
-          summary: { rows: 80, columns: 1 },
-        })}
-      />,
-    ))
-
-    expect(container.querySelector('table.data-grid-table')?.getAttribute('data-table-pagination')).toBe('off')
-    expect(container.querySelector('input[aria-label="Row 75, username for users"]')).toBeNull()
-
-    const scrollEl = container.querySelector('.data-grid-scroll') as HTMLDivElement
-    Object.defineProperty(scrollEl, 'clientHeight', { value: 440, configurable: true })
-    Object.defineProperty(scrollEl, 'scrollHeight', { value: 80 * 34, configurable: true })
-
-    const jumpInput = container.querySelector('input[aria-label="Go to row for users"]') as HTMLInputElement
-    const goButton = Array.from(container.querySelectorAll('button')).find(button => button.textContent?.trim() === 'Go') as HTMLButtonElement
-    act(() => {
-      setInputValue(jumpInput, '75')
+    const offsetWidthDesc = Object.getOwnPropertyDescriptor(HTMLElement.prototype, 'offsetWidth')
+    const offsetHeightDesc = Object.getOwnPropertyDescriptor(HTMLElement.prototype, 'offsetHeight')
+    const clientHeightDesc = Object.getOwnPropertyDescriptor(HTMLElement.prototype, 'clientHeight')
+    const scrollHeightDesc = Object.getOwnPropertyDescriptor(HTMLElement.prototype, 'scrollHeight')
+    const scrollToDesc = Object.getOwnPropertyDescriptor(HTMLElement.prototype, 'scrollTo')
+    Object.defineProperty(HTMLElement.prototype, 'offsetWidth', { value: 800, configurable: true })
+    Object.defineProperty(HTMLElement.prototype, 'offsetHeight', { value: 440, configurable: true })
+    Object.defineProperty(HTMLElement.prototype, 'clientHeight', { value: 440, configurable: true })
+    Object.defineProperty(HTMLElement.prototype, 'scrollHeight', { value: 80 * 34, configurable: true })
+    Object.defineProperty(HTMLElement.prototype, 'scrollTo', {
+      value(this: HTMLElement, options?: ScrollToOptions | number, y?: number) {
+        this.scrollTop = typeof options === 'number' ? (y ?? 0) : (options?.top ?? 0)
+        this.dispatchEvent(new Event('scroll'))
+      },
+      configurable: true,
     })
-    await act(async () => {
-      goButton.click()
-    })
+    try {
+      const rows = Array.from({ length: 80 }, (_, idx) => [`user-${idx + 1}`])
+      act(() => root.render(
+        <ParameterDataEditor
+          {...editorProps({
+            parsed: { columns: ['username'], rows },
+            summary: { rows: 80, columns: 1 },
+          })}
+        />,
+      ))
 
-    const targetCell = container.querySelector('input[aria-label="Row 75, username for users"]') as HTMLInputElement | null
-    expect(targetCell?.value).toBe('user-75')
+      expect(container.querySelector('table.data-grid-table')?.getAttribute('data-table-pagination')).toBe('off')
+      expect(container.querySelector('input[aria-label="Row 75, username for users"]')).toBeNull()
+
+      const jumpInput = container.querySelector('input[aria-label="Go to row for users"]') as HTMLInputElement
+      const goButton = Array.from(container.querySelectorAll('button')).find(button => button.textContent?.trim() === 'Go') as HTMLButtonElement
+      act(() => {
+        setInputValue(jumpInput, '75')
+      })
+      await act(async () => {
+        goButton.click()
+      })
+
+      const targetCell = container.querySelector('input[aria-label="Row 75, username for users"]') as HTMLInputElement | null
+      expect(targetCell?.value).toBe('user-75')
+    } finally {
+      const restore = (prop: string, desc: PropertyDescriptor | undefined) => {
+        if (desc) Object.defineProperty(HTMLElement.prototype, prop, desc)
+        else delete (HTMLElement.prototype as unknown as Record<string, unknown>)[prop]
+      }
+      restore('offsetWidth', offsetWidthDesc)
+      restore('offsetHeight', offsetHeightDesc)
+      restore('clientHeight', clientHeightDesc)
+      restore('scrollHeight', scrollHeightDesc)
+      restore('scrollTo', scrollToDesc)
+    }
   })
 
   it('masks sensitive columns until revealed and blocks raw editing while masked', () => {
@@ -265,7 +289,7 @@ describe('ParameterDataEditor', () => {
     expect(container.querySelector('textarea[aria-label="Raw data for users"]')).toBeNull()
   })
 
-  it('delegates raw draft state when controlled and clears it on review or discard', () => {
+  it('keeps controlled raw drafts until applied or explicitly discarded', () => {
     const onRawDraftChange = vi.fn()
     const onUpdateDataSource = vi.fn()
     const baseSource = { name: 'users', type: 'csv' as const, strategy: 'sequential' as const, first_row_header: true, inline_data: 'username\nalice' }
@@ -297,18 +321,44 @@ describe('ParameterDataEditor', () => {
         rawDraft={{ base: 'username\nalice', value: 'username\nalice\nbob' }}
       />,
     ))
-    const discard = Array.from(container.querySelectorAll('button')).find(button => button.textContent?.trim() === 'Discard raw changes') as HTMLButtonElement
-    act(() => {
-      discard.click()
-    })
-    expect(onRawDraftChange).toHaveBeenLastCalledWith(null)
+    onRawDraftChange.mockClear()
 
     const review = Array.from(container.querySelectorAll('button')).find(button => button.textContent?.trim() === 'Review raw changes') as HTMLButtonElement
     act(() => {
       review.click()
     })
     expect(onUpdateDataSource).toHaveBeenCalledWith(0, 'inline_data', 'username\nalice\nbob', true)
+    expect(onRawDraftChange).not.toHaveBeenCalled()
+
+    const discard = Array.from(container.querySelectorAll('button')).find(button => button.textContent?.trim() === 'Discard raw changes') as HTMLButtonElement
+    act(() => {
+      discard.click()
+    })
     expect(onRawDraftChange).toHaveBeenLastCalledWith(null)
+  })
+
+  it('shows a block-paste hint when editable and keeps single-column comma text intact on non-comma datasets', async () => {
+    const onPasteDataCells = vi.fn().mockResolvedValue(true)
+    const datProps = editorProps({
+      parsed: { columns: ['name', 'city'], rows: [['alice', 'nyc'], ['bob', 'lax']] },
+      summary: { rows: 2, columns: 2 },
+      source: { name: 'users', type: 'dat', delimiter: 'tab', strategy: 'sequential', first_row_header: true, inline_data: 'name\tcity\nalice\tnyc\nbob\tlax' },
+      onPasteDataCells,
+    })
+    act(() => root.render(<ParameterDataEditor {...datProps} />))
+    expect(container.textContent).toContain('Paste a spreadsheet block into any cell to fill right and down.')
+
+    const firstCell = container.querySelector('input[aria-label="Row 1, name for users"]') as HTMLInputElement
+    await act(async () => {
+      pasteClipboard(firstCell, 'Smith, John\n\nDoe, Jane')
+    })
+    expect(onPasteDataCells).toHaveBeenCalledWith(0, {
+      changes: [
+        { row: expect.objectContaining({ id: '0' }), rowIndex: 0, column: '0', columnIndex: 0, value: 'Smith, John' },
+        { row: expect.objectContaining({ id: '1' }), rowIndex: 1, column: '0', columnIndex: 0, value: '' },
+      ],
+      added: [{ '0': 'Doe, Jane' }],
+    })
   })
 
   it('shows a dataset without edit controls when read-only', () => {
@@ -321,6 +371,7 @@ describe('ParameterDataEditor', () => {
     })
 
     act(() => root.render(<ParameterDataEditor {...props} />))
+    expect(container.textContent).not.toContain('Paste a spreadsheet block into any cell to fill right and down.')
     expect(container.querySelector('tbody input.data-grid-input')).toBeNull()
     expect(container.querySelector('tbody')?.textContent).toContain('alice')
     expect(Array.from(container.querySelectorAll('button')).map(b => b.textContent?.trim())).not.toContain('+ Row')

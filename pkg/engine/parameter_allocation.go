@@ -125,22 +125,51 @@ func newAllocatedParameterRuntime(params []dsl.Parameter, d *DataProvider, id in
 }
 
 func (pr *ParameterRuntime) inheritAllocatedParameterState(parent *ParameterRuntime) {
+	_ = pr.inheritAllocatedParameterStateMask(parent)
+}
+
+func (pr *ParameterRuntime) inheritAllocatedParameterStateMask(parent *ParameterRuntime) map[string]bool {
 	if pr == nil || parent == nil || parent.allocation == nil {
-		return
+		return nil
 	}
 	allocation := *parent.allocation
 	pr.allocation = &allocation
+	var directOrLinked func(name string, param dsl.Parameter, seen map[string]bool) bool
+	directOrLinked = func(name string, param dsl.Parameter, seen map[string]bool) bool {
+		if dsl.AllocatesUniqueRows(param) || param.ValueForEachVUser || param.BlockSize > 0 || dsl.CanonicalParameterType(param.Type) == "vuser_id" {
+			return true
+		}
+		if !hasSameLineReference(param) {
+			return false
+		}
+		if seen == nil {
+			seen = make(map[string]bool)
+		}
+		if seen[name] {
+			return false
+		}
+		seen[name] = true
+		masterName, master, _, ok := parent.findParameter(param.SameLineAs)
+		if !ok {
+			return false
+		}
+		return directOrLinked(masterName, master, seen)
+	}
+	var inherited map[string]bool
 	for name, param := range parent.params {
-		if !dsl.AllocatesUniqueRows(param) {
+		if !directOrLinked(name, param, nil) {
 			continue
 		}
 		pr.params[name] = param
+		if inherited == nil {
+			inherited = make(map[string]bool, len(parent.params))
+		}
+		inherited[name] = true
 		if state := parent.states[name]; state != nil {
-			copy := *state
-			copy.values = append([]string(nil), state.values...)
-			pr.states[name] = &copy
+			pr.states[name] = cloneParameterStateWithOwnRNG(state, pr.states[name])
 		}
 	}
+	return inherited
 }
 
 // Isolated parallel branches do not share a mutable each-occurrence cursor.

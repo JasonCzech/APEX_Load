@@ -443,6 +443,20 @@ describe('describeTemplateReference', () => {
     expect(describeTemplateReference('data.users.missing', headeredModel).status).toBe('unknown')
   })
 
+  it('matches data source names case-insensitively when checking columns', () => {
+    const casedDoc = `{
+      "name": "demo",
+      "protocol": "http",
+      "data_sources": [
+        { "name": "Users", "type": "csv", "first_row_header": true, "columns": [], "inline_data": "email,name\\na@b.test,A" }
+      ],
+      "actions": []
+    }`
+    const casedModel = readScriptReferenceModel(stateFor(casedDoc))
+    expect(describeTemplateReference('data.users.email', casedModel).status).toBe('known')
+    expect(describeTemplateReference('data.USERS.missing', casedModel).status).toBe('unknown')
+  })
+
   it('treats runtime/env/secret/fn references as informational, not errors', () => {
     expect(describeTemplateReference('var.csrf', model).status).toBe('info')
     expect(describeTemplateReference('secret.token', model).status).toBe('info')

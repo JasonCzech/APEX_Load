@@ -18,7 +18,7 @@ export interface DataPoolsState {
 const CACHE_TTL_MS = 30_000
 const EMPTY_POOLS: SharedDataPool[] = []
 
-const cache = new Map<string, { pools: SharedDataPool[]; at: number }>()
+const cache = new Map<string, { pools: SharedDataPool[]; at: number; stale?: boolean }>()
 const errors = new Map<string, string>()
 const pending = new Map<string, Promise<SharedDataPool[]>>()
 const listeners = new Map<string, Set<() => void>>()
@@ -28,10 +28,14 @@ function notify(projectId: string) {
   listeners.get(projectId)?.forEach(listener => listener())
 }
 
-/** Clears the cached data pools for a project and notifies active subscribers to reload. */
+/** Marks the cached data pools for a project stale and notifies active subscribers to reload. */
 export function invalidateDataPools(projectId: string) {
   if (!projectId) return
-  cache.delete(projectId)
+  const existing = cache.get(projectId)
+  if (existing) {
+    // Keep the existing list visible while reloading, or if the reload fails.
+    cache.set(projectId, { pools: existing.pools, at: 0, stale: true })
+  }
   errors.delete(projectId)
   pending.delete(projectId)
   generation.set(projectId, (generation.get(projectId) ?? 0) + 1)
@@ -116,7 +120,7 @@ export function useDataPools(projectId: string | undefined): DataPoolsState {
   const cached = projectId ? cache.get(projectId) : undefined
   const error = projectId ? (errors.get(projectId) ?? '') : ''
   const inFlight = Boolean(projectId && pending.has(projectId))
-  const isFresh = Boolean(cached && Date.now() - cached.at < CACHE_TTL_MS)
+  const isFresh = Boolean(cached && !cached.stale && Date.now() - cached.at < CACHE_TTL_MS)
   const gen = projectId ? (generation.get(projectId) ?? 0) : 0
 
   useEffect(() => {

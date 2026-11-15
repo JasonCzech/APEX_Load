@@ -48,15 +48,19 @@ func (s *Server) validateImportFileAssetStorageRef(projectID, storageRef string)
 	return nil
 }
 
+func isTrustedImportPlaceholderFileDataSource(ds dsl.DataSource) bool {
+	return strings.EqualFold(strings.TrimSpace(ds.Type), "file") &&
+		strings.TrimSpace(ds.Path) == "" &&
+		strings.TrimSpace(ds.StorageRef) == "" &&
+		(strings.TrimSpace(ds.InlineData) == "" || requestimport.IsImportFilePlaceholder(ds.InlineData))
+}
+
 func scriptHasPlaceholderImportFileDataSource(script *dsl.Script) bool {
 	if script == nil {
 		return false
 	}
 	for _, baseDS := range script.DataSources {
-		if strings.EqualFold(strings.TrimSpace(baseDS.Type), "file") &&
-			strings.TrimSpace(baseDS.Path) == "" &&
-			strings.TrimSpace(baseDS.StorageRef) == "" &&
-			(strings.TrimSpace(baseDS.InlineData) == "" || requestimport.IsImportFilePlaceholder(baseDS.InlineData)) {
+		if isTrustedImportPlaceholderFileDataSource(baseDS) {
 			return true
 		}
 	}
@@ -71,14 +75,32 @@ func (s *Server) prepareImportDraftFileAssetAttestation(
 	submitted, trusted *dsl.Script,
 	fallbackProjectID ...string,
 ) (*dsl.Script, map[int]dsl.DataSource, error) {
-	if submitted == nil || trusted == nil {
+	if submitted == nil || trusted == nil || len(submitted.DataSources) == 0 {
 		return submitted, nil, nil
 	}
-	if len(submitted.DataSources) != len(trusted.DataSources) {
-		if scriptHasPlaceholderImportFileDataSource(trusted) {
+	placeholdersByKey := make(map[string]int, len(trusted.DataSources))
+	for i, baseDS := range trusted.DataSources {
+		if !isTrustedImportPlaceholderFileDataSource(baseDS) {
+			continue
+		}
+		key := strings.ToLower(strings.TrimSpace(baseDS.Name))
+		if key == "" {
+			continue
+		}
+		if _, dup := placeholdersByKey[key]; dup {
 			return nil, nil, errImportDraftAttestationInvalid
 		}
+		placeholdersByKey[key] = i
+	}
+	if len(placeholdersByKey) == 0 {
 		return submitted, nil, nil
+	}
+	subCountByPlaceholderKey := make(map[string]int, len(placeholdersByKey))
+	for _, subDS := range submitted.DataSources {
+		key := strings.ToLower(strings.TrimSpace(subDS.Name))
+		if _, isPlaceholder := placeholdersByKey[key]; isPlaceholder {
+			subCountByPlaceholderKey[key]++
+		}
 	}
 	fallback := ""
 	if len(fallbackProjectID) > 0 {
@@ -86,26 +108,27 @@ func (s *Server) prepareImportDraftFileAssetAttestation(
 	}
 	var projectID string
 	var bound map[int]dsl.DataSource
-	for i := range trusted.DataSources {
-		baseDS := trusted.DataSources[i]
-		subDS := submitted.DataSources[i]
-		if reflect.DeepEqual(subDS, baseDS) {
+	var swapIndices map[int]int
+	for subIdx, subDS := range submitted.DataSources {
+		key := strings.ToLower(strings.TrimSpace(subDS.Name))
+		trustedIdx, isPlaceholder := placeholdersByKey[key]
+		if !isPlaceholder {
 			continue
 		}
-		if !strings.EqualFold(strings.TrimSpace(baseDS.Type), "file") ||
-			strings.TrimSpace(baseDS.Path) != "" ||
-			strings.TrimSpace(baseDS.StorageRef) != "" ||
-			(strings.TrimSpace(baseDS.InlineData) != "" && !requestimport.IsImportFilePlaceholder(baseDS.InlineData)) {
+		baseDS := trusted.DataSources[trustedIdx]
+		if reflect.DeepEqual(subDS, baseDS) || strings.TrimSpace(subDS.StorageRef) == "" {
+			continue
+		}
+		if subCountByPlaceholderKey[key] > 1 {
 			return nil, nil, errImportDraftAttestationInvalid
 		}
 		if !strings.EqualFold(strings.TrimSpace(subDS.Type), "file") ||
-			subDS.Name != baseDS.Name ||
+			!strings.EqualFold(strings.TrimSpace(subDS.Name), strings.TrimSpace(baseDS.Name)) ||
 			strings.TrimSpace(subDS.Path) != "" ||
 			strings.TrimSpace(subDS.StagedAsset) != "" ||
 			subDS.StagedAsset != baseDS.StagedAsset ||
 			strings.TrimSpace(subDS.InlineData) != "" ||
 			strings.TrimSpace(subDS.Encoding) != "" ||
-			strings.TrimSpace(subDS.StorageRef) == "" ||
 			subDS.Delimiter != baseDS.Delimiter ||
 			subDS.FirstRowHeader != baseDS.FirstRowHeader ||
 			!reflect.DeepEqual(subDS.Columns, baseDS.Columns) ||
@@ -129,6 +152,10 @@ func (s *Server) prepareImportDraftFileAssetAttestation(
 		}
 		if bound == nil {
 			bound = make(map[int]dsl.DataSource)
+			swapIndices = make(map[int]int)
+		}
+		if _, alreadyBound := bound[trustedIdx]; alreadyBound {
+			return nil, nil, errImportDraftAttestationInvalid
 		}
 		nextDS := baseDS
 		nextDS.Type = "file"
@@ -138,7 +165,8 @@ func (s *Server) prepareImportDraftFileAssetAttestation(
 		nextDS.InlineData = ""
 		nextDS.Encoding = ""
 		nextDS.Strategy = subDS.Strategy
-		bound[i] = nextDS
+		bound[trustedIdx] = nextDS
+		swapIndices[subIdx] = trustedIdx
 	}
 	if len(bound) == 0 {
 		return submitted, nil, nil
@@ -147,8 +175,8 @@ func (s *Server) prepareImportDraftFileAssetAttestation(
 	if candidate == nil {
 		return nil, nil, errImportDraftAttestationInvalid
 	}
-	for i := range bound {
-		candidate.DataSources[i] = trusted.DataSources[i]
+	for subIdx, trustedIdx := range swapIndices {
+		candidate.DataSources[subIdx] = trusted.DataSources[trustedIdx]
 	}
 	return candidate, bound, nil
 }

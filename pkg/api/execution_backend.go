@@ -367,7 +367,7 @@ func buildRunArchiveProvenance(tr *TestRunner, test *ManagedTest) RunArchiveProv
 		tr.mu.RUnlock()
 		snapshot = copied
 	}
-	provenance = buildRunArchiveProvenanceFromSnapshot(snapshot)
+	provenance = buildRunArchiveProvenanceFromSnapshotWithoutInputs(snapshot)
 	provenance.ExecutionGeneration = snapshot.executionGeneration
 	if provenance.ExecutionGeneration == 0 {
 		// Retained-source recovery builds an archive from a detached durable
@@ -400,6 +400,8 @@ func buildRunArchiveProvenance(tr *TestRunner, test *ManagedTest) RunArchiveProv
 	provenance.ProjectLiveTables = tr.projectLiveTableArchiveSummaries(snapshot.ID)
 	if inputs := tr.boundRunInputsSnapshotFromTest(snapshot); inputs != nil {
 		provenance.Inputs = inputs
+	} else if snapshot.initialArchiveProvenance != nil && snapshot.initialArchiveProvenance.Inputs != nil {
+		provenance.Inputs = maskRunInputsSnapshot(snapshot.initialArchiveProvenance.Inputs)
 	}
 	return provenance
 }
@@ -409,6 +411,14 @@ func buildRunArchiveProvenance(tr *TestRunner, test *ManagedTest) RunArchiveProv
 // is safe at the locked Start admission boundary. Inventory observed later is
 // retained in refreshed provenance rather than invented at admission.
 func buildRunArchiveProvenanceFromSnapshot(snapshot *ManagedTest) RunArchiveProvenance {
+	return buildRunArchiveProvenanceFromSnapshotWithInputs(snapshot, true)
+}
+
+func buildRunArchiveProvenanceFromSnapshotWithoutInputs(snapshot *ManagedTest) RunArchiveProvenance {
+	return buildRunArchiveProvenanceFromSnapshotWithInputs(snapshot, false)
+}
+
+func buildRunArchiveProvenanceFromSnapshotWithInputs(snapshot *ManagedTest, includeInputs bool) RunArchiveProvenance {
 	provenance := RunArchiveProvenance{}
 	if snapshot == nil {
 		return provenance
@@ -448,10 +458,12 @@ func buildRunArchiveProvenanceFromSnapshot(snapshot *ManagedTest) RunArchiveProv
 	provenance.DynatraceCapture = cloneDynatraceCaptureConfig(snapshot.DynatraceCapture)
 	provenance.RuntimeSettingsReview = cloneRuntimeSettingsReview(snapshot.RuntimeSettingsReview)
 	provenance.Groups = maskTestGroupsRuntimeSettings(snapshot.Groups)
-	if inputs := runInputsSnapshotFromSnapshot(snapshot); inputs != nil {
-		provenance.Inputs = inputs
-	} else if snapshot.initialArchiveProvenance != nil && snapshot.initialArchiveProvenance.Inputs != nil {
-		provenance.Inputs = maskRunInputsSnapshot(snapshot.initialArchiveProvenance.Inputs)
+	if includeInputs {
+		if inputs := runInputsSnapshotFromSnapshot(snapshot); inputs != nil {
+			provenance.Inputs = inputs
+		} else if snapshot.initialArchiveProvenance != nil && snapshot.initialArchiveProvenance.Inputs != nil {
+			provenance.Inputs = maskRunInputsSnapshot(snapshot.initialArchiveProvenance.Inputs)
+		}
 	}
 	captureBaselineComparisonMetadata(&provenance, snapshot)
 	provenance.BaselinePinned = snapshot.BaselinePinned

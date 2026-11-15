@@ -5,14 +5,13 @@ import type { DataPoolImportResult } from '../hooks/api/useScriptApi'
 import { getErrorMessage } from '../utils/errorUtils'
 import ImportDropzone from './ImportDropzone'
 import { describeWorking } from './dropIngestFeedback'
-import { DATA_TABLE_CHOICES, SNAPSHOT_STRATEGY_CHOICES, aliasForPool, bindingColumns, bindingForNeed, dataBindingMismatches, dataPoolColumnNames, dataTableChoice, isUntouchedDataBinding, liveBindingSummary, scenarioDataNeeds, scenarioDataRequirements, snapshotStrategyChoice, tableChoicePatch, touchedDataBindingErrors, type DataTableChoice, type ScenarioDataNeed } from './scenarioDataBindingModel'
-import { useDslActionCatalog } from './dslActionCatalog'
+import { DATA_TABLE_CHOICES, SNAPSHOT_STRATEGY_CHOICES, aliasForPool, bindingColumns, dataBindingMismatches, dataPoolColumnNames, dataTableChoice, isUntouchedDataBinding, liveBindingSummary, scenarioDataNeeds, scenarioDataRequirements, snapshotStrategyChoice, tableChoicePatch, touchedDataBindingErrors, type DataTableChoice } from './scenarioDataBindingModel'
 import { useProjectLiveTables } from './useProjectLiveTables'
 import DataRowGrid from './ux/DataRowGrid'
 import EmptyState from './ux/EmptyState'
+import LoadingState from './ux/LoadingState'
 import { orderedGridColumns } from './ux/dataRowGridModel'
 import SharedAssetsDialog from './SharedAssetsDialog'
-import ScenarioScriptData from './ScenarioScriptData'
 import LiveTableBindingOptions from './LiveTableBindingOptions'
 import ProjectLiveTableBinding from './ProjectLiveTableBinding'
 
@@ -82,47 +81,20 @@ function PoolPreview({ binding, required, canManage, canEditPool, poolColumns, p
     </>}
   </details>
 }
-/** What each alias the scripts need is, and whether a binding supplies it. */
-function DataNeeds({ needs, bindings, onBind }: { needs: ScenarioDataNeed[]; bindings: ScenarioDataPoolBinding[]; onBind: (need: ScenarioDataNeed) => void }) {
-  const { catalog } = useDslActionCatalog()
-  const variants = catalog?.actions.find(action => action.type === 'live_table')?.variants || []
-  const operation = (value: string) => variants.find(variant => variant.value === value)?.label || value
-  return <section className="scenario-data-needs" aria-label="Data the scripts need">
-    <h4>Data the scripts need</h4>
-    <ul>{needs.map(need => {
-      const binding = bindings.find(candidate => candidate.alias === need.alias)
-      const steps = [...need.operations, ...need.nativeOperations.filter(value => !need.operations.includes(value))]
-      return <li key={need.alias}>
-        <div className="scenario-data-need-head">
-          <code>{need.alias}</code>
-          <span>{binding ? `Bound: ${DATA_TABLE_CHOICES.find(choice => choice.value === dataTableChoice(binding))!.label.toLowerCase()}` : 'Not bound'}</span>
-          {!binding && <button type="button" className="btn btn-sm btn-secondary" aria-label={`Bind ${need.alias}`} onClick={() => onBind(need)}>Bind</button>}
-        </div>
-        <small>
-          Used by {need.scripts.join(', ')}
-          {need.columns.length > 0 && <> · columns {need.columns.join(', ')}</>}
-          {steps.length > 0 && <> · table steps: {steps.map(operation).join(', ')}</>}
-          {need.readsEachIteration && <> · reads a row each iteration</>}
-        </small>
-      </li>
-    })}</ul>
-  </section>
-}
-
 const DEFAULT_TABLE_CHOICES: DataTableChoice[] = ['snapshot', 'run', 'project']
-const DEFAULT_EMPTY_TEXT = 'No data bindings. Scripts use their own data sources unless a binding supplies the alias they reference.'
+const DEFAULT_EMPTY_TEXT = 'No data bindings yet.'
+const DEFAULT_EMPTY_HINT = 'Scripts use their own data sources unless a binding supplies the alias they reference.'
 
-export default function ScenarioDataBindings({ bindings, pools, scripts, onChange, canManage, canManageLiveOutput = false, projectId, onPoolsChanged, hideNeeds = false, hideScriptData = false, tableChoices = DEFAULT_TABLE_CHOICES, disabled = false, emptyText = DEFAULT_EMPTY_TEXT, addLabel = 'Add data binding' }: {
+export default function ScenarioDataBindings({ bindings, pools, scripts, onChange, canManage, canManageLiveOutput = false, projectId, onPoolsChanged, tableChoices = DEFAULT_TABLE_CHOICES, disabled = false, emptyText = DEFAULT_EMPTY_TEXT, emptyHint = DEFAULT_EMPTY_HINT, addLabel = 'Add data binding' }: {
   projectId?: string
   bindings: ScenarioDataPoolBinding[]; pools: SharedDataPool[]; scripts: StoredScript[];
   onChange: (bindings: ScenarioDataPoolBinding[]) => void; canManage: boolean; canManageLiveOutput?: boolean
   /** A pool may have changed in Shared assets: the builder reloads its pools. */
   onPoolsChanged?: () => void
-  hideNeeds?: boolean
-  hideScriptData?: boolean
   tableChoices?: DataTableChoice[]
   disabled?: boolean
   emptyText?: string
+  emptyHint?: string
   addLabel?: string
 }) {
   const api = useApi()
@@ -131,7 +103,6 @@ export default function ScenarioDataBindings({ bindings, pools, scripts, onChang
   const scriptRefs = useRef(scripts)
   scriptRefs.current = scripts
   const [scriptDetails, setScriptDetails] = useState<{ scope: string; scripts: StoredScript[]; unavailable: number } | null>(null)
-  const [retry, setRetry] = useState(0)
   useEffect(() => {
     let cancelled = false
     void (async () => {
@@ -143,7 +114,7 @@ export default function ScenarioDataBindings({ bindings, pools, scripts, onChang
       if (!cancelled) setScriptDetails({ scope: scriptScope, scripts: details, unavailable })
     })()
     return () => { cancelled = true }
-  }, [api, scriptScope, retry])
+  }, [api, scriptScope])
   const currentDetails = scriptDetails?.scope === scriptScope ? scriptDetails : null
   const requirements = useMemo(() => scenarioDataRequirements(currentDetails?.scripts || []), [currentDetails])
   const needs = useMemo(() => scenarioDataNeeds(currentDetails?.scripts || []), [currentDetails])
@@ -157,15 +128,14 @@ export default function ScenarioDataBindings({ bindings, pools, scripts, onChang
     const previous = pools.find(pool => pool.id === binding.pool_id)
     const automatic = !binding.alias || (previous !== undefined && binding.alias === aliasForPool(previous.name, others))
     const pool = pools.find(candidate => candidate.id === poolId)
-    update(index, automatic && pool ? { pool_id: poolId, alias: aliasForPool(pool.name, others) } : { pool_id: poolId })
+    update(index, automatic && pool ? { pool_id: poolId, pool_name: undefined, alias: aliasForPool(pool.name, others) } : { pool_id: poolId, pool_name: undefined })
   }
   return <div className="scenario-data-editor">
     <fieldset className="scenario-data-editor-fields" disabled={disabled}>
-    {!currentDetails ? <p role="status">Checking script data references…</p> : currentDetails.unavailable > 0 && <p role="status">Data requirements could not be inspected for {currentDetails.unavailable} scripts. Review them in Scripts before running.</p>}
+    {!currentDetails ? <LoadingState what="script data references" inline /> : currentDetails.unavailable > 0 && <p role="status">Data requirements could not be inspected for {currentDetails.unavailable} scripts. Review them in Scripts before running.</p>}
     <p>Bindings are shared across scenario groups. Reference a column with <code>{'{{data.customers.email}}'}</code>. Each alias identifies one data binding.</p>
-    {!hideNeeds && needs.length > 0 && <DataNeeds needs={needs} bindings={bindings} onBind={need => onChange([...bindings, bindingForNeed(need)])} />}
     {touchedDataBindingErrors(bindings).map(error => <p key={error} role="alert" className="settings-error-inline">{error}</p>)}
-    {bindings.length === 0 && <EmptyState compact title={emptyText} />}
+    {bindings.length === 0 && <EmptyState compact title={emptyText} hint={emptyHint} />}
     {bindings.map((binding, index) => {
       const need = needs.find(candidate => candidate.alias === binding.alias)
       const columns = poolColumns(binding)
@@ -193,7 +163,6 @@ export default function ScenarioDataBindings({ bindings, pools, scripts, onChang
     </fieldset>
     })}
     <button type="button" className="btn btn-secondary" onClick={() => onChange([...bindings, { pool_id: '', alias: '', access_mode: 'read_only', selection_strategy: 'sequential' }])}>{addLabel}</button>
-    {!hideScriptData && <ScenarioScriptData scripts={scripts} details={currentDetails?.scripts || []} loading={!currentDetails} unavailable={currentDetails?.unavailable || 0} onRetry={() => { setScriptDetails(null); setRetry(value => value + 1) }} />}
     </fieldset>
   </div>
 }

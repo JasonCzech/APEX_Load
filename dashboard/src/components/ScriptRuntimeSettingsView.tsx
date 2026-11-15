@@ -2026,6 +2026,7 @@ export function ScriptRuntimeSettingsView({
       )}
     </div>
   )}
+  </ReadOnlyFieldset>
 
   {/* HTTP transport */}
   {isHttpTransportScript && <div className={`settings-section ${runtimeSectionIsActive('http') ? 'open' : ''}`}>
@@ -2085,6 +2086,7 @@ export function ScriptRuntimeSettingsView({
             </button>
           ))}
         </TabList>
+        <ReadOnlyFieldset readOnly={readOnly}>
         {effectiveHTTPTransportTab === 'request_defaults' && <div
           id="http-transport-panel-request-defaults"
           className="settings-sub-group http-transport-tab-panel"
@@ -2249,8 +2251,10 @@ export function ScriptRuntimeSettingsView({
             <p className="new-test-inline-note">Certificate paths resolve on the generator host running the VUsers, not in the browser.</p>
           </div>
         </div>}
+          </ReadOnlyFieldset>
           </>
         )}
+        <ReadOnlyFieldset readOnly={readOnly}>
         {((runtimeSectionIsActive('http') && effectiveHTTPTransportTab === 'proxy') || runtimeSectionIsActive('web_runtime')) && (
           <div
             id="http-transport-panel-proxy"
@@ -2531,9 +2535,11 @@ export function ScriptRuntimeSettingsView({
         </div>}
           </>
         )}
+        </ReadOnlyFieldset>
       </div>
     )}
   </div>}
+  <ReadOnlyFieldset readOnly={readOnly}>
 
   {/* Browser Emulation (HTTP replay) */}
   {supportsBrowserEmulation && <div className={`settings-section ${runtimeSectionIsActive('browser_emulation') ? 'open' : ''}`}>

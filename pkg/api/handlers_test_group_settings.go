@@ -963,12 +963,14 @@ func (tr *TestRunner) UpdateTestGroupParameters(id string, groupName string, exp
 
 	previousScript := group.script
 	previousBase := group.baseScript
+	previousParameterOverrides := dsl.CloneParameterPatches(group.ParameterOverrides)
 	previousParameterSources := cloneParameterOverrideSources(group.ParameterOverrideSources)
 	previousStartAuthorization := cloneQueuedStartAuthorization(test.StartAuthorization)
 	previousValidatedShakeoutPass := test.validatedScriptShakeoutPass
 	previousValidatedShakeoutTerm := test.validatedScriptShakeoutTerm
 	var previousSpecScript *dsl.Script
 	group.script = newScript
+	group.ParameterOverrides = stampRunParameterOverrides(previousParameterOverrides, previousScript.Parameters, next)
 	group.ParameterOverrideSources = stampRunParameterSources(previousParameterSources, previousScript.Parameters, next)
 	if newBase != nil {
 		group.baseScript = newBase
@@ -981,6 +983,7 @@ func (tr *TestRunner) UpdateTestGroupParameters(id string, groupName string, exp
 	if err := tr.saveManagedTestRecord(test); err != nil {
 		group.script = previousScript
 		group.baseScript = previousBase
+		group.ParameterOverrides = previousParameterOverrides
 		group.ParameterOverrideSources = previousParameterSources
 		if index < len(test.groupSpecs) {
 			test.groupSpecs[index].Script = previousSpecScript
@@ -1021,8 +1024,9 @@ func (tr *TestRunner) UpdateTestGroupParameters(id string, groupName string, exp
 }
 
 type overridableParameterField struct {
-	index    int
-	jsonName string
+	index      int
+	patchIndex int
+	jsonName   string
 }
 
 var overridableParameterFields = computeOverridableParameterFields()
@@ -1034,6 +1038,19 @@ func computeOverridableParameterFields() []overridableParameterField {
 			overridable[field.Name] = true
 		}
 	}
+	patchByJSON := make(map[string]int)
+	patchType := reflect.TypeOf(dsl.ParameterPatch{})
+	for i := 0; i < patchType.NumField(); i++ {
+		sf := patchType.Field(i)
+		if !sf.IsExported() {
+			continue
+		}
+		tag := sf.Tag.Get("json")
+		if tag == "" || tag == "-" {
+			continue
+		}
+		patchByJSON[strings.Split(tag, ",")[0]] = i
+	}
 	paramType := reflect.TypeOf(dsl.Parameter{})
 	var fields []overridableParameterField
 	for i := 0; i < paramType.NumField(); i++ {
@@ -1044,9 +1061,14 @@ func computeOverridableParameterFields() []overridableParameterField {
 		}
 		jsonName := strings.Split(tag, ",")[0]
 		if overridable[jsonName] {
+			patchIdx, ok := patchByJSON[jsonName]
+			if !ok {
+				patchIdx = -1
+			}
 			fields = append(fields, overridableParameterField{
-				index:    i,
-				jsonName: jsonName,
+				index:      i,
+				patchIndex: patchIdx,
+				jsonName:   jsonName,
 			})
 		}
 	}
@@ -1099,7 +1121,7 @@ func stampRunParameterSources(sources map[string]map[string]string, before, afte
 			if out == nil {
 				out = make(map[string]map[string]string)
 			}
-			targetKey := matchingParameterSourceKey(out, strings.TrimSpace(afterParam.Name))
+			targetKey := matchingFoldKey(out, strings.TrimSpace(afterParam.Name))
 			if out[targetKey] == nil {
 				out[targetKey] = make(map[string]string)
 			}
@@ -1112,12 +1134,77 @@ func stampRunParameterSources(sources map[string]map[string]string, before, afte
 	return out
 }
 
-func matchingParameterSourceKey(sources map[string]map[string]string, name string) string {
-	if _, ok := sources[name]; ok {
+// stampRunParameterOverrides updates group.ParameterOverrides in lockstep with
+// stampRunParameterSources when UpdateTestGroupParameters edits overridable
+// fields on existing parameters. Added parameters are not stamped.
+func stampRunParameterOverrides(existing map[string]dsl.ParameterPatch, before, after []dsl.Parameter) map[string]dsl.ParameterPatch {
+	out := dsl.CloneParameterPatches(existing)
+	beforeByLower := indexParametersByLower(before)
+	for _, afterParam := range after {
+		lowerName := strings.ToLower(strings.TrimSpace(afterParam.Name))
+		if lowerName == "" {
+			continue
+		}
+		beforeParam, existed := beforeByLower[lowerName]
+		if !existed {
+			continue
+		}
+		vBefore := reflect.ValueOf(beforeParam)
+		vAfter := reflect.ValueOf(afterParam)
+		for _, field := range overridableParameterFields {
+			if field.patchIndex < 0 || parameterFieldEqual(vBefore.Field(field.index), vAfter.Field(field.index)) {
+				continue
+			}
+			if out == nil {
+				out = make(map[string]dsl.ParameterPatch)
+			}
+			targetKey := matchingFoldKey(out, strings.TrimSpace(afterParam.Name))
+			patch := out[targetKey]
+			setPatchFieldFromParam(&patch, field.patchIndex, vAfter.Field(field.index))
+			if patch.IsEmpty() {
+				delete(out, targetKey)
+			} else {
+				out[targetKey] = patch
+			}
+		}
+	}
+	if len(out) == 0 {
+		return nil
+	}
+	return out
+}
+
+func setPatchFieldFromParam(patch *dsl.ParameterPatch, patchIndex int, nextField reflect.Value) {
+	pf := reflect.ValueOf(patch).Elem().Field(patchIndex)
+	if pf.Type() == nextField.Type() {
+		if nextField.Kind() == reflect.Ptr && nextField.IsNil() {
+			pf.Set(reflect.Zero(pf.Type()))
+			return
+		}
+		copied := reflect.New(nextField.Type().Elem())
+		copied.Elem().Set(nextField.Elem())
+		pf.Set(copied)
+		return
+	}
+	if pf.Type() == reflect.PtrTo(nextField.Type()) {
+		ptr := reflect.New(nextField.Type())
+		if nextField.Kind() == reflect.Slice {
+			copied := reflect.MakeSlice(nextField.Type(), nextField.Len(), nextField.Len())
+			reflect.Copy(copied, nextField)
+			ptr.Elem().Set(copied)
+		} else {
+			ptr.Elem().Set(nextField)
+		}
+		pf.Set(ptr)
+	}
+}
+
+func matchingFoldKey[V any](entries map[string]V, name string) string {
+	if _, ok := entries[name]; ok {
 		return name
 	}
 	var matched string
-	for k := range sources {
+	for k := range entries {
 		if strings.EqualFold(k, name) && (matched == "" || k < matched) {
 			matched = k
 		}
@@ -1198,6 +1285,85 @@ func rejectCredentialShapedParameterEditsFrom(current, next []dsl.Parameter, sur
 		}
 	}
 	return nil
+}
+
+type protectedParameterIndex struct {
+	rawByName       map[string]dsl.Parameter
+	projectedByName map[string]dsl.Parameter
+}
+
+func newProtectedParameterIndex(baseScript *dsl.Script) (*protectedParameterIndex, error) {
+	if baseScript == nil {
+		return &protectedParameterIndex{}, nil
+	}
+	projectedParameters, err := projectTestGroupParameters(baseScript)
+	if err != nil {
+		return nil, err
+	}
+	return &protectedParameterIndex{
+		rawByName:       indexParametersByLower(baseScript.Parameters),
+		projectedByName: indexParametersByLower(projectedParameters),
+	}, nil
+}
+
+func (idx *protectedParameterIndex) check(current, next []dsl.Parameter, surface string) (string, string, error) {
+	currentByName := indexParametersByLower(current)
+	for _, param := range next {
+		key := strings.ToLower(strings.TrimSpace(param.Name))
+		prior, existed := currentByName[key]
+		if existed && reflect.DeepEqual(prior, param) {
+			continue
+		}
+		if sensitiveEnvKey(param.Name) {
+			return param.Name, "", fmt.Errorf("parameter %q is credential-shaped; manage credential values through secret bindings in the script editor, not %s", param.Name, surface)
+		}
+		if !existed || !reflect.DeepEqual(prior.Values, param.Values) {
+			for _, value := range param.Values {
+				if sensitiveEnvValue(value) {
+					return param.Name, "values", fmt.Errorf("parameter %q contains a credential-shaped value; manage credential values through secret bindings in the script editor, not %s", param.Name, surface)
+				}
+			}
+		}
+		if idx == nil {
+			continue
+		}
+		rawBase, hasRaw := idx.rawByName[key]
+		projBase, hasProj := idx.projectedByName[key]
+		if !hasRaw || !hasProj {
+			continue
+		}
+		rawVal := reflect.ValueOf(rawBase)
+		projVal := reflect.ValueOf(projBase)
+		nextVal := reflect.ValueOf(param)
+		priorVal := reflect.ValueOf(prior)
+		paramType := nextVal.Type()
+		for field := 0; field < nextVal.NumField(); field++ {
+			sf := paramType.Field(field)
+			if sf.PkgPath != "" {
+				continue
+			}
+			if reflect.DeepEqual(rawVal.Field(field).Interface(), projVal.Field(field).Interface()) {
+				continue
+			}
+			if !existed || !reflect.DeepEqual(priorVal.Field(field).Interface(), nextVal.Field(field).Interface()) {
+				fieldJSON := strings.Split(sf.Tag.Get("json"), ",")[0]
+				if fieldJSON == "" || fieldJSON == "-" {
+					fieldJSON = strings.ToLower(sf.Name)
+				}
+				return param.Name, fieldJSON, fmt.Errorf("parameter %q %s is protected by credential redaction; manage credential values through secret bindings in the script editor, not %s", param.Name, fieldJSON, surface)
+			}
+		}
+	}
+	return "", "", nil
+}
+
+func rejectProtectedParameterOverrideEdits(baseScript *dsl.Script, current, next []dsl.Parameter, surface string) error {
+	idx, err := newProtectedParameterIndex(baseScript)
+	if err != nil {
+		return err
+	}
+	_, _, checkErr := idx.check(current, next, surface)
+	return checkErr
 }
 
 // reconcileProjectedTestGroupParameters performs a field-level three-way merge:

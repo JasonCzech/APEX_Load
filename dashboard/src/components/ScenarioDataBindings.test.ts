@@ -1,6 +1,6 @@
 import { describe, expect, it } from 'vitest'
 import type { ScenarioDataPoolBinding, SharedDataPool, StoredScript } from '../types'
-import { aliasForPool, bindingColumns, bindingForNeed, dataBindingErrors, dataBindingMismatches, poolForImportAlias, scenarioDataNeeds, scenarioDataRequirements, tableChoicePatch, touchedDataBindingErrors } from './scenarioDataBindingModel'
+import { aliasForPool, bindingColumns, bindingForNeed, dataBindingErrors, dataBindingMismatches, describeDataBinding, formatDataSelectionStrategy, poolForImportAlias, scenarioDataNeeds, scenarioDataRequirements, tableChoicePatch, touchedDataBindingErrors } from './scenarioDataBindingModel'
 const binding = (alias: string, pool_id = 'pool-1'): ScenarioDataPoolBinding => ({ alias, pool_id, access_mode: 'read_only', selection_strategy: 'sequential' })
 describe('scenario data bindings', () => {
   it('keeps project bindings explicit and rejects run-specific seed/output settings', () => {
@@ -112,5 +112,23 @@ describe('what the scripts need from bindings', () => {
     expect(poolForImportAlias([first, second, other], 'users', 'email', 'pool-2')?.id).toBe('pool-2')
     expect(poolForImportAlias([first, second, other], 'users', 'email', 'pool-3')?.id).toBe('pool-1')
     expect(poolForImportAlias([first, second, other], 'unknown', 'email', undefined)).toBeUndefined()
+  })
+
+  it('prefers the current data pool name and formats snapshot vs live strategies cleanly', () => {
+    expect(describeDataBinding({
+      pool_id: 'pool-1',
+      pool_name: 'Old Name',
+      alias: 'users',
+      access_mode: 'read_only',
+      selection_strategy: 'pop',
+    }, id => (id === 'pool-1' ? 'Renamed Pool' : undefined))).toEqual({
+      text: 'users: Renamed Pool (read-only snapshot, each row once)',
+      writesBack: false,
+    })
+
+    expect(formatDataSelectionStrategy('pop', 'data_pool')).toBe('Each row once')
+    expect(formatDataSelectionStrategy('pop', 'live_table')).toBe('Remove next row')
+    expect(formatDataSelectionStrategy('lease', 'project_table')).toBe('Lease a work item')
+    expect(formatDataSelectionStrategy(undefined, 'data_pool')).toBe('—')
   })
 })

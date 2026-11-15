@@ -1767,10 +1767,21 @@ func (vu *VUser) resolveTemplateValue(expr string) (string, bool) {
 // case. The column part is kept as written (columns match exactly). The
 // longest matching name wins so "a.b" is preferred over "a" for "A.B.c".
 func (vu *VUser) canonicalDataBindingKey(key string) (string, bool) {
-	best := ""
+	bestName := ""
+	bestDot := -1
 	consider := func(name string) {
-		if len(name) > len(best) && len(key) > len(name) && key[len(name)] == '.' && key[:len(name)] != name && strings.EqualFold(key[:len(name)], name) {
-			best = name
+		if name == "" {
+			return
+		}
+		for i := 0; i < len(key); i++ {
+			if key[i] != '.' || i == 0 || i == len(key)-1 {
+				continue
+			}
+			prefix := key[:i]
+			if prefix != name && strings.ToLower(prefix) == strings.ToLower(name) && len(name) > len(bestName) {
+				bestName = name
+				bestDot = i
+			}
 		}
 	}
 	if vu.DataProvider != nil {
@@ -1787,10 +1798,10 @@ func (vu *VUser) canonicalDataBindingKey(key string) (string, bool) {
 			}
 		}
 	}
-	if best == "" {
+	if bestDot < 0 {
 		return "", false
 	}
-	return best + key[len(best):], true
+	return bestName + key[bestDot:], true
 }
 
 func (vu *VUser) secretResolver() SecretResolver {
@@ -2028,19 +2039,26 @@ func (vu *VUser) recordDataRowError(err error) {
 	}
 }
 
-// currentDataBindings captures active data-source bindings for lifecycle cleanup.
+// currentDataBindings captures only data-source bindings for lifecycle cleanup.
 func (vu *VUser) currentDataBindings() map[string]string {
-	if vu.DataProvider == nil || len(vu.DataProvider.sources) == 0 || len(vu.Variables) == 0 {
+	if vu.DataProvider == nil {
 		return nil
 	}
-	var bindings map[string]string
+	hasPop := false
+	for _, source := range vu.DataProvider.sources {
+		if source.strategy == "pop" {
+			hasPop = true
+			break
+		}
+	}
+	if !hasPop {
+		return nil
+	}
+	bindings := make(map[string]string)
 	for _, source := range vu.DataProvider.sources {
 		for _, column := range source.columns {
 			key := source.name + "." + column
 			if value, ok := vu.Variables[key]; ok {
-				if bindings == nil {
-					bindings = make(map[string]string)
-				}
 				bindings[key] = value
 			}
 		}

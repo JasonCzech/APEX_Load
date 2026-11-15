@@ -1,10 +1,12 @@
-import { useEffect, useRef, useState } from 'react'
+import { useEffect, useMemo, useRef, useState } from 'react'
 import { request } from '../hooks/apiClient'
 import type { ScriptDefinition, ScriptParameterDefinition } from '../types/scripts'
+import { canonicalParameterType, useDslParameterCatalog } from './dslParameterCatalog'
 import {
+  allocationPreviewBlocker,
+  allocationPreviewSlice,
   allocationRowRange,
   allocatesUniqueRows,
-  previewUniqueAllocation,
 } from './parameterAllocationModel'
 
 interface ServerAllocationRow {
@@ -13,6 +15,8 @@ interface ServerAllocationRow {
   block_size: number
   population: number
 }
+
+const PREVIEW_DEBOUNCE_MS = 200
 
 function parseWholeNumber(raw: string): number | null {
   const trimmed = raw.trim()
@@ -41,6 +45,8 @@ export default function ParameterAllocationPreview({
   script: ScriptDefinition
   parameter: ScriptParameterDefinition
 }) {
+  const { catalog } = useDslParameterCatalog()
+  const allocated = allocatesUniqueRows(parameter)
   const scriptIterations = script.config.run_logic?.iterations || 0
   const [vusersInput, setVusersInput] = useState('10')
   const [iterationsInput, setIterationsInput] = useState(() => String(scriptIterations))
@@ -54,35 +60,9 @@ export default function ParameterAllocationPreview({
     }
   }, [scriptIterations])
 
-  const [serverBusy, setServerBusy] = useState(false)
-  const [serverError, setServerError] = useState('')
-  const [serverResult, setServerResult] = useState<{ key: string; row: ServerAllocationRow | null } | null>(null)
-  const requestIdRef = useRef(0)
-
-  const currentKey = JSON.stringify([
-    parameter.name,
-    script.parameters,
-    script.data_sources,
-    vusersInput,
-    iterationsInput,
-  ])
-  const currentKeyRef = useRef(currentKey)
-  currentKeyRef.current = currentKey
-
-  useEffect(() => {
-    requestIdRef.current += 1
-    setServerBusy(false)
-    setServerError('')
-    setServerResult(null)
-  }, [currentKey])
-
-  if (!allocatesUniqueRows(parameter)) {
-    return null
-  }
-
-  const parsedVusers = parseWholeNumber(vusersInput)
-  const parsedIterations = parseWholeNumber(iterationsInput)
-  const parsedInspect = parseWholeNumber(inspectInput)
+  const parsedVusers = allocated ? parseWholeNumber(vusersInput) : null
+  const parsedIterations = allocated ? parseWholeNumber(iterationsInput) : null
+  const parsedInspect = allocated ? parseWholeNumber(inspectInput) : null
   const validVusers = parsedVusers !== null && parsedVusers >= 1
   const validIterations = parsedIterations !== null && parsedIterations >= 0
   const validInspect =
@@ -91,57 +71,108 @@ export default function ParameterAllocationPreview({
     parsedInspect >= 1 &&
     parsedInspect <= parsedVusers
 
-  const preview =
-    validVusers && validIterations
-      ? previewUniqueAllocation(script, parameter, parsedVusers, parsedIterations)
-      : null
+  const preflightBlocker = useMemo(
+    () => (allocated ? allocationPreviewBlocker(script, parameter, catalog) : ''),
+    [allocated, catalog, parameter, script],
+  )
+  const slice = useMemo(
+    () => (allocated && !preflightBlocker ? allocationPreviewSlice(script, parameter) : null),
+    [allocated, parameter, preflightBlocker, script],
+  )
 
-  const activeServerRow = serverResult?.key === currentKey ? serverResult.row : null
+  const canQueryServer = Boolean(
+    allocated && !preflightBlocker && validVusers && validIterations && slice,
+  )
+  const requestBody = useMemo(() => {
+    if (!canQueryServer || !slice || parsedVusers === null || parsedIterations === null) return ''
+    return JSON.stringify({
+      parameters: slice.parameters,
+      data_sources: slice.dataSources,
+      vusers: parsedVusers,
+      iterations: parsedIterations,
+    })
+  }, [canQueryServer, parsedIterations, parsedVusers, slice])
+  const requestKey = canQueryServer ? `${(parameter.name || '').trim().toLowerCase()}|${requestBody}` : ''
 
-  async function verifyOnServer() {
-    if (!validVusers || !validIterations || serverBusy) return
+  const [serverBusy, setServerBusy] = useState(false)
+  const [serverError, setServerError] = useState('')
+  const [serverResult, setServerResult] = useState<{ key: string; row: ServerAllocationRow | null } | null>(null)
+  const requestIdRef = useRef(0)
+
+  useEffect(() => {
+    if (!requestKey || !requestBody) {
+      requestIdRef.current += 1
+      setServerBusy(false)
+      setServerError('')
+      return
+    }
     const reqId = ++requestIdRef.current
-    const requestKey = currentKey
+    const controller = new AbortController()
     setServerBusy(true)
     setServerError('')
-    try {
-      const response = await request<{ allocation: ServerAllocationRow[] }>(
-        '/dsl/parameter-allocation-preview',
-        {
-          method: 'POST',
-          body: JSON.stringify({
-            parameters: script.parameters || [],
-            data_sources: script.data_sources || [],
-            vusers: parsedVusers,
-            iterations: parsedIterations,
-          }),
-        },
-      )
-      if (reqId !== requestIdRef.current || currentKeyRef.current !== requestKey) return
-      const targetName = (parameter.name || '').trim().toLowerCase()
-      const matched = (response.allocation || []).find(
-        entry => (entry.name || '').trim().toLowerCase() === targetName,
-      ) || null
-      setServerResult({ key: requestKey, row: matched })
-    } catch (cause) {
-      if (reqId !== requestIdRef.current || currentKeyRef.current !== requestKey) return
-      setServerError(cause instanceof Error ? cause.message : 'Server allocation preview failed.')
-    } finally {
-      if (reqId === requestIdRef.current) setServerBusy(false)
+
+    const timer = setTimeout(() => {
+      void (async () => {
+        try {
+          const response = await request<{ allocation: ServerAllocationRow[] }>(
+            '/dsl/parameter-allocation-preview',
+            {
+              method: 'POST',
+              body: requestBody,
+              signal: controller.signal,
+            },
+          )
+          if (reqId !== requestIdRef.current || controller.signal.aborted) return
+          const targetName = (parameter.name || '').trim().toLowerCase()
+          const matched = (response.allocation || []).find(
+            entry => (entry.name || '').trim().toLowerCase() === targetName,
+          ) || null
+          setServerResult({ key: requestKey, row: matched })
+        } catch (cause) {
+          if (reqId !== requestIdRef.current || controller.signal.aborted) return
+          setServerResult(null)
+          setServerError(cause instanceof Error ? cause.message : 'Allocation preview failed.')
+        } finally {
+          if (reqId === requestIdRef.current && !controller.signal.aborted) {
+            setServerBusy(false)
+          }
+        }
+      })()
+    }, PREVIEW_DEBOUNCE_MS)
+
+    return () => {
+      clearTimeout(timer)
+      controller.abort()
     }
+  }, [parameter.name, requestBody, requestKey])
+
+  if (!allocated) {
+    return null
   }
 
-  const isCounter = (parameter.type || '').trim().toLowerCase() === 'counter'
+  const activeServerRow = requestKey && serverResult?.key === requestKey ? serverResult.row : null
+  const isCounter = canonicalParameterType(parameter.type || '', catalog) === 'counter'
   const startBase = isCounter ? (parameter.start ?? 0) : Math.max(1, parameter.start_row ?? 1)
-  const firstRange =
-    preview && !preview.error ? allocationRowRange(parameter, preview.blockSize, 1) : null
+  const blockSize = activeServerRow?.block_size ?? 0
+  const usableRows = activeServerRow ? activeServerRow.rows : null
+  const population = activeServerRow?.population ?? parsedVusers ?? 0
+  const unusedRows =
+    !isCounter && usableRows !== null && blockSize > 0
+      ? Math.max(0, usableRows - blockSize * population)
+      : null
+  const lastVUserRows =
+    !isCounter && usableRows !== null && blockSize > 0 && population > 0
+      ? Math.max(0, Math.min(blockSize, usableRows - (population - 1) * blockSize))
+      : null
+
+  const firstRange = blockSize > 0 ? allocationRowRange(parameter, blockSize, 1, catalog) : null
   const inspectRange =
-    preview && !preview.error && validInspect
-      ? allocationRowRange(parameter, preview.blockSize, parsedInspect)
+    blockSize > 0 && validInspect
+      ? allocationRowRange(parameter, blockSize, parsedInspect!, catalog)
       : null
   const lastRange =
-    preview && !preview.error && validVusers && parsedVusers > 1
-      ? allocationRowRange(parameter, preview.blockSize, parsedVusers)
+    blockSize > 0 && validVusers && parsedVusers! > 1
+      ? allocationRowRange(parameter, blockSize, parsedVusers!, catalog)
       : null
 
   return (
@@ -178,42 +209,38 @@ export default function ParameterAllocationPreview({
             aria-label="Inspect VUser ordinal"
             type="number"
             min={1}
-            max={validVusers ? parsedVusers : undefined}
+            max={validVusers ? parsedVusers! : undefined}
             value={inspectInput}
             onChange={event => setInspectInput(event.target.value)}
           />
         </label>
-        <button
-          type="button"
-          className="btn btn-sm btn-secondary"
-          disabled={!validVusers || !validIterations || serverBusy}
-          onClick={() => void verifyOnServer()}
-        >
-          {serverBusy ? 'Verifying…' : 'Verify on server'}
-        </button>
       </div>
       {!validVusers && <p role="alert">Enter a whole number of VUsers, 1 or more.</p>}
       {validVusers && !validIterations && (
         <p role="alert">Enter 0 or more iterations per VUser (use 0 for duration runs).</p>
       )}
-      {validVusers && validIterations && preview?.error && (
-        <p role="alert">{preview.error}</p>
+      {validVusers && validIterations && preflightBlocker && <p role="status">{preflightBlocker}</p>}
+      {validVusers && validIterations && !preflightBlocker && serverBusy && !activeServerRow && !serverError && (
+        <p role="status">Checking allocation…</p>
       )}
-      {validVusers && validIterations && preview && !preview.error && (
+      {validVusers && validIterations && !preflightBlocker && serverError && (
+        <p role="alert">{serverError}</p>
+      )}
+      {validVusers && validIterations && !preflightBlocker && !serverError && activeServerRow && (
         <>
           <dl className="parameter-allocation-summary">
-            {preview.kind === 'rows' ? (
+            {!isCounter ? (
               <>
                 <dt>Usable rows</dt>
-                <dd>{preview.usableRows}</dd>
+                <dd>{usableRows}</dd>
                 <dt>Rows per VUser</dt>
-                <dd>{preview.blockSize}</dd>
+                <dd>{blockSize}</dd>
                 <dt>Unused rows</dt>
-                <dd>{preview.unusedRows}</dd>
+                <dd>{unusedRows}</dd>
                 {firstRange && (
                   <>
                     <dt>VUser 1</dt>
-                    <dd>{formatRange('rows', firstRange, startBase, preview.usableRows)}</dd>
+                    <dd>{formatRange('rows', firstRange, startBase, usableRows)}</dd>
                   </>
                 )}
                 {!validInspect && (
@@ -225,20 +252,26 @@ export default function ParameterAllocationPreview({
                 {inspectRange && parsedInspect !== 1 && parsedInspect !== parsedVusers && (
                   <>
                     <dt>VUser {parsedInspect}</dt>
-                    <dd>{formatRange('rows', inspectRange, startBase, preview.usableRows)}</dd>
+                    <dd>{formatRange('rows', inspectRange, startBase, usableRows)}</dd>
                   </>
                 )}
                 {lastRange && (
                   <>
                     <dt>VUser {parsedVusers}</dt>
-                    <dd>{formatRange('rows', lastRange, startBase, preview.usableRows)}</dd>
+                    <dd>{formatRange('rows', lastRange, startBase, usableRows)}</dd>
                   </>
                 )}
               </>
             ) : (
               <>
                 <dt>Numbers per VUser</dt>
-                <dd>{preview.blockSize}</dd>
+                <dd>{blockSize}</dd>
+                {blockSize === 0 && (
+                  <>
+                    <dt>Status</dt>
+                    <dd>Enter a block size to inspect per-VUser ranges.</dd>
+                  </>
+                )}
                 {firstRange && (
                   <>
                     <dt>VUser 1</dt>
@@ -266,31 +299,21 @@ export default function ParameterAllocationPreview({
               </>
             )}
           </dl>
-          {preview.kind === 'rows' &&
-            preview.lastVUserRows !== null &&
-            preview.lastVUserRows < preview.blockSize && (
-              <p role="status">
-                The last VUser's block has {preview.lastVUserRows} of {preview.blockSize} rows.
-              </p>
-            )}
+          {!isCounter && lastVUserRows !== null && lastVUserRows < blockSize && (
+            <p role="status">
+              The last VUser&apos;s block has {lastVUserRows} of {blockSize} rows.
+            </p>
+          )}
           <p className="parameter-allocation-note">
-            {preview.kind === 'rows'
+            {!isCounter
               ? `Row numbers count data rows, without the header.${
-                  parsedIterations > 0
+                  parsedIterations! > 0
                     ? ` Sized for ${parsedIterations} iterations per VUser.`
                     : ''
                 }`
               : 'Number blocks are reserved sequentially across the planned VUser population.'}
           </p>
         </>
-      )}
-      {serverError && <p role="alert">{serverError}</p>}
-      {activeServerRow && (
-        <p role="status">
-          Engine verified: {activeServerRow.population} VUsers · {activeServerRow.block_size}{' '}
-          {isCounter ? 'numbers' : 'rows'} per VUser
-          {preview?.kind === 'rows' ? ` (${activeServerRow.rows} usable rows)` : ''}.
-        </p>
       )}
     </section>
   )

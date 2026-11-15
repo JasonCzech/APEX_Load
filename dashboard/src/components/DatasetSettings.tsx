@@ -4,24 +4,12 @@ import { useDslParameterCatalog } from './dslParameterCatalog'
 import { hasHeaderRow, isDelimitedDataSource, resolveInlineDataDelimiter } from './inlineDataCodec'
 import {
   customDelimiterError,
+  DATA_ROW_STRATEGY_HELP,
   getDataSourceDelimiterChoice,
   getDataSourceDelimiterValue,
+  STRATEGY_OPTION_LABELS,
   type DataSourceDelimiterChoice,
 } from './scriptEditorParameterDataModel'
-
-const DATA_ROW_STRATEGY_HELP: Record<string, string> = {
-  sequential: 'Reads rows in order per virtual user and wraps around at the end for {{data.<name>.<column>}} references.',
-  random: 'Picks a row at random on each {{data.<name>.<column>}} read.',
-  unique: 'Each VUser keeps one row for the whole run for {{data.<name>.<column>}} references. Rows repeat when VUsers outnumber rows.',
-  pop: 'Consumes each row once across all virtual users for {{data.<name>.<column>}} references and stops once rows are exhausted.',
-}
-
-const STRATEGY_OPTION_LABELS: Record<string, string> = {
-  sequential: 'Sequential',
-  random: 'Random',
-  unique: 'Unique',
-  pop: 'Take once',
-}
 
 function fileInlineByteSize(source: ScriptDataSource): number | null {
   if (!source.inline_data) return null
@@ -61,7 +49,7 @@ export default function DatasetSettings({ index, source, readOnly = false, onUpd
   useEffect(() => {
     setCustomSelected(storedChoice === 'custom')
     setCustomDraft(storedChoice === 'custom' ? (source.delimiter || '') : '')
-  }, [index, storedChoice, source.delimiter])
+  }, [index, source.name, storedChoice, source.delimiter])
 
   useEffect(() => {
     setColumnsDraft((source.columns || []).join(', '))
@@ -122,7 +110,15 @@ export default function DatasetSettings({ index, source, readOnly = false, onUpd
           </label>
         )}
         {delimited && applies('delimiter') && (
-          <>
+          <div
+            style={{ display: 'contents' }}
+            onBlur={event => {
+              if (!event.currentTarget.contains(event.relatedTarget as Node | null)) {
+                setCustomSelected(storedChoice === 'custom')
+                setCustomDraft(storedChoice === 'custom' ? (source.delimiter || '') : '')
+              }
+            }}
+          >
             <label>
               <span>Delimiter</span>
               <select
@@ -152,20 +148,20 @@ export default function DatasetSettings({ index, source, readOnly = false, onUpd
                 <input
                   aria-label={`Custom delimiter for ${sourceLabel}`}
                   value={customDraft}
-                  maxLength={4}
+                  maxLength={1}
                   placeholder=";"
                   aria-invalid={Boolean(customError)}
                   onChange={event => {
                     const next = event.target.value
                     setCustomDraft(next)
                     if (!customDelimiterError(next)) {
-                      onUpdateDataSource(index, 'delimiter', getDataSourceDelimiterValue('custom', next), true)
+                      onUpdateDataSource(index, 'delimiter', getDataSourceDelimiterValue('custom', next.trim()), true)
                     }
                   }}
                 />
               </label>
             )}
-          </>
+          </div>
         )}
         {delimited && applies('first_row_header') && (
           <label className="checkbox-label compact parameter-data-header-toggle">

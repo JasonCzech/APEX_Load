@@ -76,7 +76,9 @@ describe('ImportAllocationPreview', () => {
       '/dsl/parameter-allocation-preview',
       expect.objectContaining({ method: 'POST' }),
     )
-    const sent = JSON.parse(apiMock.request.mock.calls[0][1].body as string)
+    const previewCall = apiMock.request.mock.calls.find(call => call[0] === '/dsl/parameter-allocation-preview')
+    expect(previewCall).toBeDefined()
+    const sent = JSON.parse((previewCall![1] as { body: string }).body)
     expect(sent).toMatchObject({ vusers: 2, iterations: 0 })
 
     expect(container.textContent).toContain('1–2')
@@ -125,5 +127,53 @@ describe('ImportAllocationPreview', () => {
     const ordinalInput = ordinalLabel?.querySelector('input') as HTMLInputElement
     await act(async () => setNativeInputValue(ordinalInput, '2'))
     expect(container.textContent).toContain('10–19')
+  })
+
+  it('defaults omitted counter start to 0, clamps non-counter ranges to usable rows, and filters payload to unique parameters', async () => {
+    const script: ScriptDefinition = {
+      name: 'Filtered allocation draft',
+      version: '1',
+      protocol: 'http',
+      config: { base_url: 'https://example.test' },
+      data_sources: [
+        { name: 'users', type: 'csv', strategy: 'sequential', first_row_header: true, inline_data: 'id\n1\n2\n3\n4\n5\n' },
+        { name: 'unused', type: 'csv', strategy: 'sequential', first_row_header: true, inline_data: 'k\na\n' },
+        { name: 'doc', type: 'file', strategy: 'sequential', first_row_header: false, file_name: 'a.pdf', storage_ref: 'file://a.pdf' },
+      ],
+      parameters: [
+        { name: 'seq', type: 'counter', step: 1, selection: 'unique', block_size: 10 },
+        { name: 'user', type: 'file', data_source: 'users', column: 'id', selection: 'unique', block_size: 2, start_row: 1 },
+        { name: 'other', type: 'file', data_source: 'unused', column: 'k', selection: 'sequential' },
+      ],
+      actions: [{ name: 'Call', type: 'request', method: 'GET', target: '/users' }],
+    }
+    apiMock.request.mockResolvedValue({
+      allocation: [
+        { name: 'seq', rows: 0, block_size: 10, population: 3 },
+        { name: 'user', rows: 5, block_size: 2, population: 3 },
+      ],
+    })
+
+    await act(async () => root.render(<ImportAllocationPreview script={script} />))
+    const vuserLabel = Array.from(container.querySelectorAll('label')).find(label =>
+      label.textContent?.includes('Planned VUsers'),
+    )
+    await act(async () => setNativeInputValue(vuserLabel?.querySelector('input') as HTMLInputElement, '3'))
+
+    const button = Array.from(container.querySelectorAll('button')).find(btn => btn.textContent === 'Preview allocation') as HTMLButtonElement
+    await act(async () => button.click())
+
+    const previewCall = apiMock.request.mock.calls.find(call => call[0] === '/dsl/parameter-allocation-preview')
+    expect(previewCall).toBeDefined()
+    const sent = JSON.parse((previewCall![1] as { body: string }).body)
+    expect(sent.parameters.map((p: { name: string }) => p.name)).toEqual(['seq', 'user'])
+    expect(sent.data_sources.map((ds: { name: string }) => ds.name)).toEqual(['users'])
+    expect(container.textContent).toContain('0–9')
+
+    const ordinalLabel = Array.from(container.querySelectorAll('label')).find(label =>
+      label.textContent?.includes('Inspect VUser ordinal'),
+    )
+    await act(async () => setNativeInputValue(ordinalLabel?.querySelector('input') as HTMLInputElement, '3'))
+    expect(container.textContent).toContain('5–5')
   })
 })

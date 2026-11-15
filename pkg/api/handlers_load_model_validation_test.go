@@ -256,7 +256,7 @@ func TestValidateScenarioLoadModelReportsReplacedSourceAndColumnGap(t *testing.T
 		if item.Dimension == "data_source_fit" && item.Status == "blocked" && strings.Contains(item.Summary, `replaces script data source "users" but has no column "email"`) {
 			foundBlocked = true
 		}
-		if strings.Contains(item.Summary, "duplicate data source") {
+		if strings.Contains(item.Summary, "duplicate data source") || strings.Contains(item.Summary, "duplicate name") {
 			t.Fatalf("unexpected duplicate data source item: %#v", item)
 		}
 	}
@@ -281,7 +281,7 @@ func TestValidateScenarioLoadModelReportsReplacedSourceAndColumnGap(t *testing.T
 		if item.Dimension == "data_source_fit" && item.Status == "blocked" {
 			t.Fatalf("unexpected blocked data_source_fit item after adding column: %#v", item)
 		}
-		if strings.Contains(item.Summary, "duplicate data source") {
+		if strings.Contains(item.Summary, "duplicate data source") || strings.Contains(item.Summary, "duplicate name") {
 			t.Fatalf("unexpected duplicate data source item after adding column: %#v", item)
 		}
 	}

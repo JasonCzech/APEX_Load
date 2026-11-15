@@ -18011,4 +18011,115 @@ describe('ScriptEditor', () => {
     const heading = Array.from(container.querySelectorAll('h3')).find(h => h.textContent === 'Session variables')
     expect(heading).toBeDefined()
   })
+
+  it('pastes a block into a dataset as one undoable change', async () => {
+    const pastedScript: ScriptDefinition = {
+      ...initialScript,
+      data_sources: [
+        {
+          name: 'users',
+          type: 'csv',
+          strategy: 'sequential',
+          first_row_header: true,
+          inline_data: 'username,role\nalice,viewer\nbob,editor',
+        },
+      ],
+    }
+    await act(async () => {
+      root.render(
+        <TopbarContributionProvider>
+          <TopbarContributionHarness />
+          <ScriptEditor initialScript={pastedScript} />
+        </TopbarContributionProvider>,
+      )
+    })
+    await flushReact()
+
+    await act(async () => { findCenterTab(container, 'Data and parameters')?.click() })
+    await flushReact()
+    await act(async () => {
+      container.querySelector<HTMLButtonElement>('nav[aria-label="Dataset selection"] button')?.click()
+    })
+    await flushReact()
+
+    const firstCell = container.querySelector<HTMLInputElement>('input[aria-label="Row 1, username for users"]')!
+    expect(firstCell.value).toBe('alice')
+
+    const pasteEvent = new Event('paste', { bubbles: true, cancelable: true }) as Event & {
+      clipboardData: { getData: (type: string) => string }
+    }
+    pasteEvent.clipboardData = {
+      getData: type => (type === 'text/plain' || type === 'text' ? 'carol\tadmin\ndave\toperator\neve\tguest' : ''),
+    }
+    await act(async () => {
+      firstCell.dispatchEvent(pasteEvent)
+    })
+    await flushReact()
+
+    expect(container.querySelector<HTMLInputElement>('input[aria-label="Row 1, username for users"]')?.value).toBe('carol')
+    expect(container.querySelector<HTMLInputElement>('input[aria-label="Row 1, role for users"]')?.value).toBe('admin')
+    expect(container.querySelector<HTMLInputElement>('input[aria-label="Row 3, username for users"]')?.value).toBe('eve')
+
+    const undoButton = findButtonByText(container.querySelector('section[aria-label="Dataset users"]') || container, 'Undo')!
+    await act(async () => { undoButton.click() })
+    await flushReact()
+
+    expect(container.querySelector<HTMLInputElement>('input[aria-label="Row 1, username for users"]')?.value).toBe('alice')
+    expect(container.querySelector<HTMLInputElement>('input[aria-label="Row 2, role for users"]')?.value).toBe('editor')
+    expect(container.querySelector('input[aria-label="Row 3, username for users"]')).toBeNull()
+  })
+
+  it('preserves unreviewed raw dataset drafts and parameter detail sub-tab across Author and Debug switches', async () => {
+    const modeChip = (label: string) =>
+      Array.from(container.querySelectorAll<HTMLElement>('[data-testid="topbar-contribution"] .mode-chip')).find(
+        chip => chip.textContent?.trim() === label,
+      )!
+    const draftScript: ScriptDefinition = {
+      ...initialScript,
+      data_sources: [
+        { name: 'users', type: 'csv', strategy: 'sequential', first_row_header: true, inline_data: 'username\nalice' },
+      ],
+      parameters: [
+        { name: 'user', type: 'file', data_source: 'users', column: 'username' },
+      ],
+    }
+    await act(async () => {
+      root.render(
+        <TopbarContributionProvider>
+          <TopbarContributionHarness />
+          <ScriptEditor initialScript={draftScript} />
+        </TopbarContributionProvider>,
+      )
+    })
+    await flushReact()
+
+    await act(async () => { findCenterTab(container, 'Data and parameters')?.click() })
+    await flushReact()
+
+    const dataSubTab = Array.from(container.querySelectorAll<HTMLButtonElement>('[role="tab"]')).find(
+      tab => tab.textContent?.trim() === 'Data',
+    )!
+    await act(async () => { dataSubTab.click() })
+    await flushReact()
+
+    const rawToggle = findButtonByText(container.querySelector('.center-tab-panel.active') || container, 'Raw mode')!
+    await act(async () => { rawToggle.click() })
+    await flushReact()
+
+    const rawTextarea = container.querySelector<HTMLTextAreaElement>('.center-tab-panel.active textarea[aria-label="Raw data for users"]')!
+    changeTextareaValue(rawTextarea, 'username\nalice\nbob')
+    await flushReact()
+
+    await act(async () => { modeChip('Debug').click() })
+    await flushReact()
+    await act(async () => { modeChip('Author').click() })
+    await flushReact()
+
+    const activePanel = container.querySelector('.center-tab-panel.active')!
+    const restoredTab = Array.from(activePanel.querySelectorAll<HTMLButtonElement>('[role="tab"]')).find(
+      tab => tab.textContent?.trim() === 'Data',
+    )
+    expect(restoredTab?.getAttribute('aria-selected')).toBe('true')
+    expect(activePanel.querySelector<HTMLTextAreaElement>('textarea[aria-label="Raw data for users"]')?.value).toBe('username\nalice\nbob')
+  })
 })

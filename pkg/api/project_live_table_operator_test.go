@@ -599,4 +599,7 @@ func TestProjectLiveTableCreateRejectsSeedPoolBeyondColumnLimit(t *testing.T) {
 	if response.Code != http.StatusBadRequest {
 		t.Fatalf("expected 400 Bad Request, got %d: %s", response.Code, response.Body.String())
 	}
+	if bodyText := response.Body.String(); !strings.Contains(bodyText, "data pool") || !strings.Contains(bodyText, "128 columns beyond the 1 declared") {
+		t.Fatalf("expected 400 body to name data pool column overflow, got %s", bodyText)
+	}
 }

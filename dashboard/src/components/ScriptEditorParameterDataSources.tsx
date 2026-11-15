@@ -1,6 +1,6 @@
 import { createContext, useContext, useState } from 'react'
 import { isSensitiveCredentialPreviewName } from './credentialPreviewPolicy'
-import { hasHeaderRow, parseInlineRecords } from './inlineDataCodec'
+import { hasHeaderRow, parseDatasetPaste, resolveInlineDataDelimiter } from './inlineDataCodec'
 import EmptyState from './ux/EmptyState'
 import DataRowGrid, { type DataGridLabels, type DataGridPaste, type DataGridRow } from './ux/DataRowGrid'
 import type { ScriptDataSource } from '../types/scripts'
@@ -147,7 +147,6 @@ export function ParameterDataEditor({
       isFocusedParameterView ? mergeFocusedParameterData(source, parsed, visibleColumnIndexes, value) : value,
       true,
     )
-    setRawDraft(null)
   }
 
   const gridColumns = visibleColumnIndexes.map(String)
@@ -271,7 +270,7 @@ export function ParameterDataEditor({
             maskedColumns={maskedColumns}
             highlightedColumns={highlightedColumns}
             labels={gridLabels}
-            parsePaste={text => parseInlineRecords(text, text.includes('\t') ? '\t' : ',')}
+            parsePaste={text => parseDatasetPaste(text, resolveInlineDataDelimiter(source))}
             onRenameColumn={readOnly || isFocusedParameterView ? undefined : (column, name) => {
               const colIdx = Number(column)
               if (!Number.isInteger(colIdx)) return false
@@ -326,6 +325,9 @@ export function ParameterDataEditor({
             }}
             noRowsMessage={<EmptyState compact title="No rows yet." hint="Use + Row to add the first record." />}
           />
+          {!readOnly && (
+            <p className="data-grid-hint">Paste a spreadsheet block into any cell to fill right and down.</p>
+          )}
         </div>
       ) : (
         <div className="parameter-raw-editor">

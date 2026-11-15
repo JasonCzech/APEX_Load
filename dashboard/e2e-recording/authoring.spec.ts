@@ -99,7 +99,7 @@ test('recorded browser inputs use list parameters, CSV rows and session override
   await page.getByRole('group',{name:'Script workspace'}).getByRole('button',{name:'Debug',exact:true}).click()
   await page.getByRole('button',{name:/^Debug options/}).click()
   const options=page.getByRole('region',{name:'Session Overrides'})
-  await options.getByRole('button',{name:'Edit as JSON'}).click()
+  await options.getByRole('button', { name: 'Edit session variables as JSON' }).click()
   await options.getByLabel('Session variables (JSON)').fill('{')
   await expect(options.getByLabel('Session variables (JSON)')).toHaveAttribute('aria-invalid','true')
   await options.getByLabel('Session variables (JSON)').fill('{"customer":"override-customer"}')

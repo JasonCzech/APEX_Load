@@ -51,16 +51,76 @@ describe('DatasetReadExplainer', () => {
     ))
 
     expect(container.textContent).toContain('Parameters (1)')
-    expect(container.textContent).toContain('login_user → username')
+    expect(container.textContent).toContain('login_user → username (sequential, Each iteration)')
     expect(container.textContent).toContain('{{data.users.role}}')
-    expect(container.textContent).toContain('unique row strategy')
+    expect(container.textContent).toContain('Unique (unique)')
     expect(container.textContent).toContain('For-each loops (1)')
     expect(container.textContent).toContain('EachUser ({{var.item.<column>}})')
-    expect(container.textContent).toContain('without advancing the per-VUser cursor')
+    expect(container.textContent).toContain('without changing the dataset\'s shared row position')
+    expect(container.textContent).not.toContain('per-VUser cursor')
 
     const paramBtn = Array.from(container.querySelectorAll('button')).find(b => b.textContent?.includes('login_user')) as HTMLButtonElement
     await act(async () => paramBtn.click())
     expect(onShowParameter).toHaveBeenCalledWith(0)
+  })
+
+  it('finds for_each loops in else, switch cases, and default branches, and shows same_line_as + zero consumers', async () => {
+    const nestedScript: ScriptDefinition = {
+      name: 'nested-loops',
+      version: '1',
+      protocol: 'http',
+      config: { base_url: 'https://example.test' },
+      data_sources: [
+        { name: 'users', type: 'csv', strategy: 'sequential', first_row_header: true, inline_data: 'username,role\nalice,admin' },
+      ],
+      parameters: [
+        { name: 'u_name', type: 'file', data_source: 'users', column: 'username', selection: 'unique', update: 'once' },
+        { name: 'u_role', type: 'file', data_source: 'users', column: 'role', same_line_as: 'u_name' },
+      ],
+      actions: [
+        {
+          name: 'Branch',
+          type: 'control_if',
+          target: '',
+          control: {
+            steps: [],
+            else: [{ name: 'ElseLoop', type: 'control_loop', target: '', control: { for_each: { source: 'users', var: 'else_row' }, steps: [] } }],
+          },
+        },
+        {
+          name: 'Switch',
+          type: 'control_switch',
+          target: '',
+          control: {
+            cases: [{ condition: { expr: 'true' }, steps: [{ name: 'CaseLoop', type: 'control_loop', target: '', control: { for_each: { source: 'users', var: 'case_row' }, steps: [] } }] }],
+            default: [{ name: 'DefaultLoop', type: 'control_loop', target: '', control: { for_each: { source: 'users', var: 'def_row' }, steps: [] } }],
+          },
+        },
+      ],
+    }
+    await act(async () => root.render(
+      <DatasetReadExplainer script={nestedScript} source={nestedScript.data_sources![0]} onShowParameter={vi.fn()} />,
+    ))
+    expect(container.textContent).toContain('u_name → username (unique, Once per VUser)')
+    expect(container.textContent).toContain('u_role → role (Same row as u_name)')
+    expect(container.textContent).toContain('For-each loops (3)')
+    expect(container.textContent).toContain('ElseLoop ({{var.else_row.<column>}})')
+    expect(container.textContent).toContain('CaseLoop ({{var.case_row.<column>}})')
+    expect(container.textContent).toContain('DefaultLoop ({{var.def_row.<column>}})')
+
+    const emptyConsumerScript: ScriptDefinition = {
+      name: 'empty-consumers',
+      version: '1',
+      protocol: 'http',
+      config: { base_url: 'https://example.test' },
+      data_sources: [{ name: 'unused', type: 'csv', strategy: 'pop', first_row_header: true, inline_data: 'id\n1' }],
+      actions: [],
+    }
+    await act(async () => root.render(
+      <DatasetReadExplainer script={emptyConsumerScript} source={emptyConsumerScript.data_sources![0]} onShowParameter={vi.fn()} />,
+    ))
+    expect(container.textContent).toContain('Nothing in this script reads this dataset yet.')
+    expect(container.textContent).toContain('Take once (pop)')
   })
 
   it('explains file datasets have no rows and are referenced via {{file.<name>}}', async () => {

@@ -128,3 +128,51 @@ func ScriptDataReferences(script *Script) []DataAliasReference {
 	})
 	return out
 }
+
+// ScriptForEachSources returns deduplicated data-source names referenced by
+// control_loop for_each blocks anywhere in Init, Actions, or Teardown
+// (including nested control-flow branches).
+func ScriptForEachSources(script *Script) []string {
+	if script == nil {
+		return nil
+	}
+	seen := make(map[string]string)
+	var walk func(actions []Action)
+	walk = func(actions []Action) {
+		for _, action := range actions {
+			if action.Control == nil {
+				continue
+			}
+			if action.Control.ForEach != nil {
+				name := strings.TrimSpace(action.Control.ForEach.Source)
+				if name != "" {
+					lower := strings.ToLower(name)
+					if _, ok := seen[lower]; !ok {
+						seen[lower] = name
+					}
+				}
+			}
+			for _, branch := range action.Control.ActionBranches() {
+				walk(branch.Actions)
+			}
+		}
+	}
+	for _, root := range [][]Action{script.Init, script.Actions, script.Teardown} {
+		walk(root)
+	}
+	if len(seen) == 0 {
+		return nil
+	}
+	sources := make([]string, 0, len(seen))
+	for _, name := range seen {
+		sources = append(sources, name)
+	}
+	sort.Slice(sources, func(i, j int) bool {
+		li, lj := strings.ToLower(sources[i]), strings.ToLower(sources[j])
+		if li != lj {
+			return li < lj
+		}
+		return sources[i] < sources[j]
+	})
+	return sources
+}

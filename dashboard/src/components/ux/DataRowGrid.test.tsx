@@ -18,6 +18,38 @@ async function key(input: HTMLInputElement, name: string) {
   await act(async () => { input.dispatchEvent(new KeyboardEvent('keydown', { key: name, bubbles: true })) })
 }
 
+function mockVirtualViewport(rowCount = 120) {
+  const offsetWidthDesc = Object.getOwnPropertyDescriptor(HTMLElement.prototype, 'offsetWidth')
+  const offsetHeightDesc = Object.getOwnPropertyDescriptor(HTMLElement.prototype, 'offsetHeight')
+  const clientHeightDesc = Object.getOwnPropertyDescriptor(HTMLElement.prototype, 'clientHeight')
+  const scrollHeightDesc = Object.getOwnPropertyDescriptor(HTMLElement.prototype, 'scrollHeight')
+  const scrollToDesc = Object.getOwnPropertyDescriptor(HTMLElement.prototype, 'scrollTo')
+  const scrollToSpy = vi.fn(function (this: HTMLElement, options?: ScrollToOptions | number, y?: number) {
+    const top = typeof options === 'number' ? (y ?? 0) : (options?.top ?? 0)
+    this.scrollTop = top
+    this.dispatchEvent(new Event('scroll'))
+  })
+  Object.defineProperty(HTMLElement.prototype, 'offsetWidth', { value: 800, configurable: true })
+  Object.defineProperty(HTMLElement.prototype, 'offsetHeight', { value: 440, configurable: true })
+  Object.defineProperty(HTMLElement.prototype, 'clientHeight', { value: 440, configurable: true })
+  Object.defineProperty(HTMLElement.prototype, 'scrollHeight', { value: rowCount * 34, configurable: true })
+  Object.defineProperty(HTMLElement.prototype, 'scrollTo', { value: scrollToSpy, configurable: true })
+  return {
+    scrollToSpy,
+    restore() {
+      const restore = (prop: string, desc: PropertyDescriptor | undefined) => {
+        if (desc) Object.defineProperty(HTMLElement.prototype, prop, desc)
+        else delete (HTMLElement.prototype as unknown as Record<string, unknown>)[prop]
+      }
+      restore('offsetWidth', offsetWidthDesc)
+      restore('offsetHeight', offsetHeightDesc)
+      restore('clientHeight', clientHeightDesc)
+      restore('scrollHeight', scrollHeightDesc)
+      restore('scrollTo', scrollToDesc)
+    },
+  }
+}
+
 describe('DataRowGrid', () => {
   let container: HTMLDivElement
   let root: Root
@@ -239,83 +271,120 @@ describe('DataRowGrid', () => {
   })
 
   it('virtualizes large tables, flushes scrolled-out unfailed drafts, and honors scrollRequest', async () => {
-    const manyRows: DataGridRow[] = Array.from({ length: 120 }, (_, i) => ({
-      id: `r-${i}`,
-      values: { name: `user-${i}` },
-    }))
-    const commit = vi.fn().mockImplementation(async (row: DataGridRow) => row.id !== 'r-1')
-    const scrollIntoView = vi.fn()
-    Element.prototype.scrollIntoView = scrollIntoView
+    const viewport = mockVirtualViewport()
+    try {
+      const manyRows: DataGridRow[] = Array.from({ length: 120 }, (_, i) => ({
+        id: `r-${i}`,
+        values: { name: `user-${i}` },
+      }))
+      const commit = vi.fn().mockImplementation(async (row: DataGridRow) => row.id !== 'r-1')
+      const scrollIntoView = vi.fn()
+      Element.prototype.scrollIntoView = scrollIntoView
 
-    const renderGrid = (scrollRequest?: { row: number; token: number } | null) => (
-      <DataRowGrid
-        label="Large rows"
-        columns={['name']}
-        rows={manyRows}
-        virtualizeAbove={50}
-        scrollRequest={scrollRequest}
-        onCellCommit={commit}
-      />
-    )
-    await act(async () => root.render(renderGrid()))
-    const table = container.querySelector('table[aria-label="Large rows"]')!
-    expect(table.getAttribute('data-table-pagination')).toBe('off')
-    expect(table.getAttribute('aria-rowcount')).toBe('121')
-    const mountedRows = container.querySelectorAll('tbody tr[data-grid-row]')
-    expect(mountedRows.length).toBeGreaterThan(0)
-    expect(mountedRows.length).toBeLessThan(60)
-    expect(mountedRows[0].getAttribute('aria-rowindex')).toBe('2')
+      // Below virtualizeAbove threshold -> no data-table-pagination opt-out.
+      await act(async () => root.render(
+        <DataRowGrid
+          label="Small rows"
+          columns={['name']}
+          rows={manyRows.slice(0, 3)}
+          virtualizeAbove={50}
+        />,
+      ))
+      expect(container.querySelector('table[aria-label="Small rows"]')?.getAttribute('data-table-pagination')).toBeNull()
 
-    // Dirty row 0 (will succeed on flush) and row 1 (fails and stays failed).
-    await type(cell('name, row 1'), 'edited-0')
-    await type(cell('name, row 2'), 'bad-1')
-    await key(cell('name, row 2'), 'Enter')
-    expect(commit).toHaveBeenCalledWith(manyRows[1], 'name', 'bad-1')
-    expect(commit).toHaveBeenCalledTimes(1)
+      const renderGrid = (scrollRequest?: { row: number; token: number } | null) => (
+        <DataRowGrid
+          label="Large rows"
+          columns={['name']}
+          rows={manyRows}
+          searchable
+          virtualizeAbove={50}
+          scrollRequest={scrollRequest}
+          onCellCommit={commit}
+        />
+      )
+      await act(async () => root.render(renderGrid()))
+      const table = container.querySelector('table[aria-label="Large rows"]')!
+      expect(table.getAttribute('data-table-pagination')).toBe('off')
+      expect(table.getAttribute('aria-rowcount')).toBe('121')
+      const mountedRows = container.querySelectorAll('tbody tr[data-grid-row]')
+      expect(mountedRows.length).toBeGreaterThan(0)
+      expect(mountedRows.length).toBeLessThan(60)
+      expect(mountedRows[0].getAttribute('aria-rowindex')).toBe('2')
 
-    const scrollEl = container.querySelector('.data-grid-scroll') as HTMLDivElement
-    Object.defineProperty(scrollEl, 'clientHeight', { value: 340, configurable: true })
-    Object.defineProperty(scrollEl, 'scrollHeight', { value: manyRows.length * 34, configurable: true })
-    scrollEl.scrollTop = 2720
-    await act(async () => {
-      scrollEl.dispatchEvent(new Event('scroll'))
-    })
+      // Dirty row 0 (will succeed on flush) and row 1 (fails and stays failed).
+      await type(cell('name, row 1'), 'edited-0')
+      await type(cell('name, row 2'), 'bad-1')
+      await key(cell('name, row 2'), 'Enter')
+      expect(commit).toHaveBeenCalledWith(manyRows[1], 'name', 'bad-1')
+      expect(commit).toHaveBeenCalledTimes(1)
 
-    // Row 0 scrolled out -> flushed once; row 1 was failed -> not retried silently.
-    expect(commit).toHaveBeenCalledTimes(2)
-    expect(commit).toHaveBeenLastCalledWith(manyRows[0], 'name', 'edited-0')
+      const scrollEl = container.querySelector('.data-grid-scroll') as HTMLDivElement
+      scrollEl.scrollTop = 2040
+      await act(async () => {
+        scrollEl.dispatchEvent(new Event('scroll'))
+      })
 
-    // Scrolling back via scrollRequest mounts row 0 again, and out-of-bounds targets clamp.
-    await act(async () => root.render(renderGrid({ row: 999, token: 1 })))
-    expect(container.querySelector(`tbody tr[data-grid-row="${manyRows.length - 1}"]`)).not.toBeNull()
+      // Both top and bottom spacer rows appear while windowed in the middle, and row header numbers reflect real indices.
+      expect(container.querySelectorAll('tbody tr.data-grid-spacer')).toHaveLength(2)
+      const firstWindowedHeader = container.querySelector('tbody tr[data-grid-row] th.data-grid-number')?.textContent
+      expect(Number(firstWindowedHeader)).toBeGreaterThan(20)
 
-    await act(async () => root.render(renderGrid({ row: -5, token: 2 })))
-    expect(container.querySelector('tbody tr[data-grid-row="0"]')).not.toBeNull()
+      // Row 0 scrolled out -> flushed once; row 1 was failed -> not retried silently.
+      expect(commit).toHaveBeenCalledTimes(2)
+      expect(commit).toHaveBeenLastCalledWith(manyRows[0], 'name', 'edited-0')
+
+      // Scrolling back via scrollRequest mounts row 0 again, and out-of-bounds targets clamp.
+      await act(async () => root.render(renderGrid({ row: 999, token: 1 })))
+      expect(container.querySelector(`tbody tr[data-grid-row="${manyRows.length - 1}"]`)).not.toBeNull()
+
+      const scrollCallsAfterToken1 = viewport.scrollToSpy.mock.calls.length
+      await act(async () => root.render(renderGrid({ row: 999, token: 1 })))
+      expect(viewport.scrollToSpy).toHaveBeenCalledTimes(scrollCallsAfterToken1)
+
+      await act(async () => root.render(renderGrid({ row: -5, token: 2 })))
+      expect(container.querySelector('tbody tr[data-grid-row="0"]')).not.toBeNull()
+
+      // Hidden target under an active search announces instead of scrolling to an unrelated match.
+      const search = container.querySelector<HTMLInputElement>('input[aria-label="Search rows"]')!
+      await type(search, 'user-0')
+      const scrollCallsBeforeHidden = viewport.scrollToSpy.mock.calls.length
+      await act(async () => root.render(renderGrid({ row: 79, token: 3 })))
+      expect(viewport.scrollToSpy).toHaveBeenCalledTimes(scrollCallsBeforeHidden)
+      expect(container.querySelector('.sr-only[aria-live="polite"]')?.textContent).toContain('Row 80 is hidden by the current search.')
+    } finally {
+      viewport.restore()
+    }
   })
 
   it('flushes unfailed cell drafts when search filters out the edited row', async () => {
-    const commit = vi.fn().mockResolvedValue(true)
-    const manyRows: DataGridRow[] = Array.from({ length: 65 }, (_, i) => ({
-      id: `r${i + 1}`,
-      values: { name: i === 0 ? 'alpha-unique' : `item-${i + 1}` },
-    }))
-    await act(async () => root.render(
-      <DataRowGrid
-        label="Search flush"
-        columns={['name']}
-        rows={manyRows}
-        searchable
-        virtualizeAbove={50}
-        onCellCommit={commit}
-      />,
-    ))
-    await type(cell('name, row 1'), 'alpha-edited')
-    expect(commit).not.toHaveBeenCalled()
+    const viewport = mockVirtualViewport(65)
+    try {
+      const commit = vi.fn().mockResolvedValue(true)
+      const manyRows: DataGridRow[] = Array.from({ length: 65 }, (_, i) => ({
+        id: `r${i + 1}`,
+        values: { name: i === 0 ? 'alpha-unique' : `item-${i + 1}` },
+      }))
+      await act(async () => root.render(
+        <DataRowGrid
+          label="Search flush"
+          columns={['name']}
+          rows={manyRows}
+          searchable
+          virtualizeAbove={50}
+          onCellCommit={commit}
+        />,
+      ))
+      await type(cell('name, row 1'), 'alpha-edited')
+      expect(commit).not.toHaveBeenCalled()
 
-    const search = container.querySelector<HTMLInputElement>('input[aria-label="Search rows"]')!
-    await type(search, 'zzz-none')
-    expect(commit).toHaveBeenCalledTimes(1)
-    expect(commit).toHaveBeenCalledWith(manyRows[0], 'name', 'alpha-edited')
+      const search = container.querySelector<HTMLInputElement>('input[aria-label="Search rows"]')!
+      await type(search, 'zzz-none')
+      expect(commit).toHaveBeenCalledTimes(1)
+      expect(commit).toHaveBeenCalledWith(manyRows[0], 'name', 'alpha-edited')
+    } finally {
+      viewport.restore()
+    }
   })
 
   it('filters and sorts rows locally and supports clearing no-match filters', async () => {
@@ -359,7 +428,7 @@ describe('DataRowGrid', () => {
       colSelect.value = 'score'
       colSelect.dispatchEvent(new Event('change', { bubbles: true }))
     })
-    expect(container.textContent).toContain('No rows match the search.')
+    expect(container.querySelector('.data-grid-no-match .ux-empty-title')?.textContent).toBe('No rows match the search.')
     const clearBtn = Array.from(container.querySelectorAll('button')).find(b => b.textContent === 'Clear search')!
     await act(async () => clearBtn.click())
     expect(container.querySelectorAll('tbody tr')).toHaveLength(3)
@@ -449,6 +518,28 @@ describe('DataRowGrid', () => {
     await act(async () => { cell('a, row 1').dispatchEvent(makePaste('x,y\nz,w')) })
     expect(cell('a, row 1').value).toBe('1')
     expect(container.textContent).toContain('Pasted 4 cells.')
+
+    // Default tab-separated parser works when parsePaste is omitted.
+    const defaultOnPaste = vi.fn().mockResolvedValue(true)
+    await act(async () => root.render(
+      <DataRowGrid
+        label="Default paste"
+        columns={['a', 'b']}
+        rows={sample}
+        onCellCommit={vi.fn()}
+        onPasteCells={defaultOnPaste}
+      />,
+    ))
+    await act(async () => { cell('a, row 1').dispatchEvent(makePaste('p\tq\r\nr\ts\r\n')) })
+    expect(defaultOnPaste).toHaveBeenCalledWith({
+      changes: [
+        { row: sample[0], rowIndex: 0, column: 'a', columnIndex: 0, value: 'p' },
+        { row: sample[0], rowIndex: 0, column: 'b', columnIndex: 1, value: 'q' },
+        { row: sample[1], rowIndex: 1, column: 'a', columnIndex: 0, value: 'r' },
+        { row: sample[1], rowIndex: 1, column: 'b', columnIndex: 1, value: 's' },
+      ],
+      added: [],
+    })
   })
 
   it('supports inline column renaming, masked columns, highlighted columns, custom labels, columnActions, and fillPane', async () => {

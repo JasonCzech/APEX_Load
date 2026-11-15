@@ -199,7 +199,11 @@ export function buildScenarioGroupPayloads(groups: ScenarioDraftGroup[]): Scenar
     if (assignment) {
       payload.assignment = assignment
     }
-    if (group.parameterOverrides && Object.keys(group.parameterOverrides).length > 0) {
+    if (
+      group.parameterOverrides
+      && Object.keys(group.parameterOverrides).length > 0
+      && (!group.parameterOverridesScriptId || group.parameterOverridesScriptId === group.scriptId)
+    ) {
       payload.parameter_overrides = structuredClone(group.parameterOverrides)
     }
 

@@ -638,20 +638,10 @@ function ForEachSourceField({ value, onChange }: { value: string; onChange: (val
   const options = useForEachSources()
   const datasetOptions = options.filter(option => option.group === 'dataset')
   const sharedOptions = options.filter(option => option.group === 'shared')
-  const matched = options.find(option => option.name.toLowerCase() === value.trim().toLowerCase())
-  const [customMode, setCustomMode] = useState(Boolean(value.trim()) && options.length > 0 && !matched)
-  useEffect(() => {
-    if (matched) setCustomMode(false)
-    else if (value.trim() && options.length > 0) setCustomMode(true)
-  }, [matched, options.length, value])
-  if (options.length === 0) {
-    return (
-      <label>
-        <span>Data source</span>
-        <input aria-label="Data source" value={value} onChange={e => onChange(e.target.value)} placeholder="users" />
-      </label>
-    )
-  }
+  const trimmed = value.trim()
+  const matched = trimmed ? options.find(option => option.name.toLowerCase() === trimmed.toLowerCase()) : undefined
+  const [customSelected, setCustomSelected] = useState(false)
+  const customMode = customSelected || (Boolean(trimmed) && !matched)
   const selectValue = customMode ? '__custom__' : matched ? matched.name : ''
   return (
     <>
@@ -663,11 +653,10 @@ function ForEachSourceField({ value, onChange }: { value: string; onChange: (val
           onChange={e => {
             const next = e.target.value
             if (next === '__custom__') {
-              setCustomMode(true)
-              if (matched) onChange('')
+              setCustomSelected(true)
               return
             }
-            setCustomMode(false)
+            setCustomSelected(false)
             onChange(next)
           }}
         >
@@ -686,16 +675,24 @@ function ForEachSourceField({ value, onChange }: { value: string; onChange: (val
         </select>
       </label>
       {customMode && (
-        <label>
-          <span>Data source name</span>
-          <input aria-label="Data source name" value={value} onChange={e => onChange(e.target.value)} placeholder="users" />
-        </label>
+        <>
+          <label>
+            <span>Data source name</span>
+            <input aria-label="Data source name" value={value} onChange={e => onChange(e.target.value)} placeholder="users" />
+          </label>
+          {Boolean(trimmed) && !matched && (
+            <p className="new-test-inline-note" role="status">
+              No dataset or shared alias has this name yet. Until one is added or bound, the loop runs no rows.
+            </p>
+          )}
+        </>
       )}
     </>
   )
 }
 
 export function ControlFlowFields({ action, index, onUpdate, depth = 0 }: ControlFlowFieldsProps) {
+  const forEachOptions = useForEachSources()
   const control = (action.control || {}) as Record<string, any>
   const condition = (control.condition || {}) as Record<string, any>
 	const isLoop = action.type === 'control_loop'
@@ -706,6 +703,11 @@ export function ControlFlowFields({ action, index, onUpdate, depth = 0 }: Contro
   const loopMode = loopModeOf(control)
   const forEach = (control.for_each || {}) as Record<string, any>
   const forEachCondition = (forEach.condition || {}) as Record<string, any>
+  const forEachSourceName = String(forEach.source || '').trim()
+  const matchedForEachOption = forEachSourceName
+    ? forEachOptions.find(option => option.name.toLowerCase() === forEachSourceName.toLowerCase())
+    : undefined
+  const forEachRowVar = String(forEach.var || 'row').trim() || 'row'
 
   const updateControl = (patch: Record<string, unknown>) => {
     onUpdate(index, 'control', { ...control, ...patch })
@@ -830,7 +832,11 @@ export function ControlFlowFields({ action, index, onUpdate, depth = 0 }: Contro
               <span>Row variable</span>
               <input value={forEach.var || ''} onChange={e => updateForEach({ var: e.target.value })} placeholder="row" />
             </label>
-            <div className="control-foreach-hint full-width">Each row binds as {`{{var.${forEach.var || 'row'}.<column>}}`} for the loop body.</div>
+            <div className="control-foreach-hint full-width">
+              {matchedForEachOption?.columns?.length
+                ? `Each row binds ${matchedForEachOption.columns.slice(0, 6).map(column => `{{var.${forEachRowVar}.${column}}}`).join(', ')}${matchedForEachOption.columns.length > 6 ? ` (+${matchedForEachOption.columns.length - 6} more)` : ''} for the loop body.`
+                : `Each row binds as {{var.${forEachRowVar}.<column>}} for the loop body.`}
+            </div>
             <ConditionEditor condition={forEachCondition} onChange={updateForEachCondition} leftLabel="Stop-when Left (optional)" />
           </>
         )}

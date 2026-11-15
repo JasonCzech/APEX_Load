@@ -5626,6 +5626,134 @@ describe('NewTestPage', () => {
     expect(createPayload.groups).toBeUndefined()
   })
 
+  it('keeps scenario group parameter overrides alongside distinct run overrides in readiness preview', async () => {
+    const catalog = await apiMock.listScenarios('project-1')
+    apiMock.listScenarios.mockResolvedValue({
+      ...catalog,
+      scenarios: catalog.scenarios.map((scenario: Record<string, unknown>) => ({
+        ...scenario,
+        scripts: ((scenario.scripts as Array<Record<string, unknown>>) || []).map((group, index) => (
+          index === 0 ? { ...group, parameter_overrides: { env: { values: ['staging'] } } } : group
+        )),
+      })),
+    })
+    apiMock.getScenarioEffectiveInputs.mockResolvedValue({
+      editable: true,
+      groups: [
+        {
+          name: 'Checkout',
+          group_index: 0,
+          script_id: 'script-1',
+          script_name: 'Checkout Script',
+          data: [],
+          parameters: [
+            {
+              name: 'user',
+              script: { name: 'user', type: 'list', values: ['alice', 'bob'], selection: 'sequential' },
+              effective: { name: 'user', type: 'list', values: ['alice', 'bob'], selection: 'sequential' },
+              overridden_fields: {},
+            },
+            {
+              name: 'env',
+              script: { name: 'env', type: 'list', values: ['prod'], selection: 'sequential' },
+              effective: { name: 'env', type: 'list', values: ['staging'], selection: 'sequential' },
+              overridden_fields: { values: 'scenario' },
+            },
+          ],
+        },
+      ],
+    })
+
+    await renderAuditPage()
+    const inputsSection = container.querySelector('.new-test-inputs') as HTMLElement
+    await act(async () => {
+      inputsSection.querySelector<HTMLElement>('summary')?.click()
+    })
+    await flushPromises()
+    await act(async () => {
+      inputsSection.querySelector<HTMLButtonElement>('button[aria-label="Edit user"]')?.click()
+    })
+    await flushPromises()
+    const overrideDialog = document.querySelector('[data-testid="mock-parameter-form"]')?.closest('[role="dialog"]') as HTMLElement
+    await act(async () => {
+      Array.from(overrideDialog.querySelectorAll<HTMLButtonElement>('button')).find(button => button.textContent === 'stub change')?.click()
+    })
+    await flushPromises()
+    await act(async () => {
+      Array.from(overrideDialog.querySelectorAll<HTMLButtonElement>('button')).find(button => button.textContent === 'Apply')?.click()
+    })
+    await flushPromises()
+
+    expect(container.textContent).toContain('2 parameter overrides applied on top of the scripts.')
+  })
+
+  it('blocks launch and offers Retry check when validating modified run inputs fails', async () => {
+    const baseResponse: EffectiveInputsResponse = {
+      editable: true,
+      groups: [
+        {
+          name: 'Checkout',
+          group_index: 0,
+          script_id: 'script-1',
+          script_name: 'Checkout Script',
+          data: [],
+          parameters: [
+            {
+              name: 'user',
+              script: { name: 'user', type: 'list', values: ['alice', 'bob'], selection: 'sequential' },
+              effective: { name: 'user', type: 'list', values: ['alice', 'bob'], selection: 'sequential' },
+              overridden_fields: {},
+            },
+          ],
+        },
+      ],
+    }
+    apiMock.getScenarioEffectiveInputs.mockImplementation((req: { run?: unknown }) => (
+      req.run
+        ? Promise.reject(new Error('Input check unavailable'))
+        : Promise.resolve(baseResponse)
+    ))
+
+    await renderAuditPage()
+    await selectLaunchRelease()
+    await flushDebouncedPreflight()
+
+    const inputsSection = container.querySelector('.new-test-inputs') as HTMLElement
+    await act(async () => {
+      inputsSection.querySelector<HTMLElement>('summary')?.click()
+    })
+    await flushPromises()
+    await act(async () => {
+      inputsSection.querySelector<HTMLButtonElement>('button[aria-label="Edit user"]')?.click()
+    })
+    await flushPromises()
+    const overrideDialog = document.querySelector('[data-testid="mock-parameter-form"]')?.closest('[role="dialog"]') as HTMLElement
+    await act(async () => {
+      Array.from(overrideDialog.querySelectorAll<HTMLButtonElement>('button')).find(button => button.textContent === 'stub change')?.click()
+    })
+    await flushPromises()
+    await act(async () => {
+      Array.from(overrideDialog.querySelectorAll<HTMLButtonElement>('button')).find(button => button.textContent === 'Apply')?.click()
+    })
+    await act(async () => {
+      await new Promise(resolve => window.setTimeout(resolve, 650))
+    })
+    await flushPromises()
+
+    expect(inputsSection.textContent).toContain('Could not verify run inputs')
+    expect(inputsSection.textContent).toContain('Input check unavailable')
+    expect(auditButton('Start now')?.disabled).toBe(true)
+
+    apiMock.getScenarioEffectiveInputs.mockResolvedValue(baseResponse)
+    await act(async () => {
+      auditButton('Retry check')?.click()
+    })
+    await flushPromises()
+
+    expect(inputsSection.textContent).not.toContain('Could not verify run inputs')
+    expect(auditButton('Start now')?.disabled).toBe(false)
+  })
+
 })
 
 async function selectLaunchRelease() {

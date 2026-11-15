@@ -69,6 +69,7 @@ describe('ParameterForm', () => {
           if (field.name === 'same_line_as') return false
           if (field.group === 'source_owned') return false
           if (field.name === 'values' && typeMeta.type === 'file') return false
+          if (field.name === 'block_size' && typeMeta.type === 'counter') return false
           return true
         })
         .map(field => `${field.label} for p`)
@@ -84,15 +85,18 @@ describe('ParameterForm', () => {
     expect(controls).toEqual(['Update cadence for p', 'Format for p'])
   })
 
-  it('counter offers Selection with Sequential and Unique, and Block size', () => {
+  it('counter offers Selection with Sequential and Unique, and Block size only for unique counters', () => {
     const onChange = vi.fn()
     renderForm({ parameter: { name: 'p', type: 'counter', start: 1, step: 2 }, onChange })
     const selection = container.querySelector<HTMLSelectElement>('select[aria-label="Selection for p"]')!
     expect(Array.from(selection.options).map(option => option.value)).toEqual(['sequential', 'unique'])
-    expect(container.querySelector('input[aria-label="Block size for p"]')).not.toBeNull()
+    expect(container.querySelector('input[aria-label="Block size for p"]')).toBeNull()
 
     setControlValue(selection, 'unique')
     expect(onChange).toHaveBeenCalledWith({ selection: 'unique', step: 1, end: undefined })
+
+    renderForm({ parameter: { name: 'p', type: 'counter', selection: 'unique', start: 1, step: 1 }, onChange })
+    expect(container.querySelector('input[aria-label="Block size for p"]')).not.toBeNull()
   })
 
   it('blank numeric removes the field', () => {
@@ -178,9 +182,10 @@ describe('ParameterForm', () => {
       onChange,
     })
     expect(container.querySelector('[aria-label^="Type for"]')).toBeNull()
-    expect(container.querySelector('button[aria-label="Reset Minimum to script value"]')).toBeNull()
-    const resetMax = container.querySelector<HTMLButtonElement>('button[aria-label="Reset Maximum to script value"]')!
-    expect(container.textContent).toContain('Script value: 9')
+    expect(container.querySelector('button[aria-label="Reset Minimum to inherited"]')).toBeNull()
+    const resetMax = container.querySelector<HTMLButtonElement>('button[aria-label="Reset Maximum to inherited"]')!
+    expect(container.textContent).toContain('Inherited value: 9')
+    expect(resetMax.textContent).toBe('Reset to inherited')
     act(() => {
       resetMax.click()
     })
@@ -250,5 +255,189 @@ describe('ParameterForm', () => {
         expect(defValues).toContain(option)
       }
     }
+  })
+
+  it('override mode clears inherited booleans, numbers, strings, lists, and sequential counters explicitly while keeping seed undefined on blank', () => {
+    const onChange = vi.fn()
+    renderForm({
+      mode: 'override',
+      parameter: {
+        name: 'row',
+        type: 'list',
+        selection: 'unique',
+        auto_allocate: true,
+        values: ['alice', 'bob'],
+      },
+      inherited: {
+        name: 'row',
+        type: 'list',
+        selection: 'unique',
+        auto_allocate: true,
+        values: ['alice', 'bob'],
+      },
+      onChange,
+    })
+
+    const autoAlloc = container.querySelector<HTMLInputElement>('input[aria-label="Allocate blocks automatically for row"]')!
+    act(() => {
+      autoAlloc.click()
+    })
+    expect(onChange).toHaveBeenLastCalledWith({ auto_allocate: false })
+
+    const valuesBox = container.querySelector<HTMLTextAreaElement>('textarea[aria-label="Values for row"]')!
+    act(() => {
+      setControlValue(valuesBox, '')
+    })
+    expect(onChange).toHaveBeenLastCalledWith({ values: [] })
+
+    renderForm({
+      mode: 'override',
+      parameter: { name: 'cnt', type: 'counter', selection: 'unique', block_size: 10 },
+      inherited: { name: 'cnt', type: 'counter', selection: 'unique', block_size: 10 },
+      onChange,
+    })
+    const cntSelection = container.querySelector<HTMLSelectElement>('select[aria-label="Selection for cnt"]')!
+    act(() => {
+      setControlValue(cntSelection, 'sequential')
+    })
+    expect(onChange).toHaveBeenLastCalledWith({ selection: 'sequential' })
+
+    const blockSize = container.querySelector<HTMLInputElement>('input[aria-label="Block size for cnt"]')!
+    act(() => {
+      setControlValue(blockSize, '')
+    })
+    expect(onChange).toHaveBeenLastCalledWith({ block_size: 0 })
+
+    renderForm({
+      mode: 'override',
+      parameter: { name: 'rnd', type: 'random_number', min: 1, max: 10, seed: 42 },
+      inherited: { name: 'rnd', type: 'random_number', min: 1, max: 10, seed: 42 },
+      onChange,
+    })
+    const seedInput = container.querySelector<HTMLInputElement>('input[aria-label="Seed for rnd"]')!
+    act(() => {
+      setControlValue(seedInput, '')
+    })
+    expect(onChange).toHaveBeenLastCalledWith({ seed: undefined })
+  })
+
+  it('enforces numeric lower bounds, resets incompatible format on dialect change, preserves Advanced toggle, reads headerless columns, and locks source-owned fields', () => {
+    const onChange = vi.fn()
+    renderForm({
+      parameter: {
+        name: 'f',
+        type: 'file',
+        data_source: 'hdrless',
+        start_row: 2,
+      },
+      dataSources: [
+        {
+          name: 'hdrless',
+          type: 'csv',
+          strategy: 'sequential',
+          delimiter: ',',
+          first_row_header: false,
+          inline_data: 'a,b\n1,2',
+        },
+      ],
+      onChange,
+    })
+
+    const colSelect = container.querySelector<HTMLSelectElement>('select[aria-label="Column for f"]')!
+    expect(Array.from(colSelect.options).map(o => o.value)).toEqual(['', 'col_1', 'col_2'])
+
+    const startRow = container.querySelector<HTMLInputElement>('input[aria-label="Start row for f"]')!
+    act(() => {
+      setControlValue(startRow, '0')
+    })
+    expect(onChange).toHaveBeenLastCalledWith({ start_row: 1 })
+
+    const blockSize = container.querySelector<HTMLInputElement>('input[aria-label="Block size for f"]')!
+    expect(blockSize.value).toBe('')
+    act(() => {
+      setControlValue(blockSize, '-3')
+    })
+    expect(onChange).toHaveBeenLastCalledWith({ block_size: 0 })
+
+    act(() => {
+      setControlValue(blockSize, '7')
+    })
+    expect(onChange).toHaveBeenLastCalledWith({ block_size: 7 })
+
+    act(() => {
+      setControlValue(blockSize, '0')
+    })
+    expect(onChange).toHaveBeenLastCalledWith({ block_size: 0 })
+
+    const details = container.querySelector<HTMLDetailsElement>('details.parameter-form-advanced')!
+    expect(details.open).toBe(true)
+    act(() => {
+      details.open = false
+      details.dispatchEvent(new Event('toggle'))
+    })
+    expect(details.open).toBe(false)
+
+    renderForm({
+      parameter: {
+        name: 'dt',
+        type: 'date_time',
+        format: '2006-01-02 15:04:05',
+      },
+      onChange,
+    })
+    const dialect = container.querySelector<HTMLSelectElement>('select[aria-label="Format syntax for dt"]')!
+    act(() => {
+      setControlValue(dialect, 'loadrunner_strftime')
+    })
+    expect(onChange).toHaveBeenLastCalledWith({ format_dialect: 'loadrunner_strftime', format: undefined })
+
+    renderForm({
+      parameter: {
+        name: 'dt2',
+        type: 'date_time',
+        format_dialect: 'loadrunner_strftime',
+        format: '%Y-%m-%d',
+      },
+      onChange,
+    })
+    const dialectBack = container.querySelector<HTMLSelectElement>('select[aria-label="Format syntax for dt2"]')!
+    act(() => {
+      setControlValue(dialectBack, '')
+    })
+    expect(onChange).toHaveBeenLastCalledWith({ format_dialect: undefined, format: '2006-01-02 15:04:05' })
+
+    renderForm({
+      parameter: { name: 'tm', type: 'time', offset_seconds: 0 },
+      onChange,
+    })
+    const offsetInput = container.querySelector<HTMLInputElement>('input[aria-label="Offset seconds for tm"]')!
+    expect(offsetInput.value).toBe('0')
+    act(() => {
+      setControlValue(offsetInput, '-60')
+    })
+    expect(onChange).toHaveBeenLastCalledWith({ offset_seconds: -60 })
+
+    renderForm({
+      parameter: { name: 'c_num', type: 'counter', start: 0 },
+      onChange,
+    })
+    const counterStart = container.querySelector<HTMLInputElement>('input[aria-label="Start for c_num"]')!
+    const counterStep = container.querySelector<HTMLInputElement>('input[aria-label="Step for c_num"]')!
+    expect(counterStart.value).toBe('0')
+    expect(counterStep.value).toBe('')
+    act(() => {
+      setControlValue(counterStep, '3')
+    })
+    expect(onChange).toHaveBeenLastCalledWith({ step: 3 })
+
+    renderForm({
+      parameter: { name: 'c_seq', type: 'counter', selection: 'sequential', pad_width: 3, scope: 'Unique', random_algorithm: 'mersenne' },
+      onChange,
+    })
+    expect(container.querySelector('input[aria-label="Block size for c_seq"]')).toBeNull()
+    expect(container.querySelector<HTMLSelectElement>('select[aria-label="Update cadence for c_seq"]')?.disabled).toBe(true)
+    expect(container.querySelector<HTMLSelectElement>('select[aria-label="On exhaustion for c_seq"]')?.disabled).toBe(true)
+    expect(container.querySelector<HTMLInputElement>('input[aria-label="Pad width for c_seq"]')?.disabled).toBe(true)
+    expect(container.querySelector<HTMLInputElement>('input[aria-label="Pad character for c_seq"]')?.disabled).toBe(true)
   })
 })

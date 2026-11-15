@@ -1,7 +1,7 @@
 import { useEffect, useMemo, useState, type ReactNode } from 'react'
 
 import type { ScriptDataSource, ScriptParameterDefinition } from '../types/scripts'
-import { parseInlineData } from './scriptEditorUtils'
+import { dataSourceColumns } from './inlineDataCodec'
 import {
   CUSTOM_PARAMETER_FORMAT_VALUE,
   parameterFormatForType,
@@ -44,7 +44,7 @@ export interface ParameterFormProps {
   readOnlyFields?: string[]
   /** Render only these groups. Default: all six. */
   groups?: DslParameterFieldGroup[]
-  /** Columns of a data source. Default: source => parseInlineData(source).columns */
+  /** Columns of a data source. Default: dataSourceColumns */
   columnsForSource?: (source: ScriptDataSource) => string[]
   /** Field name -> message, shown under the field with role="alert". */
   errors?: Record<string, string>
@@ -103,6 +103,7 @@ interface ParameterFormatFieldProps {
   parameterName: string
   ariaLabel: string
   disabled: boolean
+  clearFormatValue?: ''
   onChange: (patch: ParameterPatch) => void
 }
 
@@ -112,10 +113,11 @@ function ParameterFormatField({
   parameterName,
   ariaLabel,
   disabled,
+  clearFormatValue,
   onChange,
 }: ParameterFormatFieldProps) {
   const presets = parameterFormatPresetsForType(canonicalType)
-  const currentFormat = parameter.format || parameterFormatForType(canonicalType, '') || ''
+  const currentFormat = parameter.format ?? (parameterFormatForType(canonicalType, '') || '')
   const selectedPreset = presets.find(preset => preset.value === currentFormat)
   const allowsCustom = canonicalType === 'date_time' || canonicalType === 'time'
   const [customSelected, setCustomSelected] = useState(false)
@@ -133,7 +135,7 @@ function ParameterFormatField({
   const handleSelectChange = (value: string) => {
     if (value === CUSTOM_PARAMETER_FORMAT_VALUE) {
       setCustomSelected(true)
-      onChange({ format: currentFormat || undefined })
+      onChange({ format: currentFormat || clearFormatValue })
       return
     }
     const preset = presets.find(candidate => candidate.value === value)
@@ -168,7 +170,7 @@ function ParameterFormatField({
           aria-label={`Custom format for ${parameterName}`}
           disabled={disabled}
           value={parameter.format || ''}
-          onChange={event => onChange({ format: event.target.value || undefined })}
+          onChange={event => onChange({ format: event.target.value === '' ? clearFormatValue : event.target.value })}
           placeholder="Go time layout"
         />
       )}
@@ -197,6 +199,12 @@ export default function ParameterForm({
   const parameterRecord = parameter as unknown as Record<string, unknown>
   const inheritedRecord = inherited as unknown as Record<string, unknown> | undefined
   const isOverride = mode === 'override'
+  const sourceLocked = Boolean(parameter.scope || parameter.scope_id || parameter.random_algorithm)
+  const [advancedOpenByGroup, setAdvancedOpenByGroup] = useState<Partial<Record<DslParameterFieldGroup, boolean>>>({})
+
+  useEffect(() => {
+    setAdvancedOpenByGroup({})
+  }, [parameter.name, canonical, mode])
 
   const allFields = useMemo(() => {
     const rawFields = typeMeta
@@ -212,7 +220,14 @@ export default function ParameterForm({
       if (groups && !groups.includes(field.group)) {
         return false
       }
-      if (field.name === 'same_line_as' && !parameter.same_line_as?.trim()) {
+      if (field.name === 'block_size' && canonical === 'counter' && parameter.selection !== 'unique') {
+        return false
+      }
+      if (
+        field.name === 'same_line_as'
+        && !parameter.same_line_as?.trim()
+        && !(isOverride && inheritedRecord?.same_line_as && String(inheritedRecord.same_line_as).trim())
+      ) {
         return false
       }
       if (field.name === 'values' && canonical === 'file' && !(parameter.values && parameter.values.length > 0)) {
@@ -220,7 +235,7 @@ export default function ParameterForm({
       }
       return true
     })
-  }, [catalog, canonical, groups, isOverride, parameter.same_line_as, parameter.values, typeMeta])
+  }, [catalog, canonical, groups, inheritedRecord, isOverride, parameter.same_line_as, parameter.selection, parameter.values, typeMeta])
 
   const ignoredFields = useMemo(() => {
     if (isOverride) return []
@@ -239,22 +254,37 @@ export default function ParameterForm({
   }, [allFields])
 
   const readColumns = (source: ScriptDataSource): string[] =>
-    (columnsForSource ? columnsForSource(source) : parseInlineData(source).columns).filter(Boolean)
+    (columnsForSource ? columnsForSource(source) : dataSourceColumns(source)).filter(Boolean)
 
   const renderField = (field: DslParameterFieldMeta) => {
     const fieldName = field.name
     const key = fieldName as keyof ScriptParameterDefinition
     const ariaLabel = `${field.label} for ${parameterName}`
-    const fieldDisabled = disabled || Boolean(readOnlyFields?.includes(fieldName))
+    const lockedBySource = sourceLocked && (fieldName === 'update' || fieldName === 'on_exhaustion' || fieldName === 'pad_width' || fieldName === 'pad_char')
+    const fieldDisabled = disabled || Boolean(readOnlyFields?.includes(fieldName)) || lockedBySource
     const rawValue = parameterRecord[fieldName]
+    const inheritedValue = inheritedRecord?.[fieldName]
     const errorMessage = errors?.[fieldName]
     const isOverridden = Boolean(
       isOverride
       && inheritedRecord
-      && JSON.stringify(rawValue ?? null) !== JSON.stringify(inheritedRecord[fieldName] ?? null),
+      && JSON.stringify(rawValue ?? null) !== JSON.stringify(inheritedValue ?? null),
     )
+    const clearString = (name: string): '' | undefined => {
+      const prev = inheritedRecord?.[name]
+      return isOverride && typeof prev === 'string' && prev !== '' ? '' : undefined
+    }
+    const clearBoolean = (checked: boolean) => {
+      if (checked) return true
+      return isOverride && Boolean(inheritedValue) ? false : undefined
+    }
+    const fieldMin = fieldName === 'start_row' || fieldName === 'length'
+      ? 1
+      : fieldName === 'block_size' || fieldName === 'pad_width' || fieldName === 'min_length' || fieldName === 'max_length'
+        ? 0
+        : undefined
 
-    let helpText = field.description
+    let helpText = lockedBySource ? `${field.description} Locked by source-owned import settings.` : field.description
     let extraAlert: ReactNode = null
     let wrapWithDiv = false
     let control: ReactNode = null
@@ -262,12 +292,27 @@ export default function ParameterForm({
     const emitNumberChange = (rawInput: string) => {
       const trimmed = rawInput.trim()
       if (trimmed === '') {
+        if (
+          isOverride
+          && field.kind === 'int'
+          && typeof inheritedValue === 'number'
+          && inheritedValue !== 0
+          && fieldName !== 'step'
+          && fieldName !== 'length'
+        ) {
+          if (fieldName === 'start_row') {
+            onChange({ [key]: inheritedValue > 1 ? 1 : undefined })
+            return
+          }
+          onChange({ [key]: 0 })
+          return
+        }
         onChange({ [key]: undefined })
         return
       }
       const parsed = Number(trimmed)
       if (!Number.isInteger(parsed)) return
-      onChange({ [key]: parsed })
+      onChange({ [key]: fieldMin !== undefined ? Math.max(fieldMin, parsed) : parsed })
     }
 
     switch (fieldName) {
@@ -301,7 +346,7 @@ export default function ParameterForm({
               aria-label={ariaLabel}
               disabled={fieldDisabled}
               value={parameter.format || ''}
-              onChange={event => onChange({ format: event.target.value || undefined })}
+              onChange={event => onChange({ format: event.target.value === '' ? clearString('format') : event.target.value })}
             />
           )
         } else if (canonical === 'timestamp' || canonical === 'date_time' || canonical === 'time') {
@@ -313,6 +358,7 @@ export default function ParameterForm({
               parameterName={parameterName}
               ariaLabel={ariaLabel}
               disabled={fieldDisabled}
+              clearFormatValue={clearString('format')}
               onChange={onChange}
             />
           )
@@ -322,7 +368,7 @@ export default function ParameterForm({
               aria-label={ariaLabel}
               disabled={fieldDisabled}
               value={parameter.format === 'uppercase' ? 'uppercase' : ''}
-              onChange={event => onChange({ format: event.target.value === 'uppercase' ? 'uppercase' : undefined })}
+              onChange={event => onChange({ format: event.target.value === 'uppercase' ? 'uppercase' : clearString('format') })}
             >
               <option value="">Lowercase (default)</option>
               <option value="uppercase">Uppercase</option>
@@ -339,7 +385,16 @@ export default function ParameterForm({
             aria-label={ariaLabel}
             disabled={fieldDisabled}
             value={currentDialect}
-            onChange={event => onChange({ format_dialect: event.target.value || undefined })}
+            onChange={event => {
+              const nextDialect = event.target.value
+              const nextFormat = nextDialect === ''
+                ? (parameterFormatForType(canonical, '') || clearString('format'))
+                : clearString('format')
+              onChange({
+                format_dialect: nextDialect === '' ? clearString('format_dialect') : nextDialect,
+                ...(nextDialect !== currentDialect ? { format: nextFormat } : {}),
+              })
+            }}
           >
             <option value="">{PARAMETER_FORMAT_DIALECT_LABELS['']}</option>
             {currentDialect && !options.includes(currentDialect) && (
@@ -375,9 +430,12 @@ export default function ParameterForm({
                   onChange({ same_line_as: parameter.same_line_as || parameterNames[0] })
                   return
                 }
-                const patch: ParameterPatch = { selection: value, same_line_as: undefined }
+                const patch: ParameterPatch = {
+                  selection: value,
+                  same_line_as: clearString('same_line_as'),
+                }
                 if (value !== 'unique' && parameter.auto_allocate) {
-                  patch.auto_allocate = undefined
+                  patch.auto_allocate = isOverride && Boolean(inheritedRecord?.auto_allocate) ? false : undefined
                 }
                 onChange(patch)
               }}
@@ -406,9 +464,16 @@ export default function ParameterForm({
               onChange={event => {
                 const value = event.target.value
                 if (value === 'unique') {
-                  onChange({ selection: 'unique', step: 1, end: undefined })
+                  onChange({
+                    selection: 'unique',
+                    step: 1,
+                    end: isOverride && typeof inheritedRecord?.end === 'number' && inheritedRecord.end !== 0 ? 0 : undefined,
+                  })
                 } else if (value === 'sequential') {
-                  onChange({ selection: undefined })
+                  const inheritedSelection = typeof inheritedRecord?.selection === 'string' ? inheritedRecord.selection : ''
+                  onChange({
+                    selection: isOverride && inheritedSelection && inheritedSelection !== 'sequential' ? 'sequential' : undefined,
+                  })
                 } else {
                   onChange({ selection: value })
                 }
@@ -443,7 +508,7 @@ export default function ParameterForm({
             aria-label={ariaLabel}
             checked={checked}
             disabled={fieldDisabled || (!isUnique && !checked)}
-            onChange={event => onChange({ auto_allocate: event.target.checked ? true : undefined })}
+            onChange={event => onChange({ auto_allocate: clearBoolean(event.target.checked) })}
           />
         )
         break
@@ -459,7 +524,7 @@ export default function ParameterForm({
             aria-label={ariaLabel}
             checked={Boolean(rawValue)}
             disabled={fieldDisabled || hasBlockSize}
-            onChange={event => onChange({ value_for_each_vuser: event.target.checked ? true : undefined })}
+            onChange={event => onChange({ value_for_each_vuser: clearBoolean(event.target.checked) })}
           />
         )
         break
@@ -500,7 +565,7 @@ export default function ParameterForm({
             <input
               type="number"
               step={1}
-              min={fieldName === 'start_row' ? 1 : undefined}
+              min={fieldMin}
               aria-label={ariaLabel}
               disabled={fieldDisabled}
               value={rawValue === undefined || rawValue === null ? '' : String(rawValue)}
@@ -517,7 +582,7 @@ export default function ParameterForm({
               disabled={fieldDisabled}
               maxLength={fieldName === 'pad_char' ? 1 : undefined}
               value={typeof rawValue === 'string' ? rawValue : ''}
-              onChange={event => onChange({ [key]: event.target.value === '' ? undefined : event.target.value })}
+              onChange={event => onChange({ [key]: event.target.value === '' ? clearString(fieldName) : event.target.value })}
             />
           )
           break
@@ -529,7 +594,7 @@ export default function ParameterForm({
               aria-label={ariaLabel}
               disabled={fieldDisabled}
               checked={Boolean(rawValue)}
-              onChange={event => onChange({ [key]: event.target.checked ? true : undefined })}
+              onChange={event => onChange({ [key]: clearBoolean(event.target.checked) })}
             />
           )
           break
@@ -569,7 +634,8 @@ export default function ParameterForm({
               value={listValue.join('\n')}
               onChange={event => {
                 const entries = parseParameterListInput(event.target.value)
-                onChange({ [key]: entries.length === 0 ? undefined : entries })
+                const hasInheritedList = isOverride && Array.isArray(inheritedValue) && inheritedValue.length > 0
+                onChange({ [key]: entries.length === 0 ? (hasInheritedList ? [] : undefined) : entries })
               }}
             />
           )
@@ -602,7 +668,7 @@ export default function ParameterForm({
                   aria-label={ariaLabel}
                   disabled={fieldDisabled}
                   value={currentRef}
-                  onChange={event => onChange({ [key]: event.target.value === '' ? undefined : event.target.value })}
+                  onChange={event => onChange({ [key]: event.target.value === '' ? clearString(fieldName) : event.target.value })}
                 />
               )
             }
@@ -613,7 +679,7 @@ export default function ParameterForm({
                 aria-label={ariaLabel}
                 disabled={fieldDisabled}
                 value={currentRef}
-                onChange={event => onChange({ [key]: event.target.value || undefined })}
+                onChange={event => onChange({ [key]: event.target.value === '' ? clearString(fieldName) : event.target.value })}
               >
                 <option value="">— None —</option>
                 {unmatched && (
@@ -636,16 +702,16 @@ export default function ParameterForm({
     const resetControl = isOverridden && inheritedRecord ? (
       <>
         <small className="parameter-form-inherited">
-          Script value: {formatInheritedValue(inheritedRecord[fieldName])}
+          Inherited value: {formatInheritedValue(inheritedRecord[fieldName])}
         </small>
         <button
           type="button"
           className="btn btn-sm btn-ghost"
           disabled={disabled}
-          aria-label={`Reset ${field.label} to script value`}
+          aria-label={`Reset ${field.label} to inherited`}
           onClick={() => onChange({ [key]: undefined })}
         >
-          Reset to script value
+          Reset to inherited
         </button>
       </>
     ) : null
@@ -719,6 +785,7 @@ export default function ParameterForm({
           )
           return isAdvancedFieldSet(parameterRecord, field, errors?.[field.name], isOverridden)
         })
+        const isDetailsOpen = advancedOpenByGroup[group] ?? advancedOpen
 
         return (
           <section
@@ -733,7 +800,14 @@ export default function ParameterForm({
               </div>
             )}
             {advancedFields.length > 0 && (
-              <details className="parameter-form-advanced" open={advancedOpen}>
+              <details
+                className="parameter-form-advanced"
+                open={isDetailsOpen}
+                onToggle={event => {
+                  const nextOpen = event.currentTarget.open
+                  setAdvancedOpenByGroup(prev => (prev[group] === nextOpen ? prev : { ...prev, [group]: nextOpen }))
+                }}
+              >
                 <summary>Advanced</summary>
                 <div className="parameter-settings-grid">
                   {advancedFields.map(renderField)}

@@ -63,6 +63,22 @@ describe('reference-safe parameter edits', () => {
     expect(next.data_sources?.[0].columns).toEqual(['id', 'b'])
     expect(next.data_sources?.[0].inline_data).toBe('1,2')
   })
+
+  it('allows renaming an empty header cell without rewriting empty tokens', () => {
+    const script: ScriptDefinition = {
+      name: 'Blank header',
+      version: '1',
+      protocol: 'http',
+      config: { base_url: 'https://example.test' },
+      data_sources: [
+        { name: 'users', type: 'csv', strategy: 'sequential', first_row_header: true, inline_data: 'id,,name\n1,a,Alice' },
+      ],
+      actions: [{ name: 'Use', type: 'GET', target: '/?id={{data.users.id}}&n={{data.users.name}}' }],
+    }
+    const next = renameDatasetColumn(script, 0, 1, 'email')
+    expect(next.data_sources?.[0].inline_data).toBe('id,email,name\n1,a,Alice')
+    expect(next.actions?.[0].target).toBe('/?id={{data.users.id}}&n={{data.users.name}}')
+  })
 })
 
 describe('removing parameters and datasets', () => {
@@ -96,6 +112,17 @@ describe('removing parameters and datasets', () => {
     })
   })
 
+  it('counts {{var.<name>}} references in parameterRemovalImpact', () => {
+    const varRefScript: ScriptDefinition = {
+      ...sample,
+      actions: [{ name: 'UseVar', type: 'GET', target: '/users/{{var.id}}' }],
+    }
+    expect(parameterRemovalImpact(varRefScript, 'id')).toEqual({
+      stepPaths: ['actions[0].target'],
+      sameRowParameters: [],
+    })
+  })
+
   it('lists what a dataset deletion breaks', () => {
     expect(datasetRemovalImpact(sample, 'users')).toEqual({
       parameters: ['user', 'pass'],
@@ -109,5 +136,17 @@ describe('removing parameters and datasets', () => {
     expect(afterParam.actions).toEqual(sample.actions)
     expect(removeScriptDataSource(sample, 'users').data_sources).toEqual([])
     expect(() => removeScriptParameter(sample, 'nope')).toThrow('Parameter no longer exists.')
+  })
+
+  it('removes a targeted duplicate-named parameter by index', () => {
+    const dupScript: ScriptDefinition = {
+      ...sample,
+      parameters: [
+        { name: 'id', type: 'uuid' },
+        { name: 'id', type: 'counter', start: 5 },
+      ],
+    }
+    const next = removeScriptParameter(dupScript, 'id', 1)
+    expect(next.parameters).toEqual([{ name: 'id', type: 'uuid' }])
   })
 })

@@ -1,7 +1,7 @@
 import { ParameterValuePreview } from './ParameterValuePreview'
 import ParameterAllocationPreview from './ParameterAllocationPreview'
 import ParameterRenameInput from './ParameterRenameInput'
-import { hasHeaderRow, isDelimitedDataSource } from './inlineDataCodec'
+import { dataSourceColumns, hasHeaderRow, isDelimitedDataSource } from './inlineDataCodec'
 import { parameterRemovalImpact, parameterUsages } from './parameterIntegrity'
 import { confirmAction } from './ux/confirmAction'
 import EmptyState from './ux/EmptyState'
@@ -19,7 +19,7 @@ import type { DataAliasUsage } from './scriptDataUsageModel'
 import TabList from './ux/TabList'
 import DialogLayer from './ux/DialogLayer'
 import { handleTabKey } from './tabKeyboard'
-import { useEffect, useMemo, useRef, useState, type ReactNode } from 'react'
+import { useEffect, useMemo, useRef, useState, type Dispatch, type ReactNode, type SetStateAction } from 'react'
 import { useModalDialog } from '../hooks/useModalDialog'
 import type {
   ScriptDefinition,
@@ -64,9 +64,13 @@ import {
   formatDataSourceColumnLabel,
   getParameterDataColumnIndexes,
   getSameLineParameterOptions,
+  hasUnreviewedRawDraft,
   type ParameterSourceMergeSummary,
+  pruneDatasetRawDrafts,
   rawDraftKey,
 } from './scriptEditorParameterDataModel'
+
+export type ParameterDetailTab = 'info' | 'data' | 'usage'
 import { ParameterDataEditor, type DatasetRawDraft } from './ScriptEditorParameterDataSources'
 import { useEditorDialogRef } from './useEditorDialogRef'
 
@@ -151,13 +155,14 @@ export interface ParameterDataDialogProps {
   sharedUsage?: DataAliasUsage[]
   dataUsage?: DataAliasUsage[]
   unboundAliases?: ReadonlySet<string>
+  mismatchAliases?: ReadonlySet<string>
   /** Detail for the selected shared alias; the dialog only chooses which alias. */
   sharedDetail?: ((alias: string) => ReactNode) | null
   onMoveDatasetToPool?: (index: number) => void
   moveDatasetBlocker?: (index: number) => string
   onAddDataset?: () => void
   /** Deletes the named parameter. The dialog confirms first when it is referenced. */
-  onRemoveParameter?: (name: string) => void
+  onRemoveParameter?: (name: string, index?: number) => void
   /** Deletes the named dataset. The dialog confirms first when it is referenced. */
   onRemoveDataSource?: (name: string) => void
   onCreateParameter?: (request: CreateParameterRequest) => void
@@ -209,6 +214,10 @@ export interface ParameterDataDialogProps {
   variant?: 'modal' | 'document'
   /** Show the saved draft without any way to change it (Debug). */
   readOnly?: boolean
+  rawDrafts?: Record<string, DatasetRawDraft>
+  onRawDraftsChange?: Dispatch<SetStateAction<Record<string, DatasetRawDraft>>>
+  detailTab?: ParameterDetailTab
+  onDetailTabChange?: (tab: ParameterDetailTab) => void
 }
 
 function DataWorkspaceNavButton({
@@ -220,11 +229,12 @@ function DataWorkspaceNavButton({
   current: boolean
   onClick: () => void
 }) {
+  const badges = item.badges ?? (item.badge ? [item.badge] : [])
   return (
     <button type="button" aria-current={current ? 'true' : undefined} onClick={onClick}>
       <strong>{item.label}</strong>
       <small>{item.subtitle}</small>
-      {item.badge && <small role="status">{item.badge}</small>}
+      {badges.map(badge => <small key={badge} role="status">{badge}</small>)}
     </button>
   )
 }
@@ -237,6 +247,7 @@ export function ParameterDataDialog(props: ParameterDataDialogProps) {
   onSelectSharedAlias,
   sharedUsage = [],
   unboundAliases,
+  mismatchAliases,
   sharedDetail = null,
   dataEditorMode,
   dataSourceHistory,
@@ -277,13 +288,19 @@ export function ParameterDataDialog(props: ParameterDataDialogProps) {
   script,
   variant = 'modal',
   readOnly = false,
+  rawDrafts: controlledRawDrafts,
+  onRawDraftsChange,
+  detailTab: controlledDetailTab,
+  onDetailTabChange,
 } = props
   const [showAddParameterDialog, setShowAddParameterDialog] = useState(false)
   const [internalSection, setInternalSection] = useState<DataWorkspaceSection>('parameters')
   const [internalSharedAlias, setInternalSharedAlias] = useState<string | null>(null)
   const [userChoseSection, setUserChoseSection] = useState(false)
   const [parameterSearch, setParameterSearch] = useState('')
-  const [rawDrafts, setRawDrafts] = useState<Record<string, DatasetRawDraft>>({})
+  const [internalRawDrafts, setInternalRawDrafts] = useState<Record<string, DatasetRawDraft>>({})
+  const rawDrafts = controlledRawDrafts ?? internalRawDrafts
+  const setRawDrafts = onRawDraftsChange ?? setInternalRawDrafts
   const activeSection = controlledSection ?? internalSection
   const setActiveSection = (next: DataWorkspaceSection, explicit = true) => {
     if (explicit) setUserChoseSection(true)
@@ -304,17 +321,22 @@ export function ParameterDataDialog(props: ParameterDataDialogProps) {
   const latestProps = useRef(props)
   latestProps.current = props
   const plural = (count: number, word: string) => `${count} ${word}${count === 1 ? '' : 's'}`
-  const requestRemoveParameter = async (name: string) => {
-    const impact = parameterRemovalImpact(script, name)
-    if (impact.stepPaths.length > 0 || impact.sameRowParameters.length > 0) {
-      const used = [
-        impact.stepPaths.length ? `${plural(impact.stepPaths.length, 'step field')} (${impact.stepPaths.slice(0, 3).join(', ')}${impact.stepPaths.length > 3 ? ', …' : ''})` : '',
-        impact.sameRowParameters.length ? `the same-row setting of ${impact.sameRowParameters.join(', ')}` : '',
-      ].filter(Boolean).join(' and ')
-      const accepted = await confirmAction(`"${name}" is used by ${used}. Those references will stop resolving until you fix them. Undo structural edit restores the parameter.`, { title: 'Delete parameter?', confirmLabel: 'Delete parameter', destructive: true })
-      if (!accepted) return
+  const requestRemoveParameter = async (name: string, index?: number) => {
+    const duplicateExists = (script.parameters || []).some((parameter, otherIndex) =>
+      otherIndex !== index && normalizeParameterDataLookup(parameter.name) === normalizeParameterDataLookup(name),
+    )
+    if (!duplicateExists) {
+      const impact = parameterRemovalImpact(script, name)
+      if (impact.stepPaths.length > 0 || impact.sameRowParameters.length > 0) {
+        const used = [
+          impact.stepPaths.length ? `${plural(impact.stepPaths.length, 'step field')} (${impact.stepPaths.slice(0, 3).join(', ')}${impact.stepPaths.length > 3 ? ', …' : ''})` : '',
+          impact.sameRowParameters.length ? `the same-row setting of ${impact.sameRowParameters.join(', ')}` : '',
+        ].filter(Boolean).join(' and ')
+        const accepted = await confirmAction(`"${name}" is used by ${used}. Those references will stop resolving until you fix them. Undo structural edit restores the parameter.`, { title: 'Delete parameter?', confirmLabel: 'Delete parameter', destructive: true })
+        if (!accepted) return
+      }
     }
-    latestProps.current.onRemoveParameter?.(name)
+    latestProps.current.onRemoveParameter?.(name, index)
   }
   const selectedParameter = selectedParameterIdx !== null ? script.parameters?.[selectedParameterIdx] || null : null
   const previousSelectedSourceRef = useRef<{ index: number; source: string } | null>(null)
@@ -364,35 +386,18 @@ export function ParameterDataDialog(props: ParameterDataDialogProps) {
     setShowAddParameterDialog(true)
   }
 
+  const setRawDraftsRef = useRef(setRawDrafts)
+  setRawDraftsRef.current = setRawDrafts
+
   useEffect(() => {
-    const sources = script.data_sources || []
-    setRawDrafts(current => {
-      let changed = false
-      const next: Record<string, DatasetRawDraft> = {}
-      for (const [key, draft] of Object.entries(current)) {
-        const source = sources.find(candidate => rawDraftKey(candidate.name) === key)
-        const currentSourceBase = source ? (source.inline_data || '') : null
-        const expectedSourceBase = draft.sourceBase ?? draft.base
-        if (!source || currentSourceBase !== expectedSourceBase || draft.value === draft.base) {
-          changed = true
-          continue
-        }
-        next[key] = draft
-      }
-      return changed ? next : current
-    })
+    setRawDraftsRef.current(current => pruneDatasetRawDrafts(current, script.data_sources))
   }, [script.data_sources])
 
   const unreviewedRawDatasets = useMemo(() => {
     const sources = script.data_sources || []
     const dirty = new Set<number>()
     sources.forEach((source, idx) => {
-      const key = rawDraftKey(source.name)
-      if (!key) return
-      const draft = rawDrafts[key]
-      if (draft && (source.inline_data || '') === (draft.sourceBase ?? draft.base) && draft.value !== draft.base) {
-        dirty.add(idx)
-      }
+      if (hasUnreviewedRawDraft(source, rawDrafts)) dirty.add(idx)
     })
     return dirty
   }, [rawDrafts, script.data_sources])
@@ -412,8 +417,8 @@ export function ParameterDataDialog(props: ParameterDataDialogProps) {
   }
 
   const nav = useMemo(
-    () => buildDataWorkspaceNav({ script, sharedUsage, unreviewedRawDatasets, unboundAliases }),
-    [script, sharedUsage, unreviewedRawDatasets, unboundAliases],
+    () => buildDataWorkspaceNav({ script, sharedUsage, unreviewedRawDatasets, unboundAliases, mismatchAliases }),
+    [mismatchAliases, script, sharedUsage, unreviewedRawDatasets, unboundAliases],
   )
   const shown = useMemo(() => filterDataWorkspaceNav(nav, parameterSearch), [nav, parameterSearch])
   const selection = useMemo(
@@ -516,7 +521,7 @@ export function ParameterDataDialog(props: ParameterDataDialogProps) {
           </div>
           {selectedParameter && props.onRemoveParameter && (
             <div className="parameter-dialog-actions">
-              <button type="button" className="btn btn-sm btn-danger" disabled={readOnly} onClick={() => void requestRemoveParameter(selectedParameter.name)}>Delete parameter</button>
+              <button type="button" className="btn btn-sm btn-danger" disabled={readOnly} onClick={() => void requestRemoveParameter(selectedParameter.name, selectedParameterIdx ?? undefined)}>Delete parameter</button>
             </div>
           )}
           {onClose && (
@@ -537,6 +542,8 @@ export function ParameterDataDialog(props: ParameterDataDialogProps) {
           )}
           <ParameterDataDetail
             readOnly={readOnly}
+            detailTab={controlledDetailTab}
+            onDetailTabChange={onDetailTabChange}
             onInspectUsage={props.onInspectUsage}
             onShowUsesInSource={props.onShowUsesInSource}
             onOpenDataset={() => {
@@ -704,11 +711,17 @@ function AddParameterDialog({
   const handleTypeChange = (nextType: string) => {
     setDraft(prev => {
       const rowType = nextType === 'file' || nextType === 'list'
+      const importedColumns = importedSource ? dataSourceColumns(importedSource).filter(Boolean) : []
       const base = {
         name: prev.name,
         type: nextType,
         update: prev.update,
-        ...(rowType ? { data_source: prev.data_source, column: prev.column } : {}),
+        ...(rowType
+          ? {
+            data_source: prev.data_source || importedSource?.name,
+            column: prev.column || (importedSource ? (importedColumns[0] || '') : undefined),
+          }
+          : {}),
       } as ParameterConfig
       return pruneParameterForType(applyParameterTypeDefaults(base, nextType), catalog)
     })
@@ -719,7 +732,7 @@ function AddParameterDialog({
     if ('data_source' in patch && typeof patch.data_source === 'string') {
       const allSources = importedSource ? [...existingSources, importedSource] : existingSources
       const index = findDataSourceIndexByName(allSources, patch.data_source)
-      const columns = index !== null && allSources[index] ? parseInlineData(allSources[index]).columns : []
+      const columns = index !== null && allSources[index] ? dataSourceColumns(allSources[index]).filter(Boolean) : []
       if (columns.length && !columns.includes(next.column || '')) next.column = columns[0]
     }
     return next
@@ -750,8 +763,8 @@ function AddParameterDialog({
         first_row_header: true,
         inline_data: text,
       }
-      const parsed = parseInlineData(nextSource)
-      const firstColumn = parsed.columns[0] || ''
+      const columns = dataSourceColumns(nextSource).filter(Boolean)
+      const firstColumn = columns[0] || ''
       setImportedFileName(file.name)
       setImportedSource(nextSource)
       setFileError('')
@@ -786,11 +799,11 @@ function AddParameterDialog({
       ...importedSource,
       first_row_header: firstRowHeader,
     }
-    const parsed = parseInlineData(nextSource)
+    const columns = dataSourceColumns(nextSource).filter(Boolean)
     setImportedSource(nextSource)
     setDraft(prev => ({
       ...prev,
-      column: parsed.columns.includes(prev.column || '') ? prev.column : (parsed.columns[0] || ''),
+      column: columns.includes(prev.column || '') ? prev.column : (columns[0] || ''),
     }))
   }
 
@@ -1011,6 +1024,8 @@ interface ParameterDataDetailProps {
   selectedParameter: ParameterConfig | null
   selectedParameterIdx: number | null
   readOnly?: boolean
+  detailTab?: ParameterDetailTab
+  onDetailTabChange?: (tab: ParameterDetailTab) => void
 }
 
 function ParameterDataDetail({
@@ -1044,8 +1059,12 @@ function ParameterDataDetail({
   selectedParameter,
   selectedParameterIdx,
   readOnly = false,
+  detailTab: controlledDetailTab,
+  onDetailTabChange,
 }: ParameterDataDetailProps) {
-  const [detailTab, setDetailTab] = useState<'info' | 'data' | 'usage'>('info')
+  const [internalDetailTab, setInternalDetailTab] = useState<ParameterDetailTab>('info')
+  const detailTab = controlledDetailTab ?? internalDetailTab
+  const setDetailTab = onDetailTabChange ?? setInternalDetailTab
   if (!selectedParameter || selectedParameterIdx === null) {
     return (
       <div className="parameter-detail-panel empty">
@@ -1347,7 +1366,7 @@ function ParameterInfoPanel({
         catalog={catalog}
         dataSources={dataSources}
         parameterNames={sameLineOptions.map(option => option.value)}
-        columnsForSource={source => parseInlineData(source).columns}
+        columnsForSource={dataSourceColumns}
         nameControl={<ParameterRenameInput key={parameter.name} name={parameter.name} disabled={readOnly} onRename={name => onUpdateParameter('name', name)} />}
         onChange={patch => {
           for (const [field, value] of Object.entries(patch)) {
@@ -1743,7 +1762,7 @@ function summarizeParameterSettings(parameter: ParameterConfig): string {
   if (parameter.type === 'counter' || parameter.type === 'current_iteration') details.push(`Step ${parameter.step ?? 1}`)
   if (parameter.format) details.push(`Format: ${parameter.format}`)
   if (parameter.timezone) details.push(parameter.timezone)
-  if (parameter.seed !== undefined) details.push(`Seed ${parameter.seed}`)
+  if (parameter.seed != null) details.push(`Seed ${parameter.seed}`)
   return details.slice(0, 2).join(' • ') || 'Configure fields'
 }
 
@@ -1970,10 +1989,10 @@ export function ParameterizeDialog({ draft, onClose, onChooseFile, onConfirmBuil
   const [typeParam, setTypeParam] = useState<ParameterConfig | null>(null)
 
   const selectType = (type: string) => {
-    setTypeParam(prev => pruneParameterForType(
-      applyParameterTypeDefaults({ ...(prev || {}), name, type }, type),
-      catalog,
-    ))
+    setTypeParam(prev => {
+      const clean = { name, type, ...(prev?.update ? { update: prev.update } : {}) } as ParameterConfig
+      return pruneParameterForType(applyParameterTypeDefaults(clean, type), catalog)
+    })
   }
   const canCreate = Boolean(name.trim() && typeParam?.type)
   const create = () => {

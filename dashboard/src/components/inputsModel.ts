@@ -10,6 +10,7 @@ import type {
   ParameterPatch,
 } from '../types/inputs'
 import type { ScriptParameterDefinition } from '../types/scripts'
+import { FALLBACK_DSL_PARAMETER_CATALOG } from './dslParameterCatalogFallback'
 
 export const LAYER_LABELS: Record<InputLayer | 'script', string> = {
   script: 'Script',
@@ -26,7 +27,9 @@ export const SOURCE_LABELS: Record<DataSourceKind, string> = {
   missing: 'Missing',
 }
 
-const NON_OVERRIDABLE_FIELDS = new Set(['name', 'type', 'scope', 'scope_id', 'random_algorithm'])
+const NON_OVERRIDABLE_FIELDS = new Set(
+  FALLBACK_DSL_PARAMETER_CATALOG.fields.filter(field => !field.overridable).map(field => field.name),
+)
 
 const LAYER_RANK: Record<InputLayer, number> = {
   scenario: 1,
@@ -204,7 +207,7 @@ export function applyBindingsToNeeds(
       strategy: binding.selection_strategy || undefined,
       layer,
       pool_id: binding.pool_id || undefined,
-      pool_name: binding.pool_name || (binding.pool_id ? poolName(binding.pool_id) : undefined) || undefined,
+      pool_name: (binding.pool_id ? poolName(binding.pool_id) : undefined) || binding.pool_name || undefined,
       project_table_id: binding.project_table_id || undefined,
       replaces_script_source: scriptSources.has(aliasKey),
       available_columns: undefined,
@@ -223,6 +226,69 @@ export function describeParameterValue(parameter: ScriptParameterDefinition): st
     return parameter.values.length > 4 ? `${preview}, … (${parameter.values.length} values)` : preview
   }
   return parameter.type || 'list'
+}
+
+const PARAMETER_SELECTION_LABELS: Record<string, string> = {
+  sequential: 'Sequential selection',
+  random: 'Random selection',
+  unique: 'Unique selection',
+}
+
+const PARAMETER_UPDATE_LABELS: Record<string, string> = {
+  once: 'Once per VUser',
+  each_iteration: 'Each iteration',
+  each_occurrence: 'Each occurrence',
+}
+
+const PARAMETER_EXHAUSTION_LABELS: Record<string, string> = {
+  wrap: 'Wrap',
+  abort: 'Abort',
+  error: 'Error',
+  last: 'Last value',
+  random: 'Random value',
+}
+
+/** One-line summary of applicable selection, update, and exhaustion policies (for read-only run tables). */
+export function describeParameterPolicy(parameter: ScriptParameterDefinition): string {
+  const kind = (parameter.type || 'list').trim().toLowerCase()
+  const parts: string[] = []
+  if (kind === 'file' || kind === 'list' || kind === 'counter') {
+    if (parameter.same_line_as) {
+      parts.push(`Same row as ${parameter.same_line_as}`)
+    } else if (parameter.selection) {
+      const sel = parameter.selection.trim().toLowerCase()
+      parts.push(PARAMETER_SELECTION_LABELS[sel] ?? parameter.selection)
+    }
+    if (parameter.update) {
+      const upd = parameter.update.trim().toLowerCase()
+      parts.push(PARAMETER_UPDATE_LABELS[upd] ?? parameter.update)
+    }
+    if (parameter.on_exhaustion) {
+      const exh = parameter.on_exhaustion.trim().toLowerCase()
+      parts.push(`On exhaustion: ${PARAMETER_EXHAUSTION_LABELS[exh] ?? parameter.on_exhaustion}`)
+    }
+    if (typeof parameter.start_row === 'number' && parameter.start_row > 1) {
+      parts.push(`Start row: ${parameter.start_row}`)
+    }
+    if (typeof parameter.block_size === 'number' && parameter.block_size > 0) {
+      parts.push(`Block size: ${parameter.block_size}`)
+    }
+    if (parameter.auto_allocate) {
+      parts.push('Auto-allocate rows')
+    }
+    if (parameter.value_for_each_vuser) {
+      parts.push('One value per VUser')
+    }
+    return parts.join(' · ')
+  }
+  if (parameter.update) {
+    const upd = parameter.update.trim().toLowerCase()
+    parts.push(PARAMETER_UPDATE_LABELS[upd] ?? parameter.update)
+  }
+  if (parameter.format) {
+    parts.push(`Format: ${parameter.format}`)
+  }
+  return parts.join(' · ')
 }
 
 /** Number of parameters a layer overrides across groups. */
@@ -282,6 +348,30 @@ export function withGroupOverrides(
     }
   }
   return next
+}
+
+/** Merges two parameter override maps for one group, combining patches per parameter ignoring case and surrounding spaces. */
+export function mergeParameterOverrides(
+  base?: ParameterOverrides,
+  overlay?: ParameterOverrides,
+): ParameterOverrides | undefined {
+  let result: ParameterOverrides = {}
+  if (base) {
+    for (const [paramName, patch] of Object.entries(base)) {
+      result = withParameterPatch(result, paramName, patch)
+    }
+  }
+  if (overlay) {
+    for (const [paramName, patch] of Object.entries(overlay)) {
+      const existing = patchFor(result, paramName)
+      result = withParameterPatch(
+        result,
+        paramName,
+        mergePatch(existing, patch as Partial<Record<keyof ScriptParameterDefinition, unknown>>),
+      )
+    }
+  }
+  return Object.keys(result).length > 0 ? result : undefined
 }
 
 /** The full parameter list for the pre-start PUT: the server's projected list with the pending patches applied. */

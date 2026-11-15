@@ -16,6 +16,7 @@ import (
 	"time"
 
 	"github.com/jackc/pgx/v5/pgconn"
+	"github.com/jasonczech/apexload/pkg/dsl"
 )
 
 func newPostgresScenarioRevisionFixture(t *testing.T) (*SQLiteStore, string) {
@@ -132,6 +133,49 @@ func TestPostgresScenarioContentRevisionIntegration(t *testing.T) {
 	t.Run("project_first_legacy_and_conditioned_writers", testPostgresScenarioRevisionWriterLockOrder)
 	t.Run("child_commit_fences_old_nonce", testPostgresScenarioRevisionChildCommit)
 	t.Run("policy_enable_race", testPostgresScenarioRevisionPolicyRace)
+	t.Run("parameter_overrides_roundtrip_and_trigger_bump", testPostgresScenarioParameterOverridesRoundTrip)
+}
+
+func testPostgresScenarioParameterOverridesRoundTrip(t *testing.T) {
+	store, _ := newPostgresScenarioRevisionFixture(t)
+	defer func() { _ = store.Close() }()
+	if err := store.SaveProject(&Project{ID: "pg-po-proj", Name: "pg-po-proj"}); err != nil {
+		t.Fatal(err)
+	}
+	if err := store.SaveScript(&dsl.Script{ID: "pg-po-script", ProjectID: "pg-po-proj", Name: "pg-po-script", Protocol: "http"}); err != nil {
+		t.Fatal(err)
+	}
+	selRandom := "random"
+	created, err := store.CreateScenarioAuthoringIfAbsent(
+		&Scenario{ID: "pg-po-scn", Name: "PG Parameter Overrides", Duration: "1m"},
+		[]ScenarioScript{{
+			ScriptID: "pg-po-script",
+			Name:     "Buyers",
+			VUsers:   1,
+			ParameterOverrides: map[string]dsl.ParameterPatch{
+				"user": {Selection: &selRandom, Values: &[]string{"alice", "bob"}},
+			},
+		}},
+		nil,
+	)
+	if err != nil || !created.Applied || created.Snapshot == nil {
+		t.Fatalf("CreateScenarioAuthoringIfAbsent: snap=%#v err=%v", created, err)
+	}
+	got, err := store.GetScenarioAuthoringSnapshot("pg-po-scn")
+	if err != nil {
+		t.Fatalf("GetScenarioAuthoringSnapshot: %v", err)
+	}
+	if len(got.Scripts) != 1 || got.Scripts[0].ParameterOverrides["user"].Selection == nil || *got.Scripts[0].ParameterOverrides["user"].Selection != "random" || got.Scripts[0].ParameterOverrides["user"].Values == nil || len(*got.Scripts[0].ParameterOverrides["user"].Values) != 2 {
+		t.Fatalf("round-tripped ParameterOverrides = %#v", got.Scripts)
+	}
+	beforeRev := got.ContentRevision
+	if _, err := store.db.Exec(`UPDATE scenario_scripts SET parameter_overrides_json = ? WHERE scenario_id = ?`, `{"user":{"selection":"unique"}}`, "pg-po-scn"); err != nil {
+		t.Fatalf("UPDATE scenario_scripts parameter_overrides_json: %v", err)
+	}
+	after := requireScenarioAuthoring(t, store, "pg-po-scn")
+	if after.ContentRevision == beforeRev {
+		t.Fatalf("expected direct UPDATE to scenario_scripts.parameter_overrides_json to rotate Postgres content_revision (%s)", beforeRev)
+	}
 }
 
 func testPostgresScenarioRevisionMigration(t *testing.T) {

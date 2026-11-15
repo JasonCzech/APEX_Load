@@ -16,6 +16,7 @@ import (
 
 	"github.com/google/uuid"
 	"github.com/jasonczech/apexload/pkg/dsl"
+	"github.com/jasonczech/apexload/pkg/refkey"
 	"github.com/jasonczech/apexload/pkg/storage"
 )
 
@@ -780,6 +781,35 @@ func getPublishedImportScript(store storage.Store, id string) (*dsl.Script, erro
 		return nil, sql.ErrNoRows
 	}
 	return script, nil
+}
+
+// getPublishedImportScriptByIDOrRefKey resolves a published script either by ID
+// or (when id looks like a reference key) by scanning published script RefKeys.
+func getPublishedImportScriptByIDOrRefKey(store storage.Store, id string) (*dsl.Script, error) {
+	script, err := getPublishedImportScript(store, id)
+	if err == nil && script != nil {
+		return script, nil
+	}
+	normalized := normalizeRefKeyCandidate(id)
+	if store == nil || normalized == "" || !refkey.Looks(normalized) {
+		if err != nil {
+			return nil, err
+		}
+		return nil, sql.ErrNoRows
+	}
+	scripts, listErr := listPublishedImportScripts(store, "", nil)
+	if listErr != nil {
+		return nil, listErr
+	}
+	for _, candidate := range scripts {
+		if candidate != nil && normalizeRefKeyCandidate(candidate.RefKey) == normalized {
+			return getPublishedImportScript(store, candidate.ID)
+		}
+	}
+	if err != nil {
+		return nil, err
+	}
+	return nil, sql.ErrNoRows
 }
 
 func listPublishedImportScripts(store storage.Store, projectID string, folderID *string) ([]*dsl.Script, error) {

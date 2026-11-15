@@ -108,7 +108,7 @@ func TestEvaluateEffectiveInputsLayeredOverridesAndAttribution(t *testing.T) {
 		t.Fatalf("len(Groups) = %d, want 1", len(resp.Groups))
 	}
 	grp := resp.Groups[0]
-	if grp.Name != "Buyers" || grp.ScriptID != "script-layered" || grp.Revision == "" {
+	if grp.Name != "Buyers" || grp.ScriptID != "script-layered" || grp.Revision != "" {
 		t.Fatalf("unexpected group metadata: %+v", grp)
 	}
 	if len(grp.Parameters) != 2 {
@@ -305,21 +305,24 @@ func TestEvaluateEffectiveInputsDataNeedsAndIssues(t *testing.T) {
 	if !reflect.DeepEqual(accNeed.AvailableColumns, []string{"tier", "username"}) {
 		t.Fatalf("accounts AvailableColumns = %v, want [tier username]", accNeed.AvailableColumns)
 	}
-	if certsNeed, ok := byAlias["certs"]; !ok || certsNeed.Source != "script" || !certsNeed.ReplacesScriptSource {
-		t.Fatalf("certs data need = %+v, want blocked script file source", certsNeed)
+	if _, ok := byAlias["certs"]; ok {
+		t.Fatalf("file data source certs should be omitted from group data needs: %+v", byAlias["certs"])
+	}
+	if _, ok := byAlias["foreign_alias"]; ok {
+		t.Fatalf("unreferenced binding foreign_alias should be omitted from group data needs: %+v", byAlias["foreign_alias"])
 	}
 	if unmNeed, ok := byAlias["unmatched"]; !ok || unmNeed.Source != "missing" {
 		t.Fatalf("unmatched data need = %+v, want missing source", unmNeed)
 	}
 
-	// Verify disclosure protection redacted the secret token value.
+	// Verify disclosure protection matches projectTestGroupParameters (no extra second mask).
 	foundSecret := false
 	for _, param := range grp.Parameters {
 		if param.Name == "token_param" {
 			foundSecret = true
 			for _, v := range param.Effective.Values {
-				if strings.Contains(v, "supersecret") || v != scrub.Redacted {
-					t.Fatalf("token_param leaked/unmasked value %q, want %q", v, scrub.Redacted)
+				if strings.Contains(v, "supersecret") || (v != maskedScriptSecret && v != "Bearer "+maskedScriptSecret) {
+					t.Fatalf("token_param leaked/mismatched value %q, want %q or %q", v, maskedScriptSecret, "Bearer "+maskedScriptSecret)
 				}
 			}
 		}
@@ -649,5 +652,106 @@ func TestDelegateParityValidateOverridesBindingsAndPlanEntry(t *testing.T) {
 	})
 	if raw, mErr := json.Marshal(snap); mErr != nil || !strings.Contains(string(raw), `"captured_at"`) {
 		t.Fatalf("unexpected RunInputsSnapshot marshal: raw=%s err=%v", raw, mErr)
+	}
+}
+
+func TestEffectiveInputsPlanLayerBindingOverridesScenarioBinding(t *testing.T) {
+	store, err := storage.NewSQLiteStore(t.TempDir() + "/apexload.db")
+	if err != nil {
+		t.Fatalf("NewSQLiteStore: %v", err)
+	}
+	defer store.Close()
+	runner := NewTestRunner(1, NewHub(), store)
+	script := &dsl.Script{
+		ID:        "script-layer-override",
+		ProjectID: storage.DefaultProjectID,
+		Name:      "LayerOverride",
+		Version:   "1",
+		Protocol:  "http",
+		Actions: []dsl.Action{{
+			Name:   "Hit",
+			Type:   "GET",
+			Target: "https://example.test/{{data.users.id}}",
+		}},
+	}
+	runner.StoreScript(script)
+
+	now := time.Now().UTC()
+	for _, p := range []struct {
+		id, name, colVal string
+	}{
+		{"pool-scn", "Scenario Users", "scn-1"},
+		{"pool-plan", "Plan Users", "plan-1"},
+	} {
+		if err := store.SaveDataPool(&storage.SharedDataPool{
+			ID:        p.id,
+			ProjectID: storage.DefaultProjectID,
+			Name:      p.name,
+			Schema:    map[string]string{"id": "string"},
+			CreatedAt: now,
+			UpdatedAt: now,
+		}); err != nil {
+			t.Fatalf("SaveDataPool(%s): %v", p.id, err)
+		}
+		if err := store.SaveDataPoolRow(&storage.SharedDataPoolRow{
+			ID:        p.id + "-row",
+			PoolID:    p.id,
+			Data:      map[string]string{"id": p.colVal},
+			CreatedAt: now,
+			UpdatedAt: now,
+		}); err != nil {
+			t.Fatalf("SaveDataPoolRow(%s): %v", p.id, err)
+		}
+	}
+
+	scn, err := runner.StoreScenario(CreateScenarioRequest{
+		Name:     "ScenarioWithPool",
+		Duration: "1m",
+		Groups:   []CreateGroupEntry{{Name: "Buyers", ScriptID: script.ID, VUsers: 1}},
+		DataPools: []storage.ScenarioDataPoolBinding{{
+			Alias:             "users",
+			PoolID:            "pool-scn",
+			AccessMode:        "read_only",
+			SelectionStrategy: "sequential",
+		}},
+	})
+	if err != nil {
+		t.Fatalf("StoreScenario: %v", err)
+	}
+
+	resp, err := runner.EvaluateEffectiveInputs(EffectiveInputsRequest{
+		ProjectID:  storage.DefaultProjectID,
+		ScenarioID: scn.ID,
+		PlanEntry: &EffectiveInputsLayer{
+			DataPools: []storage.ScenarioDataPoolBinding{{
+				Alias:             "users",
+				PoolID:            "pool-plan",
+				AccessMode:        "read_only",
+				SelectionStrategy: "random",
+			}},
+		},
+	}, store)
+	if err != nil {
+		t.Fatalf("EvaluateEffectiveInputs(plan override): %v", err)
+	}
+	if len(resp.Groups) != 1 || len(resp.Groups[0].Data) != 1 {
+		t.Fatalf("unexpected groups/data: %+v", resp.Groups)
+	}
+	need := resp.Groups[0].Data[0]
+	if need.Layer != "plan_entry" || need.PoolID != "pool-plan" || need.PoolName != "Plan Users" || need.Strategy != "random" {
+		t.Fatalf("need = %+v, want plan_entry pool-plan Plan Users random", need)
+	}
+
+	// Explicit empty data_pools array on draft with scenario_id must clear saved scenario bindings (ws2c D9).
+	clearedResp, err := runner.EvaluateEffectiveInputs(EffectiveInputsRequest{
+		ProjectID:  storage.DefaultProjectID,
+		ScenarioID: scn.ID,
+		DataPools:  []storage.ScenarioDataPoolBinding{},
+	}, store)
+	if err != nil {
+		t.Fatalf("EvaluateEffectiveInputs(empty data_pools): %v", err)
+	}
+	if len(clearedResp.Groups) != 1 || len(clearedResp.Groups[0].Data) != 1 || clearedResp.Groups[0].Data[0].Source != "missing" {
+		t.Fatalf("clearedResp.Groups = %+v, want source=missing after empty data_pools override", clearedResp.Groups)
 	}
 }

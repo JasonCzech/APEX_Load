@@ -70,7 +70,7 @@ func projectRequestBody(payload []byte, contentType string, options Options, spa
 	switch {
 	case kind != "":
 		// Keep the declared structured type selected above.
-	case len(trimmed) > 0 && (trimmed[0] == '{' || trimmed[0] == '['):
+	case len(trimmed) > 0 && (trimmed[0] == '{' || trimmed[0] == '[') && !structuredRuntimeTemplateText(string(trimmed)):
 		kind = "json"
 	case len(trimmed) > 0 && trimmed[0] == '<':
 		kind = "xml"

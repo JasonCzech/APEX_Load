@@ -87,3 +87,80 @@ func TestScriptDataReferencesIgnoresInlineData(t *testing.T) {
 		t.Fatalf("ScriptDataReferences(nil) = %#v, want nil", got)
 	}
 }
+
+func TestScriptForEachSourcesTraversesAllSectionsAndBranches(t *testing.T) {
+	if got := ScriptForEachSources(nil); got != nil {
+		t.Fatalf("ScriptForEachSources(nil) = %#v, want nil", got)
+	}
+	script := &Script{
+		Name:     "ForEachSweep",
+		Protocol: "http",
+		Init: []Action{
+			{
+				Name: "InitLoop",
+				Type: "control_loop",
+				Control: &ControlFlow{
+					ForEach: &ForEachLoop{Source: "  Seeds  ", Var: "s"},
+				},
+			},
+		},
+		Actions: []Action{
+			{
+				Name: "BranchIf",
+				Type: "control_if",
+				Control: &ControlFlow{
+					Steps: []Action{
+						{
+							Name: "EmptySourceLoop",
+							Type: "control_loop",
+							Control: &ControlFlow{
+								ForEach: &ForEachLoop{Source: "   ", Var: "e"},
+							},
+						},
+					},
+					Else: []Action{
+						{
+							Name: "NestedLoop",
+							Type: "control_loop",
+							Control: &ControlFlow{
+								ForEach: &ForEachLoop{Source: "Orders", Var: "o"},
+								Steps: []Action{
+									{
+										Name: "DeepLoop",
+										Type: "control_loop",
+										Control: &ControlFlow{
+											ForEach: &ForEachLoop{Source: "LineItems", Var: "li"},
+										},
+									},
+								},
+							},
+						},
+					},
+				},
+			},
+		},
+		Teardown: []Action{
+			{
+				Name: "SwitchCleanup",
+				Type: "control_switch",
+				Control: &ControlFlow{
+					Default: []Action{
+						{
+							Name: "DuplicateCaseLoop",
+							Type: "control_loop",
+							Control: &ControlFlow{
+								ForEach: &ForEachLoop{Source: "seeds", Var: "s2"},
+							},
+						},
+					},
+				},
+			},
+		},
+	}
+
+	got := ScriptForEachSources(script)
+	want := []string{"LineItems", "Orders", "Seeds"}
+	if !reflect.DeepEqual(got, want) {
+		t.Fatalf("ScriptForEachSources() = %#v, want %#v", got, want)
+	}
+}

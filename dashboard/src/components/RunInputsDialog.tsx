@@ -64,7 +64,6 @@ export default function RunInputsDialog({
   const [saving, setSaving] = useState(false)
   const [error, setError] = useState('')
   const [conflict, setConflict] = useState(false)
-  const [overrideOpen, setOverrideOpen] = useState(false)
 
   useEffect(() => {
     mountedRef.current = true
@@ -74,7 +73,7 @@ export default function RunInputsDialog({
   }, [])
 
   const loadedGroups = inputs.data?.groups || []
-  const missingRevision = loadedGroups.length > 0 && loadedGroups.every(group => !group.revision?.trim())
+  const missingRevision = loadedGroups.length > 0 && loadedGroups.some(group => !group.revision?.trim())
   const editable = Boolean(inputs.data?.editable) && canManage && !inputs.data?.snapshot && !missingRevision
   const dirty = overrideCount(pending) > 0
 
@@ -85,7 +84,7 @@ export default function RunInputsDialog({
 
   useUnsavedWorkGuard(
     'run-inputs',
-    'run inputs',
+    'Run inputs',
     dirty,
     () => {
       pendingRef.current = {}
@@ -113,7 +112,6 @@ export default function RunInputsDialog({
   useModalDialog({
     dialogRef,
     initialFocusRef: closeButtonRef,
-    enabled: !overrideOpen,
     onClose: saving ? undefined : () => { void requestClose() },
     returnFocusSelector,
   })
@@ -153,15 +151,20 @@ export default function RunInputsDialog({
         onSaved({ groups: saved, changed })
       }
     } catch (cause) {
+      const refreshed = await inputs.reload()
       if (mountedRef.current) {
         if (cause instanceof ApiError && cause.status === 409) {
-          setConflict(true)
-          setError('Inputs changed in another session. Reload inputs and re-apply your edits.')
+          if (!refreshed || !refreshed.editable || refreshed.snapshot) {
+            setConflict(false)
+            setError(getErrorMessage(cause, 'Unable to save parameters'))
+          } else {
+            setConflict(true)
+            setError('Inputs changed in another session. Reload inputs and re-apply your edits.')
+          }
         } else {
           setError(getErrorMessage(cause, 'Unable to save parameters'))
         }
       }
-      await inputs.reload()
     } finally {
       if (mountedRef.current) {
         setSaving(false)
@@ -169,11 +172,18 @@ export default function RunInputsDialog({
     }
   }
 
-  const readOnlyReason = inputs.data?.snapshot
-    ? 'these are the inputs the run started with.'
-    : canManage
-      ? 'the run has already started.'
-      : 'you do not have permission to change this run.'
+  const normalizedStatus = inputs.data?.status?.trim().toLowerCase()
+  const readOnlyReason = !canManage
+    ? 'you do not have permission to change this run.'
+    : missingRevision
+      ? 'inputs cannot be edited for this run.'
+      : normalizedStatus === 'running'
+        ? 'the run has already started.'
+        : normalizedStatus && !['created', 'queued', 'initializing', 'pending'].includes(normalizedStatus)
+          ? `the run is ${normalizedStatus}; inputs locked when the run left the pre-start queue.`
+          : inputs.data?.snapshot
+            ? 'these are the inputs the run started with.'
+            : 'the run has already started.'
 
   const shortRef = inputs.data?.test_id ? formatShortRunRef(inputs.data.test_id) : ''
 
@@ -245,7 +255,6 @@ export default function RunInputsDialog({
               disabled={saving}
               focusGroup={focusGroup}
               issues={inputs.data?.issues}
-              onOverrideOpenChange={setOverrideOpen}
             />
           </div>
 

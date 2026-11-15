@@ -1670,8 +1670,22 @@ func TestUpdateTestGroupParametersStampsRunLayer(t *testing.T) {
 	if _, hasAdded := sources["AddedRunParam"]; hasAdded {
 		t.Fatalf("added parameter unexpectedly stamped in sources: %+v", sources)
 	}
+	overrides := storedGroups[0].ParameterOverrides
+	if overrides["Region"].Selection == nil || *overrides["Region"].Selection != "sequential" || overrides["Region"].Update == nil || *overrides["Region"].Update != "each_iteration" {
+		t.Fatalf("Region ParameterOverrides = %+v, want selection=sequential update=each_iteration", overrides["Region"])
+	}
+	if _, hasAdded := overrides["AddedRunParam"]; hasAdded {
+		t.Fatalf("added parameter unexpectedly stamped in ParameterOverrides: %+v", overrides)
+	}
+	rawJSON, err := json.Marshal(storedGroups[0])
+	if err != nil {
+		t.Fatalf("marshal TestGroup: %v", err)
+	}
+	if strings.Contains(string(rawJSON), `"parameter_overrides"`) {
+		t.Fatalf("TestGroup JSON unexpectedly exposed parameter_overrides: %s", rawJSON)
+	}
 
-	// Verify rollback restores previous ParameterOverrideSources when persistence fails.
+	// Verify rollback restores previous ParameterOverrideSources and ParameterOverrides when persistence fails.
 	failingStore := &failingSaveTestStore{testPersistence: store, failErr: errors.New("disk full")}
 	server.runner.testStore = failingStore
 	latestView, err := server.runner.GetTestGroupParametersView(test.ID, "Buyers")
@@ -1686,6 +1700,9 @@ func TestUpdateTestGroupParametersStampsRunLayer(t *testing.T) {
 	afterRollback, _ := server.runner.GetTest(test.ID)
 	if got := afterRollback.Groups[0].ParameterOverrideSources["Region"]["update"]; got != parameterPatchLayerRun {
 		t.Fatalf("after rollback update source = %q, want run", got)
+	}
+	if afterRollback.Groups[0].ParameterOverrides["Region"].Update == nil || *afterRollback.Groups[0].ParameterOverrides["Region"].Update != "each_iteration" {
+		t.Fatalf("after rollback Region.Update = %+v, want each_iteration", afterRollback.Groups[0].ParameterOverrides["Region"])
 	}
 }
 

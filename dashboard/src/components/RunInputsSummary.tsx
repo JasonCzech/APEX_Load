@@ -1,5 +1,5 @@
 import type { ScriptParameterDefinition } from '../types/scripts'
-import { SNAPSHOT_STRATEGY_CHOICES } from './scenarioDataBindingModel'
+import { formatDataSelectionStrategy } from './scenarioDataBindingModel'
 import EmptyState from './ux/EmptyState'
 import LoadingState from './ux/LoadingState'
 import './parityPanels.css'
@@ -59,11 +59,6 @@ function sourceText(need: RunInputsDataNeed): string {
   const sourceName = need.pool_name || need.project_table_id
   const named = sourceName && need.source !== 'script' && need.source !== 'missing' ? `${kind} ${sourceName}` : kind
   return need.replaces_script_source ? `${named} · replaces the script's data source` : named
-}
-
-function strategyText(strategy?: string): string {
-  if (!strategy) return '—'
-  return SNAPSHOT_STRATEGY_CHOICES.find(choice => choice.value === strategy)?.label ?? strategy.replace(/_/g, ' ')
 }
 
 // Counts, never values: a manifest is shared more widely than the data it describes.
@@ -128,7 +123,7 @@ export default function RunInputsSummary({ inputs, loading = false, headingLevel
                               <th scope="row"><code>{need.alias}</code></th>
                               <td>{sourceText(need)}</td>
                               <td>{need.columns?.length ? need.columns.join(', ') : '—'}</td>
-                              <td>{strategyText(need.strategy)}</td>
+                              <td>{formatDataSelectionStrategy(need.strategy, need.source)}</td>
                             </tr>
                           ))}
                         </tbody>

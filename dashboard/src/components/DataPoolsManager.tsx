@@ -16,6 +16,7 @@ import DataRowGrid, { type DataGridRow } from './ux/DataRowGrid'
 import EmptyState from './ux/EmptyState'
 import LoadingState from './ux/LoadingState'
 import { orderedGridColumns, rowsToCSV } from './ux/dataRowGridModel'
+import './parityPanels.css'
 
 const DATA_POOL_ROW_PAGE_SIZE = 100
 // The engine's per-data-source column cap, which the server enforces too.
@@ -718,7 +719,7 @@ const DataPoolsManager = forwardRef<DataPoolsDraftController, Props>(function Da
             <span className="setting-label">Data pools</span>
             <span className="setting-desc">Select a data pool to see and edit its rows.</span>
           </div>
-          <strong>{`${dataPools.length} ${dataPools.length === 1 ? 'pool' : 'pools'}`}</strong>
+          <strong>{`${dataPools.length} ${dataPools.length === 1 ? 'data pool' : 'data pools'}`}</strong>
         </div>
         {dataPools.length > 0 ? (
           <div className="settings-release-list">
@@ -746,7 +747,7 @@ const DataPoolsManager = forwardRef<DataPoolsDraftController, Props>(function Da
             ))}
           </div>
         ) : (
-          <EmptyState compact title="No data pools yet." hint={canManage ? 'Use the creation form above to name a data pool, then add or import its rows.' : 'No data pools exist in this project yet.'} />
+          <EmptyState compact title="No data pools yet." hint={canManage ? 'Create a data pool above, then add or import its rows.' : 'Editors and project admins can create data pools in this project.'} />
         )}
       </div>
 

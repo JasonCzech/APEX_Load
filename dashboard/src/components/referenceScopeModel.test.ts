@@ -196,6 +196,21 @@ describe('unresolvedReferences', () => {
       '{{data.users.email}}: users has no column email',
     ])
   })
+
+  it('matches data source and for_each source names case-insensitively while preserving declared casing', () => {
+    const cased = script({
+      data_sources: [{ name: 'Users', type: 'csv', strategy: 'sequential', delimiter: 'comma', first_row_header: true, columns: [], inline_data: 'username,password\nalice,secret' }],
+      actions: [
+        { name: 'Each', type: 'control_loop', target: '', control: { for_each: { source: 'users', var: 'row' }, steps: [step('Pay')] } },
+      ],
+    })
+    const scope = buildReferenceScope(cased, { phase: 'action', actionIndex: 0, stepPath: ['loop[0]'] })
+    expect(expressions(scope, 'data')).toEqual(['data.Users.username', 'data.Users.password'])
+    expect(expressions(scope, 'steps')).toEqual(['var.loop_index', 'var.row.username', 'var.row.password'])
+    expect(unresolvedReferences('{{data.users.password}} {{var.row.username}} {{data.USERS.email}}', scope).map(item => item.message)).toEqual([
+      '{{data.USERS.email}}: USERS has no column email',
+    ])
+  })
 })
 
 describe('stepsBefore', () => {

@@ -2481,4 +2481,53 @@ describe('ScriptRuntimeSettingsView canonical HTTP & SOAP gaps', () => {
     })
     expect(container.querySelector('.runtime-readonly-fieldset')).toBeNull()
   })
+
+  it('keeps HTTP settings group tabs and mobile selector enabled when read-only while inputs stay disabled', () => {
+    const onSelectHTTPTransportTab = vi.fn()
+    act(() => {
+      root.render(
+        <ScriptRuntimeSettingsView
+          readOnly
+          activeHTTPTransportTab="request_defaults"
+          activeSection="http"
+          canEditProtocol={false}
+          onSave={vi.fn()}
+          onSelectHTTPTransportTab={onSelectHTTPTransportTab}
+          onSelectSection={vi.fn()}
+          onUpdateField={vi.fn()}
+          onUpdateProtocol={vi.fn()}
+          saveDisabled={false}
+          saving={false}
+          script={{
+            name: 'HTTP read-only',
+            version: '1.0.0',
+            protocol: 'http',
+            config: { base_url: 'https://example.test' },
+            actions: [],
+          }}
+        />,
+      )
+    })
+
+    const mobileSelect = container.querySelector<HTMLSelectElement>('.http-transport-mobile-select select')!
+    expect(mobileSelect).not.toBeNull()
+    expect(mobileSelect.disabled).toBe(false)
+    expect(mobileSelect.matches(':disabled')).toBe(false)
+
+    const tabs = Array.from(container.querySelectorAll<HTMLButtonElement>('.http-transport-tabs button[role="tab"]'))
+    expect(tabs.length).toBeGreaterThan(1)
+    for (const tab of tabs) {
+      expect(tab.disabled).toBe(false)
+      expect(tab.matches(':disabled')).toBe(false)
+    }
+
+    const timeoutsTab = tabs.find(tab => tab.textContent?.includes('Timeouts'))!
+    act(() => { timeoutsTab.click() })
+    expect(onSelectHTTPTransportTab).toHaveBeenCalledWith('timeouts')
+
+    const panel = container.querySelector('.http-transport-tab-panel')!
+    const panelControls = Array.from(panel.querySelectorAll<HTMLInputElement | HTMLSelectElement | HTMLButtonElement>('input, select, button'))
+    expect(panelControls.length).toBeGreaterThan(0)
+    expect(panelControls.some(control => control.matches(':disabled'))).toBe(true)
+  })
 })

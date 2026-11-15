@@ -176,4 +176,30 @@ describe('useDataPools', () => {
     expect(state.loaded).toBe(true)
     expect(state.activePools.map(p => p.id)).toEqual(['pool-recovered'])
   })
+
+  it('keeps the list when a reload fails', async () => {
+    listDataPoolsMock.mockResolvedValueOnce({ data_pools: [pool('pool-1', 'Existing')] })
+
+    let state!: DataPoolsState
+    await act(async () => {
+      root.render(<Probe projectId="project-reload-err" onState={s => { state = s }} />)
+    })
+    await flush()
+
+    expect(state.loaded).toBe(true)
+    expect(state.activePools.map(p => p.id)).toEqual(['pool-1'])
+
+    listDataPoolsMock.mockRejectedValueOnce(new Error('Pool reload unavailable'))
+    await act(async () => {
+      invalidateDataPools('project-reload-err')
+    })
+    await flush()
+
+    expect(listDataPoolsMock).toHaveBeenCalledTimes(2)
+    expect(state.loading).toBe(false)
+    expect(state.loaded).toBe(true)
+    expect(state.error).toContain('Pool reload unavailable')
+    expect(state.pools.map(p => p.id)).toEqual(['pool-1'])
+    expect(state.activePools.map(p => p.id)).toEqual(['pool-1'])
+  })
 })

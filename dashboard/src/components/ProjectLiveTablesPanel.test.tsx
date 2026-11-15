@@ -366,3 +366,23 @@ it('asks before switching tables with a row draft', async () => {
   })
   expect(tableSelect.value).toBe('table')
 })
+
+it('shows who can create empty project live tables and renders EmptyState when no runs are attached', async () => {
+  api.listProjectLiveTables.mockResolvedValueOnce({ tables: [] }).mockResolvedValueOnce({ tables: [] })
+  await act(async () => root.render(<ProjectLiveTablesPanel projectId="project" canCreate={false} />))
+  expect(container.textContent).toContain('No project live tables yet.')
+  expect(container.textContent).toContain('Editors and project admins can create one to share runtime data between runs.')
+
+  await act(async () => root.unmount())
+  root = createRoot(container)
+  await act(async () => root.render(<ProjectLiveTablesPanel projectId="project" canCreate />))
+  expect(container.textContent).toContain('No project live tables yet.')
+  expect(container.textContent).toContain('Create one below to share runtime data between runs.')
+
+  await act(async () => root.unmount())
+  root = createRoot(container)
+  api.listProjectLiveTables.mockResolvedValue({ tables: [table] })
+  await open()
+  expect(container.textContent).toContain('No runs attached.')
+  expect(container.textContent).toContain('Runs that bind this table are listed here while they are attached.')
+})

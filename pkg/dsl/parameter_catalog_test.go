@@ -52,7 +52,7 @@ func TestParameterCatalogReflectionCoverageAndInvariants(t *testing.T) {
 
 	fields := parameterJSONFields(t, reflect.TypeOf(Parameter{}))
 	if len(fields) != 30 {
-		t.Fatalf("len(parameterJSONFields(Parameter)) = %d, want 30", len(fields))
+		t.Errorf("len(parameterJSONFields(Parameter)) = %d, want 30", len(fields))
 	}
 
 	seen := make(map[string]bool, len(catalog.Fields))
@@ -163,7 +163,7 @@ func TestParameterCatalogReflectionCoverageAndInvariants(t *testing.T) {
 	// DataSource reflection coverage
 	dsFields := parameterJSONFields(t, reflect.TypeOf(DataSource{}))
 	if len(dsFields) != 14 {
-		t.Fatalf("len(parameterJSONFields(DataSource)) = %d, want 14", len(dsFields))
+		t.Errorf("len(parameterJSONFields(DataSource)) = %d, want 14", len(dsFields))
 	}
 	validDSKinds := map[string]bool{
 		ParameterFieldKindString:     true,
@@ -505,6 +505,11 @@ func TestParameterFieldApplicabilityIssues(t *testing.T) {
 			wantLen: 0,
 		},
 		{
+			name:    "empty values slice on list ignored",
+			param:   Parameter{Name: "l", Type: "list", Values: []string{}},
+			wantLen: 0,
+		},
+		{
 			name:    "alias type canonicalized",
 			param:   Parameter{Name: "n", Type: "RandomNumber", Min: 1, Max: 2},
 			wantLen: 0,
@@ -524,6 +529,11 @@ func TestParameterFieldApplicabilityIssues(t *testing.T) {
 		{
 			name:    "vuser_id pad_width accepted",
 			param:   Parameter{Name: "v", Type: "vuser_id", PadWidth: 4},
+			wantLen: 0,
+		},
+		{
+			name:    "list empty values ok",
+			param:   Parameter{Name: "l", Type: "list", Values: []string{}},
 			wantLen: 0,
 		},
 	}

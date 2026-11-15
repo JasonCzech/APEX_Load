@@ -246,4 +246,65 @@ func TestReplayDataOverridesPersistAcrossIterations(t *testing.T) {
 			}
 		})
 	}
+
+	t.Run("shared unbound alias data override applies across iterations", func(t *testing.T) {
+		mu.Lock()
+		targets = nil
+		mu.Unlock()
+		sharedScript := &dsl.Script{
+			Name:     "SharedAliasOverride",
+			Protocol: name,
+			Actions:  []dsl.Action{{Name: "get", Type: "GET", Method: "GET", Target: "/pool/{{data.pool.id}}/{{data.pool.tier}}"}},
+		}
+		if _, err := ReplayScript(context.Background(), sharedScript, ReplayOptions{
+			IgnoreThinkTime: true,
+			Iterations:      3,
+			Variables: map[string]string{
+				"data.pool.id":   "override-42",
+				"data.pool.tier": "prefixed",
+				"pool.tier":      "exact",
+			},
+		}); err != nil {
+			t.Fatalf("ReplayScript: %v", err)
+		}
+		mu.Lock()
+		got := append([]string(nil), targets...)
+		mu.Unlock()
+		want := []string{"/pool/override-42/exact", "/pool/override-42/exact", "/pool/override-42/exact"}
+		if !slices.Equal(got, want) {
+			t.Fatalf("targets = %v, want %v", got, want)
+		}
+	})
+
+	t.Run("UTF-8 case folding matches source case consistently", func(t *testing.T) {
+		mu.Lock()
+		targets = nil
+		mu.Unlock()
+		utfScript := &dsl.Script{
+			Name:     "UTF8DataOverride",
+			Protocol: name,
+			DataSources: []dsl.DataSource{
+				{Name: "s", Type: "csv", InlineData: "id\nascii-s\n", FirstRowHeader: true, Strategy: "sequential"},
+				{Name: "Üsers", Type: "csv", InlineData: "id\numlaut-u\n", FirstRowHeader: true, Strategy: "sequential"},
+			},
+			Actions: []dsl.Action{{Name: "get", Type: "GET", Method: "GET", Target: "/utf/{{data.s.id}}/{{data.Üsers.id}}"}},
+		}
+		if _, err := ReplayScript(context.Background(), utfScript, ReplayOptions{
+			IgnoreThinkTime: true,
+			Iterations:      1,
+			Variables: map[string]string{
+				"data.\u017F.id": "long-s-should-not-match-s",
+				"data.üsers.id": "umlaut-override",
+			},
+		}); err != nil {
+			t.Fatalf("ReplayScript: %v", err)
+		}
+		mu.Lock()
+		got := append([]string(nil), targets...)
+		mu.Unlock()
+		want := []string{"/utf/ascii-s/umlaut-override"}
+		if !slices.Equal(got, want) {
+			t.Fatalf("targets = %v, want %v", got, want)
+		}
+	})
 }

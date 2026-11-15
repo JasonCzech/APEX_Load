@@ -291,7 +291,7 @@
     {
       "name": "block_size",
       "label": "Block size",
-      "description": "Rows, or counter numbers, reserved for each virtual user. Unset uses all available rows. A unique counter requires a block size.",
+      "description": "Rows, or counter numbers, reserved for each virtual user. Unset uses automatic allocation on a unique file or list parameter, or all available rows for sequential or random selection. A unique counter requires a block size.",
       "kind": "int",
       "group": "allocation",
       "types": [

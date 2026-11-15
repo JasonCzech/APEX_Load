@@ -1376,6 +1376,7 @@ describe('ProtocolAssetImport', () => {
         })],
       }),
     }))
+    expect(container.querySelector('.sample-import-assets')).toBeNull()
   })
 
   it('keeps the Postman protected candidate while forwarding credential overrides', async () => {

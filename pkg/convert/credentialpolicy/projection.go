@@ -1817,6 +1817,9 @@ func structuredMultipartPartKind(mediaType string, body []byte) string {
 	}
 	switch trimmed[0] {
 	case '{', '[':
+		if structuredRuntimeTemplateText(string(trimmed)) {
+			return ""
+		}
 		return "json"
 	case '<':
 		return "xml"

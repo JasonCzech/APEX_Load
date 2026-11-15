@@ -410,3 +410,45 @@ func TestProjectRequestBodyGovernsTokenEndpointAndSASPolicyNameJSONFields(t *tes
 		})
 	}
 }
+
+func TestProjectRequestBodyDoesNotTreatRuntimeTemplatesAsMalformedJSON(t *testing.T) {
+	t.Parallel()
+	const boundary = "----apexload-openapi-boundary"
+	cleanMultipart := []byte("--" + boundary + "\r\n" +
+		`Content-Disposition: form-data; name="document"; filename="report.bin"` + "\r\n" +
+		"Content-Type: application/octet-stream\r\n\r\n" +
+		"{{file.document}}\r\n" +
+		"--" + boundary + "--\r\n")
+
+	options := Options{Mode: Preserve, Source: SourceRef{Format: "openapi"}}
+	out, result, err := ProjectRequestBody(cleanMultipart, "multipart/form-data; boundary="+boundary, options)
+	if err != nil {
+		t.Fatalf("clean multipart ProjectRequestBody error: %v", err)
+	}
+	if result.Disposition == BlockedDraft || result.Disposition == Rejected || !bytes.Equal(out, cleanMultipart) {
+		t.Fatalf("expected clean multipart template body preserved without JSON blocker, got disposition=%v findings=%+v", result.Disposition, result.Findings)
+	}
+
+	// Trailing JSON after a template must still be parsed and blocked/projected fail-closed.
+	smuggledMultipart := []byte("--" + boundary + "\r\n" +
+		`Content-Disposition: form-data; name="document"` + "\r\n" +
+		"Content-Type: application/octet-stream\r\n\r\n" +
+		`{{file.document}}{"apiToken":"` + projectionCanary + `"}` + "\r\n" +
+		"--" + boundary + "--\r\n")
+	_, smuggledResult, err := ProjectRequestBody(smuggledMultipart, "multipart/form-data; boundary="+boundary, options)
+	if err != nil {
+		t.Fatalf("smuggled multipart ProjectRequestBody error: %v", err)
+	}
+	if smuggledResult.Disposition != BlockedDraft {
+		t.Fatalf("expected template+JSON smuggling to block draft, got disposition=%v findings=%+v", smuggledResult.Disposition, smuggledResult.Findings)
+	}
+
+	// Explicitly declared application/json with a bare template scalar still fails closed as malformed JSON.
+	_, declaredResult, err := ProjectRequestBody([]byte("{{file.document}}"), "application/json", options)
+	if err != nil {
+		t.Fatalf("declared application/json ProjectRequestBody error: %v", err)
+	}
+	if declaredResult.Disposition != BlockedDraft {
+		t.Fatalf("expected declared application/json with bare template to block draft, got disposition=%v findings=%+v", declaredResult.Disposition, declaredResult.Findings)
+	}
+}

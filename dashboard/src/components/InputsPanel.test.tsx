@@ -167,7 +167,7 @@ describe('InputsPanel', () => {
     const usersRow = [...container.querySelectorAll('tr')].find(row => row.textContent?.includes('users'))!
     expect(usersRow.textContent).toContain('Data pool · Customers')
     expect(usersRow.textContent).toContain('Overrides script data')
-    expect(usersRow.textContent).toContain('unique')
+    expect(usersRow.textContent).toContain('Unique rows')
 
     const ordersRow = [...container.querySelectorAll('tr')].find(row => row.textContent?.includes('orders'))!
     expect(ordersRow.textContent).toContain('Missing — nothing supplies this alias')
@@ -759,5 +759,100 @@ describe('InputsPanel', () => {
     } finally {
       consoleError.mockRestore()
     }
+  })
+
+  it('formats live strategy labels, shows read-only parameter policy, shows plan_entry permission note, surfaces dataPools.error with Retry, and does not invent read on missing scripts', async () => {
+    apiMock.listDataPools.mockRejectedValueOnce(new Error('Pool catalog offline'))
+    const onBindingsChange = vi.fn()
+    const effective: EffectiveInputsResponse = {
+      editable: false,
+      groups: [
+        {
+          name: 'Workers',
+          group_index: 0,
+          script_id: 's-missing',
+          script_name: 'Workers',
+          data: [
+            {
+              alias: 'jobs',
+              columns: ['id'],
+              source: 'live_table',
+              strategy: 'pop',
+              uses_table_steps: true,
+            },
+          ],
+          parameters: [
+            {
+              name: 'acct',
+              effective: {
+                name: 'acct',
+                type: 'file',
+                data_source: 'accounts',
+                column: 'email',
+                selection: 'unique',
+                update: 'once',
+                on_exhaustion: 'error',
+              },
+            },
+          ],
+        },
+      ],
+    }
+
+    await act(async () => {
+      root.render(
+        <InputsPanel
+          projectId="proj-fail"
+          layer="plan_entry"
+          inherited={effective}
+          bindings={[]}
+          onBindingsChange={onBindingsChange}
+          parameterOverrides={{}}
+          scripts={[]}
+          capabilities={{ editBindings: true, tableChoices: ['snapshot', 'run'], editParameters: false }}
+          canManageDataPools={false}
+          canImportRows={false}
+        />,
+      )
+    })
+    await flush()
+
+    const jobsRow = [...container.querySelectorAll('tr')].find(row => row.textContent?.includes('jobs'))!
+    expect(jobsRow.textContent).toContain('Remove next row')
+
+    const valueCell = container.querySelector('td[data-label="Value"]') as HTMLTableCellElement
+    expect(valueCell.textContent).toContain('accounts → email')
+    expect(valueCell.textContent).toContain('Unique selection · Once per VUser · On exhaustion: Error')
+
+    const poolNotice = container.querySelector('.inputs-bindings .ux-notice-error[role="alert"]')
+    expect(poolNotice?.textContent).toContain('Pool catalog offline')
+
+    await act(async () => {
+      ;(container.querySelector('button[aria-label="Bind jobs"]') as HTMLButtonElement).click()
+    })
+    const bound = onBindingsChange.mock.calls[0][0][0] as ScenarioDataPoolBinding
+    expect(bound).toMatchObject({
+      alias: 'jobs',
+      access_mode: 'read_only',
+      selection_strategy: 'sequential',
+    })
+
+    await act(async () => {
+      root.render(
+        <InputsPanel
+          projectId="proj-fail"
+          layer="plan_entry"
+          inherited={effective}
+          bindings={[]}
+          parameterOverrides={{}}
+          scripts={[]}
+          capabilities={{ editBindings: false, tableChoices: ['snapshot'], editParameters: false }}
+          canManageDataPools={false}
+          canImportRows={false}
+        />,
+      )
+    })
+    await flush()
+    expect(container.textContent).toContain('You do not have permission to change data bindings for this execution plan entry.')
   })
 })

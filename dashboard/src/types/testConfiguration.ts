@@ -1,6 +1,6 @@
 import type { LoadStageDraft } from './loadModels'
 import type { RuntimeSettingsOverride } from './runtimeSettings'
-import type { InputLayer, ParameterOverrides } from './inputs'
+import type { InputLayer } from './inputs'
 import type { ActiveLoadLevel } from './metrics'
 import type { JavaHostProfileSummary } from './system'
 
@@ -29,7 +29,6 @@ export interface TestGroup {
   initialization?: 'at_runtime' | 'at_once'
   assignment?: GeneratorAssignmentSettings
 	transaction_response_time_sla_ms?: number
-  parameter_overrides?: ParameterOverrides
   parameter_override_sources?: Record<string, Record<string, InputLayer>>
   replaced_script_sources?: string[]
   /** How the scenario's enabled-by-default continue-on-error policy resolved

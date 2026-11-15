@@ -57,6 +57,8 @@ import { listAllExecutionPlans } from './schedulingCatalogModel'
 import './parityPanels.css'
 import LoadingState from './ux/LoadingState'
 import EmptyState from './ux/EmptyState'
+import Notice from './ux/Notice'
+import { useCanManageDataPools } from './useCanManageDataPools'
 import PlanEntryDataNote from './PlanEntryDataNote'
 import { dataBindingErrors, isUntouchedDataBinding } from './scenarioDataBindingModel'
 import RowActions from './ux/RowActions'
@@ -266,7 +268,7 @@ function PlanEntryInputsDialog({
     return loadedScripts.filter(script => groupScriptIds.has(script.id))
   }, [inherited.data?.groups, loadedScripts, passedScripts])
 
-  const hasErrorIssue = Boolean(checked.data?.issues?.some(issue => issue.severity === 'error'))
+  const hasErrorIssue = Boolean(!checked.error && checked.data?.issues?.some(issue => issue.severity === 'error')) || Boolean(dirty && checked.error)
   const hasBindingErrors = dirty && dataBindingErrors(activeBindings).length > 0
   const applyDisabled = !canManage || hasErrorIssue || hasBindingErrors || (dirty && Boolean(inherited.error))
 
@@ -287,6 +289,11 @@ function PlanEntryInputsDialog({
         </div>
         <div className="pp-modal-form">
           <PlanEntryDataNote bindings={scenarioBindings} sequential={sequential} />
+          {checked.error && (
+            <Notice tone="error" action={<button type="button" className="btn btn-secondary btn-sm" onClick={checked.retry}>Retry</button>}>
+              {checked.error}
+            </Notice>
+          )}
           <InputsPanel
             projectId={projectId}
             layer="plan_entry"
@@ -303,9 +310,9 @@ function PlanEntryInputsDialog({
             }))}
             scripts={entryScripts}
             capabilities={{ editBindings: canManage, tableChoices: ['snapshot'], editParameters: canManage }}
-            canImportRows={canManage}
+            canImportRows={canManageDataPools}
             canManageDataPools={canManageDataPools}
-            issues={checked.data?.issues}
+            issues={checked.error ? undefined : checked.data?.issues}
           />
         </div>
         <div className="pp-modal-actions">
@@ -475,6 +482,7 @@ function entryPill(entry: ExecutionPlanRunEntry | ExecutionPlanRunEntryView): { 
 export default function ExecutionPlansPanel({ projectId, canManage = false, canAdmin = false, scenarioOptions, onOpenTest, seedScenarioId, onSeedConsumed }: Props) {
   const api = useExecutionPlansApi()
   const applicationApi = useApplicationApi()
+  const canManageDataPools = useCanManageDataPools(projectId)
   const { runGuarded } = useNavigationGuardRunner()
   // The workspace's application and release are where a new plan files its runs.
   const workspace = useContext(ApplicationContext)
@@ -1452,7 +1460,7 @@ export default function ExecutionPlansPanel({ projectId, canManage = false, canA
             parameter_overrides: draft.entries[inputsEntryIndex].parameter_overrides,
           }}
           canManage={Boolean(canManage)}
-          canManageDataPools={Boolean(canAdmin || canManage)}
+          canManageDataPools={canManageDataPools}
           onApply={next => {
             const target = inputsEntryIndex
             updateEntry(target, {

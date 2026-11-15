@@ -1157,7 +1157,7 @@ func (s *Server) handleSaveJMeterImport(w http.ResponseWriter, r *http.Request) 
 	for i := range req.Scripts {
 		script := req.Scripts[i]
 		priorForPreflight := cloneScriptDefinition(&script)
-		if err := requestimport.ReconcileMissingFileBindings(&script); err != nil {
+		if err := requestimport.ClearResolvedFileBindingGates(&script); err != nil {
 			writeError(w, http.StatusBadRequest, "failed to prepare imported script: "+err.Error())
 			return
 		}

@@ -4,6 +4,8 @@ import (
 	"encoding/json"
 	"net/http"
 	"net/http/httptest"
+	"reflect"
+	"strings"
 	"testing"
 )
 
@@ -171,5 +173,26 @@ func TestHandleParameterCatalogReturnsCatalog(t *testing.T) {
 	}
 	if len(result.DataSourceFields) != 14 {
 		t.Errorf("len(DataSourceFields) = %d, want 14", len(result.DataSourceFields))
+	}
+	if !strings.Contains(resp.Body.String(), `"data_backed":true`) {
+		t.Errorf("expected raw catalog body to contain \"data_backed\":true, body=%s", resp.Body.String())
+	}
+	var sawSelection, sawScope bool
+	for _, field := range result.Fields {
+		switch field.Name {
+		case "selection":
+			sawSelection = true
+			if got := field.TypeOptions["counter"]; !reflect.DeepEqual(got, []string{"sequential", "unique"}) {
+				t.Errorf("selection.type_options.counter = %v, want [sequential unique]", got)
+			}
+		case "scope":
+			sawScope = true
+			if field.Group != "source_owned" || field.Overridable {
+				t.Errorf("scope = %+v, want group=source_owned overridable=false", field)
+			}
+		}
+	}
+	if !sawSelection || !sawScope {
+		t.Fatalf("missing selection (%v) or scope (%v) field in catalog", sawSelection, sawScope)
 	}
 }

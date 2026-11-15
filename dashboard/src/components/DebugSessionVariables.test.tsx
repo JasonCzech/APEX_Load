@@ -138,4 +138,65 @@ describe('DebugSessionVariables', () => {
     expect(editAsTable.disabled).toBe(true)
     expect(container.querySelector('#debug-variables-error')?.textContent).toContain('Unexpected token')
   })
+
+  it('uses distinct accessible button labels, warns on plain-text JSON with masked values, notes empty data overrides, and resets via resetVersion', async () => {
+    let resetVersion = 0
+    const onChangeSpy = vi.fn()
+    function Harness() {
+      const [value, setValue] = useState('{"token":"s3cr3t","users.email":""}')
+      const [version, setVersion] = useState(resetVersion)
+      return (
+        <div>
+          <button
+            type="button"
+            onClick={() => {
+              resetVersion += 1
+              setVersion(resetVersion)
+              setValue('')
+            }}
+          >
+            Trigger reset
+          </button>
+          <DebugSessionVariables
+            value={value}
+            error={sessionVariablesError(value)}
+            script={{
+              ...BASE_SCRIPT,
+              data_sources: [{ name: 'users', type: 'csv', strategy: 'sequential', inline_data: 'email\na@b.c\n', first_row_header: true }],
+            }}
+            usage={[]}
+            resetVersion={version}
+            onChange={next => {
+              onChangeSpy(next)
+              setValue(next)
+            }}
+          />
+        </div>
+      )
+    }
+
+    await act(async () => root.render(<Harness />))
+    const editJsonBtn = container.querySelector<HTMLButtonElement>('button[aria-label="Edit session variables as JSON"]')!
+    expect(editJsonBtn).not.toBeNull()
+    expect(container.textContent).toContain('with an empty value')
+
+    await act(async () => { editJsonBtn.click() })
+    expect(container.querySelector('button[aria-label="Edit session variables as table"]')).not.toBeNull()
+    expect(container.textContent).toContain('JSON view shows values in plain text.')
+
+    // Add an unsent unnamed row while value stays valid or clear back to table and verify resetVersion clears both view and unsent rows.
+    const triggerReset = Array.from(container.querySelectorAll('button')).find(b => b.textContent === 'Trigger reset')!
+    await act(async () => { triggerReset.click() })
+    expect(container.textContent).toContain('No session variables yet.')
+    expect(container.querySelector('textarea[aria-label="Session variables (JSON)"]')).toBeNull()
+
+    // Also verify resetVersion clears an unsent unnamed row when value stayed "".
+    const addBtn = Array.from(container.querySelectorAll('button')).find(b => b.textContent === 'Add variable')!
+    await act(async () => { addBtn.click() })
+    const valInput = container.querySelector<HTMLInputElement>('table.replay-variables-table tbody tr td:nth-child(2) input')!
+    await act(async () => { setControlValue(valInput, 'unsent-val') })
+    expect(container.textContent).toContain('Name this variable')
+    await act(async () => { triggerReset.click() })
+    expect(container.textContent).toContain('No session variables yet.')
+  })
 })

@@ -466,26 +466,8 @@
 .pp-entry-advanced-field input {
   width: 150px;
 }
-.pp-entry-pools {
-  display: inline-flex;
-  flex-wrap: wrap;
-  align-items: center;
-  gap: 6px;
-}
 .pp-entry-advanced-label {
   font-weight: 600;
-}
-.pp-entry-pool {
-  display: inline-flex;
-  align-items: center;
-  gap: 4px;
-}
-.pp-entry-pool input {
-  width: 96px;
-}
-.pp-entry-pool-error {
-  color: var(--danger-text);
-  font-size: 12px;
 }
 
 /* One-time secret token reveal ------------------------------------------- */

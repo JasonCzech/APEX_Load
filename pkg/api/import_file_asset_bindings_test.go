@@ -14,6 +14,7 @@ import (
 
 	"github.com/jasonczech/apexload/pkg/convert/requestimport"
 	"github.com/jasonczech/apexload/pkg/dsl"
+	"github.com/jasonczech/apexload/pkg/dslwalk"
 	"github.com/jasonczech/apexload/pkg/fileasset"
 	"github.com/jasonczech/apexload/pkg/importartifact"
 	"github.com/jasonczech/apexload/pkg/storage"
@@ -204,11 +205,14 @@ func TestAttestedJMeterSaveAndGenericBatchPreserveBoundFileAsset(t *testing.T) {
 		t.Fatalf("cross-project storage_ref status = %d, want 409 body=%s", badResp.Code, badResp.Body.String())
 	}
 
-	// Tampered data_sources count must fail fast rather than bypassing file-asset attestation.
-	truncatedDraft := draft
-	truncatedDraft.DataSources = nil
-	if _, _, err := server.prepareImportDraftFileAssetAttestation(&truncatedDraft, source, storage.DefaultProjectID); !errors.Is(err, errImportDraftAttestationInvalid) {
-		t.Fatalf("truncated data_sources err = %v, want errImportDraftAttestationInvalid", err)
+	// Reject tampering when inline_data or path is set alongside storage_ref on a placeholder file source.
+	tamperedDraft := draft
+	tamperedDraft.DataSources = append([]dsl.DataSource(nil), draft.DataSources...)
+	tamperedDraft.DataSources[0].StorageRef = (&url.URL{Scheme: "file", Path: foreignPath}).String()
+	tamperedDraft.DataSources[0].InlineData = "forged-inline"
+	tamperedDraft.DataSources[0].Encoding = ""
+	if _, _, err := server.prepareImportDraftFileAssetAttestation(&tamperedDraft, source, storage.DefaultProjectID); !errors.Is(err, errImportDraftAttestationInvalid) {
+		t.Fatalf("tampered inline+storage_ref err = %v, want errImportDraftAttestationInvalid", err)
 	}
 
 	// Same-project asset upload binds cleanly and preserves exact credentials.
@@ -219,6 +223,31 @@ func TestAttestedJMeterSaveAndGenericBatchPreserveBoundFileAsset(t *testing.T) {
 		t.Fatal(err)
 	}
 	goodRef := (&url.URL{Scheme: "file", Path: goodPath}).String()
+
+	// Credential-attested draft may also edit its CSV data sources without re-importing (M20).
+	csvEdited := cloneScriptDefinition(source)
+	csvEdited.DataSources = append(csvEdited.DataSources, dsl.DataSource{
+		Name:           "users",
+		Type:           "csv",
+		InlineData:     "id\n1\n",
+		FirstRowHeader: true,
+	})
+	_ = requestimport.ReconcileMissingFileBindings(csvEdited)
+	csvPreview := server.newScriptImportResponseWithSourceSecrets(
+		httptest.NewRequest(http.MethodPost, "/api/v1/scripts/import/jmeter", nil),
+		scriptImportResponseOptions{Script: csvEdited, Scripts: []*dsl.Script{csvEdited}},
+	)
+	csvRawScripts, _ := csvPreview["scripts"].([]any)
+	csvBytes, _ := json.Marshal(csvRawScripts[0])
+	var csvDraft dsl.Script
+	if err := json.Unmarshal(csvBytes, &csvDraft); err != nil {
+		t.Fatal(err)
+	}
+	csvDraft.DataSources[1].InlineData = "id\n1\n2\n"
+	csvSaveBody, _ := json.Marshal(map[string]any{"scripts": []dsl.Script{csvDraft}})
+	if csvSaveResp := postJSON(t, server, "/api/v1/scripts/import/jmeter/save", csvSaveBody, ""); csvSaveResp.Code != http.StatusCreated {
+		t.Fatalf("credential-attested CSV edit save status = %d, want 201 body=%s", csvSaveResp.Code, csvSaveResp.Body.String())
+	}
 	draft.DataSources[0].StorageRef = goodRef
 	draft.DataSources[0].InlineData = ""
 	draft.DataSources[0].Encoding = ""
@@ -323,5 +352,193 @@ func TestAttestedJMeterSaveAndGenericBatchPreserveBoundFileAsset(t *testing.T) {
 	}
 	if blocker := genericStored.Script.Actions[0].Metadata["execution_blocker"]; blocker != nil {
 		t.Fatalf("expected generic execution_blocker cleared, metadata=%#v", genericStored.Script.Actions[0].Metadata)
+	}
+}
+
+func TestProtectedOpenAPIEndToEndImportAllowsParameterizationAndOmittedScriptCommit(t *testing.T) {
+	wrapper, err := importartifact.NewLocalAESKeyWrapper(importartifact.LocalKeyOptions{
+		Key:   bytes.Repeat([]byte{0x4b}, 32),
+		KeyID: "protected-openapi-e2e-file-asset-test",
+	})
+	if err != nil {
+		t.Fatal(err)
+	}
+	assetRoot := t.TempDir()
+	if err := fileasset.RegisterProjectRoot(assetRoot); err != nil {
+		t.Fatalf("RegisterProjectRoot: %v", err)
+	}
+	server := NewServer(ServerConfig{
+		BrunoArtifactDir:     t.TempDir(),
+		BrunoArtifactWrapper: wrapper,
+		ImportAssetDir:       assetRoot,
+	})
+
+	spec := `{
+  "openapi": "3.0.3",
+  "info": {"title": "Multipart Upload", "version": "1.0"},
+  "servers": [{"url": "https://api.example.test"}],
+  "paths": {
+    "/documents": {
+      "post": {
+        "operationId": "uploadDocument",
+        "requestBody": {
+          "required": true,
+          "content": {
+            "multipart/form-data": {
+              "schema": {
+                "type": "object",
+                "properties": {
+                  "document": {"type": "string", "format": "binary"},
+                  "label": {"type": "string"}
+                }
+              },
+              "example": {
+                "document": "sample-binary-placeholder",
+                "label": "sample"
+              }
+            }
+          }
+        },
+        "responses": {"200": {"description": "ok"}}
+      }
+    }
+  }
+}`
+	inspectBody, err := json.Marshal(map[string]any{
+		"project_id": storage.DefaultProjectID,
+		"name":       "Real OpenAPI Upload",
+		"content":    spec,
+	})
+	if err != nil {
+		t.Fatal(err)
+	}
+
+	// Case 1: real handleImportOpenAPI inspect -> omitted script on commit succeeds and keeps blocker gate.
+	req1 := httptest.NewRequest(http.MethodPost, "/api/v1/scripts/import/openapi", bytes.NewReader(inspectBody))
+	req1.Header.Set("Content-Type", "application/json")
+	resp1 := httptest.NewRecorder()
+	server.mux.ServeHTTP(resp1, req1)
+	if resp1.Code != http.StatusOK {
+		t.Fatalf("inspect 1 status = %d body=%s", resp1.Code, resp1.Body.String())
+	}
+	var inspected1 struct {
+		ImportSessionID string     `json:"import_session_id"`
+		Script          dsl.Script `json:"script"`
+	}
+	if err := json.Unmarshal(resp1.Body.Bytes(), &inspected1); err != nil {
+		t.Fatal(err)
+	}
+	if inspected1.ImportSessionID == "" {
+		t.Fatalf("expected non-empty import_session_id from handleImportOpenAPI")
+	}
+	if len(inspected1.Script.DataSources) == 0 {
+		t.Fatalf("expected placeholder file data source from OpenAPI multipart upload")
+	}
+
+	omitScriptCommitBody, _ := json.Marshal(map[string]any{
+		"import_session_id": inspected1.ImportSessionID,
+		"project_id":        storage.DefaultProjectID,
+	})
+	commitReq1 := httptest.NewRequest(http.MethodPost, "/api/v1/scripts/import/openapi/commit", bytes.NewReader(omitScriptCommitBody))
+	commitReq1.Header.Set("Content-Type", "application/json")
+	commitResp1 := httptest.NewRecorder()
+	server.mux.ServeHTTP(commitResp1, commitReq1)
+	if commitResp1.Code != http.StatusCreated {
+		t.Fatalf("omitted-script protected commit status = %d, want 201 body=%s", commitResp1.Code, commitResp1.Body.String())
+	}
+	var saved1 struct {
+		StoredScript StoredScript `json:"stored_script"`
+	}
+	if err := json.Unmarshal(commitResp1.Body.Bytes(), &saved1); err != nil {
+		t.Fatal(err)
+	}
+	meta1 := saved1.StoredScript.Script.Actions[0].Metadata
+	if blocker := meta1["execution_blocker"]; blocker != "import_review_required" && blocker != "import_missing_file_bindings" {
+		t.Fatalf("expected missing-file execution blocker retained when script omitted, got %#v (meta=%#v)", blocker, meta1)
+	}
+	blockers1 := dslwalk.MetadataStrings(meta1, "execution_blockers")
+	hasMissingBlocker := false
+	for _, code := range blockers1 {
+		if code == "import_missing_file_bindings" {
+			hasMissingBlocker = true
+			break
+		}
+	}
+	if !hasMissingBlocker {
+		t.Fatalf("expected execution_blockers to include import_missing_file_bindings, got %#v", blockers1)
+	}
+	if missing1 := dslwalk.MetadataStrings(meta1, "missing_file_bindings"); len(missing1) != 1 || missing1[0] != "document" {
+		t.Fatalf("expected missing_file_bindings=[document], got %#v", missing1)
+	}
+
+	// Case 2: real handleImportOpenAPI inspect -> upload file asset + N+1 parameterization CSV -> commit succeeds.
+	req2 := httptest.NewRequest(http.MethodPost, "/api/v1/scripts/import/openapi", bytes.NewReader(inspectBody))
+	req2.Header.Set("Content-Type", "application/json")
+	resp2 := httptest.NewRecorder()
+	server.mux.ServeHTTP(resp2, req2)
+	if resp2.Code != http.StatusOK {
+		t.Fatalf("inspect 2 status = %d body=%s", resp2.Code, resp2.Body.String())
+	}
+	var inspected2 struct {
+		ImportSessionID string     `json:"import_session_id"`
+		Script          dsl.Script `json:"script"`
+	}
+	if err := json.Unmarshal(resp2.Body.Bytes(), &inspected2); err != nil {
+		t.Fatal(err)
+	}
+	payloadBytes := []byte("uploaded-real-openapi-file")
+	sum := sha256.Sum256(payloadBytes)
+	storedPath, err := storeImportAssetCapability(assetRoot, storage.DefaultProjectID, "openapi-e2e-upload", hex.EncodeToString(sum[:]), payloadBytes)
+	if err != nil {
+		t.Fatalf("storeImportAssetCapability: %v", err)
+	}
+	storageRef := (&url.URL{Scheme: "file", Path: storedPath}).String()
+
+	clientDraft := inspected2.Script
+	clientDraft.Name = "Real OpenAPI Upload With Params"
+	clientDraft.DataSources = append([]dsl.DataSource(nil), inspected2.Script.DataSources...)
+	docIdx := -1
+	for i := range clientDraft.DataSources {
+		if strings.EqualFold(clientDraft.DataSources[i].Type, "file") {
+			docIdx = i
+			break
+		}
+	}
+	if docIdx < 0 {
+		t.Fatalf("expected file placeholder source in OpenAPI inspect, got %#v", clientDraft.DataSources)
+	}
+	clientDraft.DataSources[docIdx].StorageRef = storageRef
+	clientDraft.DataSources[docIdx].InlineData = ""
+	clientDraft.DataSources[docIdx].Encoding = ""
+	clientDraft.DataSources = append(clientDraft.DataSources, dsl.DataSource{
+		Name:           "labels",
+		Type:           "csv",
+		InlineData:     "label\nfirst\n",
+		FirstRowHeader: true,
+	})
+
+	paramCommitBody, _ := json.Marshal(map[string]any{
+		"import_session_id": inspected2.ImportSessionID,
+		"project_id":        storage.DefaultProjectID,
+		"script":            clientDraft,
+	})
+	commitReq2 := httptest.NewRequest(http.MethodPost, "/api/v1/scripts/import/openapi/commit", bytes.NewReader(paramCommitBody))
+	commitReq2.Header.Set("Content-Type", "application/json")
+	commitResp2 := httptest.NewRecorder()
+	server.mux.ServeHTTP(commitResp2, commitReq2)
+	if commitResp2.Code != http.StatusCreated {
+		t.Fatalf("N+1 data_sources protected commit status = %d, want 201 body=%s", commitResp2.Code, commitResp2.Body.String())
+	}
+	var saved2 struct {
+		StoredScript StoredScript `json:"stored_script"`
+	}
+	if err := json.Unmarshal(commitResp2.Body.Bytes(), &saved2); err != nil {
+		t.Fatal(err)
+	}
+	if got := saved2.StoredScript.Script.DataSources[docIdx].StorageRef; got != storageRef {
+		t.Fatalf("stored storage_ref = %q, want %q", got, storageRef)
+	}
+	if blocker := saved2.StoredScript.Script.Actions[0].Metadata["execution_blocker"]; blocker != nil {
+		t.Fatalf("expected execution_blocker cleared after upload+N+1 commit, got %#v", saved2.StoredScript.Script.Actions[0].Metadata)
 	}
 }

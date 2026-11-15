@@ -2820,6 +2820,7 @@ export interface ScenarioDraftGroup {
 	/** Optional group override; omitted values inherit the scenario default. */
 	transactionResponseTimeSlaMs?: number
   parameterOverrides?: import('./types/inputs').ParameterOverrides
+  parameterOverridesScriptId?: string
 }
 
 export interface ScenarioDraftRevisionContext {

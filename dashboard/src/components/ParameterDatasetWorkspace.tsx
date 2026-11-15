@@ -36,8 +36,9 @@ export function ParameterDatasetWorkspace(props: ParameterDataDialogProps & {
     }
     latestProps.current.onRemoveDataSource?.(name)
   }
-  return <section className="dataset-workspace" aria-label={source ? `Dataset ${source.name}` : 'Shared datasets'}>
-    {!source ? <p>No datasets. Add a file parameter or import a script with parameter data.</p> : <>
+  if (!source) return null
+  return <section className="dataset-workspace" aria-label={`Dataset ${source.name}`}>
+    <>
       <div className="parameter-workspace-actions">
         <h3>{source.name}</h3>
         {!props.readOnly && props.onMoveDatasetToPool && (
@@ -74,6 +75,6 @@ export function ParameterDatasetWorkspace(props: ParameterDataDialogProps & {
         summary={summarizeInlineData(source)}
         warnings={validateInlineData(source)}
       />}
-    </>}
+    </>
   </section>
 }

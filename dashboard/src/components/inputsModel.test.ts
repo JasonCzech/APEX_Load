@@ -6,6 +6,7 @@ import {
   applyBindingsToNeeds,
   applyParameterOverrides,
   applyParameterPatch,
+  describeParameterPolicy,
   describeParameterValue,
   fullParameterList,
   groupOverridesFor,
@@ -66,7 +67,7 @@ describe('inputsModel', () => {
   it('mergePatch removes reset fields and non-overridable keys', () => {
     const merged = mergePatch(
       { min: 1 },
-      { type: 'file', name: 'renamed', min: undefined, max: 5 },
+      { type: 'file', name: 'renamed', scope: 'group', scope_id: 'g1', random_algorithm: 'crypto', min: undefined, max: 5 } as never,
     )
     expect(merged).toEqual({ max: 5 })
 
@@ -158,5 +159,45 @@ describe('inputsModel', () => {
     expect(withGroupOverrides({ '': { a: { update: 'once' } }, Sellers: { b: { update: 'once' } } }, '   ', undefined)).toEqual({
       Sellers: { b: { update: 'once' } },
     })
+  })
+
+  it('prefers live pool lookup in applyBindingsToNeeds and summarizes parameter policy cleanly', () => {
+    const needs = applyBindingsToNeeds(
+      [{ alias: 'users', columns: ['email'], source: 'script' }],
+      [{ alias: 'users', pool_id: 'p1', pool_name: 'Stale Name', access_mode: 'read_only', selection_strategy: 'unique' }],
+      'scenario',
+      id => (id === 'p1' ? 'Renamed Pool' : undefined),
+      ['users'],
+    )
+    expect(needs[0].pool_name).toBe('Renamed Pool')
+
+    expect(describeParameterPolicy({
+      name: 'customer',
+      type: 'file',
+      selection: 'unique',
+      update: 'once',
+      on_exhaustion: 'error',
+      start_row: 2,
+      block_size: 5,
+      auto_allocate: true,
+      value_for_each_vuser: true,
+    })).toBe('Unique selection · Once per VUser · On exhaustion: Error · Start row: 2 · Block size: 5 · Auto-allocate rows · One value per VUser')
+
+    expect(describeParameterPolicy({
+      name: 'segment',
+      type: 'file',
+      data_source: 'users',
+      same_line_as: 'customer',
+      update: 'each_iteration',
+    })).toBe('Same row as customer · Each iteration')
+
+    expect(describeParameterPolicy({
+      name: 'now',
+      type: 'timestamp',
+      update: 'each_occurrence',
+      format: 'iso8601',
+    })).toBe('Each occurrence · Format: iso8601')
+
+    expect(describeParameterPolicy({ name: 'plain', type: 'list', values: ['a'] })).toBe('')
   })
 })

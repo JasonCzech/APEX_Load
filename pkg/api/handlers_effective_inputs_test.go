@@ -89,6 +89,9 @@ func TestHandleEvaluateScenarioEffectiveInputsEndpointAndRBAC(t *testing.T) {
 	if !decoded.Editable || len(decoded.Groups) != 1 || len(decoded.Groups[0].Parameters) != 1 {
 		t.Fatalf("unexpected decoded response: %+v", decoded)
 	}
+	if decoded.Groups[0].Revision != "" {
+		t.Fatalf("draft Group.Revision = %q, want empty", decoded.Groups[0].Revision)
+	}
 	if !reflect.DeepEqual(decoded.Groups[0].Parameters[0].OverriddenFields, map[string]string{"selection": "scenario"}) {
 		t.Fatalf("OverriddenFields = %+v, want {selection: scenario}", decoded.Groups[0].Parameters[0].OverriddenFields)
 	}
@@ -155,6 +158,42 @@ func TestHandleEvaluateScenarioEffectiveInputsEndpointAndRBAC(t *testing.T) {
 	}); crossScript.Code != http.StatusBadRequest {
 		t.Fatalf("cross-project script status = %d, want 400 body=%s", crossScript.Code, crossScript.Body.String())
 	}
+
+	// RefKey resolution & fail-closed missing-before-own checks (H1).
+	storedA, ok := server.runner.GetScript("scr-a")
+	if !ok || strings.TrimSpace(storedA.RefKey) == "" {
+		t.Fatalf("expected scr-a RefKey populated, got %+v", storedA)
+	}
+	storedB, ok := server.runner.GetScript("scr-b")
+	if !ok || strings.TrimSpace(storedB.RefKey) == "" {
+		t.Fatalf("expected scr-b RefKey populated, got %+v", storedB)
+	}
+	if ownRefRec := send("viewer-a", "proj-a="+RoleViewer, EffectiveInputsRequest{
+		Groups: []EffectiveInputsGroupRequest{{Name: "OwnRef", ScriptID: storedA.RefKey}},
+	}); ownRefRec.Code != http.StatusOK {
+		t.Fatalf("own RefKey without project_id status = %d, want 200 body=%s", ownRefRec.Code, ownRefRec.Body.String())
+	}
+	if foreignRefRec := send("viewer-a", "proj-a="+RoleViewer, EffectiveInputsRequest{
+		Groups: []EffectiveInputsGroupRequest{{Name: "ForeignRef", ScriptID: storedB.RefKey}},
+	}); foreignRefRec.Code != http.StatusForbidden {
+		t.Fatalf("foreign RefKey without project_id status = %d, want 403 body=%s", foreignRefRec.Code, foreignRefRec.Body.String())
+	}
+	if mixedMissingRec := send("viewer-a", "proj-a="+RoleViewer, EffectiveInputsRequest{
+		Groups: []EffectiveInputsGroupRequest{
+			{Name: "Missing", ScriptID: "does-not-exist-in-a"},
+			{Name: "Own", ScriptID: "scr-a"},
+		},
+	}); mixedMissingRec.Code != http.StatusForbidden {
+		t.Fatalf("missing script before own script without project_id status = %d, want 403 body=%s", mixedMissingRec.Code, mixedMissingRec.Body.String())
+	}
+	if mixedRefRec := send("viewer-a", "proj-a="+RoleViewer, EffectiveInputsRequest{
+		Groups: []EffectiveInputsGroupRequest{
+			{Name: "Own", ScriptID: "scr-a"},
+			{Name: "ForeignRef", ScriptID: storedB.RefKey},
+		},
+	}); mixedRefRec.Code != http.StatusBadRequest {
+		t.Fatalf("own + foreign RefKey without project_id status = %d, want 400 body=%s", mixedRefRec.Code, mixedRefRec.Body.String())
+	}
 }
 
 func TestHandleGetTestInputsEndpoint(t *testing.T) {
@@ -216,6 +255,28 @@ func TestHandleGetTestInputsEndpoint(t *testing.T) {
 	if !resp.Editable || len(resp.Groups) != 1 || strings.TrimSpace(resp.Groups[0].Revision) == "" {
 		t.Fatalf("unexpected GET inputs response: %+v", resp)
 	}
+	for _, p := range resp.Groups[0].Parameters {
+		if p.Script != nil {
+			t.Fatalf("created run parameter %q retained Script baseline %+v, want nil", p.Name, p.Script)
+		}
+	}
+	paramReq := httptest.NewRequest(http.MethodGet, "/api/v1/tests/"+test.ID+"/groups/Buyers/parameters", nil)
+	paramReq.Header.Set("X-Auth-Request-User", "viewer-a")
+	paramReq.Header.Set("X-APEXLoad-Project-Roles", "proj-a="+RoleViewer)
+	paramRec := httptest.NewRecorder()
+	server.mux.ServeHTTP(paramRec, paramReq)
+	if paramRec.Code != http.StatusOK {
+		t.Fatalf("GET /tests/{id}/groups/Buyers/parameters = %d body=%s", paramRec.Code, paramRec.Body.String())
+	}
+	var paramView struct {
+		Revision string `json:"revision"`
+	}
+	if err := json.Unmarshal(paramRec.Body.Bytes(), &paramView); err != nil {
+		t.Fatalf("Unmarshal parameters response: %v", err)
+	}
+	if paramView.Revision != resp.Groups[0].Revision {
+		t.Fatalf("group parameters revision = %q, inputs revision = %q; want exact match", paramView.Revision, resp.Groups[0].Revision)
+	}
 
 	// Viewer in proj-b -> 403 forbidden.
 	if forbidden := getInputs(test.ID, "viewer-b", "proj-b="+RoleViewer); forbidden.Code != http.StatusForbidden {
@@ -246,5 +307,170 @@ func TestHandleGetTestInputsEndpoint(t *testing.T) {
 
 	if trimmed := getInputs(test.ID, "viewer-a", "proj-a="+RoleViewer); trimmed.Code != http.StatusConflict {
 		t.Fatalf("trimmed terminal run status = %d, want 409 body=%s", trimmed.Code, trimmed.Body.String())
+	}
+}
+
+func TestHandleTestInputsRoundTripsParametersWithCredentials(t *testing.T) {
+	store, err := storage.NewSQLiteStore(t.TempDir() + "/apexload.db")
+	if err != nil {
+		t.Fatalf("NewSQLiteStore: %v", err)
+	}
+	defer store.Close()
+
+	now := time.Now().UTC()
+	if err := store.SaveProject(&storage.Project{ID: "proj-a", Name: "Project A", CreatedAt: now, UpdatedAt: now}); err != nil {
+		t.Fatalf("SaveProject: %v", err)
+	}
+
+	server := NewServer(ServerConfig{Store: store, MaxConcurrent: 2, Addr: ":0"})
+	script := &dsl.Script{
+		ID:        "scr-h2",
+		ProjectID: "proj-a",
+		Name:      "H2 Roundtrip Flow",
+		Protocol:  "http",
+		Version:   "1.0.0",
+		Config:    dsl.ScriptConfig{BaseURL: "https://example.test"},
+		Parameters: []dsl.Parameter{
+			{
+				Name:      "user",
+				Type:      "list",
+				Values:    []string{"u1", "u2"},
+				Selection: "sequential",
+				Update:    "once",
+			},
+			{
+				Name:      "auth_header",
+				Type:      "list",
+				Values:    []string{"Bearer supersecret-token-value-123456"},
+				Selection: "sequential",
+				Update:    "once",
+			},
+			{
+				Name:      "db_url",
+				Type:      "list",
+				Values:    []string{"postgres://readonly"},
+				Selection: "sequential",
+				Update:    "once",
+			},
+		},
+		Actions: []dsl.Action{{
+			Name:   "Call",
+			Type:   "GET",
+			Target: "https://example.test/{{param.user}}?d={{param.db_url}}",
+			Headers: map[string]string{
+				"Authorization": "{{param.auth_header}}",
+			},
+		}},
+	}
+	server.runner.StoreScript(script)
+
+	test, err := server.runner.CreateTest(CreateTestRequest{
+		Name:      "H2 Roundtrip Run",
+		ProjectID: "proj-a",
+		Duration:  "1m",
+		Groups: []CreateGroupEntry{{
+			Name:     "Buyers",
+			ScriptID: "scr-h2",
+			VUsers:   1,
+		}},
+	})
+	if err != nil {
+		t.Fatalf("CreateTest: %v", err)
+	}
+
+	getReq := httptest.NewRequest(http.MethodGet, "/api/v1/tests/"+test.ID+"/inputs", nil)
+	getRec := httptest.NewRecorder()
+	server.mux.ServeHTTP(getRec, getReq)
+	if getRec.Code != http.StatusOK {
+		t.Fatalf("GET /tests/{id}/inputs = %d body=%s", getRec.Code, getRec.Body.String())
+	}
+	var got EffectiveInputsResponse
+	if err := json.Unmarshal(getRec.Body.Bytes(), &got); err != nil {
+		t.Fatalf("Unmarshal GET /inputs: %v", err)
+	}
+	if len(got.Groups) != 1 || len(got.Groups[0].Parameters) != 3 {
+		t.Fatalf("unexpected GET /inputs groups: %+v", got.Groups)
+	}
+
+	byName := make(map[string]dsl.Parameter, 3)
+	paramsForPut := make([]dsl.Parameter, 0, 3)
+	for _, p := range got.Groups[0].Parameters {
+		byName[p.Name] = p.Effective
+		eff := p.Effective
+		if eff.Name == "user" {
+			eff.Selection = "random"
+		}
+		paramsForPut = append(paramsForPut, eff)
+	}
+	if want := []string{"Bearer " + maskedScriptSecret}; !reflect.DeepEqual(byName["auth_header"].Values, want) {
+		t.Fatalf("auth_header effective values = %v, want %v", byName["auth_header"].Values, want)
+	}
+	if want := []string{"postgres://readonly"}; !reflect.DeepEqual(byName["db_url"].Values, want) {
+		t.Fatalf("db_url effective values = %v, want %v (must not mask non-secret credential-named param)", byName["db_url"].Values, want)
+	}
+
+	putBody, err := json.Marshal(map[string]any{
+		"expected_revision": got.Groups[0].Revision,
+		"parameters":        paramsForPut,
+	})
+	if err != nil {
+		t.Fatal(err)
+	}
+	putReq := httptest.NewRequest(http.MethodPut, "/api/v1/tests/"+test.ID+"/groups/Buyers/parameters", bytes.NewReader(putBody))
+	putReq.Header.Set("Content-Type", "application/json")
+	putRec := httptest.NewRecorder()
+	server.mux.ServeHTTP(putRec, putReq)
+	if putRec.Code != http.StatusOK {
+		t.Fatalf("PUT /parameters round-trip failed status = %d body=%s", putRec.Code, putRec.Body.String())
+	}
+
+	// Verify underlying runtime secret was preserved and db_url stayed intact.
+	server.runner.mu.RLock()
+	updated := server.runner.tests[test.ID]
+	var savedAuth, savedDB []string
+	var savedUserSel string
+	for _, p := range updated.Groups[0].script.Parameters {
+		switch p.Name {
+		case "user":
+			savedUserSel = p.Selection
+		case "auth_header":
+			savedAuth = append([]string(nil), p.Values...)
+		case "db_url":
+			savedDB = append([]string(nil), p.Values...)
+		}
+	}
+	server.runner.mu.RUnlock()
+	if savedUserSel != "random" {
+		t.Fatalf("user selection = %q, want random", savedUserSel)
+	}
+	if !reflect.DeepEqual(savedAuth, []string{"Bearer supersecret-token-value-123456"}) {
+		t.Fatalf("auth_header runtime value overwritten: %v", savedAuth)
+	}
+	if !reflect.DeepEqual(savedDB, []string{"postgres://readonly"}) {
+		t.Fatalf("db_url runtime value = %v, want [postgres://readonly]", savedDB)
+	}
+
+	// Attempting to overwrite auth_header with a new literal credential via PUT must still be rejected.
+	var updatedResp struct {
+		Revision string `json:"revision"`
+	}
+	_ = json.Unmarshal(putRec.Body.Bytes(), &updatedResp)
+	badParams := make([]dsl.Parameter, 0, len(paramsForPut))
+	for _, p := range paramsForPut {
+		if p.Name == "auth_header" {
+			p.Values = []string{"Bearer another-literal-secret-123456"}
+		}
+		badParams = append(badParams, p)
+	}
+	badBody, _ := json.Marshal(map[string]any{
+		"expected_revision": updatedResp.Revision,
+		"parameters":        badParams,
+	})
+	badReq := httptest.NewRequest(http.MethodPut, "/api/v1/tests/"+test.ID+"/groups/Buyers/parameters", bytes.NewReader(badBody))
+	badReq.Header.Set("Content-Type", "application/json")
+	badRec := httptest.NewRecorder()
+	server.mux.ServeHTTP(badRec, badReq)
+	if badRec.Code != http.StatusBadRequest {
+		t.Fatalf("expected literal Bearer write on PUT /parameters rejected with 400, got %d body=%s", badRec.Code, badRec.Body.String())
 	}
 }

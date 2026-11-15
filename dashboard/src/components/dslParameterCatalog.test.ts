@@ -97,6 +97,7 @@ describe('dslParameterCatalog helpers', () => {
       FALLBACK_DSL_PARAMETER_CATALOG,
     )
     expect(issues.map(field => field.name)).toEqual(['step', 'length', 'format'])
+    expect(inapplicableParameterFields({ name: 'n', type: 'counter', seed: 0 }, FALLBACK_DSL_PARAMETER_CATALOG).map(field => field.name)).toEqual(['seed'])
     expect(inapplicableParameterFields({ name: 'x', type: 'unknown', step: 1 }, FALLBACK_DSL_PARAMETER_CATALOG)).toEqual([])
   })
 

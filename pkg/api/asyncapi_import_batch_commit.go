@@ -220,7 +220,7 @@ func (s *Server) handleCommitAsyncAPIImportBatch(w http.ResponseWriter, r *http.
 			return
 		}
 		priorForPreflight := cloneScriptDefinition(draft)
-		if err := requestimport.ReconcileMissingFileBindings(draft); err != nil {
+		if err := requestimport.ClearResolvedFileBindingGates(draft); err != nil {
 			writeError(w, http.StatusBadRequest, fmt.Sprintf("script %d: %v", index+1, err))
 			return
 		}

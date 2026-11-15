@@ -125,4 +125,105 @@ describe('MoveDatasetToPoolDialog', () => {
     expect(onMoved).not.toHaveBeenCalled()
     expect(onClose).not.toHaveBeenCalled()
   })
+
+  it('rolls back and stays open on partial row import', async () => {
+    apiMock.createDataPool.mockResolvedValue({ id: 'pool-3', name: 'users' })
+    apiMock.importDataPoolRows.mockResolvedValue({ imported: 1 })
+    apiMock.deleteDataPool.mockResolvedValue({ deleted: true })
+    const onMoved = vi.fn()
+    const onClose = vi.fn()
+
+    await act(async () => {
+      root.render(
+        <MoveDatasetToPoolDialog
+          source={{
+            name: 'users',
+            type: 'csv',
+            strategy: 'sequential',
+            first_row_header: true,
+            inline_data: 'id\n1\n2\n',
+          }}
+          projectId="p1"
+          onMoved={onMoved}
+          onClose={onClose}
+        />,
+      )
+    })
+
+    const submit = Array.from(document.querySelectorAll('button')).find(
+      btn => btn.textContent === 'Create data pool',
+    ) as HTMLButtonElement
+    await act(async () => {
+      submit.click()
+    })
+
+    expect(apiMock.deleteDataPool).toHaveBeenCalledWith('pool-3')
+    const alert = document.querySelector('[role="alert"]')
+    expect(alert?.textContent).toContain('The data pool was not created: Imported 1 of 2 rows.')
+    expect(onMoved).not.toHaveBeenCalled()
+    expect(onClose).not.toHaveBeenCalled()
+  })
+
+  it('reports orphaned pool details when import and delete rollback both throw', async () => {
+    apiMock.createDataPool.mockResolvedValue({ id: 'pool-4', name: 'users' })
+    apiMock.importDataPoolRows.mockRejectedValue(new Error('bad delimiter'))
+    apiMock.deleteDataPool.mockRejectedValue(new Error('delete rejected'))
+    const onMoved = vi.fn()
+    const onClose = vi.fn()
+
+    await act(async () => {
+      root.render(
+        <MoveDatasetToPoolDialog
+          source={{
+            name: 'users',
+            type: 'csv',
+            strategy: 'sequential',
+            first_row_header: true,
+            inline_data: 'id\n1\n',
+          }}
+          projectId="p1"
+          onMoved={onMoved}
+          onClose={onClose}
+        />,
+      )
+    })
+
+    const submit = Array.from(document.querySelectorAll('button')).find(
+      btn => btn.textContent === 'Create data pool',
+    ) as HTMLButtonElement
+    await act(async () => {
+      submit.click()
+    })
+
+    expect(apiMock.deleteDataPool).toHaveBeenCalledWith('pool-4')
+    const alert = document.querySelector('[role="alert"]')
+    expect(alert?.textContent).toContain(
+      'Failed to import rows (bad delimiter), and the empty data pool "users" could not be deleted automatically.',
+    )
+    expect(onMoved).not.toHaveBeenCalled()
+    expect(onClose).not.toHaveBeenCalled()
+  })
+
+  it('warns when a for_each loop iterates the dataset', async () => {
+    await act(async () => {
+      root.render(
+        <MoveDatasetToPoolDialog
+          source={{
+            name: 'users',
+            type: 'csv',
+            strategy: 'sequential',
+            first_row_header: true,
+            inline_data: 'id\n1\n',
+          }}
+          projectId="p1"
+          hasForEachConsumer
+          onMoved={vi.fn()}
+          onClose={vi.fn()}
+        />,
+      )
+    })
+
+    const note = document.querySelector('[role="status"]')
+    expect(note?.textContent).toContain('One or more for_each loops iterate users.')
+  })
 })

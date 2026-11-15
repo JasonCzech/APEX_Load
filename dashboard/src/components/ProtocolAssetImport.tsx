@@ -1002,6 +1002,11 @@ export default function ProtocolAssetImport({ kind, initialFile, initialComparis
   const resetConvertTask = convertTask.reset
   const resetSaveTask = saveTask.reset
   const [pendingAssetUploads, setPendingAssetUploads] = useState(0)
+  const inFlightAssetUploadRef = useRef<{
+    scriptIndex: number
+    generation: number
+    projectId?: string
+  } | null>(null)
   const reviewMutationBusy = internalReviewBusy || exclusionInFlight
   const reviewMutationBusyNow = () => internalReviewBusyRef.current || exclusionInFlightRef.current !== 0
   const operationBusy = convertTask.pending
@@ -2999,11 +3004,17 @@ export default function ProtocolAssetImport({ kind, initialFile, initialComparis
               commitReviewMutation({ ...result, script: scripts[0], scripts, secret_binding_requirements: replaceSecretBindingRequirementsForScript(result.secret_binding_requirements, selectedScriptIndex, updated.script, (updated.secret_binding_requirements || []).map(requirement => ({ ...requirement, script_index: selectedScriptIndex }))), import_draft_expires_at: updated.import_draft_expires_at } as ProtocolImportResult, 'Settings applied. Run replay validation again before saving normally.')
             }}
             settingsDisabled={asyncAPISelectedScriptSaved || Boolean(savedResult && !asyncAPIMultiScript)}
-            dataContent={reviewedScript && fileAssetSources(reviewedScript).length > 0 ? (
+            dataContent={!asyncAPISelectedScriptSaved && !(savedResult && !asyncAPIMultiScript) && reviewedScript && fileAssetSources(reviewedScript).length > 0 ? (
               <ImportFileAssets
                 script={reviewedScript}
                 disabled={saveAllPreparing || saveTask.pending || persistenceInProgress || exclusionInFlight || pendingAssetUploads > 0 || Boolean(savedResult && !asyncAPIMultiScript) || asyncAPISelectedScriptSaved}
                 upload={async (source, uploadFile) => {
+                  const uploadContext = {
+                    scriptIndex: selectedScriptIndexRef.current,
+                    generation: reviewGenerationRef.current,
+                    projectId,
+                  }
+                  inFlightAssetUploadRef.current = uploadContext
                   setPendingAssetUploads(count => count + 1)
                   try {
                     const response = await api.uploadImportAsset(importAssetID(reviewedScript), uploadFile, {
@@ -3012,18 +3023,39 @@ export default function ProtocolAssetImport({ kind, initialFile, initialComparis
                       content_type: source.content_type || uploadFile.type || undefined,
                     })
                     return response.data_source
+                  } catch (uploadError) {
+                    if (inFlightAssetUploadRef.current === uploadContext) {
+                      inFlightAssetUploadRef.current = null
+                    }
+                    throw uploadError
                   } finally {
                     setPendingAssetUploads(count => Math.max(0, count - 1))
                   }
                 }}
                 onUploaded={updatedScript => {
-                  if (!result) return
+                  const uploadContext = inFlightAssetUploadRef.current
+                  inFlightAssetUploadRef.current = null
+                  const latestResult = latestResultRef.current
+                  if (
+                    !latestResult
+                    || !uploadContext
+                    || selectedScriptIndexRef.current !== uploadContext.scriptIndex
+                    || reviewGenerationRef.current !== uploadContext.generation
+                    || reviewProjectIdRef.current !== uploadContext.projectId
+                  ) {
+                    return
+                  }
                   advanceReviewGeneration()
-                  const scripts = generatedScripts.length
-                    ? generatedScripts.map((entry, index) => index === selectedScriptIndex ? updatedScript : entry)
+                  const latestScripts = latestResult.scripts?.length
+                    ? latestResult.scripts
+                    : latestResult.script
+                      ? [latestResult.script]
+                      : []
+                  const scripts = latestScripts.length
+                    ? latestScripts.map((entry, index) => index === uploadContext.scriptIndex ? updatedScript : entry)
                     : [updatedScript]
                   commitReviewMutation(
-                    { ...result, script: scripts[0], scripts } as ProtocolImportResult,
+                    { ...latestResult, script: scripts[0], scripts } as ProtocolImportResult,
                     undefined,
                     { preserveProtectedCandidate: true, preserveDraftExpiry: true },
                   )
