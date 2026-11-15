@@ -2064,7 +2064,9 @@ export default function BrunoImport({ initialFiles, initialOutputMode, projectId
                 {/* The runtime panel stays mounted, hidden, while it holds an unapplied edit, so leaving the tab keeps the edit. */}
                 {(activeInspectionTab === section || (section === 'runtime' && runtimeSettingsEditing)) && (evidenceCandidate
                     ? <>
-                      <label className="bruno-evidence-picker">API<select value={evidenceCandidate.candidate_id} onChange={event => setEvidenceCandidateId(event.target.value)}>{nativeCandidates.map(candidate => <option key={candidate.candidate_id} value={candidate.candidate_id}>{candidate.source_path}</option>)}</select></label>
+                      {/* The runtime editor is keyed by the API, so changing it while an edit is held would drop the edit. */}
+                      <label className="bruno-evidence-picker">API<select value={evidenceCandidate.candidate_id} disabled={runtimeSettingsEditing} aria-describedby={runtimeSettingsEditing ? `bruno-evidence-picker-held-${section}` : undefined} onChange={event => setEvidenceCandidateId(event.target.value)}>{nativeCandidates.map(candidate => <option key={candidate.candidate_id} value={candidate.candidate_id}>{candidate.source_path}</option>)}</select></label>
+                      {runtimeSettingsEditing && <p className="form-hint" id={`bruno-evidence-picker-held-${section}`}>Apply or cancel the runtime settings edit before choosing another API.</p>}
                       {section === 'runtime'
                         ? <>
                           <BrunoRuntimeSettings candidate={{ ...evidenceCandidate, script: evidenceScript ?? evidenceCandidate.script }} scriptName={nativeScriptName(evidenceCandidate) || evidenceCandidate.script.name} limits={conversionLimits} onReview={() => goToReviewTab('review')}/>
