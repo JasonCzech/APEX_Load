@@ -279,6 +279,60 @@ manifest card renders a Continue On Error section naming every diverging group.
 rather than choosing it. Manifests whose groups were compiled before this policy
 existed carry no `continue_on_error` block rather than a guessed one.
 
+## Scope Decisions
+
+These limits are deliberate and tested. Changing one is a product decision,
+not a fix.
+
+### apexctl runtime overrides need the controller
+
+`apexctl run --runtime-overrides` and `--runtime-overrides-file` apply only to
+a controller run (`--api`). The controller applies the row, v1 or with
+`override_fields`, to the run it creates. apexctl has no copy of that code
+(`cmd/apexctl` may not import `pkg/api`), so a local run refuses the flags with
+exit code 2 instead of applying part of the row. A local run changes settings
+with `--env`, `--base-url` or a script edit. `apexctl ci run`, in either
+execution mode, takes no runtime overrides: it runs the script as given and
+refuses the flags, naming `apexctl run --api`, without repeating their value.
+The other controller-only run flags (`--telemetry-policy`, `--browser-policy`,
+`--journey-policy`) follow the same rule.
+
+### apexctl console text is shape-scrubbed in both modes
+
+`config.log.redact_run_evidence` governs run evidence: the logs, snapshots,
+failure samples, reports and archives the engine writes follow it exactly. Text
+apexctl writes itself passes through the generic shape scrubber last, whatever
+the setting says: error and warning lines, the `Starting test` line,
+`apexctl script validate` and `apexctl script explain` output, `apexctl ci run`
+error messages, and the suite and script names in apexctl's JUnit report. A
+credential `key=value` pair, URL userinfo or query credential, JWT or
+high-entropy token in that text shows as `[REDACTED]`. Exact script literals and
+credential-like `--env` values printed bare follow the setting there too (shown
+when it is off), and secret-store values are always hidden. This text lands in
+shared CI logs and mixes script content with controller and transport error
+text that is not script-authored, so apexctl keeps the stricter pass for it.
+
+### Run logic blocks are edited in the script
+
+The scenario runtime settings editor shows `run_logic.blocks` as a read-only
+summary of the effective blocks. Blocks name the script's own actions, and a
+scenario or group row can apply to groups that run different scripts, so a row
+cannot edit them safely. Edit blocks in the script's Run Logic. A row that
+already carries a blocks value (one written through the API, for example) keeps
+it, and the editor can reset it. The other run logic fields, such as
+`run_logic.termination_mode` and `run_logic.max_in_flight`, stay editable.
+
+### New Test run defaults are quick-edit cards
+
+Global run settings in New Test offers quick-edit cards for the settings most
+runs change: duration (or completion), iterations, log level, auto
+transactions, pacing, think time, continue on error, snapshot on error, script
+shakeout and resource baseline. The full runtime settings editor
+(**All runtime settings**) opens per group from that group's dialog, and shows
+the run defaults as inherited. A run-wide setting outside the cards, such as a
+request timeout, TLS or SOAP fault handling, goes in the scenario's runtime
+defaults or in each group's run overrides.
+
 ## Streaming And Media Decision
 
 Streaming/media playback settings (`mode`, `buffer_size_seconds`, `fixed_bitrate_kbps`, `bandwidth_estimation`) are `executed` for HTTP scripts. APEX Load maps imported playback mode, buffer, bitrate, and bandwidth-estimation settings into media-like response pacing so fixed bitrate playback, startup buffering, and adaptive bandwidth estimates affect action duration and transfer telemetry. The operational keys real VuGen writes in `[Streaming]` (`StreamTimeout`, `StreamRetryTime`, `StreamSeekMethod`) have no execution path and are classified `compatibility_only`; `StreamLog`/`SaveStreamSnapshot` are VuGen diagnostics and classify `non_applicable`.

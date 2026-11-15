@@ -1749,3 +1749,23 @@ func TestControllerCIRunNeedsTheChosenBudgetPolicyConfirmed(t *testing.T) {
 		t.Fatalf("a confirmed run was aborted: %d aborts", aborts.Load())
 	}
 }
+
+// apexctl ci run runs the script as given: runtime overrides belong to
+// `apexctl run --api` (docs/RUNTIME_SETTINGS_PARITY.md#apexctl-runtime-overrides-need-the-controller).
+func TestParseCIArgsRefusesRuntimeOverridesWithTheSupportedRoute(t *testing.T) {
+	base := []string{"--execution-mode", "local", "--publish-check=false", "--script-path", "s.json"}
+	for _, flagArgs := range [][]string{
+		{"--runtime-overrides", `{"override_fields":["think_time.type"],"think_time":{"type":"none"}}`},
+		{"--runtime-overrides-file", "overrides.json"},
+		{"--allow-unknown-runtime-overrides"},
+	} {
+		_, err := parseCIArgs(append(append([]string{}, base...), flagArgs...))
+		if err == nil || !strings.Contains(err.Error(), "apexctl ci run does not take runtime overrides") || !strings.Contains(err.Error(), "apexctl run --api") {
+			t.Fatalf("parseCIArgs(%v) error = %v; want the ci run runtime overrides refusal naming apexctl run --api", flagArgs, err)
+		}
+		// The refusal must not repeat the value, which may carry credentials.
+		if strings.Contains(err.Error(), "think_time") || strings.Contains(err.Error(), "overrides.json") {
+			t.Fatalf("parseCIArgs(%v) refusal repeats the flag value: %v", flagArgs, err)
+		}
+	}
+}

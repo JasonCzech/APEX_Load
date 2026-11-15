@@ -215,6 +215,8 @@ func defaultCIArgs() ciArgs {
 	}
 }
 
+var errCIRuntimeOverrides = errors.New("apexctl ci run does not take runtime overrides: it runs the script as given; put the settings in the script, or use apexctl run --api with --runtime-overrides")
+
 func parseCIArgs(arguments []string) (ciArgs, error) {
 	args := defaultCIArgs()
 	fs := flag.NewFlagSet("apexctl ci run", flag.ContinueOnError)
@@ -258,7 +260,22 @@ func parseCIArgs(arguments []string) (ciArgs, error) {
 	fs.StringVar(&args.telemetryBudgetPolicy, "telemetry-budget-policy", "", "set the run's live telemetry budgets from this project telemetry budget policy (its ID) instead of the system threshold settings")
 	fs.StringVar(&args.browserPolicyRaw, "browser-policy", "", "pin this project browser policy revision (<id>@<revision> or project_default) for the run")
 	fs.StringVar(&args.journeyPolicyRaw, "journey-policy", "", "pin this project journey policy revision (<id>@<revision> or project_default) for the run")
+	// ci run runs the script as given; runtime overrides are applied by the
+	// controller to a run `apexctl run --api` creates. The flags are named
+	// only to refuse them with that route, and the refusal never repeats the
+	// value, which may carry credentials.
+	runtimeOverridesGiven := false
+	refuseRuntimeOverrides := func(string) error {
+		runtimeOverridesGiven = true
+		return errCIRuntimeOverrides
+	}
+	fs.Func("runtime-overrides", "not supported by ci run; use apexctl run --api", refuseRuntimeOverrides)
+	fs.Func("runtime-overrides-file", "not supported by ci run; use apexctl run --api", refuseRuntimeOverrides)
+	fs.BoolFunc("allow-unknown-runtime-overrides", "not supported by ci run; use apexctl run --api", refuseRuntimeOverrides)
 	if err := fs.Parse(arguments); err != nil {
+		if runtimeOverridesGiven {
+			return args, errCIRuntimeOverrides
+		}
 		return args, err
 	}
 	if fs.NArg() != 0 {
@@ -2060,7 +2077,11 @@ Evidence:
                          the controller serves it)
   --agent-brief PATH     Write the run's agent brief (apexload.agent_brief.v1 JSON,
                          standard detail); controller mode only
-  --ctrf PATH            Write the run's CTRF test report; controller mode only`)
+  --ctrf PATH            Write the run's CTRF test report; controller mode only
+
+Runtime settings:
+  ci run takes no runtime overrides; it runs the script as given. Put the
+  settings in the script, or use apexctl run --api --runtime-overrides.`)
 }
 
 // telemetryVerdictOutcome is a verdict's outcome, or empty without one.

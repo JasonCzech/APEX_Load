@@ -300,6 +300,13 @@ func cliScriptRedactionConfig(script *dsl.Script) *engine.RedactionConfig {
 	return rc
 }
 
+// scrubCLIText scrubs text apexctl prints or names itself. rc carries the
+// exact values (script literals and --env credentials only when the script
+// turns config.log.redact_run_evidence on; secret-store and runtime override
+// credentials always). The final generic shape pass applies in both modes: a
+// recorded scope decision, since this text reaches shared CI logs and mixes
+// in controller and transport errors that are not script-authored
+// (docs/RUNTIME_SETTINGS_PARITY.md#apexctl-console-text-is-shape-scrubbed-in-both-modes).
 func scrubCLIText(text string, rc *engine.RedactionConfig) string {
 	if text == "" {
 		return ""

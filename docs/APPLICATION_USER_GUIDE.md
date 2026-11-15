@@ -1060,7 +1060,8 @@ A scenario brings together:
   elapsed time; during and after a run, the observed VUsers are drawn over it.
 - **Runtime settings** — per-group options such as think time, pacing, network
   simulation, and IP spoofing (a pool of source IPs so the run presents many client
-  addresses).
+  addresses). Run logic blocks show here read-only; edit them in the script's Run Logic
+  (see [scope decisions](RUNTIME_SETTINGS_PARITY.md#run-logic-blocks-are-edited-in-the-script)).
 - **Placement** — which generators, regions, or load zones run each group, including
   weighted distribution across zones.
 - **Application and release** — the scenario is assigned to the workspace's application
@@ -1129,6 +1130,9 @@ scenario).
    unless the scenario is assigned to other releases of that application; then you
    choose, with the assigned ones marked.
 3. Apply any run-time overrides (base URL, environment values, data-pool selections).
+   Global run settings has quick-edit cards for the run defaults; every other runtime
+   setting is under **All runtime settings** in a group's **Edit settings** (see
+   [scope decisions](RUNTIME_SETTINGS_PARITY.md#new-test-run-defaults-are-quick-edit-cards)).
    Monitor bindings, criteria, Elastic and Dynatrace capture and trace context are
    under **Monitoring for this run**, folded unless one needs attention.
 4. Choose to start now or schedule a start time. If something blocks the launch, each

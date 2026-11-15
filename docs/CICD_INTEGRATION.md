@@ -92,8 +92,11 @@ the path grammar and rules.
   (`runtime_overrides_partial` in `GET /api/v1/dsl/config-catalog`); otherwise the
   queued run is deleted and apexctl exits 2. A controller refusal of the overrides
   themselves also exits 2, as a configuration error that retrying will not fix.
-- `apexctl ci run` does not take runtime overrides; put the settings in the script it
-  runs.
+- `apexctl ci run` does not take runtime overrides; it refuses the flags, so put the
+  settings in the script it runs. A local `apexctl run` (no `--api`) refuses them too
+  ([scope decisions](RUNTIME_SETTINGS_PARITY.md#apexctl-runtime-overrides-need-the-controller)).
+- Text apexctl prints itself (error lines, JUnit suite and script names) is
+  [shape-scrubbed in both `redact_run_evidence` modes](RUNTIME_SETTINGS_PARITY.md#apexctl-console-text-is-shape-scrubbed-in-both-modes).
 
 ## Patterns
 
