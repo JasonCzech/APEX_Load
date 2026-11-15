@@ -1,5 +1,6 @@
 import './EffectiveRuntimeSettingsView.css'
 import { RuntimeFieldProvenanceBadge } from './ScenarioOverrideFields'
+import { formatScriptProtocolLabel } from '../scriptEditorRuntimeSettingsModel'
 import {
   buildEffectiveRuntimeSummary,
   type EffectiveRuntimeEntry,
@@ -31,7 +32,7 @@ function GroupSettings({ group, scenarioRow, showName }: { group: EffectiveRunti
   const summary = buildEffectiveRuntimeSummary(group, scenarioRow)
   return (
     <div className="effective-runtime-group" data-testid="effective-runtime-group" data-group-name={group.name}>
-      {showName && <h5 className="effective-runtime-group-name">{group.name}{group.protocol ? ` · ${group.protocol}` : ''}</h5>}
+      {showName && <h5 className="effective-runtime-group-name">{group.name}{group.protocol ? ` · ${formatScriptProtocolLabel(group.protocol)}` : ''}</h5>}
       {summary.categories.length === 0 ? (
         <p className="empty-hint">No group or scenario runtime overrides. This group runs with its script&apos;s runtime settings.</p>
       ) : summary.categories.map(category => (

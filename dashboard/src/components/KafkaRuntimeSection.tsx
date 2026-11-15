@@ -1,3 +1,4 @@
+import { runtimeConfigFieldDisplayLabel } from '../types/generated/runtimeConfigCatalog'
 import { RuntimeSectionIcon } from './RuntimeSectionIcon'
 import SecondsFromMillisecondsInput from './SecondsFromMillisecondsInput'
 import {
@@ -115,7 +116,7 @@ export function KafkaRuntimeSection({ script, sectionIsActive, onSelectSection, 
               <TextField label="CA certificate file" path="config.kafka.tls.ca_cert_file" value={kafka.tls?.ca_cert_file} onChange={value => set('tls.ca_cert_file', value)} placeholder="certs/kafka-ca.pem" />
               <TextField label="Client certificate file" path="config.kafka.tls.client_cert_file" value={kafka.tls?.client_cert_file} onChange={value => set('tls.client_cert_file', value)} />
               <TextField label="Client private key file" path="config.kafka.tls.client_key_file" value={kafka.tls?.client_key_file} onChange={value => set('tls.client_key_file', value)} />
-              <CheckboxField label="Skip broker TLS verification (test brokers only)" path="config.kafka.tls.insecure_skip_verify" checked={Boolean(kafka.tls?.insecure_skip_verify)} onChange={value => set('tls.insecure_skip_verify', value || undefined)} />
+              <CheckboxField label="Skip broker TLS verification" caution="Test brokers only: the broker certificate is not checked." path="config.kafka.tls.insecure_skip_verify" checked={Boolean(kafka.tls?.insecure_skip_verify)} onChange={value => set('tls.insecure_skip_verify', value || undefined)} />
             </div>
           </div>
 
@@ -139,7 +140,7 @@ export function KafkaRuntimeSection({ script, sectionIsActive, onSelectSection, 
             </div>
             <div className="runtime-checkbox-list">
               <CheckboxField label="Transactional consumer-producer commits" path="config.kafka.consumer_transactions" checked={Boolean(kafka.consumer_transactions)} onChange={value => set('consumer_transactions', value || undefined)} />
-              <CheckboxField label="Use in-memory mock broker for replay" path="config.kafka.mock" checked={Boolean(kafka.mock)} onChange={value => set('mock', value || undefined)} />
+              <CheckboxField label={runtimeConfigFieldDisplayLabel('config.kafka.mock') ?? 'config.kafka.mock'} path="config.kafka.mock" checked={Boolean(kafka.mock)} onChange={value => set('mock', value || undefined)} />
             </div>
             {kafka.properties && Object.keys(kafka.properties).length > 0 && (
               <div className="parameter-empty-state" role="status" data-catalog-path="config.kafka.properties" data-testid="kafka-preserved-properties">

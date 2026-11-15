@@ -1106,7 +1106,7 @@ describe('ExecutionPlansPanel', () => {
       ])
       const dialog = await openEntryRuntime(1)
       expect(dialog.textContent).toContain("layer over the scenario's runtime defaults")
-      await clickIn(dialog, 'Clear Log level override')
+      await clickIn(dialog, 'Clear VUser log level override')
       await clickIn(dialog, 'Apply to entry')
       expect(document.querySelector('[data-testid="plan-entry-runtime-dialog"]')).toBeNull()
       const saved = await savePlan()
@@ -1134,7 +1134,7 @@ describe('ExecutionPlansPanel', () => {
       ])
       for (const entry of [1, 2]) {
         const dialog = await openEntryRuntime(entry)
-        await clickIn(dialog, 'Clear Log level override')
+        await clickIn(dialog, 'Clear VUser log level override')
         await clickIn(dialog, 'Apply to entry')
       }
       const saved = await savePlan()
@@ -1229,10 +1229,10 @@ describe('ExecutionPlansPanel', () => {
     }
 
     it.each([
-      ['Authentication', 'Auth password', 'hunter2'],
-      ['Authentication', 'Auth token', 'eyJhbGciOi.typed'],
+      ['Authentication', 'Authentication password', 'hunter2'],
+      ['Authentication', 'Bearer token', 'eyJhbGciOi.typed'],
       ['Proxy', 'Proxy password', 'hunter2'],
-      ['Proxy', 'Proxy URL', 'http://ops:hunter2@proxy.example.test:8080'],
+      ['Proxy', 'Proxy server URL', 'http://ops:hunter2@proxy.example.test:8080'],
     ])('refuses a typed %s credential (%s) and never sends it to the plan API', async (subTab, label, typed) => {
       await openEditor([{ order: 0, scenario_id: 's1', enabled: true }])
       const dialog = await openEntryRuntime(1)
@@ -1253,7 +1253,7 @@ describe('ExecutionPlansPanel', () => {
       await openEditor([{ order: 0, scenario_id: 's1', enabled: true }])
       const dialog = await openEntryRuntime(1)
       await openHttpSubTab(dialog, 'Authentication')
-      await act(async () => setValue(inputLabelled(dialog, 'Auth password'), '{{secret.API_PASSWORD}}'))
+      await act(async () => setValue(inputLabelled(dialog, 'Authentication password'), '{{secret.API_PASSWORD}}'))
       await clickIn(dialog, 'Apply to entry')
       expect(document.querySelector('[data-testid="plan-entry-runtime-dialog"]')).toBeNull()
       const saved = await savePlan()
@@ -1292,7 +1292,7 @@ describe('ExecutionPlansPanel', () => {
       if (!tab) throw new Error('Error Handling tab not found')
       await act(async () => tab.click())
       await flush()
-      const label = Array.from(dialog.querySelectorAll('label')).find(candidate => candidate.querySelector('span')?.textContent === 'WebSocket callback interval (ms)')
+      const label = Array.from(dialog.querySelectorAll('label')).find(candidate => candidate.querySelector('span')?.textContent === 'Callback dispatch interval (ms)')
       await act(async () => setValue(label?.querySelector('input') ?? null, '250'))
       await clickIn(dialog, 'Apply to entry')
       const saved = await savePlan()

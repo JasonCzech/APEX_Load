@@ -4,15 +4,15 @@ import { getCanonicalGroupForPath } from './runtime-settings/canonicalRuntimeTax
 import { runtimeSettingEffects } from './importRuntimeSettingNotes'
 import { RUN_EVIDENCE_REDACTION_LABEL } from './runEvidenceRedactionCopy'
 import {
- CANONICAL_RUNTIME_GROUPS,
- CANONICAL_RUNTIME_GROUP_IDS,
- fetchImportRuntimeFields,
+ IMPORT_RUNTIME_GROUP_LABELS,
+ IMPORT_RUNTIME_GROUP_ID_BY_LABEL,
+ loadImportRuntimeFieldsForProtocol,
  importRuntimeFields,
  importSettingIsPreservedOnly,
  mergeImportRuntimeFields,
  preferredRuntimeCategory,
  readSetting,
- resetRegisteredImportRuntimeFields,
+ resetImportRuntimeFieldRequests,
  resolveCanonicalRuntimeGroup,
  resolveRuntimeSubgroup,
  runtimeSettingRows,
@@ -73,7 +73,7 @@ describe('importRuntimeSettingsModel', () => {
    const id = getCanonicalGroupForPath(path)
    expect(id, path).not.toBeNull()
    // A path wins over a legacy row category, whatever the category says.
-   expect(CANONICAL_RUNTIME_GROUP_IDS[resolveCanonicalRuntimeGroup('Run logic', path)], path).toBe(id)
+   expect(IMPORT_RUNTIME_GROUP_ID_BY_LABEL[resolveCanonicalRuntimeGroup('Run logic', path)], path).toBe(id)
   }
   // A group the backend served still wins over the path.
   expect(resolveCanonicalRuntimeGroup('security_proxy_auth', 'config.http.max_redirects')).toBe('Security, proxy & auth')
@@ -83,11 +83,11 @@ describe('importRuntimeSettingsModel', () => {
  })
 
  afterEach(() => {
-  resetRegisteredImportRuntimeFields()
+  resetImportRuntimeFieldRequests()
  })
 
  it('defines the canonical 7-group taxonomy and resolves legacy category aliases', () => {
-  expect(CANONICAL_RUNTIME_GROUPS).toEqual([
+  expect(IMPORT_RUNTIME_GROUP_LABELS).toEqual([
    'Target & identity',
    'Run logic & pacing',
    'Think time',
@@ -96,7 +96,7 @@ describe('importRuntimeSettingsModel', () => {
    'Protocol behavior & session',
    'Errors, logging & diagnostics',
   ])
-  expect(Object.keys(CANONICAL_RUNTIME_GROUP_IDS)).toEqual([...CANONICAL_RUNTIME_GROUPS])
+  expect(Object.keys(IMPORT_RUNTIME_GROUP_ID_BY_LABEL)).toEqual([...IMPORT_RUNTIME_GROUP_LABELS])
   expect(resolveCanonicalRuntimeGroup('Run logic')).toBe('Run logic & pacing')
   expect(resolveCanonicalRuntimeGroup('Pacing')).toBe('Run logic & pacing')
   expect(resolveCanonicalRuntimeGroup('Think time')).toBe('Think time')
@@ -302,7 +302,7 @@ describe('importRuntimeSettingsModel', () => {
  it('shows all 7 canonical groups for non-LoadRunner HTTP and SOAP imports and scopes SOAP fields to protocol === soap', () => {
   const httpRows = runtimeSettingRows(makeScript('http'))['Additional APEX settings']
   const httpGroups = new Set(httpRows.map(row => row.group))
-  expect([...CANONICAL_RUNTIME_GROUPS].every(group => httpGroups.has(group))).toBe(true)
+  expect([...IMPORT_RUNTIME_GROUP_LABELS].every(group => httpGroups.has(group))).toBe(true)
   expect(httpRows.some(row => row.path?.startsWith('config.soap.'))).toBe(false)
 
   const soapRows = runtimeSettingRows(makeScript('soap'))['Additional APEX settings']
@@ -354,7 +354,7 @@ describe('importRuntimeSettingsModel', () => {
   expect(merged.find(field => field.path === 'config.database.driver')?.options).toEqual(['sqlite', 'postgres'])
  })
 
- it('merges remote fields from GET /api/v1/scripts/import/settings/fields, offering secrets as Credentials references and skipping non-scalars', async () => {
+ it('merges remote fields from GET /api/v1/scripts/import/settings/fields, offering secrets as Credentials references and keeping map settings', async () => {
   const merged = mergeImportRuntimeFields([
    {
     path: 'config.http.tls.min_version',
@@ -401,7 +401,9 @@ describe('importRuntimeSettingsModel', () => {
   expect(merged.find(field => field.path === 'config.http.auth.password')).toMatchObject({ type: 'text', credentialReference: true })
   expect(merged.find(field => field.path === 'config.http.custom_future_secret')).toMatchObject({ type: 'text', credentialReference: true })
   expect(merged.find(field => field.path === 'config.http.custom_future_secret')).not.toHaveProperty('secret')
-  expect(merged.find(field => field.path === 'config.soap.namespaces')).toBeUndefined()
+  // A map setting is listed and edited as a key/value table, never dropped.
+  expect(merged.find(field => field.path === 'config.soap.namespaces')).toMatchObject({ type: 'key_value_map', category: 'SOAP' })
+  expect(merged.find(field => field.path === 'config.soap.namespaces')?.readOnly).toBeUndefined()
   const futureField = merged.find(field => field.path === 'config.http.custom_future_timeout_ms')
   expect(futureField).toMatchObject({
    category: 'HTTP',
@@ -424,9 +426,37 @@ describe('importRuntimeSettingsModel', () => {
     },
    ],
   })
-  const loaded = await fetchImportRuntimeFields(fetcher)
-  expect(fetcher).toHaveBeenCalledWith('/scripts/import/settings/fields')
-  expect(loaded.some(field => field.path === 'config.http.dynamic_header_limit')).toBe(true)
+  const loaded = await loadImportRuntimeFieldsForProtocol('http', fetcher)
+  expect(fetcher).toHaveBeenCalledWith('/scripts/import/settings/fields?protocol=http')
+  expect(mergeImportRuntimeFields(loaded).some(field => field.path === 'config.http.dynamic_header_limit')).toBe(true)
+ })
+
+ it('retries a failed or malformed field list request and keeps a successful one', async () => {
+  const served = { fields: [{ path: 'config.http.dynamic_header_limit', category: 'HTTP', type: 'int' }] }
+  const fetcher = vi.fn()
+   .mockRejectedValueOnce(new Error('503'))
+   .mockResolvedValueOnce({ unexpected: true })
+   .mockResolvedValueOnce(served)
+  expect(await loadImportRuntimeFieldsForProtocol('kafka', fetcher)).toBeNull()
+  expect(await loadImportRuntimeFieldsForProtocol('kafka', fetcher)).toBeNull()
+  expect(await loadImportRuntimeFieldsForProtocol('kafka', fetcher)).toEqual(served.fields)
+  expect(await loadImportRuntimeFieldsForProtocol('kafka', fetcher)).toEqual(served.fields)
+  expect(fetcher).toHaveBeenCalledTimes(3)
+ })
+
+ it('lists unset SAP GUI settings under SAP GUI for a SAP GUI script, before and after the served list merges', () => {
+  const script = makeScript('sap_gui', { sapgui: {} } as unknown as ScriptDefinition['config'])
+  const served = [
+   { path: 'config.sapgui.client', category: 'SAP GUI', group: 'target_identity', type: 'text', protocols: ['sap_gui'] },
+   { path: 'config.sapgui.sync_timeout_ms', category: 'SAP GUI', group: 'transport_connections', type: 'number', protocols: ['sap_gui'] },
+  ]
+  for (const rows of [runtimeSettingRows(script)['Additional APEX settings'], runtimeSettingRows(script, served)['Additional APEX settings']]) {
+   const sap = rows.filter(row => row.path?.startsWith('config.sapgui.'))
+   expect(sap.map(row => row.path)).toEqual(expect.arrayContaining(['config.sapgui.client', 'config.sapgui.language', 'config.sapgui.sync_timeout_ms']))
+   expect(new Set(sap.map(row => row.category))).toEqual(new Set(['SAP GUI']))
+  }
+  // An HTTP script does not offer unset SAP GUI settings.
+  expect(runtimeSettingRows(makeScript('http'))['Additional APEX settings'].some(row => row.path?.startsWith('config.sapgui.'))).toBe(false)
  })
 })
 

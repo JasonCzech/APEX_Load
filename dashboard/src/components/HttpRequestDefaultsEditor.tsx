@@ -12,6 +12,7 @@ import {
 } from './httpRequestDefaultsModel'
 import { httpSequenceRequests } from './scriptActionHelpers'
 import { isRecordedStateHeader } from './credentialPreviewPolicy'
+import { runtimeConfigFieldLabel } from '../types/generated/runtimeConfigCatalog'
 
 export type HTTPRuntimeActionType = 'cookie_clear' | 'cache_clear' | 'http_connections_close'
 
@@ -533,15 +534,15 @@ export default function HttpRequestDefaultsEditor({
             {!hideBooleanPolicyControls && (<>
             <label className={`scenario-option-card ${value.cookies_enabled !== false ? 'selected' : ''}`}>
               <input type="checkbox" checked={value.cookies_enabled !== false} onChange={event => onChange({ cookies_enabled: event.target.checked })} />
-              <div><strong>Enable cookie jar</strong><span>Store and send cookies learned from server responses.</span></div>
+              <div><strong>{runtimeConfigFieldLabel('http.cookies_enabled')}</strong><span>Store and send cookies learned from server responses.</span></div>
             </label>
             <label className={`scenario-option-card ${value.clear_cookies_per_iteration ? 'selected' : ''}`}>
               <input type="checkbox" checked={Boolean(value.clear_cookies_per_iteration)} disabled={newUserEachIteration} onChange={event => onChange({ clear_cookies_per_iteration: event.target.checked })} />
-              <div><strong>Clear learned cookies each iteration</strong><span>Start each iteration without response-created cookie state.</span></div>
+              <div><strong>{runtimeConfigFieldLabel('http.clear_cookies_per_iteration')}</strong><span>Start each iteration without response-created cookie state.</span></div>
             </label>
             <label className={`scenario-option-card ${value.cache_enabled ? 'selected' : ''}`}>
               <input type="checkbox" checked={Boolean(value.cache_enabled)} onChange={event => onChange({ cache_enabled: event.target.checked })} />
-              <div><strong>Simulate HTTP cache</strong><span>Maintain a bounded per-VUser response cache.</span></div>
+              <div><strong>{runtimeConfigFieldLabel('http.cache_enabled')}</strong><span>Maintain a bounded per-VUser response cache.</span></div>
             </label>
             </>)}
             <label className={`scenario-option-card ${newUserEachIteration ? 'selected' : ''}`}>

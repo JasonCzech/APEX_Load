@@ -1,6 +1,7 @@
 import type { ScriptConfig } from '../types/scripts'
 import type { RuntimeSettingsSectionId } from './scriptEditorRuntimeSettingsModel'
-import type { CanonicalRuntimeGroupId } from './runtime-settings/canonicalRuntimeTaxonomy'
+import { getCanonicalGroupForSection, type CanonicalRuntimeGroupId } from './runtime-settings/canonicalRuntimeTaxonomy'
+import { runtimeConfigGroupLabel } from '../types/generated/runtimeConfigCatalog'
 
 /** The engine caps an exponential think-time draw at this multiple of max_ms. */
 export const EXPONENTIAL_THINK_TIME_CAP_FACTOR = 4
@@ -50,39 +51,53 @@ export function openWorkloadPacingIsValid(pacing: ScriptConfig['pacing'] | undef
   if (canonicalPacingType(pacing?.type) !== 'tps') return false
   const tps = pacing?.tps
   if (typeof tps === 'number' && Number.isFinite(tps) && tps > 0) return true
-  const stages = (pacing as { rate_stages?: { target_tps?: number; end_tps?: number | null }[] } | undefined)?.rate_stages
+  const stages = pacing?.rate_stages
   return Array.isArray(stages) && stages.some(stage => (stage?.target_tps ?? 0) > 0 || (typeof stage?.end_tps === 'number' && stage.end_tps > 0))
 }
 
+const RUNTIME_WORKSPACE_SECTIONS: {
+  id: RuntimeSettingsSectionId
+  label: string
+  fields: (keyof ScriptConfig)[]
+}[] = [
+  { id: 'script_config', label: 'Script Configuration', fields: ['base_url', 'native_services', 'jmeter', 'sampler_schedules'] },
+  { id: 'runlogic', label: 'Run Logic', fields: ['run_logic', 'pacing'] },
+  { id: 'pacing', label: 'Iteration Pacing', fields: ['pacing'] },
+  { id: 'think', label: 'Think Time', fields: ['think_time'] },
+  { id: 'http', label: 'HTTP Transport', fields: ['http'] },
+  { id: 'browser_emulation', label: 'Browser Emulation', fields: ['browser_emulation'] },
+  { id: 'errors', label: 'Error Handling', fields: ['error_handling', 'results'] },
+  { id: 'log', label: 'Logging', fields: ['log'] },
+  { id: 'soap', label: 'SOAP Settings', fields: ['soap'] },
+  { id: 'java_http', label: 'Java over HTTP', fields: ['java_http'] },
+  { id: 'java_vuser', label: 'Java VUser', fields: ['java_vuser'] },
+  { id: 'jms', label: 'JMS Runtime', fields: ['jms'] },
+  { id: 'kafka', label: 'Kafka runtime', fields: ['kafka'] },
+  { id: 'eventhubs', label: 'Event Hubs Runtime', fields: ['eventhubs'] },
+  { id: 'websocket', label: 'WebSocket Runtime', fields: ['websocket'] },
+  { id: 'grpc', label: 'gRPC Runtime', fields: ['grpc'] },
+  { id: 'database', label: 'Database Runtime', fields: ['database'] },
+  { id: 'network', label: 'Network Runtime', fields: ['network'] },
+  { id: 'appium', label: 'Appium Device', fields: ['appium'] },
+  { id: 'web_runtime', label: 'Web HTTP/HTML Compatibility', fields: ['web_runtime'] },
+  { id: 'imported_source', label: 'Imported Source Runtime Settings', fields: [] },
+]
+
+/**
+ * The Author view's runtime categories, each under the canonical group the
+ * taxonomy places its section in (getCanonicalGroupForSection), with that
+ * group's catalog label, so a regrouped section or renamed group follows here.
+ */
 export const RUNTIME_WORKSPACE_CATEGORIES: {
   canonicalGroupId: CanonicalRuntimeGroupId
   group: string
   id: RuntimeSettingsSectionId
   label: string
   fields: (keyof ScriptConfig)[]
-}[] = [
-  { canonicalGroupId: 'target_identity', group: 'Target & identity', id: 'script_config', label: 'Script Configuration', fields: ['base_url', 'native_services', 'jmeter', 'sampler_schedules'] },
-  { canonicalGroupId: 'run_logic_pacing', group: 'Run logic & pacing', id: 'runlogic', label: 'Run Logic', fields: ['run_logic', 'pacing'] },
-  { canonicalGroupId: 'run_logic_pacing', group: 'Run logic & pacing', id: 'pacing', label: 'Iteration Pacing', fields: ['pacing'] },
-  { canonicalGroupId: 'think_time', group: 'Think time', id: 'think', label: 'Think Time', fields: ['think_time'] },
-  { canonicalGroupId: 'transport_connections', group: 'Transport & connections', id: 'http', label: 'HTTP Transport', fields: ['http'] },
-  { canonicalGroupId: 'protocol_behavior_session', group: 'Protocol behavior & session', id: 'browser_emulation', label: 'Browser Emulation', fields: ['browser_emulation'] },
-  { canonicalGroupId: 'errors_logging_diagnostics', group: 'Errors, logging & diagnostics', id: 'errors', label: 'Error Handling', fields: ['error_handling', 'results'] },
-  { canonicalGroupId: 'errors_logging_diagnostics', group: 'Errors, logging & diagnostics', id: 'log', label: 'Logging', fields: ['log'] },
-  { canonicalGroupId: 'protocol_behavior_session', group: 'Protocol behavior & session', id: 'soap', label: 'SOAP Settings', fields: ['soap'] },
-  { canonicalGroupId: 'transport_connections', group: 'Transport & connections', id: 'java_http', label: 'Java over HTTP', fields: ['java_http'] },
-  { canonicalGroupId: 'transport_connections', group: 'Transport & connections', id: 'java_vuser', label: 'Java VM', fields: ['java_vuser'] },
-  { canonicalGroupId: 'transport_connections', group: 'Transport & connections', id: 'jms', label: 'JMS Runtime', fields: ['jms'] },
-  { canonicalGroupId: 'transport_connections', group: 'Transport & connections', id: 'kafka', label: 'Kafka runtime', fields: ['kafka'] },
-  { canonicalGroupId: 'transport_connections', group: 'Transport & connections', id: 'eventhubs', label: 'Event Hubs Runtime', fields: ['eventhubs'] },
-  { canonicalGroupId: 'transport_connections', group: 'Transport & connections', id: 'websocket', label: 'WebSocket Runtime', fields: ['websocket'] },
-  { canonicalGroupId: 'transport_connections', group: 'Transport & connections', id: 'grpc', label: 'gRPC Runtime', fields: ['grpc'] },
-  { canonicalGroupId: 'transport_connections', group: 'Transport & connections', id: 'database', label: 'Database Runtime', fields: ['database'] },
-  { canonicalGroupId: 'transport_connections', group: 'Transport & connections', id: 'network', label: 'Network Runtime', fields: ['network'] },
-  { canonicalGroupId: 'transport_connections', group: 'Transport & connections', id: 'appium', label: 'Appium Device', fields: ['appium'] },
-  { canonicalGroupId: 'protocol_behavior_session', group: 'Protocol behavior & session', id: 'web_runtime', label: 'Web HTTP/HTML Compatibility', fields: ['web_runtime'] },
-  { canonicalGroupId: 'target_identity', group: 'Target & identity', id: 'imported_source', label: 'Imported Source Runtime Settings', fields: [] },
-]
+}[] = RUNTIME_WORKSPACE_SECTIONS.map(section => {
+  const canonicalGroupId = getCanonicalGroupForSection(section.id)
+  return { ...section, canonicalGroupId, group: runtimeConfigGroupLabel(canonicalGroupId) }
+})
 
 export function runtimeStopConditions(config: ScriptConfig): string[] {
   const logic = config.run_logic
@@ -110,11 +125,11 @@ export function runtimeTimingIssues(config: ScriptConfig): string[] {
   const pacingType = canonicalPacingType(pacing?.type)
   if (pacingType === 'random_delay' && (pacing?.max_delay_ms ?? 0) < (pacing?.min_delay_ms ?? 0)) issues.push('Maximum pacing delay must be at least the minimum delay.')
   if (pacingType === 'random_interval' && (pacing?.max_interval_ms ?? 0) < (pacing?.min_interval_ms ?? 0)) issues.push('Maximum pacing interval must be at least the minimum interval.')
-  const arrivalProcess = (pacing as { arrival_process?: string } | undefined)?.arrival_process?.trim().toLowerCase()
-  const burstiness = (pacing as { burstiness?: number } | undefined)?.burstiness
+  const arrivalProcess = pacing?.arrival_process?.trim().toLowerCase()
+  const burstiness = pacing?.burstiness
   if (arrivalProcess === 'gamma' && !(typeof burstiness === 'number' && Number.isFinite(burstiness) && burstiness > 0 && burstiness <= 1000)) issues.push('Gamma arrivals need a burstiness above 0 and at most 1000.')
   const think = config.think_time
-  const thinkDist = (think as { distribution?: string } | undefined)?.distribution
+  const thinkDist = think?.distribution
   const thinkIsExponential = think?.type === 'exponential' || thinkDist === 'exponential'
   // DSL validation (validate.go validateThinkTime) rejects min_ms > max_ms for
   // every type whenever max_ms > 0, exponential included. The engine's 4 ×
@@ -127,7 +142,7 @@ export function runtimeTimingIssues(config: ScriptConfig): string[] {
 export function effectiveThinkTimeLabel(config: ScriptConfig): string {
   const think = config.think_time
   if (!think || think.ignore || think.type === 'none') return 'No think-time delay'
-  const thinkDist = (think as { distribution?: string } | undefined)?.distribution
+  const thinkDist = think.distribution
   const effectiveType = think.type === 'exponential' || thinkDist === 'exponential' ? 'exponential' : think.type
   const base = effectiveType === 'random_percentage' ? `${think.min_percent ?? 0}–${think.max_percent ?? 0}% of recorded action delays` : effectiveType === 'recorded' ? 'Recorded action delays' : effectiveType === 'uniform' ? `${(think.min_ms ?? 0) / 1000}–${(think.max_ms ?? 0) / 1000} seconds` : `${effectiveType || 'fixed'} ${((think?.mean_ms ?? 0) / 1000)} seconds`
   return `${base} × ${think?.multiplier || 1}${think?.limit_ms ? `, capped at ${think.limit_ms / 1000} seconds` : ''}`

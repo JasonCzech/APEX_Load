@@ -78,7 +78,7 @@ import type {
 } from './scriptEditorState'
 import type { useScriptReplayDebuggerController } from './useScriptReplayDebuggerController'
 import { formatDateTime as formatDisplayDateTime } from '../utils/dateTime'
-import { DEBUGGER_REDACTION_NOTE, RUN_EVIDENCE_REDACTION_OFF_SUMMARY } from './runEvidenceRedactionCopy'
+import { DEBUGGER_REDACTION_NOTE, RUN_EVIDENCE_REDACTION_LABEL, RUN_EVIDENCE_REDACTION_OFF_SUMMARY } from './runEvidenceRedactionCopy'
 
 // The Request/Response inspector and its header, correlation and network
 // tables load with the first selected step, keeping them out of the
@@ -993,7 +993,7 @@ export function ScriptReplayDebuggerView({
                                 <td>{(runRecord ? runRecord.options.networkTrace : replayOptions.networkTrace) !== false ? 'On' : 'Off'}</td>
                               </tr>
                               <tr>
-                                <th scope="row">Redact run evidence</th>
+                                <th scope="row">{RUN_EVIDENCE_REDACTION_LABEL}</th>
                                 <td>{script.config.log?.redact_run_evidence ? 'On' : RUN_EVIDENCE_REDACTION_OFF_SUMMARY}</td>
                               </tr>
                               <tr>

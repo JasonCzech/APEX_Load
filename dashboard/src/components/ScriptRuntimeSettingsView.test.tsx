@@ -1,10 +1,11 @@
 // @vitest-environment jsdom
 
-import { act } from 'react'
+import { act, useState } from 'react'
 import { createRoot, type Root } from 'react-dom/client'
 import { afterEach, beforeEach, describe, expect, it, vi } from 'vitest'
 
 import type { ScriptDefinition } from '../types/scripts'
+import type { RuntimeSettingsSectionId } from './scriptEditorRuntimeSettingsModel'
 import { ScriptRuntimeSettingsSidebar, ScriptRuntimeSettingsView } from './ScriptRuntimeSettingsView'
 
 ;(globalThis as typeof globalThis & { IS_REACT_ACT_ENVIRONMENT?: boolean }).IS_REACT_ACT_ENVIRONMENT = true
@@ -91,7 +92,7 @@ describe('ScriptRuntimeSettingsView Java Vuser settings', () => {
       )
     })
     const distribution = Array.from(container.querySelectorAll<HTMLSelectElement>('select'))
-      .find(select => select.parentElement?.textContent?.includes('Distribution'))
+      .find(select => select.parentElement?.textContent?.includes('Think time mode'))
     act(() => {
       expect(distribution).toBeTruthy()
       if (!distribution) return
@@ -173,7 +174,7 @@ describe('ScriptRuntimeSettingsView Java Vuser settings', () => {
       )
     })
 
-    expect(container.textContent).toContain('Java Env Settings')
+    expect(container.textContent).toContain('Java VUser settings')
     expect(container.textContent).toContain('Virtual Machine')
     expect(container.textContent).toContain('Class Loading')
     expect(container.textContent).toContain('Performance')
@@ -366,7 +367,7 @@ describe('ScriptRuntimeSettingsView Java Vuser settings', () => {
       )
     })
 
-    expect(container.textContent).not.toContain('Java Env Settings')
+    expect(container.textContent).not.toContain('Java VUser settings')
     expect(container.querySelector('input[aria-label="JDK Home"]')).toBeNull()
     expect(container.textContent).toContain('Base URL')
   })
@@ -443,7 +444,7 @@ describe('ScriptRuntimeSettingsView Java Vuser settings', () => {
       onSave={vi.fn()} onSelectHTTPTransportTab={vi.fn()} onSelectSection={vi.fn()} onUpdateField={onUpdateField}
       onUpdateProtocol={vi.fn()} saveDisabled saving={false} script={script(type)} />
     act(() => root.render(view('ntlm')))
-    const domain = container.querySelector('input[aria-label="Auth domain"]') as HTMLInputElement
+    const domain = container.querySelector('input[aria-label="NTLM domain"]') as HTMLInputElement
     expect(domain).not.toBeNull()
     act(() => {
       Object.getOwnPropertyDescriptor(HTMLInputElement.prototype, 'value')!.set!.call(domain, 'CORP')
@@ -451,7 +452,7 @@ describe('ScriptRuntimeSettingsView Java Vuser settings', () => {
     })
     expect(onUpdateField).toHaveBeenLastCalledWith('config.http', { auth: { type: 'ntlm', username: 'ada', password: 'pw', domain: 'CORP' } })
     act(() => root.render(view('negotiate_any')))
-    expect(container.querySelector('input[aria-label="Auth domain"]')).toBeNull()
+    expect(container.querySelector('input[aria-label="NTLM domain"]')).toBeNull()
   })
 
   it('stores auto-negotiated HTTP version as the DSL empty value', () => {
@@ -560,7 +561,7 @@ describe('ScriptRuntimeSettingsView Java Vuser settings', () => {
     })
 
     expect(container.textContent).toContain('Target iteration rate (TPS)')
-    expect(container.textContent).toContain('Target TPS')
+    expect(container.textContent).toContain('Target iterations per second')
     expect(container.querySelector<HTMLInputElement>('input[type="number"]')?.value).toBe('12.5')
   })
 
@@ -750,7 +751,7 @@ describe('ScriptRuntimeSettingsView JMS TLS settings', () => {
       )
     })
     const caCert = Array.from(container.querySelectorAll<HTMLInputElement>('input'))
-      .find(input => input.closest('label')?.textContent?.includes('TLS CA Certificate Secret'))
+      .find(input => input.closest('label')?.textContent?.includes('JMS CA certificate secret'))
     expect(caCert).toBeTruthy()
     act(() => {
       const setter = Object.getOwnPropertyDescriptor(window.HTMLInputElement.prototype, 'value')?.set
@@ -822,14 +823,14 @@ describe('ScriptRuntimeSettingsView Event Hubs settings', () => {
     expect(container.textContent).toContain('Event Hubs Runtime')
     expect(container.textContent).toContain('Observer start position')
     const eventHub = Array.from(container.querySelectorAll<HTMLInputElement>('input'))
-      .find(input => input.closest('label')?.textContent?.includes('Event Hub'))
+      .find(input => input.closest('label')?.textContent?.includes('Event Hub name'))
     expect(eventHub?.value).toBe('orders')
   })
 
   it('edits config.eventhubs without dropping the fields it does not touch', () => {
     const onUpdateField = renderEventHubs()
     const consumerGroup = Array.from(container.querySelectorAll<HTMLInputElement>('input'))
-      .find(input => input.closest('label')?.textContent?.includes('Consumer group'))
+      .find(input => input.closest('label')?.textContent?.includes('Event Hubs consumer group'))
     expect(consumerGroup).toBeTruthy()
     act(() => {
       const setter = Object.getOwnPropertyDescriptor(window.HTMLInputElement.prototype, 'value')?.set
@@ -1268,7 +1269,7 @@ describe('ScriptRuntimeSettingsView extracted protocol sections', () => {
     // httpProxySummary is derived by the view and passed into the extracted section.
     expect(webHeader.querySelector('.section-summary')?.textContent).toBe('Proxy configured')
     const proxyURL = Array.from(container.querySelectorAll<HTMLInputElement>('input'))
-      .find(input => input.closest('label')?.textContent?.includes('Proxy URL'))
+      .find(input => input.closest('label')?.textContent?.includes('Proxy server URL'))
     expect(proxyURL?.value).toBe('http://proxy.example.test:8080')
     expect(container.querySelector('[data-testid="web-runtime-canonical-proxy-note"]')?.textContent)
       .toContain('Security, proxy & auth')
@@ -1337,7 +1338,7 @@ describe('ScriptRuntimeSettingsView extracted protocol sections', () => {
     })
   })
 
-  it('renders Fail on SOAP Fault unchecked when fault_handling is omitted or false, and checked when true', () => {
+  it('renders Fail action on SOAP fault unchecked when fault_handling is omitted or false, and checked when true', () => {
     const baseSoap: ScriptDefinition = {
       name: 'SOAP fault test',
       version: '1.0.0',
@@ -1350,7 +1351,7 @@ describe('ScriptRuntimeSettingsView extracted protocol sections', () => {
     }
     renderView(baseSoap, 'soap')
     const checkbox = () => Array.from(container.querySelectorAll<HTMLInputElement>('input[type="checkbox"]'))
-      .find(input => input.closest('label')?.textContent?.includes('Fail on SOAP Fault'))!
+      .find(input => input.closest('label')?.textContent?.includes('Fail action on SOAP fault'))!
     expect(checkbox().checked).toBe(false)
 
     renderView({
@@ -1392,7 +1393,7 @@ describe('ScriptRuntimeSettingsView extracted protocol sections', () => {
       )
     })
     const maxIdleInput = Array.from(container.querySelectorAll<HTMLInputElement>('input[type="number"]'))
-      .find(input => input.closest('label')?.textContent?.includes('Max idle connections'))
+      .find(input => input.closest('label')?.textContent?.includes('Maximum idle connections'))
     expect(maxIdleInput?.value).toBe('4')
 
     const dbScript: ScriptDefinition = {
@@ -1420,9 +1421,9 @@ describe('ScriptRuntimeSettingsView extracted protocol sections', () => {
       )
     })
     const secretPlaceholderInput = Array.from(container.querySelectorAll<HTMLInputElement>('input'))
-      .find(input => input.closest('label')?.textContent?.includes('DSN Secret'))
+      .find(input => input.closest('label')?.textContent?.includes('DSN project secret name'))
     const dsnInput = Array.from(container.querySelectorAll<HTMLInputElement>('input'))
-      .find(input => input.closest('label')?.textContent?.includes('DSN / Fixture'))
+      .find(input => input.closest('label')?.textContent?.includes('Database connection string (DSN)'))
     expect(secretPlaceholderInput?.placeholder).toBe('DB_DSN')
     expect(dsnInput?.placeholder).toBe(':memory: or file:testdb?mode=memory&cache=shared')
   })
@@ -1471,7 +1472,7 @@ describe('ScriptRuntimeSettingsView runtime tabs', () => {
     })
 
     expect(container.querySelector('[role="tablist"]')?.getAttribute('aria-orientation')).toBe('vertical')
-    const search = container.querySelector<HTMLInputElement>('.runtime-settings-search input')
+    const search = container.querySelector<HTMLInputElement>('[data-testid="runtime-settings-canonical-group-search"]')
     expect(search).toBeTruthy()
     act(() => {
       const setter = Object.getOwnPropertyDescriptor(HTMLInputElement.prototype, 'value')?.set
@@ -1482,6 +1483,65 @@ describe('ScriptRuntimeSettingsView runtime tabs', () => {
     expect(onSelectSection).not.toHaveBeenCalled()
     expect(container.querySelector('#runtime-settings-active-heading')?.textContent).toBe('Think Time')
     expect(container.querySelector('.runtime-settings-detail')?.getAttribute('aria-labelledby')).toBe('runtime-settings-active-heading')
+  })
+
+  it('filters the group rail and the section list from one search box that knows on-screen labels', () => {
+    const script: ScriptDefinition = {
+      name: 'Searched runtime script',
+      version: '1.0.0',
+      protocol: 'http',
+      config: { base_url: 'https://example.test' },
+      actions: [],
+    }
+    act(() => {
+      root.render(
+        <ScriptRuntimeSettingsView activeHTTPTransportTab="timeouts" activeSection="think" canEditProtocol={false} onSave={vi.fn()}
+          onSelectHTTPTransportTab={vi.fn()} onSelectSection={vi.fn()} onUpdateField={vi.fn()} onUpdateProtocol={vi.fn()}
+          saveDisabled={false} saving={false} script={script} />,
+      )
+    })
+    expect(container.querySelectorAll('input[type="search"]')).toHaveLength(1)
+    const search = container.querySelector<HTMLInputElement>('[data-testid="runtime-settings-canonical-group-search"]')!
+    const type = (value: string) => act(() => {
+      Object.getOwnPropertyDescriptor(HTMLInputElement.prototype, 'value')?.set?.call(search, value)
+      search.dispatchEvent(new Event('input', { bubbles: true }))
+    })
+    const sections = () => Array.from(container.querySelectorAll('.runtime-settings-tab-label')).map(label => label.textContent)
+    const pills = () => Array.from(container.querySelectorAll('[data-canonical-group]')).map(pill => pill.getAttribute('data-canonical-group'))
+    for (const query of ['Keep-alive', 'max connections', 'Bypass hosts']) {
+      type(query)
+      expect(sections(), query).toContain('HTTP Transport')
+      expect(pills().length, query).toBeGreaterThan(0)
+    }
+    type('max connections')
+    expect(pills()).toContain('transport_connections')
+    expect(sections()).not.toContain('Think Time')
+  })
+
+  it('focuses the setting a search hit stands for when its pill opens the section', () => {
+    const script: ScriptDefinition = {
+      name: 'Kafka runtime script',
+      version: '1.0.0',
+      protocol: 'kafka',
+      config: { base_url: '', kafka: { brokers: ['broker-1:9092'] } },
+      actions: [],
+    }
+    function Harness() {
+      const [section, setSection] = useState<RuntimeSettingsSectionId>('think')
+      return (
+        <ScriptRuntimeSettingsView activeHTTPTransportTab="timeouts" activeSection={section} canEditProtocol={false} onSave={vi.fn()}
+          onSelectHTTPTransportTab={vi.fn()} onSelectSection={setSection} onUpdateField={vi.fn()} onUpdateProtocol={vi.fn()}
+          saveDisabled={false} saving={false} script={script} />
+      )
+    }
+    act(() => root.render(<Harness />))
+    const search = container.querySelector<HTMLInputElement>('[data-testid="runtime-settings-canonical-group-search"]')!
+    act(() => {
+      Object.getOwnPropertyDescriptor(HTMLInputElement.prototype, 'value')?.set?.call(search, 'brokers')
+      search.dispatchEvent(new Event('input', { bubbles: true }))
+    })
+    act(() => container.querySelector<HTMLButtonElement>('[data-testid="runtime-settings-canonical-group-target_identity"]')!.click())
+    expect((document.activeElement as HTMLElement | null)?.closest('[data-catalog-path]')?.getAttribute('data-catalog-path')).toBe('config.kafka.brokers')
   })
 })
 
@@ -1873,7 +1933,7 @@ describe('ScriptRuntimeSettingsView canonical HTTP & SOAP gaps', () => {
       actions: [],
     })
 
-    const maxTlsSelect = container.querySelector<HTMLSelectElement>('select[aria-label="Max TLS version"]')!
+    const maxTlsSelect = container.querySelector<HTMLSelectElement>('select[aria-label="Maximum TLS version"]')!
     expect(maxTlsSelect).not.toBeNull()
     expect(Array.from(maxTlsSelect.options).map(opt => opt.value)).toEqual(['', '1.0', '1.1', '1.2', '1.3'])
     expect(container.querySelector('[data-testid="http-tls-max-version-h3-warning"]')).toBeNull()
@@ -1930,7 +1990,7 @@ describe('ScriptRuntimeSettingsView canonical HTTP & SOAP gaps', () => {
 
     renderAuth('basic')
     const authTypeSelect = Array.from(container.querySelectorAll<HTMLSelectElement>('select'))
-      .find(sel => sel.closest('label')?.textContent?.includes('Auth type'))!
+      .find(sel => sel.closest('label')?.textContent?.includes('Authentication scheme'))!
     expect(Array.from(authTypeSelect.options).map(opt => opt.value)).toContain('digest')
 
     act(() => {
@@ -1941,7 +2001,7 @@ describe('ScriptRuntimeSettingsView canonical HTTP & SOAP gaps', () => {
 
     renderAuth('digest')
     const usernameInput = Array.from(container.querySelectorAll<HTMLInputElement>('input'))
-      .find(inp => inp.closest('label')?.textContent?.includes('Username'))!
+      .find(inp => inp.closest('label')?.textContent?.includes('Authentication username'))!
     expect(usernameInput).toBeTruthy()
     act(() => {
       Object.getOwnPropertyDescriptor(HTMLInputElement.prototype, 'value')?.set?.call(usernameInput, 'digest-user')
@@ -2175,7 +2235,7 @@ describe('ScriptRuntimeSettingsView canonical HTTP & SOAP gaps', () => {
     })
 
     const failTxCheckbox = Array.from(container.querySelectorAll<HTMLInputElement>('input[type="checkbox"]'))
-      .find(inp => inp.closest('label')?.textContent?.includes('Fail transaction on error message'))!
+      .find(inp => inp.closest('label')?.textContent?.includes('Fail open transactions on error message'))!
     act(() => failTxCheckbox.click())
     expect(onUpdateField).toHaveBeenCalledWith('config.error_handling', {
       max_retries: 2,
@@ -2193,14 +2253,14 @@ describe('ScriptRuntimeSettingsView canonical HTTP & SOAP gaps', () => {
     })
 
     const honorRetryAfter = Array.from(container.querySelectorAll<HTMLInputElement>('input[type="checkbox"]'))
-      .find(inp => inp.closest('label')?.textContent?.includes('Honor Retry-After header'))!
+      .find(inp => inp.closest('label')?.textContent?.includes('Honor HTTP Retry-After header'))!
     act(() => honorRetryAfter.click())
     expect(onUpdateField).toHaveBeenCalledWith('config.error_handling', {
       max_retries: 2,
       honor_retry_after: true,
     })
 
-    const retryAfterMaxInput = container.querySelector<HTMLInputElement>('input[aria-label="Max Retry-After delay (ms)"]')!
+    const retryAfterMaxInput = container.querySelector<HTMLInputElement>('input[aria-label="Maximum Retry-After wait (ms)"]')!
     act(() => {
       Object.getOwnPropertyDescriptor(HTMLInputElement.prototype, 'value')?.set?.call(retryAfterMaxInput, '15000')
       retryAfterMaxInput.dispatchEvent(new Event('input', { bubbles: true }))
@@ -2233,7 +2293,7 @@ describe('ScriptRuntimeSettingsView canonical HTTP & SOAP gaps', () => {
         />,
       )
     })
-    const maxRespBytesInput = container.querySelector<HTMLInputElement>('input[aria-label="Max response bytes"]')!
+    const maxRespBytesInput = container.querySelector<HTMLInputElement>('input[aria-label="Maximum logged response bytes"]')!
     act(() => {
       Object.getOwnPropertyDescriptor(HTMLInputElement.prototype, 'value')?.set?.call(maxRespBytesInput, '8192')
       maxRespBytesInput.dispatchEvent(new Event('input', { bubbles: true }))
@@ -2505,7 +2565,7 @@ describe('ScriptRuntimeSettingsView canonical HTTP & SOAP gaps', () => {
     expect(maxLabel).toBeTruthy()
 
     const distSelect = Array.from(container.querySelectorAll<HTMLSelectElement>('select'))
-      .find(s => s.closest('label')?.textContent?.includes('Distribution'))!
+      .find(s => s.closest('label')?.textContent?.includes('Think time mode'))!
     act(() => {
       distSelect.value = 'fixed'
       distSelect.dispatchEvent(new Event('change', { bubbles: true }))

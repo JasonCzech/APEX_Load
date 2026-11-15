@@ -1,6 +1,8 @@
 import type { CanonicalRuntimeGroupId } from './runtime-settings/canonicalRuntimeTaxonomy'
 import {
+  AUTH_TYPE_OPTIONS,
   LOG_MAX_RESPONSE_BYTES,
+  PROXY_MODE_OPTIONS,
   RETRY_BACKOFF_OPTIONS,
   SOAP_PASSWORD_TYPE_OPTIONS,
   SOAP_VERSION_OPTIONS,
@@ -11,7 +13,7 @@ import {
 import { HTTP_VERSION_OPTIONS } from './httpVersionModel'
 import { isHTTPFamilyProtocol, overrideFieldValue } from './runtimeSettingsModel'
 import { sessionOverridePaths, type DebugSessionOverrideDraft } from './debugSessionOverrides'
-import { effectiveRuntimeFieldLabel } from './runtime-settings/effectiveRuntimeSummaryModel'
+import { runtimeConfigField, runtimeConfigFieldDisplayLabel } from '../types/generated/runtimeConfigCatalog'
 
 // The fields the debugger's session runtime overrides editor offers, by
 // canonical group. Kept apart from debugSessionOverrides.ts so this table and
@@ -41,78 +43,72 @@ export interface DebugOverrideFieldSpec {
   explicitEmptyLabel?: string
 }
 
-const PROXY_MODE_OPTIONS: readonly OverrideOption[] = [
-  { value: 'none', label: 'None' },
-  { value: 'system', label: 'System' },
-  { value: 'pac', label: 'PAC script' },
-  { value: 'custom', label: 'Custom' },
-]
-
-const AUTH_TYPE_OPTIONS: readonly OverrideOption[] = [
-  { value: 'basic', label: 'Basic' },
-  { value: 'bearer', label: 'Bearer' },
-  { value: 'ntlm', label: 'NTLM' },
-  { value: 'negotiate', label: 'Negotiate (NTLM)' },
-  { value: 'negotiate_any', label: 'Any challenge (Basic, Digest, NTLM, Negotiate)' },
-  { value: 'digest', label: 'Digest' },
-]
-
 const HTTP_VERSION_OVERRIDE_OPTIONS: readonly OverrideOption[] = HTTP_VERSION_OPTIONS
   .filter(option => option.value !== '')
   .map(option => ({ value: option.value, label: option.label }))
 
 // Timeouts and max connections per host are omitempty ints where 0 means the
 // engine default (dsl.HTTPConfig), so an override starts at 1.
-const AUTHORED_DEBUG_OVERRIDE_FIELDS: readonly Omit<DebugOverrideFieldSpec, 'label'>[] = [
-  { path: 'base_url', kind: 'url', group: 'target_identity' },
-  { path: 'http.user_agent', kind: 'text', group: 'target_identity', scope: 'http' },
-  { path: 'think_time.type', kind: 'select', group: 'think_time', options: THINK_TIME_TYPE_OPTIONS },
-  { path: 'think_time.mean_ms', kind: 'number', group: 'think_time', min: 0 },
-  { path: 'think_time.min_ms', kind: 'number', group: 'think_time', min: 0 },
-  { path: 'think_time.max_ms', kind: 'number', group: 'think_time', min: 0 },
-  { path: 'think_time.multiplier', kind: 'number', group: 'think_time', min: 0, decimal: true },
-  { path: 'think_time.limit_ms', kind: 'number', group: 'think_time', min: 0 },
-  { path: 'http.version', kind: 'select', group: 'transport_connections', scope: 'http', options: HTTP_VERSION_OVERRIDE_OPTIONS, explicitEmptyLabel: HTTP_VERSION_OPTIONS[0].label },
-  { path: 'http.request_timeout_ms', kind: 'number', group: 'transport_connections', scope: 'http', min: 1 },
-  { path: 'http.connect_timeout_ms', kind: 'number', group: 'transport_connections', scope: 'http', min: 1 },
-  { path: 'http.tls_timeout_ms', kind: 'number', group: 'transport_connections', scope: 'http', min: 1 },
-  { path: 'http.idle_timeout_ms', kind: 'number', group: 'transport_connections', scope: 'http', min: 1 },
-  { path: 'http.max_conns_per_host', kind: 'number', group: 'transport_connections', scope: 'http', min: 1 },
-  { path: 'http.keep_alive', kind: 'tri', group: 'transport_connections', scope: 'http' },
-  { path: 'http.tls.min_version', kind: 'select', group: 'security_proxy_auth', scope: 'http', options: TLS_VERSION_OPTIONS },
-  { path: 'http.tls.max_version', kind: 'select', group: 'security_proxy_auth', scope: 'http', options: TLS_VERSION_OPTIONS },
-  { path: 'http.tls.insecure_skip_verify', kind: 'tri', group: 'security_proxy_auth', scope: 'http' },
-  { path: 'http.proxy_mode', kind: 'select', group: 'security_proxy_auth', scope: 'http', options: PROXY_MODE_OPTIONS },
-  { path: 'http.proxy.url', kind: 'text', group: 'security_proxy_auth', scope: 'http' },
+// A row without a catalog path (the SOAP timestamp presence switch) names its
+// own label and group.
+const AUTHORED_DEBUG_OVERRIDE_FIELDS: readonly (Omit<DebugOverrideFieldSpec, 'label' | 'group'> & Partial<Pick<DebugOverrideFieldSpec, 'label' | 'group'>>)[] = [
+  { path: 'base_url', kind: 'url' },
+  { path: 'http.user_agent', kind: 'text', scope: 'http' },
+  { path: 'think_time.type', kind: 'select', options: THINK_TIME_TYPE_OPTIONS },
+  { path: 'think_time.mean_ms', kind: 'number', min: 0 },
+  { path: 'think_time.min_ms', kind: 'number', min: 0 },
+  { path: 'think_time.max_ms', kind: 'number', min: 0 },
+  { path: 'think_time.multiplier', kind: 'number', min: 0, decimal: true },
+  { path: 'think_time.limit_ms', kind: 'number', min: 0 },
+  { path: 'http.version', kind: 'select', scope: 'http', options: HTTP_VERSION_OVERRIDE_OPTIONS, explicitEmptyLabel: HTTP_VERSION_OPTIONS[0].label },
+  { path: 'http.request_timeout_ms', kind: 'number', scope: 'http', min: 1 },
+  { path: 'http.connect_timeout_ms', kind: 'number', scope: 'http', min: 1 },
+  { path: 'http.tls_timeout_ms', kind: 'number', scope: 'http', min: 1 },
+  { path: 'http.idle_timeout_ms', kind: 'number', scope: 'http', min: 1 },
+  { path: 'http.max_conns_per_host', kind: 'number', scope: 'http', min: 1 },
+  { path: 'http.keep_alive', kind: 'tri', scope: 'http' },
+  { path: 'http.tls.min_version', kind: 'select', scope: 'http', options: TLS_VERSION_OPTIONS },
+  { path: 'http.tls.max_version', kind: 'select', scope: 'http', options: TLS_VERSION_OPTIONS },
+  { path: 'http.tls.insecure_skip_verify', kind: 'tri', scope: 'http' },
+  { path: 'http.proxy_mode', kind: 'select', scope: 'http', options: PROXY_MODE_OPTIONS },
+  { path: 'http.proxy.url', kind: 'text', scope: 'http' },
   // Proxy mode offers PAC script, which validation refuses without a PAC URL.
-  { path: 'http.proxy.pac_url', kind: 'url', group: 'security_proxy_auth', scope: 'http' },
-  { path: 'http.proxy.username', kind: 'username', group: 'security_proxy_auth', scope: 'http' },
-  { path: 'http.proxy.password', kind: 'secret', group: 'security_proxy_auth', scope: 'http' },
-  { path: 'http.auth.type', kind: 'select', group: 'security_proxy_auth', scope: 'http', options: AUTH_TYPE_OPTIONS, explicitEmptyLabel: 'None' },
-  { path: 'http.auth.username', kind: 'username', group: 'security_proxy_auth', scope: 'http' },
-  { path: 'http.auth.password', kind: 'secret', group: 'security_proxy_auth', scope: 'http' },
-  { path: 'http.auth.token', kind: 'secret', group: 'security_proxy_auth', scope: 'http' },
-  { path: 'http.auth.domain', kind: 'text', group: 'security_proxy_auth', scope: 'http' },
-  { path: 'soap.ws_security.username_token.username', kind: 'username', group: 'security_proxy_auth', scope: 'soap' },
-  { path: 'soap.ws_security.username_token.password', kind: 'secret', group: 'security_proxy_auth', scope: 'soap' },
-  { path: 'soap.ws_security.username_token.password_type', kind: 'select', group: 'security_proxy_auth', scope: 'soap', options: SOAP_PASSWORD_TYPE_OPTIONS },
-  { path: 'soap.ws_security.timestamp', kind: 'presence', group: 'security_proxy_auth', scope: 'soap' },
-  { path: 'soap.ws_security.timestamp.ttl_seconds', kind: 'number', group: 'security_proxy_auth', scope: 'soap', min: 1 },
-  { path: 'http.max_redirects', kind: 'number', group: 'protocol_behavior_session', scope: 'http', min: 0 },
-  { path: 'http.cookies_enabled', kind: 'tri', group: 'protocol_behavior_session', scope: 'http' },
-  { path: 'soap.version', kind: 'select', group: 'protocol_behavior_session', scope: 'soap', options: SOAP_VERSION_OPTIONS },
-  { path: 'soap.fault_handling.fail_on_fault', kind: 'tri', group: 'protocol_behavior_session', scope: 'soap' },
-  { path: 'error_handling.max_retries', kind: 'number', group: 'errors_logging_diagnostics', min: 0 },
-  { path: 'error_handling.retry_delay_ms', kind: 'number', group: 'errors_logging_diagnostics', min: 0 },
-  { path: 'error_handling.retry_backoff', kind: 'select', group: 'errors_logging_diagnostics', options: RETRY_BACKOFF_OPTIONS },
+  { path: 'http.proxy.pac_url', kind: 'url', scope: 'http' },
+  { path: 'http.proxy.username', kind: 'username', scope: 'http' },
+  { path: 'http.proxy.password', kind: 'secret', scope: 'http' },
+  { path: 'http.auth.type', kind: 'select', scope: 'http', options: AUTH_TYPE_OPTIONS, explicitEmptyLabel: 'None' },
+  { path: 'http.auth.username', kind: 'username', scope: 'http' },
+  { path: 'http.auth.password', kind: 'secret', scope: 'http' },
+  { path: 'http.auth.token', kind: 'secret', scope: 'http' },
+  { path: 'http.auth.domain', kind: 'text', scope: 'http' },
+  { path: 'soap.ws_security.username_token.username', kind: 'username', scope: 'soap' },
+  { path: 'soap.ws_security.username_token.password', kind: 'secret', scope: 'soap' },
+  { path: 'soap.ws_security.username_token.password_type', kind: 'select', scope: 'soap', options: SOAP_PASSWORD_TYPE_OPTIONS },
+  { path: 'soap.ws_security.timestamp', label: 'WS-Security timestamp', kind: 'presence', group: 'security_proxy_auth', scope: 'soap' },
+  { path: 'soap.ws_security.timestamp.ttl_seconds', kind: 'number', scope: 'soap', min: 1 },
+  { path: 'http.max_redirects', kind: 'number', scope: 'http', min: 0 },
+  { path: 'http.cookies_enabled', kind: 'tri', scope: 'http' },
+  { path: 'soap.version', kind: 'select', scope: 'soap', options: SOAP_VERSION_OPTIONS },
+  { path: 'soap.fault_handling.fail_on_fault', kind: 'tri', scope: 'soap' },
+  { path: 'error_handling.max_retries', kind: 'number', min: 0 },
+  { path: 'error_handling.retry_delay_ms', kind: 'number', min: 0 },
+  { path: 'error_handling.retry_backoff', kind: 'select', options: RETRY_BACKOFF_OPTIONS },
   { path: 'error_handling.snapshot_on_error', kind: 'tri', group: 'errors_logging_diagnostics' },
   { path: 'log.on_error_only', kind: 'tri', group: 'errors_logging_diagnostics' },
-  { path: 'log.max_response_bytes', kind: 'number', group: 'errors_logging_diagnostics', min: 0, max: LOG_MAX_RESPONSE_BYTES },
+  { path: 'log.max_response_bytes', kind: 'number', min: 0, max: LOG_MAX_RESPONSE_BYTES },
 ]
 
-// Each field takes the shared read-only view's name (effectiveRuntimeFieldLabel), unit
-// included, so the debugger, the group editor and the run report call one field the same thing.
-export const DEBUG_OVERRIDE_FIELDS: readonly DebugOverrideFieldSpec[] = AUTHORED_DEBUG_OVERRIDE_FIELDS.map(spec => ({ ...spec, label: effectiveRuntimeFieldLabel(spec.path) }))
+// Each field takes its label (unit included) and canonical group from the
+// generated config catalog, so the debugger, the group editor and the run
+// report call one field the same thing and file it in the same group.
+export const DEBUG_OVERRIDE_FIELDS: readonly DebugOverrideFieldSpec[] = AUTHORED_DEBUG_OVERRIDE_FIELDS.map(spec => {
+  const field = runtimeConfigField(spec.path)
+  if (!field) {
+    if (spec.label && spec.group) return { ...spec, label: spec.label, group: spec.group }
+    throw new Error(`debug override field ${spec.path} is not a config catalog path`)
+  }
+  return { ...spec, label: runtimeConfigFieldDisplayLabel(spec.path)!, group: field.group }
+})
 
 /** The header map whose keys the editor overrides one at a time (http.default_headers.NAME). */
 export const DEBUG_HEADER_MAP_PATH = 'http.default_headers'

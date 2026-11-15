@@ -116,6 +116,9 @@ describe('parseOptionalInteger', () => {
 describe('kafkaRuntimeSummary', () => {
   it('summarizes mock, unconfigured and broker-backed Kafka', () => {
     expect(kafkaRuntimeSummary({ mock: true, brokers: ['b:9092'] })).toBe('Mock broker')
+    expect(kafkaRuntimeSummary({ brokers: ['b:9092'] })).toBe('1 broker · plaintext')
+    expect(kafkaRuntimeSummary({ profile: 'eventhubs', brokers: ['ns.servicebus.windows.net:9093'] })).toBe('1 broker · sasl_ssl')
+    expect(kafkaRuntimeSummary({ profile: 'eventhubs', security_protocol: 'ssl', brokers: ['b:9093'] })).toBe('1 broker · ssl')
     expect(kafkaRuntimeSummary(undefined)).toBe('Not configured')
     expect(kafkaRuntimeSummary({ brokers: ['a:9092', 'b:9092'], security_protocol: 'sasl_ssl' })).toBe('2 brokers · sasl_ssl')
     expect(kafkaRuntimeSummary({ brokers: ['a:9092'] })).toBe('1 broker · plaintext')
@@ -134,5 +137,18 @@ describe('importedSelectOptionLabel', () => {
   it('keeps the imported wording for a spelling that runs as an offered option or a path Author does not offer', () => {
     expect(importedSelectOptionLabel('config.database.driver', 'sqlite3')).toBe('sqlite3 (imported)')
     expect(importedSelectOptionLabel('config.http.version', '1.0')).toBe('1.0 (imported)')
+  })
+})
+
+describe('PROTOCOL_RUNTIME_SELECT_OPTIONS labels', () => {
+  it('gives every option a readable label rather than its stored id', () => {
+    for (const [path, options] of Object.entries(PROTOCOL_RUNTIME_SELECT_OPTIONS)) {
+      for (const option of options as readonly { value: string; label: string }[]) {
+        if (path.startsWith('config.java_http.') || option.value.includes('_')) {
+          expect(option.label, `${path} ${option.value}`).not.toBe(option.value)
+        }
+      }
+    }
+    expect(PROTOCOL_RUNTIME_SELECT_OPTIONS['config.java_http.codec'].map(option => option.label)).toEqual(['Java serialized object (Base64)'])
   })
 })

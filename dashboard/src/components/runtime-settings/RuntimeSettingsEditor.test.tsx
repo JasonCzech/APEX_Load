@@ -106,7 +106,7 @@ describe('RuntimeSettingsEditor', () => {
     expect(container.querySelector('#http-transport-panel-tls')).toBeTruthy()
 
     const maxTlsSelect = container.querySelector<HTMLSelectElement>(
-      'select[aria-label="Max TLS version"]',
+      'select[aria-label="Maximum TLS version"]',
     )
     expect(maxTlsSelect).toBeTruthy()
     act(() => {
@@ -119,7 +119,7 @@ describe('RuntimeSettingsEditor', () => {
     expect(warning?.textContent).toContain('HTTP/3 (QUIC) requires TLS 1.3')
   })
 
-  it('filters out HTTP/SOAP-only groups for native database protocol scripts', () => {
+  it('offers a database script the groups its catalog settings sit in and opens its own section from them', () => {
     act(() => {
       root.render(
         <RuntimeSettingsEditor
@@ -140,13 +140,25 @@ describe('RuntimeSettingsEditor', () => {
     const groupIds = Array.from(rail?.querySelectorAll('button') || []).map(pill =>
       pill.getAttribute('data-canonical-group'),
     )
+    // The DSN and TLS settings are security settings and the row and
+    // transaction limits session settings in the catalog; both open the
+    // Database section, which holds them.
     expect(groupIds).toEqual([
       'target_identity',
       'run_logic_pacing',
       'think_time',
       'transport_connections',
+      'security_proxy_auth',
+      'protocol_behavior_session',
       'errors_logging_diagnostics',
     ])
+    act(() => {
+      pill('security_proxy_auth')?.click()
+    })
+    expect(container.querySelector('#runtime-settings-active-heading')?.textContent).toBe(
+      'Database Runtime',
+    )
+    expect(pill('security_proxy_auth')?.getAttribute('aria-pressed')).toBe('true')
 
     const transportPill = container.querySelector<HTMLButtonElement>(
       '[data-testid="runtime-settings-canonical-group-transport_connections"]',
@@ -285,6 +297,28 @@ describe('RuntimeSettingsEditor', () => {
     expect(visibleIds()).toHaveLength(7)
   })
 
+  it.each([
+    ['author', []],
+    ['scenario', ['errors_logging_diagnostics']],
+  ] as const)('offers a protocol mix search hit only where the %s editor has a control for it', (mode, expected) => {
+    act(() => {
+      root.render(<RuntimeSettingsEditor mode={mode} script={baseScript}><div /></RuntimeSettingsEditor>)
+    })
+    const search = container.querySelector<HTMLInputElement>('[data-testid="runtime-settings-canonical-group-search"]')!
+    const visibleIds = (value: string) => {
+      act(() => {
+        Object.getOwnPropertyDescriptor(window.HTMLInputElement.prototype, 'value')?.set?.call(search, value)
+        search.dispatchEvent(new Event('input', { bubbles: true }))
+      })
+      return Array.from(container.querySelectorAll('[data-testid="runtime-settings-canonical-groups"] button'))
+        .map(button => button.getAttribute('data-canonical-group'))
+    }
+    expect(visibleIds('protocol_mix')).toEqual(expected)
+    expect(visibleIds('csv exports')).toEqual(expected)
+    // Settings the editor does render still match by their on-screen label.
+    expect(visibleIds('message detail')).toEqual(['errors_logging_diagnostics'])
+  })
+
   it('shows the provenance legend and per-group override badges only in debug and scenario modes', () => {
     const provenance = {
       'config.http.tls.max_version': 'group_override',
@@ -355,10 +389,10 @@ describe('RuntimeSettingsEditor', () => {
   // Each field's Go catalog group differs from the group whose default panel
   // its section belongs to, so the pill must open the field's own panel.
   it.each([
-    ['max_redirects', 'protocol_behavior_session', 'Max redirects', 'HTTP Transport'],
+    ['max_redirects', 'protocol_behavior_session', 'Maximum redirects', 'HTTP Transport'],
     ['custom_user_agent', 'target_identity', 'Browser', 'Browser Emulation'],
     ['browser_type', 'target_identity', 'Browser', 'Browser Emulation'],
-    ['network_simulation', 'transport_connections', 'Preset', 'Web HTTP/HTML Compatibility'],
+    ['network_simulation', 'transport_connections', 'Network simulation preset', 'Web HTTP/HTML Compatibility'],
   ] as const)('opens the panel that renders the %s search hit', (query, groupId, expectedLabel, expectedHeading) => {
     act(() => {
       root.render(<RuntimeSettingsEditor mode="author" script={baseScript} />)
@@ -405,7 +439,7 @@ describe('RuntimeSettingsEditor', () => {
       pill('transport_connections')?.click()
     })
     expect(container.querySelector('#http-transport-panel-connection')).toBeTruthy()
-    expect(fieldLabels()).toContain('Keep-alive')
+    expect(fieldLabels()).toContain('Keep connections alive')
   })
 
   it('routes an override badge pill to the panel that renders the overridden field', () => {
@@ -423,7 +457,7 @@ describe('RuntimeSettingsEditor', () => {
       pill('protocol_behavior_session')?.click()
     })
     expect(container.querySelector('#http-transport-panel-connection')).toBeTruthy()
-    expect(fieldLabels()).toContain('Max redirects')
+    expect(fieldLabels()).toContain('Maximum redirects')
     expect(pill('protocol_behavior_session')?.getAttribute('aria-pressed')).toBe('true')
 
     act(() => {

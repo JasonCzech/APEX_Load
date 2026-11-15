@@ -45,17 +45,17 @@ describe('EffectiveRuntimeSettingsView', () => {
     const orders = container.querySelector('[data-group-name="Orders"]')
     expect(orders).toBeTruthy()
     if (!orders) return
-    expect(orders.textContent).toContain('Orders · soap')
+    expect(orders.textContent).toContain('Orders · Web services (SOAP)')
     expect(Array.from(orders.querySelectorAll('[data-canonical-group] > h6')).map(heading => heading.textContent)).toEqual([
       'Target & identity',
       'Security, proxy & auth',
       'Protocol behavior & session',
       'Other runtime settings',
     ])
-    expect(entry('Orders', 'soap.version')?.textContent).toBe('SOAP version1.2Group override')
+    expect(entry('Orders', 'soap.version')?.textContent).toBe('SOAP protocol version1.2Group override')
     expect(entry('Orders', 'base_url')?.getAttribute('data-provenance')).toBe('scenario_default')
     expect(entry('Orders', 'base_url')?.textContent).toContain('Scenario default')
-    expect(entry('Browse', 'http.tls.max_version')?.textContent).toBe('TLS max version1.3Script value')
+    expect(entry('Browse', 'http.tls.max_version')?.textContent).toBe('Maximum TLS version1.3Script value')
     expect(container.textContent).toContain("Settings not listed here run with the script's own values.")
   })
 

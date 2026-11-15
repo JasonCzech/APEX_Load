@@ -8,6 +8,7 @@ import type {
 import ScriptRuntimeSettingsView from '../ScriptRuntimeSettingsView'
 import { scriptUsesWebSocketSteps } from '../runtimeSettingsModel'
 import {
+  catalogFieldsForProtocol,
   getCanonicalGroupDestinationForPaths,
   getCanonicalGroupForSection,
   isLocationInCanonicalGroup,
@@ -19,6 +20,7 @@ import {
   type RuntimeValueProvenance,
 } from './canonicalRuntimeTaxonomy'
 import { CanonicalRuntimeGroupRail } from './CanonicalRuntimeGroupRail'
+import { focusRuntimeSettingControl } from './focusRuntimeSettingControl'
 
 export interface RuntimeSettingsEditorProps {
   mode?: RuntimeSettingsEditorMode
@@ -40,8 +42,17 @@ export interface RuntimeSettingsEditorProps {
   saveDisabled?: boolean
   saveTitle?: string
   saving?: boolean
-  /** Backend catalog fields (GET /api/v1/dsl/config-catalog); refine search and provenance grouping. */
+  /**
+   * Catalog fields that refine search and provenance grouping; defaults to the
+   * generated catalog rows for the protocol and mode.
+   */
   catalogFields?: readonly CanonicalCatalogFieldRef[]
+  /**
+   * The one settings search: it filters the group rail here and the Author
+   * view's section list. Controlled when given; otherwise the editor keeps it.
+   */
+  search?: string
+  onSearchChange?: (search: string) => void
   /** Effective-value provenance by config path, shown as legend and per-group badges in debug and scenario modes. */
   provenance?: Readonly<Record<string, RuntimeValueProvenance>>
   children?: ReactNode
@@ -68,10 +79,16 @@ export function RuntimeSettingsEditor({
   saveTitle,
   saving = false,
   catalogFields,
+  search: searchProp,
+  onSearchChange,
   provenance,
   children,
 }: RuntimeSettingsEditorProps) {
   const effectiveProtocol = normalizeRuntimeProtocol(protocol || script?.protocol)
+  const railCatalogFields = useMemo(
+    () => catalogFields ?? catalogFieldsForProtocol(effectiveProtocol, mode),
+    [catalogFields, effectiveProtocol, mode],
+  )
   const [internalSection, setInternalSection] = useState<RuntimeSettingsSectionId>('script_config')
   const [internalHttpTab, setInternalHttpTab] = useState<HTTPTransportTabId>('request_defaults')
 
@@ -82,7 +99,12 @@ export function RuntimeSettingsEditor({
   // through a search hit or override in another group's tab (Max redirects on
   // the Connection tab), keeps the clicked pill active until the user moves.
   const [pinnedGroup, setPinnedGroup] = useState<({ groupId: CanonicalRuntimeGroupId } & RuntimeFieldLocation) | null>(null)
-  const [search, setSearch] = useState('')
+  const [ownSearch, setOwnSearch] = useState('')
+  const search = searchProp ?? ownSearch
+  const setSearch = (next: string) => {
+    if (searchProp === undefined) setOwnSearch(next)
+    onSearchChange?.(next)
+  }
 
   const derivedGroupId = useMemo(
     () => getCanonicalGroupForSection(currentSection, currentHttpTab),
@@ -110,6 +132,15 @@ export function RuntimeSettingsEditor({
     }
   }, [pinnedGroup, pinnedGroupId])
   const currentGroupId = activeGroupId ?? pinnedGroupId ?? derivedGroupId
+  // The paths a clicked pill stood for; once their panel renders, the first
+  // one's control takes focus.
+  const [pendingFocusPaths, setPendingFocusPaths] = useState<string[] | null>(null)
+  const editorRootRef = useRef<HTMLDivElement>(null)
+  useEffect(() => {
+    if (!pendingFocusPaths) return
+    focusRuntimeSettingControl(editorRootRef.current, pendingFocusPaths)
+    setPendingFocusPaths(null)
+  }, [pendingFocusPaths])
   const handleSelectSection = (nextSection: RuntimeSettingsSectionId) => {
     if (onSelectSection) {
       onSelectSection(nextSection)
@@ -131,6 +162,7 @@ export function RuntimeSettingsEditor({
     const destination = getCanonicalGroupDestinationForPaths(groupId, effectiveProtocol, focusPaths, { webSocketSteps: scriptUsesWebSocketSteps(script) })
     pinReachedRef.current = false
     setPinnedGroup({ groupId, ...destination })
+    setPendingFocusPaths(focusPaths.length > 0 ? focusPaths : null)
     handleSelectSection(destination.section)
     if (destination.httpTransportTab) {
       handleSelectHttpTab(destination.httpTransportTab)
@@ -168,6 +200,7 @@ export function RuntimeSettingsEditor({
 
   return (
     <div
+      ref={editorRootRef}
       className="runtime-settings-editor"
       data-testid="runtime-settings-editor"
       data-runtime-editor-mode={mode}
@@ -180,7 +213,7 @@ export function RuntimeSettingsEditor({
         search={search}
         onSearchChange={setSearch}
         onSelectGroup={handleSelectCanonicalGroup}
-        catalogFields={catalogFields}
+        catalogFields={railCatalogFields}
         provenance={provenance}
       />
       {children ? (
@@ -189,6 +222,7 @@ export function RuntimeSettingsEditor({
         <ScriptRuntimeSettingsView
           embeddedInCanonicalEditor
           editorMode={mode}
+          search={search}
           activeSection={currentSection}
           activeHTTPTransportTab={currentHttpTab}
           baselineConfig={baselineConfig}

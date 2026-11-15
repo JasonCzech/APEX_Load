@@ -36647,15 +36647,23 @@ export interface operations {
         content: {
           "application/json": {
             "fields": Array<{
+              "clear_only"?: boolean;
               "default"?: unknown;
               "description"?: string;
+              "exclusive_max"?: boolean;
+              "exclusive_min"?: boolean;
               "group": string;
               "label": string;
+              "max"?: (number) | null;
+              "min"?: (number) | null;
+              "nullable"?: boolean;
               "options"?: Array<string>;
               "path": string;
               "protocols": Array<string>;
               "scopes": Array<string>;
+              "sealed"?: string;
               "secret"?: boolean;
+              "short_label"?: string;
               "subgroup"?: string;
               "tri_state"?: boolean;
               "type": string;
@@ -36669,6 +36677,11 @@ export interface operations {
             "protocol"?: string;
             "scope"?: string;
           };
+        };
+      };
+      "400": {
+        content: {
+          "application/json": components["schemas"]["ErrorResponse"];
         };
       };
       "401": {
@@ -127236,12 +127249,23 @@ export interface operations {
           "application/json": {
             "fields": Array<{
               "category": string;
+              "clear_only"?: boolean;
+              "default"?: unknown;
+              "description"?: string;
+              "exclusive_max"?: boolean;
+              "exclusive_min"?: boolean;
               "group"?: string;
+              "integer"?: boolean;
               "label": string;
+              "max"?: (number) | null;
+              "min"?: (number) | null;
+              "nullable"?: boolean;
               "options"?: Array<string>;
               "path": string;
+              "protocols"?: Array<string>;
               "secret"?: boolean;
               "subgroup"?: string;
+              "tri_state"?: boolean;
               "type": string;
               "unit"?: string;
             }>;

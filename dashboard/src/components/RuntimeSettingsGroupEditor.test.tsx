@@ -271,9 +271,9 @@ describe('RuntimeSettingsGroupEditor', () => {
         />,
       )
     })
-    expect(tabLabels()).toContain('Java Env')
+    expect(tabLabels()).toContain('Java VUser')
 
-    clickTab('Java Env')
+    clickTab('Java VUser')
     // Imported VM parameters are listed together so they can be compared,
     // rather than hidden one at a time behind a single-select picker.
     const importedParameters = container.querySelector('[aria-label="Imported VM parameters"]')
@@ -303,7 +303,7 @@ describe('RuntimeSettingsGroupEditor', () => {
         />,
       )
     })
-    expect(tabLabels()).not.toContain('Java Env')
+    expect(tabLabels()).not.toContain('Java VUser')
   })
 
   it('shows matrix-gated rows in the Summary table (http applies, browser_config does not, for an http group)', () => {
@@ -465,9 +465,9 @@ describe('RuntimeSettingsGroupEditor', () => {
     })
     clickTab('Error Handling')
     const text = container.textContent || ''
-    expect(text).toContain('Log level')
-    expect(text).toContain('Max retries')
-    expect(text).toContain('Retry delay (ms)')
+    expect(text).toContain('VUser log level')
+    expect(text).toContain('Maximum action retries')
+    expect(text).toContain('Retry backoff delay (ms)')
     const logLevel = Array.from(container.querySelectorAll('select')).find(s =>
       Array.from(s.options).some(o => o.value === 'extended') && Array.from(s.options).some(o => o.value === 'disabled'),
     )
@@ -507,7 +507,7 @@ describe('RuntimeSettingsGroupEditor', () => {
     expect(onChange).toHaveBeenCalledWith(0, expect.objectContaining({ http: expect.objectContaining({ version: '2' }) }))
     // Auth fields live under the Authentication sub-tab.
     clickTab('Authentication')
-    expect(container.textContent || '').toContain('Auth password')
+    expect(container.textContent || '').toContain('Authentication password')
   })
 
   it('renders and edits the Web runtime source IPs under the Web/HTTP tab', () => {
@@ -574,7 +574,7 @@ describe('RuntimeSettingsGroupEditor', () => {
         />,
       )
     })
-    const clearIterations = container.querySelector('button[aria-label="Clear Iterations override"]') as HTMLButtonElement
+    const clearIterations = container.querySelector('button[aria-label="Clear Iterations per VUser override"]') as HTMLButtonElement
     expect(clearIterations).toBeTruthy()
     act(() => clearIterations.dispatchEvent(new MouseEvent('click', { bubbles: true })))
     const last = onChange.mock.calls[onChange.mock.calls.length - 1][1]
@@ -601,7 +601,7 @@ describe('RuntimeSettingsGroupEditor', () => {
         />,
       )
     })
-    const clear = container.querySelector('button[aria-label="Clear Iterations override"]') as HTMLButtonElement
+    const clear = container.querySelector('button[aria-label="Clear Iterations per VUser override"]') as HTMLButtonElement
     act(() => clear.dispatchEvent(new MouseEvent('click', { bubbles: true })))
     const last = onChange.mock.calls[onChange.mock.calls.length - 1][1]
     expect(last.iterations).toBeUndefined()
@@ -629,7 +629,7 @@ describe('RuntimeSettingsGroupEditor', () => {
         />,
       )
     })
-    const clear = container.querySelector('button[aria-label="Clear Auto-transactions override"]') as HTMLButtonElement
+    const clear = container.querySelector('button[aria-label="Clear Automatic transaction wrapping override"]') as HTMLButtonElement
     act(() => clear.dispatchEvent(new MouseEvent('click', { bubbles: true })))
     const last = onChange.mock.calls[onChange.mock.calls.length - 1][1]
     expect(last.auto_transactions).toBe('')
@@ -653,7 +653,7 @@ describe('RuntimeSettingsGroupEditor', () => {
         />,
       )
     })
-    const clear = container.querySelector('button[aria-label="Clear Log level override"]') as HTMLButtonElement
+    const clear = container.querySelector('button[aria-label="Clear VUser log level override"]') as HTMLButtonElement
     act(() => clear.dispatchEvent(new MouseEvent('click', { bubbles: true })))
     const last = onChange.mock.calls[onChange.mock.calls.length - 1][1]
     expect(last.log_level).toBe('')
@@ -841,7 +841,7 @@ describe('RuntimeSettingsGroupEditor', () => {
     })
     // The Summary table (effective-value rows) is shown, not a stranded HTTP Transport panel.
     expect(container.querySelector('.runtime-override-summary')).toBeTruthy()
-    expect(container.textContent || '').not.toContain('Auth password')
+    expect(container.textContent || '').not.toContain('Authentication password')
   })
 
   it('exposes full Think Time distribution controls and merges on edit', () => {
@@ -860,8 +860,8 @@ describe('RuntimeSettingsGroupEditor', () => {
     })
     clickTab('Think Time')
     // gaussian reveals std-dev; multiplier/limit are always present.
-    expect(container.textContent || '').toContain('Std dev (ms)')
-    expect(container.textContent || '').toContain('Multiplier')
+    expect(container.textContent || '').toContain('Standard deviation (ms)')
+    expect(container.textContent || '').toContain('Think time multiplier')
     const distSelect = Array.from(container.querySelectorAll('select')).find(s =>
       Array.from(s.options).some(o => o.value === 'gaussian') && Array.from(s.options).some(o => o.value === 'uniform'),
     ) as HTMLSelectElement
@@ -899,9 +899,9 @@ describe('RuntimeSettingsGroupEditor', () => {
       )
     })
     clickTab('Think Time')
-    expect(findLabeledControl<HTMLInputElement>('Std dev (ms)', 'input').placeholder).toBe('125')
-    expect(findLabeledControl<HTMLInputElement>('Min (ms)', 'input').placeholder).toBe('100')
-    expect(findLabeledControl<HTMLInputElement>('Max (ms)', 'input').placeholder).toBe('900')
+    expect(findLabeledControl<HTMLInputElement>('Standard deviation (ms)', 'input').placeholder).toBe('125')
+    expect(findLabeledControl<HTMLInputElement>('Minimum delay (ms)', 'input').placeholder).toBe('100')
+    expect(findLabeledControl<HTMLInputElement>('Maximum delay (ms)', 'input').placeholder).toBe('900')
 
     act(() => {
       root.render(
@@ -916,9 +916,9 @@ describe('RuntimeSettingsGroupEditor', () => {
         />,
       )
     })
-    expect(container.textContent).not.toContain('Std dev (ms)')
-    expect(findLabeledControl<HTMLInputElement>('Min (ms)', 'input').placeholder).toBe('250')
-    expect(findLabeledControl<HTMLInputElement>('Max (ms)', 'input').placeholder).toBe('1750')
+    expect(container.textContent).not.toContain('Standard deviation (ms)')
+    expect(findLabeledControl<HTMLInputElement>('Minimum delay (ms)', 'input').placeholder).toBe('250')
+    expect(findLabeledControl<HTMLInputElement>('Maximum delay (ms)', 'input').placeholder).toBe('1750')
   })
 
   it('does not author a zero think-time multiplier', () => {
@@ -936,7 +936,7 @@ describe('RuntimeSettingsGroupEditor', () => {
       )
     })
     clickTab('Think Time')
-    const multiplier = findLabeledControl<HTMLInputElement>('Multiplier', 'input')
+    const multiplier = findLabeledControl<HTMLInputElement>('Think time multiplier', 'input')
     expect(multiplier.min).toBe('0')
     expect(multiplier.max).toBe('100')
     expect(multiplier.step).toBe('any')
@@ -967,8 +967,8 @@ describe('RuntimeSettingsGroupEditor', () => {
       )
     })
     clickTab('Iteration Pacing')
-    expect(container.textContent || '').toContain('Min delay (seconds)')
-    expect(container.textContent || '').toContain('Max delay (seconds)')
+    expect(container.textContent || '').toContain('Minimum post-iteration delay (seconds)')
+    expect(container.textContent || '').toContain('Maximum post-iteration delay (seconds)')
     const pacingSelect = Array.from(container.querySelectorAll('select')).find(s =>
       Array.from(s.options).some(o => o.value === 'random_delay') && Array.from(s.options).some(o => o.value === 'random_interval'),
     ) as HTMLSelectElement
@@ -990,7 +990,7 @@ describe('RuntimeSettingsGroupEditor', () => {
       )
     })
     clickTab('Iteration Pacing')
-    const interval = findLabeledControl<HTMLInputElement>('Pacing interval (seconds)', 'input')
+    const interval = findLabeledControl<HTMLInputElement>('Iteration start interval (seconds)', 'input')
     expect(interval.value).toBe('5')
     expect(interval.step).toBe('0.001')
 
@@ -1146,7 +1146,7 @@ describe('RuntimeSettingsGroupEditor', () => {
       )
     })
     clickTab('Iteration Pacing')
-    const pacing = findLabeledControl<HTMLSelectElement>('Pacing', 'select')
+    const pacing = findLabeledControl<HTMLSelectElement>('Pacing mode', 'select')
     act(() => setSelectValue(pacing, 'random_delay'))
     const last = onChange.mock.calls[onChange.mock.calls.length - 1]?.[1]
     expect(last.pacing).toEqual({ type: 'random_delay' })
@@ -1179,7 +1179,7 @@ describe('RuntimeSettingsGroupEditor', () => {
       )
     })
     clickTab('Think Time')
-    const distribution = findLabeledControl<HTMLSelectElement>('Distribution', 'select')
+    const distribution = findLabeledControl<HTMLSelectElement>('Think time mode', 'select')
     act(() => setSelectValue(distribution, 'uniform'))
     const last = onChange.mock.calls[onChange.mock.calls.length - 1]?.[1]
     // Uniform seeds its minimum from the effective mean; the inherited maximum
@@ -1201,9 +1201,9 @@ describe('RuntimeSettingsGroupEditor', () => {
         />,
       )
     })
-    expect(container.textContent).not.toContain('Mean (ms)')
+    expect(container.textContent).not.toContain('Mean delay (ms)')
 
-    const minimum = findLabeledControl<HTMLInputElement>('Min (ms)', 'input')
+    const minimum = findLabeledControl<HTMLInputElement>('Minimum delay (ms)', 'input')
     act(() => setInputValue(minimum, '350'))
     const edited = onChange.mock.calls[onChange.mock.calls.length - 1]?.[1]
     expect(edited.think_time).toEqual({ type: 'uniform', min_ms: 350 })
@@ -1246,10 +1246,10 @@ describe('RuntimeSettingsGroupEditor', () => {
     })
     clickTab('Error Handling')
     // The scenario default disables continue-on-error; the group inherits it.
-    const continueOnError = findLabeledControl<HTMLSelectElement>('Continue on error', 'select')
+    const continueOnError = findLabeledControl<HTMLSelectElement>('Continue iteration on action error', 'select')
     expect(continueOnError.value).toBe('')
     expect(continueOnError.options[0].textContent).toBe('Inherit (Disabled)')
-    act(() => setInputValue(findLabeledControl<HTMLInputElement>('Max retries', 'input'), '3'))
+    act(() => setInputValue(findLabeledControl<HTMLInputElement>('Maximum action retries', 'input'), '3'))
     const last = onChange.mock.calls[onChange.mock.calls.length - 1]?.[1]
     expect(last.max_retries).toBe(3)
     expect(buildRuntimeSettingsPayload(last)).toEqual({
@@ -1399,7 +1399,7 @@ describe('RuntimeSettingsGroupEditor', () => {
       )
     })
     clickTab('Run Logic')
-    act(() => setInputValue(findLabeledControl<HTMLInputElement>('Max transactions', 'input'), '500'))
+    act(() => setInputValue(findLabeledControl<HTMLInputElement>('Shared transaction limit', 'input'), '500'))
     const last = onChange.mock.calls[onChange.mock.calls.length - 1]?.[1]
     expect(last.run_logic).toEqual({ max_transactions: 500 })
     expect(last.override_fields).toEqual(['run_logic.max_transactions'])
@@ -1499,7 +1499,7 @@ describe('RuntimeSettingsGroupEditor', () => {
     })
     clickTab('HTTP Transport')
     clickTab('Connection')
-    const version = findLabeledControl<HTMLSelectElement>('HTTP version', 'select')
+    const version = findLabeledControl<HTMLSelectElement>('HTTP protocol version', 'select')
     expect(Array.from(version.options).map(option => option.textContent)).toEqual([
       'Inherit',
       'Auto-negotiate (HTTP/2 or HTTP/1.1)',
@@ -1569,7 +1569,7 @@ describe('RuntimeSettingsGroupEditor', () => {
       (label.textContent || '').includes('Allow reviewed JavaScript'),
     )?.querySelector('input[type="checkbox"]') as HTMLInputElement
     expect(reviewedJavaScript.checked).toBe(false)
-    act(() => setInputValue(findLabeledControl<HTMLInputElement>('Slow-mo (ms)', 'input'), '55'))
+    act(() => setInputValue(findLabeledControl<HTMLInputElement>('Slow-motion step delay (ms)', 'input'), '55'))
     const last = onChange.mock.calls[onChange.mock.calls.length - 1]?.[1]
     expect(last.browser_config).toEqual({ slow_mo_ms: 55 })
     expect(last.override_fields).toEqual(['browser.slow_mo_ms'])
@@ -1634,21 +1634,21 @@ describe('RuntimeSettingsGroupEditor', () => {
 
     clickTab('HTTP Transport')
     clickTab('TLS / SSL')
-    act(() => setInputValue(findLabeledControl<HTMLInputElement>('CA cert file', 'input'), 'group-ca.crt'))
+    act(() => setInputValue(findLabeledControl<HTMLInputElement>('CA certificate bundle file', 'input'), 'group-ca.crt'))
     expect(onChange.mock.calls[onChange.mock.calls.length - 1]?.[1].http).toEqual({
       idle_timeout_ms: 400,
       tls: { ca_cert_file: 'group-ca.crt' },
     })
 
     clickTab('Proxy')
-    act(() => setInputValue(findLabeledControl<HTMLInputElement>('Proxy URL', 'input'), 'http://group-proxy'))
+    act(() => setInputValue(findLabeledControl<HTMLInputElement>('Proxy server URL', 'input'), 'http://group-proxy'))
     expect(onChange.mock.calls[onChange.mock.calls.length - 1]?.[1].http).toEqual({
       idle_timeout_ms: 400,
       proxy: { url: 'http://group-proxy' },
     })
 
     clickTab('Authentication')
-    act(() => setInputValue(findLabeledControl<HTMLInputElement>('Auth token', 'input'), 'group-token'))
+    act(() => setInputValue(findLabeledControl<HTMLInputElement>('Bearer token', 'input'), 'group-token'))
     expect(onChange.mock.calls[onChange.mock.calls.length - 1]?.[1].http).toEqual({
       idle_timeout_ms: 400,
       auth: { token: 'group-token' },
@@ -1709,7 +1709,7 @@ describe('RuntimeSettingsGroupEditor', () => {
       )
     })
     clickTab('Browser Emulation')
-    const browserSelect = container.querySelector<HTMLSelectElement>('select[aria-label="Browser type"]')
+    const browserSelect = container.querySelector<HTMLSelectElement>('select[aria-label="Emulated browser family"]')
     expect(browserSelect).toBeTruthy()
     act(() => {
       browserSelect!.value = 'chrome'
@@ -1723,7 +1723,7 @@ describe('RuntimeSettingsGroupEditor', () => {
       .find(tab => (tab.textContent || '').startsWith('Session & Cache'))
     expect(sessionCacheTab).toBeTruthy()
     act(() => sessionCacheTab!.dispatchEvent(new MouseEvent('click', { bubbles: true })))
-    act(() => setSelectValue(findLabeledControl<HTMLSelectElement>('HTTP cache override', 'select'), 'true'))
+    act(() => setSelectValue(findLabeledControl<HTMLSelectElement>('Enable HTTP response cache', 'select'), 'true'))
     const cacheWritten = onChange.mock.calls[onChange.mock.calls.length - 1]?.[1]
     expect(cacheWritten?.http).toMatchObject({ cache_enabled: true })
     expect(cacheWritten?.browser_emulation).toBeUndefined()
@@ -1813,7 +1813,7 @@ describe('RuntimeSettingsGroupEditor', () => {
 
     it('picking a browser writes empty version and platform instead of inheriting the previous browser\'s', () => {
       const { written, merged } = renderInherited({ mode: 'specific', browser_type: 'chrome', browser_version: '126', platform: 'android' })
-      act(() => setSelectValue(container.querySelector<HTMLSelectElement>('select[aria-label="Browser type"]')!, 'safari'))
+      act(() => setSelectValue(container.querySelector<HTMLSelectElement>('select[aria-label="Emulated browser family"]')!, 'safari'))
       const draft = written()
       expect(draft?.override_fields).toEqual(expect.arrayContaining([
         'browser_emulation.browser_type',
@@ -1855,7 +1855,7 @@ describe('RuntimeSettingsGroupEditor', () => {
 
     it('a Platform edit pins the inherited mode and browser with it, so a lower-layer browser change keeps the row valid', () => {
       const ui = renderStateful({ mode: 'specific', browser_type: 'chrome', browser_version: '126', platform: 'android' })
-      ui.pick('Browser platform', 'windows')
+      ui.pick('Emulated operating system', 'windows')
       expect(ui.written()?.override_fields).toEqual(expect.arrayContaining([
         'browser_emulation.mode',
         'browser_emulation.browser_type',
@@ -1868,14 +1868,14 @@ describe('RuntimeSettingsGroupEditor', () => {
 
     it('a Version edit pins the inherited mode and browser with it', () => {
       const ui = renderStateful({ mode: 'specific', browser_type: 'chrome', browser_version: '126' })
-      ui.pick('Browser version', '120')
+      ui.pick('Emulated browser version', '120')
       expect(ui.written()?.override_fields).toEqual(expect.arrayContaining(['browser_emulation.mode', 'browser_emulation.browser_type', 'browser_emulation.browser_version']))
       expect(ui.mergedOver({ mode: 'specific', browser_type: 'safari' })).toMatchObject({ browser_type: 'chrome', browser_version: '120' })
     })
 
     it('a Custom User-Agent edit pins the inherited custom mode with it', () => {
       const ui = renderStateful({ mode: 'custom', custom_user_agent: 'Script/1' })
-      ui.type('Custom User-Agent', 'Group/2')
+      ui.type('Custom User-Agent string', 'Group/2')
       expect(ui.written()?.override_fields).toEqual(expect.arrayContaining(['browser_emulation.mode', 'browser_emulation.custom_user_agent']))
       const over = ui.mergedOver({ mode: 'specific', browser_type: 'chrome', platform: 'android' })
       expect(over).toMatchObject({ mode: 'custom', custom_user_agent: 'Group/2' })
@@ -1885,10 +1885,10 @@ describe('RuntimeSettingsGroupEditor', () => {
 
     it('shows an effective platform or version the browser does not offer as an invalid option', () => {
       renderStateful({ mode: 'specific', browser_type: 'safari', browser_version: '999', platform: 'android' })
-      const platform = container.querySelector<HTMLSelectElement>('select[aria-label="Browser platform"]')!
+      const platform = container.querySelector<HTMLSelectElement>('select[aria-label="Emulated operating system"]')!
       expect(platform.value).toBe('android')
       expect(platform.selectedOptions[0]?.textContent).toMatch(/not available/i)
-      const version = container.querySelector<HTMLSelectElement>('select[aria-label="Browser version"]')!
+      const version = container.querySelector<HTMLSelectElement>('select[aria-label="Emulated browser version"]')!
       expect(version.value).toBe('999')
       expect(version.selectedOptions[0]?.textContent).toMatch(/not available/i)
     })
@@ -1903,17 +1903,17 @@ describe('RuntimeSettingsGroupEditor', () => {
 
     it('clearing the Custom User-Agent inherits the lower layer\'s User-Agent again', () => {
       const ui = renderStateful({ mode: 'custom', custom_user_agent: 'Script/1' })
-      ui.type('Custom User-Agent', 'Group/2')
-      ui.type('Custom User-Agent', '')
+      ui.type('Custom User-Agent string', 'Group/2')
+      ui.type('Custom User-Agent string', '')
       expect(ui.written()?.override_fields ?? []).not.toContain('browser_emulation.custom_user_agent')
       expect(ui.merged()).toMatchObject({ mode: 'custom', custom_user_agent: 'Script/1' })
     })
 
     it('Browser default writes an empty platform when this group overrides the browser', () => {
       const ui = renderStateful({ mode: 'specific', browser_type: 'chrome', browser_version: '126', platform: 'android' })
-      ui.pick('Browser type', 'safari')
-      ui.pick('Browser platform', 'macos')
-      ui.pick('Browser platform', '')
+      ui.pick('Emulated browser family', 'safari')
+      ui.pick('Emulated operating system', 'macos')
+      ui.pick('Emulated operating system', '')
       expect(ui.written()?.override_fields).toContain('browser_emulation.platform')
       expect(ui.written()?.browser_emulation?.platform).toBe('')
       expect(ui.merged()).toMatchObject({ browser_type: 'safari' })
@@ -1922,9 +1922,9 @@ describe('RuntimeSettingsGroupEditor', () => {
 
     it('Latest writes an empty version when this group overrides the browser', () => {
       const ui = renderStateful({ mode: 'specific', browser_type: 'chrome', browser_version: '126', platform: 'android' })
-      ui.pick('Browser type', 'safari')
-      ui.pick('Browser version', '17')
-      ui.pick('Browser version', '')
+      ui.pick('Emulated browser family', 'safari')
+      ui.pick('Emulated browser version', '17')
+      ui.pick('Emulated browser version', '')
       expect(ui.written()?.override_fields).toContain('browser_emulation.browser_version')
       expect(ui.written()?.browser_emulation?.browser_version).toBe('')
       expect(ui.merged()).toMatchObject({ browser_type: 'safari' })
@@ -1933,7 +1933,7 @@ describe('RuntimeSettingsGroupEditor', () => {
 
     it('Latest and Browser default override an inherited version and platform while the browser itself is inherited', () => {
       const ui = renderStateful({ mode: 'specific', browser_type: 'chrome', browser_version: '126', platform: 'android' })
-      ui.pick('Browser version', '')
+      ui.pick('Emulated browser version', '')
       expect(ui.written()?.override_fields).toContain('browser_emulation.browser_version')
       expect(ui.written()?.browser_emulation?.browser_version).toBe('')
       // The browser is pinned with the version, so a lower-layer browser change cannot pair
@@ -1941,44 +1941,44 @@ describe('RuntimeSettingsGroupEditor', () => {
       expect(ui.written()?.override_fields).toEqual(expect.arrayContaining(['browser_emulation.mode', 'browser_emulation.browser_type']))
       expect(ui.merged()).toMatchObject({ browser_type: 'chrome' })
       expect(ui.merged()?.browser_version || undefined).toBeUndefined()
-      ui.pick('Browser platform', '')
+      ui.pick('Emulated operating system', '')
       expect(ui.written()?.override_fields).toContain('browser_emulation.platform')
       expect(ui.written()?.browser_emulation?.platform).toBe('')
       expect(ui.merged()?.platform || undefined).toBeUndefined()
-      expect(container.querySelector<HTMLSelectElement>('select[aria-label="Browser version"]')!.value).toBe('')
-      expect(container.querySelector<HTMLSelectElement>('select[aria-label="Browser platform"]')!.value).toBe('')
+      expect(container.querySelector<HTMLSelectElement>('select[aria-label="Emulated browser version"]')!.value).toBe('')
+      expect(container.querySelector<HTMLSelectElement>('select[aria-label="Emulated operating system"]')!.value).toBe('')
     })
 
     it('Latest and Browser default inherit again when no lower layer sets them', () => {
       const ui = renderStateful({ mode: 'specific', browser_type: 'chrome' })
-      ui.pick('Browser version', '120')
-      ui.pick('Browser version', '')
+      ui.pick('Emulated browser version', '120')
+      ui.pick('Emulated browser version', '')
       expect(ui.written()?.override_fields ?? []).not.toContain('browser_emulation.browser_version')
-      ui.pick('Browser platform', 'windows')
-      ui.pick('Browser platform', '')
+      ui.pick('Emulated operating system', 'windows')
+      ui.pick('Emulated operating system', '')
       expect(ui.written()).toBeUndefined()
     })
 
     it('Language > Engine default overrides an inherited language to empty', () => {
       const ui = renderStateful({ mode: 'specific', browser_type: 'chrome', language: 'de-DE' })
-      ui.pick('Browser language', '')
+      ui.pick('Emulated Accept-Language', '')
       expect(ui.written()?.override_fields).toEqual(['browser_emulation.language'])
       expect(ui.written()?.browser_emulation?.language).toBe('')
       expect(ui.merged()?.language || undefined).toBeUndefined()
-      expect(container.querySelector<HTMLSelectElement>('select[aria-label="Browser language"]')!.value).toBe('')
+      expect(container.querySelector<HTMLSelectElement>('select[aria-label="Emulated Accept-Language"]')!.value).toBe('')
     })
 
     it('Language > Engine default inherits again when no lower layer sets a language', () => {
       const ui = renderStateful({ mode: 'specific', browser_type: 'chrome' })
-      ui.pick('Browser language', 'fr-FR')
-      ui.pick('Browser language', '')
+      ui.pick('Emulated Accept-Language', 'fr-FR')
+      ui.pick('Emulated Accept-Language', '')
       expect(ui.written()).toBeUndefined()
     })
 
     it('Mode > Inherit can be picked after Browser > Engine default and inherits the identity again', () => {
       const ui = renderStateful({ mode: 'specific', browser_type: 'chrome', browser_version: '126', language: 'de-DE' })
-      ui.pick('Browser language', 'fr-FR')
-      ui.pick('Browser type', '')
+      ui.pick('Emulated Accept-Language', 'fr-FR')
+      ui.pick('Emulated browser family', '')
       const modeSelect = container.querySelector<HTMLSelectElement>('select[aria-label="Browser emulation mode"]')!
       expect(modeSelect.value).not.toBe('')
       expect(modeSelect.selectedOptions[0]?.textContent).toBe('None (engine default)')
@@ -1992,7 +1992,7 @@ describe('RuntimeSettingsGroupEditor', () => {
 
     it('Engine default overrides the script browser to the engine default identity', () => {
       const ui = renderStateful({ mode: 'specific', browser_type: 'chrome', browser_version: '126', platform: 'android', language: 'de-DE' })
-      ui.pick('Browser type', '')
+      ui.pick('Emulated browser family', '')
       expect(ui.written()?.override_fields).toEqual(expect.arrayContaining([
         'browser_emulation.mode',
         'browser_emulation.browser_type',
@@ -2007,7 +2007,7 @@ describe('RuntimeSettingsGroupEditor', () => {
       expect(effective?.platform || undefined).toBeUndefined()
       // Language is not part of the browser identity and keeps inheriting.
       expect(effective?.language).toBe('de-DE')
-      expect(container.querySelector<HTMLSelectElement>('select[aria-label="Browser type"]')!.value).toBe('')
+      expect(container.querySelector<HTMLSelectElement>('select[aria-label="Emulated browser family"]')!.value).toBe('')
     })
 
     it('Inherit still resets the identity paths rather than writing empties', () => {
@@ -2119,7 +2119,7 @@ describe('RuntimeSettingsGroupEditor', () => {
     })
     clickTab('Error Handling')
     // The v1 section omits continue_on_error, which inherits the scenario policy (enabled).
-    const continueSelect = findLabeledControl<HTMLSelectElement>('Continue on error', 'select')
+    const continueSelect = findLabeledControl<HTMLSelectElement>('Continue iteration on action error', 'select')
     expect(continueSelect.value).toBe('')
     expect(continueSelect.options[0].textContent).toBe('Inherit (Enabled)')
 
@@ -2216,7 +2216,7 @@ describe('RuntimeSettingsGroupEditor', () => {
     const sessionCacheTab = Array.from(container.querySelectorAll('[role="tab"]'))
       .find(tab => (tab.textContent || '').startsWith('Session & Cache'))
     act(() => sessionCacheTab!.dispatchEvent(new MouseEvent('click', { bubbles: true })))
-    const cacheOverride = findLabeledControl<HTMLSelectElement>('HTTP cache override', 'select')
+    const cacheOverride = findLabeledControl<HTMLSelectElement>('Enable HTTP response cache', 'select')
     expect(cacheOverride.value).toBe('')
     expect(cacheOverride.options[0].textContent).toBe('Inherit (Enabled)')
   })
@@ -2350,7 +2350,7 @@ describe('RuntimeSettingsGroupEditor', () => {
 
     render(last)
     clickTab('Error Handling')
-    act(() => setSelectValue(findLabeledControl<HTMLSelectElement>('Continue on error', 'select'), 'false'))
+    act(() => setSelectValue(findLabeledControl<HTMLSelectElement>('Continue iteration on action error', 'select'), 'false'))
     last = onChange.mock.calls[onChange.mock.calls.length - 1]?.[1] as ScenarioRuntimeSettingsDraft
     // The scripts' retries, delays and the rest of each section keep applying.
     expect(buildRuntimeSettingsPayload(last)).toEqual({

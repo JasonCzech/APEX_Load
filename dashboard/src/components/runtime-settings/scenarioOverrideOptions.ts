@@ -3,6 +3,8 @@
 // path; scenarioOverrideOptions.parity.test.ts reads pkg/dsl/config_catalog.go
 // so a list cannot drift from the backend contract.
 
+import { PROTOCOL_RUNTIME_SELECT_OPTIONS } from '../protocolRuntimeOptions'
+
 export interface OverrideOption {
   value: string
   label: string
@@ -75,6 +77,24 @@ export const SOAP_PASSWORD_TYPE_OPTIONS: readonly OverrideOption[] = [
   { value: 'digest', label: 'Digest' },
 ]
 
+/** HTTP proxy modes, with one wording on the Author, scenario and debugger surfaces. */
+export const PROXY_MODE_OPTIONS: readonly OverrideOption[] = [
+  { value: 'none', label: 'No proxy' },
+  { value: 'system', label: 'System / environment proxy' },
+  { value: 'pac', label: 'PAC script' },
+  { value: 'custom', label: 'Custom proxy' },
+]
+
+/** HTTP authentication schemes; "None" (the explicit empty value) is offered apart from these. */
+export const AUTH_TYPE_OPTIONS: readonly OverrideOption[] = [
+  { value: 'basic', label: 'Basic' },
+  { value: 'bearer', label: 'Bearer token' },
+  { value: 'digest', label: 'Digest' },
+  { value: 'ntlm', label: 'NTLM' },
+  { value: 'negotiate', label: 'Negotiate (NTLM)' },
+  { value: 'negotiate_any', label: 'Any challenge (Basic, Digest, NTLM, Negotiate)' },
+]
+
 /** pkg/dsl validate: config.log.max_response_bytes must be between 0 and 1048576. */
 export const LOG_MAX_RESPONSE_BYTES = 1048576
 /** pkg/dsl validate: pacing.burstiness above 0 and at most 1000 for gamma arrivals. */
@@ -93,4 +113,20 @@ export const SCENARIO_OVERRIDE_SELECT_OPTIONS: Readonly<Record<string, readonly 
   'config.http.tls.max_version': TLS_VERSION_OPTIONS,
   'config.soap.version': SOAP_VERSION_OPTIONS,
   'config.soap.ws_security.username_token.password_type': SOAP_PASSWORD_TYPE_OPTIONS,
+  'config.http.proxy_mode': PROXY_MODE_OPTIONS,
+  'config.http.auth.type': AUTH_TYPE_OPTIONS,
+}
+
+const SELECT_OPTION_LABELS: ReadonlyMap<string, string> = new Map(
+  [...Object.entries(SCENARIO_OVERRIDE_SELECT_OPTIONS), ...Object.entries(PROTOCOL_RUNTIME_SELECT_OPTIONS)].flatMap(([path, options]) =>
+    (options as readonly OverrideOption[]).map(option => [`${path.replace(/^config\./, '')}:${option.value}`, option.label] as [string, string])),
+)
+
+/**
+ * The one label a select value carries on every surface (Author, scenario
+ * override, debugger, import review), or undefined when no editor offers it.
+ * The config. prefix is optional.
+ */
+export function runtimeSelectOptionLabel(path: string, value: string): string | undefined {
+  return SELECT_OPTION_LABELS.get(`${path.replace(/^config\./, '')}:${value}`)
 }

@@ -311,6 +311,22 @@ A complete Java external-runner draft is review-required, not fidelity-loss bloc
 
 The import response uses the shared import review envelope: `script`/`scripts`, `warnings`, `stats`, `review_sections`, `repair_suggestions`, `source_review`, `fidelity_report`, `detected_protocol`, `protocol_compat_report`, `review_artifact`, `trueclient2_compat_report`, and `parameterization`. `detected_protocol.mode` and `protocol_compat_report.import_mode` may be `review_then_executable`, `review_only`, or `external_runner_required`. SAP GUI archives are preserved as `sap_gui` external-runner drafts for a Windows SAP GUI runner. TruClient 2 Web archives now produce executable browser drafts with replay, object-identification, runtime, and optional browser-to-HTTP review sections.
 
+#### Runtime settings catalog
+
+`GET /api/v1/dsl/config-catalog` describes every `ScriptConfig` runtime setting: the seven canonical groups (`groups`) and one row per config path (`fields`) with its group, subgroup, label, description, type, unit, options, default, numeric bounds, secret and sealed markers, and the protocols and editor scopes it applies to. Two optional query parameters narrow the fields:
+
+| Parameter | Effect |
+| --- | --- |
+| `protocol` | Only rows for that script protocol plus the universal rows (`jms-solace`, `jms-ibmmq` and `jms-servicebus` match exactly; `http/2` and `http/3` read as `http`). |
+| `scope` | Only rows editable on that surface: `import`, `author`, `debug` or `scenario`. Any other value is a 400. |
+
+```bash
+curl -s "http://localhost:8080/api/v1/dsl/config-catalog?protocol=kafka&scope=scenario" \
+  -H "Authorization: Bearer $APEXLOAD_API_KEY"
+```
+
+The dashboard ships the same catalog as a generated module (`dashboard/src/types/generated/runtimeConfigCatalog.ts`, written by `go run ./cmd/dslschema`), so every runtime settings surface names a setting with its catalog label and unit. `GET /api/v1/dsl/config-defaults` returns the engine's default `ScriptConfig`.
+
 ### 3. Sync Scripts With GitHub Enterprise And CI
 
 GitHub Enterprise integration is project-policy enforced. Automation resolves credentials in this order, unless the system automation mode narrows it: project-policy GitHub App installation, per-user OAuth, then configured PAT fallback. API responses may include `auth_mode`, `remote_blob_sha`, `remote_commit_sha`, `policy`, `rate_limit`, and `check_run` fields.

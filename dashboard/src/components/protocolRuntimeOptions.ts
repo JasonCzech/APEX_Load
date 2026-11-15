@@ -1,4 +1,5 @@
 import type { KafkaConfig } from '../types/scripts'
+import { isKafkaEventHubsProfile, KAFKA_EVENTHUBS_PROFILE_DEFAULTS } from './runtime-settings/protocolOverrideFieldSpecs'
 
 /**
  * Select options and config-patch helpers for the native protocol sections of
@@ -125,13 +126,13 @@ export const PROTOCOL_RUNTIME_SELECT_OPTIONS = {
     { value: 'always', label: 'Always' },
   ],
   'config.java_http.codec': [
-    { value: 'java_serialized_object_base64', label: 'java_serialized_object_base64' },
+    { value: 'java_serialized_object_base64', label: 'Java serialized object (Base64)' },
   ],
   'config.java_http.helper_mode': [
-    { value: 'embedded', label: 'embedded' },
+    { value: 'embedded', label: 'Embedded helper' },
   ],
   'config.java_http.body_encoding': [
-    { value: 'base64', label: 'base64' },
+    { value: 'base64', label: 'Base64' },
   ],
   // APEX Load ships the sqlite and postgres (pgx) drivers only, as the catalog
   // offers; its sqlite3 alias is not offered separately. Stored mysql, oracle
@@ -363,5 +364,8 @@ export function kafkaRuntimeSummary(kafka: AuthorKafkaConfig | undefined): strin
   if (kafka?.mock) return 'Mock broker'
   const brokers = kafka?.brokers?.length ?? 0
   if (brokers === 0) return 'Not configured'
-  return `${brokers} ${brokers === 1 ? 'broker' : 'brokers'} · ${kafka?.security_protocol || 'plaintext'}`
+  // An unset security protocol runs as the profile's default (SASL_SSL on the
+  // eventhubs profile), the value the field below shows.
+  const defaultSecurity = isKafkaEventHubsProfile(kafka?.profile) ? KAFKA_EVENTHUBS_PROFILE_DEFAULTS.security_protocol : 'plaintext'
+  return `${brokers} ${brokers === 1 ? 'broker' : 'brokers'} · ${kafka?.security_protocol || defaultSecurity}`
 }

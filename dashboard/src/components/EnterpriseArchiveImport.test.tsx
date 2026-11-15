@@ -2071,7 +2071,7 @@ describe('EnterpriseArchiveImport', () => {
         await flushPromises()
         await addArchiveFiles(container, [new File(['zip'], 'stale.zip', { type: 'application/zip' })])
         await clickImportAction(container, 'Validate Only')
-        await settle(() => fetchMock.mock.calls.length === 1 && !container.textContent?.includes('Checking repair requirements'))
+        await settle(() => fetchMock.mock.calls.filter(([input]) => !String(input).includes('/scripts/import/settings/fields')).length === 1 && !container.textContent?.includes('Checking repair requirements'))
         expect({ cause, line: importReadinessCounts(container).line }).toEqual({ cause, line: '0 block replay · 0 warnings · 0 review notes' })
         expect(container.querySelectorAll('.lr-issue-row')).toHaveLength(0)
         expect(container.textContent).toContain('Imported — ready for review. Target replay is not verified.')

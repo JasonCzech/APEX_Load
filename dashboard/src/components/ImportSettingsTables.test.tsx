@@ -11,6 +11,8 @@ import ImportParameterInventory from './ImportParameterInventory'
 import { ImportSettingsProvider, formatSettingValue, useImportSettings, type SettingsResult } from './ImportSettingsContext'
 const mocks = vi.hoisted(() => ({ request: vi.fn() }))
 vi.mock('../hooks/apiClient', async importOriginal => ({ ...await importOriginal<typeof import('../hooks/apiClient')>(), request: mocks.request }))
+// The settings POSTs, leaving out the served field list requests the Runtime tab makes.
+const settingsCalls = () => mocks.request.mock.calls.filter(([endpoint]) => endpoint === '/scripts/import/settings')
 const script = (): ScriptDefinition => ({ name: 'Draft', version: '1.0', protocol: 'http', config: { base_url: 'https://example.test', http: { request_timeout_ms: 3000, keep_alive: false } }, actions: [], parameters: [{ name: 'region', type: 'list', values: ['west'] }] })
 
 it('explains each editable runtime setting instead of reusing a generic note', () => {
@@ -178,11 +180,11 @@ it('retains invalid category edits, applies one atomic request, and supports can
   mocks.request.mockResolvedValueOnce({ script: { ...draft, config: { http: { request_timeout_ms: 2000 } } }, findings: [], readiness: {}, secret_binding_requirements: [] })
   await act(async () => button('Apply HTTP').click())
   expect(onApplied).toHaveBeenCalledOnce()
-  expect(JSON.parse(mocks.request.mock.calls[mocks.request.mock.calls.length - 1][1].body).changes).toEqual([{ path: 'config.http.request_timeout_ms', value: 2000 }])
+  expect(JSON.parse(settingsCalls()[settingsCalls().length - 1][1].body).changes).toEqual([{ path: 'config.http.request_timeout_ms', value: 2000 }])
   expect(onBusyChange).toHaveBeenLastCalledWith(false)
   await act(async () => button('Edit HTTP').click())
   await act(async () => button('Cancel').click())
-  expect(mocks.request).toHaveBeenCalledTimes(2)
+  expect(settingsCalls()).toHaveLength(2)
  } finally { await act(async () => root.unmount()); container.remove(); mocks.request.mockReset() }
 })
 it('consolidates source mappings, shows safe quoted CSV samples, and keeps list values editable', async () => {
@@ -339,7 +341,7 @@ it('initializes percentage controls and clears obsolete milliseconds when changi
   expect(container.querySelector('[aria-label="Think time: Mean delay (ms)"]')).toBeNull()
   mocks.request.mockResolvedValueOnce({ script: draft })
   await act(async () => [...container.querySelectorAll('button')].find(b => b.textContent === 'Apply Think time')!.click())
-  expect(JSON.parse(mocks.request.mock.calls[0][1].body).changes).toEqual(expect.arrayContaining([
+  expect(JSON.parse(settingsCalls()[0][1].body).changes).toEqual(expect.arrayContaining([
    { path: 'config.think_time.min_percent', value: 50 }, { path: 'config.think_time.max_percent', value: 150 }, { path: 'config.think_time.mean_ms', value: null },
   ]))
  } finally { await act(async () => root.unmount()); mocks.request.mockReset() }
@@ -754,10 +756,10 @@ it('navigates all 7 canonical groups and edits SOAP and HTTP/3 runtime settings 
 
   await selectCanonicalGroup('Protocol behavior & session')
   expect(container.querySelector('.import-runtime-content')?.textContent).toContain('SOAP protocol version')
-  expect(container.querySelector('.import-runtime-content')?.textContent).toContain('Fail action on SOAP Fault')
+  expect(container.querySelector('.import-runtime-content')?.textContent).toContain('Fail action on SOAP fault')
   const editSoap = Array.from(container.querySelectorAll<HTMLButtonElement>('button')).find(button => button.textContent === 'Edit SOAP')!
   await act(async () => editSoap.click())
-  const soapFaultSelect = container.querySelector<HTMLSelectElement>('[aria-label="SOAP: Fail action on SOAP Fault"]')!
+  const soapFaultSelect = container.querySelector<HTMLSelectElement>('[aria-label="SOAP: Fail action on SOAP fault"]')!
   expect(soapFaultSelect).not.toBeNull()
   expect(Array.from(soapFaultSelect.options).map(option => option.textContent)).toEqual(['Default', 'Enabled', 'Disabled'])
 
@@ -770,4 +772,47 @@ it('navigates all 7 canonical groups and edits SOAP and HTTP/3 runtime settings 
  } finally {
   await act(async () => root.unmount())
  }
+})
+
+function ApplyProbe() {
+ const context = useImportSettings()!
+ const editor = context.editors.HTTP
+ return <>
+  <button onClick={() => { context.begin('HTTP'); context.change('HTTP', { path: 'config.http.request_timeout_ms', value: 42 }) }}>Stage HTTP</button>
+  <button onClick={() => { void context.apply('HTTP'); void context.apply('HTTP') }}>Submit HTTP twice</button>
+  <output data-testid="changes">{JSON.stringify(editor?.changes ?? null)}</output>
+  <output data-testid="error">{editor?.errors.category ?? ''}</output>
+ </>
+}
+const renderApplyProbe = async (onApplied: (result: SettingsResult) => void) => {
+ const container = document.createElement('div'); const root = createRoot(container)
+ await act(async () => root.render(<ImportSettingsProvider script={script()} disabled={false} onApplied={onApplied} onBusyChange={vi.fn()}><ApplyProbe /></ImportSettingsProvider>))
+ const click = async (name: string) => act(async () => [...container.querySelectorAll('button')].find(b => b.textContent === name)!.click())
+ const text = (id: string) => container.querySelector(`[data-testid="${id}"]`)?.textContent
+ return { root, click, text }
+}
+it('sends one settings request while an apply is in flight', async () => {
+ let resolve!: (result: SettingsResult) => void
+ mocks.request.mockImplementation(() => new Promise<SettingsResult>(done => { resolve = done }))
+ const onApplied = vi.fn()
+ const { root, click } = await renderApplyProbe(onApplied)
+ try {
+  await click('Stage HTTP')
+  await click('Submit HTTP twice')
+  expect(mocks.request).toHaveBeenCalledTimes(1)
+  await act(async () => resolve({ script: script() } as SettingsResult))
+  expect(onApplied).toHaveBeenCalledOnce()
+ } finally { await act(async () => root.unmount()); mocks.request.mockReset() }
+})
+it('shows a rejection without field errors as the category alert and keeps the edits', async () => {
+ mocks.request.mockRejectedValueOnce(new Error('Controller unavailable'))
+ const onApplied = vi.fn()
+ const { root, click, text } = await renderApplyProbe(onApplied)
+ try {
+  await click('Stage HTTP')
+  await click('Submit HTTP twice')
+  expect(text('error')).toBe('Controller unavailable')
+  expect(JSON.parse(text('changes') || 'null')).toEqual({ 'config.http.request_timeout_ms': { path: 'config.http.request_timeout_ms', value: 42 } })
+  expect(onApplied).not.toHaveBeenCalled()
+ } finally { await act(async () => root.unmount()); mocks.request.mockReset() }
 })

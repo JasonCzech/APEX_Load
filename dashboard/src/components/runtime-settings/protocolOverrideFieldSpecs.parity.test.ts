@@ -1,50 +1,29 @@
 import { describe, expect, it } from 'vitest'
 
+import { RUNTIME_CONFIG_FIELDS } from '../../types/generated/runtimeConfigCatalog'
 import { normalizeRuntimeOverrideFieldPath, RUNTIME_PROTOCOL_OVERRIDE_SECTIONS } from '../runtimeSettingsModel'
 import { JMS_MESSAGE_VPN_HELP, KAFKA_EVENTHUBS_PROFILE_DEFAULTS, PROTOCOL_OVERRIDE_NUMBER_BOUNDS, protocolOverrideNumberIssue, protocolOverrideProfileDefault, PROTOCOL_OVERRIDE_FIELD_SPECS, type ProtocolOverrideSpecSection } from './protocolOverrideFieldSpecs'
 
 interface CatalogEntry {
   path: string
   label: string
-  options?: string[]
-  /** The Go Default expression, or undefined when the entry states none. */
-  defaultSource?: string
+  options?: readonly string[]
+  /** The catalog Default, or undefined when the entry states none. */
+  defaultValue?: unknown
   description: string
 }
 
-// A catalog Default as a JSON value: a literal, or a pkg/dsl constant of the
-// form `Name = <int>` or `Name = <int> << <int>` (types.go).
-function catalogDefaultValue(source: string, dslTypes: string): string | number | boolean {
-  if (source === 'true' || source === 'false') return source === 'true'
-  if (/^-?\d+(\.\d+)?$/.test(source)) return Number(source)
-  const quoted = /^"((?:[^"\\]|\\.)*)"$/.exec(source)
-  if (quoted) return JSON.parse(`"${quoted[1]}"`) as string
-  const constant = new RegExp(`\\b${source}\\s+=\\s+(\\d+)(?:\\s*<<\\s*(\\d+))?`).exec(dslTypes)
-  if (!constant) throw new Error(`cannot resolve catalog Default ${source}`)
-  return Number(constant[1]) * 2 ** Number(constant[2] ?? 0)
-}
-
-// The Go catalog is read at run time, so the dashboard build needs no copy of it.
+// The catalog generated from pkg/dsl/config_catalog.go, keyed by override path
+// (the catalog path without config.). The catalog's "" choice is kept: it is
+// an explicit none, distinct from Inherit.
 async function loadCatalog(): Promise<CatalogEntry[]> {
-  // @ts-expect-error Vitest runs in Node, while the dashboard app intentionally omits Node types.
-  const { readFileSync } = await import('node:fs')
-  const source = readFileSync(new URL('../../../../pkg/dsl/config_catalog.go', import.meta.url), 'utf8') as string
-  const entries: CatalogEntry[] = []
-  for (const match of source.matchAll(/\{\s*\n\s*Path:\s*"config\.([^"]+)",([\s\S]*?)\n\t\},/g)) {
-    const body = match[2]
-    const label = /\bLabel:\s*"([^"]*)"/.exec(body)?.[1] ?? ''
-    const options = /\bOptions:\s*\[\]string\{([^}]*)\}/.exec(body)?.[1]
-    entries.push({
-      path: match[1],
-      label,
-      defaultSource: /\n\t\tDefault:\s+([^\n]*),/.exec(body)?.[1],
-      description: /\bDescription:\s*"((?:[^"\\]|\\.)*)"/.exec(body)?.[1] ?? '',
-      // The catalog's "" choice is kept: it is an explicit none, distinct from Inherit.
-      options: options === undefined ? undefined : Array.from(options.matchAll(/"([^"]*)"/g), option => option[1]),
-    })
-  }
-  expect(entries.length).toBe((source.match(/\bPath:\s*"config\./g) || []).length)
-  return entries
+  return RUNTIME_CONFIG_FIELDS.map(field => ({
+    path: field.path.replace(/^config\./, ''),
+    label: field.label,
+    options: field.options,
+    defaultValue: field.default,
+    description: field.description ?? '',
+  }))
 }
 
 // Java Env fields its own editor (JavaEnvSettingsFields) already renders, and
@@ -99,13 +78,8 @@ describe('protocol override field specs parity with pkg/dsl/config_catalog.go', 
     }
   })
 
-  it('marks the catalog Secret leaves as secret controls', async () => {
-    // @ts-expect-error Vitest runs in Node, while the dashboard app intentionally omits Node types.
-    const { readFileSync } = await import('node:fs')
-    const source = readFileSync(new URL('../../../../pkg/dsl/config_catalog.go', import.meta.url), 'utf8') as string
-    const secretPaths = Array.from(source.matchAll(/Path:\s*"config\.([^"]+)",[\s\S]*?\n\t\},/g))
-      .filter(match => /\bSecret:\s*true/.test(match[0]))
-      .map(match => match[1])
+  it('marks the catalog Secret leaves as secret controls', () => {
+    const secretPaths = RUNTIME_CONFIG_FIELDS.filter(field => field.secret).map(field => field.path.replace(/^config\./, ''))
     const specs = Object.values(PROTOCOL_OVERRIDE_FIELD_SPECS).flat()
     for (const spec of specs) {
       if (secretPaths.includes(spec.path)) expect([spec.path, spec.kind]).toEqual([spec.path, 'secret'])
@@ -173,13 +147,10 @@ describe('protocol override field specs parity with pkg/dsl/config_catalog.go', 
     // pkg/engine TestConfigCatalogNativeProtocolDefaultsMatchAdapters pins each
     // catalog Default to the adapter constant, so matching the catalog shows
     // what a run uses when no layer sets the field.
-    // @ts-expect-error Vitest runs in Node, while the dashboard app intentionally omits Node types.
-    const { readFileSync } = await import('node:fs')
-    const dslTypes = readRepoFile('pkg/dsl/types.go', readFileSync)
     const catalog = await loadCatalog()
     for (const spec of Object.values(PROTOCOL_OVERRIDE_FIELD_SPECS).flat()) {
       const entry = catalog.find(candidate => candidate.path === spec.path)!
-      const expected = entry.defaultSource === undefined ? undefined : catalogDefaultValue(entry.defaultSource, dslTypes)
+      const expected = entry.defaultValue
       // A plain Go bool reads as false when absent, so an unstated bool default is false.
       if (spec.kind === 'bool') expect([spec.path, spec.defaultValue ?? false]).toEqual([spec.path, expected ?? false])
       // A numeric 0 Default is the unset sentinel (no static value), shown as Inherit.

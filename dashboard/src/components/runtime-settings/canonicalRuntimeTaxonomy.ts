@@ -1,4 +1,5 @@
 import type { ScriptConfig } from '../../types/scripts'
+import { RUNTIME_CONFIG_FIELDS, RUNTIME_CONFIG_GROUPS, runtimeConfigGroupLabel, type RuntimeConfigGroupId } from '../../types/generated/runtimeConfigCatalog'
 import { inheritedHTTPActionVersion } from '../httpVersionModel'
 import {
   httpTransportTabIsAvailable,
@@ -10,14 +11,8 @@ import type {
   RuntimeSettingsSectionId,
 } from '../scriptEditorRuntimeSettingsModel'
 
-export type CanonicalRuntimeGroupId =
-  | 'target_identity'
-  | 'run_logic_pacing'
-  | 'think_time'
-  | 'transport_connections'
-  | 'security_proxy_auth'
-  | 'protocol_behavior_session'
-  | 'errors_logging_diagnostics'
+/** The canonical group ids, generated from pkg/dsl/config_catalog.go. */
+export type CanonicalRuntimeGroupId = RuntimeConfigGroupId
 
 export type RuntimeSettingsEditorMode = 'author' | 'import' | 'debug' | 'scenario'
 
@@ -103,20 +98,12 @@ const HTTP_SCRIPT_PROTOCOLS: readonly string[] = [
   'https',
 ]
 
-export const CANONICAL_RUNTIME_GROUP_IDS: readonly CanonicalRuntimeGroupId[] = [
-  'target_identity',
-  'run_logic_pacing',
-  'think_time',
-  'transport_connections',
-  'security_proxy_auth',
-  'protocol_behavior_session',
-  'errors_logging_diagnostics',
-]
+export const CANONICAL_RUNTIME_GROUP_IDS: readonly CanonicalRuntimeGroupId[] = RUNTIME_CONFIG_GROUPS.map(group => group.id)
 
 export const CANONICAL_RUNTIME_GROUPS: readonly CanonicalRuntimeGroupDefinition[] = [
   {
     id: 'target_identity',
-    label: 'Target & identity',
+    label: runtimeConfigGroupLabel('target_identity'),
     description:
       'Base URL, protocol identity, user agent and language, browser emulation identity, and script metadata.',
     defaultSectionId: 'script_config',
@@ -140,7 +127,7 @@ export const CANONICAL_RUNTIME_GROUPS: readonly CanonicalRuntimeGroupDefinition[
   },
   {
     id: 'run_logic_pacing',
-    label: 'Run logic & pacing',
+    label: runtimeConfigGroupLabel('run_logic_pacing'),
     description:
       'VUsers iteration limits, termination mode, block scheduling, action sequences, open or closed iteration pacing, and read-only sampler schedules.',
     defaultSectionId: 'runlogic',
@@ -182,7 +169,7 @@ export const CANONICAL_RUNTIME_GROUPS: readonly CanonicalRuntimeGroupDefinition[
   },
   {
     id: 'think_time',
-    label: 'Think time',
+    label: runtimeConfigGroupLabel('think_time'),
     description:
       'Pause behavior between VUsers actions across fixed, random, Gaussian (normal), uniform, and exponential distributions.',
     defaultSectionId: 'think',
@@ -205,7 +192,7 @@ export const CANONICAL_RUNTIME_GROUPS: readonly CanonicalRuntimeGroupDefinition[
   },
   {
     id: 'transport_connections',
-    label: 'Transport & connections',
+    label: runtimeConfigGroupLabel('transport_connections'),
     description:
       'HTTP version, QUIC transport, IP family, connection pooling, DNS cache, timeouts, network simulation and source IPs, and native protocol transport.',
     defaultSectionId: 'http',
@@ -251,12 +238,14 @@ export const CANONICAL_RUNTIME_GROUPS: readonly CanonicalRuntimeGroupDefinition[
   },
   {
     id: 'security_proxy_auth',
-    label: 'Security, proxy & auth',
+    label: runtimeConfigGroupLabel('security_proxy_auth'),
     description:
       'TLS versions and certificates, single canonical HTTP proxy policy, HTTP authentication (including digest and NTLM) and challenge delay, and SOAP WS-Security.',
     defaultSectionId: 'http',
     defaultHttpTransportTab: 'tls',
-    sectionIds: ['http', 'soap'],
+    // A native protocol's section also holds its security settings (Kafka
+    // SASL, JMS TLS); the pill shows only when the catalog places some there.
+    sectionIds: ['http', 'soap', 'jms', 'kafka', 'eventhubs', 'websocket', 'grpc', 'database', 'network', 'appium', 'java_vuser'],
     httpTransportTabs: ['tls', 'proxy', 'authentication'],
     configPaths: [
       'http.tls',
@@ -295,12 +284,12 @@ export const CANONICAL_RUNTIME_GROUPS: readonly CanonicalRuntimeGroupDefinition[
   },
   {
     id: 'protocol_behavior_session',
-    label: 'Protocol behavior & session',
+    label: runtimeConfigGroupLabel('protocol_behavior_session'),
     description:
       'Request defaults, redirects, cookie and session cache policies, SOAP envelope and faults, browser emulation cache, Web HTTP/HTML compatibility, native service bindings, and JMeter import context.',
     defaultSectionId: 'http',
     defaultHttpTransportTab: 'request_defaults',
-    sectionIds: ['http', 'soap', 'browser_emulation', 'web_runtime'],
+    sectionIds: ['http', 'soap', 'browser_emulation', 'web_runtime', 'jms', 'kafka', 'eventhubs', 'websocket', 'grpc', 'database', 'network', 'appium', 'java_vuser'],
     httpTransportTabs: ['request_defaults', 'session_cache', 'browser'],
     configPaths: [
       'http.accept_encoding',
@@ -333,7 +322,7 @@ export const CANONICAL_RUNTIME_GROUPS: readonly CanonicalRuntimeGroupDefinition[
   },
   {
     id: 'errors_logging_diagnostics',
-    label: 'Errors, logging & diagnostics',
+    label: runtimeConfigGroupLabel('errors_logging_diagnostics'),
     description:
       'Tri-state continue-on-error policy, HTTP retry rules, Retry-After handling, runtime log verbosity, evidence redaction, and result diagnostics.',
     defaultSectionId: 'errors',
@@ -379,6 +368,42 @@ export function normalizeRuntimeProtocol(protocol?: string): string {
   return (protocol || 'http').trim().toLowerCase() || 'http'
 }
 
+const HTTP_PROTOCOL_ALIASES: readonly string[] = ['http/1.1', 'http/2', 'http/3', 'https']
+
+/**
+ * Config subtrees a mode's editor has no control for. Search never offers
+ * them there, so a pill never points at a panel without the setting (the
+ * Author view has no protocol-mix or CSV export editor; those are set in the
+ * script source or a scenario override).
+ */
+const PATHS_WITHOUT_PANEL: Partial<Record<RuntimeSettingsEditorMode, readonly string[]>> = {
+  author: ['results.protocol_mix', 'results.csv_exports'],
+}
+
+/** Whether a mode's editor renders a control for a config path (with or without the config. prefix). */
+export function runtimePathHasPanel(path: string, mode?: RuntimeSettingsEditorMode): boolean {
+  const excluded = mode ? PATHS_WITHOUT_PANEL[mode] : undefined
+  if (!excluded) return true
+  const bare = path.replace(/^config\./, '')
+  return !excluded.some(prefix => bare === prefix || bare.startsWith(`${prefix}.`))
+}
+
+/**
+ * The generated catalog rows (pkg/dsl/config_catalog.go) a protocol's editor
+ * offers in a mode: universal rows plus the protocol's own, as
+ * GET /api/v1/dsl/config-catalog serves them.
+ */
+export function catalogFieldsForProtocol(
+  protocol: string | undefined,
+  mode: RuntimeSettingsEditorMode,
+): readonly CanonicalCatalogFieldRef[] {
+  const normalized = normalizeRuntimeProtocol(protocol)
+  const catalogProtocol = HTTP_PROTOCOL_ALIASES.includes(normalized) ? 'http' : normalized
+  return RUNTIME_CONFIG_FIELDS.filter(field =>
+    field.scopes.includes(mode) && (field.protocols.includes('*') || field.protocols.includes(catalogProtocol))
+    && runtimePathHasPanel(field.path, mode))
+}
+
 export function isHttpLikeRuntimeProtocol(protocol?: string): boolean {
   return HTTP_LIKE_PROTOCOLS.includes(normalizeRuntimeProtocol(protocol))
 }
@@ -404,7 +429,14 @@ export function isCanonicalGroupSupportedForProtocol(
     return true
   }
   if (groupId === 'security_proxy_auth' || groupId === 'protocol_behavior_session') {
-    return false
+    // A native protocol's own section holds its security and session settings
+    // (Kafka SASL, database DSN); the pill shows when the catalog places some
+    // of the protocol's settings in this group, and opens that section.
+    // The debugger has no session overrides for those sections, so it keeps
+    // the pills hidden rather than opening an empty panel.
+    return mode !== 'debug'
+      && getNativeTransportSectionForProtocol(normalized) !== null
+      && RUNTIME_CONFIG_FIELDS.some(field => field.group === groupId && field.scopes.includes(mode) && field.protocols.includes(normalized))
   }
   if (groupId === 'transport_connections') {
     // A protocol without its own runtime transport section has nowhere for
@@ -531,15 +563,19 @@ export function getCanonicalGroupDestination(
       const nativeSection = getNativeTransportSectionForProtocol(normalized)
       return nativeSection ? { section: nativeSection } : { section: 'script_config' }
     }
-    case 'security_proxy_auth':
+    case 'security_proxy_auth': {
       // WS-Security exists only in the SOAP section; HTTP TLS, proxy and auth
       // stay one tab away in the HTTP section.
       if (normalized === 'soap') {
         return { section: 'soap' }
       }
-      return { section: 'http', httpTransportTab: 'tls' }
-    case 'protocol_behavior_session':
-      return { section: 'http', httpTransportTab: 'request_defaults' }
+      const nativeSection = isHttpLikeRuntimeProtocol(normalized) ? null : getNativeTransportSectionForProtocol(normalized)
+      return nativeSection ? { section: nativeSection } : { section: 'http', httpTransportTab: 'tls' }
+    }
+    case 'protocol_behavior_session': {
+      const nativeSection = isHttpLikeRuntimeProtocol(normalized) ? null : getNativeTransportSectionForProtocol(normalized)
+      return nativeSection ? { section: nativeSection } : { section: 'http', httpTransportTab: 'request_defaults' }
+    }
     case 'errors_logging_diagnostics':
       return { section: 'errors' }
   }
@@ -652,7 +688,15 @@ const RUNTIME_FIELD_LOCATIONS: ReadonlyArray<[string, RuntimeFieldLocation]> = [
   ['browser_emulation', { section: 'browser_emulation' }],
   ['web_runtime', { section: 'web_runtime' }],
   ['kafka', { section: 'kafka' }],
+  ['jms', { section: 'jms' }],
+  ['eventhubs', { section: 'eventhubs' }],
   ['websocket', { section: 'websocket' }],
+  ['grpc', { section: 'grpc' }],
+  ['database', { section: 'database' }],
+  ['network', { section: 'network' }],
+  ['appium', { section: 'appium' }],
+  ['java_http', { section: 'java_http' }],
+  ['java_vuser', { section: 'java_vuser' }],
   ['browser', { section: 'http', httpTransportTab: 'browser' }],
   // HTTP transport tabs (HttpRequestDefaultsEditor, HTTPReplayPolicyFields).
   ['http.user_agent', { section: 'http', httpTransportTab: 'request_defaults' }],

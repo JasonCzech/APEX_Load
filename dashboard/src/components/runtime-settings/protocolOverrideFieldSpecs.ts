@@ -286,25 +286,22 @@ export const PROTOCOL_OVERRIDE_FIELD_SPECS: Readonly<Record<ProtocolOverrideSpec
   ],
   java_vuser: [
     // Unset or 0 sets no startup limit (pkg/protocol/java_vuser); actions get 30 s.
-    { path: 'java_vuser.startup_timeout_ms', label: 'JVM startup timeout', kind: 'number', group: 'Java Env', help: 'Unset or 0 sets no startup limit.' },
-    { path: 'java_vuser.action_timeout_ms', label: 'Java action timeout', kind: 'number', group: 'Java Env', defaultValue: 30000 },
-    { path: 'java_vuser.param_left_brace', label: 'Parameter left delimiter', kind: 'text', group: 'Java Env', defaultValue: '{' },
-    { path: 'java_vuser.param_right_brace', label: 'Parameter right delimiter', kind: 'text', group: 'Java Env', defaultValue: '}' },
+    { path: 'java_vuser.startup_timeout_ms', label: 'JVM startup timeout', kind: 'number', group: 'Java VUser', help: 'Unset or 0 sets no startup limit.' },
+    { path: 'java_vuser.action_timeout_ms', label: 'Java action timeout', kind: 'number', group: 'Java VUser', defaultValue: 30000 },
+    { path: 'java_vuser.param_left_brace', label: 'Parameter left delimiter', kind: 'text', group: 'Java VUser', defaultValue: '{' },
+    { path: 'java_vuser.param_right_brace', label: 'Parameter right delimiter', kind: 'text', group: 'Java VUser', defaultValue: '}' },
   ],
 }
 
 /** Option labels that read better than the stored value (`path:` is the "" choice, "Not set" otherwise). */
+/**
+ * Option labels only the override editor needs. Every other value takes the
+ * Author view's label (PROTOCOL_RUNTIME_SELECT_OPTIONS), so one value reads
+ * the same on both surfaces.
+ */
 export const PROTOCOL_OVERRIDE_OPTION_LABELS: Readonly<Record<string, string>> = {
-  'database.driver:sqlite': 'SQLite',
-  'database.driver:postgres': 'PostgreSQL (pgx)',
-  'kafka.profile:eventhubs': 'Azure Event Hubs',
-  // The catalog's "" choice: listed with no value, clearing what a lower layer sets.
-  'kafka.profile:': 'None (plain Kafka)',
-  'kafka.sasl_mechanism:': 'None (no SASL)',
-  'kafka.serialization:': 'None (raw)',
+  // Raw serialization stated explicitly; the "" choice is the raw-bytes default.
   'kafka.serialization:raw': 'Raw',
-  'eventhubs.auth_type:connection_string': 'Connection string',
-  'eventhubs.auth_type:aad': 'Microsoft Entra ID',
   // Embedded java_http refuses any value here: the only override is clearing one below.
   'java_http.object_schema:': 'Override with no value',
   'java_http.extractor_type:': 'Override with no value',
@@ -321,7 +318,7 @@ export const PROTOCOL_OVERRIDE_TAB_LABELS: Readonly<Record<ProtocolOverrideSpecS
   appium: 'Appium',
   java_http: 'Java over HTTP',
   websocket: 'WebSocket',
-  java_vuser: 'Java Env',
+  java_vuser: 'Java VUser',
 }
 
 /**

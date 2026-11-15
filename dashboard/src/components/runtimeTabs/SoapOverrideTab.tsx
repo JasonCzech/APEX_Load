@@ -2,6 +2,7 @@ import { useState, type ReactNode } from 'react'
 
 import { type ScenarioRuntimeSettingsDraft } from '../../types'
 import { type SOAPConfig } from '../../types/scripts'
+import { runtimeConfigFieldDisplayLabel } from '../../types/generated/runtimeConfigCatalog'
 import { inheritedPlaceholder as inh } from '../runtimeFieldParsers'
 import { resetOverrideField, setOverrideField } from '../runtimeSettingsModel'
 import { defaultSOAPEnvelopeNamespace, syncSOAPEnvelopeNamespace } from '../scriptEditorRuntimeSettingsModel'
@@ -35,6 +36,7 @@ export interface SoapOverrideTabProps {
 
 const VERSION = 'soap.version'
 const FAIL_ON_FAULT = 'soap.fault_handling.fail_on_fault'
+const FAIL_ON_FAULT_LABEL = runtimeConfigFieldDisplayLabel(FAIL_ON_FAULT) ?? FAIL_ON_FAULT
 const NAMESPACES = 'soap.namespaces'
 const TOKEN = 'soap.ws_security.username_token'
 const TIMESTAMP = 'soap.ws_security.timestamp'
@@ -223,9 +225,9 @@ export default function SoapOverrideTab({ effective, inherited, overridden, over
             </select>
           </label>
         ), false, inheritVersion)}
-        {renderField(FAIL_ON_FAULT, 'Fail on SOAP fault', (
+        {renderField(FAIL_ON_FAULT, FAIL_ON_FAULT_LABEL, (
           <TriStateOverrideSelect
-            label="Fail on SOAP fault"
+            label={FAIL_ON_FAULT_LABEL}
             value={boolOverride(FAIL_ON_FAULT)}
             // An unset fail_on_fault is false: a 2xx response carrying a SOAP Fault passes (a 5xx still fails on its status).
             inheritedValue={Boolean(inherited.fault_handling?.fail_on_fault)}

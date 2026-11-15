@@ -1,5 +1,6 @@
 import { useEffect, useState } from 'react'
 import { parseAuthHosts } from './authHosts'
+import { runtimeConfigFieldLabel } from '../types/generated/runtimeConfigCatalog'
 
 // AuthHostsField edits config.http.auth.hosts as a comma-separated list. The
 // draft text is kept locally so typing a trailing comma does not reformat the
@@ -11,7 +12,7 @@ export default function AuthHostsField({ hosts, onChange }: { hosts?: string[]; 
     setDraft(current => (parseAuthHosts(current).join(', ') === joined ? current : joined))
   }, [joined])
   return (
-    <label className="full-width"><span>Send credentials only to hosts</span>
+    <label className="full-width"><span>{runtimeConfigFieldLabel('http.auth.hosts')}</span>
       <input
         aria-label="Auth hosts"
         value={draft}

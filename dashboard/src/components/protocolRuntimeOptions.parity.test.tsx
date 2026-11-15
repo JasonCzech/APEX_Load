@@ -1,10 +1,10 @@
 import { renderToStaticMarkup } from 'react-dom/server'
 import { describe, expect, it, vi } from 'vitest'
 
-import catalogSource from '../../../pkg/dsl/config_catalog.go?raw'
 import databaseValidationSource from '../../../pkg/dsl/catalog_database_validation.go?raw'
 import javaHTTPValidationSource from '../../../pkg/dsl/catalog_java_http_validation.go?raw'
 import kafkaValidationSource from '../../../pkg/dsl/catalog_kafka_validation.go?raw'
+import { RUNTIME_CONFIG_FIELDS, runtimeConfigField } from '../types/generated/runtimeConfigCatalog'
 import type { ScriptDefinition } from '../types/scripts'
 import { BrowserAccessFields } from './BrowserAccessFields'
 import { KafkaRuntimeSection } from './KafkaRuntimeSection'
@@ -18,33 +18,16 @@ import { JavaHTTPRuntimeSection } from './ScriptRuntimeSettingsProtocolSections'
 // are the catalog's Options, every rendered field is a catalog path, and each
 // field sits under the canonical runtime group the catalog assigns it.
 
-function escapeRegExp(value: string): string {
-  return value.replace(/[.*+?^${}()|[\]\\]/g, '\\$&')
+function catalogOptions(path: string): readonly string[] | undefined {
+  return runtimeConfigField(path)?.options
 }
-
-function catalogBlock(path: string): string | undefined {
-  const start = catalogSource.search(new RegExp(`Path:\\s*"${escapeRegExp(path)}"`))
-  if (start < 0) return undefined
-  return catalogSource.slice(start, catalogSource.indexOf('\n\t},', start))
-}
-
-function catalogOptions(path: string): string[] | undefined {
-  const match = catalogBlock(path)?.match(/Options:\s*\[\]string\{([^}]*)\}/)
-  if (!match) return undefined
-  return match[1].split(',').map(item => item.trim()).filter(Boolean).map(item => JSON.parse(item) as string)
-}
-
-const GROUP_IDS = Object.fromEntries(
-  [...catalogSource.matchAll(/(ConfigGroup\w+)\s*=\s*"([a-z_]+)"/g)].map(match => [match[1], match[2]]),
-)
 
 function catalogGroup(path: string): string | undefined {
-  const constant = catalogBlock(path)?.match(/Group:\s*(ConfigGroup\w+)/)?.[1]
-  return constant ? GROUP_IDS[constant] : undefined
+  return runtimeConfigField(path)?.group
 }
 
 function catalogPathsWithPrefix(prefix: string): string[] {
-  return [...catalogSource.matchAll(/Path:\s*"([^"]+)"/g)].map(match => match[1]).filter(path => path.startsWith(prefix))
+  return RUNTIME_CONFIG_FIELDS.map(field => field.path).filter(path => path.startsWith(prefix))
 }
 
 // Accepted spellings the Author view does not offer, with the reason.
@@ -128,8 +111,8 @@ function groupProblems(fields: RenderedField[]): string[] {
   const problems: string[] = []
   for (const { path, group } of fields) {
     // Fields of an object-list entry (client certificate passphrase) belong to their list.
-    const catalogPath = catalogBlock(path) ? path : path.split('.').slice(0, -1).join('.')
-    if (!catalogBlock(catalogPath)) {
+    const catalogPath = runtimeConfigField(path) ? path : path.split('.').slice(0, -1).join('.')
+    if (!runtimeConfigField(catalogPath)) {
       problems.push(`${path}: not a catalog path`)
       continue
     }
@@ -175,6 +158,6 @@ describe('native protocol sections render catalog fields in their catalog group'
     expect(rejected).toEqual(expect.arrayContaining(['config.java_http.object_schema', 'config.java_http.request_mapping', 'config.java_http.extractor_type']))
     expect(editable.length).toBeGreaterThan(0)
     expect(editable.filter(path => rejected.includes(path))).toEqual([])
-    expect(editable.every(path => catalogBlock(path) !== undefined)).toBe(true)
+    expect(editable.every(path => runtimeConfigField(path) !== undefined)).toBe(true)
   })
 })

@@ -45,6 +45,43 @@ func TestGeneratedReferenceIsFresh(t *testing.T) {
 	}
 }
 
+// TestGeneratedConfigCatalogTSIsFresh fails when the dashboard's generated
+// runtime settings catalog no longer matches pkg/dsl/config_catalog.go — run
+// `go run ./cmd/dslschema` to regenerate.
+func TestGeneratedConfigCatalogTSIsFresh(t *testing.T) {
+	generated, err := GenerateConfigCatalogTS()
+	if err != nil {
+		t.Fatal(err)
+	}
+	committed, err := os.ReadFile(filepath.Join(repoRoot, filepath.FromSlash(ConfigCatalogTSPath)))
+	if err != nil {
+		t.Fatalf("read committed config catalog: %v (run `go run ./cmd/dslschema`)", err)
+	}
+	if !bytes.Equal(generated, committed) {
+		t.Fatalf("%s is stale — run `go run ./cmd/dslschema`", ConfigCatalogTSPath)
+	}
+}
+
+// TestGeneratedConfigCatalogTSCarriesEveryRow fails when a catalog row or
+// group is missing from the generated module.
+func TestGeneratedConfigCatalogTSCarriesEveryRow(t *testing.T) {
+	generated, err := GenerateConfigCatalogTS()
+	if err != nil {
+		t.Fatal(err)
+	}
+	text := string(generated)
+	for _, group := range dsl.ConfigGroups() {
+		if !strings.Contains(text, `{"id":"`+group.ID+`","label":"`+group.Label+`"`) {
+			t.Errorf("group %s missing from the generated catalog", group.ID)
+		}
+	}
+	for _, field := range dsl.ConfigCatalog() {
+		if !strings.Contains(text, `{"path":"`+field.Path+`","group":"`+field.Group+`"`) {
+			t.Errorf("field %s missing from the generated catalog", field.Path)
+		}
+	}
+}
+
 // TestGeneratedReferenceTablesKeepTheirColumns fails when a field name or
 // description writes an unescaped pipe, which splits its row into extra cells.
 func TestGeneratedReferenceTablesKeepTheirColumns(t *testing.T) {

@@ -400,7 +400,7 @@ describe('ScriptRuntimeSettingsView runtime semantics', () => {
 
   it('describes an empty max response bytes as the engine bound, not unlimited', () => {
     render(httpScript({}), 'log')
-    const input = container.querySelector<HTMLInputElement>('input[aria-label="Max response bytes"]')!
+    const input = container.querySelector<HTMLInputElement>('input[aria-label="Maximum logged response bytes"]')!
     expect(input.placeholder).not.toMatch(/unlimited/i)
     expect(input.closest('label')?.textContent).toContain('4 MiB response-evidence bound')
   })

@@ -1,4 +1,5 @@
 import { useScenarioRunHistory } from './useScenarioRunHistory'
+import { runtimeConfigFieldLabel } from '../types/generated/runtimeConfigCatalog'
 import MonitorRuleEditor from './MonitorRuleEditor'
 import ObjectHistory from './ObjectHistory'
 import ObjectArchiveControls from './ObjectArchiveControls'
@@ -405,8 +406,8 @@ function formatProfileLoad(value: number, runtimeTarget?: 'tps' | 'vusers') {
 /** The two error-handling defaults on the Advanced card: Inherit leaves each script's own
  *  setting (continue-on-error stays on unless a layer disables it). */
 const ERROR_HANDLING_ASSURANCE_CARDS = [
-  { flag: 'continue_on_error', title: 'Continue on action errors', description: 'Keep collecting resilience evidence after request-level failures.', inheritLabel: 'Inherit (on unless a script disables it)' },
-  { flag: 'snapshot_on_error', title: 'Snapshot on error', description: 'Preserve request/response context for failed actions.', inheritLabel: "Inherit (each script's setting)" },
+  { flag: 'continue_on_error', title: runtimeConfigFieldLabel('error_handling.continue_on_error') ?? 'Continue iteration on action error', description: 'Keep collecting resilience evidence after request-level failures.', inheritLabel: 'Inherit (on unless a script disables it)' },
+  { flag: 'snapshot_on_error', title: runtimeConfigFieldLabel('error_handling.snapshot_on_error') ?? 'Capture exchange snapshot on error', description: 'Preserve request/response context for failed actions.', inheritLabel: "Inherit (each script's setting)" },
 ] as const
 
 /**

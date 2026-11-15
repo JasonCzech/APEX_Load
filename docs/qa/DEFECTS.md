@@ -77,7 +77,7 @@ secret store — is redacted. That is a different case from a SUT-issued cookie 
 the decision: an operator who registers a value as a secret has asked for it to be redacted.
 Weakening that path was not authorised and would trade security for nothing.
 
-Run-evidence redaction is now a setting: `config.log.redact_run_evidence` (`pkg/dsl/types.go:664`).
+Run-evidence redaction is now a setting: `config.log.redact_run_evidence` (`LogConfig.RedactRunEvidence` in `pkg/dsl/types.go`).
 
 ## Found by this program
 

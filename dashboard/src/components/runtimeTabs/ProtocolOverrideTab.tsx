@@ -6,6 +6,8 @@ import { resetOverrideField, setOverrideField } from '../runtimeSettingsModel'
 import { ClearableTextOverrideInput, MaskedTextOverrideInput, SecretOverrideInput, TriStateOverrideSelect } from '../runtime-settings/ScenarioOverrideFields'
 import { REDACTED_SECRET } from '../runtime-settings/scenarioOverrideValues'
 import { protocolLeafSecretBearing } from '../runtime-settings/protocolCredentialLeaves'
+import { runtimeConfigField, runtimeConfigFieldDisplayLabel } from '../../types/generated/runtimeConfigCatalog'
+import { runtimeSelectOptionLabel } from '../runtime-settings/scenarioOverrideOptions'
 import ListOverrideTextarea from './ListOverrideTextarea'
 import MapOverrideEditor from './MapOverrideEditor'
 import { storedValueNotSupportedLabel } from '../protocolRuntimeOptions'
@@ -47,12 +49,18 @@ export interface ProtocolOverrideTabProps {
   paths?: readonly string[]
 }
 
+/** The catalog label with its unit ("Maximum record size (bytes)"), as every other surface names the field. */
 function fieldLabel(spec: ProtocolOverrideFieldSpec): string {
-  return spec.path.endsWith('_ms') ? `${spec.label} (ms)` : spec.label
+  return runtimeConfigFieldDisplayLabel(spec.path) ?? (spec.path.endsWith('_ms') ? `${spec.label} (ms)` : spec.label)
 }
 
+/**
+ * An option's label: the override editor's own wording where it has no Author
+ * equivalent, else the Author view's label for the same value, else the value.
+ */
 function optionLabel(path: string, value: string): string {
-  return PROTOCOL_OVERRIDE_OPTION_LABELS[`${path}:${value}`] ?? (value === '' ? 'Not set' : value)
+  const key = `${path}:${value}`
+  return PROTOCOL_OVERRIDE_OPTION_LABELS[key] ?? runtimeSelectOptionLabel(path, value) ?? (value === '' ? 'Not set' : value)
 }
 
 /**
@@ -348,10 +356,12 @@ export function renderProtocolOverrideFields({ section, effectiveAt, inheritedAt
             {group.specs.map(spec => {
               const owns = spec.kind === 'map' || spec.kind === 'capabilities'
               const wide = owns || spec.kind === 'textarea' || spec.kind === 'list' || spec.kind === 'brokers'
-              const content = spec.help
-                ? <>{control(spec)}<span className="form-hint" data-testid={`protocol-override-help-${spec.path}`}>{spec.help}</span></>
+              // A curated hint (the Solace message VPN) wins over the catalog description.
+              const help = spec.help ?? runtimeConfigField(spec.path)?.description
+              const body = help
+                ? <>{control(spec)}<small className="form-hint runtime-override-field-help" data-testid={`protocol-override-help-${spec.path}`} data-field-help={spec.path}>{help}</small></>
                 : control(spec)
-              return renderField(spec.path, fieldLabel(spec), content, wide, resetFor(spec.path), owns)
+              return renderField(spec.path, fieldLabel(spec), body, wide, resetFor(spec.path), owns)
             })}
           </div>
         </section>

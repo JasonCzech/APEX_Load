@@ -150,7 +150,7 @@ describe('ScriptRuntimeSettingsView Browser Emulation', () => {
       { activeSection: 'http', activeHTTPTransportTab: 'session_cache' },
     )
     const checkboxes = Array.from(container.querySelectorAll<HTMLInputElement>('input[type="checkbox"]'))
-    const simulate = checkboxes.find(cb => cb.closest('label')?.textContent?.includes('Simulate HTTP cache'))
+    const simulate = checkboxes.find(cb => cb.closest('label')?.textContent?.includes('Enable HTTP response cache'))
     act(() => { simulate?.click() })
     // The children must be cleared alongside the parent, not stranded true+disabled.
     const lastCall = onUpdateField.mock.calls[onUpdateField.mock.calls.length - 1]
@@ -169,7 +169,7 @@ describe('ScriptRuntimeSettingsView Browser Emulation', () => {
       { activeSection: 'http', activeHTTPTransportTab: 'session_cache' },
     )
     const simulateCheckbox = () => Array.from(container.querySelectorAll<HTMLInputElement>('input[type="checkbox"]'))
-      .find(cb => cb.closest('label')?.textContent?.includes('Simulate HTTP cache'))!
+      .find(cb => cb.closest('label')?.textContent?.includes('Enable HTTP response cache'))!
     expect(simulateCheckbox().checked).toBe(false)
 
     render(
@@ -201,7 +201,7 @@ describe('ScriptRuntimeSettingsView Browser Emulation', () => {
   it('hides the Playwright browser sub-tab for http scripts and keeps it for browser scripts', () => {
     render(httpScript(), { activeSection: 'http', activeHTTPTransportTab: 'browser' })
     const tabLabels = Array.from(container.querySelectorAll('.http-transport-tab')).map(el => el.textContent)
-    expect(tabLabels).not.toContain('Browser Emulation')
+    expect(tabLabels).not.toContain('Browser (Playwright)')
     // Stale hidden tab clamps to the first visible panel.
     expect(container.querySelector('#http-transport-panel-request-defaults')).toBeTruthy()
     expect(container.querySelector('#http-transport-panel-browser')).toBeFalsy()
@@ -210,9 +210,11 @@ describe('ScriptRuntimeSettingsView Browser Emulation', () => {
     root = createRoot(container)
     render(browserScript(), { activeSection: 'http', activeHTTPTransportTab: 'browser' })
     const browserTabLabels = Array.from(container.querySelectorAll('.http-transport-tab')).map(el => el.textContent)
-    expect(browserTabLabels).toContain('Browser Emulation')
+    expect(browserTabLabels).toContain('Browser (Playwright)')
+    expect(browserTabLabels).not.toContain('Browser Emulation')
+    expect(container.querySelector('#http-transport-panel-browser h5')?.textContent).toBe('Browser (Playwright)')
     expect(container.querySelector('#http-transport-panel-browser')).toBeTruthy()
-    expect(container.textContent).toContain('Browser Engine')
+    expect(container.textContent).toContain('Browser engine')
   })
 
   it('shows an unset screenshot capture as the engine default, on error', () => {
@@ -269,7 +271,7 @@ describe('ScriptRuntimeSettingsView browser QUIC', () => {
       )
     })
     const select = Array.from(container.querySelectorAll<HTMLSelectElement>('select'))
-      .find(element => element.closest('label')?.textContent?.includes('HTTP/3 (QUIC)'))
+      .find(element => element.closest('label')?.textContent?.includes('Browser QUIC policy'))
     return { onUpdateField, select }
   }
 
@@ -294,10 +296,10 @@ describe('ScriptRuntimeSettingsView browser QUIC', () => {
     const { onUpdateField } = renderBrowser(browserScript())
     const checkbox = (text: string) => Array.from(container.querySelectorAll<HTMLLabelElement>('label.checkbox-label'))
       .find(label => label.textContent === text)?.querySelector<HTMLInputElement>('input')
-    expect(checkbox('Capture page timings and Web Vitals')?.checked).toBe(false)
+    expect(checkbox('Capture document navigation metrics')?.checked).toBe(false)
     expect(checkbox('Capture interaction evidence')?.checked).toBe(false)
     expect(container.querySelector('#browser-capture-hint')?.textContent).toContain("Browser groups panel and the run report's Browser tab")
-    act(() => checkbox('Capture page timings and Web Vitals')!.click())
+    act(() => checkbox('Capture document navigation metrics')!.click())
     expect(onUpdateField).toHaveBeenLastCalledWith('config.browser', expect.objectContaining({ engine: 'chromium', capture_document_metrics: true }))
     act(() => checkbox('Capture interaction evidence')!.click())
     expect(onUpdateField).toHaveBeenLastCalledWith('config.browser', expect.objectContaining({ capture_interactions: true }))
@@ -306,7 +308,7 @@ describe('ScriptRuntimeSettingsView browser QUIC', () => {
   it('offers HAR capture policy options and clears back to undefined when off', () => {
     const { onUpdateField } = renderBrowser(browserScript())
     const harSelect = Array.from(container.querySelectorAll<HTMLSelectElement>('select'))
-      .find(element => element.closest('label')?.textContent?.includes('HAR capture'))
+      .find(element => element.closest('label')?.textContent?.includes('HAR network capture mode'))
     expect(harSelect?.value).toBe('off')
     act(() => {
       harSelect!.value = 'always'

@@ -2,8 +2,8 @@ package api
 
 import (
 	"bytes"
-	_ "embed"
 	"encoding/json"
+	"errors"
 	"fmt"
 	"math"
 	"net/http"
@@ -21,40 +21,67 @@ import (
 	"github.com/jasonczech/apexload/pkg/scrub"
 )
 
-//go:embed import_settings_fields.json
-var importSettingsFieldsJSON []byte
-
 type importSettingField struct {
-	Category string   `json:"category"`
-	Group    string   `json:"group,omitempty"`
-	Subgroup string   `json:"subgroup,omitempty"`
-	Path     string   `json:"path"`
-	Label    string   `json:"label"`
-	Type     string   `json:"type"`
-	Unit     string   `json:"unit,omitempty"`
-	Options  []string `json:"options,omitempty"`
-	Secret   bool     `json:"secret,omitempty"`
+	Category    string `json:"category"`
+	Group       string `json:"group,omitempty"`
+	Subgroup    string `json:"subgroup,omitempty"`
+	Path        string `json:"path"`
+	Label       string `json:"label"`
+	Description string `json:"description,omitempty"`
+	// Type is the editor type the POST validates against: number is a
+	// non-negative number, signed any number; Integer narrows either to whole
+	// numbers.
+	Type    string   `json:"type"`
+	Integer bool     `json:"integer,omitempty"`
+	Unit    string   `json:"unit,omitempty"`
+	Options []string `json:"options,omitempty"`
+	// Min and Max bound a set value (from the catalog); ExclusiveMin and
+	// ExclusiveMax exclude the bound itself.
+	Min          *float64 `json:"min,omitempty"`
+	Max          *float64 `json:"max,omitempty"`
+	ExclusiveMin bool     `json:"exclusive_min,omitempty"`
+	ExclusiveMax bool     `json:"exclusive_max,omitempty"`
+	TriState     bool     `json:"tri_state,omitempty"`
+	Nullable     bool     `json:"nullable,omitempty"`
+	ClearOnly    bool     `json:"clear_only,omitempty"`
+	Secret       bool     `json:"secret,omitempty"`
+	Protocols    []string `json:"protocols,omitempty"`
+	// Default is the catalog's engine default, the value an unset field
+	// replays with.
+	Default any `json:"default,omitempty"`
 }
 
-var importSettingFields = func() []importSettingField {
-	var fields []importSettingField
-	if err := json.Unmarshal(importSettingsFieldsJSON, &fields); err != nil {
-		panic(err)
-	}
-	return fields
-}()
+// importNarrowedSelectOptions lists the import selects whose choices are
+// deliberately narrower than the catalog's: a new TLS bound is 1.2 or 1.3, the
+// versions the select_tls repair migrates to. Every other import field takes
+// its type, options and metadata from dsl.ConfigCatalog().
+var importNarrowedSelectOptions = map[string][]string{
+	"config.http.tls.min_version": {"1.2", "1.3"},
+	"config.http.tls.max_version": {"1.2", "1.3"},
+}
 
-// importSettingFieldsByPath indexes the import contract fields. Their options
-// may deliberately narrow the catalog (TLS is 1.2/1.3 only, matching the
-// select_tls repair), so a catalog list only fills in a field the contract
-// leaves open, whichever category the edit arrives under.
-var importSettingFieldsByPath = func() map[string]importSettingField {
-	out := make(map[string]importSettingField, len(importSettingFields))
-	for _, f := range importSettingFields {
-		out[f.Path] = f
+// importOperatorOwnedPaths are Java VUser runner settings the protocol takes
+// from the operator environment (APEXLOAD_JAVA_VUSER_*), never from the
+// script (pkg/engine appendJavaVuserConfig). The catalog keeps them out of
+// the import scope, so the review offers no control for them; an imported
+// value re-sent unchanged is accepted as a no-op, and an edit is refused.
+var importOperatorOwnedPaths = map[string]bool{
+	"config.java_vuser.enabled":        true,
+	"config.java_vuser.runner_command": true,
+	"config.java_vuser.harness_jar":    true,
+	"config.java_vuser.work_dir":       true,
+	"config.java_vuser.max_processes":  true,
+}
+
+// importSettingFieldForMeta is the import field the GET serves and the POST
+// enforces for one import-scope catalog row.
+func importSettingFieldForMeta(meta dsl.ConfigFieldMeta) importSettingField {
+	f := importSettingFieldFromCatalogMeta(meta, defaultImportCategoryForCatalogMeta(meta))
+	if narrowed, ok := importNarrowedSelectOptions[meta.Path]; ok {
+		f.Options = append([]string(nil), narrowed...)
 	}
-	return out
-}()
+	return f
+}
 
 type importSettingsFieldsResponse struct {
 	Groups []dsl.ConfigGroupMeta `json:"groups"`
@@ -71,42 +98,14 @@ func (s *Server) handleImportSettingsFields(w http.ResponseWriter, r *http.Reque
 	})
 }
 
+// widenedImportSettingFields serves every import-scope catalog row for the
+// protocol (every protocol when empty), with the category the review files it
+// under and the type, options and bounds the POST enforces.
 func widenedImportSettingFields(protocol string) []importSettingField {
 	importCatalog := dsl.ConfigCatalogForFilter(protocol, dsl.ConfigScopeImport)
-	seen := make(map[string]int, len(importSettingFields))
-	out := make([]importSettingField, 0, len(importSettingFields)+len(importCatalog))
-	for _, f := range importSettingFields {
-		if meta, ok := dsl.ConfigFieldForPath(f.Path); ok {
-			if protocol != "" {
-				matched := false
-				for _, m := range importCatalog {
-					if m.Path == f.Path {
-						matched = true
-						break
-					}
-				}
-				if !matched {
-					continue
-				}
-			}
-			f.Group = meta.Group
-			f.Subgroup = meta.Subgroup
-			f.Unit = meta.Unit
-			f.Secret = meta.Secret
-			if len(f.Options) == 0 {
-				f.Options = append([]string(nil), meta.Options...)
-			}
-		} else if protocol != "" {
-			continue
-		}
-		seen[f.Path] = len(out)
-		out = append(out, f)
-	}
+	out := make([]importSettingField, 0, len(importCatalog))
 	for _, meta := range importCatalog {
-		if _, exists := seen[meta.Path]; exists {
-			continue
-		}
-		out = append(out, importSettingFieldFromCatalogMeta(meta, defaultImportCategoryForCatalogMeta(meta)))
+		out = append(out, importSettingFieldForMeta(meta))
 	}
 	return out
 }
@@ -185,26 +184,34 @@ func (s *Server) handleImportSettings(w http.ResponseWriter, r *http.Request) {
 			draft.Metadata.Import.Preserved["runtime_settings_parity"] = parity
 		}
 	}
-	findings, err := importreview.RefreshDependencies(draft)
-	if err != nil {
+	// Every apply re-evaluates the draft it returns, with the project's
+	// secrets, so a new {{secret.*}} reference or proxy binding shows in the
+	// readiness and the replay preflight at once. The rotated attestation below
+	// then names that evaluated draft.
+	resolver := s.runner.secretResolverForProject(draft.ProjectID)
+	findings, requirements, readiness, report, err := evaluateRepairedScript(draft, resolver)
+	if errors.Is(err, errRepairTraversal) {
 		writeError(w, 422, "Cannot evaluate draft dependencies")
 		return
-	}
-	issues := dsl.ValidateScriptIssuesWithPreservedImportCredentials(draft)
-	requirements := discoverSecretBindingRequirements(draft, 0)
-	readiness, err := importreview.EvaluateScript(draft, importreview.EvaluationInput{ValidationIssues: issues, UnresolvedBindings: len(requirements)})
-	var report map[string]any
-	if importSettingsSelectsTLS(req.Changes) && err == nil {
-		resolver := s.runner.secretResolverForProject(draft.ProjectID)
-		findings, requirements, readiness, report, err = evaluateRepairedScript(draft, resolver)
-		issues = dsl.ValidateScriptIssuesWithPreservedImportCredentials(draft)
-		if err == nil {
-			attachImportReplayPreflight(draft, profile, repairReplayPreflight(draft, target, resolver))
-		}
 	}
 	if err != nil {
 		writeError(w, 422, "Cannot evaluate draft readiness")
 		return
+	}
+	selectsTLS := importSettingsSelectsTLS(req.Changes)
+	if !selectsTLS {
+		// The evaluation writes a fidelity report, which launch admission reads
+		// as a promotion gate; a draft imported without one (HAR, OpenAPI) must
+		// not gain one that no later review edit refreshes. The TLS migration
+		// keeps stamping it, as the guided repair does.
+		dropAddedImportFidelityReport(draft, target)
+		if draft.Metadata == nil || draft.Metadata.Import == nil || draft.Metadata.Import.Preserved["fidelity_report"] == nil {
+			report = nil
+		}
+	}
+	issues := dsl.ValidateScriptIssuesWithPreservedImportCredentials(draft)
+	if selectsTLS || preservedReplayPreflight(target) != nil {
+		attachImportReplayPreflight(draft, profile, repairReplayPreflight(draft, target, resolver))
 	}
 	var expiry *time.Time
 	if claim != nil {
@@ -250,30 +257,24 @@ func applyImportSettings(source *dsl.Script, category string, changes []ImportSe
 					break
 				}
 			}
-		} else {
-			for _, f := range importSettingFields {
-				if f.Path == change.Path && (category == "" || f.Category == category) {
-					copy := f
-					field = &copy
-					break
-				}
+		} else if meta, ok := dsl.ConfigFieldForPath(change.Path); ok && slices.Contains(meta.Scopes, dsl.ConfigScopeImport) {
+			metaCopy := meta
+			catalogMeta = &metaCopy
+			if importCatalogFieldMatchesCategory(meta, category) {
+				f := importSettingFieldForMeta(meta)
+				field = &f
 			}
-			if meta, ok := dsl.ConfigFieldForPath(change.Path); ok && slices.Contains(meta.Scopes, "import") {
-				metaCopy := meta
-				catalogMeta = &metaCopy
-				if field == nil && importCatalogFieldMatchesCategory(meta, category) {
-					f := importSettingFieldFromCatalogMeta(meta, defaultImportCategoryForCatalogMeta(meta))
-					if contract := importSettingFieldsByPath[meta.Path]; len(contract.Options) > 0 {
-						f.Options = append([]string(nil), contract.Options...)
-					}
-					field = &f
-				} else if field != nil && len(field.Options) == 0 {
-					field.Options = append([]string(nil), meta.Options...)
-				}
-				if field != nil && isSignedConfigCatalogField(meta.Path) {
-					field.Type = "signed"
-				}
+		} else if importOperatorOwnedPaths[change.Path] && !seen[key] {
+			// An operator-owned runner setting resent unchanged is a no-op. The
+			// DSL omits a zero value (an importer-stamped enabled=false), so
+			// the zero value resends an absent leaf unchanged.
+			var value any
+			if decodeImportSettingJSON(change.Value, &value) == nil && (importSettingValuesEqual(value, importSettingValue(wire, path)) || importSettingValue(wire, path) == nil && importSettingZeroValue(value)) {
+				seen[key] = true
+				continue
 			}
+			errors[key] = "The operator configures this setting on the runner"
+			continue
 		}
 		if field == nil || seen[key] {
 			errors[key] = "This field is not editable in this category"
@@ -285,11 +286,13 @@ func applyImportSettings(source *dsl.Script, category string, changes []ImportSe
 			errors[key] = "Invalid value"
 			continue
 		}
-		// A select may carry an imported value the catalog no longer offers
-		// (a mysql/oracle/odbc database driver); re-sending it unchanged
-		// passes, while choosing such a value anew is refused.
-		keepsImported := field.Type == "select" && value != nil && reflect.DeepEqual(value, importSettingValue(wire, path))
-		if !keepsImported && !validImportSettingValue(*field, value) {
+		// A select value the importer wrote (a mysql/oracle/odbc database
+		// driver the catalog no longer offers, say) is accepted when resent
+		// unchanged, even when the option list omits it; choosing such a value
+		// anew is refused, and the TLS bounds stay refused so a legacy version
+		// cannot pass without the guided migration.
+		unchangedSelect := field.Type == "select" && value != nil && importNarrowedSelectOptions[field.Path] == nil && importSettingValuesEqual(value, importSettingValue(wire, path))
+		if !unchangedSelect && !validImportSettingValue(*field, value) {
 			errors[key] = "Enter a valid " + field.Type + " value"
 			continue
 		}
@@ -1407,7 +1410,7 @@ func importSettingFieldFromCatalogMeta(meta dsl.ConfigFieldMeta, category string
 	case "string_list":
 		fieldType = "lines"
 	}
-	return importSettingField{
+	field := importSettingField{
 		Category: category,
 		Group:    meta.Group,
 		Subgroup: meta.Subgroup,
@@ -1415,9 +1418,51 @@ func importSettingFieldFromCatalogMeta(meta dsl.ConfigFieldMeta, category string
 		Label:    meta.Label,
 		Type:     fieldType,
 		Unit:     meta.Unit,
-		Options:  append([]string(nil), meta.Options...),
+		Options:  servedImportSettingOptions(meta.Options),
 		Secret:   meta.Secret,
 	}
+	applyCatalogValueMetadata(&field, meta)
+	return field
+}
+
+// applyCatalogValueMetadata copies the catalog's value metadata onto a served
+// import field, so a client builds the same form the POST enforces.
+func applyCatalogValueMetadata(field *importSettingField, meta dsl.ConfigFieldMeta) {
+	// The review rows sit under their subgroup, so they take the catalog's
+	// short label where it declares one.
+	field.Label = meta.Label
+	if meta.ShortLabel != "" {
+		field.Label = meta.ShortLabel
+	}
+	field.Description = meta.Description
+	field.Integer = meta.Type == dsl.ConfigFieldTypeInt
+	field.Min, field.Max = cloneFloatBound(meta.Min), cloneFloatBound(meta.Max)
+	field.ExclusiveMin, field.ExclusiveMax = meta.ExclusiveMin, meta.ExclusiveMax
+	field.TriState = meta.TriState
+	field.Nullable = meta.Nullable
+	field.ClearOnly = meta.ClearOnly
+	field.Protocols = append([]string(nil), meta.Protocols...)
+	field.Default = meta.Default
+}
+
+func cloneFloatBound(bound *float64) *float64 {
+	if bound == nil {
+		return nil
+	}
+	value := *bound
+	return &value
+}
+
+// servedImportSettingOptions drops the catalog's blank (unset) select entry:
+// the editor renders its own Default entry and the POST accepts "" anyway.
+func servedImportSettingOptions(options []string) []string {
+	var out []string
+	for _, option := range options {
+		if option != "" {
+			out = append(out, option)
+		}
+	}
+	return out
 }
 
 func isSignedConfigCatalogField(path string) bool {
@@ -1478,9 +1523,43 @@ func defaultImportCategoryForCatalogMeta(meta dsl.ConfigFieldMeta) string {
 		return "Java VUser"
 	case strings.HasPrefix(meta.Path, "config.java_http."):
 		return "Java HTTP"
+	case strings.HasPrefix(meta.Path, "config.sapgui."):
+		return "SAP GUI"
+	case strings.HasPrefix(meta.Path, "config.native_services."):
+		return "Native services"
 	default:
+		// A family without its own name files under the group's label, never
+		// the raw group id.
+		for _, group := range dsl.ConfigGroups() {
+			if group.ID == meta.Group {
+				return group.Label
+			}
+		}
 		return meta.Group
 	}
+}
+
+// importSettingValuesEqual reports whether a decoded change value equals the
+// draft's current value at the same path.
+func importSettingValuesEqual(value, current any) bool {
+	return reflect.DeepEqual(value, current)
+}
+
+// importSettingZeroValue reports whether a decoded value is the JSON zero of
+// its type (null, false, 0 or ""), which the DSL omits from a stored draft.
+func importSettingZeroValue(value any) bool {
+	switch v := value.(type) {
+	case nil:
+		return true
+	case bool:
+		return !v
+	case string:
+		return v == ""
+	case json.Number:
+		n, err := v.Float64()
+		return err == nil && n == 0
+	}
+	return false
 }
 
 func importCatalogFieldMatchesCategory(meta dsl.ConfigFieldMeta, category string) bool {

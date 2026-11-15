@@ -1644,6 +1644,41 @@ describe('ProtocolAssetImport', () => {
     }))
   })
 
+  it('shows the refreshed replay preflight of a single HAR script after a runtime settings apply', async () => {
+    const applied = settingsRequest.getMockImplementation()!
+    settingsRequest.mockImplementation(async (url, options) => {
+      const result = await applied(url, options)
+      result.script.metadata = { import: { preserved: { replay_preflight: {
+        valid: false, action_count: 1, expected_action_count: 1, data_source_count: 0, parameter_count: 0, browser_required: false,
+        required_secrets: ['HAR_TOKEN'], missing_secrets: ['HAR_TOKEN'],
+        checks: [{ id: 'secrets', label: 'Secret bindings', status: 'fail', detail: 'Project secret HAR_TOKEN is not configured.' }],
+      } } } }
+      return result
+    })
+    await act(async () => root.render(<ProtocolAssetImport kind="har" projectId="project-1" />))
+    const fileInput = container.querySelector<HTMLInputElement>('input[type="file"]')!
+    await act(async () => {
+      Object.defineProperty(fileInput, 'files', { configurable: true, value: [new File(['{"log":{"entries":[]}}'], 'capture.har', { type: 'application/json' })] })
+      fileInput.dispatchEvent(new Event('change', { bubbles: true }))
+    })
+    await act(async () => {
+      Array.from(container.querySelectorAll<HTMLButtonElement>('button')).find(button => button.textContent?.includes('Inspect & review'))?.click()
+    })
+    await flushPromises()
+    expect(container.textContent).toContain('Needs attention (HAR replay accounting)')
+
+    await act(async () => Array.from(container.querySelectorAll<HTMLLabelElement>('label'))
+      .find(label => label.textContent?.includes('unconfigured APEX settings'))?.querySelector('input')?.click())
+    await act(async () => Array.from(container.querySelectorAll<HTMLButtonElement>('.import-category-nav button')).find(button => button.textContent?.startsWith('Think time'))!.click())
+    await act(async () => Array.from(container.querySelectorAll<HTMLButtonElement>('button')).find(button => button.textContent === 'Edit Think time')!.click())
+    await act(async () => setInputValue(container.querySelector<HTMLInputElement>('[aria-label="Think time: Mean delay (ms)"]')!, '1750'))
+    await act(async () => Array.from(container.querySelectorAll<HTMLButtonElement>('button')).find(button => button.textContent === 'Apply Think time')!.click())
+    await flushPromises()
+
+    expect(container.textContent).toContain('(Secret bindings)')
+    expect(container.textContent).not.toContain('HAR replay accounting')
+  })
+
   it('renders DevWeb supported protocols and limitations from its support matrix', async () => {
     apiMock.getDevWebSupportMatrix.mockResolvedValueOnce({
       support_matrix: [

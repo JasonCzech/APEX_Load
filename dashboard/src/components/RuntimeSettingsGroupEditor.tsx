@@ -4,10 +4,10 @@ import { HTTPReplayPolicyFields } from './HTTPReplayPolicyFields'
 import ThinkTimePercentageInputs from './ThinkTimePercentageInputs'
 import TabList from './ux/TabList'
 import { handleTabKey } from './tabKeyboard'
-import { useId, useState, type ReactNode } from 'react'
+import { useEffect, useId, useRef, useState, type ReactNode } from 'react'
 
 import { type RuntimeSettingsOverride, type ScenarioRuntimeSettingsDraft } from '../types'
-import { type ScriptActionDefinition, type ScriptConfig } from '../types/scripts'
+import { type PacingRateStage as ScriptPacingRateStage, type QuotaPacingConfig, type ScriptActionDefinition, type ScriptConfig } from '../types/scripts'
 import { inheritedPlaceholder as inh } from './runtimeFieldParsers'
 import {
   EMPTY_RUNTIME_DRAFT,
@@ -17,6 +17,7 @@ import {
   applyRuntimeOverrideEdit,
   formatEffectiveRuntimeField,
   isBaseURLApplicable,
+  formatProtocolSectionSummary,
   isFieldOverridden,
   isPartialRuntimeDraft,
   isRuntimeProtocolSectionApplicable,
@@ -74,17 +75,21 @@ import AuthHostsField from './AuthHostsField'
 import SoapOverrideTab from './runtimeTabs/SoapOverrideTab'
 import { renderProtocolOverrideFields } from './runtimeTabs/ProtocolOverrideTab'
 import { PROTOCOL_OVERRIDE_TAB_LABELS } from './runtime-settings/protocolOverrideFieldSpecs'
+import { runtimeConfigField } from '../types/generated/runtimeConfigCatalog'
 import { type PartialRuntimeSettingsOverride, type RuntimeProtocolSectionKey } from '../types/runtimeSettings'
 import { canonicalPacingType, canonicalWorkloadModel } from './runtimeWorkspaceModel'
-import { scriptHasLLMActions, type HTTPTransportTabId, type RuntimeSettingsSectionId } from './scriptEditorRuntimeSettingsModel'
+import { baseUrlFieldLabel, formatScriptProtocolLabel, scriptHasLLMActions, type HTTPTransportTabId, type RuntimeSettingsSectionId } from './scriptEditorRuntimeSettingsModel'
 import { CanonicalRuntimeGroupRail } from './runtime-settings/CanonicalRuntimeGroupRail'
+import { focusRuntimeSettingControl } from './runtime-settings/focusRuntimeSettingControl'
 import {
+  catalogFieldsForProtocol,
   getCanonicalGroupDestinationForPaths,
   getCanonicalGroupForSection,
   getRuntimeFieldLocation,
   getTlsMaxVersionHttp3Warning,
   isHttpLikeRuntimeProtocol,
   normalizeRuntimeProtocol,
+  type CanonicalCatalogFieldRef,
   type CanonicalRuntimeGroupId,
   type RuntimeValueProvenance,
 } from './runtime-settings/canonicalRuntimeTaxonomy'
@@ -99,9 +104,11 @@ import { provenanceLabel } from './runtime-settings/scenarioOverrideValues'
 import { RUN_EVIDENCE_REDACTION_LABEL, RUN_EVIDENCE_REDACTION_NOTE } from './runEvidenceRedactionCopy'
 import {
   ARRIVAL_PROCESS_OPTIONS,
+  AUTH_TYPE_OPTIONS,
   LOG_MAX_RESPONSE_BYTES,
   MAX_ARRIVAL_BURSTINESS,
   PACING_TYPE_OPTIONS,
+  PROXY_MODE_OPTIONS,
   RETRY_BACKOFF_OPTIONS,
   RETRY_ON_OPTIONS,
   TERMINATION_MODE_OPTIONS,
@@ -109,6 +116,7 @@ import {
   THINK_TIME_TYPE_OPTIONS,
   TLS_VERSION_OPTIONS,
 } from './runtime-settings/scenarioOverrideOptions'
+import { editorRuntimeFieldLabel as catalogLabel } from './runtime-settings/effectiveRuntimeSummaryModel'
 
 export interface RuntimeEditorGroup {
   name: string
@@ -166,14 +174,16 @@ export interface RuntimeSettingsGroupEditorProps {
   scopeUsesWebSocketSteps?: boolean
 }
 
+// A summary row that stands for one setting carries that setting's catalog
+// label; a row for a section names the section.
 const FIELD_LABELS: Record<RuntimeFieldKey, string> = {
   results: 'Diagnostics',
-  iterations: 'Iterations',
+  iterations: catalogLabel('run_logic.iterations'),
   pacing: 'Pacing',
   think_time: 'Think time',
   browser: 'Browser device',
-  log_level: 'Log level',
-  auto_transactions: 'Auto-transactions',
+  log_level: catalogLabel('log.level'),
+  auto_transactions: catalogLabel('run_logic.auto_transactions'),
   error_handling: 'Error handling',
   log: 'Logging',
   run_logic: 'Run logic',
@@ -182,7 +192,7 @@ const FIELD_LABELS: Record<RuntimeFieldKey, string> = {
   web_runtime: 'Web runtime',
   browser_config: 'Browser config',
   browser_emulation: 'Browser emulation',
-  java_vuser: 'Java Env',
+  java_vuser: 'Java VUser',
 }
 
 const SUMMARY_FIELDS: RuntimeFieldKey[] = [
@@ -254,20 +264,8 @@ type PacingSettings = NonNullable<RuntimeSettingsOverride['pacing']>
 type SOAPSettings = NonNullable<ScenarioRuntimeSettingsDraft['soap']>
 
 /** Pacing fields the open-workload scheduler and LLM quota read (pkg/dsl PacingConfig). */
-interface PacingRateStage {
-  duration_seconds?: number
-  target_tps?: number
-  end_tps?: number
-}
-interface PacingQuota {
-  tpm?: number
-  rpm?: number
-  estimated_tokens_per_request?: number
-  burst_tokens?: number
-  default_tokens?: number
-  headroom_ratio?: number
-  adaptive_aimd?: boolean
-}
+type PacingRateStage = ScriptPacingRateStage
+type PacingQuota = QuotaPacingConfig
 type ExtendedPacing = Partial<PacingSettings> & {
   arrival_process?: string
   burstiness?: number
@@ -317,23 +315,6 @@ function inheritOptionLabel(options: ReadonlyArray<{ value: string; label: strin
   const wanted = inherited.trim().toLowerCase()
   return inheritLabel(options.find(option => option.value.toLowerCase() === wanted)?.label ?? inherited)
 }
-
-const PROXY_MODE_OPTIONS: ReadonlyArray<{ value: string; label: string }> = [
-  { value: 'none', label: 'None' },
-  { value: 'system', label: 'System' },
-  { value: 'pac', label: 'PAC script' },
-  { value: 'custom', label: 'Custom' },
-]
-
-/** Auth types a group can choose; "None" (the explicit empty value) is offered apart from these. */
-const AUTH_TYPE_OPTIONS: ReadonlyArray<{ value: string; label: string }> = [
-  { value: 'basic', label: 'Basic' },
-  { value: 'bearer', label: 'Bearer' },
-  { value: 'ntlm', label: 'NTLM' },
-  { value: 'negotiate', label: 'Negotiate (NTLM)' },
-  { value: 'negotiate_any', label: 'Any challenge (Basic, Digest, NTLM, Negotiate)' },
-  { value: 'digest', label: 'Digest' },
-]
 
 /** A typed timeout: 0 (or less) means "no timeout override" to every protocol, so it returns the field to inherited. */
 function timeoutPatchValue(raw: string): number | undefined {
@@ -397,6 +378,7 @@ const SECTION_TAB: Partial<Record<RuntimeSettingsSectionId, RuntimeTabId>> = {
   soap: 'soap',
   java_vuser: 'java_env',
   websocket: 'websocket',
+  kafka: 'kafka',
   jms: 'jms',
   eventhubs: 'eventhubs',
   grpc: 'grpc',
@@ -506,6 +488,15 @@ export default function RuntimeSettingsGroupEditor({
   // The canonical group pill the user clicked and the tab it opened; it stays
   // active while that tab is shown (a tab shared by two groups keeps the pill).
   const [railPin, setRailPin] = useState<{ groupId: CanonicalRuntimeGroupId; tab: RuntimeTabId; sub: HttpSubTabId } | null>(null)
+  // The config paths a clicked pill stood for (search hits, else overridden
+  // paths); once the tab they live on renders, the first one's control takes focus.
+  const [railFocusPaths, setRailFocusPaths] = useState<string[] | null>(null)
+  const editorRootRef = useRef<HTMLDivElement>(null)
+  useEffect(() => {
+    if (!railFocusPaths) return
+    focusRuntimeSettingControl(editorRootRef.current, railFocusPaths)
+    setRailFocusPaths(null)
+  }, [railFocusPaths])
 
   // Derived above the empty-groups early return below, because the catalog hook
   // that depends on them must run on every render (Rules of Hooks).
@@ -1131,7 +1122,7 @@ export default function RuntimeSettingsGroupEditor({
     { id: 'browser_emulation', label: 'Browser Emulation', show: browserEmulationApplicable },
     { id: 'web_http', label: 'Web/HTTP', show: webRuntimeApplicable },
     { id: 'soap', label: 'SOAP', show: soapApplicable },
-    { id: 'java_env', label: 'Java Env', show: javaVuserApplicable },
+    { id: 'java_env', label: 'Java VUser', show: javaVuserApplicable },
     { id: 'websocket', label: PROTOCOL_OVERRIDE_TAB_LABELS.websocket, show: fieldApplicable('websocket') },
     ...RUNTIME_PROTOCOL_OVERRIDE_SECTIONS.map(section => ({ id: section, label: PROTOCOL_OVERRIDE_TAB_LABELS[section], show: protocolSectionApplicable(section) })),
   ]
@@ -1150,7 +1141,7 @@ export default function RuntimeSettingsGroupEditor({
     { root: 'web_runtime', label: 'Web/HTTP', applicable: webRuntimeApplicable },
     { root: 'results', label: 'Results', applicable: fieldApplicable('results') },
     { root: 'soap', label: 'SOAP', applicable: soapApplicable },
-    { root: 'java_vuser', label: 'Java Env', applicable: javaVuserApplicable },
+    { root: 'java_vuser', label: 'Java VUser', applicable: javaVuserApplicable },
     { root: 'websocket', label: 'WebSocket', applicable: fieldApplicable('websocket') },
     ...RUNTIME_PROTOCOL_OVERRIDE_SECTIONS.map(section => ({ root: section as string, label: PROTOCOL_OVERRIDE_TAB_LABELS[section], applicable: protocolSectionApplicable(section) })),
   ]
@@ -1187,6 +1178,20 @@ export default function RuntimeSettingsGroupEditor({
   const railGroupId: CanonicalRuntimeGroupId = railPinActive
     ? railPin.groupId
     : getCanonicalGroupForSection(TAB_SECTION[activeTab], activeTab === 'http_transport' ? HTTP_SUBTAB_TRANSPORT[httpSubTab] : undefined)
+  // Every protocol this mount spans contributes its catalog rows, so a native
+  // protocol override (kafka.topic on a scenario-wide mount) is counted on its
+  // pill and its on-screen label is searchable.
+  const railCatalogFields: CanonicalCatalogFieldRef[] = []
+  for (const protocol of new Set([railProtocol, ...scopeProtocols.map(protocol => normalizeRuntimeProtocol(protocol))])) {
+    for (const field of catalogFieldsForProtocol(protocol, 'scenario')) {
+      if (!railCatalogFields.some(existing => existing.path === field.path)) railCatalogFields.push(field)
+    }
+  }
+  // config.base_url reads as the Author view names it for the script's
+  // protocol (WebSocket URL, gRPC target); a mount spanning protocols that name
+  // it differently uses the catalog's Base URL.
+  const baseUrlLabels = new Set(scopeProtocols.map(protocol => baseUrlFieldLabel(protocol)))
+  const baseUrlLabel = baseUrlLabels.size === 1 ? [...baseUrlLabels][0] : catalogLabel('base_url')
   const railProvenance: Record<string, RuntimeValueProvenance> = {}
   for (const path of listedPaths) railProvenance[path] = groupProvenance
   const selectCanonicalGroup = (groupId: CanonicalRuntimeGroupId, focusPaths: string[]) => {
@@ -1197,6 +1202,7 @@ export default function RuntimeSettingsGroupEditor({
     setRawActiveTab(tab)
     if (tab === 'http_transport') setRawHttpSubTab(sub)
     setRailPin({ groupId, tab, sub })
+    setRailFocusPaths(focusPaths.length > 0 ? focusPaths : null)
   }
 
   // The tab's overridden paths that no control on it shows (sub-editor fields,
@@ -1249,7 +1255,7 @@ export default function RuntimeSettingsGroupEditor({
 
   const applyPanelAvailable = !hideApplyPanel && groups.length > 1
   return (
-    <div className="scenario-subpanel" data-runtime-editor-mode="scenario">
+    <div className="scenario-subpanel" data-runtime-editor-mode="scenario" ref={editorRootRef}>
       <div className="scenario-assignment-header">
         <div>
           <h4>{title || 'Per-group runtime overrides'}</h4>
@@ -1270,7 +1276,7 @@ export default function RuntimeSettingsGroupEditor({
               {groups.map((group, groupIndex) => (
                 <option key={`${group.scriptId}-${groupIndex}`} value={groupIndex}>
                   {groupLabel(group, groupIndex)}
-                  {group.protocol ? ` · ${group.protocol}` : ''}
+                  {group.protocol ? ` · ${formatScriptProtocolLabel(group.protocol)}` : ''}
                 </option>
               ))}
             </select>
@@ -1282,7 +1288,7 @@ export default function RuntimeSettingsGroupEditor({
         <div className="form-hint" role="note" data-testid="runtime-stale-sections-notice">
           <p>
             Settings that no longer apply: {staleSections.map(section => section.label).join(', ')}.
-            {' '}{focusGroup.protocol && !(applicableProtocols && applicableProtocols.length > 0) ? `This group's ${focusGroup.protocol} script` : 'No group in this scope'} does not use them, so they have no effect on its runs.
+            {' '}{focusGroup.protocol && !(applicableProtocols && applicableProtocols.length > 0) ? `This group's ${formatScriptProtocolLabel(focusGroup.protocol)} script` : 'No group in this scope'} does not use them, so they have no effect on its runs.
           </p>
           <button type="button" className="link-button" onClick={removeStaleSections} data-testid="runtime-stale-sections-remove">
             Remove settings that no longer apply
@@ -1297,6 +1303,7 @@ export default function RuntimeSettingsGroupEditor({
         search={railSearch}
         onSearchChange={setRailSearch}
         onSelectGroup={selectCanonicalGroup}
+        catalogFields={railCatalogFields}
         provenance={railProvenance}
       />
 
@@ -1340,7 +1347,7 @@ export default function RuntimeSettingsGroupEditor({
                   return (
                     <tr key={field} className="runtime-override-row not-applicable">
                       <td>{FIELD_LABELS[field]}</td>
-                      <td colSpan={3}><span className="runtime-source-badge muted">Not applicable for {focusGroup.protocol || 'this'} protocol</span></td>
+                      <td colSpan={3}><span className="runtime-source-badge muted">Not applicable for {focusGroup.protocol ? formatScriptProtocolLabel(focusGroup.protocol) : 'this'} protocol</span></td>
                     </tr>
                   )
                 }
@@ -1360,6 +1367,24 @@ export default function RuntimeSettingsGroupEditor({
                   </tr>
                 )
               })}
+              {RUNTIME_PROTOCOL_OVERRIDE_SECTIONS.filter(protocolSectionApplicable).map(section => {
+                const summary = formatProtocolSectionSummary(section, groupOverride, scenarioDefault, scriptDefault)
+                const label = PROTOCOL_OVERRIDE_TAB_LABELS[section]
+                return (
+                  <tr key={section} className="runtime-override-row" data-testid={`runtime-summary-row-${section}`}>
+                    <td>{label}</td>
+                    <td>{summary.value}</td>
+                    <td><span className={`runtime-source-badge source-${summary.source}`}>{summarySourceLabel(summary.source)}</span></td>
+                    <td>
+                      {summary.groupPaths.length > 0 && (
+                        <button type="button" className="link-button" onClick={() => resetPaths(section)} aria-label={`Clear ${label} override`}>
+                          Clear
+                        </button>
+                      )}
+                    </td>
+                  </tr>
+                )
+              })}
             </tbody>
           </table>
         )}
@@ -1372,9 +1397,9 @@ export default function RuntimeSettingsGroupEditor({
                 : 'This protocol has no base URL: its scripts address their own brokers, databases or hosts.'}</p>
             )}
             {(baseURLApplicable || baseURLOverridden) && <div className="scenario-browser-grid">
-              {field('base_url', 'Base URL', (
+              {field('base_url', baseUrlLabel, (
                 <label className="scenario-browser-grid-wide">
-                  <span>Base URL</span>
+                  <span>{baseUrlLabel}</span>
                   <input
                     className="settings-input"
                     type="url"
@@ -1397,9 +1422,9 @@ export default function RuntimeSettingsGroupEditor({
         {activeTab === 'think_time' && (
           <>
             <div className="scenario-browser-grid">
-              {field('think_time.type', 'Distribution', (
+              {field('think_time.type', catalogLabel('think_time.type'), (
                 <label>
-                  <span>Distribution</span>
+                  <span>{catalogLabel('think_time.type')}</span>
                   <select
                     className="settings-input"
                     value={effectiveThink.ignore ? '' : canonicalThinkTimeType(draft.think_time?.type)}
@@ -1419,9 +1444,9 @@ export default function RuntimeSettingsGroupEditor({
                   </select>
                 </label>
               ), false, () => resetPaths(...thinkTimeTypeResetPaths()))}
-              {field('think_time.distribution', 'Random distribution', (
+              {field('think_time.distribution', catalogLabel('think_time.distribution'), (
                 <label>
-                  <span>Random distribution</span>
+                  <span>{catalogLabel('think_time.distribution')}</span>
                   <select
                     className="settings-input"
                     value={overridden('think_time.distribution') ? String(overrideValue('think_time.distribution') ?? '') : ''}
@@ -1434,38 +1459,38 @@ export default function RuntimeSettingsGroupEditor({
                 </label>
               ))}
               {effectiveThink.type === 'random_percentage' && <ThinkTimePercentageInputs value={effectiveThink} disabled={Boolean(effectiveThink.ignore)} onChange={patchThinkTime} />}
-              {thinkTimeUsesMean(effectiveThink.type) && field('think_time.mean_ms', 'Mean (ms)', (
+              {thinkTimeUsesMean(effectiveThink.type) && field('think_time.mean_ms', catalogLabel('think_time.mean_ms'), (
                 <label>
-                  <span>Mean (ms)</span>
+                  <span>{catalogLabel('think_time.mean_ms')}</span>
                   <input className="settings-input" type="number" min={0} value={draft.think_time?.mean_ms ?? ''} disabled={Boolean(effectiveThink.ignore)} onChange={event => patchThinkTime({ mean_ms: event.target.value === '' ? undefined : Number(event.target.value) })} placeholder={inh(inheritedThink.mean_ms)} />
                 </label>
               ))}
-              {thinkTimeUsesStdDeviation(effectiveThink.type) && field('think_time.std_ms', 'Std dev (ms)', (
+              {thinkTimeUsesStdDeviation(effectiveThink.type) && field('think_time.std_ms', catalogLabel('think_time.std_ms'), (
                 <label>
-                  <span>Std dev (ms)</span>
+                  <span>{catalogLabel('think_time.std_ms')}</span>
                   <input className="settings-input" type="number" min={0} value={draft.think_time?.std_ms ?? ''} onChange={event => patchThinkTime({ std_ms: event.target.value === '' ? undefined : Number(event.target.value) })} placeholder={inh(inheritedThink.std_ms)} />
                 </label>
               ))}
               {thinkTimeUsesBounds(effectiveThink.type) && (
                 <>
-                  {field('think_time.min_ms', 'Min (ms)', (
+                  {field('think_time.min_ms', catalogLabel('think_time.min_ms'), (
                     <label>
-                      <span>Min (ms)</span>
+                      <span>{catalogLabel('think_time.min_ms')}</span>
                       <input className="settings-input" type="number" min={0} value={draft.think_time?.min_ms ?? ''} onChange={event => patchThinkTime({ min_ms: event.target.value === '' ? undefined : Number(event.target.value) })} placeholder={inh(inheritedThink.min_ms)} />
                     </label>
                   ))}
-                  {field('think_time.max_ms', 'Max (ms)', (
+                  {field('think_time.max_ms', catalogLabel('think_time.max_ms'), (
                     <label>
-                      <span>Max (ms)</span>
+                      <span>{catalogLabel('think_time.max_ms')}</span>
                       <input className="settings-input" type="number" min={0} value={draft.think_time?.max_ms ?? ''} onChange={event => patchThinkTime({ max_ms: event.target.value === '' ? undefined : Number(event.target.value) })} placeholder={inh(inheritedThink.max_ms)} />
                     </label>
                   ))}
                 </>
               )}
-              {field('think_time.multiplier', 'Multiplier', (
+              {field('think_time.multiplier', catalogLabel('think_time.multiplier'), (
                 <ThinkTimeMultiplierInput
                   draftScope={`${draftScope ?? ''}:${index}:${focusGroup.scriptId}`}
-                  label="Multiplier"
+                  label={catalogLabel('think_time.multiplier')}
                   className="settings-input"
                   value={draft.think_time?.multiplier}
                   fallbackValue=""
@@ -1473,9 +1498,9 @@ export default function RuntimeSettingsGroupEditor({
                   placeholder={inh(normalizeThinkTimeMultiplier(inheritedThink.multiplier))}
                 />
               ))}
-              {field('think_time.limit_ms', 'Limit (ms)', (
+              {field('think_time.limit_ms', catalogLabel('think_time.limit_ms'), (
                 <label>
-                  <span>Limit (ms)</span>
+                  <span>{catalogLabel('think_time.limit_ms')}</span>
                   <input className="settings-input" type="number" min={0} value={draft.think_time?.limit_ms ?? ''} onChange={event => patchThinkTime({ limit_ms: event.target.value === '' ? undefined : Number(event.target.value) })} placeholder={inh(inheritedThink.limit_ms)} />
                 </label>
               ))}
@@ -1499,9 +1524,9 @@ export default function RuntimeSettingsGroupEditor({
             <p>TPS sets the group iteration rate, not HTTP requests per second. Open workloads schedule arrivals; closed workloads share a limiter across VUsers.</p>
             {pacingIsOpenWorkload && <p role="note" data-testid="pacing-open-workload-notice">Open workloads require TPS pacing. Change the workload model in Run Logic to choose a delay or interval mode.</p>}
             <div className="scenario-browser-grid">
-              {field('pacing.type', 'Pacing', (
+              {field('pacing.type', catalogLabel('pacing.type'), (
                 <label>
-                  <span>Pacing</span>
+                  <span>{catalogLabel('pacing.type')}</span>
                   <select
                     className="settings-input"
                     value={pacingType}
@@ -1519,53 +1544,53 @@ export default function RuntimeSettingsGroupEditor({
                   </select>
                 </label>
               ), false, () => resetPaths(...PACING_TYPE_PATHS))}
-              {pacingType === 'fixed_delay' && field('pacing.delay_ms', 'Pacing delay (seconds)', (
+              {pacingType === 'fixed_delay' && field('pacing.delay_ms', catalogLabel('pacing.delay_ms', 'seconds'), (
                 <label>
-                  <span>Pacing delay (seconds)</span>
+                  <span>{catalogLabel('pacing.delay_ms', 'seconds')}</span>
                   <SecondsFromMillisecondsInput className="settings-input" valueMs={draft.pacing?.delay_ms} emptyWhenUndefined onChangeMs={delayMs => patchPacing({ delay_ms: delayMs })} placeholder={formatMillisecondsAsSecondsValue(inheritedPacing.delay_ms)} />
                 </label>
               ))}
               {pacingType === 'random_delay' && (
                 <>
-                  {field('pacing.min_delay_ms', 'Min delay (seconds)', (
+                  {field('pacing.min_delay_ms', catalogLabel('pacing.min_delay_ms', 'seconds'), (
                     <label>
-                      <span>Min delay (seconds)</span>
+                      <span>{catalogLabel('pacing.min_delay_ms', 'seconds')}</span>
                       <SecondsFromMillisecondsInput className="settings-input" valueMs={draft.pacing?.min_delay_ms} emptyWhenUndefined onChangeMs={minDelayMs => patchPacing({ min_delay_ms: minDelayMs })} placeholder={formatMillisecondsAsSecondsValue(inheritedPacing.min_delay_ms)} />
                     </label>
                   ))}
-                  {field('pacing.max_delay_ms', 'Max delay (seconds)', (
+                  {field('pacing.max_delay_ms', catalogLabel('pacing.max_delay_ms', 'seconds'), (
                     <label>
-                      <span>Max delay (seconds)</span>
+                      <span>{catalogLabel('pacing.max_delay_ms', 'seconds')}</span>
                       <SecondsFromMillisecondsInput className="settings-input" valueMs={draft.pacing?.max_delay_ms} emptyWhenUndefined onChangeMs={maxDelayMs => patchPacing({ max_delay_ms: maxDelayMs })} placeholder={formatMillisecondsAsSecondsValue(inheritedPacing.max_delay_ms)} />
                     </label>
                   ))}
                 </>
               )}
-              {pacingType === 'fixed_interval' && field('pacing.interval_ms', 'Pacing interval (seconds)', (
+              {pacingType === 'fixed_interval' && field('pacing.interval_ms', catalogLabel('pacing.interval_ms', 'seconds'), (
                 <label>
-                  <span>Pacing interval (seconds)</span>
+                  <span>{catalogLabel('pacing.interval_ms', 'seconds')}</span>
                   <SecondsFromMillisecondsInput className="settings-input" valueMs={draft.pacing?.interval_ms} emptyWhenUndefined onChangeMs={intervalMs => patchPacing({ interval_ms: intervalMs })} placeholder={formatMillisecondsAsSecondsValue(inheritedPacing.interval_ms)} />
                 </label>
               ))}
               {pacingType === 'random_interval' && (
                 <>
-                  {field('pacing.min_interval_ms', 'Min interval (seconds)', (
+                  {field('pacing.min_interval_ms', catalogLabel('pacing.min_interval_ms', 'seconds'), (
                     <label>
-                      <span>Min interval (seconds)</span>
+                      <span>{catalogLabel('pacing.min_interval_ms', 'seconds')}</span>
                       <SecondsFromMillisecondsInput className="settings-input" valueMs={draft.pacing?.min_interval_ms} emptyWhenUndefined onChangeMs={minIntervalMs => patchPacing({ min_interval_ms: minIntervalMs })} placeholder={formatMillisecondsAsSecondsValue(inheritedPacing.min_interval_ms)} />
                     </label>
                   ))}
-                  {field('pacing.max_interval_ms', 'Max interval (seconds)', (
+                  {field('pacing.max_interval_ms', catalogLabel('pacing.max_interval_ms', 'seconds'), (
                     <label>
-                      <span>Max interval (seconds)</span>
+                      <span>{catalogLabel('pacing.max_interval_ms', 'seconds')}</span>
                       <SecondsFromMillisecondsInput className="settings-input" valueMs={draft.pacing?.max_interval_ms} emptyWhenUndefined onChangeMs={maxIntervalMs => patchPacing({ max_interval_ms: maxIntervalMs })} placeholder={formatMillisecondsAsSecondsValue(inheritedPacing.max_interval_ms)} />
                     </label>
                   ))}
                 </>
               )}
-              {(pacingType === 'tps' || (!pacingType && effectivePacingType === 'tps')) && field('pacing.tps', 'Target TPS', (
+              {(pacingType === 'tps' || (!pacingType && effectivePacingType === 'tps')) && field('pacing.tps', catalogLabel('pacing.tps'), (
                 <label>
-                  <span>Target TPS</span>
+                  <span>{catalogLabel('pacing.tps')}</span>
                   <input className="settings-input" type="number" min={0} value={draft.pacing?.tps ?? ''} onChange={event => patchPacing({ tps: event.target.value === '' ? undefined : Number(event.target.value) })} placeholder={inh(inheritedPacing.tps, '0')} />
                 </label>
               ))}
@@ -1588,12 +1613,12 @@ export default function RuntimeSettingsGroupEditor({
             {pacingIsOpenWorkload && effectivePacingType === 'tps' && (
               <>
                 <div className="scenario-browser-grid">
-                  {field('pacing.arrival_process', 'Arrival process', (
+                  {field('pacing.arrival_process', catalogLabel('pacing.arrival_process'), (
                     <label>
-                      <span>Arrival process</span>
+                      <span>{catalogLabel('pacing.arrival_process')}</span>
                       <select
                         className="settings-input"
-                        aria-label="Arrival process"
+                        aria-label={catalogLabel('pacing.arrival_process')}
                         value={overridden('pacing.arrival_process') ? String(overrideValue('pacing.arrival_process') ?? '').trim().toLowerCase() : ''}
                         onChange={event => {
                           const process = event.target.value
@@ -1611,9 +1636,9 @@ export default function RuntimeSettingsGroupEditor({
                       </select>
                     </label>
                   ))}
-                  {effectiveArrivalProcess === 'gamma' && field('pacing.burstiness', 'Burstiness', (
+                  {effectiveArrivalProcess === 'gamma' && field('pacing.burstiness', catalogLabel('pacing.burstiness'), (
                     <label>
-                      <span>Burstiness</span>
+                      <span>{catalogLabel('pacing.burstiness')}</span>
                       <input
                         className="settings-input"
                         type="number"
@@ -1630,14 +1655,14 @@ export default function RuntimeSettingsGroupEditor({
                       />
                     </label>
                   ))}
-                  {field('pacing.seed', 'Arrival seed', (
+                  {field('pacing.seed', catalogLabel('pacing.seed'), (
                     <label>
-                      <span>Arrival seed</span>
+                      <span>{catalogLabel('pacing.seed')}</span>
                       <input
                         className="settings-input"
                         type="number"
                         step={1}
-                        aria-label="Arrival seed"
+                        aria-label={catalogLabel('pacing.seed')}
                         value={overridden('pacing.seed') ? String(overrideValue('pacing.seed') ?? '') : ''}
                         placeholder={inh(inheritedPacingExt.seed, 'Random each run')}
                         onChange={event => {
@@ -1649,9 +1674,9 @@ export default function RuntimeSettingsGroupEditor({
                     </label>
                   ))}
                 </div>
-                {field('pacing.rate_stages', 'Rate stages', (
-                  <div className="runtime-override-kv-table" role="group" aria-label="Rate stages" data-testid="pacing-rate-stages-editor">
-                    <span>Rate stages</span>
+                {field('pacing.rate_stages', catalogLabel('pacing.rate_stages'), (
+                  <div className="runtime-override-kv-table" role="group" aria-label={catalogLabel('pacing.rate_stages')} data-testid="pacing-rate-stages-editor">
+                    <span>{catalogLabel('pacing.rate_stages')}</span>
                     {(effectivePacing.rate_stages ?? []).map((stage, stageIndex) => (
                       <div key={stageIndex} className="runtime-override-kv-row">
                         <input className="settings-input" type="number" min={1} max={3600} aria-label={`Rate stage ${stageIndex + 1} duration`} placeholder="Duration (s)" value={stage.duration_seconds ?? ''} onChange={event => patchRateStage(stageIndex, { duration_seconds: event.target.value === '' ? undefined : Math.min(3600, Math.max(1, Number(event.target.value) || 1)) })} />
@@ -1691,9 +1716,9 @@ export default function RuntimeSettingsGroupEditor({
                       />
                     </label>
                   )))}
-                  {field('pacing.quota.adaptive_aimd', 'Adaptive AIMD throttling', (
+                  {field('pacing.quota.adaptive_aimd', catalogLabel('pacing.quota.adaptive_aimd'), (
                     <TriStateOverrideSelect
-                      label="Adaptive AIMD throttling"
+                      label={catalogLabel('pacing.quota.adaptive_aimd')}
                       value={boolOverride('pacing.quota.adaptive_aimd')}
                       inheritedValue={triInherited('pacing.quota.adaptive_aimd', Boolean(inheritedPacingExt.quota?.adaptive_aimd), Boolean(effectivePacing.quota?.adaptive_aimd))}
                       onChange={next => editSection('pacing', { quota: { adaptive_aimd: next } })}
@@ -1709,9 +1734,9 @@ export default function RuntimeSettingsGroupEditor({
         {activeTab === 'run_logic' && (
           <>
             <div className="scenario-browser-grid">
-              {field('run_logic.iterations', 'Iterations', (
+              {field('run_logic.iterations', catalogLabel('run_logic.iterations'), (
                 <label>
-                  <span>Iterations</span>
+                  <span>{catalogLabel('run_logic.iterations')}</span>
                   <input
                     className="settings-input"
                     type="number"
@@ -1722,9 +1747,9 @@ export default function RuntimeSettingsGroupEditor({
                   />
                 </label>
               ))}
-              {field('run_logic.auto_transactions', 'Auto-transactions', (
+              {field('run_logic.auto_transactions', catalogLabel('run_logic.auto_transactions'), (
                 <label>
-                  <span>Auto-transactions</span>
+                  <span>{catalogLabel('run_logic.auto_transactions')}</span>
                   <select className="settings-input" value={draft.run_logic?.auto_transactions ?? draft.auto_transactions ?? ''} onChange={event => patchRunLogic({ auto_transactions: event.target.value || undefined })}>
                     <option value="">Inherit</option>
                     <option value="none">None</option>
@@ -1733,9 +1758,9 @@ export default function RuntimeSettingsGroupEditor({
                   </select>
                 </label>
               ))}
-              {field('run_logic.workload_model', 'Workload model', (
+              {field('run_logic.workload_model', catalogLabel('run_logic.workload_model'), (
                 <label>
-                  <span>Workload model</span>
+                  <span>{catalogLabel('run_logic.workload_model')}</span>
                   <select className="settings-input" value={draft.run_logic?.workload_model || ''} onChange={event => setWorkloadModel(event.target.value || undefined)}>
                     <option value="">Inherit</option>
                     <option value="closed">Closed</option>
@@ -1743,9 +1768,9 @@ export default function RuntimeSettingsGroupEditor({
                   </select>
                 </label>
               ))}
-              {pacingIsOpenWorkload && field('run_logic.max_in_flight', 'Maximum in-flight iterations', (
+              {pacingIsOpenWorkload && field('run_logic.max_in_flight', catalogLabel('run_logic.max_in_flight'), (
                 <label>
-                  <span>Maximum in-flight iterations</span>
+                  <span>{catalogLabel('run_logic.max_in_flight')}</span>
                   <input
                     className="settings-input"
                     type="number"
@@ -1756,12 +1781,12 @@ export default function RuntimeSettingsGroupEditor({
                   />
                 </label>
               ))}
-              {field('run_logic.termination_mode', 'Termination mode', (
+              {field('run_logic.termination_mode', catalogLabel('run_logic.termination_mode'), (
                 <label>
-                  <span>Termination mode</span>
+                  <span>{catalogLabel('run_logic.termination_mode')}</span>
                   <select
                     className="settings-input"
-                    aria-label="Termination mode"
+                    aria-label={catalogLabel('run_logic.termination_mode')}
                     value={overridden('run_logic.termination_mode') ? String(overrideValue('run_logic.termination_mode') ?? '') : ''}
                     onChange={event => patchRunLogic({ termination_mode: (event.target.value || undefined) as RunLogicSettings['termination_mode'] })}
                   >
@@ -1770,9 +1795,9 @@ export default function RuntimeSettingsGroupEditor({
                   </select>
                 </label>
               ))}
-              {field('run_logic.block_scheduling', 'Block scheduling', (
+              {field('run_logic.block_scheduling', catalogLabel('run_logic.block_scheduling'), (
                 <div data-testid="run-logic-block-scheduling-preserved">
-                  <span>Block scheduling</span>
+                  <span>{catalogLabel('run_logic.block_scheduling')}</span>
                   <p className="import-setting-value">{String(effectiveAt('run_logic.block_scheduling') || 'sequential')}</p>
                   <p className="form-hint">Preserved from the script&apos;s source. It does not change execution order: run logic blocks set the order.</p>
                   {javaVuserApplicable && String(effectiveAt('run_logic.block_scheduling') || 'sequential') !== 'sequential' && (
@@ -1783,21 +1808,21 @@ export default function RuntimeSettingsGroupEditor({
                   )}
                 </div>
               ))}
-              {field('run_logic.global_iterations', 'Global iterations', (
+              {field('run_logic.global_iterations', catalogLabel('run_logic.global_iterations'), (
                 <label>
-                  <span>Global iterations</span>
+                  <span>{catalogLabel('run_logic.global_iterations')}</span>
                   <input className="settings-input" type="number" min={0} value={draft.run_logic?.global_iterations ?? ''} onChange={event => patchRunLogic({ global_iterations: event.target.value === '' ? undefined : Number(event.target.value) })} placeholder={inh(inheritedRunLogic.global_iterations)} />
                 </label>
               ))}
-              {field('run_logic.max_transactions', 'Max transactions', (
+              {field('run_logic.max_transactions', catalogLabel('run_logic.max_transactions'), (
                 <label>
-                  <span>Max transactions</span>
+                  <span>{catalogLabel('run_logic.max_transactions')}</span>
                   <input className="settings-input" type="number" min={0} value={draft.run_logic?.max_transactions ?? ''} onChange={event => patchRunLogic({ max_transactions: event.target.value === '' ? undefined : Number(event.target.value) })} placeholder={inh(inheritedRunLogic.max_transactions)} />
                 </label>
               ))}
-              {field('run_logic.action_sequence', 'Action sequence', (
+              {field('run_logic.action_sequence', catalogLabel('run_logic.action_sequence'), (
                 <div data-testid="run-logic-action-sequence-preserved">
-                  <span>Action sequence</span>
+                  <span>{catalogLabel('run_logic.action_sequence')}</span>
                   <p className="import-setting-value">{(effectiveAt('run_logic.action_sequence') as string[] | undefined)?.join(', ') || 'Not set'}</p>
                   <p className="form-hint">
                     Preserved from the script&apos;s source. It does not change execution order.
@@ -1808,12 +1833,12 @@ export default function RuntimeSettingsGroupEditor({
             </div>
             {effectiveRunLogic.termination_mode === 'iterations' && (
               <p className="form-hint" data-testid="run-logic-termination-iterations-hint">
-                Iteration termination needs positive per-VUser iterations, the closed workload model, and no global iterations or max transactions.
+                Iteration termination needs positive per-VUser iterations, the closed workload model, and no global iterations or max transactions. This group's VUsers stop after their iterations; the run itself ends by the scenario's own termination setting.
               </p>
             )}
-            {field('run_logic.blocks', 'Run logic blocks', (
+            {field('run_logic.blocks', catalogLabel('run_logic.blocks'), (
               <div className="runtime-override-kv-table" data-testid="run-logic-blocks-summary">
-                <span>Run logic blocks</span>
+                <span>{catalogLabel('run_logic.blocks')}</span>
                 {(effectiveRunLogic.blocks ?? []).length === 0
                   ? <p className="form-hint">No run logic blocks; iterations follow the action sequence.</p>
                   : (
@@ -1835,18 +1860,18 @@ export default function RuntimeSettingsGroupEditor({
             {fieldApplicable('results') && exchangeCaptureApplicable && <MessageDetailFields value={draft.results?.message_detail ?? inheritedOverride?.results?.message_detail} onChange={value => (value === undefined ? resetPaths('results.message_detail') : commit(setOverrideField(overrides[index], 'results.message_detail', value)))} />}
             {fieldApplicable('results') && <PropertyAnalyticsFields value={draft.results?.property_analytics ?? inheritedOverride?.results?.property_analytics} onChange={value => (value === undefined ? resetPaths('results.property_analytics') : commit(setOverrideField(overrides[index], 'results.property_analytics', value)))} />}
             <div className="scenario-browser-grid">
-              {field('error_handling.continue_on_error', 'Continue on error', (
+              {field('error_handling.continue_on_error', catalogLabel('error_handling.continue_on_error'), (
                 <TriStateOverrideSelect
-                  label="Continue on error"
+                  label={catalogLabel('error_handling.continue_on_error')}
                   value={boolOverride('error_handling.continue_on_error')}
                   // Inside a scenario continue-on-error is on unless a layer disables it.
                   inheritedValue={triInherited('error_handling.continue_on_error', explicitInheritedContinueOnError ?? true, effectiveError.continue_on_error ?? true)}
                   onChange={next => (next === undefined ? resetPaths('error_handling.continue_on_error') : patchErrorHandling({ continue_on_error: next }))}
                 />
               ))}
-              {field('error_handling.fail_transaction_on_error_message', 'Fail transaction on error message', (
+              {field('error_handling.fail_transaction_on_error_message', catalogLabel('error_handling.fail_transaction_on_error_message'), (
                 <TriStateOverrideSelect
-                  label="Fail transaction on error message"
+                  label={catalogLabel('error_handling.fail_transaction_on_error_message')}
                   value={boolOverride('error_handling.fail_transaction_on_error_message')}
                   inheritedValue={triInherited('error_handling.fail_transaction_on_error_message', Boolean(inheritedError.fail_transaction_on_error_message), Boolean(effectiveError.fail_transaction_on_error_message))}
                   onChange={next => patchErrorHandling({ fail_transaction_on_error_message: next })}
@@ -1860,9 +1885,9 @@ export default function RuntimeSettingsGroupEditor({
               </label>
             </div>
             <div className="scenario-browser-grid">
-              {field('log.level', 'Log level', (
+              {field('log.level', catalogLabel('log.level'), (
                 <label>
-                  <span>Log level</span>
+                  <span>{catalogLabel('log.level')}</span>
                   <select className="settings-input" value={draft.log?.level ?? draft.log_level ?? ''} onChange={event => patchLog({ level: event.target.value || undefined })}>
                     <option value="">Inherit</option>
                     <option value="disabled">Disabled</option>
@@ -1871,9 +1896,9 @@ export default function RuntimeSettingsGroupEditor({
                   </select>
                 </label>
               ))}
-              {field('error_handling.max_retries', 'Max retries', (
+              {field('error_handling.max_retries', catalogLabel('error_handling.max_retries'), (
                 <label>
-                  <span>Max retries</span>
+                  <span>{catalogLabel('error_handling.max_retries')}</span>
                   <input
                     className="settings-input"
                     type="number"
@@ -1884,9 +1909,9 @@ export default function RuntimeSettingsGroupEditor({
                   />
                 </label>
               ))}
-              {field('error_handling.retry_delay_ms', 'Retry delay (ms)', (
+              {field('error_handling.retry_delay_ms', catalogLabel('error_handling.retry_delay_ms'), (
                 <label>
-                  <span>Retry delay (ms)</span>
+                  <span>{catalogLabel('error_handling.retry_delay_ms')}</span>
                   <input
                     className="settings-input"
                     type="number"
@@ -1897,9 +1922,9 @@ export default function RuntimeSettingsGroupEditor({
                   />
                 </label>
               ))}
-              {field('error_handling.retry_backoff', 'Retry backoff', (
+              {field('error_handling.retry_backoff', catalogLabel('error_handling.retry_backoff'), (
                 <label>
-                  <span>Retry backoff</span>
+                  <span>{catalogLabel('error_handling.retry_backoff')}</span>
                   <select
                     className="settings-input"
                     value={draft.retry_backoff || ''}
@@ -1910,17 +1935,17 @@ export default function RuntimeSettingsGroupEditor({
                   </select>
                 </label>
               ))}
-              {field('error_handling.honor_retry_after', 'Honor Retry-After', (
+              {field('error_handling.honor_retry_after', catalogLabel('error_handling.honor_retry_after'), (
                 <TriStateOverrideSelect
-                  label="Honor Retry-After"
+                  label={catalogLabel('error_handling.honor_retry_after')}
                   value={boolOverride('error_handling.honor_retry_after')}
                   inheritedValue={triInherited('error_handling.honor_retry_after', Boolean(inheritedError.honor_retry_after), Boolean(effectiveError.honor_retry_after))}
                   onChange={next => patchErrorHandling({ honor_retry_after: next })}
                 />
               ))}
-              {field('error_handling.retry_after_max_ms', 'Retry-After cap (ms)', (
+              {field('error_handling.retry_after_max_ms', catalogLabel('error_handling.retry_after_max_ms'), (
                 <label>
-                  <span>Retry-After cap (ms)</span>
+                  <span>{catalogLabel('error_handling.retry_after_max_ms')}</span>
                   <input
                     className="settings-input"
                     type="number"
@@ -1931,9 +1956,9 @@ export default function RuntimeSettingsGroupEditor({
                   />
                 </label>
               ))}
-              {field('error_handling.retry_on', 'Retry on', (
-                <fieldset className="runtime-override-checkbox-row" aria-label="Retry on">
-                  <legend>Retry on</legend>
+              {field('error_handling.retry_on', catalogLabel('error_handling.retry_on'), (
+                <fieldset className="runtime-override-checkbox-row" aria-label={catalogLabel('error_handling.retry_on')}>
+                  <legend>{catalogLabel('error_handling.retry_on')}</legend>
                   <label>
                     <input
                       type="checkbox"
@@ -1966,9 +1991,9 @@ export default function RuntimeSettingsGroupEditor({
                   </p>
                 </fieldset>
               ), true)}
-              {field('log.max_response_bytes', 'Max logged response (bytes)', (
+              {field('log.max_response_bytes', catalogLabel('log.max_response_bytes'), (
                 <label>
-                  <span>Max logged response (bytes)</span>
+                  <span>{catalogLabel('log.max_response_bytes')}</span>
                   <input
                     className="settings-input"
                     type="number"
@@ -2068,11 +2093,11 @@ export default function RuntimeSettingsGroupEditor({
               )}
               {httpSubTab === 'request_defaults' && (
                 <div className="scenario-browser-grid" aria-label="Trace context overrides">
-                  {field('http.traceparent', 'Trace context override', (
-                    <TriStateOverrideSelect label="Trace context override" value={boolOverride('http.traceparent')} inheritedValue={triInherited('http.traceparent', inheritedHttp.traceparent !== false, effectiveHttp.traceparent !== false)} enabledLabel="Generate / propagate" disabledLabel="Disabled" onChange={next => patchHttp({ traceparent: next })} />
+                  {field('http.traceparent', catalogLabel('http.traceparent'), (
+                    <TriStateOverrideSelect label={catalogLabel('http.traceparent')} value={boolOverride('http.traceparent')} inheritedValue={triInherited('http.traceparent', inheritedHttp.traceparent !== false, effectiveHttp.traceparent !== false)} enabledLabel="Generate / propagate" disabledLabel="Disabled" onChange={next => patchHttp({ traceparent: next })} />
                   ))}
-                  {field('http.traceparent_sampled', 'Trace sampling override', (
-                    <TriStateOverrideSelect label="Trace sampling override" value={boolOverride('http.traceparent_sampled')} inheritedValue={triInherited('http.traceparent_sampled', inheritedHttp.traceparent_sampled !== false, effectiveHttp.traceparent_sampled !== false)} enabledLabel="Sampled" disabledLabel="Not sampled" onChange={next => patchHttp({ traceparent_sampled: next })} />
+                  {field('http.traceparent_sampled', catalogLabel('http.traceparent_sampled'), (
+                    <TriStateOverrideSelect label={catalogLabel('http.traceparent_sampled')} value={boolOverride('http.traceparent_sampled')} inheritedValue={triInherited('http.traceparent_sampled', inheritedHttp.traceparent_sampled !== false, effectiveHttp.traceparent_sampled !== false)} enabledLabel="Sampled" disabledLabel="Not sampled" onChange={next => patchHttp({ traceparent_sampled: next })} />
                   ))}
                 </div>
               )}
@@ -2090,15 +2115,15 @@ export default function RuntimeSettingsGroupEditor({
                   value={httpSettingsValue}
                 />
                 <div className="scenario-browser-grid" aria-label="Cookie jar and cache overrides">
-                  {field('http.cookies_enabled', 'Cookie jar override', (
-                    <TriStateOverrideSelect label="Cookie jar override" value={boolOverride('http.cookies_enabled')} inheritedValue={triInherited('http.cookies_enabled', inheritedHttp.cookies_enabled !== false, effectiveHttp.cookies_enabled !== false)} onChange={next => patchHttp({ cookies_enabled: next })} />
+                  {field('http.cookies_enabled', catalogLabel('http.cookies_enabled'), (
+                    <TriStateOverrideSelect label={catalogLabel('http.cookies_enabled')} value={boolOverride('http.cookies_enabled')} inheritedValue={triInherited('http.cookies_enabled', inheritedHttp.cookies_enabled !== false, effectiveHttp.cookies_enabled !== false)} onChange={next => patchHttp({ cookies_enabled: next })} />
                   ))}
-                  {field('http.clear_cookies_per_iteration', 'Clear learned cookies override', (
-                    <TriStateOverrideSelect label="Clear learned cookies override" value={boolOverride('http.clear_cookies_per_iteration')} inheritedValue={triInherited('http.clear_cookies_per_iteration', Boolean(inheritedHttp.clear_cookies_per_iteration), Boolean(effectiveHttp.clear_cookies_per_iteration))} disabled={Boolean(effectiveBrowserEmulation.cache?.new_user_each_iteration)} onChange={next => patchHttp({ clear_cookies_per_iteration: next })} />
+                  {field('http.clear_cookies_per_iteration', catalogLabel('http.clear_cookies_per_iteration'), (
+                    <TriStateOverrideSelect label={catalogLabel('http.clear_cookies_per_iteration')} value={boolOverride('http.clear_cookies_per_iteration')} inheritedValue={triInherited('http.clear_cookies_per_iteration', Boolean(inheritedHttp.clear_cookies_per_iteration), Boolean(effectiveHttp.clear_cookies_per_iteration))} disabled={Boolean(effectiveBrowserEmulation.cache?.new_user_each_iteration)} onChange={next => patchHttp({ clear_cookies_per_iteration: next })} />
                   ))}
-                  {field('http.cache_enabled', 'HTTP cache override', (
+                  {field('http.cache_enabled', catalogLabel('http.cache_enabled'), (
                     <TriStateOverrideSelect
-                      label="HTTP cache override"
+                      label={catalogLabel('http.cache_enabled')}
                       value={boolOverride('browser_emulation.cache.simulate_cache') ?? boolOverride('http.cache_enabled')}
                       inheritedValue={triInherited([...HTTP_CACHE_PATHS], Boolean(inheritedBrowserEmulation.cache?.simulate_cache ?? inheritedHttp.cache_enabled), Boolean(effectiveBrowserEmulation.cache?.simulate_cache ?? effectiveHttp.cache_enabled))}
                       onChange={next => (next === undefined ? resetPaths(...HTTP_CACHE_PATHS) : patchHTTPSettings({ cache_enabled: next }))}
@@ -2113,19 +2138,19 @@ export default function RuntimeSettingsGroupEditor({
                 <div className="scenario-browser-grid">
                   <HTTPReplayPolicyFields section="timeouts" value={draft.http} inherited={inheritedHttp} onChange={patchHttp} />
                   <p className="form-hint full-width">Timeouts are at least 1 ms; clearing a timeout (or entering 0) returns it to the inherited value.</p>
-                  {field('http.connect_timeout_ms', 'Connect timeout (ms)', <label><span>Connect timeout (ms)</span><input className="settings-input" type="number" min={1} step={1} value={draft.http?.connect_timeout_ms || ''} onChange={event => patchHttp({ connect_timeout_ms: timeoutPatchValue(event.target.value) })} placeholder={overridden('http.connect_timeout_ms') && !draft.http?.connect_timeout_ms ? 'Engine default' : inh(inheritedHttp.connect_timeout_ms)} /></label>)}
-                  {field('http.request_timeout_ms', 'Request timeout (ms)', <label><span>Request timeout (ms)</span><input className="settings-input" type="number" min={1} step={1} value={draft.http?.request_timeout_ms || ''} onChange={event => patchHttp({ request_timeout_ms: timeoutPatchValue(event.target.value) })} placeholder={overridden('http.request_timeout_ms') && !draft.http?.request_timeout_ms ? 'Engine default' : inh(inheritedHttp.request_timeout_ms)} /></label>)}
-                  {field('http.tls_timeout_ms', 'TLS handshake timeout (ms)', <label><span>TLS handshake timeout (ms)</span><input className="settings-input" type="number" min={1} step={1} value={draft.http?.tls_timeout_ms || ''} onChange={event => patchHttp({ tls_timeout_ms: timeoutPatchValue(event.target.value) })} placeholder={overridden('http.tls_timeout_ms') && !draft.http?.tls_timeout_ms ? 'Engine default' : inh(inheritedHttp.tls_timeout_ms)} /></label>)}
-                  {field('http.idle_timeout_ms', 'Idle timeout (ms)', <label><span>Idle timeout (ms)</span><input className="settings-input" type="number" min={1} step={1} value={draft.http?.idle_timeout_ms || ''} onChange={event => patchHttp({ idle_timeout_ms: timeoutPatchValue(event.target.value) })} placeholder={overridden('http.idle_timeout_ms') && !draft.http?.idle_timeout_ms ? 'Engine default' : inh(inheritedHttp.idle_timeout_ms)} /></label>)}
+                  {field('http.connect_timeout_ms', catalogLabel('http.connect_timeout_ms'), <label><span>{catalogLabel('http.connect_timeout_ms')}</span><input className="settings-input" type="number" min={1} step={1} value={draft.http?.connect_timeout_ms || ''} onChange={event => patchHttp({ connect_timeout_ms: timeoutPatchValue(event.target.value) })} placeholder={overridden('http.connect_timeout_ms') && !draft.http?.connect_timeout_ms ? 'Engine default' : inh(inheritedHttp.connect_timeout_ms)} /></label>)}
+                  {field('http.request_timeout_ms', catalogLabel('http.request_timeout_ms'), <label><span>{catalogLabel('http.request_timeout_ms')}</span><input className="settings-input" type="number" min={1} step={1} value={draft.http?.request_timeout_ms || ''} onChange={event => patchHttp({ request_timeout_ms: timeoutPatchValue(event.target.value) })} placeholder={overridden('http.request_timeout_ms') && !draft.http?.request_timeout_ms ? 'Engine default' : inh(inheritedHttp.request_timeout_ms)} /></label>)}
+                  {field('http.tls_timeout_ms', catalogLabel('http.tls_timeout_ms'), <label><span>{catalogLabel('http.tls_timeout_ms')}</span><input className="settings-input" type="number" min={1} step={1} value={draft.http?.tls_timeout_ms || ''} onChange={event => patchHttp({ tls_timeout_ms: timeoutPatchValue(event.target.value) })} placeholder={overridden('http.tls_timeout_ms') && !draft.http?.tls_timeout_ms ? 'Engine default' : inh(inheritedHttp.tls_timeout_ms)} /></label>)}
+                  {field('http.idle_timeout_ms', catalogLabel('http.idle_timeout_ms'), <label><span>{catalogLabel('http.idle_timeout_ms')}</span><input className="settings-input" type="number" min={1} step={1} value={draft.http?.idle_timeout_ms || ''} onChange={event => patchHttp({ idle_timeout_ms: timeoutPatchValue(event.target.value) })} placeholder={overridden('http.idle_timeout_ms') && !draft.http?.idle_timeout_ms ? 'Engine default' : inh(inheritedHttp.idle_timeout_ms)} /></label>)}
                 </div>
               )}
 
               {httpSubTab === 'connection' && (
                 <div className="scenario-browser-grid">
                   <HTTPReplayPolicyFields section="connection" value={draft.http} inherited={inheritedHttp} onChange={patchHttp} />
-                  {field('http.version', 'HTTP version', (
+                  {field('http.version', catalogLabel('http.version'), (
                     <label>
-                      <span>HTTP version</span>
+                      <span>{catalogLabel('http.version')}</span>
                       <select className="settings-input" value={overridden('http.version') && !draft.http?.version ? EXPLICIT_EMPTY_OPTION : draft.http?.version || ''} onChange={event => (event.target.value === EXPLICIT_EMPTY_OPTION ? commit(setOverrideField(overrides[index], 'http.version', '')) : patchHttp({ version: event.target.value || undefined }))}>
                         <option value="">{inheritLabel(inheritedHttp.version ? formatHTTPVersion(inheritedHttp.version) : undefined)}</option>
                         <option value={EXPLICIT_EMPTY_OPTION}>{HTTP_VERSION_OPTIONS[0].label}</option>
@@ -2143,11 +2168,11 @@ export default function RuntimeSettingsGroupEditor({
                   <HTTPQUICSettingsFields value={draft.http?.quic} inherited={inheritedHttp.quic}
                     disabledReason={quicPanelDisabledReason(effectiveHttp, effectiveWebRuntimeForHTTP3)}
                     onChange={patch => patchQuic(patch as Record<string, unknown>)} />
-                  {field('http.max_conns_per_host', 'Max connections / host', <label><span>Max connections / host</span><input className="settings-input" type="number" min={0} value={draft.http?.max_conns_per_host ?? ''} onChange={event => patchHttp({ max_conns_per_host: event.target.value === '' ? undefined : Number(event.target.value) })} placeholder={inh(inheritedHttp.max_conns_per_host)} /></label>)}
-                  {field('http.max_idle_conns', 'Max idle connections', <label><span>Max idle connections</span><input className="settings-input" type="number" min={0} value={draft.http?.max_idle_conns ?? ''} onChange={event => patchHttp({ max_idle_conns: event.target.value === '' ? undefined : Number(event.target.value) })} placeholder={inh(inheritedHttp.max_idle_conns)} /></label>)}
-                  {field('http.max_redirects', 'Max redirects', <label><span>Max redirects</span><input className="settings-input" type="number" min={0} value={draft.http?.max_redirects ?? ''} onChange={event => patchHttp({ max_redirects: event.target.value === '' ? undefined : Number(event.target.value) })} placeholder={inh(inheritedHttp.max_redirects)} /></label>)}
-                  {field('http.keep_alive', 'Keep-alive', (
-                    <TriStateOverrideSelect label="Keep-alive" value={boolOverride('http.keep_alive')} inheritedValue={triInherited('http.keep_alive', inheritedHttp.keep_alive !== false, effectiveHttp.keep_alive !== false)} onChange={next => patchHttp({ keep_alive: next })} />
+                  {field('http.max_conns_per_host', catalogLabel('http.max_conns_per_host'), <label><span>{catalogLabel('http.max_conns_per_host')}</span><input className="settings-input" type="number" min={0} value={draft.http?.max_conns_per_host ?? ''} onChange={event => patchHttp({ max_conns_per_host: event.target.value === '' ? undefined : Number(event.target.value) })} placeholder={inh(inheritedHttp.max_conns_per_host)} /></label>)}
+                  {field('http.max_idle_conns', catalogLabel('http.max_idle_conns'), <label><span>{catalogLabel('http.max_idle_conns')}</span><input className="settings-input" type="number" min={0} value={draft.http?.max_idle_conns ?? ''} onChange={event => patchHttp({ max_idle_conns: event.target.value === '' ? undefined : Number(event.target.value) })} placeholder={inh(inheritedHttp.max_idle_conns)} /></label>)}
+                  {field('http.max_redirects', catalogLabel('http.max_redirects'), <label><span>{catalogLabel('http.max_redirects')}</span><input className="settings-input" type="number" min={0} value={draft.http?.max_redirects ?? ''} onChange={event => patchHttp({ max_redirects: event.target.value === '' ? undefined : Number(event.target.value) })} placeholder={inh(inheritedHttp.max_redirects)} /></label>)}
+                  {field('http.keep_alive', catalogLabel('http.keep_alive'), (
+                    <TriStateOverrideSelect label={catalogLabel('http.keep_alive')} value={boolOverride('http.keep_alive')} inheritedValue={triInherited('http.keep_alive', inheritedHttp.keep_alive !== false, effectiveHttp.keep_alive !== false)} onChange={next => patchHttp({ keep_alive: next })} />
                   ))}
                   <details className="http-advanced-options">
                     <summary>Advanced connection guidance</summary>
@@ -2163,18 +2188,18 @@ export default function RuntimeSettingsGroupEditor({
               {httpSubTab === 'tls' && (
                 <>
                   <div className="scenario-browser-grid">
-                    {field('http.tls.min_version', 'TLS min version', (
+                    {field('http.tls.min_version', catalogLabel('http.tls.min_version'), (
                       <label>
-                        <span>TLS min version</span>
+                        <span>{catalogLabel('http.tls.min_version')}</span>
                         <select className="settings-input" value={draft.http?.tls?.min_version || ''} onChange={event => patchTls({ min_version: event.target.value || undefined })}>
                           <option value="">{inheritOptionLabel(TLS_VERSION_OPTIONS, inheritedHttp.tls?.min_version)}</option>
                           {TLS_VERSION_OPTIONS.map(option => <option key={option.value} value={option.value}>{option.label}</option>)}
                         </select>
                       </label>
                     ))}
-                    {field('http.tls.max_version', 'TLS max version', (
+                    {field('http.tls.max_version', catalogLabel('http.tls.max_version'), (
                       <label>
-                        <span>TLS max version</span>
+                        <span>{catalogLabel('http.tls.max_version')}</span>
                         <select className="settings-input" value={overridden('http.tls.max_version') ? String(overrideValue('http.tls.max_version') ?? '') : ''} onChange={event => patchTls({ max_version: event.target.value || undefined })}>
                           <option value="">{inheritOptionLabel(TLS_VERSION_OPTIONS, inheritedHttp.tls?.max_version)}</option>
                           {TLS_VERSION_OPTIONS.map(option => <option key={option.value} value={option.value}>{option.label}</option>)}
@@ -2182,11 +2207,11 @@ export default function RuntimeSettingsGroupEditor({
                       </label>
                     ))}
                     {tlsMaxVersionWarning && <p className="http3-policy-issue" role="alert" data-testid="tls-max-version-http3-warning">{tlsMaxVersionWarning}</p>}
-                    {field('http.tls.client_cert_file', 'Client cert file', <label><span>Client cert file</span><input className="settings-input" type="text" value={draft.http?.tls?.client_cert_file || ''} onChange={event => patchTls({ client_cert_file: event.target.value || undefined })} placeholder={inh(inheritedHttp.tls?.client_cert_file)} /></label>)}
-                    {field('http.tls.client_key_file', 'Client key file', <label><span>Client key file</span><input className="settings-input" type="text" value={draft.http?.tls?.client_key_file || ''} onChange={event => patchTls({ client_key_file: event.target.value || undefined })} placeholder={inh(inheritedHttp.tls?.client_key_file)} /></label>)}
-                    {field('http.tls.ca_cert_file', 'CA cert file', <label><span>CA cert file</span><input className="settings-input" type="text" value={draft.http?.tls?.ca_cert_file || ''} onChange={event => patchTls({ ca_cert_file: event.target.value || undefined })} placeholder={inh(inheritedHttp.tls?.ca_cert_file)} /></label>)}
-                    {field('http.tls.insecure_skip_verify', 'Skip TLS verification', (
-                      <TriStateOverrideSelect label="Skip TLS verification" value={boolOverride('http.tls.insecure_skip_verify')} inheritedValue={triInherited('http.tls.insecure_skip_verify', Boolean(inheritedHttp.tls?.insecure_skip_verify), Boolean(effectiveHttp.tls?.insecure_skip_verify))} onChange={next => patchTls({ insecure_skip_verify: next })} />
+                    {field('http.tls.client_cert_file', catalogLabel('http.tls.client_cert_file'), <label><span>{catalogLabel('http.tls.client_cert_file')}</span><input className="settings-input" type="text" value={draft.http?.tls?.client_cert_file || ''} onChange={event => patchTls({ client_cert_file: event.target.value || undefined })} placeholder={inh(inheritedHttp.tls?.client_cert_file)} /></label>)}
+                    {field('http.tls.client_key_file', catalogLabel('http.tls.client_key_file'), <label><span>{catalogLabel('http.tls.client_key_file')}</span><input className="settings-input" type="text" value={draft.http?.tls?.client_key_file || ''} onChange={event => patchTls({ client_key_file: event.target.value || undefined })} placeholder={inh(inheritedHttp.tls?.client_key_file)} /></label>)}
+                    {field('http.tls.ca_cert_file', catalogLabel('http.tls.ca_cert_file'), <label><span>{catalogLabel('http.tls.ca_cert_file')}</span><input className="settings-input" type="text" value={draft.http?.tls?.ca_cert_file || ''} onChange={event => patchTls({ ca_cert_file: event.target.value || undefined })} placeholder={inh(inheritedHttp.tls?.ca_cert_file)} /></label>)}
+                    {field('http.tls.insecure_skip_verify', catalogLabel('http.tls.insecure_skip_verify'), (
+                      <TriStateOverrideSelect label={catalogLabel('http.tls.insecure_skip_verify')} value={boolOverride('http.tls.insecure_skip_verify')} inheritedValue={triInherited('http.tls.insecure_skip_verify', Boolean(inheritedHttp.tls?.insecure_skip_verify), Boolean(effectiveHttp.tls?.insecure_skip_verify))} onChange={next => patchTls({ insecure_skip_verify: next })} />
                     ))}
                   </div>
                   <p className="form-hint">Skipping TLS verification does not validate the server certificate (test environments only).</p>
@@ -2195,23 +2220,23 @@ export default function RuntimeSettingsGroupEditor({
 
               {httpSubTab === 'proxy' && (
                 <div className="scenario-browser-grid">
-                  {field('http.proxy_mode', 'Proxy mode', <label>
-                    <span>Proxy mode</span>
+                  {field('http.proxy_mode', catalogLabel('http.proxy_mode'), <label>
+                    <span>{catalogLabel('http.proxy_mode')}</span>
                     <select className="settings-input" value={draft.http?.proxy_mode || ''} onChange={event => patchHttp({ proxy_mode: event.target.value || undefined })}>
                       <option value="">{inheritOptionLabel(PROXY_MODE_OPTIONS, inheritedHttp.proxy_mode)}</option>
                       {PROXY_MODE_OPTIONS.map(option => <option key={option.value} value={option.value}>{option.label}</option>)}
                     </select>
                   </label>)}
-                  {field('http.proxy.pac_url', 'PAC URL', <label><span>PAC URL</span><input className="settings-input" value={draft.http?.proxy?.pac_url || ''} onChange={event => patchProxy({ pac_url: event.target.value || undefined })} placeholder={inh(inheritedHttp.proxy?.pac_url)} /></label>)}
-                  {field('http.proxy.url', 'Proxy URL', <label><span>Proxy URL</span><input className="settings-input" type="text" value={draft.http?.proxy?.url || ''} onChange={event => patchProxy({ url: event.target.value || undefined })} placeholder={inh(inheritedHttp.proxy?.url, 'http://proxy:8080')} /></label>)}
-                  {field('http.proxy.username', 'Proxy username', (
-                    <MaskedTextOverrideInput label="Proxy username" value={stringOverride('http.proxy.username')} inheritPlaceholder={inh(inheritedHttp.proxy?.username)} onChange={next => patchProxy({ username: next })} />
+                  {field('http.proxy.pac_url', catalogLabel('http.proxy.pac_url'), <label><span>{catalogLabel('http.proxy.pac_url')}</span><input className="settings-input" value={draft.http?.proxy?.pac_url || ''} onChange={event => patchProxy({ pac_url: event.target.value || undefined })} placeholder={inh(inheritedHttp.proxy?.pac_url)} /></label>)}
+                  {field('http.proxy.url', catalogLabel('http.proxy.url'), <label><span>{catalogLabel('http.proxy.url')}</span><input className="settings-input" type="text" value={draft.http?.proxy?.url || ''} onChange={event => patchProxy({ url: event.target.value || undefined })} placeholder={inh(inheritedHttp.proxy?.url, 'http://proxy:8080')} /></label>)}
+                  {field('http.proxy.username', catalogLabel('http.proxy.username'), (
+                    <MaskedTextOverrideInput label={catalogLabel('http.proxy.username')} value={stringOverride('http.proxy.username')} inheritPlaceholder={inh(inheritedHttp.proxy?.username)} onChange={next => patchProxy({ username: next })} />
                   ))}
-                  {field('http.proxy.password', 'Proxy password', (
-                    <SecretOverrideInput label="Proxy password" value={stringOverride('http.proxy.password')} inheritsValue={Boolean(inheritedHttp.proxy?.password)} onChange={next => patchProxy({ password: next })} />
+                  {field('http.proxy.password', catalogLabel('http.proxy.password'), (
+                    <SecretOverrideInput label={catalogLabel('http.proxy.password')} value={stringOverride('http.proxy.password')} inheritsValue={Boolean(inheritedHttp.proxy?.password)} onChange={next => patchProxy({ password: next })} />
                   ))}
-                  {field('http.proxy.no_proxy', 'No-proxy hosts', <label>
-                    <span>No-proxy hosts</span>
+                  {field('http.proxy.no_proxy', catalogLabel('http.proxy.no_proxy'), <label>
+                    <span>{catalogLabel('http.proxy.no_proxy')}</span>
                     <input className="settings-input" type="text" value={draft.http?.proxy?.no_proxy?.join(', ') || ''} onChange={event => {
                       const hosts = event.target.value.split(',').map(value => value.trim()).filter(Boolean)
                       patchProxy({ no_proxy: hosts.length ? hosts : undefined })
@@ -2222,25 +2247,25 @@ export default function RuntimeSettingsGroupEditor({
 
               {httpSubTab === 'authentication' && (
                 <div className="scenario-browser-grid">
-                  {field('http.auth.type', 'Auth type', <label>
-                    <span>Auth type</span>
+                  {field('http.auth.type', catalogLabel('http.auth.type'), <label>
+                    <span>{catalogLabel('http.auth.type')}</span>
                     <select className="settings-input" value={overridden('http.auth.type') && !draft.http?.auth?.type ? EXPLICIT_EMPTY_OPTION : draft.http?.auth?.type || ''} onChange={event => (event.target.value === EXPLICIT_EMPTY_OPTION ? commit(setOverrideField(overrides[index], 'http.auth.type', '')) : patchAuth({ type: event.target.value || undefined }))}>
                       <option value="">{inheritOptionLabel(AUTH_TYPE_OPTIONS, inheritedHttp.auth?.type)}</option>
                       <option value={EXPLICIT_EMPTY_OPTION}>None</option>
                       {AUTH_TYPE_OPTIONS.map(option => <option key={option.value} value={option.value}>{option.label}</option>)}
                     </select>
                   </label>)}
-                  {field('http.auth.username', 'Auth username', (
-                    <MaskedTextOverrideInput label="Auth username" value={stringOverride('http.auth.username')} inheritPlaceholder={inh(inheritedHttp.auth?.username)} onChange={next => patchAuth({ username: next })} />
+                  {field('http.auth.username', catalogLabel('http.auth.username'), (
+                    <MaskedTextOverrideInput label={catalogLabel('http.auth.username')} value={stringOverride('http.auth.username')} inheritPlaceholder={inh(inheritedHttp.auth?.username)} onChange={next => patchAuth({ username: next })} />
                   ))}
-                  {field('http.auth.password', 'Auth password', (
-                    <SecretOverrideInput label="Auth password" value={stringOverride('http.auth.password')} inheritsValue={Boolean(inheritedHttp.auth?.password)} onChange={next => patchAuth({ password: next })} />
+                  {field('http.auth.password', catalogLabel('http.auth.password'), (
+                    <SecretOverrideInput label={catalogLabel('http.auth.password')} value={stringOverride('http.auth.password')} inheritsValue={Boolean(inheritedHttp.auth?.password)} onChange={next => patchAuth({ password: next })} />
                   ))}
-                  {field('http.auth.token', 'Auth token', (
-                    <SecretOverrideInput label="Auth token" value={stringOverride('http.auth.token')} inheritsValue={Boolean(inheritedHttp.auth?.token)} onChange={next => patchAuth({ token: next })} />
+                  {field('http.auth.token', catalogLabel('http.auth.token'), (
+                    <SecretOverrideInput label={catalogLabel('http.auth.token')} value={stringOverride('http.auth.token')} inheritsValue={Boolean(inheritedHttp.auth?.token)} onChange={next => patchAuth({ token: next })} />
                   ))}
-                  {field('http.auth.domain', 'Auth domain', <label><span>Auth domain</span><input className="settings-input" type="text" value={String(overrideValue('http.auth.domain') ?? '')} onChange={event => patchAuth({ domain: event.target.value || undefined })} placeholder={inh(inheritedHttp.auth?.domain, 'NTLM / Negotiate domain')} /></label>)}
-                  {field('http.auth.hosts', 'Send credentials only to hosts', (
+                  {field('http.auth.domain', catalogLabel('http.auth.domain'), <label><span>{catalogLabel('http.auth.domain')}</span><input className="settings-input" type="text" value={String(overrideValue('http.auth.domain') ?? '')} onChange={event => patchAuth({ domain: event.target.value || undefined })} placeholder={inh(inheritedHttp.auth?.domain, 'NTLM / Negotiate domain')} /></label>)}
+                  {field('http.auth.hosts', catalogLabel('http.auth.hosts'), (
                     <AuthHostsField
                       hosts={effectiveHttp.auth?.hosts}
                       // Clearing the list over inherited hosts sends credentials to every host.
@@ -2253,9 +2278,9 @@ export default function RuntimeSettingsGroupEditor({
               {httpSubTab === 'browser_emulation' && browserApplicable && (
                 <>
                   <div className="scenario-browser-grid">
-                    {field('browser.device_profile', 'Device profile', (
+                    {field('browser.device_profile', catalogLabel('browser.device_profile'), (
                     <label>
-                      <span>Device profile</span>
+                      <span>{catalogLabel('browser.device_profile')}</span>
                       <select className="settings-input" value={draft.browser_config?.device_profile ?? draft.browser?.device_profile ?? ''} onChange={event => patchBrowserConfig({ device_profile: event.target.value || undefined })}>
                         <option value="">Inherit</option>
                         <option value="desktop_1080p">desktop_1080p</option>
@@ -2267,9 +2292,9 @@ export default function RuntimeSettingsGroupEditor({
                       </select>
                     </label>
                     ))}
-                    {field('browser.orientation', 'Orientation', (
+                    {field('browser.orientation', catalogLabel('browser.orientation'), (
                     <label>
-                      <span>Orientation</span>
+                      <span>{catalogLabel('browser.orientation')}</span>
                       <select className="settings-input" value={draft.browser_config?.orientation ?? draft.browser?.orientation ?? ''} onChange={event => patchBrowserConfig({ orientation: event.target.value || undefined })}>
                         <option value="">Inherit</option>
                         <option value="portrait">Portrait</option>
@@ -2277,9 +2302,9 @@ export default function RuntimeSettingsGroupEditor({
                       </select>
                     </label>
                     ))}
-                    {field('browser.headless', 'Headless', (
+                    {field('browser.headless', catalogLabel('browser.headless'), (
                     <label>
-                      <span>Headless</span>
+                      <span>{catalogLabel('browser.headless')}</span>
                       <select className="settings-input" value={browserBoolValue(draft.browser_config?.headless, draft.browser?.headless)} onChange={event => patchBrowserConfig({ headless: event.target.value === '' ? undefined : event.target.value === 'true' })}>
                         <option value="">Inherit</option>
                         <option value="true">Headless</option>
@@ -2287,9 +2312,9 @@ export default function RuntimeSettingsGroupEditor({
                       </select>
                     </label>
                     ))}
-                    {field('browser.touch_mode', 'Touch mode', (
+                    {field('browser.touch_mode', catalogLabel('browser.touch_mode'), (
                     <label>
-                      <span>Touch mode</span>
+                      <span>{catalogLabel('browser.touch_mode')}</span>
                       <select className="settings-input" value={browserBoolValue(draft.browser_config?.touch_mode, draft.browser?.touch_mode)} onChange={event => patchBrowserConfig({ touch_mode: event.target.value === '' ? undefined : event.target.value === 'true' })}>
                         <option value="">Inherit</option>
                         <option value="true">Enabled</option>
@@ -2297,9 +2322,9 @@ export default function RuntimeSettingsGroupEditor({
                       </select>
                     </label>
                     ))}
-                    {field('browser.engine', 'Browser engine', (
+                    {field('browser.engine', catalogLabel('browser.engine'), (
                     <label>
-                      <span>Browser engine</span>
+                      <span>{catalogLabel('browser.engine')}</span>
                       <select className="settings-input" value={draft.browser_config?.engine || ''} onChange={event => patchBrowserConfig({ engine: event.target.value || undefined })}>
                         <option value="">Inherit</option>
                         <option value="chromium">Chromium</option>
@@ -2311,15 +2336,15 @@ export default function RuntimeSettingsGroupEditor({
                       </select>
                     </label>
                     ))}
-                    {field('browser.user_agent', 'Browser user agent', <label><span>Browser user agent</span><input className="settings-input" type="text" value={draft.browser_config?.user_agent || ''} onChange={event => patchBrowserConfig({ user_agent: event.target.value || undefined })} placeholder={inh(inheritedBrowser.user_agent)} /></label>)}
-                    {field('browser.slow_mo_ms', 'Slow-mo (ms)', <label><span>Slow-mo (ms)</span><input className="settings-input" type="number" min={0} value={draft.browser_config?.slow_mo_ms ?? ''} onChange={event => patchBrowserConfig({ slow_mo_ms: event.target.value === '' ? undefined : Number(event.target.value) })} placeholder={inh(inheritedBrowser.slow_mo_ms)} /></label>)}
-                    {field('browser.system_language', 'Emulated system language', <label><span>Emulated system language</span><input className="settings-input" value={draft.browser_config?.system_language || ''} onChange={event => patchBrowserConfig({system_language: event.target.value || undefined})} placeholder={inh(inheritedBrowser.system_language)} /></label>)}
+                    {field('browser.user_agent', catalogLabel('browser.user_agent'), <label><span>{catalogLabel('browser.user_agent')}</span><input className="settings-input" type="text" value={draft.browser_config?.user_agent || ''} onChange={event => patchBrowserConfig({ user_agent: event.target.value || undefined })} placeholder={inh(inheritedBrowser.user_agent)} /></label>)}
+                    {field('browser.slow_mo_ms', catalogLabel('browser.slow_mo_ms'), <label><span>{catalogLabel('browser.slow_mo_ms')}</span><input className="settings-input" type="number" min={0} value={draft.browser_config?.slow_mo_ms ?? ''} onChange={event => patchBrowserConfig({ slow_mo_ms: event.target.value === '' ? undefined : Number(event.target.value) })} placeholder={inh(inheritedBrowser.slow_mo_ms)} /></label>)}
+                    {field('browser.system_language', catalogLabel('browser.system_language'), <label><span>{catalogLabel('browser.system_language')}</span><input className="settings-input" value={draft.browser_config?.system_language || ''} onChange={event => patchBrowserConfig({system_language: event.target.value || undefined})} placeholder={inh(inheritedBrowser.system_language)} /></label>)}
                     {(['available_screen_width', 'available_screen_height'] as const).map(leaf => field(`browser.${leaf}`, leaf === 'available_screen_width' ? 'Available screen width' : 'Available screen height', <label><span>{leaf === 'available_screen_width' ? 'Available screen width' : 'Available screen height'}</span><input className="settings-input" type="number" min={0} max={8192} value={draft.browser_config?.[leaf] ?? ''} onChange={event => patchBrowserConfig({ [leaf]: event.target.value === '' ? undefined : Number(event.target.value) })} placeholder={inh(inheritedBrowser[leaf])} /></label>))}
-                    {field('browser.viewport.width', 'Viewport width', <label><span>Viewport width</span><input className="settings-input" type="number" min={0} value={draft.browser_config?.viewport?.width ?? ''} onChange={event => patchBrowserConfig({ viewport: { width: event.target.value === '' ? undefined : Number(event.target.value) } })} placeholder={inh(inheritedBrowser.viewport?.width)} /></label>)}
-                    {field('browser.viewport.height', 'Viewport height', <label><span>Viewport height</span><input className="settings-input" type="number" min={0} value={draft.browser_config?.viewport?.height ?? ''} onChange={event => patchBrowserConfig({ viewport: { height: event.target.value === '' ? undefined : Number(event.target.value) } })} placeholder={inh(inheritedBrowser.viewport?.height)} /></label>)}
-                    {field('browser.capture_screenshots', 'Capture screenshots', (
+                    {field('browser.viewport.width', catalogLabel('browser.viewport.width'), <label><span>{catalogLabel('browser.viewport.width')}</span><input className="settings-input" type="number" min={0} value={draft.browser_config?.viewport?.width ?? ''} onChange={event => patchBrowserConfig({ viewport: { width: event.target.value === '' ? undefined : Number(event.target.value) } })} placeholder={inh(inheritedBrowser.viewport?.width)} /></label>)}
+                    {field('browser.viewport.height', catalogLabel('browser.viewport.height'), <label><span>{catalogLabel('browser.viewport.height')}</span><input className="settings-input" type="number" min={0} value={draft.browser_config?.viewport?.height ?? ''} onChange={event => patchBrowserConfig({ viewport: { height: event.target.value === '' ? undefined : Number(event.target.value) } })} placeholder={inh(inheritedBrowser.viewport?.height)} /></label>)}
+                    {field('browser.capture_screenshots', catalogLabel('browser.capture_screenshots'), (
                     <label>
-                      <span>Capture screenshots</span>
+                      <span>{catalogLabel('browser.capture_screenshots')}</span>
                       <select className="settings-input" value={draft.browser_config?.capture_screenshots || ''} onChange={event => patchBrowserConfig({ capture_screenshots: event.target.value || undefined })}>
                         <option value="">{inheritedBrowser.capture_screenshots ? `Inherit (${inheritedBrowser.capture_screenshots})` : 'Inherit'}</option>
                         <option value="off">Off</option>
@@ -2328,9 +2353,9 @@ export default function RuntimeSettingsGroupEditor({
                       </select>
                     </label>
                     ))}
-                    {field('browser.download_resources', 'Download resources', (
+                    {field('browser.download_resources', catalogLabel('browser.download_resources'), (
                     <label>
-                      <span>Download resources</span>
+                      <span>{catalogLabel('browser.download_resources')}</span>
                       <select className="settings-input" value={draft.browser_config?.download_resources || ''} onChange={event => patchBrowserConfig({ download_resources: event.target.value || undefined })}>
                         <option value="">{inheritedBrowser.download_resources ? `Inherit (${inheritedBrowser.download_resources})` : 'Inherit'}</option>
                         <option value="none">HTML only</option>
@@ -2339,9 +2364,9 @@ export default function RuntimeSettingsGroupEditor({
                       </select>
                     </label>
                     ))}
-                    {field('browser.quic', 'HTTP/3 (QUIC)', (
+                    {field('browser.quic', catalogLabel('browser.quic'), (
                     <label>
-                      <span>HTTP/3 (QUIC)</span>
+                      <span>{catalogLabel('browser.quic')}</span>
                       <select className="settings-input" value={draft.browser_config?.quic || ''} onChange={event => patchBrowserConfig({ quic: event.target.value === 'auto' || event.target.value === 'off' ? event.target.value : undefined })}>
                         <option value="">{inheritedBrowser.quic === 'off' ? 'Inherit (off)' : 'Inherit (browser default)'}</option>
                         <option value="auto">Browser default</option>
@@ -2409,13 +2434,13 @@ export default function RuntimeSettingsGroupEditor({
               </div>
             )}
             <div className="scenario-browser-grid">
-              {field('browser_emulation.mode', 'Browser emulation mode', (
+              {field('browser_emulation.mode', catalogLabel('browser_emulation.mode'), (
               <label>
                 <span>Mode</span>
                 <select
                   className="settings-input"
                   value={modeOverriddenEmpty ? ENGINE_DEFAULT_MODE_OPTION : draft.browser_emulation?.mode ?? ''}
-                  aria-label="Browser emulation mode"
+                  aria-label={catalogLabel('browser_emulation.mode')}
                   onChange={event => {
                     const mode = event.target.value
                     if (mode === ENGINE_DEFAULT_MODE_OPTION) {
@@ -2464,14 +2489,14 @@ export default function RuntimeSettingsGroupEditor({
                 </select>
               </label>
               ))}
-              {field('browser_emulation.browser_type', 'Browser type', (
+              {field('browser_emulation.browser_type', catalogLabel('browser_emulation.browser_type'), (
               <label>
                 <span>Browser</span>
                 <select
                   className="settings-input"
                   value={effectiveBrowserEmulation.browser_type || ''}
                   disabled={effectiveBrowserEmulation.mode === 'custom'}
-                  aria-label="Browser type"
+                  aria-label={catalogLabel('browser_emulation.browser_type')}
                   onChange={event => patchBrowserEmulation(event.target.value
                     // A new browser starts from its own latest version and default
                     // platform: the previous browser's may not exist for it.
@@ -2488,14 +2513,14 @@ export default function RuntimeSettingsGroupEditor({
                 </select>
               </label>
               ))}
-              {field('browser_emulation.browser_version', 'Browser version', (
+              {field('browser_emulation.browser_version', catalogLabel('browser_emulation.browser_version'), (
               <label>
                 <span>Version</span>
                 <select
                   className="settings-input"
                   value={effectiveBrowserEmulation.browser_version || ''}
                   disabled={effectiveBrowserEmulation.mode === 'custom' || !effectiveBrowserEmulation.browser_type}
-                  aria-label="Browser version"
+                  aria-label={catalogLabel('browser_emulation.browser_version')}
                   onChange={event => patchBrowserIdentityLeaf('browser_version', event.target.value)}
                 >
                   <option value="">Latest</option>
@@ -2508,14 +2533,14 @@ export default function RuntimeSettingsGroupEditor({
                 </select>
               </label>
               ))}
-              {field('browser_emulation.platform', 'Browser platform', (
+              {field('browser_emulation.platform', catalogLabel('browser_emulation.platform'), (
               <label>
                 <span>Platform</span>
                 <select
                   className="settings-input"
                   value={effectiveBrowserEmulation.platform || ''}
                   disabled={effectiveBrowserEmulation.mode === 'custom' || !effectiveBrowserEmulation.browser_type}
-                  aria-label="Browser platform"
+                  aria-label={catalogLabel('browser_emulation.platform')}
                   onChange={event => patchBrowserIdentityLeaf('platform', event.target.value)}
                 >
                   <option value="">Browser default</option>
@@ -2533,13 +2558,13 @@ export default function RuntimeSettingsGroupEditor({
                 </select>
               </label>
               ))}
-              {field('browser_emulation.language', 'Browser language', (
+              {field('browser_emulation.language', catalogLabel('browser_emulation.language'), (
               <label>
                 <span>Language</span>
                 <select
                   className="settings-input"
                   value={effectiveBrowserEmulation.language || ''}
-                  aria-label="Browser language"
+                  aria-label={catalogLabel('browser_emulation.language')}
                   onChange={event => patchBrowserEmulation({ language: event.target.value || emptyBrowserEmulationChoice('language') })}
                 >
                   <option value="">Engine default</option>
@@ -2549,15 +2574,15 @@ export default function RuntimeSettingsGroupEditor({
                 </select>
               </label>
               ))}
-              {field('browser_emulation.custom_user_agent', 'Custom User-Agent', (
+              {field('browser_emulation.custom_user_agent', catalogLabel('browser_emulation.custom_user_agent'), (
               <label className="scenario-browser-grid-wide">
-                <span>Custom User-Agent</span>
+                <span>{catalogLabel('browser_emulation.custom_user_agent')}</span>
                 <input
                   className="settings-input"
                   value={effectiveBrowserEmulation.custom_user_agent || ''}
                   disabled={effectiveBrowserEmulation.mode !== 'custom'}
                   placeholder={customUserAgentOverridden ? undefined : inh(inheritedBrowserEmulation.custom_user_agent)}
-                  aria-label="Custom User-Agent"
+                  aria-label={catalogLabel('browser_emulation.custom_user_agent')}
                   onChange={event => {
                     // Clearing the field inherits a lower layer's custom User-Agent
                     // again rather than overriding it to an empty one custom mode rejects.
@@ -2615,9 +2640,9 @@ export default function RuntimeSettingsGroupEditor({
               </label>
             </div>
             <div className="scenario-browser-grid">
-              {field('browser_emulation.cache.clear_cache_for_new_user', 'Clear cache for a new user', (
+              {field('browser_emulation.cache.clear_cache_for_new_user', catalogLabel('browser_emulation.cache.clear_cache_for_new_user'), (
                 <TriStateOverrideSelect
-                  label="Clear cache for a new user"
+                  label={catalogLabel('browser_emulation.cache.clear_cache_for_new_user')}
                   value={boolOverride('browser_emulation.cache.clear_cache_for_new_user')}
                   // Unset clears the cache for a new user (dsl BrowserCacheSimulationConfig).
                   inheritedValue={triInherited('browser_emulation.cache.clear_cache_for_new_user', inheritedBrowserEmulation.cache?.clear_cache_for_new_user ?? true, effectiveBrowserEmulation.cache?.clear_cache_for_new_user ?? true)}
@@ -2656,7 +2681,7 @@ export default function RuntimeSettingsGroupEditor({
           <>
             {draft.java_vuser && (
               <div className="runtime-override-active-banner">
-                <span>Overriding the script's Java Env settings for this group.</span>
+                <span>Overriding the script's Java VUser settings for this group.</span>
                 <button type="button" className="link-button" onClick={() => clearField('java_vuser')}>
                   Clear override
                 </button>
@@ -2691,7 +2716,7 @@ export default function RuntimeSettingsGroupEditor({
       </div>
 
       {/* The callback interval keeps its compact row beside the tabs (the run settings dialog edits it there); the WebSocket tab holds the whole section. */}
-      {fieldApplicable('websocket') && activeTab !== 'websocket' && <label className="runtime-apply-row"><span>WebSocket callback interval (ms)</span><input className="settings-input" type="number" min={0} max={60000} value={draft.websocket?.callback_interval_ms ?? ''} placeholder={String(inheritedOverride?.websocket?.callback_interval_ms ?? 500)} onChange={event => editSection('websocket', { callback_interval_ms: event.target.value === '' ? undefined : Number(event.target.value) })} /></label>}
+      {fieldApplicable('websocket') && activeTab !== 'websocket' && <label className="runtime-apply-row"><span>{catalogLabel('websocket.callback_interval_ms')}</span><input className="settings-input" type="number" min={0} max={60000} value={draft.websocket?.callback_interval_ms ?? ''} placeholder={String(inheritedOverride?.websocket?.callback_interval_ms ?? runtimeConfigField('config.websocket.callback_interval_ms')?.default ?? '')} onChange={event => editSection('websocket', { callback_interval_ms: event.target.value === '' ? undefined : Number(event.target.value) })} /></label>}
       {applyPanelAvailable && (
       <div className="runtime-apply-row">
         <button type="button" className="btn btn-sm btn-secondary" onClick={() => setApplyOpen(open => !open)} disabled={groups.length < 2}>

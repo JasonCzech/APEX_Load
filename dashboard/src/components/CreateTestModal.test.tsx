@@ -152,14 +152,14 @@ describe('CreateTestModal', () => {
         ?.querySelector(selector) as T | undefined
 
     await clickRuntimeTab('Iteration Pacing')
-    const pacingSelect = controlByLabel<HTMLSelectElement>('Pacing', 'select')
+    const pacingSelect = controlByLabel<HTMLSelectElement>('Pacing mode', 'select')
     expect(pacingSelect).toBeTruthy()
     if (!pacingSelect) return
     await act(async () => {
       pacingSelect.value = 'fixed_delay'
       pacingSelect.dispatchEvent(new Event('change', { bubbles: true }))
     })
-    const delayInput = controlByLabel<HTMLInputElement>('Pacing delay (seconds)', 'input')
+    const delayInput = controlByLabel<HTMLInputElement>('Post-iteration delay (seconds)', 'input')
     expect(delayInput).toBeTruthy()
     if (!delayInput) return
     await act(async () => {
@@ -167,14 +167,14 @@ describe('CreateTestModal', () => {
     })
 
     await clickRuntimeTab('Think Time')
-    const distributionSelect = controlByLabel<HTMLSelectElement>('Distribution', 'select')
+    const distributionSelect = controlByLabel<HTMLSelectElement>('Think time mode', 'select')
     expect(distributionSelect).toBeTruthy()
     if (!distributionSelect) return
     await act(async () => {
       distributionSelect.value = 'fixed'
       distributionSelect.dispatchEvent(new Event('change', { bubbles: true }))
     })
-    const thinkTimeInput = controlByLabel<HTMLInputElement>('Mean (ms)', 'input')
+    const thinkTimeInput = controlByLabel<HTMLInputElement>('Mean delay (ms)', 'input')
     expect(thinkTimeInput).toBeTruthy()
     if (!thinkTimeInput) return
     await act(async () => {
@@ -182,7 +182,7 @@ describe('CreateTestModal', () => {
     })
 
     await clickRuntimeTab('Error Handling')
-    const continueOnErrorSelect = container.querySelector('select[aria-label="Continue on error"]') as HTMLSelectElement | null
+    const continueOnErrorSelect = container.querySelector('select[aria-label="Continue iteration on action error"]') as HTMLSelectElement | null
     const snapshotOnErrorCheckbox = Array.from(container.querySelectorAll('input')).find(
       input => input.getAttribute('type') === 'checkbox' && input.parentElement?.textContent?.includes('Snapshot on error'),
     ) as HTMLInputElement | undefined
@@ -248,7 +248,7 @@ describe('CreateTestModal', () => {
     expect(drawer).toBeTruthy()
     const tab = Array.from(drawer.querySelectorAll('button[role="tab"]')).find(button => button.textContent?.trim() === 'Iteration Pacing') as HTMLButtonElement
     await act(async () => { tab.click() })
-    const pacing = Array.from(drawer.querySelectorAll('label')).find(label => label.textContent?.includes('Pacing'))?.querySelector('select') as HTMLSelectElement
+    const pacing = Array.from(drawer.querySelectorAll('label')).find(label => label.textContent?.includes('Pacing mode'))?.querySelector('select') as HTMLSelectElement
     await act(async () => { pacing.value = 'fixed_delay'; pacing.dispatchEvent(new Event('change', { bubbles: true })) })
     await act(async () => { (Array.from(drawer.querySelectorAll('button')).find(button => button.textContent === 'Apply to group') as HTMLButtonElement).click() })
     expect(document.querySelector('[data-testid="create-test-group-runtime-dialog"]')).toBeNull()
@@ -289,7 +289,7 @@ describe('CreateTestModal', () => {
       await act(async () => { button!.click() })
     }
     async function editPacing(drawer: HTMLElement) {
-      const pacing = Array.from(drawer.querySelectorAll('label')).find(label => label.textContent?.includes('Pacing'))?.querySelector('select') as HTMLSelectElement
+      const pacing = Array.from(drawer.querySelectorAll('label')).find(label => label.textContent?.includes('Pacing mode'))?.querySelector('select') as HTMLSelectElement
       await act(async () => { pacing.value = 'fixed_delay'; pacing.dispatchEvent(new Event('change', { bubbles: true })) })
     }
     async function applyAndSubmit(drawer: HTMLElement): Promise<GroupPayload> {
@@ -314,7 +314,7 @@ describe('CreateTestModal', () => {
 
     it('resets the iteration alongside another drawer edit and keeps the other override', async () => {
       const drawer = await openDrawer()
-      await clickIn(drawer, 'Clear Iterations override')
+      await clickIn(drawer, 'Clear Iterations per VUser override')
       await clickIn(drawer, 'Iteration Pacing')
       await editPacing(drawer)
       const group = await applyAndSubmit(drawer)
@@ -327,8 +327,8 @@ describe('CreateTestModal', () => {
 
     it('clears the whole row when every override is reset', async () => {
       const drawer = await openDrawer()
-      await clickIn(drawer, 'Clear Iterations override')
-      await clickIn(drawer, 'Clear Log level override')
+      await clickIn(drawer, 'Clear Iterations per VUser override')
+      await clickIn(drawer, 'Clear VUser log level override')
       const group = await applyAndSubmit(drawer)
       expect(group.runtime_settings).toBeUndefined()
       expect(group.iterations).toBeUndefined()

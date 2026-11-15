@@ -32,7 +32,9 @@ import {
   effectiveRuntimeFieldValue,
 } from './groupRuntimeSettingsModel'
 import { normalizeRuntimeProtocol } from './runtime-settings/canonicalRuntimeTaxonomy'
+import { formatScriptProtocolLabel } from './scriptEditorRuntimeSettingsModel'
 import { PROTOCOL_OVERRIDE_TAB_LABELS } from './runtime-settings/protocolOverrideFieldSpecs'
+import { editorRuntimeFieldLabel } from './runtime-settings/effectiveRuntimeSummaryModel'
 import {
   formatRuntimeDispositionLabel,
   summarizeImportedRuntimeDispositions,
@@ -52,16 +54,18 @@ interface Props {
   returnFocusSelector?: string
 }
 
+// As in the group editor's summary, a row that stands for one setting carries
+// that setting's catalog label; a row for a section names the section.
 const FIELD_SUMMARY_LABELS: Record<(typeof COMMAND_CENTER_PATCH_FIELD_KEYS)[number], string> = {
   results: 'Diagnostics',
-  iterations: 'Iterations',
+  iterations: editorRuntimeFieldLabel('run_logic.iterations'),
   pacing: 'Pacing',
   think_time: 'Think time',
   error_handling: 'Error handling',
   browser: 'Browser device',
-  log_level: 'Log level',
-  auto_transactions: 'Auto-transactions',
-  base_url: 'Base URL',
+  log_level: editorRuntimeFieldLabel('log.level'),
+  auto_transactions: editorRuntimeFieldLabel('run_logic.auto_transactions'),
+  base_url: editorRuntimeFieldLabel('base_url'),
   log: 'Logging',
   run_logic: 'Run logic',
   http: 'HTTP transport',
@@ -69,7 +73,7 @@ const FIELD_SUMMARY_LABELS: Record<(typeof COMMAND_CENTER_PATCH_FIELD_KEYS)[numb
   web_runtime: 'Web runtime',
   browser_config: 'Browser config',
   browser_emulation: 'Browser emulation',
-  java_vuser: 'Java Env',
+  java_vuser: 'Java VUser',
   soap: 'SOAP',
   kafka: PROTOCOL_OVERRIDE_TAB_LABELS.kafka,
   jms: PROTOCOL_OVERRIDE_TAB_LABELS.jms,
@@ -531,7 +535,7 @@ export default function GroupRuntimeSettingsDialog({ testId, groupName, onClose,
             <h2 id={titleId} className="panel-title">Runtime Settings — {groupName}</h2>
             <p className="editor-dialog-subtitle">
               {view?.script_name ? `${view.script_name} · ` : ''}
-              {view?.protocol ? `${view.protocol} · ` : ''}
+              {view?.protocol ? `${formatScriptProtocolLabel(view.protocol)} · ` : ''}
               {view ? `run ${view.ref_key || view.test_id}` : 'Loading run details…'}
             </p>
           </div>

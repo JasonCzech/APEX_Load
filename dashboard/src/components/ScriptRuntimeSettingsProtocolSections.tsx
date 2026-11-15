@@ -1,4 +1,5 @@
 import { type RunLogicBlock, type ScriptDefinition } from '../types/scripts'
+import { runtimeConfigFieldDisplayLabel } from '../types/generated/runtimeConfigCatalog'
 import { useState } from 'react'
 import { RuntimeSectionIcon } from './RuntimeSectionIcon'
 import SecondsFromMillisecondsInput from './SecondsFromMillisecondsInput'
@@ -98,7 +99,7 @@ export function SoapRuntimeSection({ script, sectionIsActive, onSelectSection, o
             <h5>Envelope</h5>
             <div className="form-grid">
               <label>
-                <span>SOAP version</span>
+                <span>{runtimeConfigFieldDisplayLabel('config.soap.version')}</span>
                 <select value={script.config.soap?.version || '1.1'} onChange={e => updateField('config.soap', {
                   ...(script.config.soap || {}),
                   version: e.target.value,
@@ -115,7 +116,7 @@ export function SoapRuntimeSection({ script, sectionIsActive, onSelectSection, o
               <div className="runtime-checkbox-list">
                 <label className="checkbox-label">
                   <input type="checkbox" checked={Boolean(script.config.soap?.fault_handling?.fail_on_fault)} onChange={e => updateField('config.soap.fault_handling.fail_on_fault', e.target.checked)} />
-                  <span>Fail on SOAP Fault</span>
+                  <span>{runtimeConfigFieldDisplayLabel('config.soap.fault_handling.fail_on_fault')}</span>
                 </label>
               </div>
             </div>
@@ -165,15 +166,15 @@ export function SoapRuntimeSection({ script, sectionIsActive, onSelectSection, o
             <h5>WS-Security UsernameToken</h5>
             <div className="form-grid">
               <label>
-                <span>Username</span>
+                <span>{runtimeConfigFieldDisplayLabel('config.soap.ws_security.username_token.username')}</span>
                 <input value={token?.username || ''} onChange={e => updateTokenField('username', e.target.value)} placeholder="service-user" />
               </label>
               <label>
-                <span>Password</span>
-                <input aria-label="WS-Security password" type="text" autoComplete="off" spellCheck={false} value={token?.password || ''} onChange={e => updateTokenField('password', e.target.value)} placeholder="{{secret.SOAP_WSSE_PASSWORD}}" />
+                <span>{runtimeConfigFieldDisplayLabel('config.soap.ws_security.username_token.password')}</span>
+                <input aria-label={runtimeConfigFieldDisplayLabel('config.soap.ws_security.username_token.password')} type="text" autoComplete="off" spellCheck={false} value={token?.password || ''} onChange={e => updateTokenField('password', e.target.value)} placeholder="{{secret.SOAP_WSSE_PASSWORD}}" />
               </label>
               <label>
-                <span>Password type</span>
+                <span>{runtimeConfigFieldDisplayLabel('config.soap.ws_security.username_token.password_type')}</span>
                 <select value={token?.password_type || 'text'} onChange={e => updateTokenField('password_type', e.target.value)}>
                   <option value="text">text</option>
                   <option value="digest">digest</option>
@@ -182,11 +183,11 @@ export function SoapRuntimeSection({ script, sectionIsActive, onSelectSection, o
               <div className="runtime-checkbox-list">
                 <label className="checkbox-label">
                   <input type="checkbox" checked={token?.nonce || false} onChange={e => updateTokenField('nonce', e.target.checked)} />
-                  <span>Include nonce</span>
+                  <span>{runtimeConfigFieldDisplayLabel('config.soap.ws_security.username_token.nonce')}</span>
                 </label>
                 <label className="checkbox-label">
                   <input type="checkbox" checked={token?.created || false} onChange={e => updateTokenField('created', e.target.checked)} />
-                  <span>Include created timestamp</span>
+                  <span>{runtimeConfigFieldDisplayLabel('config.soap.ws_security.username_token.created')}</span>
                 </label>
               </div>
             </div>
@@ -207,7 +208,7 @@ export function SoapRuntimeSection({ script, sectionIsActive, onSelectSection, o
               </div>
               {timestamp !== undefined && (
                 <label>
-                  <span>Timestamp TTL (seconds)</span>
+                  <span>{runtimeConfigFieldDisplayLabel('config.soap.ws_security.timestamp.ttl_seconds')}</span>
                   <input
                     type="number"
                     min="1"
@@ -387,7 +388,7 @@ export function WebRuntimeCompatibilitySection({ script, sectionIsActive, onSele
             </div>
             <div className="form-grid">
               <label>
-                <span>Mode</span>
+                <span>{runtimeConfigFieldDisplayLabel('config.web_runtime.download_filters.mode')}</span>
                 <select value={script.config.web_runtime?.download_filters?.mode || 'none'}
                   onChange={e => updateField('config.web_runtime', {
                     ...script.config.web_runtime,
@@ -429,7 +430,7 @@ export function WebRuntimeCompatibilitySection({ script, sectionIsActive, onSele
             <h5>Network Emulation</h5>
             <div className="form-grid">
               <label>
-                <span>Mode</span>
+                <span>{runtimeConfigFieldDisplayLabel('config.web_runtime.network_simulation.mode')}</span>
                 <select value={effectiveNetworkSimulationMode(script.config.web_runtime?.network_simulation) || 'max'}
                   onChange={e => updateField('config.web_runtime', {
                     ...script.config.web_runtime,
@@ -444,7 +445,7 @@ export function WebRuntimeCompatibilitySection({ script, sectionIsActive, onSele
                 </select>
               </label>
               <label>
-                <span>Preset</span>
+                <span>{runtimeConfigFieldDisplayLabel('config.web_runtime.network_simulation.preset')}</span>
                 <select value={script.config.web_runtime?.network_simulation?.preset || 'dsl'}
                   onChange={e => updateField('config.web_runtime', {
                     ...script.config.web_runtime,
@@ -460,7 +461,7 @@ export function WebRuntimeCompatibilitySection({ script, sectionIsActive, onSele
                 </select>
               </label>
               <label>
-                <span>Bandwidth (kbps)</span>
+                <span>{runtimeConfigFieldDisplayLabel('config.web_runtime.network_simulation.bandwidth_kbps')}</span>
                 <input type="number" value={script.config.web_runtime?.network_simulation?.bandwidth_kbps || 0}
                   onChange={e => updateField('config.web_runtime', {
                     ...script.config.web_runtime,
@@ -493,7 +494,7 @@ export function WebRuntimeCompatibilitySection({ script, sectionIsActive, onSele
                   })} />
               </label>
               <label>
-                <span>Packet Loss (%)</span>
+                <span>{runtimeConfigFieldDisplayLabel('config.web_runtime.network_simulation.packet_loss_pct')}</span>
                 <input type="number" min="0" max="100" step="0.1" value={script.config.web_runtime?.network_simulation?.packet_loss_pct || 0}
                   onChange={e => updateField('config.web_runtime', {
                     ...script.config.web_runtime,
@@ -547,7 +548,7 @@ export function WebRuntimeCompatibilitySection({ script, sectionIsActive, onSele
             </div>
             <div className="form-grid">
               <label>
-                <span>Mode</span>
+                <span>{runtimeConfigFieldDisplayLabel('config.web_runtime.streaming.mode')}</span>
                 <select value={script.config.web_runtime?.streaming?.mode || 'adaptive'}
                   onChange={e => updateField('config.web_runtime', {
                     ...script.config.web_runtime,
@@ -572,7 +573,7 @@ export function WebRuntimeCompatibilitySection({ script, sectionIsActive, onSele
                   })} />
               </label>
               <label>
-                <span>Fixed bitrate (kbps)</span>
+                <span>{runtimeConfigFieldDisplayLabel('config.web_runtime.streaming.fixed_bitrate_kbps')}</span>
                 <input type="number" value={script.config.web_runtime?.streaming?.fixed_bitrate_kbps || 0}
                   onChange={e => updateField('config.web_runtime', {
                     ...script.config.web_runtime,
@@ -583,7 +584,7 @@ export function WebRuntimeCompatibilitySection({ script, sectionIsActive, onSele
                   })} />
               </label>
               <label>
-                <span>Bandwidth estimation</span>
+                <span>{runtimeConfigFieldDisplayLabel('config.web_runtime.streaming.bandwidth_estimation')}</span>
                 <select value={script.config.web_runtime?.streaming?.bandwidth_estimation || 'rolling'}
                   onChange={e => updateField('config.web_runtime', {
                     ...script.config.web_runtime,
@@ -610,7 +611,7 @@ export function WebRuntimeCompatibilitySection({ script, sectionIsActive, onSele
                       auto_detect: e.target.checked,
                     },
                   })} />
-                <span>Auto-detect data format extensions</span>
+                <span>{runtimeConfigFieldDisplayLabel('config.web_runtime.data_formatting.auto_detect')}</span>
               </label>
               <label className="full-width">
                 <span>DFE chain</span>

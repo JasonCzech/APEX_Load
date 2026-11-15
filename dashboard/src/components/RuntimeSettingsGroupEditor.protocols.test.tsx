@@ -9,6 +9,7 @@ import { type RuntimeSettingsOverride, type ScenarioRuntimeSettingsDraft } from 
 import { type ScriptConfig } from '../types/scripts'
 import { PLAN_ENTRY_RUNTIME_PROTOCOLS, effectiveRuntimeValue, runtimeDraftFromOverride } from './runtimeSettingsModel'
 import { buildRuntimeSettingsPayload } from './scenarioPayloadUtils'
+import { runtimeConfigField } from '../types/generated/runtimeConfigCatalog'
 
 // Phase 4B: the native protocol override tabs (kafka, jms, eventhubs, grpc,
 // database, network, appium, java_http), the complete websocket section and
@@ -395,7 +396,7 @@ describe('RuntimeSettingsGroupEditor protocol override tabs', () => {
     clickTab('WebSocket')
     expect(control<HTMLInputElement>('WebSocket read timeout (ms)', 'input').placeholder).toBe('15000')
     setInput(control<HTMLInputElement>('WebSocket write timeout (ms)', 'input'), '2000')
-    setInput(control<HTMLInputElement>('Maximum WebSocket message size', 'input'), '4096')
+    setInput(control<HTMLInputElement>('Maximum WebSocket message size (bytes)', 'input'), '4096')
     setInput(control<HTMLInputElement>('WebSocket subprotocol', 'input'), 'graphql-ws')
     setInput(control<HTMLInputElement>('WebSocket Origin header', 'input'), 'https://app.example.test')
     setSelect(control<HTMLSelectElement>('Enable per-message deflate compression', 'select'), 'true')
@@ -413,7 +414,7 @@ describe('RuntimeSettingsGroupEditor protocol override tabs', () => {
     clickTab('Database')
     const driver = control<HTMLSelectElement>('Database driver', 'select')
     expect(Array.from(driver.options).map(option => option.value)).toEqual(['', 'sqlite', 'postgres'])
-    expect(driver.options[0].textContent).toBe('Inherit (SQLite)')
+    expect(driver.options[0].textContent).toBe('Inherit (SQLite (in-memory))')
     expect(control<HTMLInputElement>('Database connection string (DSN)', 'input').type).toBe('password')
   })
 
@@ -449,7 +450,7 @@ describe('RuntimeSettingsGroupEditor protocol override tabs', () => {
 
   it('pins the parameter delimiters together and resets both', () => {
     mount({ group: { name: 'Legacy Java', scriptId: 'jv', protocol: 'java_vuser', scriptConfig: { base_url: '', java_vuser: { action_timeout_ms: 60000 } } } })
-    clickTab('Java Env')
+    clickTab('Java VUser')
     setInput(control<HTMLInputElement>('JVM startup timeout (ms)', 'input'), '45000')
     expect(lastRow()).toEqual({ java_vuser: { startup_timeout_ms: 45000 }, override_fields: ['java_vuser.startup_timeout_ms'] })
     expect(control<HTMLInputElement>('Java action timeout (ms)', 'input').placeholder).toBe('60000')
@@ -464,7 +465,7 @@ describe('RuntimeSettingsGroupEditor protocol override tabs', () => {
 
   it('clears both parameter delimiters together with Override with no value', () => {
     mount({ group: { name: 'LR Java', scriptId: 'jv', protocol: 'java_vuser', scriptConfig: { base_url: '', java_vuser: { param_left_brace: '<<', param_right_brace: '>>' } } } })
-    clickTab('Java Env')
+    clickTab('Java VUser')
     const clear = Array.from(fieldFor('java_vuser.param_left_brace').querySelectorAll('button')).find(b => (b.textContent || '').trim() === 'Override with no value')
     expect(clear).toBeDefined()
     click(clear!)
@@ -611,15 +612,15 @@ describe('RuntimeSettingsGroupEditor protocol override tabs', () => {
     mount({ group })
     clickTab('Kafka')
     const profile = control<HTMLSelectElement>('Kafka broker profile', 'select')
-    expect(profile.options[0].textContent).toBe('Inherit (Azure Event Hubs)')
-    setSelect(profile, optionByText(profile, 'None (plain Kafka)').value)
+    expect(profile.options[0].textContent).toBe('Inherit (Azure Event Hubs Kafka endpoint)')
+    setSelect(profile, optionByText(profile, 'Standard Kafka').value)
     expect(lastRow()?.override_fields).toEqual(['kafka.profile'])
     expect(lastRow()?.kafka?.profile ?? '').toBe('')
     const reread = control<HTMLSelectElement>('Kafka broker profile', 'select')
-    expect(reread.selectedOptions[0].textContent).toBe('None (plain Kafka)')
+    expect(reread.selectedOptions[0].textContent).toBe('Standard Kafka')
     expect(badgeText('kafka.profile')).toBe('Group override')
-    setSelect(control<HTMLSelectElement>('Record value serialization', 'select'), optionByText(control<HTMLSelectElement>('Record value serialization', 'select'), 'None (raw)').value)
-    setSelect(control<HTMLSelectElement>('SASL authentication mechanism', 'select'), optionByText(control<HTMLSelectElement>('SASL authentication mechanism', 'select'), 'None (no SASL)').value)
+    setSelect(control<HTMLSelectElement>('Record value serialization', 'select'), optionByText(control<HTMLSelectElement>('Record value serialization', 'select'), 'Raw bytes').value)
+    setSelect(control<HTMLSelectElement>('SASL authentication mechanism', 'select'), optionByText(control<HTMLSelectElement>('SASL authentication mechanism', 'select'), 'None').value)
     expect(lastRow()?.override_fields).toEqual(['kafka.profile', 'kafka.serialization', 'kafka.sasl_mechanism'])
     // Inherit still resets the path.
     setSelect(control<HTMLSelectElement>('Kafka broker profile', 'select'), '')
@@ -629,7 +630,7 @@ describe('RuntimeSettingsGroupEditor protocol override tabs', () => {
   it('reads a stored listed-with-no-value select as the explicit none choice', () => {
     mount({ group: KAFKA_GROUP, initial: runtimeDraftFromOverride({ override_fields: ['kafka.isolation_level'] }) })
     clickTab('Kafka')
-    expect(control<HTMLSelectElement>('Consumer transaction isolation level', 'select').selectedOptions[0].textContent).toBe('Not set')
+    expect(control<HTMLSelectElement>('Consumer transaction isolation level', 'select').selectedOptions[0].textContent).toBe('Default')
   })
 
   it('clears an inherited Kafka transactional ID with Override with no value', () => {
@@ -752,7 +753,7 @@ describe('RuntimeSettingsGroupEditor protocol override tabs (round-4 fixes)', ()
       group: { name: 'LR Java', scriptId: 'jv', protocol: 'java_vuser', scriptConfig: { base_url: '', java_vuser: { param_left_brace: '{', param_right_brace: '}' } } },
       initial: runtimeDraftFromOverride({ java_vuser: { param_left_brace: '<%', param_right_brace: '%>' }, override_fields: ['java_vuser.param_left_brace', 'java_vuser.param_right_brace'] }),
     })
-    clickTab('Java Env')
+    clickTab('Java VUser')
     const left = control<HTMLInputElement>('Parameter left delimiter', 'input')
     setInput(left, '<')
     setInput(left, '')
@@ -766,7 +767,7 @@ describe('RuntimeSettingsGroupEditor protocol override tabs (round-4 fixes)', ()
       group: { name: 'LR Java', scriptId: 'jv', protocol: 'java_vuser', scriptConfig: { base_url: '', java_vuser: { param_left_brace: '<<', param_right_brace: '>>' } } },
       scenarioDefault: { java_vuser: { param_left_brace: '', param_right_brace: '' }, override_fields: ['java_vuser.param_left_brace', 'java_vuser.param_right_brace'] } as RuntimeSettingsOverride,
     })
-    clickTab('Java Env')
+    clickTab('Java VUser')
     typeInto(control<HTMLInputElement>('Parameter left delimiter', 'input'), '<')
     expect(lastRow()?.java_vuser).toEqual({ param_left_brace: '<', param_right_brace: '}' })
   })
@@ -817,7 +818,7 @@ describe('RuntimeSettingsGroupEditor protocol override tabs (round-4 fixes)', ()
 
   it('drops the partner delimiter it pinned when the typed delimiter is erased back to inherit', () => {
     mount({ group: { name: 'LR Java', scriptId: 'jv', protocol: 'java_vuser', scriptConfig: { base_url: '', java_vuser: { param_left_brace: '{', param_right_brace: '}' } } } })
-    clickTab('Java Env')
+    clickTab('Java VUser')
     const left = () => control<HTMLInputElement>('Parameter left delimiter', 'input')
     typeInto(left(), '[')
     expect(lastRow()?.java_vuser).toEqual({ param_left_brace: '[', param_right_brace: '}' })
@@ -828,7 +829,7 @@ describe('RuntimeSettingsGroupEditor protocol override tabs (round-4 fixes)', ()
 
   it('keeps a partner delimiter the user edited after the auto-pin when the typed one is erased', () => {
     mount({ group: { name: 'LR Java', scriptId: 'jv', protocol: 'java_vuser', scriptConfig: { base_url: '', java_vuser: { param_left_brace: '{', param_right_brace: '}' } } } })
-    clickTab('Java Env')
+    clickTab('Java VUser')
     const left = () => control<HTMLInputElement>('Parameter left delimiter', 'input')
     const right = () => control<HTMLInputElement>('Parameter right delimiter', 'input')
     typeInto(left(), '[')
@@ -843,13 +844,13 @@ describe('RuntimeSettingsGroupEditor protocol override tabs (round-4 fixes)', ()
     const group: RuntimeEditorGroup = { ...KAFKA_GROUP, scriptConfig: { base_url: '', kafka: { profile: 'eventhubs', topic: 'orders' } } }
     mount({ group })
     clickTab('Kafka')
-    expect(control<HTMLSelectElement>('Kafka security protocol', 'select').options[0].textContent).toBe('Inherit (sasl_ssl)')
-    expect(control<HTMLSelectElement>('SASL authentication mechanism', 'select').options[0].textContent).toBe('Inherit (plain)')
+    expect(control<HTMLSelectElement>('Kafka security protocol', 'select').options[0].textContent).toBe('Inherit (SASL SSL)')
+    expect(control<HTMLSelectElement>('SASL authentication mechanism', 'select').options[0].textContent).toBe('Inherit (PLAIN)')
     expect(control<HTMLInputElement>('SASL username', 'input').placeholder).toBe('$ConnectionString')
     // Leaving the profile at this layer brings back the plain Kafka defaults.
     const profile = control<HTMLSelectElement>('Kafka broker profile', 'select')
-    setSelect(profile, optionByText(profile, 'None (plain Kafka)').value)
-    expect(control<HTMLSelectElement>('Kafka security protocol', 'select').options[0].textContent).toBe('Inherit (plaintext)')
+    setSelect(profile, optionByText(profile, 'Standard Kafka').value)
+    expect(control<HTMLSelectElement>('Kafka security protocol', 'select').options[0].textContent).toBe('Inherit (Plaintext)')
     expect(control<HTMLSelectElement>('SASL authentication mechanism', 'select').options[0].textContent).toBe('Inherit (Default)')
     expect(control<HTMLInputElement>('SASL username', 'input').placeholder).not.toBe('$ConnectionString')
   })
@@ -858,13 +859,13 @@ describe('RuntimeSettingsGroupEditor protocol override tabs (round-4 fixes)', ()
     const group: RuntimeEditorGroup = { ...KAFKA_GROUP, scriptConfig: { base_url: '', kafka: { topic: 'orders' } } }
     mount({ group, initial: runtimeDraftFromOverride({ kafka: { profile: 'eventhubs' }, override_fields: ['kafka.profile'] }) })
     clickTab('Kafka')
-    expect(control<HTMLSelectElement>('Kafka security protocol', 'select').options[0].textContent).toBe('Inherit (sasl_ssl)')
-    expect(control<HTMLSelectElement>('SASL authentication mechanism', 'select').options[0].textContent).toBe('Inherit (plain)')
+    expect(control<HTMLSelectElement>('Kafka security protocol', 'select').options[0].textContent).toBe('Inherit (SASL SSL)')
+    expect(control<HTMLSelectElement>('SASL authentication mechanism', 'select').options[0].textContent).toBe('Inherit (PLAIN)')
   })
 
   it('drops an auto-pinned partner delimiter on erase even after a blur', () => {
     mount({ group: { name: 'LR Java', scriptId: 'jv', protocol: 'java_vuser', scriptConfig: { base_url: '', java_vuser: { param_left_brace: '{', param_right_brace: '}' } } } })
-    clickTab('Java Env')
+    clickTab('Java VUser')
     const left = () => control<HTMLInputElement>('Parameter left delimiter', 'input')
     typeInto(left(), '[')
     blur(left())
@@ -875,10 +876,10 @@ describe('RuntimeSettingsGroupEditor protocol override tabs (round-4 fixes)', ()
 
   it('drops an auto-pinned partner delimiter on erase after a tab switch remounts the field', () => {
     mount({ group: { name: 'LR Java', scriptId: 'jv', protocol: 'java_vuser', scriptConfig: { base_url: '', java_vuser: { param_left_brace: '{', param_right_brace: '}' } } } })
-    clickTab('Java Env')
+    clickTab('Java VUser')
     typeInto(control<HTMLInputElement>('Parameter left delimiter', 'input'), '[')
     clickTab('Think Time')
-    clickTab('Java Env')
+    clickTab('Java VUser')
     setInput(control<HTMLInputElement>('Parameter left delimiter', 'input'), '')
     expect((lastRow()?.override_fields ?? []).filter(path => path.startsWith('java_vuser.param_'))).toEqual([])
   })
@@ -888,7 +889,7 @@ describe('RuntimeSettingsGroupEditor protocol override tabs (round-4 fixes)', ()
       group: { name: 'LR Java', scriptId: 'jv', protocol: 'java_vuser', scriptConfig: { base_url: '', java_vuser: { param_left_brace: '<<', param_right_brace: '>>' } } },
       scenarioDefault: { java_vuser: { param_left_brace: '', param_right_brace: '' }, override_fields: ['java_vuser.param_left_brace', 'java_vuser.param_right_brace'] } as RuntimeSettingsOverride,
     })
-    clickTab('Java Env')
+    clickTab('Java VUser')
     const left = () => control<HTMLInputElement>('Parameter left delimiter', 'input')
     typeInto(left(), '<')
     blur(left())
@@ -900,8 +901,8 @@ describe('RuntimeSettingsGroupEditor protocol override tabs (round-4 fixes)', ()
     const group: RuntimeEditorGroup = { ...KAFKA_GROUP, scriptConfig: { base_url: '', kafka: { profile: ' EventHubs', topic: 'orders' } } }
     mount({ group })
     clickTab('Kafka')
-    expect(control<HTMLSelectElement>('Kafka security protocol', 'select').options[0].textContent).toBe('Inherit (sasl_ssl)')
-    expect(control<HTMLSelectElement>('SASL authentication mechanism', 'select').options[0].textContent).toBe('Inherit (plain)')
+    expect(control<HTMLSelectElement>('Kafka security protocol', 'select').options[0].textContent).toBe('Inherit (SASL SSL)')
+    expect(control<HTMLSelectElement>('SASL authentication mechanism', 'select').options[0].textContent).toBe('Inherit (PLAIN)')
     expect(control<HTMLInputElement>('SASL username', 'input').placeholder).toBe('$ConnectionString')
   })
 
@@ -911,12 +912,12 @@ describe('RuntimeSettingsGroupEditor protocol override tabs (round-4 fixes)', ()
     clickTab('Kafka')
     const mechanism = control<HTMLSelectElement>('SASL authentication mechanism', 'select')
     const labels = Array.from(mechanism.options).map(option => option.textContent)
-    expect(labels).not.toContain('None (no SASL)')
-    expect(labels).toContain('No value (profile default: plain)')
-    setSelect(mechanism, optionByText(mechanism, 'No value (profile default: plain)').value)
+    expect(labels).not.toContain('None')
+    expect(labels).toContain('No value (profile default: PLAIN)')
+    setSelect(mechanism, optionByText(mechanism, 'No value (profile default: PLAIN)').value)
     expect(lastRow()?.override_fields ?? []).toContain('kafka.sasl_mechanism')
     const protocol = control<HTMLSelectElement>('Kafka security protocol', 'select')
-    expect(protocol.options[protocol.selectedIndex].textContent).toBe('No value (profile default: sasl_ssl)')
+    expect(protocol.options[protocol.selectedIndex].textContent).toBe('No value (profile default: SASL SSL)')
   })
 })
 
@@ -1011,7 +1012,7 @@ describe('protocol override tabs: explicit empty, zero and stored-value display'
     expect(timeout.step).toBe('1')
     setInput(timeout, '1.5')
     expect(latest?.grpc?.timeout_ms).toBe(1)
-    expect(control<HTMLInputElement>('Maximum receive message size', 'input').max).toBe('8388608')
+    expect(control<HTMLInputElement>('Maximum receive message size (bytes)', 'input').max).toBe('8388608')
   })
 
   it('bounds the Event Hubs tail poll interval and flags an out-of-range override', () => {
@@ -1051,5 +1052,97 @@ describe('protocol override tabs: explicit empty, zero and stored-value display'
     expect(select.value).toBe('sasl_ssl')
     expect(Array.from(select.options).some(option => (option.textContent || '').includes('not supported here'))).toBe(false)
     expect(latest).toBeUndefined()
+  })
+})
+
+describe('RuntimeSettingsGroupEditor native protocol summary and rail', () => {
+  const summaryRow = (section: string) => container.querySelector(`[data-testid="runtime-summary-row-${section}"]`)
+  const railSearch = (query: string) => {
+    const search = container.querySelector<HTMLInputElement>('[data-testid="runtime-settings-canonical-group-search"]')!
+    setInput(search, query)
+  }
+  const visiblePills = () => Array.from(container.querySelectorAll('[data-canonical-group]')).map(pill => pill.getAttribute('data-canonical-group'))
+
+  it('lists an applicable protocol section in the Summary with its override count and a Clear that resets the section', () => {
+    const initial = runtimeDraftFromOverride({ kafka: { topic: 'payments', acks: 'leader' }, override_fields: ['kafka.topic', 'kafka.acks'] })
+    mount({ group: KAFKA_GROUP, initial })
+    expect(summaryRow('jms')).toBeNull()
+    const row = summaryRow('kafka')!
+    expect(row.textContent).toContain('Kafka')
+    expect(row.textContent).toContain('2 settings overridden')
+    expect(row.textContent).toContain('Group override')
+    click(Array.from(row.querySelectorAll('button')).find(b => b.textContent === 'Clear')!)
+    expect(lastRow()?.kafka).toBeUndefined()
+    expect(lastRow()?.override_fields ?? []).not.toContain('kafka.topic')
+    expect(summaryRow('kafka')!.textContent).toContain('Script settings')
+    expect(summaryRow('kafka')!.querySelector('button')).toBeNull()
+  })
+
+  it('reads a v1 row carrying a protocol section whole as a whole-section override', () => {
+    mount({ group: KAFKA_GROUP, initial: runtimeDraftFromOverride({ kafka: { topic: 'payments' } }) })
+    expect(summaryRow('kafka')!.textContent).toContain('Whole section overridden')
+  })
+
+  it('shows each protocol field with its catalog unit and catalog description as help', () => {
+    mount({ group: KAFKA_GROUP })
+    clickTab('Kafka')
+    expect(container.querySelector('[data-field-help="kafka.topic"]')?.textContent).toBe(runtimeConfigField('kafka.topic')?.description)
+    expect(control<HTMLInputElement>('Maximum record size (bytes)', 'input')).toBeTruthy()
+    const auth = Array.from(container.querySelectorAll('select')).find(select => Array.from(select.options).some(option => option.value === 'all'))!
+    expect(Array.from(auth.options).map(option => option.textContent)).toContain('All in-sync replicas')
+  })
+
+  it('counts native protocol overrides on their rail pill', () => {
+    const initial = runtimeDraftFromOverride({ kafka: { topic: 'payments', acks: 'leader' }, override_fields: ['kafka.topic', 'kafka.acks'] })
+    mount({ group: KAFKA_GROUP, initial })
+    const counts = Array.from(container.querySelectorAll('[data-testid^="runtime-settings-canonical-group-overrides-"]'))
+      .reduce((total, badge) => total + Number.parseInt(badge.textContent || '0', 10), 0)
+    expect(counts).toBe(2)
+  })
+
+  it('finds settings by their on-screen labels and native protocol fields', () => {
+    mount({ group: KAFKA_GROUP })
+    railSearch('sasl')
+    expect(visiblePills()).toContain('security_proxy_auth')
+    railSearch('Bootstrap')
+    expect(visiblePills()).toContain('target_identity')
+    act(() => root.unmount())
+    root = createRoot(container)
+    mount({ group: { name: 'API', scriptId: 'h1', protocol: 'http', scriptConfig: { base_url: '' } } })
+    railSearch('Keep-alive')
+    expect(visiblePills()).toContain('transport_connections')
+    railSearch('max connections')
+    expect(visiblePills()).toContain('transport_connections')
+    railSearch('proxy password')
+    expect(visiblePills()).toContain('security_proxy_auth')
+  })
+
+  it('names the base URL the way the Author view does for the script protocol', () => {
+    mount({ group: { name: 'Feed', scriptId: 'w1', protocol: 'websocket', scriptConfig: { base_url: 'wss://feed.example.test' } } })
+    clickTab('Target & identity')
+    expect(control<HTMLInputElement>('WebSocket URL', 'input').placeholder).toContain('wss://feed.example.test')
+    act(() => root.unmount())
+    root = createRoot(container)
+    mount({ group: GRPC_GROUP })
+    clickTab('Target & identity')
+    expect(control<HTMLInputElement>('gRPC target', 'input')).toBeTruthy()
+  })
+
+  it('focuses the control a search hit stands for when its pill opens the tab', () => {
+    mount({ group: { name: 'API', scriptId: 'h1', protocol: 'http', scriptConfig: { base_url: '' } } })
+    railSearch('Max retries')
+    expect(visiblePills()).toContain('errors_logging_diagnostics')
+    click(container.querySelector<HTMLButtonElement>('[data-testid="runtime-settings-canonical-group-errors_logging_diagnostics"]')!)
+    const focused = document.activeElement as HTMLElement | null
+    expect(focused?.closest('[data-override-path]')?.getAttribute('data-override-path')).toBe('error_handling.max_retries')
+    expect(focused?.tagName).toBe('INPUT')
+
+    act(() => root.unmount())
+    root = createRoot(container)
+    mount({ group: KAFKA_GROUP })
+    railSearch('brokers')
+    click(container.querySelector<HTMLButtonElement>('[data-testid="runtime-settings-canonical-group-target_identity"]')!)
+    expect(container.querySelector('[role="tab"][aria-selected="true"]')?.textContent).toBe('Kafka')
+    expect((document.activeElement as HTMLElement | null)?.closest('[data-override-path]')?.getAttribute('data-override-path')).toBe('kafka.brokers')
   })
 })

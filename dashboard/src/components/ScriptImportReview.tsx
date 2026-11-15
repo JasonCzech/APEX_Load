@@ -154,6 +154,25 @@ interface Props {
   /** Names the script under review so a switch between same-named scripts starts a new settings baseline. */
   settingsIdentity?: string
   settingsDisabled?: boolean
+  /** Why runtime settings cannot be edited, shown above the settings table while settingsDisabled. */
+  settingsDisabledReason?: string
+  /**
+   * The script the Runtime tab's settings table reviews and edits when an
+   * import generated several and another one is selected; `script` stays the
+   * review's own draft. The table's edits then have their own baseline,
+   * identified by settingsIdentity.
+   */
+  settingsScript?: ScriptDefinition
+  /**
+   * Receives applies from settingsScript's table. onSettingsApplied keeps
+   * receiving the applies that edit `script` (Data tab parameters, guided
+   * repairs), so each result replaces the script it was made from.
+   */
+  onSettingsScriptApplied?: (result: SettingsResult) => void
+  /** Names the script the settings table shows, in its heading. */
+  settingsScriptLabel?: string
+  /** Shown above the settings table, such as a script selector. */
+  settingsHeader?: ReactNode
   onSettingsBusyChange?: (busy: boolean) => void
   runtimeContent?: ReactNode
   dataContent?: ReactNode
@@ -273,6 +292,11 @@ export default function ScriptImportReview({
   onSettingsApplied,
   settingsIdentity,
   settingsDisabled = false,
+  settingsDisabledReason,
+  settingsScript,
+  onSettingsScriptApplied,
+  settingsScriptLabel,
+  settingsHeader,
   onSettingsBusyChange,
   dataContent,
   batchControls,
@@ -436,6 +460,12 @@ export default function ScriptImportReview({
   }, [onReviewBusyChange])
 
   const handleSettingsBusyChange = useCallback((busy: boolean) => { settingsBusyRef.current = busy; setSettingsBusy(busy); onSettingsBusyChange?.(busy || credentialEditingRef.current); reportInternalReviewBusy() }, [reportInternalReviewBusy, onSettingsBusyChange])
+  // The review's own settings editor and a selected script's (settingsScript)
+  // are busy together: either one holds saving.
+  const reviewSettingsBusyRef = useRef(false)
+  const selectedScriptSettingsBusyRef = useRef(false)
+  const handleReviewSettingsBusyChange = useCallback((busy: boolean) => { reviewSettingsBusyRef.current = busy; handleSettingsBusyChange(busy || selectedScriptSettingsBusyRef.current) }, [handleSettingsBusyChange])
+  const handleSelectedScriptSettingsBusyChange = useCallback((busy: boolean) => { selectedScriptSettingsBusyRef.current = busy; handleSettingsBusyChange(busy || reviewSettingsBusyRef.current) }, [handleSettingsBusyChange])
 
   const handleCredentialEditingChange = useCallback((editing: boolean) => {
     credentialEditingRef.current = editing
@@ -787,6 +817,7 @@ export default function ScriptImportReview({
     ? reviewSummary.blocking_behaviors > 0
     : actionableReviewIssues.some(issue => issue.severity === 'blocker' || issue.severity === 'error')
 
+  const settingsEditorDisabled = credentialEditing || settingsDisabled || saving || reviewBusy || importDraftExpired || parameterizationApplying || sharedValuesApplying || transportApplying || credentialAction !== null
   const content = (
     <div className={`script-import-review ${compactHeader ? 'script-import-review-compact' : ''}`}>
       <div className="script-import-review-header" tabIndex={-1} ref={reviewSummaryRef}>
@@ -874,7 +905,9 @@ export default function ScriptImportReview({
       {!tabbed && onSettingsApplied && <div hidden={!showDataReview}><ImportParameterInventory script={script} /></div>}
       {showOriginalDiagnostics && actionableReviewIssues.length > 0 && <div hidden={tabbed && activeReviewTab !== 'review'}><ImportIssueWorkspace normalizedEvidence={Boolean(normalizedDiagnostics)} issues={actionableReviewIssues} issueAction={issueAction} onNavigate={(tab, issue) => { if (tab === 'source' && issue) focusIssueSource(issue); setActiveReviewTab(tab) }} navigableTabs={credentialsTabHidden ? REVIEW_TABS_WITHOUT_CREDENTIALS : undefined} onSourceSelect={focusIssueSource} /></div>}
       <div hidden={tabbed && activeReviewTab !== 'review'}>{children}</div>
-      {tabbed && <div hidden={activeReviewTab !== 'runtime'}>{onTransportApplied && <ImportTransportPanel script={script} diagnostics={transportDiagnostics ?? diagnostics} disabled={credentialEditing || settingsBusy || importDraftExpired || saving || parameterizationApplying || sharedValuesApplying || reviewBusy || credentialAction !== null} onApplyingChange={handleTransportApplyingChange} onApplied={onTransportApplied} />}{runtimeContent}{onSettingsApplied && <ImportRuntimeSettingsTable script={script} />}{!runtimeContent && !onSettingsApplied && !onTransportApplied && <p className="import-review-empty">No editable runtime settings were supplied by this importer. Review effective settings in the saved script before debugging.</p>}</div>}
+      {tabbed && <div hidden={activeReviewTab !== 'runtime'}>{onTransportApplied && <ImportTransportPanel script={script} diagnostics={transportDiagnostics ?? diagnostics} disabled={credentialEditing || settingsBusy || importDraftExpired || saving || parameterizationApplying || sharedValuesApplying || reviewBusy || credentialAction !== null} onApplyingChange={handleTransportApplyingChange} onApplied={onTransportApplied} />}{runtimeContent}{onSettingsApplied && <>{settingsHeader}{settingsDisabled && settingsDisabledReason && <p className="import-settings-hint" role="note">{settingsDisabledReason}</p>}{settingsScript
+        ? <ImportSettingsProvider script={settingsScript} identity={settingsIdentity} disabled={settingsEditorDisabled} onApplied={onSettingsScriptApplied ?? onSettingsApplied} onBusyChange={handleSelectedScriptSettingsBusyChange}><ImportRuntimeSettingsTable script={settingsScript} scriptLabel={settingsScriptLabel} /></ImportSettingsProvider>
+        : <ImportRuntimeSettingsTable script={script} scriptLabel={settingsScriptLabel} />}</>}{!runtimeContent && !onSettingsApplied && !onTransportApplied && <p className="import-review-empty">No editable runtime settings were supplied by this importer. Review effective settings in the saved script before debugging.</p>}</div>}
       {!tabbed && runtimeContent}
       {!tabbed && onTransportApplied && <ImportTransportPanel script={script} diagnostics={transportDiagnostics ?? diagnostics} disabled={credentialEditing || settingsBusy || importDraftExpired || saving || parameterizationApplying || sharedValuesApplying || reviewBusy || credentialAction !== null} onApplyingChange={handleTransportApplyingChange} onApplied={onTransportApplied} />}
 
@@ -968,5 +1001,5 @@ export default function ScriptImportReview({
     ? <ImportExistingScripts choices={existingScripts.choices} labels={existingScripts.labels} disabled={saving || reviewBusy || sharedValuesApplying || credentialAction !== null} />
     : null
   const reviewContent = tabbed ? <>{reimportControl}{batchControls}<ImportReviewTabs active={activeReviewTab} onChange={setActiveReviewTab} visibleTabs={credentialsTabHidden ? REVIEW_TABS_WITHOUT_CREDENTIALS : undefined} counts={{ review: groupedReviewIssueCount, ...(credentialsTabHidden ? {} : { credentials: secretBindingRequirements.length }) }}>{content}</ImportReviewTabs></> : <>{reimportControl}{content}</>
-  return <ImportSourceIssueFocusContext.Provider value={sourceIssueFocus}><ImportSettingsProvider script={script} identity={settingsIdentity} disabled={credentialEditing || settingsDisabled || saving || reviewBusy || importDraftExpired || parameterizationApplying || sharedValuesApplying || transportApplying || credentialAction !== null} onApplied={onSettingsApplied} onBusyChange={handleSettingsBusyChange}>{reviewContent}</ImportSettingsProvider></ImportSourceIssueFocusContext.Provider>
+  return <ImportSourceIssueFocusContext.Provider value={sourceIssueFocus}><ImportSettingsProvider script={script} identity={settingsScript ? undefined : settingsIdentity} disabled={settingsEditorDisabled} onApplied={onSettingsApplied} onBusyChange={handleReviewSettingsBusyChange}>{reviewContent}</ImportSettingsProvider></ImportSourceIssueFocusContext.Provider>
 }

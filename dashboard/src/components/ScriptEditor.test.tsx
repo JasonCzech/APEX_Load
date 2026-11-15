@@ -3753,7 +3753,7 @@ describe('ScriptEditor', () => {
       transportToggle.dispatchEvent(new MouseEvent('click', { bubbles: true }))
     })
     const browserEmulationTab = Array.from(container.querySelectorAll('.http-transport-tabs [role="tab"]')).find(button =>
-      button.textContent?.includes('Browser Emulation'),
+      button.textContent?.includes('Browser (Playwright)'),
     )
     expect(browserEmulationTab).toBeTruthy()
     if (!browserEmulationTab) return
@@ -3761,8 +3761,8 @@ describe('ScriptEditor', () => {
       browserEmulationTab.dispatchEvent(new MouseEvent('click', { bubbles: true }))
     })
 
-    expect(container.textContent).toContain('Allow reviewed JavaScript')
-    expect(container.textContent).toContain('Allow review-required actions')
+    expect(container.textContent).toContain('Allow reviewed custom JavaScript')
+    expect(container.textContent).toContain('Allow review-gated browser steps')
   })
 
   it('shows imported lifecycle phases in the action list and debug rail', async () => {
@@ -5019,7 +5019,7 @@ describe('ScriptEditor', () => {
 
   expect(container.textContent).toContain('Network Emulation')
   expect(container.textContent).toContain('Jitter (s)')
-  expect(container.textContent).toContain('Packet Loss (%)')
+  expect(container.textContent).toContain('Simulated packet loss (%)')
 
   const contentCheckArea = Array.from(container.querySelectorAll('textarea')).find(area =>
     area.getAttribute('placeholder') === 'Access Denied|any_response|true',
@@ -5103,7 +5103,7 @@ describe('ScriptEditor', () => {
     await clickRuntimeCategory('Error Handling')
     const errorCheckboxList = findRuntimeCheckboxList(container, 'Continue on error')
     expect(errorCheckboxList).toBeTruthy()
-    expect(errorCheckboxList?.textContent).toContain('Capture snapshot on error')
+    expect(errorCheckboxList?.textContent).toContain('Capture exchange snapshot on error')
     expect(errorCheckboxList?.querySelectorAll('label.checkbox-label')).toHaveLength(2)
 
     await clickRuntimeCategory('Iteration Pacing')
@@ -5128,10 +5128,10 @@ describe('ScriptEditor', () => {
     await act(async () => {
       httpTransportTabs.find(tab => tab.textContent?.includes('Timeouts'))?.click()
     })
-    expect(sectionFor('HTTP Transport')?.textContent).toContain('Connect (s)')
-    expect(sectionFor('HTTP Transport')?.textContent).not.toContain('Max Conns/Host')
+    expect(sectionFor('HTTP Transport')?.textContent).toContain('Connect timeout (s)')
+    expect(sectionFor('HTTP Transport')?.textContent).not.toContain('Maximum connections per host')
 
-    const connectTimeoutInput = findInputByLabelText(container, 'Connect (s)')
+    const connectTimeoutInput = findInputByLabelText(container, 'Connect timeout (s)')
     expect(connectTimeoutInput?.value).toBe('30')
     expect(connectTimeoutInput?.getAttribute('step')).toBe('0.001')
     expect(connectTimeoutInput).toBeTruthy()
@@ -5163,8 +5163,8 @@ describe('ScriptEditor', () => {
       connectionTab.dispatchEvent(new MouseEvent('click', { bubbles: true }))
     })
     expect(Array.from(container.querySelectorAll('.http-transport-tabs [role="tab"]')).find(tab => tab.textContent?.includes('Connection'))?.getAttribute('aria-selected')).toBe('true')
-    expect(sectionFor('HTTP Transport')?.textContent).toContain('Max Conns/Host')
-    expect(sectionFor('HTTP Transport')?.textContent).not.toContain('Connect (s)')
+    expect(sectionFor('HTTP Transport')?.textContent).toContain('Maximum connections per host')
+    expect(sectionFor('HTTP Transport')?.textContent).not.toContain('Connect timeout (s)')
 
     const tlsTab = Array.from(container.querySelectorAll('.http-transport-tabs [role="tab"]')).find(tab =>
       tab.textContent?.includes('TLS / SSL'),
@@ -5174,7 +5174,7 @@ describe('ScriptEditor', () => {
     await act(async () => {
       tlsTab.dispatchEvent(new MouseEvent('click', { bubbles: true }))
     })
-    const tlsCheckboxList = findRuntimeCheckboxList(container, 'Skip certificate verification')
+    const tlsCheckboxList = findRuntimeCheckboxList(container, 'Skip server certificate verification')
     expect(tlsCheckboxList).toBeTruthy()
     expect(tlsCheckboxList?.querySelectorAll('label.checkbox-label')).toHaveLength(1)
 
@@ -10573,7 +10573,7 @@ describe('ScriptEditor', () => {
     expect(dfeArea?.value).toContain('base64')
     expect(container.textContent).toContain('Network Emulation')
     expect(container.textContent).toContain('Jitter (s)')
-    expect(container.textContent).toContain('Packet Loss (%)')
+    expect(container.textContent).toContain('Simulated packet loss (%)')
     expect(container.textContent).toContain('Data Formatting')
   })
 
@@ -10638,7 +10638,7 @@ describe('ScriptEditor', () => {
     })
 
     const browserEmulationTab = Array.from(container.querySelectorAll('.http-transport-tabs [role="tab"]')).find(tab =>
-      tab.textContent?.includes('Browser Emulation'),
+      tab.textContent?.includes('Browser (Playwright)'),
     ) as HTMLButtonElement | undefined
     expect(browserEmulationTab).toBeTruthy()
     if (!browserEmulationTab) {
@@ -10649,28 +10649,28 @@ describe('ScriptEditor', () => {
       browserEmulationTab.dispatchEvent(new MouseEvent('click', { bubbles: true }))
     })
 
-    expect(container.textContent).toContain('Browser Engine')
-    expect(container.textContent).toContain('Device Profile')
-    expect(container.textContent).toContain('Force touch mode')
-    expect(container.textContent).toContain('Capture client metrics')
-    expect(container.textContent).toContain('Viewport Width')
-    expect(container.textContent).toContain('Viewport Height')
+    expect(container.textContent).toContain('Browser engine')
+    expect(container.textContent).toContain('Emulated device profile')
+    expect(container.textContent).toContain('Enable touch input emulation')
+    expect(container.textContent).toContain('Collect web vitals client metrics')
+    expect(container.textContent).toContain('Viewport width')
+    expect(container.textContent).toContain('Viewport height')
 
     const browserToggleList = container.querySelector('.browser-emulation-checkbox-list')
     expect(browserToggleList).not.toBeNull()
     const browserToggleRows = Array.from(browserToggleList?.querySelectorAll('label.checkbox-label') || [])
     expect(browserToggleRows.map(row => row.textContent)).toEqual([
-      'Run headless',
-      'Force touch mode',
-      'Capture client metrics',
-      'Capture page timings and Web Vitals',
+      'Run browser headless',
+      'Enable touch input emulation',
+      'Collect web vitals client metrics',
+      'Capture document navigation metrics',
       'Capture interaction evidence',
-      'Allow reviewed JavaScript',
-      'Allow review-required actions',
-      'Simulate browser cache',
-      'Cache URLs requiring content',
-      'Check for newer cached pages',
-      'Simulate a new user each iteration',
+      'Allow reviewed custom JavaScript',
+      'Allow review-gated browser steps',
+      'Enable browser cache',
+      'Cache HTML content URLs',
+      'Revalidate cached pages every visit',
+      'New browser context each iteration',
     ])
     expect(browserToggleRows.every(row => row.querySelector('input[type="checkbox"]'))).toBe(true)
 
@@ -12553,14 +12553,14 @@ describe('ScriptEditor', () => {
     })
 
     expect(container.textContent).toContain('WS-Security UsernameToken')
-    expect(container.textContent).toContain('Fail on SOAP Fault')
-    const soapFaultCheckboxList = findRuntimeCheckboxList(container, 'Fail on SOAP Fault')
+    expect(container.textContent).toContain('Fail action on SOAP fault')
+    const soapFaultCheckboxList = findRuntimeCheckboxList(container, 'Fail action on SOAP fault')
     expect(soapFaultCheckboxList).toBeTruthy()
     expect(soapFaultCheckboxList?.querySelectorAll('label.checkbox-label')).toHaveLength(1)
 
-    const wsSecurityCheckboxList = findRuntimeCheckboxList(container, 'Include nonce')
+    const wsSecurityCheckboxList = findRuntimeCheckboxList(container, 'Include WS-Security nonce')
     expect(wsSecurityCheckboxList).toBeTruthy()
-    expect(wsSecurityCheckboxList?.textContent).toContain('Include created timestamp')
+    expect(wsSecurityCheckboxList?.textContent).toContain('Include WS-Security created timestamp')
     expect(wsSecurityCheckboxList?.querySelectorAll('label.checkbox-label')).toHaveLength(2)
   })
 
@@ -12617,7 +12617,7 @@ describe('ScriptEditor', () => {
     })
 
     expect(container.textContent).toContain('Query Timeout (s)')
-    expect(container.textContent).toContain('Read-only guard')
+    expect(container.textContent).toContain('Read-only session mode')
     expect(container.textContent).not.toContain('HTTP Transport')
   })
 
@@ -12847,13 +12847,13 @@ describe('ScriptEditor', () => {
     ) as HTMLSelectElement | undefined
 
     const failOnFaultCheckbox = Array.from(container.querySelectorAll('label.checkbox-label')).find(label =>
-      label.textContent?.includes('Fail on SOAP Fault'),
+      label.textContent?.includes('Fail action on SOAP fault'),
     )?.querySelector('input') as HTMLInputElement | null
     const nonceCheckbox = Array.from(container.querySelectorAll('label.checkbox-label')).find(label =>
-      label.textContent?.includes('Include nonce'),
+      label.textContent?.includes('Include WS-Security nonce'),
     )?.querySelector('input') as HTMLInputElement | null
     const createdCheckbox = Array.from(container.querySelectorAll('label.checkbox-label')).find(label =>
-      label.textContent?.includes('Include created timestamp'),
+      label.textContent?.includes('Include WS-Security created timestamp'),
     )?.querySelector('input') as HTMLInputElement | null
 
     expect(usernameInput).toBeTruthy()
@@ -13871,7 +13871,7 @@ describe('ScriptEditor', () => {
       javaToggle.dispatchEvent(new MouseEvent('click', { bubbles: true }))
     })
 
-    expect(container.textContent).toContain('Wire format')
+    expect(container.textContent).toContain('Java payload codec')
     expect(container.textContent).toContain('Response mapping')
     // Embedded java_http rejects sidecar, request mapping, object schema and extractor type
     // (pkg/dsl/catalog_java_http_validation.go): stored values surface as removable notices.
@@ -15567,7 +15567,7 @@ describe('ScriptEditor', () => {
       expect(effective('Iterations')).toBe('3')
       expect(effective('Network trace')).toBe('On')
       // The script leaves redact_run_evidence unset: script values stay visible, secret-store values never are.
-      expect(effective('Redact run evidence')).toBe('Off (script values visible; project secret-store values always hidden)')
+      expect(effective('Redact script credentials in run evidence')).toBe('Off (script values visible; project secret-store values always hidden)')
 
       // Run to breakpoint (passes breakpoints and pauses)
       await act(async () => { debugBtn().click() })
