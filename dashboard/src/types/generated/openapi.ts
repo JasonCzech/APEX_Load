@@ -127250,6 +127250,7 @@ export interface operations {
             "fields": Array<{
               "category": string;
               "clear_only"?: boolean;
+              "default"?: unknown;
               "description"?: string;
               "exclusive_max"?: boolean;
               "exclusive_min"?: boolean;

@@ -393797,6 +393797,7 @@ paths:
                           type: string
                         clear_only:
                           type: boolean
+                        default: {}
                         description:
                           type: string
                         exclusive_max:
