@@ -1211,7 +1211,7 @@ export default function TestExecutionArchive({
                   </div>
                   {/* The archived run's own group and run-level rows (masked), resolved the way it ran. */}
                   <div className="advanced-group-table-wrap archive-effective-runtime">
-                    <EffectiveRuntimeSettingsView groups={effectiveRuntimeGroupSources(archiveReport.manifest.provenance?.groups)} scenarioRow={archiveReport.manifest.provenance?.runtime_settings} />
+                    <EffectiveRuntimeSettingsView groups={effectiveRuntimeGroupSources(archiveReport.manifest.provenance?.groups)} scenarioRow={archiveReport.manifest.provenance?.runtime_settings} headingLevel={3} />
                   </div>
                   <MonitorRuleResults results={archiveReport.manifest.monitor_rule_results} />
                   <PrometheusArchiveEvidence report={archiveReport} testId={test.id} history={loadImpactData} /><ElasticArchiveEvidence report={archiveReport} testId={test.id} history={loadImpactData} /><MonitorArchiveEvidence report={archiveReport} testId={test.id} history={loadImpactData} />

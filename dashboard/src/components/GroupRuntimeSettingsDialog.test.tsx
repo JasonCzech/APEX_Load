@@ -367,9 +367,36 @@ describe('GroupRuntimeSettingsDialog', () => {
     await act(async () => root.render(<GroupRuntimeSettingsDialog testId="running-kafka" groupName="Orders" onClose={() => {}} onSaved={() => {}} />))
     await flush()
     const rows = Array.from(document.querySelectorAll('.group-run-settings-summary tbody tr')).map(row => Array.from(row.querySelectorAll('td')).map(cell => cell.textContent))
-    expect(rows).toContainEqual(['Kafka', 'topic: group-topic', 'Group override'])
-    expect(rows.find(row => row[0] === 'SOAP')?.[1]).toBe('version: 1.2')
+    expect(rows).toContainEqual(['Kafka', 'Default Kafka topic: group-topic', 'Group override'])
+    expect(rows.find(row => row[0] === 'SOAP')?.[1]).toBe('SOAP version: SOAP 1.2')
     expect(rows.some(row => row[0] === 'JMS')).toBe(false)
+  })
+
+  it('names protocol fields and hides their credentials in the read-only summary', async () => {
+    mockGroupView({
+      test_id: 'running-kafka-creds', group: 'Orders', protocol: 'kafka', status: 'RUNNING', editable: false, editable_reason: 'run is RUNNING',
+      runtime_settings: { kafka: { sasl_username: 'svc', sasl_password: 'hunter2', brokers: ['b1:9092', 'b2:9092'] }, override_fields: ['kafka.sasl_password'] },
+      effective_settings: { kafka: { sasl_username: 'svc', sasl_password: 'hunter2', brokers: ['b1:9092', 'b2:9092'] } },
+    }, () => {})
+    await act(async () => root.render(<GroupRuntimeSettingsDialog testId="running-kafka-creds" groupName="Orders" onClose={() => {}} onSaved={() => {}} />))
+    await flush()
+    const kafka = Array.from(document.querySelectorAll('.group-run-settings-summary tbody tr')).find(row => row.querySelector('td')?.textContent === 'Kafka')
+    expect(kafka?.textContent).toContain('b1:9092, b2:9092')
+    expect(kafka?.textContent).not.toContain('hunter2')
+    expect(kafka?.querySelector('.group-run-settings-source')?.textContent).toBe('Group override (some fields)')
+  })
+
+  it('says the compiled settings are unavailable instead of a table of dashes', async () => {
+    mockGroupView({
+      test_id: 'finished-run', group: 'Orders', protocol: 'http', status: 'COMPLETE', editable: false, editable_reason: 'run is COMPLETE',
+      runtime_settings: { pacing: { type: 'fixed_delay', delay_ms: 500 } },
+      effective_settings: undefined,
+    }, () => {})
+    await act(async () => root.render(<GroupRuntimeSettingsDialog testId="finished-run" groupName="Orders" onClose={() => {}} onSaved={() => {}} />))
+    await flush()
+    expect(document.querySelector('[data-testid="group-run-settings-unavailable"]')?.textContent).toContain('no longer available')
+    expect(document.querySelector('.group-run-settings-summary')).toBeNull()
+    expect(document.querySelector('.group-run-settings-dialog')?.textContent).not.toContain('Settings shown as configured for this run.')
   })
 
   it('keeps an untouched SOAP section and its masked password out of a sibling reset', async () => {
@@ -772,7 +799,7 @@ describe('GroupRuntimeSettingsDialog', () => {
     const rows = Array.from(dialog.querySelectorAll('.group-run-settings-summary-row'))
     expect(rows.length).toBeGreaterThan(2)
     const pacingRow = rows.find(row => row.textContent?.includes('Pacing'))
-    expect(pacingRow?.textContent).toContain('fixed_delay')
+    expect(pacingRow?.textContent).toContain('Pacing: Fixed delay')
     expect(pacingRow?.textContent).toContain('Group override')
     const thinkTimeRow = rows.find(row => row.textContent?.includes('Think time'))
     expect(thinkTimeRow?.textContent).toContain('Scenario default')
@@ -780,7 +807,7 @@ describe('GroupRuntimeSettingsDialog', () => {
     expect(iterationsRow?.textContent).toContain('—')
     expect(iterationsRow?.textContent).toContain('Group override')
     const browserConfigRow = rows.find(row => row.textContent?.includes('Browser config'))
-    expect(browserConfigRow?.textContent).toContain('headless: false')
+    expect(browserConfigRow?.textContent).toContain('Headless: Disabled')
 
     // The imported-source context panel renders the immutable run projection;
     // it must not fetch mutable library-script provenance.

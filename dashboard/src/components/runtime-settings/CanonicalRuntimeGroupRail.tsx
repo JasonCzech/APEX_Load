@@ -14,6 +14,7 @@ import {
   type RuntimeValueProvenance,
 } from './canonicalRuntimeTaxonomy'
 import {
+  canonicalGroupDescription,
   canonicalGroupMatchesSearch,
   canonicalGroupSearchFieldMatches,
   overridePathsByCanonicalGroup,
@@ -45,6 +46,8 @@ export interface CanonicalRuntimeGroupRailProps {
   provenance?: Readonly<Record<string, RuntimeValueProvenance>>
   /** Restricts the rail to these groups (after protocol support), e.g. to the panels a surface has. */
   availableGroupIds?: readonly CanonicalRuntimeGroupId[]
+  /** The only fields a search may hit (a surface that renders a subset, such as the debugger's session overrides). */
+  searchFields?: readonly CanonicalCatalogFieldRef[]
 }
 
 export function CanonicalRuntimeGroupRail({
@@ -57,6 +60,7 @@ export function CanonicalRuntimeGroupRail({
   catalogFields: catalogFieldsProp,
   provenance,
   availableGroupIds,
+  searchFields,
 }: CanonicalRuntimeGroupRailProps) {
   const catalogFields = useMemo(
     () => catalogFieldsProp ?? catalogFieldsForProtocol(protocol, mode),
@@ -73,14 +77,14 @@ export function CanonicalRuntimeGroupRail({
     [showProvenance, provenance, catalogFields],
   )
   const visibleGroups = supportedGroups.filter(group =>
-    canonicalGroupMatchesSearch(group, search, catalogFields, mode),
+    canonicalGroupMatchesSearch(group, search, catalogFields, mode, searchFields),
   )
   const currentGroup = getCanonicalRuntimeGroup(currentGroupId)
   // A pill standing for specific fields (search hits, else overridden paths)
   // opens the panel that renders them, not only the group's default panel.
   const focusPathsForGroup = (group: CanonicalRuntimeGroupDefinition): string[] =>
     search.trim()
-      ? canonicalGroupSearchFieldMatches(group, search, catalogFields, mode)
+      ? canonicalGroupSearchFieldMatches(group, search, catalogFields, mode, searchFields)
       : overridePaths[group.id] ?? []
 
   return (
@@ -103,7 +107,7 @@ export function CanonicalRuntimeGroupRail({
           className="text-muted"
           data-testid="runtime-editor-active-group-summary"
         >
-          {currentGroup.label} — {currentGroup.description}
+          {currentGroup.label} — {canonicalGroupDescription(currentGroup, searchFields)}
         </span>
       </div>
       <input

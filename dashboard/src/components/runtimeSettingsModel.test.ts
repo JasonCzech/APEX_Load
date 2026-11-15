@@ -13,6 +13,7 @@ import {
   formatBrowserEmulation,
   formatEffectiveRuntimeField,
   formatErrorHandling,
+  formatReviewErrorHandling,
   formatHTTP,
   formatHTTPVersion,
   formatJavaVuserSummary,
@@ -264,6 +265,14 @@ describe('runtimeSettingsModel', () => {
     expect(formatAutoTransactions('per_action')).toBe('per action')
     expect(formatErrorHandling({ continue_on_error: true, snapshot_on_error: false })).toBe('Continue on error · No snapshot')
     expect(formatErrorHandling(undefined)).toBeNull()
+    // Every field reads in the summary, an explicit zero included.
+    expect(formatErrorHandling({ retry_delay_ms: 2000, retry_backoff: 'exponential', retry_on: ['5xx', 'timeout'] })).toBe('Retry delay 2000 ms (2 s) · Exponential backoff · Retry on 5xx, timeout')
+    // The backoff names the editor's option label, sentence case even as the only part.
+    expect(formatErrorHandling({ retry_backoff: 'retry_after' })).toBe('Server Retry-After backoff')
+    expect(formatErrorHandling({ retry_backoff: 'fixed' })).toBe('Fixed backoff')
+    expect(formatErrorHandling({ retry_backoff: 'some_new_mode' })).toBe('Some new mode backoff')
+    expect(formatErrorHandling({ honor_retry_after: true, retry_after_max_ms: 30000 })).toBe('Honor Retry-After, capped at 30000 ms (30 s)')
+    expect(formatErrorHandling({ fail_transaction_on_error_message: true, max_retries: 0 })).toBe('Fail transaction on error message · No retries')
   })
 
   it('formats HTTP version selection as auto-negotiated or exact', () => {
@@ -1110,5 +1119,13 @@ describe('isBaseURLApplicable', () => {
     for (const protocol of goProtocols) expect(isBaseURLApplicable(protocol), protocol).toBe(true)
     for (const protocol of ['HTTP/2', 'https', 'web', 'web_http', '']) expect(isBaseURLApplicable(protocol), protocol).toBe(true)
     for (const protocol of ['kafka', 'jms-solace', 'eventhubs', 'database', 'network', 'appium', 'java_vuser']) expect(isBaseURLApplicable(protocol), protocol).toBe(false)
+  })
+})
+
+describe('formatReviewErrorHandling', () => {
+  it('names a retry-only scenario override instead of reading as inherited', () => {
+    expect(formatReviewErrorHandling([{ error_handling: { retry_delay_ms: 500 }, override_fields: ['error_handling.retry_delay_ms'] } as never])).toBe('Retry delay 500 ms')
+    expect(formatReviewErrorHandling([undefined])).toBe('inherits script')
+    expect(formatReviewErrorHandling([{ error_handling: {} } as never])).toBe('overridden, with the engine defaults')
   })
 })

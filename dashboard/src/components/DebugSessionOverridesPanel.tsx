@@ -11,9 +11,10 @@ import {
 } from './runtime-settings/ScenarioOverrideFields'
 import { formatOverrideValue } from './runtime-settings/scenarioOverrideValues'
 import {
+  browserEmulationUserAgent,
   DEBUG_PACING_SKIPPED_LABEL,
   DEBUG_SESSION_PRECEDENCE,
-  NATIVE_REPLAY_SESSION_OVERRIDES_NOTE,
+  effectiveDebugValue,
   inheritedDebugValue,
   isSessionOverridden,
   resetSessionOverride,
@@ -25,10 +26,15 @@ import {
   type DebugSessionOverrideDraft,
 } from './debugSessionOverrides'
 import {
+  DEBUG_HEADER_EDITOR_LABEL,
   DEBUG_HEADER_MAP_PATH,
+  DEBUG_SESSION_OVERRIDE_SCOPE,
   debugOverrideFieldsFor,
+  debugOverrideSearchFields,
   isDebugHttpLikeProtocol,
   sessionHeaderOverrides,
+  sessionPromotePreview,
+  thinkTimeModeUsesField,
   unrenderedSessionOverrides,
   type DebugOverrideFieldSpec,
 } from './debugSessionOverrideFields'
@@ -63,7 +69,7 @@ export interface DebugSessionOverridesPanelProps {
 const EXPLICIT_EMPTY_OPTION = '__explicit_empty__'
 
 function numberRangeNotice(spec: DebugOverrideFieldSpec): string {
-  if (spec.min !== undefined && spec.max !== undefined) return `${spec.label} must be from ${spec.min} to ${spec.max}; the override was not changed.`
+  if (spec.min !== undefined && spec.max !== undefined) return `${spec.label} must be from ${spec.min} to ${spec.max}; the override was not changed. Clear the field to inherit.`
   if (spec.min !== undefined) return `${spec.label} must be at least ${spec.min}; the override was not changed. Clear the field to inherit.`
   return `${spec.label} must be at most ${spec.max}; the override was not changed.`
 }
@@ -83,16 +89,36 @@ export default function DebugSessionOverridesPanel({
   const [headerName, setHeaderName] = useState('')
   const [headerValue, setHeaderValue] = useState('')
   const [notice, setNotice] = useState('')
+  const [confirmingPromote, setConfirmingPromote] = useState(false)
   const protocol = script.protocol || 'http'
   const httpLike = isDebugHttpLikeProtocol(protocol)
   const count = sessionOverrideCount(overrides)
   const provenance = useMemo(() => sessionOverrideProvenance(overrides), [overrides])
   const layers = { script: script.config, engine: engineDefaults ?? ENGINE_DEFAULTS_FALLBACK }
+  const thinkTimeType = effectiveDebugValue('think_time.type', { session: overrides, ...layers }).value
+  // Search hits exactly what the panel renders (the same think-time filter, the headers editor).
+  const searchFields = useMemo(() => debugOverrideSearchFields(protocol, { thinkTimeType, overrides }), [protocol, thinkTimeType, overrides])
+  // Mode-specific think-time fields show for the type that uses them, and
+  // whenever the session sets them, so an override always keeps its reset.
   const fields = debugOverrideFieldsFor(groupId, protocol)
+    .filter(spec => thinkTimeModeUsesField(spec, thinkTimeType) || isSessionOverridden(overrides, spec.path))
   const leftover = unrenderedSessionOverrides(overrides, protocol)
+  const emulatedUserAgent = browserEmulationUserAgent(script.config)
+  const usernameTokenSet = (() => {
+    const username = effectiveDebugValue('soap.ws_security.username_token.username', { session: overrides, script: script.config }).value
+    return typeof username === 'string' && username.trim() !== ''
+  })()
+  const promotePreview = confirmingPromote ? sessionPromotePreview(script.config, overrides) : undefined
 
   const set = (path: string, value: unknown) => { setNotice(''); onChange(setSessionOverride(overrides, path, value)) }
   const reset = (path: string) => { setNotice(''); onChange(resetSessionOverride(overrides, path)) }
+
+  /** Why a field cannot take a session value now, or '' when it can. */
+  const fieldBlockedReason = (spec: DebugOverrideFieldSpec): string => {
+    if (spec.path === 'http.user_agent' && emulatedUserAgent) return emulatedUserAgent.note
+    if (spec.requiresUsernameToken && !usernameTokenSet) return 'Applies to a WS-Security UsernameToken: set a WS-Security username (and password) first.'
+    return ''
+  }
 
   const inheritedLabel = (path: string) => {
     const inherited = inheritedDebugValue(path, layers)
@@ -104,6 +130,8 @@ export default function DebugSessionOverridesPanel({
     const overridden = isSessionOverridden(overrides, spec.path)
     const value = sessionOverrideValue(overrides, spec.path)
     const inherited = inheritedDebugValue(spec.path, layers)
+    // A blocked field keeps an existing override editable so it can be cleared.
+    const blocked = Boolean(fieldBlockedReason(spec)) && !overridden
     switch (spec.kind) {
       case 'tri':
         return (
@@ -111,7 +139,7 @@ export default function DebugSessionOverridesPanel({
             label={spec.label}
             value={overridden ? Boolean(value) : undefined}
             inheritedValue={Boolean(inherited.value)}
-            disabled={disabled}
+            disabled={disabled || blocked}
             onChange={next => (next === undefined ? reset(spec.path) : set(spec.path, next))}
           />
         )
@@ -162,6 +190,7 @@ export default function DebugSessionOverridesPanel({
             <select
               className="settings-input"
               aria-label={spec.label}
+              disabled={blocked}
               value={explicitEmpty ? EXPLICIT_EMPTY_OPTION : overridden ? String(value ?? '') : ''}
               onChange={event => {
                 const next = event.target.value
@@ -184,6 +213,7 @@ export default function DebugSessionOverridesPanel({
               className="settings-input"
               type="number"
               aria-label={spec.label}
+              disabled={blocked}
               min={spec.min}
               max={spec.max}
               step={spec.decimal ? 'any' : 1}
@@ -215,6 +245,7 @@ export default function DebugSessionOverridesPanel({
               className="settings-input"
               type={spec.kind === 'url' ? 'url' : 'text'}
               aria-label={spec.label}
+              disabled={blocked}
               autoComplete="off"
               value={overridden ? String(value ?? '') : ''}
               placeholder={inheritedLabel(spec.path)}
@@ -237,7 +268,7 @@ export default function DebugSessionOverridesPanel({
   const groupNote = (() => {
     if (groupId === 'run_logic_pacing') return `Pacing: ${DEBUG_PACING_SKIPPED_LABEL}. Iterations come from the Debug run mode, and the action sequence follows the script.`
     if (groupId === 'think_time' && ignoreThinkTime) return 'Ignore think time is on in Debug options, so this run skips think time. These overrides apply once you turn it off.'
-    if (groupId === 'errors_logging_diagnostics') return 'Log level and what follows a failure are Debug options; they win over these settings.'
+    if (groupId === 'errors_logging_diagnostics') return 'What follows a failure is a Debug option and wins over these settings. The Log level Debug option filters only the debugger log; Log level here sets the script’s VUser logging.'
     return ''
   })()
   const showHeaders = groupId === 'protocol_behavior_session' && httpLike
@@ -252,26 +283,30 @@ export default function DebugSessionOverridesPanel({
           ? 'Runs the saved script with these overrides applied by the controller. The script itself is not sent, so imported credentials and Java VUser approval stay valid.'
           : 'The run sends the editor’s copy of the script (it has unsaved edits, or its saved revision is not loaded), and these overrides apply on top of it. Overrides never change the script; promote them to keep them.'}
       </p>
-      {protocol === 'browser' && <p className="replay-panel-subtitle" data-testid="debug-session-overrides-native-replay">{NATIVE_REPLAY_SESSION_OVERRIDES_NOTE}</p>}
       <p className="replay-panel-subtitle">{DEBUG_SESSION_PRECEDENCE}</p>
-      <RuntimeSettingsEditor mode="debug" protocol={protocol} script={script} activeGroupId={groupId} onSelectGroup={setGroupId} provenance={provenance}>
+      <RuntimeSettingsEditor mode="debug" protocol={protocol} script={script} activeGroupId={groupId} onSelectGroup={setGroupId} provenance={provenance} searchFields={searchFields}>
         <fieldset className="replay-options-grid debug-session-override-fields" disabled={disabled} data-canonical-group={groupId}>
           {groupNote && <p className="form-hint">{groupNote}</p>}
-          {fields.map(spec => (
-            <RuntimeOverrideField
-              key={spec.path}
-              path={spec.path}
-              label={spec.label}
-              provenance={isSessionOverridden(overrides, spec.path) ? 'session_override' : inheritedDebugValue(spec.path, layers).provenance}
-              overridden={isSessionOverridden(overrides, spec.path)}
-              onReset={() => reset(spec.path)}
-            >
-              {renderControl(spec)}
-            </RuntimeOverrideField>
-          ))}
+          {fields.map(spec => {
+            const blockedReason = fieldBlockedReason(spec)
+            const emulationOwns = spec.path === 'http.user_agent' && Boolean(emulatedUserAgent)
+            return (
+              <RuntimeOverrideField
+                key={spec.path}
+                path={spec.path}
+                label={spec.label}
+                provenance={!emulationOwns && isSessionOverridden(overrides, spec.path) ? 'session_override' : inheritedDebugValue(spec.path, layers).provenance}
+                overridden={isSessionOverridden(overrides, spec.path)}
+                onReset={() => reset(spec.path)}
+              >
+                {renderControl(spec)}
+                {blockedReason && <small className="form-hint" data-testid={`debug-session-field-note-${spec.path}`}>{blockedReason}</small>}
+              </RuntimeOverrideField>
+            )
+          })}
           {showHeaders && (
             <div className="full-width debug-session-header-overrides">
-              <span>Default headers</span>
+              <span>{DEBUG_HEADER_EDITOR_LABEL}</span>
               {headerRows.map(row => {
                 const scriptValue = scriptDefaultHeaderValue(script.config, row.name)
                 return (
@@ -295,7 +330,7 @@ export default function DebugSessionOverridesPanel({
             </div>
           )}
           {fields.length === 0 && !showHeaders && groupId !== 'run_logic_pacing' && (
-            <p className="form-hint">No session overrides for this group and protocol. Change these settings in Runtime settings.</p>
+            <p className="form-hint" data-testid="debug-session-overrides-empty-group">No session overrides for this group and protocol. {DEBUG_SESSION_OVERRIDE_SCOPE} Change other settings in Runtime settings.</p>
           )}
           <RuntimeOverridePanelList
             entries={leftover.map(path => ({ path, value: sessionOverrideValue(overrides, path) }))}
@@ -305,7 +340,7 @@ export default function DebugSessionOverridesPanel({
         </fieldset>
       </RuntimeSettingsEditor>
       <div className="debug-session-overrides-actions">
-        <button type="button" className="btn btn-sm btn-ghost" disabled={disabled || count === 0} onClick={() => { setNotice(''); onChange(undefined) }}>
+        <button type="button" className="btn btn-sm btn-ghost" disabled={disabled || count === 0} onClick={() => { setNotice(''); setConfirmingPromote(false); onChange(undefined) }}>
           Clear session runtime overrides
         </button>
         <button
@@ -314,14 +349,50 @@ export default function DebugSessionOverridesPanel({
           disabled={disabled || count === 0 || !onPromote || Boolean(promoteDisabledReason)}
           title={promoteDisabledReason || 'Writes these values into the script’s runtime settings as an unsaved edit, then clears them here.'}
           aria-describedby={promoteDisabledReason && count > 0 ? 'debug-session-promote-blocked' : undefined}
-          onClick={() => {
-            const promoted = onPromote?.() ?? 0
-            setNotice(promoted > 0 ? `Promoted ${promoted} ${promoted === 1 ? 'setting' : 'settings'} to the script’s runtime settings. Save the script to keep ${promoted === 1 ? 'it' : 'them'}.` : '')
-          }}
+          aria-expanded={confirmingPromote}
+          onClick={() => { setNotice(''); setConfirmingPromote(true) }}
         >
           Promote session overrides to script
         </button>
       </div>
+      {promotePreview && count > 0 && (
+        <div className="debug-session-promote-preview" role="group" aria-label="Promote session overrides to script" data-testid="debug-session-promote-preview">
+          {promotePreview.count > 0
+            ? <p>Promote writes these values into the script’s runtime settings:</p>
+            : <p>No session override here is a script runtime setting, so nothing would be promoted.</p>}
+          {promotePreview.groups.map(group => (
+            <div key={group.groupId}>
+              <strong>{group.label}</strong>
+              <ul>
+                {group.rows.map(row => (
+                  <li key={row.path} data-testid={`debug-session-promote-row-${row.path}`}>
+                    {row.label}: {row.current} → {row.next}
+                  </li>
+                ))}
+              </ul>
+            </div>
+          ))}
+          {promotePreview.skipped.length > 0 && (
+            <p className="form-hint" data-testid="debug-session-promote-skipped">Stays a session override (no script runtime setting holds it): {promotePreview.skipped.join(', ')}</p>
+          )}
+          <p className="form-hint">The script then has unsaved edits: save it to keep them, and the next debug run sends the editor’s copy of the script.</p>
+          <div className="debug-session-overrides-actions">
+            <button
+              type="button"
+              className="btn btn-sm btn-primary"
+              disabled={disabled || promotePreview.count === 0 || !onPromote || Boolean(promoteDisabledReason)}
+              onClick={() => {
+                setConfirmingPromote(false)
+                const promoted = onPromote?.() ?? 0
+                setNotice(promoted > 0 ? `Promoted ${promoted} ${promoted === 1 ? 'setting' : 'settings'} to the script’s runtime settings. Save the script to keep ${promoted === 1 ? 'it' : 'them'}.` : '')
+              }}
+            >
+              {`Promote ${promotePreview.count} ${promotePreview.count === 1 ? 'setting' : 'settings'}`}
+            </button>
+            <button type="button" className="btn btn-sm btn-ghost" onClick={() => setConfirmingPromote(false)}>Cancel</button>
+          </div>
+        </div>
+      )}
       {promoteDisabledReason && count > 0 && <p id="debug-session-promote-blocked" className="form-hint">{promoteDisabledReason}</p>}
       {notice && <p role="status" className="form-hint">{notice}</p>}
     </section>

@@ -1,6 +1,6 @@
 import { RUNTIME_VALUE_PROVENANCE_LABELS } from './canonicalRuntimeTaxonomy'
 import {
-  buildEffectiveRuntimeSummary,
+  effectiveRuntimeSummaryFor,
   type EffectiveRuntimeEntry,
   type EffectiveRuntimeGroupSource,
   type StoredRuntimeRow,
@@ -11,7 +11,7 @@ import {
 
 /** The summary entry for one path, resolved exactly as EffectiveRuntimeSettingsView resolves it. */
 export function effectiveRuntimeEntry(group: EffectiveRuntimeGroupSource, scenarioRow: StoredRuntimeRow, path: string): EffectiveRuntimeEntry | undefined {
-  for (const category of buildEffectiveRuntimeSummary(group, scenarioRow).categories) {
+  for (const category of effectiveRuntimeSummaryFor(group, scenarioRow).categories) {
     const entry = category.entries.find(candidate => candidate.path === path)
     if (entry) return entry
   }

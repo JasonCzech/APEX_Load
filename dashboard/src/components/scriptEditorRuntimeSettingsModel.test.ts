@@ -152,6 +152,12 @@ describe('scriptEditorRuntimeSettingsModel', () => {
     expect(summary.thinkTimeLabel).toBe('fixed / 0s')
   })
 
+  it('summarizes the proxy mode the engine applies when only a proxy URL is set', () => {
+    expect(buildScriptRuntimeSummary({ config: { base_url: '', http: { proxy: { url: 'http://p:8080' } } } })).toMatchObject({ httpProxyMode: 'custom', httpProxySummary: 'Proxy configured' })
+    expect(buildScriptRuntimeSummary({ config: { base_url: '' } })).toMatchObject({ httpProxyMode: 'none', httpProxySummary: 'Default' })
+    expect(buildScriptRuntimeSummary({ config: { base_url: '', http: { proxy_mode: 'none', proxy: { url: 'http://p:8080' } } } }).httpProxyMode).toBe('none')
+  })
+
   it('summarizes recorded think time without a meaningless zero duration', () => {
     const config = runtimeConfig()
     config.think_time = { type: 'recorded', mean_ms: 0, multiplier: 1 }

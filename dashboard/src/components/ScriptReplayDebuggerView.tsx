@@ -6,7 +6,7 @@ import { scriptDataUsage } from './scriptDataUsageModel'
 import { liveTableSandboxError } from './liveTableSandboxModel'
 import TooltipButton from './ux/TooltipButton'
 import PanelToggle from './ux/PanelToggle'
-import { executionLabel, eventLocation, type DebugRunRecord } from './debuggerExperience'
+import { executionLabel, eventLocation, isDebugHttpLikeProtocol, type DebugRunRecord } from './debuggerExperience'
 import { DebugProfiles, DebugVariableWatches, DebugRunHistory, DebugBreakpointControls } from './DebuggerSessionTools'
 import { DebugWaterfallPanel } from './DebugWaterfallPanel'
 import { replayFrameForEvent } from './waterfall/replaySourceFrame'
@@ -25,7 +25,7 @@ import type { StepPosition } from './referenceScopeModel'
 import { ParameterDefinitionGuide } from './ParameterDefinitionGuide'
 import { useEngineConfigDefaults } from './debugEngineDefaults'
 import { promoteSessionOverrides, resetSessionOverride, sessionOverrideCount } from './debugSessionOverrides'
-import { debugHttpRunConfiguration, debugPacingLabel, debugRetriesLabel, debugSessionBaseURL, debugSessionOverridesLabel, debugThinkTimeLabel } from './debugRunConfigurationModel'
+import { debugHttpRunConfiguration, debugPacingLabel, debugRetriesLabel, debugRunSourceLabel, debugSessionBaseURL, debugSessionOverridesLabel, debugThinkTimeLabel } from './debugRunConfigurationModel'
 import TabList from './ux/TabList'
 import { handleTabKey } from './tabKeyboard'
 import type * as React from 'react'
@@ -86,6 +86,7 @@ import { DEBUGGER_REDACTION_NOTE, RUN_EVIDENCE_REDACTION_LABEL, RUN_EVIDENCE_RED
 const RequestResponseInspector = lazy(() => import('./RequestResponseInspector'))
 // The session runtime overrides editor loads when Debug options first opens.
 const DebugSessionOverridesPanel = lazy(() => import('./DebugSessionOverridesPanel'))
+const DebugSessionOverrideRunRows = lazy(() => import('./DebugSessionOverrideRunRows'))
 
 const DEBUG_LOG_LEVELS: ScriptDebugLogLevel[] = ['error', 'warn', 'info', 'debug', 'trace']
 const DEBUG_LOG_VIRTUALIZE_THRESHOLD = 100
@@ -643,7 +644,7 @@ export function ScriptReplayDebuggerView({
                 <p className="replay-panel-subtitle">Temporary settings for this debugger session. They do not change saved Runtime Settings.</p>
                 <DebugProfiles options={replayOptions} disabled={replaying} onChange={setReplayOptions} />
                 <fieldset className="replay-options-grid" disabled={replaying}>
-                  {(['browser', 'http', 'soap', 'java_http'].includes(script.protocol) || script.protocol.startsWith('http/')) && <fieldset className="replay-options-grid debug-har-options"><legend>HAR capture</legend>
+                  {(script.protocol === 'browser' || isDebugHttpLikeProtocol(script.protocol)) && <fieldset className="replay-options-grid debug-har-options"><legend>HAR capture</legend>
                     <label><span>Retain bodies</span><select value={replayOptions.harBodies || 'none'} onChange={e => setReplayOptions(prev => ({ ...prev, harBodies: e.target.value as 'none' | 'request' | 'response' | 'both' }))}>
                       <option value="none">None</option><option value="request">Request only</option><option value="response">Response only</option><option value="both">Request and response</option>
                     </select></label>
@@ -925,7 +926,7 @@ export function ScriptReplayDebuggerView({
                     {debuggerTab === 'run-config' ? (
                       <div className="debugger-run-config-body debug-effective-settings" data-table-pagination="off">
                         <div className="debug-effective-settings-header">
-                          <strong>Effective run configuration · {runRecord?.draft ? 'Unsaved draft' : 'Script settings'}</strong>
+                          <strong>Effective run configuration · {debugRunSourceLabel(Boolean(runRecord?.draft), runConfigLayers.session)}</strong>
                         </div>
                         <div className="debug-watch-table-scroll">
                           <table className="debug-effective-settings-table" aria-label="Effective run configuration" data-table-pagination="off">
@@ -938,12 +939,17 @@ export function ScriptReplayDebuggerView({
                             <tbody>
                               <tr>
                                 <th scope="row">Source</th>
-                                <td>{runRecord?.draft ? 'Unsaved draft' : 'Script settings'}</td>
+                                <td>{debugRunSourceLabel(Boolean(runRecord?.draft), runConfigLayers.session)}</td>
                               </tr>
                               <tr>
                                 <th scope="row">Session runtime overrides</th>
                                 <td>{debugSessionOverridesLabel(runConfigLayers.session)}</td>
                               </tr>
+                              <LazyLoadBoundary title="Session runtime override values could not be loaded." tableRowColSpan={2}>
+                                <Suspense fallback={null}>
+                                  <DebugSessionOverrideRunRows session={runConfigLayers.session} />
+                                </Suspense>
+                              </LazyLoadBoundary>
                               <tr>
                                 <th scope="row">Protocol</th>
                                 <td>{script.protocol || 'http'}</td>
@@ -1004,7 +1010,7 @@ export function ScriptReplayDebuggerView({
                                 <th scope="row">Run identity</th>
                                 <td>{(runRecord?.options.runId || replayOptions.runId || '').trim() || 'debug-<session id>'}</td>
                               </tr>
-                              {(['http', 'soap', 'java_http'].includes(script.protocol) || script.protocol.startsWith('http/')) && (() => {
+                              {isDebugHttpLikeProtocol(script.protocol) && (() => {
                                 const http = debugHttpRunConfiguration(runConfigLayers)
                                 return <>
                                   <tr>

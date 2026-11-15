@@ -1,16 +1,22 @@
 import { describe, expect, it } from 'vitest'
 
 import type { ScriptConfig } from '../types/scripts'
+import type { BrowserReplayReport } from '../types/replay'
+import { DEFAULT_REPLAY_OPTIONS } from './scriptEditorState'
 import {
   debugHttpRunConfiguration,
+  debugRunConfiguration,
   debugPacingLabel,
   debugRetriesLabel,
+  debugRunSourceLabel,
   debugRunTarget,
   debugSessionBaseURL,
   debugSessionOverridesLabel,
   debugThinkTimeLabel,
 } from './debugRunConfigurationModel'
 import { setSessionOverride } from './debugSessionOverrides'
+import { debugSessionOverrideRunRows } from './debugSessionOverrideRunRowsModel'
+import { DEBUG_OVERRIDE_FIELDS } from './debugSessionOverrideFields'
 
 const ENGINE: ScriptConfig = {
   base_url: '',
@@ -18,6 +24,15 @@ const ENGINE: ScriptConfig = {
 }
 
 describe('debug run configuration', () => {
+  it('lists the session override paths, never their values, in the run comparison configuration', () => {
+    const runtimeOverrides = setSessionOverride(setSessionOverride(undefined, 'http.request_timeout_ms', 5000), 'http.auth.password', 'literal-session-password')
+    const record = { id: 'run', options: { ...DEFAULT_REPLAY_OPTIONS, runtimeOverrides }, breakpoints: [], target: 'https://api.test', draft: false, failurePolicy: 'Stop' }
+    const configuration = debugRunConfiguration(record, { runtime_profile: { name: 'debug trace' } } as BrowserReplayReport)
+    expect(configuration.sessionOverridePaths).toEqual(['http.request_timeout_ms', 'http.auth.password'])
+    expect(JSON.stringify(configuration)).not.toContain('literal-session-password')
+    expect(debugRunConfiguration({ ...record, options: DEFAULT_REPLAY_OPTIONS }, {} as BrowserReplayReport).sessionOverridePaths).toEqual([])
+  })
+
   it('shows the engine defaults for unset HTTP fields, not stale literals', () => {
     const http = debugHttpRunConfiguration({ script: { base_url: '' }, engine: ENGINE })
     expect(http.timeouts).toBe('Request 60000 ms · Connect 30000 ms · TLS 10000 ms')
@@ -69,6 +84,47 @@ describe('debug run configuration', () => {
     expect(http.proxy).toBe('custom (http://***@proxy.test:8080)')
   })
 
+  it('shows a proxy URL without a proxy mode as the custom proxy the engine uses', () => {
+    expect(debugHttpRunConfiguration({ script: { base_url: '', http: { proxy: { url: 'http://p.test:8080' } } }, engine: ENGINE }).proxy).toBe('custom (http://p.test:8080)')
+    expect(debugHttpRunConfiguration({ script: { base_url: '' }, engine: ENGINE }).proxy).toBe('direct')
+    expect(debugHttpRunConfiguration({ script: { base_url: '', http: { proxy_mode: 'none', proxy: { url: 'http://p.test:8080' } } }, engine: ENGINE }).proxy).toBe('none (http://p.test:8080)')
+    const session = setSessionOverride(undefined, 'http.proxy.url', 'http://session-proxy.test:3128')
+    expect(debugHttpRunConfiguration({ session, script: { base_url: '' }, engine: ENGINE }).proxy).toBe('custom (http://session-proxy.test:3128 (session override))')
+  })
+
+  it('lets browser emulation cache simulation decide the HTTP cache, as the engine does', () => {
+    expect(debugHttpRunConfiguration({ script: { base_url: '', browser_emulation: { cache: { simulate_cache: true } } }, engine: ENGINE }).cookies).toMatch(/Cache enabled$/)
+    expect(debugHttpRunConfiguration({ script: { base_url: '', http: { cache_enabled: true }, browser_emulation: { cache: { simulate_cache: false } } }, engine: ENGINE }).cookies).toMatch(/Cache disabled$/)
+    expect(debugHttpRunConfiguration({ script: { base_url: '', http: { cache_enabled: true } }, engine: ENGINE }).cookies).toMatch(/Cache enabled$/)
+  })
+
+  it('shows the 1 s retry delay the engine applies for a zero or unset delay', () => {
+    let session = setSessionOverride(undefined, 'error_handling.max_retries', 2)
+    session = setSessionOverride(session, 'error_handling.retry_delay_ms', 0)
+    expect(debugRetriesLabel({ session, script: { base_url: '' }, engine: { base_url: '', error_handling: { retry_delay_ms: 1000, retry_backoff: 'fixed' } } })).toBe('2 (1000 ms (0 = engine default), fixed) (session override)')
+    expect(debugRetriesLabel({ script: { base_url: '', error_handling: { max_retries: 1, retry_delay_ms: 0 } } })).toBe('1 (1000 ms (0 = engine default), fixed)')
+    // The defaults endpoint is unreachable: the fallback still names the engine delay.
+    expect(debugRetriesLabel({ script: { base_url: '', error_handling: { max_retries: 1 } } })).toBe('1 (1000 ms, fixed)')
+    expect(DEBUG_OVERRIDE_FIELDS.find(field => field.path === 'error_handling.retry_delay_ms')?.min).toBe(1)
+  })
+
+  it('lists each session override with its label and value, credentials hidden, and counts them in the source', () => {
+    let session = setSessionOverride(undefined, 'http.user_agent', 'apex-debug/1.0')
+    session = setSessionOverride(session, 'http.auth.password', 'literal-session-password')
+    session = setSessionOverride(session, 'http.default_headers.X-Env', 'staging')
+    const rows = debugSessionOverrideRunRows(session)
+    expect(rows.map(row => row.path)).toEqual(['http.user_agent', 'http.auth.password', 'http.default_headers.X-Env'])
+    expect(rows.every(row => !row.label.includes('http.'))).toBe(true)
+    expect(rows[2].label).toContain('X-Env')
+    expect(rows[0].value).toBe('apex-debug/1.0')
+    expect(rows[1].value).toBe('Set (hidden)')
+    expect(rows[2].value).toBe('staging')
+    expect(JSON.stringify(rows)).not.toContain('literal-session-password')
+    expect(debugRunSourceLabel(false, session)).toBe('Script settings + 3 session overrides')
+    expect(debugRunSourceLabel(true, setSessionOverride(undefined, 'base_url', 'https://x.test'))).toBe('Unsaved draft + 1 session override')
+    expect(debugRunSourceLabel(false, undefined)).toBe('Script settings')
+  })
+
   it('labels pacing as skipped in a single-VUser debug replay', () => {
     expect(debugPacingLabel({ base_url: '' })).toBe('Skipped in single-VUser debug replay')
     expect(debugPacingLabel({ base_url: '', pacing: { type: 'fixed_delay', delay_ms: 2000 } })).toMatch(/^Skipped in single-VUser debug replay \(script: .+\)$/)
@@ -80,7 +136,7 @@ describe('debug run configuration', () => {
     expect(debugSessionBaseURL({ script: { base_url: 'https://prod.test' } })).toBeUndefined()
     expect(debugRetriesLabel({ session, script: { base_url: '', error_handling: { retry_delay_ms: 100 } } })).toBe('2 (100 ms, fixed) (session override)')
     expect(debugRetriesLabel({ script: { base_url: '' } })).toBe('0')
-    expect(debugSessionOverridesLabel(session)).toBe('2 settings: base_url, error_handling.max_retries')
+    expect(debugSessionOverridesLabel(session)).toBe('2 settings')
     expect(debugSessionOverridesLabel(undefined)).toBe('None')
   })
 

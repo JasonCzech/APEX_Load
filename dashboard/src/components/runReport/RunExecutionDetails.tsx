@@ -123,7 +123,7 @@ export default function RunExecutionDetails({ test, report, history = [], histor
               <div className="manifest-definition"><dt>Ramp up</dt><dd>{group.ramp_up || 'Not recorded'}</dd></div>
               <div className="manifest-definition"><dt>Initialization</dt><dd>{group.initialization || 'Not recorded'}</dd></div>
             </dl>
-            <EffectiveRuntimeSettingsView groups={[{ ...runtimeGroups[index], protocol: manifest?.scripts?.find(script => script.group_name === group.name)?.protocol || group.protocol }]} scenarioRow={runtimeScenarioRow} showGroupNames={false} />
+            <EffectiveRuntimeSettingsView groups={[{ ...runtimeGroups[index], protocol: manifest?.scripts?.find(script => script.group_name === group.name)?.protocol || group.protocol }]} scenarioRow={runtimeScenarioRow} showGroupNames={false} headingLevel={3} />
             </details></td>
           </tr>)}</tbody>
         </table></div> : <p>No group configuration was retained.</p>}

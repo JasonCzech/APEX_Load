@@ -1,4 +1,5 @@
 import type { HTTPConfig } from '../types/scripts'
+import { IP_VERSION_OPTIONS } from './runtime-settings/scenarioOverrideOptions'
 
 type Props = {
   value?: HTTPConfig
@@ -26,7 +27,7 @@ export function HTTPReplayPolicyFields({ value = {}, inherited, onChange, sectio
   if (section === 'connection') return <label><span>IP family</span><select className="settings-input" value={value.ip_version ?? ''}
     onChange={event => onChange({ ip_version: (event.target.value || undefined) as HTTPConfig['ip_version'] })}>
     <option value="">{inherited ? `Inherit (${inherited.ip_version || 'auto'})` : 'Default (auto)'}</option>
-    <option value="auto">Automatic</option><option value="ipv4">IPv4</option><option value="ipv6">IPv6</option>
+    {IP_VERSION_OPTIONS.map(option => <option key={option.value} value={option.value}>{option.label}</option>)}
   </select><small>Controls outgoing TCP connections, including connections to proxies.</small></label>
   return <>
     {number('receive_buffer_bytes', 'Response read buffer (bytes)', 1048576)}

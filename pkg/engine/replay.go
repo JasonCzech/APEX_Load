@@ -22,6 +22,10 @@ import (
 
 var replaySandboxSecretReference = regexp.MustCompile(`\{\{\s*secret\.`)
 
+// MaxReplayIterations bounds the action-phase iterations one replay or debug
+// session runs.
+const MaxReplayIterations = 100
+
 type ReplayOptions struct {
 	// BrowserAuthoredDefinition must be bound by the host before runtime overlays.
 	BrowserAuthoredDefinition protocol.BrowserAuthoredDefinition `json:"-"`
@@ -55,7 +59,8 @@ type ReplayOptions struct {
 	// ContinueOnError decides what follows a failed action the debugger does
 	// not pause on. Nil uses the script's own setting.
 	ContinueOnError *bool
-	// Iterations is the number of action-phase iterations to run (default 1).
+	// Iterations is the number of action-phase iterations to run (default 1,
+	// at most MaxReplayIterations).
 	Iterations      int
 	OnProgress      func(ReplayProgressEvent)
 	DebugController ReplayDebugController
@@ -709,7 +714,7 @@ func replayScript(ctx context.Context, script *dsl.Script, opts ReplayOptions, d
 
 	iterations := 1
 	if opts.Iterations > 1 {
-		iterations = min(opts.Iterations, 100)
+		iterations = min(opts.Iterations, MaxReplayIterations)
 	}
 	vu = &VUser{
 		unredactedDebug:              opts.UnredactedDebug && opts.DebugController != nil,

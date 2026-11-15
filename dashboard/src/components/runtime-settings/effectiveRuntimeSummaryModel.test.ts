@@ -1,9 +1,11 @@
-import { describe, expect, it } from 'vitest'
+import { describe, expect, it, vi } from 'vitest'
 
 import type { PartialRuntimeSettingsOverride } from '../../types/runtimeSettings'
 import type { ScriptConfig } from '../../types/scripts'
 import { effectiveRuntimeGroupSources, effectiveRuntimeSourcesFromManifest } from './effectiveRuntimeSources'
-import { buildEffectiveRuntimeSummary, effectiveRuntimeFieldLabel, formatEffectiveRuntimeValue, hasCuratedRuntimeFieldLabel, SCRIPT_KEY_PATHS, type EffectiveRuntimeSummary } from './effectiveRuntimeSummaryModel'
+import { buildEffectiveRuntimeSummary, effectiveRuntimeCategoryFor, effectiveRuntimeFieldLabel, effectiveRuntimeSummaryFor, formatEffectiveRuntimeValue, hasCuratedRuntimeFieldLabel, SCRIPT_KEY_PATHS, type EffectiveRuntimeSummary } from './effectiveRuntimeSummaryModel'
+import { PROTOCOL_OVERRIDE_FIELD_SPECS, protocolOverrideFieldLabel } from './protocolOverrideFieldSpecs'
+import { RUNTIME_CATALOG_FIELDS } from './runtimeCatalogFieldMirror'
 
 function entry(summary: EffectiveRuntimeSummary, path: string) {
   for (const category of summary.categories) {
@@ -64,7 +66,7 @@ describe('buildEffectiveRuntimeSummary', () => {
     }
     const summary = buildEffectiveRuntimeSummary({ name: 'Orders', protocol: 'soap', row: group })
 
-    expect(entry(summary, 'soap.version')).toMatchObject({ text: '1.2', label: 'SOAP protocol version', category: 'protocol_behavior_session' })
+    expect(entry(summary, 'soap.version')).toMatchObject({ text: 'SOAP 1.2', label: 'SOAP protocol version', category: 'protocol_behavior_session' })
     expect(entry(summary, 'soap.fault_handling.fail_on_fault')).toMatchObject({ text: 'Disabled', label: 'Fail action on SOAP fault' })
     expect(entry(summary, 'soap.ws_security.username_token.username')).toMatchObject({ kind: 'stored_secret', category: 'security_proxy_auth' })
     expect(entry(summary, 'soap.ws_security.username_token.password')).toMatchObject({ kind: 'stored_secret', text: 'Stored secret (hidden)' })
@@ -85,9 +87,9 @@ describe('buildEffectiveRuntimeSummary', () => {
     expect(entry(summary, 'base_url')).toMatchObject({ kind: 'value', label: 'Base URL', category: 'target_identity', provenance: 'scenario_default' })
     expect(entry(summary, 'base_url')?.text).toBe('https://***@api.example.test/v1?token=***')
     expect(entry(summary, 'http.auth.token')).toMatchObject({ kind: 'hidden', text: 'Set (hidden)' })
-    expect(entry(summary, 'http.auth.type')).toMatchObject({ text: 'bearer' })
+    expect(entry(summary, 'http.auth.type')).toMatchObject({ text: 'Bearer' })
     expect(entry(summary, 'http.default_headers.Authorization')).toMatchObject({ kind: 'stored_secret' })
-    expect(entry(summary, 'http.default_headers.X-Trace')).toMatchObject({ text: 'on', label: 'HTTP default headers X-Trace' })
+    expect(entry(summary, 'http.default_headers.X-Trace')).toMatchObject({ text: 'on', label: 'Default request headers X-Trace' })
     const text = allText(summary)
     expect(text).not.toContain('[REDACTED]')
     expect(text).not.toContain('typed-token-value')
@@ -264,5 +266,140 @@ describe('effective runtime field labels', () => {
     const [group] = effectiveRuntimeGroupSources([{ name: 'Checkout', script_id: 's', script_name: 'S', protocol: 'http', vusers: 1, continue_on_error: resolution }])
     const summary = buildEffectiveRuntimeSummary(group)
     expect(entry(summary, 'error_handling.continue_on_error')).toMatchObject({ label: 'Continue iteration on action error' })
+  })
+})
+
+describe('effective runtime labels and groups match the editors', () => {
+  const specs = Object.values(PROTOCOL_OVERRIDE_FIELD_SPECS).flat()
+
+  it('names every native protocol override as its protocol tab does, under its catalog group', () => {
+    for (const spec of specs) {
+      expect([spec.path, effectiveRuntimeFieldLabel(spec.path)]).toEqual([spec.path, protocolOverrideFieldLabel(spec)])
+      expect([spec.path, effectiveRuntimeCategoryFor(spec.path)]).toEqual([spec.path, RUNTIME_CATALOG_FIELDS[spec.path][1]])
+    }
+  })
+
+  it('never builds a catalog field name from its path segments', () => {
+    for (const [path, [label]] of Object.entries(RUNTIME_CATALOG_FIELDS)) {
+      const shown = effectiveRuntimeFieldLabel(path)
+      expect([path, hasCuratedRuntimeFieldLabel(path) || shown.startsWith(label)]).toEqual([path, true])
+      expect([path, effectiveRuntimeCategoryFor(path) === 'other']).toEqual([path, false])
+    }
+    expect(effectiveRuntimeFieldLabel('kafka.sasl_mechanism')).toBe('SASL authentication mechanism')
+    expect(effectiveRuntimeFieldLabel('websocket.read_timeout_ms')).toBe('WebSocket read timeout (ms)')
+    expect(effectiveRuntimeFieldLabel('web_runtime.network_simulation.packet_loss_pct')).toBe('Simulated packet loss (%)')
+  })
+
+  it('uses the scenario editor names for the group editor fields outside the catalog tabs', () => {
+    expect(effectiveRuntimeFieldLabel('think_time.ignore')).toBe('Ignore think time')
+    expect(effectiveRuntimeFieldLabel('log.redact_run_evidence')).toBe('Redact script credentials in run evidence')
+    expect(effectiveRuntimeFieldLabel('log.error_buffer_bytes')).toBe('Error history buffer (bytes)')
+    expect(effectiveRuntimeFieldLabel('log.extended_options')).toBe('Extended log options')
+    expect(effectiveRuntimeFieldLabel('pacing.quota.tpm')).toBe('Tokens per minute (TPM)')
+    expect(effectiveRuntimeFieldLabel('http.ip_version')).toBe('IP family')
+  })
+
+  it('keeps a map key verbatim, dots included', () => {
+    expect(effectiveRuntimeFieldLabel('kafka.properties.max.request.size')).toBe('Additional Kafka client properties max.request.size')
+    expect(effectiveRuntimeFieldLabel('grpc.metadata.x-api.key_id')).toMatch(/ x-api\.key_id$/)
+    expect(effectiveRuntimeCategoryFor('kafka.properties.max.request.size')).toBe(RUNTIME_CATALOG_FIELDS['kafka.properties'][1])
+  })
+
+  it('reads select values as the editor option names', () => {
+    expect(formatEffectiveRuntimeValue('pacing.type', 'fixed_delay')).toBe('Fixed delay')
+    expect(formatEffectiveRuntimeValue('think_time.type', 'gaussian')).toBe('Gaussian')
+    expect(formatEffectiveRuntimeValue('http.version', '2')).toBe('HTTP/2 required (no fallback)')
+    expect(formatEffectiveRuntimeValue('http.proxy_mode', 'pac')).toBe('PAC script')
+    expect(formatEffectiveRuntimeValue('http.ip_version', 'ipv4')).toBe('IPv4')
+    expect(formatEffectiveRuntimeValue('eventhubs.auth_type', 'aad')).toBe('Microsoft Entra ID')
+    expect(formatEffectiveRuntimeValue('error_handling.retry_on', ['429', 'timeout'])).toBe('429 Too Many Requests, Timeouts')
+    // The protocol tab shows a value it has no name for as stored; so does the view.
+    expect(formatEffectiveRuntimeValue('kafka.security_protocol', 'sasl_ssl')).toBe('sasl_ssl')
+    const summary = buildEffectiveRuntimeSummary({ name: 'Api', row: { pacing: { type: 'fixed_delay' }, override_fields: ['pacing.type'] } })
+    expect(entry(summary, 'pacing.type')).toMatchObject({ text: 'Fixed delay', label: 'Pacing' })
+  })
+})
+
+describe('effective runtime credential display', () => {
+  it('classifies native protocol leaves as Apply to groups does: secret names and URLs show, credentials hide', () => {
+    const row: PartialRuntimeSettingsOverride = {
+      kafka: {
+        sasl_password: 'typed-kafka-password',
+        sasl_password_secret: 'KAFKA_PW',
+        oauth: { client_secret: 'typed-oauth-secret', token_url: 'https://idp.example.test/token' },
+      },
+      eventhubs: { connection_string: 'Endpoint=sb://hub.example.test/;SharedAccessKey=abc' },
+      database: { dsn: 'postgres://app@db.example.test/orders' },
+      env: { TOKEN_URL: 'https://idp.example.test/token' },
+      override_fields: ['kafka.sasl_password', 'kafka.sasl_password_secret', 'kafka.oauth.client_secret', 'kafka.oauth.token_url', 'eventhubs.connection_string', 'database.dsn', 'env'],
+    } as PartialRuntimeSettingsOverride
+    const summary = buildEffectiveRuntimeSummary({ name: 'Stream', row })
+
+    expect(entry(summary, 'kafka.sasl_password_secret')).toMatchObject({ kind: 'value', text: 'KAFKA_PW' })
+    expect(entry(summary, 'kafka.oauth.token_url')).toMatchObject({ kind: 'value', text: 'https://idp.example.test/token' })
+    expect(entry(summary, 'kafka.sasl_password')).toMatchObject({ kind: 'hidden' })
+    expect(entry(summary, 'kafka.oauth.client_secret')).toMatchObject({ kind: 'hidden' })
+    expect(entry(summary, 'eventhubs.connection_string')).toMatchObject({ kind: 'hidden' })
+    expect(entry(summary, 'database.dsn')).toMatchObject({ kind: 'hidden' })
+    // Env keys keep the conservative name rule.
+    expect(entry(summary, 'env.TOKEN_URL')).toMatchObject({ kind: 'hidden' })
+    const text = allText(summary)
+    for (const secret of ['typed-kafka-password', 'typed-oauth-secret', 'SharedAccessKey', 'db.example.test']) expect(text).not.toContain(secret)
+  })
+
+  it('hides gRPC metadata and protocol property values whose key names a credential', () => {
+    const row = {
+      grpc: { metadata: { 'x-password': 'hunter2', 'x-passphrase': 'open sesame', 'x-session-cookie': 'zzz', 'x-trace': 'on' } },
+      kafka: { properties: { 'ssl.key.password': 'kpw' } },
+      override_fields: ['grpc.metadata', 'kafka.properties'],
+    } as unknown as PartialRuntimeSettingsOverride
+    const summary = buildEffectiveRuntimeSummary({ name: 'Rpc', row })
+
+    for (const key of ['x-password', 'x-passphrase', 'x-session-cookie']) {
+      expect(entry(summary, `grpc.metadata.${key}`)).toMatchObject({ kind: 'hidden' })
+    }
+    expect(entry(summary, 'grpc.metadata.x-trace')).toMatchObject({ kind: 'value', text: 'on' })
+    const text = allText(summary)
+    for (const secret of ['hunter2', 'open sesame', 'zzz', 'kpw']) expect(text).not.toContain(secret)
+  })
+
+  it('expands list and object values item by item, keeping credentials hidden', () => {
+    const row: PartialRuntimeSettingsOverride = {
+      pacing: { rate_stages: [{ duration_seconds: 60, target_tps: 5 }, { duration_seconds: 30, target_tps: 10, end_tps: 2 }] },
+      http: { default_header_list: [{ name: 'Authorization', value: 'Bearer typed-token' }, { name: 'X-Trace', value: 'on' }] },
+      override_fields: ['pacing.rate_stages', 'http.default_header_list'],
+    } as unknown as PartialRuntimeSettingsOverride
+    const summary = buildEffectiveRuntimeSummary({ name: 'Api', row })
+
+    expect(entry(summary, 'pacing.rate_stages')?.text).toBe('duration_seconds: 60, target_tps: 5; duration_seconds: 30, target_tps: 10, end_tps: 2')
+    expect(entry(summary, 'http.default_header_list')?.text).toBe('name: Authorization, value: ***; name: X-Trace, value: on')
+    expect(allText(summary)).not.toContain('typed-token')
+  })
+})
+
+describe('effective runtime summary cost', () => {
+  it('builds each row once per summary, not once per listed path', () => {
+    const env: Record<string, string> = {}
+    for (let index = 0; index < 2000; index++) env[`VAR_${index}`] = `value-${index}`
+    const row = { env, override_fields: Object.keys(env).map(key => `env.${key}`) } as PartialRuntimeSettingsOverride
+    const clone = vi.spyOn(globalThis, 'structuredClone')
+    const started = performance.now()
+    const summary = buildEffectiveRuntimeSummary({ name: 'Wide', row })
+    const elapsed = performance.now() - started
+    const envClones = clone.mock.calls.filter(([value]) => value !== null && typeof value === 'object' && Object.keys(value as object).length >= 2000).length
+    clone.mockRestore()
+
+    expect(summary.overrideCount).toBe(2000)
+    expect(envClones).toBeLessThanOrEqual(4)
+    expect(elapsed).toBeLessThan(1000)
+  })
+
+  it('reuses one summary while the rows are the same objects', () => {
+    const row = { log: { level: 'debug' }, override_fields: ['log.level'] } as PartialRuntimeSettingsOverride
+    const scenario = { base_url: 'https://shop.example.test' }
+    const first = effectiveRuntimeSummaryFor({ name: 'A', row, iterations: 3 }, scenario)
+    expect(effectiveRuntimeSummaryFor({ name: 'A', row, iterations: 3 }, scenario)).toBe(first)
+    expect(effectiveRuntimeSummaryFor({ name: 'A', row, iterations: 4 }, scenario)).not.toBe(first)
+    expect(effectiveRuntimeSummaryFor({ name: 'A', row: { ...row }, iterations: 3 }, scenario)).not.toBe(first)
   })
 })

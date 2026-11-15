@@ -275,7 +275,7 @@ import { omitUnavailableReplayReport, omitUnavailableReplaySession, replayVariab
 import { EMPTY_DEBUG_RUNTIME, admitDebugRuntimeSession, admitDebugRuntimeDelta, beginDebugRuntime, invalidateDebugRuntime, currentRuntimeLookup, runtimeRequestIsCurrent, runtimeCommandIsAcknowledged, type DebugRuntimeAdmission, type DebugRuntimeCommand, type DebugRuntimeRequest, type RuntimeInspectionMode } from './debugRuntimeState'
 import { ScriptReplayDebuggerView } from './ScriptReplayDebuggerView'
 import { debugRunTarget } from './debugRunConfigurationModel'
-import { draftSessionRequestBody, nativeReplaySessionOverridesNote, storedSessionRequestBody, storedSessionSendsScriptBody } from './debugSessionOverrides'
+import { draftSessionRequestBody, sessionOverridePaths, storedSessionRequestBody, storedSessionSendsScriptBody } from './debugSessionOverrides'
 import {
   applyValidationRuntimeSettingsMetadata,
   findActionIndexByName,
@@ -4674,6 +4674,8 @@ export default function ScriptEditor({ scriptId, initialScript, initialAuthoring
         capture: currentRunRef.current?.options.capture,
         network_trace: currentRunRef.current ? currentRunRef.current.options.networkTrace !== false : undefined,
         iterations: currentRunRef.current?.iterations,
+        // Paths only, never values: a session credential may be a literal.
+        session_override_paths: currentRunRef.current ? sessionOverridePaths(currentRunRef.current.options.runtimeOverrides) : undefined,
         breakpoints: currentRunRef.current?.breakpoints,
         seed_variable_names: Object.keys(replaySeedVariables),
       },
@@ -8739,7 +8741,6 @@ export default function ScriptEditor({ scriptId, initialScript, initialAuthoring
           nativeReplayUnavailable={nativeReplayUnavailable}
           nativeReplayDisabled={replaying || nativeReplayBusy || replayGateButton.disabled || Boolean(jsonParseMessage)}
           nativeReplayTitle={replayGateButton.disabled ? replayGateButton.title : undefined}
-          nativeReplayNote={nativeReplaySessionOverridesNote(replayOptions.runtimeOverrides)}
           onStartNativeReplay={async () => {
             const replayResourceScope = editorResourceScopeRef.current
             if (replaying || nativeReplayRunningRef.current || replayStartInFlightRef.current === replayResourceScope) return null
@@ -8764,7 +8765,7 @@ export default function ScriptEditor({ scriptId, initialScript, initialAuthoring
               const liveTableSeeds = parseLiveTableSandboxSeeds(replayOptions.liveTableSeedsText)
               const runIdProblem = debugRunIdError(replayOptions.runId)
               if (runIdProblem) throw new Error(runIdProblem)
-              const payload = {
+              const payload = draftSessionRequestBody({
                 ...buildReplayStartPayload(currentScript, {
                   projectId,
                   groupName: replayOptions.groupName,
@@ -8775,7 +8776,7 @@ export default function ScriptEditor({ scriptId, initialScript, initialAuthoring
                 ...(replayOptions.runId.trim() ? { run_id: replayOptions.runId.trim() } : {}),
                 ...(replayOptions.afterFailure !== 'test-run' ? { continue_on_error: replayOptions.afterFailure === 'continue' } : {}),
                 record_har: true,
-              }
+              }, replayOptions.runtimeOverrides)
               const response = scriptId
                 ? await api.startBrowserReplaySession(scriptId, payload)
                 : await api.startDraftBrowserReplaySession(payload)
@@ -8833,11 +8834,14 @@ export default function ScriptEditor({ scriptId, initialScript, initialAuthoring
                 setReplayDocumentFingerprint(replayDraft.fingerprint)
                 setReplayRunVariablesKey(replayVariablesKey(variables))
                 setReplaySeedVariables(variables || {})
+                // Native replay applies the session overrides, so its record names the
+                // target they send it to (credentials hidden), as the other replay paths do.
+                const nativeTarget = debugRunTarget(replayOptions.runtimeOverrides, currentScript.config)
                 setReplayActivity([{
                   id: 'start',
                   kind: 'start',
                   title: 'Native browser replay started',
-                  detail: currentScript.config.base_url || 'Action-specific targets',
+                  detail: nativeTarget,
                   timestamp: startedAt,
                 }])
                 currentRunRef.current = {
@@ -8847,7 +8851,7 @@ export default function ScriptEditor({ scriptId, initialScript, initialAuthoring
                   options: structuredClone({ ...replayOptions, startPaused: false, liveTableSeedsText: undefined }),
                   breakpoints: [],
                   iterations: 1,
-                  target: currentScript.config.base_url || 'Action-specific targets',
+                  target: nativeTarget,
                   draft: scriptEditorDirty,
                   dataSourceCount: currentScript.data_sources?.length || 0,
                   failurePolicy: debugContinuesAfterFailure(replayOptions, currentScript) ? 'Continue on error' : 'Stop on error',

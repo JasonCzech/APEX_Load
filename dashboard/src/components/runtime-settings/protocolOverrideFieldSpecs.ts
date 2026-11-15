@@ -1,4 +1,5 @@
 import type { RuntimeProtocolSectionKey } from '../../types/runtimeSettings'
+import { runtimeConfigFieldDisplayLabel } from '../../types/generated/runtimeConfigCatalog'
 
 // The override fields the scenario and group runtime editor offers for the
 // native protocol sections, the complete websocket section and the Java Env
@@ -75,6 +76,30 @@ export interface ProtocolOverrideFieldSpec {
    * header (gRPC metadata) or an Appium capability (device-cloud keys too).
    */
   credentialKeys?: 'setting' | 'header' | 'capability'
+}
+
+/** The unit a catalog label leaves out, by path suffix: milliseconds and bytes on every surface. */
+const RUNTIME_FIELD_UNITS: ReadonlyArray<readonly [RegExp, string]> = [
+  [/_ms$/, '(ms)'],
+  [/(_|^)bytes$/, '(bytes)'],
+  [/_pct$/, '(%)'],
+  [/_seconds$/, '(seconds)'],
+]
+
+/** A catalog label with the unit its path stores, unless the label already names one. */
+export function runtimeFieldLabelWithUnit(path: string, label: string): string {
+  if (label.includes('(')) return label
+  const unit = RUNTIME_FIELD_UNITS.find(([pattern]) => pattern.test(path))?.[1]
+  return unit ? `${label} ${unit}` : label
+}
+
+/**
+ * The name the override editor and the read-only views give a spec field: the
+ * generated catalog label with its catalog unit ("Maximum record size (bytes)"),
+ * else the spec label with the unit its path stores.
+ */
+export function protocolOverrideFieldLabel(spec: Pick<ProtocolOverrideFieldSpec, 'path' | 'label'>): string {
+  return runtimeConfigFieldDisplayLabel(spec.path) ?? runtimeFieldLabelWithUnit(spec.path, spec.label)
 }
 
 /** Sections the editor renders from these specs. */

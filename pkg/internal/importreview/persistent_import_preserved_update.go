@@ -563,6 +563,8 @@ type PreservedImportEditOptions struct {
 	AllowTransportRouteEdits bool
 }
 
+// ValidatePreservedImportCredentialEdits is permissive by product decision:
+// imported values are not secrets, so no credential edit is refused.
 func ValidatePreservedImportCredentialEdits(candidate, prior *dsl.Script) error {
 	return ValidatePreservedImportCredentialEditsWithOptions(candidate, prior, PreservedImportEditOptions{})
 }
@@ -571,6 +573,8 @@ func ValidatePreservedImportCredentialEditsWithOptions(
 	candidate, prior *dsl.Script,
 	options PreservedImportEditOptions,
 ) error {
+	// Permissive by product decision (imported values are not secrets); the
+	// options still steer the projection checks that use them elsewhere.
 	_, _, _ = candidate, prior, options
 	return nil
 }

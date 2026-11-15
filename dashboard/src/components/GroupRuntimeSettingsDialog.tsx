@@ -34,7 +34,8 @@ import {
 import { normalizeRuntimeProtocol } from './runtime-settings/canonicalRuntimeTaxonomy'
 import { formatScriptProtocolLabel } from './scriptEditorRuntimeSettingsModel'
 import { PROTOCOL_OVERRIDE_TAB_LABELS } from './runtime-settings/protocolOverrideFieldSpecs'
-import { editorRuntimeFieldLabel } from './runtime-settings/effectiveRuntimeSummaryModel'
+import { describeEffectiveRuntimeSection, editorRuntimeFieldLabel } from './runtime-settings/effectiveRuntimeSummaryModel'
+import { scriptConfigFromSettings } from './runtime-settings/scriptConfigFromSettings'
 import {
   formatRuntimeDispositionLabel,
   summarizeImportedRuntimeDispositions,
@@ -99,51 +100,14 @@ function summaryRowApplies(view: TestGroupRuntimeSettingsView, key: string): boo
     .some(layer => (layer as Record<string, unknown> | undefined)?.[key] !== undefined)
 }
 
-/** Rebuild a partial ScriptConfig from the masked base-script settings projection
- *  so the group editor can show the script layer in its inheritance display. */
-// runtime-settings-projection-begin (script_settings is a settings view, not an override row)
-function scriptConfigFromSettings(settings?: RuntimeSettingsOverride): ScriptConfig | undefined {
-  if (!settings) return undefined
-  // SOAP and the native protocol sections share their ScriptConfig key, so they
-  // are carried by name: a section the backend projects is never lost here.
-  const record = settings as PartialRuntimeSettingsOverride
-  const protocolSections: Record<string, unknown> = {}
-  for (const section of ['soap', ...RUNTIME_PROTOCOL_OVERRIDE_SECTIONS] as const) {
-    const value = record[section]
-    if (value !== undefined && value !== null) protocolSections[section] = structuredClone(value)
-  }
-  return {
-    base_url: settings.base_url || '',
-    ...(settings.pacing ? { pacing: settings.pacing } : {}),
-    ...(settings.think_time ? { think_time: settings.think_time } : {}),
-    ...(settings.error_handling ? { error_handling: settings.error_handling } : {}),
-    ...(settings.log ? { log: settings.log } : {}),
-    ...(settings.run_logic ? { run_logic: settings.run_logic } : {}),
-    ...(settings.http ? { http: settings.http } : {}),
-    ...(settings.results !== undefined ? { results: structuredClone(settings.results) } : {}),
-    ...(settings.websocket !== undefined ? { websocket: structuredClone(settings.websocket) } : {}),
-    ...(settings.web_runtime ? { web_runtime: settings.web_runtime } : {}),
-    ...(settings.browser_config ? { browser: settings.browser_config } : {}),
-    ...(settings.browser_emulation ? { browser_emulation: settings.browser_emulation } : {}),
-    ...(settings.java_vuser ? { java_vuser: settings.java_vuser } : {}),
-    ...protocolSections,
-  } as ScriptConfig
+/** The override path a read-only summary row describes (compact aliases name a leaf; both browser keys read the browser section). */
+function summaryRowPath(key: string): string {
+  return SUMMARY_KEY_PATHS[key] ?? key
 }
-// runtime-settings-projection-end
 
-function describeRuntimeValue(value: unknown): string {
-  if (value === undefined || value === null) return '—'
-  if (typeof value === 'string') return value || '—'
-  if (typeof value === 'number' || typeof value === 'boolean') return String(value)
-  if (Array.isArray(value)) {
-    return value.length === 0 ? '—' : value.map(entry => describeRuntimeValue(entry)).join(', ')
-  }
-  const entries = Object.entries(value as Record<string, unknown>)
-    .filter(([, entryValue]) => entryValue !== undefined && entryValue !== null && entryValue !== '')
-  if (entries.length === 0) return '—'
-  return entries
-    .map(([entryKey, entryValue]) => `${entryKey}: ${typeof entryValue === 'object' ? JSON.stringify(entryValue) : String(entryValue)}`)
-    .join(' · ')
+/** One summary row's effective value, in the shared read-only summary's words (labels, units, hidden credentials). */
+function describeRuntimeValue(key: string, value: unknown): string {
+  return describeEffectiveRuntimeSection(summaryRowPath(key), value) ?? '—'
 }
 
 /** Read-only view of the raw VuGen runtime settings the importer preserved on
@@ -248,7 +212,7 @@ const SUMMARY_KEY_PATHS: Record<string, string> = {
  */
 function runtimeLayerClaimsField(settings: RuntimeSettingsOverride | undefined, key: string): 'whole' | 'part' | false {
   if (!settings) return false
-  const path = SUMMARY_KEY_PATHS[key] ?? key
+  const path = summaryRowPath(key)
   if (runtimeRowCoversPath(settings, path)) return 'whole'
   return isFieldOverridden(settings, path) ? 'part' : false
 }
@@ -518,6 +482,9 @@ export default function GroupRuntimeSettingsDialog({ testId, groupName, onClose,
   }, [api, draft, loadView, onSaved, testId, view])
 
   const editable = Boolean(view?.editable)
+  // The view carries the compiled settings whenever the run still has its compiled
+  // script (the server reads a finished run's from its durable record).
+  const compiledSettingsKnown = view?.effective_settings !== undefined && view?.effective_settings !== null
 
   // Portaled to <body>: the app layout carries a transform, which would trap
   // the fixed overlay in a lower stacking context than the sidebar.
@@ -574,7 +541,12 @@ export default function GroupRuntimeSettingsDialog({ testId, groupName, onClose,
               hideApplyPanel
             />
           )}
-          {!loading && view && !editable && (
+          {!loading && view && !editable && !compiledSettingsKnown && (
+            <p className="settings-inline-notice group-run-settings-unavailable" role="note" data-testid="group-run-settings-unavailable">
+              The compiled runtime settings for this run are no longer available, so its effective values cannot be shown.
+            </p>
+          )}
+          {!loading && view && !editable && compiledSettingsKnown && (
             <div className="script-parameter-table-wrap group-run-settings-summary">
               <table className="script-parameter-table" aria-label={`Effective runtime settings for ${view.group}`}>
                 <thead>
@@ -591,7 +563,7 @@ export default function GroupRuntimeSettingsDialog({ testId, groupName, onClose,
                     return (
                       <tr key={key} className="group-run-settings-summary-row">
                         <td>{FIELD_SUMMARY_LABELS[key]}</td>
-                        <td className="group-run-settings-value">{describeRuntimeValue(effective)}</td>
+                        <td className="group-run-settings-value">{describeRuntimeValue(key, effective)}</td>
                         <td><span className={`runtime-source-badge source-${source.source} group-run-settings-source`}>{source.label}</span></td>
                       </tr>
                     )
@@ -609,7 +581,7 @@ export default function GroupRuntimeSettingsDialog({ testId, groupName, onClose,
           <span className="setting-desc group-run-settings-footnote">
             {editable
               ? 'Saved changes apply to this run only and are recorded in the post-run change history.'
-              : 'Settings shown as configured for this run.'}
+              : compiledSettingsKnown ? 'Settings shown as configured for this run.' : ''}
           </span>
           <div className="action-parameter-editor-actions group-run-settings-actions">
             {conflict && (

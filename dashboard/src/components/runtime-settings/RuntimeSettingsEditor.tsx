@@ -55,6 +55,8 @@ export interface RuntimeSettingsEditorProps {
   onSearchChange?: (search: string) => void
   /** Effective-value provenance by config path, shown as legend and per-group badges in debug and scenario modes. */
   provenance?: Readonly<Record<string, RuntimeValueProvenance>>
+  /** The only fields the rail search may hit, when the children render a subset (debug session overrides). */
+  searchFields?: readonly CanonicalCatalogFieldRef[]
   children?: ReactNode
 }
 
@@ -82,6 +84,7 @@ export function RuntimeSettingsEditor({
   search: searchProp,
   onSearchChange,
   provenance,
+  searchFields,
   children,
 }: RuntimeSettingsEditorProps) {
   const effectiveProtocol = normalizeRuntimeProtocol(protocol || script?.protocol)
@@ -215,6 +218,7 @@ export function RuntimeSettingsEditor({
         onSelectGroup={handleSelectCanonicalGroup}
         catalogFields={railCatalogFields}
         provenance={provenance}
+        searchFields={searchFields}
       />
       {children ? (
         children

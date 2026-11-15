@@ -1295,6 +1295,26 @@ describe('ScriptRuntimeSettingsView extracted protocol sections', () => {
     expect(sectionHeader('Web HTTP/HTML Compatibility').querySelector('.section-summary')?.textContent).toBe('custom')
   })
 
+  it('shows a proxy URL without a proxy mode as the custom proxy the engine uses, and No proxy turns it off', () => {
+    const script: ScriptDefinition = {
+      name: 'Legacy proxy',
+      version: '1.0.0',
+      protocol: 'http',
+      config: { base_url: 'https://shop.example.test', http: { proxy: { url: 'http://proxy.example.test:8080' } } },
+      actions: [],
+    }
+    const onUpdateField = renderView(script, 'web_runtime')
+    expect(sectionHeader('Web HTTP/HTML Compatibility').querySelector('.section-summary')?.textContent).toBe('Proxy configured')
+    const mode = container.querySelector<HTMLSelectElement>('select[aria-label="Proxy mode"]')!
+    expect(mode.value).toBe('custom')
+    expect(Array.from(container.querySelectorAll('label')).some(label => label.textContent?.startsWith('Proxy username'))).toBe(true)
+    act(() => {
+      Object.getOwnPropertyDescriptor(HTMLSelectElement.prototype, 'value')!.set!.call(mode, 'none')
+      mode.dispatchEvent(new Event('change', { bubbles: true }))
+    })
+    expect(onUpdateField).toHaveBeenCalledWith('config.http', expect.objectContaining({ proxy_mode: 'none' }))
+  })
+
   it('preserves content-check left_boundary, right_boundary, and case_insensitive when editing in Web HTTP/HTML Compatibility', () => {
     const script: ScriptDefinition = {
       name: 'LR imported content checks',
@@ -2258,6 +2278,39 @@ describe('ScriptRuntimeSettingsView canonical HTTP & SOAP gaps', () => {
     expect(onUpdateField).toHaveBeenCalledWith('config.error_handling', {
       max_retries: 2,
       honor_retry_after: true,
+    })
+
+    // Retry delay is edited in milliseconds; unset shows the engine's 1000 ms default, and
+    // emptying the field clears the value (the engine runs a stored 0 as 1 s, not 0 ms).
+    const retryDelayInput = container.querySelector<HTMLInputElement>('input[aria-label="Retry delay (ms)"]')!
+    expect(retryDelayInput).toBeTruthy()
+    expect(retryDelayInput.value).toBe('')
+    expect(retryDelayInput.placeholder).toBe('1000 (engine default)')
+    expect(container.querySelector('[data-testid="script-retry-delay-hint"]')?.textContent).toBe('Engine default: 1000 ms (1 s)')
+    act(() => {
+      Object.getOwnPropertyDescriptor(HTMLInputElement.prototype, 'value')?.set?.call(retryDelayInput, '2500')
+      retryDelayInput.dispatchEvent(new Event('input', { bubbles: true }))
+    })
+    expect(onUpdateField).toHaveBeenLastCalledWith('config.error_handling', { max_retries: 2, retry_delay_ms: 2500 })
+    renderErrors({
+      name: 'Errors 3-state',
+      version: '1.0.0',
+      protocol: 'http',
+      config: { base_url: 'https://example.test', error_handling: { max_retries: 2, retry_delay_ms: 2500 } },
+      actions: [],
+    })
+    expect(container.querySelector('[data-testid="script-retry-delay-hint"]')?.textContent).toBe('2500 ms (2.5 s)')
+    act(() => {
+      Object.getOwnPropertyDescriptor(HTMLInputElement.prototype, 'value')?.set?.call(container.querySelector<HTMLInputElement>('input[aria-label="Retry delay (ms)"]')!, '')
+      container.querySelector<HTMLInputElement>('input[aria-label="Retry delay (ms)"]')!.dispatchEvent(new Event('input', { bubbles: true }))
+    })
+    expect(onUpdateField).toHaveBeenLastCalledWith('config.error_handling', { max_retries: 2, retry_delay_ms: undefined })
+    renderErrors({
+      name: 'Errors 3-state',
+      version: '1.0.0',
+      protocol: 'http',
+      config: { base_url: 'https://example.test', error_handling: { max_retries: 2 } },
+      actions: [],
     })
 
     const retryAfterMaxInput = container.querySelector<HTMLInputElement>('input[aria-label="Maximum Retry-After wait (ms)"]')!

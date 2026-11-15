@@ -3,6 +3,7 @@ import type { ScriptDefinition } from '../types/scripts'
 import type { DebugTransactionDefinition } from './debugTransactionModel'
 import type { ReplayOptionsState } from './scriptEditorState'
 import { appliedReplayExtractions } from './replayExtractionValues'
+import { isHTTPFamilyProtocol } from './runtimeSettingsModel'
 
 export type DebugCapture = 'diagnostic' | 'errors' | 'script'
 export interface DebugRunRecord {
@@ -20,10 +21,19 @@ export interface DebugRunRecord {
   /** The iteration count the run requested (1 unless a Run N iterations mode asked for more). */
   iterations?: number
 }
+/**
+ * Whether the debugger treats a protocol as HTTP-like (HTTP, SOAP, Java over
+ * HTTP and the http/* variants; unset means HTTP): one rule for evidence
+ * capture, HAR options, request inspection and the session override fields.
+ */
+export function isDebugHttpLikeProtocol(protocol?: string): boolean {
+  return isHTTPFamilyProtocol((protocol || '').trim() || 'http')
+}
+
 export function captureScript(script: ScriptDefinition, capture: DebugCapture = 'diagnostic', networkTrace = true): ScriptDefinition {
   // Other protocols do not implement successful message detail. Leave their
   // native evidence mechanisms intact instead of sending unsupported settings.
-  if (capture === 'script' || !['http', 'soap', 'java_http'].includes(script.protocol)) return script
+  if (capture === 'script' || !isDebugHttpLikeProtocol(script.protocol)) return script
   const existingOptions = script.config.log?.extended_options || []
   const extendedOptions = !networkTrace
     ? existingOptions.filter(opt => opt !== 'advanced_trace')

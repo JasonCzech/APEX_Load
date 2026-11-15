@@ -110,7 +110,7 @@ function configurationEntries(config: TestRunManifestConfiguration): DefinitionE
 function renderEffectiveRuntime(manifest: TestRunManifest) {
   const sources = effectiveRuntimeSourcesFromManifest(manifest)
   return (
-    <div className="manifest-section" aria-label="Effective runtime settings">
+    <div className="manifest-section" aria-label="Runtime overrides">
       <p className="empty-hint">{sources.immutable ? 'Resolved from the immutable initial configuration the run started with.' : 'Resolved from the current configuration; the initial configuration is not verified as immutable.'}</p>
       <EffectiveRuntimeSettingsView groups={sources.groups} scenarioRow={sources.scenarioRow} />
     </div>

@@ -131,6 +131,11 @@ describe('RunExecutionDetails load timeline', () => {
     expect(row('http.tls.max_version')?.textContent).toContain('1.2')
     expect(row('soap.fault_handling.fail_on_fault')?.getAttribute('data-provenance')).toBe('group_override')
     expect(row('soap.ws_security.username_token.password')?.textContent).toContain('Stored secret (hidden)')
+    // Under the panel's h2: the block is an h3 and its categories h4, so no heading level is skipped.
+    expect(view.querySelector('h3')?.textContent).toBe('Runtime overrides')
+    expect(view.querySelectorAll('h4').length).toBe(view.querySelectorAll('[data-canonical-group]').length)
+    expect(view.querySelector('h2, h5, h6')).toBeNull()
+    expect(view.querySelector('section, [role="region"]')).toBeNull()
     expect(view.textContent).not.toContain('later.example.test')
     expect(view.textContent).not.toContain('[REDACTED]')
   })

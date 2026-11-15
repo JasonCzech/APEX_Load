@@ -6,6 +6,11 @@ interface Props {
   title?: string
   className?: string
   onRetry?: () => void
+  /**
+   * Set when the boundary sits directly in a <tbody>: the fallback is then one
+   * <tr> whose single cell spans this many columns, since a <div> is invalid there.
+   */
+  tableRowColSpan?: number
 }
 
 interface State {
@@ -37,11 +42,25 @@ export default class LazyLoadBoundary extends Component<Props, State> {
 
   render() {
     if (!this.state.failed) return this.props.children
-    return (
-      <div className={this.props.className || 'page-loading lazy-load-error'} role="alert">
+    const content = (
+      <>
         <strong>{this.props.title || 'This part of the dashboard could not be loaded.'}</strong>
         <span>The application may have been updated while this page was open.</span>
         <button type="button" className="btn btn-secondary btn-sm" onClick={this.retry}>Reload and retry</button>
+      </>
+    )
+    if (this.props.tableRowColSpan !== undefined) {
+      return (
+        <tr>
+          <td colSpan={this.props.tableRowColSpan}>
+            <div className={this.props.className || 'lazy-load-error'} role="alert">{content}</div>
+          </td>
+        </tr>
+      )
+    }
+    return (
+      <div className={this.props.className || 'page-loading lazy-load-error'} role="alert">
+        {content}
       </div>
     )
   }

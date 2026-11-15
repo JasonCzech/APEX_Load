@@ -32,16 +32,28 @@ export function runtimeSearchMatches(query: string, ...texts: string[]): boolean
  * The config paths of a group that a rail search hits by path or catalog
  * label. A path counts for the group it resolves to (catalog first), so a
  * pill is never credited with a field the catalog places elsewhere; with a
- * mode, paths that mode's editor has no control for never match.
+ * mode, paths that mode's editor has no control for never match; with
+ * searchFields, only those fields can match.
  */
 export function canonicalGroupSearchFieldMatches(
   group: CanonicalRuntimeGroupDefinition,
   query: string,
   catalogFields?: readonly CanonicalCatalogFieldRef[],
   mode?: RuntimeSettingsEditorMode,
+  searchFields?: readonly CanonicalCatalogFieldRef[],
 ): string[] {
   if (!normalizeRuntimeSearchText(query)) {
     return []
+  }
+  // A surface that renders only some fields (the debugger's session
+  // overrides) searches those alone, so a pill never stands for a field its
+  // panel cannot show.
+  if (searchFields) {
+    return searchFields
+      .filter(field => field.group === group.id)
+      .filter(field => runtimeSearchMatches(query, field.path, field.label ?? ''))
+      .map(field => field.path)
+      .filter((path, index, all) => all.indexOf(path) === index)
   }
   const candidates: Array<{ path: string; label: string }> = group.configPaths.map(path => ({ path, label: '' }))
   for (const field of catalogFields ?? []) {
@@ -59,20 +71,47 @@ export function canonicalGroupSearchFieldMatches(
   return matches
 }
 
+/**
+ * The group description a surface shows. A surface limited to searchFields
+ * describes a group by the settings it renders there, so the summary never
+ * names a field (such as QUIC in the debugger) the panel does not offer.
+ */
+export function canonicalGroupDescription(
+  group: CanonicalRuntimeGroupDefinition,
+  searchFields?: readonly CanonicalCatalogFieldRef[],
+): string {
+  if (!searchFields) {
+    return group.description
+  }
+  const labels = searchFields
+    .filter(field => field.group === group.id)
+    .map(field => (field.label ?? '').trim() || field.path)
+    .filter((label, index, all) => all.indexOf(label) === index)
+  return labels.length > 0 ? `${labels.join(', ')}.` : NO_SURFACE_FIELDS_DESCRIPTION
+}
+
+/** The summary of a group with nothing a limited surface can set; not a search target. */
+export const NO_SURFACE_FIELDS_DESCRIPTION = 'No settings in this group can be set here.'
+
 /** Whether a canonical group matches a rail search by label, description, or field label or path. */
 export function canonicalGroupMatchesSearch(
   group: CanonicalRuntimeGroupDefinition,
   query: string,
   catalogFields?: readonly CanonicalCatalogFieldRef[],
   mode?: RuntimeSettingsEditorMode,
+  searchFields?: readonly CanonicalCatalogFieldRef[],
 ): boolean {
   if (!normalizeRuntimeSearchText(query)) {
     return true
   }
-  if (runtimeSearchMatches(query, group.label) || runtimeSearchMatches(query, group.description)) {
+  // A surface limited to searchFields matches the description it shows
+  // (its own fields), never the full one naming fields it cannot offer.
+  const description = canonicalGroupDescription(group, searchFields)
+  const texts = description === NO_SURFACE_FIELDS_DESCRIPTION && searchFields ? [group.label] : [group.label, description]
+  if (texts.some(text => runtimeSearchMatches(query, text))) {
     return true
   }
-  return canonicalGroupSearchFieldMatches(group, query, catalogFields, mode).length > 0
+  return canonicalGroupSearchFieldMatches(group, query, catalogFields, mode, searchFields).length > 0
 }
 
 /** Override-provenance paths per canonical group. */

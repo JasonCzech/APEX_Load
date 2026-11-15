@@ -47,6 +47,17 @@ export function httpProxyCredentialsActive(config: ScriptConfig | null | undefin
   return mode === 'custom' || (mode === '' && trimmed(http?.proxy?.url) !== '')
 }
 
+/**
+ * The HTTP proxy mode the runtime applies: an unset mode with a proxy URL is a
+ * custom proxy (applyProxy in pkg/protocol/http/config.go, dsl.HTTPProxyModeLabel);
+ * an unset mode without one is no proxy.
+ */
+export function effectiveHttpProxyMode(config: ScriptConfig | null | undefined): string {
+  const mode = trimmed(config?.http?.proxy_mode)
+  if (mode) return mode
+  return trimmed(config?.http?.proxy?.url) !== '' ? 'custom' : 'none'
+}
+
 /** Whether the browser runtime uses config.browser.proxy username/password. */
 export function browserProxyCredentialsActive(config: ScriptConfig | null | undefined): boolean {
   return trimmed(config?.browser?.proxy?.server) !== ''

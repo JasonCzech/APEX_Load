@@ -6,7 +6,7 @@ import { resetOverrideField, setOverrideField } from '../runtimeSettingsModel'
 import { ClearableTextOverrideInput, MaskedTextOverrideInput, SecretOverrideInput, TriStateOverrideSelect } from '../runtime-settings/ScenarioOverrideFields'
 import { REDACTED_SECRET } from '../runtime-settings/scenarioOverrideValues'
 import { protocolLeafSecretBearing } from '../runtime-settings/protocolCredentialLeaves'
-import { runtimeConfigField, runtimeConfigFieldDisplayLabel } from '../../types/generated/runtimeConfigCatalog'
+import { runtimeConfigField } from '../../types/generated/runtimeConfigCatalog'
 import { runtimeSelectOptionLabel } from '../runtime-settings/scenarioOverrideOptions'
 import ListOverrideTextarea from './ListOverrideTextarea'
 import MapOverrideEditor from './MapOverrideEditor'
@@ -16,6 +16,7 @@ import {
   PROTOCOL_OVERRIDE_FIELD_SPECS,
   PROTOCOL_OVERRIDE_NUMBER_BOUNDS,
   PROTOCOL_OVERRIDE_OPTION_LABELS,
+  protocolOverrideFieldLabel,
   PROTOCOL_OVERRIDE_PAIRED_PATHS,
   protocolOverrideNumberIssue,
   protocolOverrideProfileDefault,
@@ -47,11 +48,6 @@ export interface ProtocolOverrideTabProps {
   renderField: (path: string, label: string, control: ReactNode, wide?: boolean, onReset?: () => void, ownsChildren?: boolean) => ReactNode
   /** Limits the tab to these paths (the Java Env tab shows only the fields its own editor lacks). */
   paths?: readonly string[]
-}
-
-/** The catalog label with its unit ("Maximum record size (bytes)"), as every other surface names the field. */
-function fieldLabel(spec: ProtocolOverrideFieldSpec): string {
-  return runtimeConfigFieldDisplayLabel(spec.path) ?? (spec.path.endsWith('_ms') ? `${spec.label} (ms)` : spec.label)
 }
 
 /**
@@ -168,7 +164,7 @@ export function renderProtocolOverrideFields({ section, effectiveAt, inheritedAt
   }
 
   const control = (spec: ProtocolOverrideFieldSpec): ReactNode => {
-    const label = fieldLabel(spec)
+    const label = protocolOverrideFieldLabel(spec)
     const { path } = spec
     switch (spec.kind) {
       case 'bool': {
@@ -361,7 +357,7 @@ export function renderProtocolOverrideFields({ section, effectiveAt, inheritedAt
               const body = help
                 ? <>{control(spec)}<small className="form-hint runtime-override-field-help" data-testid={`protocol-override-help-${spec.path}`} data-field-help={spec.path}>{help}</small></>
                 : control(spec)
-              return renderField(spec.path, fieldLabel(spec), body, wide, resetFor(spec.path), owns)
+              return renderField(spec.path, protocolOverrideFieldLabel(spec), body, wide, resetFor(spec.path), owns)
             })}
           </div>
         </section>

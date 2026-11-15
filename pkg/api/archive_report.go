@@ -1098,14 +1098,15 @@ func buildRunArchiveChangeAttribution(manifest *RunArchiveManifest) RunArchiveCh
 	}
 	sort.Strings(generatorVersions)
 
+	overrideFields := runAttributionOverrideFields(&provenance)
 	return RunArchiveChangeAttribution{
 		ScriptRevisions:       scriptRevisions,
 		ScenarioRevision:      strings.TrimSpace(provenance.ScenarioID),
 		Environment:           archiveFirstNonEmpty(provenance.ControllerEnv["APEXLOAD_ENVIRONMENT"], provenance.ControllerEnv["APEXLOAD_ENV"]),
 		GeneratorVersions:     generatorVersions,
 		DataRevision:          dataRevisionFromGroups(provenance.Groups),
-		RuntimeOverrides:      provenance.RuntimeSettings != nil,
-		RuntimeOverrideFields: runtimeOverrideFieldNames(provenance.RuntimeSettings),
+		RuntimeOverrides:      len(overrideFields) > 0,
+		RuntimeOverrideFields: overrideFields,
 	}
 }
 
@@ -1125,6 +1126,36 @@ func dataRevisionFromGroups(groups []TestGroup) string {
 	}
 	sort.Strings(values)
 	return strings.Join(values, ",")
+}
+
+// runAttributionOverrideFields lists the runtime override paths that shaped
+// the run: the scenario row's paths, then each group row's paths as
+// "<group>: <path>" in group-name order. Each row is read on its own, so v1
+// and partial rows keep their own semantics. The run row's redaction rules are
+// left out: that row also carries the project's redaction policy, which is not
+// an override of the scenario. A group row never carries the merged policy, so
+// its redaction rules are the user's own and count.
+func runAttributionOverrideFields(provenance *RunArchiveProvenance) []string {
+	var fields []string
+	for _, field := range runtimeOverrideFieldNames(provenance.RuntimeSettings) {
+		if field != "redaction_rules" {
+			fields = append(fields, field)
+		}
+	}
+	var groupFields []string
+	seen := map[string]struct{}{}
+	for _, group := range provenance.Groups {
+		for _, field := range runtimeOverrideFieldNames(group.RuntimeSettings) {
+			label := group.Name + ": " + field
+			if _, ok := seen[label]; ok {
+				continue
+			}
+			seen[label] = struct{}{}
+			groupFields = append(groupFields, label)
+		}
+	}
+	sort.Strings(groupFields)
+	return append(fields, groupFields...)
 }
 
 // runtimeOverrideFieldNames lists the paths a run's runtime row overrides in

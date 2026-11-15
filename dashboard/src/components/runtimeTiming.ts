@@ -1,5 +1,8 @@
 export const SECONDS_INPUT_STEP = '0.001'
 
+/** dsl.DefaultScriptConfig error_handling.retry_delay_ms: the delay an unset or 0 value runs with. */
+export const ENGINE_RETRY_DELAY_MS = 1000
+
 export interface RuntimePacingTiming {
   type?: string
   delay_ms?: number

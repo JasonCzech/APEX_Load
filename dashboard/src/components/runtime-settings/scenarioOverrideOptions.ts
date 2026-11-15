@@ -95,8 +95,32 @@ export const AUTH_TYPE_OPTIONS: readonly OverrideOption[] = [
   { value: 'negotiate_any', label: 'Any challenge (Basic, Digest, NTLM, Negotiate)' },
 ]
 
+export const IP_VERSION_OPTIONS: readonly OverrideOption[] = [
+  { value: 'auto', label: 'Automatic' },
+  { value: 'ipv4', label: 'IPv4' },
+  { value: 'ipv6', label: 'IPv6' },
+]
+
+export const LOG_LEVEL_OPTIONS: readonly OverrideOption[] = [
+  { value: 'disabled', label: 'Disabled' },
+  { value: 'standard', label: 'Standard' },
+  { value: 'extended', label: 'Extended' },
+]
+
 /** pkg/dsl validate: config.log.max_response_bytes must be between 0 and 1048576. */
 export const LOG_MAX_RESPONSE_BYTES = 1048576
+/** pkg/protocol/httpcontract MaxConfiguredTimeout (1 h): config.http.*_timeout_ms upper bound. */
+export const MAX_HTTP_TIMEOUT_MS = 3600000
+/** pkg/protocol/httpcontract MaxConfiguredConnsPerHost: config.http.max_conns_per_host upper bound. */
+export const MAX_HTTP_CONNS_PER_HOST = 256
+/** pkg/protocol/httpcontract MaxConfiguredRedirects: config.http.max_redirects upper bound. */
+export const MAX_HTTP_REDIRECTS = 50
+/** pkg/dsl MaxConfiguredProtocolTimeoutMS: think-time and retry-delay milliseconds upper bound. */
+export const MAX_PROTOCOL_TIMEOUT_MS = 3600000
+/** pkg/dsl MaxErrorRetries: config.error_handling.max_retries upper bound. */
+export const MAX_ERROR_RETRIES = 10
+/** pkg/dsl validate: think_time.min_percent and max_percent at most 100 * MaxThinkTimeMultiplier. */
+export const MAX_THINK_TIME_PERCENT = 10000
 /** pkg/dsl validate: pacing.burstiness above 0 and at most 1000 for gamma arrivals. */
 export const MAX_ARRIVAL_BURSTINESS = 1000
 

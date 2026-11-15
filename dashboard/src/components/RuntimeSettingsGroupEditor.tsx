@@ -17,7 +17,6 @@ import {
   applyRuntimeOverrideEdit,
   formatEffectiveRuntimeField,
   isBaseURLApplicable,
-  formatProtocolSectionSummary,
   isFieldOverridden,
   isPartialRuntimeDraft,
   isRuntimeProtocolSectionApplicable,
@@ -39,8 +38,11 @@ import {
   runtimeProtocolFamily,
   scriptUsesWebSocketSteps,
   RUNTIME_FIELD_SOURCE_LABEL,
+  effectiveRuntimeSection,
+  runtimeSectionSource,
   setOverrideField,
   type RuntimeFieldKey,
+  type RuntimeFieldSource,
 } from './runtimeSettingsModel'
 import { materializeRuntimeSettingsForApply, type RuntimeApplyReport } from './runtimeSettingsApply'
 import { HTTP3ExecutionNote } from './HTTP3ExecutionNote'
@@ -93,6 +95,7 @@ import {
   type CanonicalRuntimeGroupId,
   type RuntimeValueProvenance,
 } from './runtime-settings/canonicalRuntimeTaxonomy'
+import { describeEffectiveRuntimeSection } from './runtime-settings/effectiveRuntimeSummaryModel'
 import {
   MaskedTextOverrideInput,
   RuntimeOverrideField,
@@ -105,8 +108,12 @@ import { RUN_EVIDENCE_REDACTION_LABEL, RUN_EVIDENCE_REDACTION_NOTE } from './run
 import {
   ARRIVAL_PROCESS_OPTIONS,
   AUTH_TYPE_OPTIONS,
+  LOG_LEVEL_OPTIONS,
   LOG_MAX_RESPONSE_BYTES,
   MAX_ARRIVAL_BURSTINESS,
+  MAX_HTTP_CONNS_PER_HOST,
+  MAX_HTTP_REDIRECTS,
+  MAX_HTTP_TIMEOUT_MS,
   PACING_TYPE_OPTIONS,
   PROXY_MODE_OPTIONS,
   RETRY_BACKOFF_OPTIONS,
@@ -213,6 +220,9 @@ const SUMMARY_FIELDS: RuntimeFieldKey[] = [
   'browser_emulation',
   'java_vuser',
 ]
+
+/** Override roots a reset-all leaves alone: hosts edit or protect them apart from these tabs. */
+const RESET_ALL_KEPT_ROOTS = ['env', 'redaction_rules'] as const
 
 /**
  * The horizontal tabs shown below the Focus-group dropdown. Tab 1 (Summary) is the
@@ -485,6 +495,7 @@ export default function RuntimeSettingsGroupEditor({
   const [rawActiveTab, setRawActiveTab] = useState<RuntimeTabId>('summary')
   const [rawHttpSubTab, setRawHttpSubTab] = useState<HttpSubTabId>('request_defaults')
   const [railSearch, setRailSearch] = useState('')
+  const [resetAllPending, setResetAllPending] = useState(false)
   // The canonical group pill the user clicked and the tab it opened; it stays
   // active while that tab is shown (a tab shared by two groups keeps the pill).
   const [railPin, setRailPin] = useState<{ groupId: CanonicalRuntimeGroupId; tab: RuntimeTabId; sub: HttpSubTabId } | null>(null)
@@ -1031,6 +1042,43 @@ export default function RuntimeSettingsGroupEditor({
   const fieldHasOverride = (field: RuntimeFieldKey): boolean =>
     rowPaths(field).some(path => isFieldOverridden(overrides[index], path))
 
+  // Summary rows for the base URL and the protocol-scoped sections: the effective
+  // value is the section with each layer's listed paths laid over the script (else
+  // engine) section, in the read-only summary's words, so credentials never show.
+  const sectionSummaryRows: Array<{ root: string; label: string }> = [
+    { root: 'base_url', label: catalogLabel('base_url') },
+    ...(soapApplicable ? [{ root: 'soap', label: 'SOAP' }] : []),
+    ...RUNTIME_PROTOCOL_OVERRIDE_SECTIONS
+      .filter(section => protocolSectionApplicable(section))
+      .map(section => ({ root: section as string, label: PROTOCOL_OVERRIDE_TAB_LABELS[section] })),
+  ]
+  const sectionSummary = (root: string): { value: string; source: RuntimeFieldSource } => {
+    const layers = [groupOverride, scenarioDefault]
+    const layered = runtimeSectionSource(root, layers)
+    const lower = effectiveRuntimeValue(root, { script: focusGroup.scriptConfig, engine: engineDefaults })
+    const value = root === 'base_url'
+      ? effectiveAt(root)
+      : effectiveRuntimeSection<unknown>(root, layers, lower.value)
+    const text = describeEffectiveRuntimeSection(root, value)
+    const source: RuntimeFieldSource = layered
+      ? (layered.whole ? (layered.layer === 0 ? 'group' : 'scenario') : 'mixed')
+      : lower.provenance === 'script' && text !== null ? 'script' : 'engine'
+    return { value: text ?? RUNTIME_FIELD_SOURCE_LABEL.engine, source }
+  }
+
+  // Reset all returns every path this layer lists to inherited, except the
+  // environment variables and redaction rules a host edits or protects apart.
+  const resetAllPaths = listedPaths.filter(path => !RESET_ALL_KEPT_ROOTS.some(root => pathUnder(path, root)))
+  const keptRootsListed = RESET_ALL_KEPT_ROOTS.some(root => listedPaths.some(path => pathUnder(path, root)))
+  const resetAll = () => {
+    setResetAllPending(false)
+    if (keptRootsListed) {
+      resetPaths(...resetAllPaths)
+      return
+    }
+    onChange(index, undefined)
+  }
+
   // The Java Env editor hands back the whole effective section; only the fields
   // that changed are overridden (a field set back to empty inherits again).
   const patchJavaVuser = (next: JavaEnvSettingsValue) => {
@@ -1261,7 +1309,27 @@ export default function RuntimeSettingsGroupEditor({
           <h4>{title || 'Per-group runtime overrides'}</h4>
           <p>{description || 'Set runtime for one group; unset fields inherit the script default. Use “Apply to groups” to copy a group’s settings to the others.'}</p>
         </div>
+        {resetAllPaths.length > 0 && !resetAllPending && (
+          <button type="button" className="btn btn-sm" onClick={() => setResetAllPending(true)} data-testid="runtime-reset-all">
+            Reset all to inherited
+          </button>
+        )}
       </div>
+      {resetAllPending && resetAllPaths.length > 0 && (
+        <div className="form-hint" role="group" aria-label="Reset all overrides" data-testid="runtime-reset-all-confirm">
+          <p>
+            Reset {resetAllPaths.length} {resetAllPaths.length === 1 ? 'override' : 'overrides'} in this layer to inherited?
+            {keptRootsListed ? ' Environment variables and redaction rules are kept.' : ''}
+          </p>
+          <button type="button" className="btn btn-sm btn-danger" onClick={resetAll} data-testid="runtime-reset-all-confirm-button">
+            Reset all
+          </button>
+          {' '}
+          <button type="button" className="btn btn-sm" onClick={() => setResetAllPending(false)}>
+            Cancel
+          </button>
+        </div>
+      )}
 
       {!hideGroupSelector && groups.length > 1 && (
         <div className="scenario-browser-grid">
@@ -1367,17 +1435,16 @@ export default function RuntimeSettingsGroupEditor({
                   </tr>
                 )
               })}
-              {RUNTIME_PROTOCOL_OVERRIDE_SECTIONS.filter(protocolSectionApplicable).map(section => {
-                const summary = formatProtocolSectionSummary(section, groupOverride, scenarioDefault, scriptDefault)
-                const label = PROTOCOL_OVERRIDE_TAB_LABELS[section]
+              {sectionSummaryRows.map(({ root, label }) => {
+                const effective = sectionSummary(root)
                 return (
-                  <tr key={section} className="runtime-override-row" data-testid={`runtime-summary-row-${section}`}>
+                  <tr key={root} className="runtime-override-row" data-summary-section={root} data-testid={`runtime-summary-row-${root}`}>
                     <td>{label}</td>
-                    <td>{summary.value}</td>
-                    <td><span className={`runtime-source-badge source-${summary.source}`}>{summarySourceLabel(summary.source)}</span></td>
+                    <td>{effective.value}</td>
+                    <td><span className={`runtime-source-badge source-${effective.source}`}>{summarySourceLabel(effective.source)}</span></td>
                     <td>
-                      {summary.groupPaths.length > 0 && (
-                        <button type="button" className="link-button" onClick={() => resetPaths(section)} aria-label={`Clear ${label} override`}>
+                      {isFieldOverridden(overrides[index], root) && (
+                        <button type="button" className="link-button" onClick={() => resetPaths(root)} aria-label={`Clear ${label} override`}>
                           Clear
                         </button>
                       )}
@@ -1890,9 +1957,7 @@ export default function RuntimeSettingsGroupEditor({
                   <span>{catalogLabel('log.level')}</span>
                   <select className="settings-input" value={draft.log?.level ?? draft.log_level ?? ''} onChange={event => patchLog({ level: event.target.value || undefined })}>
                     <option value="">Inherit</option>
-                    <option value="disabled">Disabled</option>
-                    <option value="standard">Standard</option>
-                    <option value="extended">Extended</option>
+                    {LOG_LEVEL_OPTIONS.map(option => <option key={option.value} value={option.value}>{option.label}</option>)}
                   </select>
                 </label>
               ))}
@@ -2138,10 +2203,10 @@ export default function RuntimeSettingsGroupEditor({
                 <div className="scenario-browser-grid">
                   <HTTPReplayPolicyFields section="timeouts" value={draft.http} inherited={inheritedHttp} onChange={patchHttp} />
                   <p className="form-hint full-width">Timeouts are at least 1 ms; clearing a timeout (or entering 0) returns it to the inherited value.</p>
-                  {field('http.connect_timeout_ms', catalogLabel('http.connect_timeout_ms'), <label><span>{catalogLabel('http.connect_timeout_ms')}</span><input className="settings-input" type="number" min={1} step={1} value={draft.http?.connect_timeout_ms || ''} onChange={event => patchHttp({ connect_timeout_ms: timeoutPatchValue(event.target.value) })} placeholder={overridden('http.connect_timeout_ms') && !draft.http?.connect_timeout_ms ? 'Engine default' : inh(inheritedHttp.connect_timeout_ms)} /></label>)}
-                  {field('http.request_timeout_ms', catalogLabel('http.request_timeout_ms'), <label><span>{catalogLabel('http.request_timeout_ms')}</span><input className="settings-input" type="number" min={1} step={1} value={draft.http?.request_timeout_ms || ''} onChange={event => patchHttp({ request_timeout_ms: timeoutPatchValue(event.target.value) })} placeholder={overridden('http.request_timeout_ms') && !draft.http?.request_timeout_ms ? 'Engine default' : inh(inheritedHttp.request_timeout_ms)} /></label>)}
-                  {field('http.tls_timeout_ms', catalogLabel('http.tls_timeout_ms'), <label><span>{catalogLabel('http.tls_timeout_ms')}</span><input className="settings-input" type="number" min={1} step={1} value={draft.http?.tls_timeout_ms || ''} onChange={event => patchHttp({ tls_timeout_ms: timeoutPatchValue(event.target.value) })} placeholder={overridden('http.tls_timeout_ms') && !draft.http?.tls_timeout_ms ? 'Engine default' : inh(inheritedHttp.tls_timeout_ms)} /></label>)}
-                  {field('http.idle_timeout_ms', catalogLabel('http.idle_timeout_ms'), <label><span>{catalogLabel('http.idle_timeout_ms')}</span><input className="settings-input" type="number" min={1} step={1} value={draft.http?.idle_timeout_ms || ''} onChange={event => patchHttp({ idle_timeout_ms: timeoutPatchValue(event.target.value) })} placeholder={overridden('http.idle_timeout_ms') && !draft.http?.idle_timeout_ms ? 'Engine default' : inh(inheritedHttp.idle_timeout_ms)} /></label>)}
+                  {field('http.connect_timeout_ms', catalogLabel('http.connect_timeout_ms'), <label><span>{catalogLabel('http.connect_timeout_ms')}</span><input className="settings-input" type="number" min={1} max={MAX_HTTP_TIMEOUT_MS} step={1} value={draft.http?.connect_timeout_ms || ''} onChange={event => patchHttp({ connect_timeout_ms: timeoutPatchValue(event.target.value) })} placeholder={overridden('http.connect_timeout_ms') && !draft.http?.connect_timeout_ms ? 'Engine default' : inh(inheritedHttp.connect_timeout_ms)} /></label>)}
+                  {field('http.request_timeout_ms', catalogLabel('http.request_timeout_ms'), <label><span>{catalogLabel('http.request_timeout_ms')}</span><input className="settings-input" type="number" min={1} max={MAX_HTTP_TIMEOUT_MS} step={1} value={draft.http?.request_timeout_ms || ''} onChange={event => patchHttp({ request_timeout_ms: timeoutPatchValue(event.target.value) })} placeholder={overridden('http.request_timeout_ms') && !draft.http?.request_timeout_ms ? 'Engine default' : inh(inheritedHttp.request_timeout_ms)} /></label>)}
+                  {field('http.tls_timeout_ms', catalogLabel('http.tls_timeout_ms'), <label><span>{catalogLabel('http.tls_timeout_ms')}</span><input className="settings-input" type="number" min={1} max={MAX_HTTP_TIMEOUT_MS} step={1} value={draft.http?.tls_timeout_ms || ''} onChange={event => patchHttp({ tls_timeout_ms: timeoutPatchValue(event.target.value) })} placeholder={overridden('http.tls_timeout_ms') && !draft.http?.tls_timeout_ms ? 'Engine default' : inh(inheritedHttp.tls_timeout_ms)} /></label>)}
+                  {field('http.idle_timeout_ms', catalogLabel('http.idle_timeout_ms'), <label><span>{catalogLabel('http.idle_timeout_ms')}</span><input className="settings-input" type="number" min={1} max={MAX_HTTP_TIMEOUT_MS} step={1} value={draft.http?.idle_timeout_ms || ''} onChange={event => patchHttp({ idle_timeout_ms: timeoutPatchValue(event.target.value) })} placeholder={overridden('http.idle_timeout_ms') && !draft.http?.idle_timeout_ms ? 'Engine default' : inh(inheritedHttp.idle_timeout_ms)} /></label>)}
                 </div>
               )}
 
@@ -2168,9 +2233,9 @@ export default function RuntimeSettingsGroupEditor({
                   <HTTPQUICSettingsFields value={draft.http?.quic} inherited={inheritedHttp.quic}
                     disabledReason={quicPanelDisabledReason(effectiveHttp, effectiveWebRuntimeForHTTP3)}
                     onChange={patch => patchQuic(patch as Record<string, unknown>)} />
-                  {field('http.max_conns_per_host', catalogLabel('http.max_conns_per_host'), <label><span>{catalogLabel('http.max_conns_per_host')}</span><input className="settings-input" type="number" min={0} value={draft.http?.max_conns_per_host ?? ''} onChange={event => patchHttp({ max_conns_per_host: event.target.value === '' ? undefined : Number(event.target.value) })} placeholder={inh(inheritedHttp.max_conns_per_host)} /></label>)}
+                  {field('http.max_conns_per_host', catalogLabel('http.max_conns_per_host'), <label><span>{catalogLabel('http.max_conns_per_host')}</span><input className="settings-input" type="number" min={0} max={MAX_HTTP_CONNS_PER_HOST} value={draft.http?.max_conns_per_host ?? ''} onChange={event => patchHttp({ max_conns_per_host: event.target.value === '' ? undefined : Number(event.target.value) })} placeholder={inh(inheritedHttp.max_conns_per_host)} /></label>)}
                   {field('http.max_idle_conns', catalogLabel('http.max_idle_conns'), <label><span>{catalogLabel('http.max_idle_conns')}</span><input className="settings-input" type="number" min={0} value={draft.http?.max_idle_conns ?? ''} onChange={event => patchHttp({ max_idle_conns: event.target.value === '' ? undefined : Number(event.target.value) })} placeholder={inh(inheritedHttp.max_idle_conns)} /></label>)}
-                  {field('http.max_redirects', catalogLabel('http.max_redirects'), <label><span>{catalogLabel('http.max_redirects')}</span><input className="settings-input" type="number" min={0} value={draft.http?.max_redirects ?? ''} onChange={event => patchHttp({ max_redirects: event.target.value === '' ? undefined : Number(event.target.value) })} placeholder={inh(inheritedHttp.max_redirects)} /></label>)}
+                  {field('http.max_redirects', catalogLabel('http.max_redirects'), <label><span>{catalogLabel('http.max_redirects')}</span><input className="settings-input" type="number" min={0} max={MAX_HTTP_REDIRECTS} value={draft.http?.max_redirects ?? ''} onChange={event => patchHttp({ max_redirects: event.target.value === '' ? undefined : Number(event.target.value) })} placeholder={inh(inheritedHttp.max_redirects)} /></label>)}
                   {field('http.keep_alive', catalogLabel('http.keep_alive'), (
                     <TriStateOverrideSelect label={catalogLabel('http.keep_alive')} value={boolOverride('http.keep_alive')} inheritedValue={triInherited('http.keep_alive', inheritedHttp.keep_alive !== false, effectiveHttp.keep_alive !== false)} onChange={next => patchHttp({ keep_alive: next })} />
                   ))}

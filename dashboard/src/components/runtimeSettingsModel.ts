@@ -11,7 +11,8 @@ import { type PartialRuntimeSettingsOverride, type RuntimeProtocolOverrideSectio
 import { type BrowserConfig, type BrowserEmulationConfig, type ErrorHandlingConfig, type HTTPConfig, type LogConfig, type PacingConfig, type RunLogicConfig, type ScriptConfig, type ScriptResultsConfig, type SOAPConfig, type ThinkTimeConfig, type WebRuntimeConfig, type WebSocketConfig } from '../types/scripts'
 import { formatBrowserRuntimeSummary } from './browserRuntimeSummary'
 import { formatHTTPVersion } from './httpVersionModel'
-import { formatPacingTiming } from './runtimeTiming'
+import { formatMillisecondsAsSecondsValue, formatPacingTiming } from './runtimeTiming'
+import { RETRY_BACKOFF_OPTIONS } from './runtime-settings/scenarioOverrideOptions'
 import RUNTIME_OVERRIDE_BLOCK_ZERO_LEAVES from './runtimeOverrideBlockZeroLeaves.json'
 import RUNTIME_OVERRIDE_ZERO_LEAVES from './runtimeOverrideZeroLeaves.json'
 
@@ -108,19 +109,85 @@ export function formatIterations(iterations?: number): string | null {
   return iterations === undefined || iterations === null ? null : `${iterations}`
 }
 
+/** Milliseconds with a seconds hint, as the editors show durations: "45000 ms (45 s)". */
+function formatSummaryMilliseconds(value: number): string {
+  return value >= 1000 ? `${value} ms (${formatMillisecondsAsSecondsValue(value)} s)` : `${value} ms`
+}
+
+/** The editor's option label for a retry backoff; an unknown value reads in sentence case. */
+function formatRetryBackoff(value: string): string {
+  const option = RETRY_BACKOFF_OPTIONS.find(item => item.value === value)
+  if (option) return option.label
+  const text = value.replace(/_/g, ' ')
+  return text.charAt(0).toUpperCase() + text.slice(1)
+}
+
 export function formatErrorHandling(errorHandling?: RuntimeSettingsOverride['error_handling']): string | null {
   if (!errorHandling) return null
   const parts: string[] = []
   if (errorHandling.continue_on_error !== undefined) {
     parts.push(errorHandling.continue_on_error ? 'Continue on error' : 'Stop on error')
   }
+  if (errorHandling.fail_transaction_on_error_message !== undefined) {
+    parts.push(errorHandling.fail_transaction_on_error_message ? 'Fail transaction on error message' : 'Error messages do not fail the transaction')
+  }
   if (errorHandling.snapshot_on_error !== undefined) {
     parts.push(errorHandling.snapshot_on_error ? 'Snapshot on error' : 'No snapshot')
   }
-  if (errorHandling.max_retries) {
-    parts.push(`${errorHandling.max_retries} retries`)
+  // An explicit 0 is a setting (no retries), not an absent one.
+  if (typeof errorHandling.max_retries === 'number') {
+    parts.push(errorHandling.max_retries === 0 ? 'No retries' : `${errorHandling.max_retries} ${errorHandling.max_retries === 1 ? 'retry' : 'retries'}`)
+  }
+  if (typeof errorHandling.retry_delay_ms === 'number') {
+    parts.push(`Retry delay ${formatSummaryMilliseconds(errorHandling.retry_delay_ms)}`)
+  }
+  if (errorHandling.retry_backoff) parts.push(`${formatRetryBackoff(errorHandling.retry_backoff)} backoff`)
+  if (errorHandling.retry_on?.length) parts.push(`Retry on ${errorHandling.retry_on.join(', ')}`)
+  if (errorHandling.honor_retry_after !== undefined) {
+    parts.push(errorHandling.honor_retry_after
+      ? `Honor Retry-After${typeof errorHandling.retry_after_max_ms === 'number' ? `, capped at ${formatSummaryMilliseconds(errorHandling.retry_after_max_ms)}` : ''}`
+      : 'Ignore Retry-After')
+  } else if (typeof errorHandling.retry_after_max_ms === 'number') {
+    parts.push(`Retry-After cap ${formatSummaryMilliseconds(errorHandling.retry_after_max_ms)}`)
   }
   return parts.length > 0 ? parts.join(' · ') : null
+}
+
+const WEBSOCKET_SUMMARY_LEAVES: ReadonlyArray<[keyof WebSocketConfig, string, 'ms' | 'bytes' | 'text' | 'bool']> = [
+  ['callback_interval_ms', 'Callbacks', 'ms'],
+  ['read_timeout_ms', 'Read timeout', 'ms'],
+  ['write_timeout_ms', 'Write timeout', 'ms'],
+  ['max_message_size', 'Max message', 'bytes'],
+  ['origin', 'Origin', 'text'],
+  ['subprotocol', 'Subprotocol', 'text'],
+  ['compression', 'Compression', 'bool'],
+  ['reconnect', 'Reconnect', 'bool'],
+]
+
+/** Every WebSocket leaf a section sets; a section with none reads as the default callback interval. */
+export function formatWebSocket(websocket?: WebSocketConfig): string | null {
+  if (!websocket) return null
+  const record = websocket as unknown as Record<string, unknown>
+  const parts: string[] = []
+  for (const [key, label, kind] of WEBSOCKET_SUMMARY_LEAVES) {
+    const value = record[key]
+    if (value === undefined || value === null || value === '') continue
+    if (kind === 'ms' && typeof value === 'number') parts.push(`${label} ${formatSummaryMilliseconds(value)}`)
+    else if (kind === 'bytes' && typeof value === 'number') parts.push(`${label} ${value} bytes`)
+    else if (kind === 'bool') parts.push(`${label} ${value ? 'on' : 'off'}`)
+    else if (typeof value === 'object') parts.push(`${label} ${JSON.stringify(value)}`)
+    else parts.push(`${label} ${String(value)}`)
+  }
+  return parts.length > 0 ? parts.join(' · ') : 'Callbacks 500 ms'
+}
+
+/**
+ * The review sentence's error-handling text for override rows ordered highest
+ * first: what they set, or that the script's section applies when none lists it.
+ */
+export function formatReviewErrorHandling(layers: ReadonlyArray<ScenarioRuntimeSettingsDraft | PartialRuntimeSettingsOverride | undefined>): string {
+  if (!runtimeSectionSource('error_handling', layers)) return 'inherits script'
+  return formatErrorHandling(effectiveRuntimeSection<RuntimeSettingsOverride['error_handling']>('error_handling', layers)) || 'overridden, with the engine defaults'
 }
 
 /** formatBrowserSummary is an alias for the shared browser-runtime formatter. */
@@ -731,7 +798,7 @@ export function formatEffectiveRuntimeField(
     run_logic: (o) => formatRunLogic(o?.run_logic),
     http: (o) => formatHTTP(o?.http),
     results: (o) => o?.results?.message_detail ? `Capture: ${o.results.message_detail.mode || 'default'}` : null,
-    websocket: (o) => o?.websocket ? `Callbacks ${o.websocket.callback_interval_ms || 500} ms` : null,
+    websocket: (o) => formatWebSocket(o?.websocket),
     web_runtime: (o) => formatWebRuntime(o?.web_runtime),
     browser_config: (o) => formatBrowserConfig(o?.browser_config),
     browser_emulation: (o) => formatBrowserEmulation(o?.browser_emulation),
@@ -1156,9 +1223,13 @@ export function normalizeRuntimeOverrideFieldPath(raw: string): string | undefin
  * entry the model cannot parse is kept verbatim: the API accepted the stored row. */
 export function normalizeRuntimeOverrideFields(fields?: readonly string[]): string[] {
   const out: string[] = []
+  const seen = new Set<string>()
   for (const raw of fields ?? []) {
     const canonical = normalizeRuntimeOverrideFieldPath(raw) ?? (raw ?? '').trim()
-    if (canonical && !out.includes(canonical)) out.push(canonical)
+    if (canonical && !seen.has(canonical)) {
+      seen.add(canonical)
+      out.push(canonical)
+    }
   }
   return out
 }
@@ -1264,7 +1335,8 @@ function readSegments(source: unknown, segments: readonly string[]): unknown {
   return current === null ? undefined : current
 }
 
-function writeSegments(target: Record<string, unknown>, segments: readonly string[], value: unknown) {
+/** Writes `value` at `segments` under `target`, creating plain objects on the way; undefined deletes the leaf. */
+export function writeConfigSegments(target: Record<string, unknown>, segments: readonly string[], value: unknown) {
   let current: Record<string, unknown> = target
   for (let i = 0; i < segments.length - 1; i++) {
     const next = current[segments[i]]
@@ -1308,7 +1380,7 @@ function readOverridePath(wire: PartialRuntimeSettingsOverride | undefined, path
 function writeOverridePath(wire: PartialRuntimeSettingsOverride, path: string, value: unknown) {
   const shape = overridePathShape(path)
   const segments = shape ? wireSegments(shape) : undefined
-  if (segments) writeSegments(wire as Record<string, unknown>, segments, value)
+  if (segments) writeConfigSegments(wire as Record<string, unknown>, segments, value)
 }
 
 /**
@@ -1611,9 +1683,8 @@ function compactBrowserPaths(browser?: RuntimeBrowserSettings): string[] {
 function resolvePartialOverrideFields(o: PartialRuntimeSettingsOverride, listed?: readonly string[]): string[] {
   // expandWholeRuntimeOverridePaths: `browser` names the full section, so a row
   // carrying only the compact block lists the leaves that block sets.
-  const fields = normalizeRuntimeOverrideFields(listed).flatMap(field =>
-    field === 'browser' && !o.browser_config && o.browser ? compactBrowserPaths(o.browser) : [field])
-    .filter((field, index, all) => all.indexOf(field) === index)
+  const fields = [...new Set(normalizeRuntimeOverrideFields(listed).flatMap(field =>
+    field === 'browser' && !o.browser_config && o.browser ? compactBrowserPaths(o.browser) : [field]))]
   if (nonEmptyRecord(o.env) && !fields.some(field => pathCoveredBy(field, 'env'))) fields.push('env')
   if ((o.redaction_rules?.length ?? 0) > 0 && !fields.includes('redaction_rules')) fields.push('redaction_rules')
   // appendImplicitCompactOverrideFields: only the compact iterations alias implies
@@ -2131,7 +2202,7 @@ export function overlayRuntimeOverrideSection<T>(
     const fieldSegments = shape ? wireSegments(shape) : undefined
     const rootSegments = rootShape ? wireSegments(rootShape) : undefined
     if (!fieldSegments || !rootSegments) continue
-    writeSegments(result, fieldSegments.slice(rootSegments.length), readOverridePath(wire, field))
+    writeConfigSegments(result, fieldSegments.slice(rootSegments.length), readOverridePath(wire, field))
   }
   if (root === 'java_vuser' && javaVuserLeafClearsPerJVM(state)) delete result.vusers_per_jvm
   return result as T
@@ -2220,19 +2291,42 @@ export function runtimeRowCoversPath(row: ScenarioRuntimeSettingsDraft | Partial
  * A listed java_vuser, and a listed env carrying keys, overlay the rows below them
  * (layerPathValue): a leaf they leave unset resolves through the lower rows.
  */
+type RuntimeRowStack = ReadonlyArray<ScenarioRuntimeSettingsDraft | PartialRuntimeSettingsOverride | undefined | null>
+
+/**
+ * Rows read once for many resolveRuntimeRowsValue calls: each row's canonical wire
+ * and field list are built here, not per path. Only for callers that do not change
+ * the rows while reading (the read-only effective summary).
+ */
+export interface PreparedRuntimeRows {
+  readonly prepared: true
+  readonly states: ReadonlyArray<PartialRuntimeState | undefined>
+}
+
+export function prepareRuntimeRows(rows: RuntimeRowStack): PreparedRuntimeRows {
+  return {
+    prepared: true,
+    states: rows.map(row => {
+      if (!row) return undefined
+      const legacy = row as PartialRuntimeSettingsOverride
+      return isPartialRuntimeDraft(row)
+        ? partialRuntimeState(row)
+        : { wire: canonicalLegacyOverride(legacy), fields: legacyRuntimeOverrideFields(legacy) } satisfies PartialRuntimeState
+    }),
+  }
+}
+
+function isPreparedRuntimeRows(rows: RuntimeRowStack | PreparedRuntimeRows): rows is PreparedRuntimeRows {
+  return (rows as PreparedRuntimeRows).prepared === true
+}
+
 export function resolveRuntimeRowsValue(
   path: string,
-  rows: ReadonlyArray<ScenarioRuntimeSettingsDraft | PartialRuntimeSettingsOverride | undefined | null>,
+  rows: RuntimeRowStack | PreparedRuntimeRows,
   base?: ScriptConfig,
 ): { index: number; value: unknown } {
   const canonical = normalizeRuntimeOverrideFieldPath(path) ?? path
-  const states = rows.map(row => {
-    if (!row) return undefined
-    const legacy = row as PartialRuntimeSettingsOverride
-    return isPartialRuntimeDraft(row)
-      ? partialRuntimeState(row)
-      : { wire: canonicalLegacyOverride(legacy), fields: legacyRuntimeOverrideFields(legacy) } satisfies PartialRuntimeState
-  })
+  const states = (isPreparedRuntimeRows(rows) ? rows : prepareRuntimeRows(rows)).states
   const blockFrom = (start: number): BlockPresentBelow => block => {
     for (let index = start; index < states.length; index++) {
       const state = states[index]

@@ -1,7 +1,9 @@
+import type { BrowserReplayReport } from '../types/replay'
 import type { ScriptConfig, ThinkTimeConfig } from '../types/scripts'
+import type { DebugRunRecord } from './debuggerExperience'
 import { formatOverrideValue } from './runtime-settings/scenarioOverrideValues'
 import { effectiveRuntimeSection, isFieldOverridden } from './runtimeSettingsModel'
-import { formatPacingTiming } from './runtimeTiming'
+import { ENGINE_RETRY_DELAY_MS, formatPacingTiming } from './runtimeTiming'
 import { effectiveThinkTimeLabel } from './runtimeWorkspaceModel'
 import { ENGINE_DEFAULTS_FALLBACK } from './debugEngineDefaults'
 import {
@@ -35,6 +37,8 @@ const ZERO_MEANS_ENGINE_DEFAULT = new Set([
   'http.tls_timeout_ms',
   'http.idle_timeout_ms',
   'http.max_conns_per_host',
+  // The engine waits 1 s before a retry when the delay is 0 (pkg/engine vuser_execute.go).
+  'error_handling.retry_delay_ms',
 ])
 
 interface Resolved { value: unknown; session: boolean; zeroDefault?: boolean }
@@ -113,8 +117,18 @@ export function debugHttpRunConfiguration(layers: DebugRunConfigurationLayers): 
     cookies: `Cookies ${onOff('http.cookies_enabled', layers, 'enabled', 'disabled', true)}${resolveDebugRunValue('http.clear_cookies_per_iteration', layers).value ? ' (clear each iteration)' : ''} · Cache ${httpCacheState(layers)}`,
     tls: `Min ${plain('http.tls.min_version', layers, '1.2')}${maxTLS.value ? ` · Max ${shown(maxTLS, String(maxTLS.value))}` : ''}${insecure.value ? ` · ${shown(insecure, 'Insecure skip verify')}` : ''}`,
     // formatOverrideValue drops user:password from a proxy URL.
-    proxy: `${plain('http.proxy_mode', layers, 'direct')}${proxyURL.value ? ` (${shown(proxyURL, formatOverrideValue(proxyURL.value))})` : ''}`,
+    proxy: `${proxyModeLabel(layers, proxyURL)}${proxyURL.value ? ` (${shown(proxyURL, formatOverrideValue(proxyURL.value))})` : ''}`,
   }
+}
+
+// The engine treats an unset proxy mode with a proxy URL as a custom proxy
+// (applyProxy in pkg/protocol/http/config.go, dsl.HTTPProxyModeLabel).
+function proxyModeLabel(layers: DebugRunConfigurationLayers, proxyURL: Resolved): string {
+  const mode = resolveDebugRunValue('http.proxy_mode', layers)
+  const set = typeof mode.value === 'string' ? mode.value.trim() : ''
+  if (set) return shown(mode, set)
+  const hasURL = typeof proxyURL.value === 'string' && proxyURL.value.trim() !== ''
+  return shown(mode, hasURL ? 'custom' : 'direct')
 }
 
 /** The base URL a run of the session targets, or undefined when the session does not override it. */
@@ -136,7 +150,8 @@ export function debugRetriesLabel(layers: DebugRunConfigurationLayers): string {
   const delay = resolveDebugRunValue('error_handling.retry_delay_ms', layers)
   const backoff = resolveDebugRunValue('error_handling.retry_backoff', layers)
   const count = Number(retries.value ?? 0) || 0
-  const detail = count ? ` (${delay.value ?? 0} ms, ${backoff.value || 'fixed'})` : ''
+  const delayText = `${delay.value ?? ENGINE_RETRY_DELAY_MS} ms${delay.zeroDefault ? ZERO_ENGINE_DEFAULT_MARK : ''}`
+  const detail = count ? ` (${delayText}, ${backoff.value || 'fixed'})` : ''
   return `${count}${detail}${retries.session || (count && (delay.session || backoff.session)) ? SESSION_OVERRIDE_MARK : ''}`
 }
 
@@ -146,11 +161,18 @@ export function debugPacingLabel(config: ScriptConfig): string {
   return scripted ? `${DEBUG_PACING_SKIPPED_LABEL} (script: ${scripted})` : DEBUG_PACING_SKIPPED_LABEL
 }
 
-/** "None", or how many session overrides the run applies and which. */
+/** "None", or how many session overrides the run applies (each is listed in its own row). */
 export function debugSessionOverridesLabel(session?: DebugSessionOverrideDraft): string {
-  const paths = sessionOverridePaths(session)
-  if (paths.length === 0) return 'None'
-  return `${paths.length} ${paths.length === 1 ? 'setting' : 'settings'}: ${paths.join(', ')}`
+  const count = sessionOverridePaths(session).length
+  if (count === 0) return 'None'
+  return `${count} ${count === 1 ? 'setting' : 'settings'}`
+}
+
+/** The source a run's settings come from: the script or unsaved draft, plus the session overrides. */
+export function debugRunSourceLabel(draft: boolean, session?: DebugSessionOverrideDraft): string {
+  const base = draft ? 'Unsaved draft' : 'Script settings'
+  const count = sessionOverridePaths(session).length
+  return count ? `${base} + ${count} session ${count === 1 ? 'override' : 'overrides'}` : base
 }
 
 /** The think time a run applies: the script's, with the session's think-time overrides laid over it. */
@@ -160,4 +182,13 @@ export function debugThinkTimeLabel(layers: DebugRunConfigurationLayers, ignored
   const label = effectiveThinkTimeLabel({ ...layers.script, think_time: thinkTime })
   const marked = isFieldOverridden(session, 'think_time') ? `${label}${SESSION_OVERRIDE_MARK}` : label
   return ignored ? `Ignored for debug (${marked})` : marked
+}
+
+/**
+ * The configuration block a run comparison shows. sessionOverridePaths names
+ * the runtime paths the session overrode (header names included), never their
+ * values: a session credential may be a literal.
+ */
+export function debugRunConfiguration(record: Omit<DebugRunRecord, 'report'> | null | undefined, report: BrowserReplayReport) {
+  return { target: record?.target, failurePolicy: record?.failurePolicy, capture: record?.options.capture, ignoreThinkTime: record?.options.ignoreThinkTime, networkTrace: record ? record.options.networkTrace !== false : undefined, iterations: record ? record.iterations ?? 1 : undefined, sessionOverridePaths: record ? sessionOverridePaths(record.options.runtimeOverrides) : undefined, inputs: record?.inputs, runtime: report.runtime_profile }
 }

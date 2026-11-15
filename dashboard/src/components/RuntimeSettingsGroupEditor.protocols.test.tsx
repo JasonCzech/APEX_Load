@@ -1146,3 +1146,77 @@ describe('RuntimeSettingsGroupEditor native protocol summary and rail', () => {
     expect((document.activeElement as HTMLElement | null)?.closest('[data-override-path]')?.getAttribute('data-override-path')).toBe('kafka.brokers')
   })
 })
+
+describe('Summary rows for the base URL and protocol sections', () => {
+  const DATABASE_GROUP: RuntimeEditorGroup = { name: 'Reports', scriptId: 'db-script', protocol: 'database', scriptConfig: { base_url: '', database: { driver: 'postgres', max_rows: 100 } } as unknown as ScriptConfig }
+  const summaryRow = (label: string) => Array.from(container.querySelectorAll('.runtime-override-summary tbody tr')).find(row => row.querySelector('td')?.textContent === label) as HTMLElement | undefined
+
+  it('lists database overrides with their source and a Clear that keeps other overrides', () => {
+    mount({
+      group: DATABASE_GROUP,
+      initial: runtimeDraftFromOverride({ database: { max_rows: 500, read_only: true }, pacing: { type: 'fixed_delay', delay_ms: 250 }, override_fields: ['database.max_rows', 'database.read_only', 'pacing'] }),
+    })
+    const row = summaryRow('Database')
+    expect(row?.textContent).toContain('Maximum rows fetched per query: 500')
+    expect(row?.textContent).toContain('Read-only session mode')
+    expect(row?.textContent).toContain('Database driver: PostgreSQL')
+    expect(row?.querySelector('.runtime-source-badge')?.className).toContain('source-mixed')
+    click(row!.querySelector('button[aria-label="Clear Database override"]')!)
+    expect(latest?.override_fields).toEqual(['pacing'])
+    expect(summaryRow('Database')?.querySelector('.runtime-source-badge')?.textContent).toBe('Script default')
+  })
+
+  it('shows a base URL and a SOAP override, hides the WS-Security password and clears each', () => {
+    mount({
+      group: { name: 'Orders', scriptId: 'soap-script', protocol: 'soap', scriptConfig: { base_url: 'https://script.example.test' } as ScriptConfig },
+      initial: runtimeDraftFromOverride({
+        base_url: 'https://group.example.test',
+        soap: { version: '1.2', ws_security: { username_token: { username: 'svc', password: 'hunter2' } } },
+        override_fields: ['base_url', 'soap.version', 'soap.ws_security.username_token.username', 'soap.ws_security.username_token.password'],
+      }),
+    })
+    expect(summaryRow('Base URL')?.textContent).toContain('https://group.example.test')
+    const soap = summaryRow('SOAP')
+    expect(soap?.textContent).toContain('SOAP 1.2')
+    expect(soap?.textContent).toContain('svc')
+    expect(soap?.textContent).not.toContain('hunter2')
+    click(summaryRow('Base URL')!.querySelector('button[aria-label="Clear Base URL override"]')!)
+    expect(latest?.override_fields).not.toContain('base_url')
+    expect(summaryRow('Base URL')?.textContent).toContain('https://script.example.test')
+    click(summaryRow('SOAP')!.querySelector('button[aria-label="Clear SOAP override"]')!)
+    expect(latest).toBeUndefined()
+  })
+
+  it('counts and searches native protocol overrides in the rail', () => {
+    mount({ group: DATABASE_GROUP, initial: runtimeDraftFromOverride({ database: { max_rows: 500, read_only: true }, override_fields: ['database.max_rows', 'database.read_only'] }) })
+    const transport = container.querySelector('[data-testid="runtime-settings-canonical-group-transport_connections"]') as HTMLElement
+    expect(transport?.textContent).toContain('2')
+    const search = container.querySelector('[data-testid="runtime-settings-canonical-group-search"]') as HTMLInputElement
+    setInput(search, 'Maximum rows')
+    expect(container.querySelector('[data-testid="runtime-settings-canonical-group-transport_connections"]')).not.toBeNull()
+    expect(container.textContent).not.toContain('No runtime settings groups match this search')
+  })
+
+  it('names every WebSocket leaf the group overrides', () => {
+    mount({
+      group: { name: 'Feed', scriptId: 'ws-script', protocol: 'websocket', scriptConfig: { base_url: '' } as ScriptConfig },
+      initial: runtimeDraftFromOverride({ websocket: { read_timeout_ms: 45000, origin: 'https://app.example.test' }, override_fields: ['websocket.read_timeout_ms', 'websocket.origin'] }),
+    })
+    const row = summaryRow('WebSocket')
+    expect(row?.textContent).toContain('Read timeout 45000 ms (45 s)')
+    expect(row?.textContent).toContain('Origin https://app.example.test')
+  })
+
+  it('resets every override in the layer after confirmation', () => {
+    mount({ group: DATABASE_GROUP, initial: runtimeDraftFromOverride({ base_url: 'https://group.example.test', database: { max_rows: 500 }, override_fields: ['base_url', 'database.max_rows'] }) })
+    click(container.querySelector('[data-testid="runtime-reset-all"]')!)
+    expect(container.querySelector('[data-testid="runtime-reset-all-confirm"]')?.textContent).toContain('Reset 2 overrides')
+    // Nothing changes until the reset is confirmed.
+    expect(latest).toBeUndefined()
+    latest = { override_fields: ['sentinel'] } as unknown as ScenarioRuntimeSettingsDraft
+    click(container.querySelector('[data-testid="runtime-reset-all-confirm-button"]')!)
+    expect(latest).toBeUndefined()
+    expect(container.querySelector('[data-testid="runtime-reset-all"]')).toBeNull()
+    expect(summaryRow('Base URL')?.querySelector('.runtime-source-badge')?.className).not.toContain('source-group')
+  })
+})
