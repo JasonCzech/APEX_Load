@@ -73,7 +73,7 @@ describe('ScriptRuntimeSettingsView in Author', () => {
     const debugContext: DebugRuntimeContext = { ignoreThinkTime: false, logLevel: 'standard', breakOnFailure: false }
     render(<AuthorView script={script('http')} debugContext={debugContext} />)
     expect(container.querySelector('[data-runtime-editor-mode]')?.getAttribute('data-runtime-editor-mode')).toBe('author')
-    expect(container.querySelector('[data-testid="runtime-editor-mode-badge"]')?.textContent).toBe('Author VUsers runtime settings')
+    expect(container.querySelector('[data-testid="runtime-editor-mode-badge"]')?.textContent).toBe('Script runtime settings')
     expect(container.querySelector('[data-testid="runtime-settings-provenance-legend"]')).toBeNull()
   })
 

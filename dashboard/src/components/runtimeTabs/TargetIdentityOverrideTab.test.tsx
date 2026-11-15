@@ -1,5 +1,4 @@
 // @vitest-environment jsdom
-import { act } from 'react'
 import { afterEach, beforeEach, describe, expect, it } from 'vitest'
 
 import { changeValue, createTabHarness, overrideTabContext } from './overrideTabTestHarness'

@@ -210,7 +210,7 @@ export function BrowserEmulationRuntimeSection({ script, sectionIsActive, onSele
                 <option value="true">Enabled</option>
                 <option value="false">Disabled</option>
               </select>
-              <small className="form-hint">Applies when each iteration simulates a new user (HTTP Transport → Session &amp; Cache).</small>
+              <small className="form-hint">Applies when each iteration simulates a new user (HTTP transport → Session &amp; cache).</small>
             </label>
           </div>
         </div>

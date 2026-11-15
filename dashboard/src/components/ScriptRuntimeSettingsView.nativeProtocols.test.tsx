@@ -568,7 +568,6 @@ describe('native protocol sections cover their catalog fields', () => {
   const COVERAGE: ReadonlyArray<{ prefix: string; value: ScriptDefinition; sections: RuntimeSettingsSectionId[]; notRendered: Record<string, string> }> = [
     { prefix: 'config.jms.', value: script('jms-solace', { jms: { provider: 'solace' } }), sections: ['script_config', 'jms'], notRendered: {
       'config.jms.provider': 'derived from the script protocol, never edited',
-      'config.jms.subscription': 'Service Bus JMS only',
     } },
     { prefix: 'config.eventhubs.', value: script('eventhubs', { eventhubs: { consumer_mode: 'processor' } }), sections: ['eventhubs'], notRendered: {
       'config.eventhubs.owner_level': 'exclusive consumer mode only',
@@ -600,7 +599,7 @@ describe('native protocol sections cover their catalog fields', () => {
 })
 
 describe('native protocol section write paths', () => {
-  type Edit = { kind: 'text' | 'number' | 'milliseconds'; input: string } | { kind: 'checkbox' }
+  type Edit = { kind: 'text' | 'number' | 'milliseconds' | 'lines'; input: string } | { kind: 'checkbox' }
   // One row per control the other tests do not edit: the protocol block it writes and what lands there.
   const CASES: ReadonlyArray<{ value: ScriptDefinition; section: RuntimeSettingsSectionId; path: string; edit: Edit; call: [string, unknown] }> = [
     { value: script('jms-solace', { jms: { provider: 'solace' } }), section: 'jms', path: 'config.jms.client_id', edit: { kind: 'text', input: 'perf-client' }, call: ['config.jms', { provider: 'solace', client_id: 'perf-client' }] },
@@ -618,7 +617,7 @@ describe('native protocol section write paths', () => {
     { value: script('grpc', { grpc: {} }), section: 'grpc', path: 'config.grpc.timeout_ms', edit: { kind: 'milliseconds', input: '12000' }, call: ['config.grpc', { timeout_ms: 12000 }] },
     { value: script('grpc', { grpc: {} }), section: 'grpc', path: 'config.grpc.max_recv_msg_size', edit: { kind: 'number', input: '8388608' }, call: ['config.grpc', { max_recv_msg_size: 8388608 }] },
     { value: script('grpc', { grpc: {} }), section: 'grpc', path: 'config.grpc.authority', edit: { kind: 'text', input: 'api.example.test' }, call: ['config.grpc', { authority: 'api.example.test' }] },
-    { value: script('grpc', { grpc: {} }), section: 'grpc', path: 'config.grpc.proto_files', edit: { kind: 'text', input: 'a.proto, b.proto' }, call: ['config.grpc', { proto_files: ['a.proto', 'b.proto'] }] },
+    { value: script('grpc', { grpc: {} }), section: 'grpc', path: 'config.grpc.proto_files', edit: { kind: 'lines', input: 'a.proto\nb.proto' }, call: ['config.grpc', { proto_files: ['a.proto', 'b.proto'] }] },
     { value: script('grpc', { grpc: {} }), section: 'grpc', path: 'config.grpc.plain_text', edit: { kind: 'checkbox' }, call: ['config.grpc', { plain_text: true }] },
     { value: script('websocket', { websocket: {} }), section: 'websocket', path: 'config.websocket.callback_interval_ms', edit: { kind: 'number', input: '250' }, call: ['config.websocket', { callback_interval_ms: 250 }] },
     { value: script('websocket', { websocket: {} }), section: 'websocket', path: 'config.websocket.read_timeout_ms', edit: { kind: 'milliseconds', input: '45000' }, call: ['config.websocket', { read_timeout_ms: 45000 }] },
@@ -646,7 +645,7 @@ describe('native protocol section write paths', () => {
     it(`writes ${path}`, () => {
       const onUpdateField = render(value, section)
       if (edit.kind === 'checkbox') click(field(path))
-      else type(field(path), edit.input)
+      else type(field<HTMLInputElement | HTMLTextAreaElement>(path, edit.kind === 'lines' ? 'textarea' : 'input'), edit.input)
       expect(onUpdateField).toHaveBeenLastCalledWith(...call)
     })
   }

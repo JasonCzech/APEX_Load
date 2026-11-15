@@ -8817,7 +8817,7 @@ describe('ScriptEditor', () => {
     await act(async () => {
       root.render(<ScriptEditor />)
     })
-    const protocolSelect = () => container.querySelector('[aria-label="Runtime Settings"]')?.querySelector('select[aria-label="Protocol"]') as HTMLSelectElement | null
+    const protocolSelect = () => container.querySelector('[aria-label="Runtime settings"]')?.querySelector('select[aria-label="Protocol"]') as HTMLSelectElement | null
     for (const protocol of ['websocket', 'grpc']) {
       expect(protocolSelect(), protocol).not.toBeNull()
       await act(async () => {

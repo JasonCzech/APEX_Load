@@ -12,7 +12,6 @@ import {
 } from './httpRequestDefaultsModel'
 import { httpSequenceRequests } from './scriptActionHelpers'
 import { isRecordedStateHeader } from './credentialPreviewPolicy'
-import { runtimeConfigFieldLabel } from '../types/generated/runtimeConfigCatalog'
 import { ClearableTextOverrideInput } from './runtime-settings/ScenarioOverrideFields'
 import { inheritedPlaceholder } from './runtimeFieldParsers'
 import type { RuntimeOverrideFieldRenderer } from './runtimeTabs/runtimeOverrideTabContext'
