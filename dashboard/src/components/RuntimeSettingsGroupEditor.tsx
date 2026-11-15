@@ -1547,6 +1547,9 @@ export default function RuntimeSettingsGroupEditor({
         heading: 'Redaction rules',
         render: () => field('redaction_rules', catalogLabel('redaction_rules'), (
           <RedactionRulesOverrideEditor
+            // One editor per group row: the rows it holds on screen (a rule
+            // whose pattern was cleared) belong to this group only.
+            key={`redaction-rules-${typingScope}`}
             effective={Array.isArray(effectiveAt('redaction_rules')) ? effectiveAt('redaction_rules') as RedactionRule[] : []}
             inheritsRules={Array.isArray(inheritedAt('redaction_rules')) && (inheritedAt('redaction_rules') as RedactionRule[]).length > 0}
             onRules={rules => commit(setOverrideField(overrides[index], 'redaction_rules', rules))}

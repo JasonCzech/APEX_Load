@@ -165,6 +165,45 @@ describe('scenario redaction rules', () => {
     expect(payload()).toEqual({ override_fields: ['redaction_rules'] })
     expect(container.querySelector('[data-testid="redaction-rules-editor"]')?.textContent).toContain('No rules (overrides inherited).')
   })
+
+  it('keeps a group\'s unwritten rule out of another group that inherits the same rules', () => {
+    const PAY_GROUP: RuntimeEditorGroup = { name: 'Payments', scriptId: 's2', protocol: 'http', scriptConfig: { base_url: 'https://pay.example.test' } }
+    const written: Array<ScenarioRuntimeSettingsDraft | undefined> = []
+    function TwoGroups() {
+      const [rows, setRows] = useState<Array<ScenarioRuntimeSettingsDraft | undefined>>([undefined, undefined])
+      const [focused, setFocused] = useState(0)
+      return (
+        <RuntimeSettingsGroupEditor
+          groups={[HTTP_GROUP, PAY_GROUP]}
+          focusedIndex={focused}
+          onFocusChange={setFocused}
+          scenarioDefault={{ redaction_rules: [{ pattern: 'secret=\\w+' }], override_fields: ['redaction_rules'] } as RuntimeSettingsOverride}
+          overrides={rows}
+          onChange={(at, next) => {
+            written[at] = next
+            setRows(previous => previous.map((row, position) => (position === at ? next : row)))
+          }}
+          onApplyToGroups={() => {}}
+        />
+      )
+    }
+    act(() => root.render(<TwoGroups />))
+    openRuntimeView(container, 'errors_logging_diagnostics')
+    type(input('New redaction rule pattern'), 'token=[^&]+')
+    act(() => button('Add rule').click())
+    type(input('Redaction rule 2 pattern'), '')
+    expect(container.querySelectorAll('[data-testid="redaction-rule-row"]')).toHaveLength(2)
+    const picker = container.querySelector<HTMLSelectElement>('select[aria-label="Script group"]')!
+    act(() => {
+      picker.value = '1'
+      picker.dispatchEvent(new Event('change', { bubbles: true }))
+    })
+    openRuntimeView(container, 'errors_logging_diagnostics')
+    expect(container.querySelector<HTMLSelectElement>('select[aria-label="Script group"]')!.value).toBe('1')
+    expect(container.querySelectorAll('[data-testid="redaction-rule-row"]')).toHaveLength(1)
+    type(input('Redaction rule 1 name'), 'Session')
+    expect(written[1] ? buildRuntimeSettingsPayload(written[1])?.redaction_rules : undefined).toEqual([{ name: 'Session', pattern: 'secret=\\w+' }])
+  })
 })
 
 describe('scenario redaction rules typed on a layer', () => {
