@@ -1352,7 +1352,7 @@ describe('ExecutionPlansPanel', () => {
       expect(field?.querySelector('[role="alert"]')?.textContent).toContain('{{secret.NAME}}')
       expect(dialog.querySelector('[data-override-path="http.auth.password"] [role="alert"]')).toBeNull()
       // Editing the row clears the stale refusal.
-      await act(async () => setValue(inputLabelled(dialog, 'Auth username'), '{{secret.API_USER}}'))
+      await act(async () => setValue(inputLabelled(dialog, 'Authentication username'), '{{secret.API_USER}}'))
       expect(dialog.querySelector('[data-override-path="http.auth.username"] [role="alert"]')).toBeNull()
     })
 

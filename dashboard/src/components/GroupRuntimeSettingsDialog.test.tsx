@@ -11,6 +11,7 @@ import {
 } from './groupRuntimeSettingsModel'
 import type { RuntimeOverrideFieldsExtension, RuntimeSettingsOverride } from '../types/runtimeSettings'
 import { RUNTIME_PROTOCOL_OVERRIDE_SECTIONS } from './runtimeSettingsModel'
+import { formatScriptProtocolLabel } from './scriptEditorRuntimeSettingsModel'
 import { PROTOCOL_OVERRIDE_FIELD_SPECS, PROTOCOL_OVERRIDE_TAB_LABELS } from './runtime-settings/protocolOverrideFieldSpecs'
 
 ;(globalThis as typeof globalThis & { IS_REACT_ACT_ENVIRONMENT?: boolean }).IS_REACT_ACT_ENVIRONMENT = true
@@ -507,7 +508,7 @@ describe('GroupRuntimeSettingsDialog', () => {
     await flush()
     const dialog = document.querySelector('.group-run-settings-dialog') as HTMLElement
     expect(dialog.textContent).toContain('Read-only')
-    expect(dialog.textContent).toContain(`${protocol} · `)
+    expect(dialog.textContent).toContain(`${formatScriptProtocolLabel(protocol)} · `)
     expect(dialog.querySelector('.runtime-override-tabs')).toBeNull()
     const pacing = Array.from(dialog.querySelectorAll('.group-run-settings-summary-row')).find(row => row.querySelector('td')?.textContent === 'Pacing')
     expect(pacing?.textContent).toContain('Group override')

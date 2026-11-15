@@ -1681,7 +1681,10 @@ describe('ProtocolAssetImport', () => {
   })
 
   it('keeps the protected OpenAPI candidate the server replaced after a runtime edit', async () => {
-    settingsRequest.mockImplementationOnce(async (_url, options) => {
+    // The settings table also loads its field rows through request(); only the apply answers the replaced session.
+    const applied = settingsRequest.getMockImplementation()!
+    settingsRequest.mockImplementation(async (url, options) => {
+      if (url !== '/scripts/import/settings') return applied(url, options)
       const { script } = JSON.parse(options.body)
       return { script, findings: [], readiness: {}, secret_binding_requirements: [], import_session_id: 'openapi-session-2', expires_at: '2099-07-26T12:30:00Z' }
     })
@@ -4698,7 +4701,10 @@ describe('ProtocolAssetImport', () => {
   })
 
   it('keeps the protected CloudTest candidate the server replaced after a runtime edit, and the other scripts\' sessions', async () => {
-    settingsRequest.mockImplementationOnce(async (_url, options) => {
+    // The settings table also loads its field rows through request(); only the apply answers the replaced session.
+    const applied = settingsRequest.getMockImplementation()!
+    settingsRequest.mockImplementation(async (url, options) => {
+      if (url !== '/scripts/import/settings') return applied(url, options)
       const { script } = JSON.parse(options.body)
       return { script, findings: [], readiness: {}, secret_binding_requirements: [], import_session_id: 'cloudtest-session-2', expires_at: '2099-07-26T12:30:00Z' }
     })

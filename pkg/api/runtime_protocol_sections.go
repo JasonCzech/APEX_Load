@@ -696,7 +696,10 @@ func runtimeCredentialLeafSecretBearingUnder(rule runtimeCredentialRule, leaf ru
 	case runtimeCredentialFreeText:
 		return runtimeFreeTextSecretBearingUnder(rule, leaf.key, value, leaf.capability)
 	case runtimeCredentialHeader:
-		return rule.metadataKey(leaf.key) || rule.envValue(value)
+		if strings.HasPrefix(leaf.path, "grpc.metadata.") {
+			return rule.metadataKey(leaf.key) || rule.envValue(value)
+		}
+		return rule.header(leaf.key) || rule.envValue(value)
 	}
 	return false
 }
@@ -726,7 +729,13 @@ func protectRuntimeProtocolSecrets(o *RuntimeSettingsOverride, rule runtimeCrede
 		if leaf.kind == runtimeCredentialHeader {
 			// The plan write rule's header classifier: an Authorization
 			// scheme followed by one project reference is stored verbatim.
-			sensitive = runtimeHeaderCarriesTypedCredentialUnder(rule, leaf.key, value)
+			// A gRPC metadata name is first read by the narrowed metadata
+			// rule (a bare session or auth word is not a credential name).
+			typed := runtimeHeaderCarriesTypedCredentialUnder(rule, leaf.key, value)
+			if strings.HasPrefix(leaf.path, "grpc.metadata.") {
+				typed = typed && sensitive
+			}
+			sensitive = typed
 		}
 		if sensitive && leaf.inAnyList && !runtimeOverrideExactSecretPattern.MatchString(strings.TrimSpace(value)) {
 			// A list element has no stable name to restore a masked echo

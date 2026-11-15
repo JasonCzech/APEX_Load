@@ -118,8 +118,7 @@ func (r runtimeCredentialRule) envKey(name string) bool {
 	return sensitiveEnvKey(name)
 }
 
-// metadataKey reports a credential gRPC metadata (protocol header leaf)
-// name. The current rule narrows bare session and auth words
+// metadataKey reports a credential gRPC metadata name. The current rule narrows bare session and auth words
 // (runtimeMetadataNameCarriesCredential); the stored rule is the header rule
 // stored rows were written under.
 func (r runtimeCredentialRule) metadataKey(name string) bool {
