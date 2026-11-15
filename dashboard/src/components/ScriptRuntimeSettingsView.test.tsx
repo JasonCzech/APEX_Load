@@ -1282,6 +1282,26 @@ describe('ScriptRuntimeSettingsView extracted protocol sections', () => {
     })
   })
 
+  it('shows a proxy URL without a proxy mode as the custom proxy the engine uses, and No proxy turns it off', () => {
+    const script: ScriptDefinition = {
+      name: 'Legacy proxy',
+      version: '1.0.0',
+      protocol: 'http',
+      config: { base_url: 'https://shop.example.test', http: { proxy: { url: 'http://proxy.example.test:8080' } } },
+      actions: [],
+    }
+    const onUpdateField = renderView(script, 'web_runtime')
+    expect(sectionHeader('Web HTTP/HTML Compatibility').querySelector('.section-summary')?.textContent).toBe('Proxy configured')
+    const mode = container.querySelector<HTMLSelectElement>('select[aria-label="Proxy mode"]')!
+    expect(mode.value).toBe('custom')
+    expect(Array.from(container.querySelectorAll('label')).some(label => label.textContent?.startsWith('Proxy username'))).toBe(true)
+    act(() => {
+      Object.getOwnPropertyDescriptor(HTMLSelectElement.prototype, 'value')!.set!.call(mode, 'none')
+      mode.dispatchEvent(new Event('change', { bubbles: true }))
+    })
+    expect(onUpdateField).toHaveBeenCalledWith('config.http', expect.objectContaining({ proxy_mode: 'none' }))
+  })
+
   it('preserves content-check left_boundary, right_boundary, and case_insensitive when editing in Web HTTP/HTML Compatibility', () => {
     const script: ScriptDefinition = {
       name: 'LR imported content checks',

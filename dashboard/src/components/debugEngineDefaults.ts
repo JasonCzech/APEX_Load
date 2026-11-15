@@ -8,7 +8,7 @@ import type { ScriptConfig } from '../types/scripts'
 
 /**
  * Shown only until (or if) the controller answers: the same values as
- * pkg/protocol/httpcontract/limits.go, so an unreachable endpoint never shows
+ * pkg/protocol/httpcontract/limits.go and pkg/dsl/defaults.go, so an unreachable endpoint never shows
  * a wrong default.
  */
 export const ENGINE_DEFAULTS_FALLBACK: ScriptConfig = {
@@ -26,6 +26,8 @@ export const ENGINE_DEFAULTS_FALLBACK: ScriptConfig = {
     max_redirects: 10,
     cookies_enabled: true,
   },
+  // pkg/dsl/defaults.go; continue_on_error stays unset there on purpose.
+  error_handling: { max_retries: 0, retry_delay_ms: 1000, retry_backoff: 'fixed' },
 }
 
 let cached: ScriptConfig | null = null

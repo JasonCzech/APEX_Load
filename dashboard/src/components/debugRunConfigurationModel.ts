@@ -27,6 +27,9 @@ export interface DebugRunConfigurationLayers {
 
 export const SESSION_OVERRIDE_MARK = ' (session override)'
 
+// dsl.DefaultScriptConfig error_handling.retry_delay_ms.
+const ENGINE_RETRY_DELAY_MS = 1000
+
 /** Note on a value whose layer set 0, which these fields treat as the engine default. */
 export const ZERO_ENGINE_DEFAULT_MARK = ' (0 = engine default)'
 
@@ -37,6 +40,8 @@ const ZERO_MEANS_ENGINE_DEFAULT = new Set([
   'http.tls_timeout_ms',
   'http.idle_timeout_ms',
   'http.max_conns_per_host',
+  // The engine waits 1 s before a retry when the delay is 0 (pkg/engine vuser_execute.go).
+  'error_handling.retry_delay_ms',
 ])
 
 interface Resolved { value: unknown; session: boolean; zeroDefault?: boolean }
@@ -97,11 +102,29 @@ export function debugHttpRunConfiguration(layers: DebugRunConfigurationLayers): 
     version: plain('http.version', layers, 'auto (HTTP/1.1 + HTTP/2)'),
     timeouts: `Request ${ms('http.request_timeout_ms', layers)} · Connect ${ms('http.connect_timeout_ms', layers)} · TLS ${ms('http.tls_timeout_ms', layers)}`,
     connections: `Keep-alive ${onOff('http.keep_alive', layers, 'on', 'off', true)} · Max redirects ${plain('http.max_redirects', layers, '10')} · Max conns/host ${plain('http.max_conns_per_host', layers, '100')}`,
-    cookies: `Cookies ${onOff('http.cookies_enabled', layers, 'enabled', 'disabled', true)}${resolveDebugRunValue('http.clear_cookies_per_iteration', layers).value ? ' (clear each iteration)' : ''} · Cache ${onOff('http.cache_enabled', layers, 'enabled', 'disabled', false)}`,
+    cookies: `Cookies ${onOff('http.cookies_enabled', layers, 'enabled', 'disabled', true)}${resolveDebugRunValue('http.clear_cookies_per_iteration', layers).value ? ' (clear each iteration)' : ''} · Cache ${cacheLabel(layers)}`,
     tls: `Min ${plain('http.tls.min_version', layers, '1.2')}${maxTLS.value ? ` · Max ${shown(maxTLS, String(maxTLS.value))}` : ''}${insecure.value ? ` · ${shown(insecure, 'Insecure skip verify')}` : ''}`,
     // formatOverrideValue drops user:password from a proxy URL.
-    proxy: `${plain('http.proxy_mode', layers, 'direct')}${proxyURL.value ? ` (${shown(proxyURL, formatOverrideValue(proxyURL.value))})` : ''}`,
+    proxy: `${proxyModeLabel(layers, proxyURL)}${proxyURL.value ? ` (${shown(proxyURL, formatOverrideValue(proxyURL.value))})` : ''}`,
   }
+}
+
+// The engine treats an unset proxy mode with a proxy URL as a custom proxy
+// (applyProxy in pkg/protocol/http/config.go, dsl.HTTPProxyModeLabel).
+function proxyModeLabel(layers: DebugRunConfigurationLayers, proxyURL: Resolved): string {
+  const mode = resolveDebugRunValue('http.proxy_mode', layers)
+  const set = typeof mode.value === 'string' ? mode.value.trim() : ''
+  if (set) return shown(mode, set)
+  const hasURL = typeof proxyURL.value === 'string' && proxyURL.value.trim() !== ''
+  return shown(mode, hasURL ? 'custom' : 'direct')
+}
+
+// A set browser_emulation.cache.simulate_cache overrides http.cache_enabled in
+// the engine (appendBrowserEmulationHTTPConfig in pkg/engine).
+function cacheLabel(layers: DebugRunConfigurationLayers): string {
+  const simulate = resolveDebugRunValue('browser_emulation.cache.simulate_cache', layers)
+  if (typeof simulate.value === 'boolean') return shown(simulate, simulate.value ? 'enabled' : 'disabled')
+  return onOff('http.cache_enabled', layers, 'enabled', 'disabled', false)
 }
 
 /** The base URL a run of the session targets, or undefined when the session does not override it. */
@@ -123,7 +146,8 @@ export function debugRetriesLabel(layers: DebugRunConfigurationLayers): string {
   const delay = resolveDebugRunValue('error_handling.retry_delay_ms', layers)
   const backoff = resolveDebugRunValue('error_handling.retry_backoff', layers)
   const count = Number(retries.value ?? 0) || 0
-  const detail = count ? ` (${delay.value ?? 0} ms, ${backoff.value || 'fixed'})` : ''
+  const delayText = `${delay.value ?? ENGINE_RETRY_DELAY_MS} ms${delay.zeroDefault ? ZERO_ENGINE_DEFAULT_MARK : ''}`
+  const detail = count ? ` (${delayText}, ${backoff.value || 'fixed'})` : ''
   return `${count}${detail}${retries.session || (count && (delay.session || backoff.session)) ? SESSION_OVERRIDE_MARK : ''}`
 }
 
@@ -133,11 +157,18 @@ export function debugPacingLabel(config: ScriptConfig): string {
   return scripted ? `${DEBUG_PACING_SKIPPED_LABEL} (script: ${scripted})` : DEBUG_PACING_SKIPPED_LABEL
 }
 
-/** "None", or how many session overrides the run applies and which. */
+/** "None", or how many session overrides the run applies (each is listed in its own row). */
 export function debugSessionOverridesLabel(session?: DebugSessionOverrideDraft): string {
-  const paths = sessionOverridePaths(session)
-  if (paths.length === 0) return 'None'
-  return `${paths.length} ${paths.length === 1 ? 'setting' : 'settings'}: ${paths.join(', ')}`
+  const count = sessionOverridePaths(session).length
+  if (count === 0) return 'None'
+  return `${count} ${count === 1 ? 'setting' : 'settings'}`
+}
+
+/** The source a run's settings come from: the script or unsaved draft, plus the session overrides. */
+export function debugRunSourceLabel(draft: boolean, session?: DebugSessionOverrideDraft): string {
+  const base = draft ? 'Unsaved draft' : 'Script settings'
+  const count = sessionOverridePaths(session).length
+  return count ? `${base} + ${count} session ${count === 1 ? 'override' : 'overrides'}` : base
 }
 
 /** The think time a run applies: the script's, with the session's think-time overrides laid over it. */

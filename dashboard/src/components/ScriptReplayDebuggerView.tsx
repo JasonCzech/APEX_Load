@@ -25,7 +25,7 @@ import type { StepPosition } from './referenceScopeModel'
 import { ParameterDefinitionGuide } from './ParameterDefinitionGuide'
 import { useEngineConfigDefaults } from './debugEngineDefaults'
 import { promoteSessionOverrides, resetSessionOverride, sessionOverrideCount } from './debugSessionOverrides'
-import { debugHttpRunConfiguration, debugPacingLabel, debugRetriesLabel, debugSessionBaseURL, debugSessionOverridesLabel, debugThinkTimeLabel } from './debugRunConfigurationModel'
+import { debugHttpRunConfiguration, debugPacingLabel, debugRetriesLabel, debugRunSourceLabel, debugSessionBaseURL, debugSessionOverridesLabel, debugThinkTimeLabel } from './debugRunConfigurationModel'
 import TabList from './ux/TabList'
 import { handleTabKey } from './tabKeyboard'
 import type * as React from 'react'
@@ -86,6 +86,7 @@ import { DEBUGGER_REDACTION_NOTE, RUN_EVIDENCE_REDACTION_OFF_SUMMARY } from './r
 const RequestResponseInspector = lazy(() => import('./RequestResponseInspector'))
 // The session runtime overrides editor loads when Debug options first opens.
 const DebugSessionOverridesPanel = lazy(() => import('./DebugSessionOverridesPanel'))
+const DebugSessionOverrideRunRows = lazy(() => import('./DebugSessionOverrideRunRows'))
 
 const DEBUG_LOG_LEVELS: ScriptDebugLogLevel[] = ['error', 'warn', 'info', 'debug', 'trace']
 const DEBUG_LOG_VIRTUALIZE_THRESHOLD = 100
@@ -925,7 +926,7 @@ export function ScriptReplayDebuggerView({
                     {debuggerTab === 'run-config' ? (
                       <div className="debugger-run-config-body debug-effective-settings" data-table-pagination="off">
                         <div className="debug-effective-settings-header">
-                          <strong>Effective run configuration · {runRecord?.draft ? 'Unsaved draft' : 'Script settings'}</strong>
+                          <strong>Effective run configuration · {debugRunSourceLabel(Boolean(runRecord?.draft), runConfigLayers.session)}</strong>
                         </div>
                         <div className="debug-watch-table-scroll">
                           <table className="debug-effective-settings-table" aria-label="Effective run configuration" data-table-pagination="off">
@@ -938,12 +939,17 @@ export function ScriptReplayDebuggerView({
                             <tbody>
                               <tr>
                                 <th scope="row">Source</th>
-                                <td>{runRecord?.draft ? 'Unsaved draft' : 'Script settings'}</td>
+                                <td>{debugRunSourceLabel(Boolean(runRecord?.draft), runConfigLayers.session)}</td>
                               </tr>
                               <tr>
                                 <th scope="row">Session runtime overrides</th>
                                 <td>{debugSessionOverridesLabel(runConfigLayers.session)}</td>
                               </tr>
+                              <LazyLoadBoundary title="Session runtime override values could not be loaded.">
+                                <Suspense fallback={null}>
+                                  <DebugSessionOverrideRunRows session={runConfigLayers.session} />
+                                </Suspense>
+                              </LazyLoadBoundary>
                               <tr>
                                 <th scope="row">Protocol</th>
                                 <td>{script.protocol || 'http'}</td>

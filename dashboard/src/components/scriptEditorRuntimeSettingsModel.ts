@@ -24,6 +24,7 @@ import {
   debugContainerKind,
 } from './scriptEditorWorkbench'
 import { formatMillisecondsAsSecondsLabel } from './runtimeTiming'
+import { effectiveHttpProxyMode } from './proxyCredentialSecrets'
 import {
   EMPTY_ACTION,
   EMPTY_BROWSER_ACTION,
@@ -252,7 +253,7 @@ export {
 } from './runtimeTiming'
 
 export function buildScriptRuntimeSummary(script: Pick<ScriptDefinition, 'config'>): ScriptRuntimeSummary {
-  const httpProxyMode = script.config.http?.proxy_mode || 'none'
+  const httpProxyMode = effectiveHttpProxyMode(script.config)
   const httpProxySummary = httpProxyMode === 'system'
     ? 'System proxy'
     : httpProxyMode === 'pac' ? 'PAC script' : httpProxyMode === 'custom' && script.config.http?.proxy?.url

@@ -9,6 +9,7 @@ import { RuntimeFieldEvidence } from './RuntimeFieldEvidence'
 import { RuntimeCountLimit } from './RuntimeCountLimit'
 import { ParameterDefinitionGuide } from './ParameterDefinitionGuide'
 import { RuntimeContextSummary } from './RuntimeContextSummary'
+import { setSessionOverride } from './debugSessionOverrides'
 import { formatRuntimeEvidenceValue } from './runtimeFieldEvidenceModel'
 import { request } from '../hooks/apiClient'
 
@@ -169,6 +170,18 @@ describe('settings workspace review regressions', () => {
     const percentageScript = { ...script, config: { ...script.config, think_time: { type: 'random_percentage', min_percent: 25, max_percent: 75 } }, actions: [{ name: 'wait', type: 'source_runtime', target: '', think_time_after: true, think_time: { type: 'fixed', mean_ms: 4000 } }] }
     act(() => root.render(<RuntimeContextSummary script={percentageScript} />))
     expect(container.querySelector('li')?.textContent).toContain('25–75% of recorded action delays')
+  })
+  it('previews the session runtime overrides in the Debug scope', () => {
+    const runtimeOverrides = setSessionOverride(undefined, 'think_time.mean_ms', 500)
+    act(() => root.render(<RuntimeContextSummary script={script} debug={{ ignoreThinkTime: false, logLevel: 'debug', breakOnFailure: false, runtimeOverrides }} />))
+    change(container.querySelector('select')!, 'debug')
+    expect(container.textContent).toContain('0.5 seconds')
+    expect(container.textContent).toContain('(session override)')
+    expect(container.textContent).toContain('1 session runtime override applies')
+    expect(container.textContent).not.toContain('Script error handling and protocol settings still apply')
+    act(() => root.render(<RuntimeContextSummary script={script} debug={{ ignoreThinkTime: false, logLevel: 'debug', breakOnFailure: false }} />))
+    expect(container.textContent).toContain('fixed 2 seconds')
+    expect(container.textContent).toContain('Script error handling and protocol settings still apply')
   })
   it('separates Debug scope from the editable script and applies the selected ignore flag', () => {
     act(() => root.render(<RuntimeContextSummary script={script} debug={{ ignoreThinkTime: true, logLevel: 'debug', breakOnFailure: false }} />))

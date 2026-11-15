@@ -133,7 +133,7 @@ const AUTHORED_DEBUG_OVERRIDE_FIELDS: readonly Omit<DebugOverrideFieldSpec, 'lab
   { path: 'soap.version', kind: 'select', group: 'protocol_behavior_session', scope: 'soap', options: SOAP_VERSION_OPTIONS },
   { path: 'soap.fault_handling.fail_on_fault', kind: 'tri', group: 'protocol_behavior_session', scope: 'soap' },
   { path: 'error_handling.max_retries', kind: 'number', group: 'errors_logging_diagnostics', min: 0, max: MAX_ERROR_RETRIES },
-  { path: 'error_handling.retry_delay_ms', kind: 'number', group: 'errors_logging_diagnostics', min: 0, max: MAX_PROTOCOL_TIMEOUT_MS },
+  { path: 'error_handling.retry_delay_ms', kind: 'number', group: 'errors_logging_diagnostics', min: 1, max: MAX_PROTOCOL_TIMEOUT_MS },
   { path: 'error_handling.retry_backoff', kind: 'select', group: 'errors_logging_diagnostics', options: RETRY_BACKOFF_OPTIONS },
   { path: 'error_handling.snapshot_on_error', kind: 'tri', group: 'errors_logging_diagnostics' },
   // The script's VUser log level (disabled/standard/extended), apart from the
