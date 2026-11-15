@@ -354,3 +354,15 @@ describe('RuntimeSettingsGroupEditor canonical rail', () => {
     expect(countSectionClones(() => mount(keystroke))).toBeLessThanOrEqual(6)
   })
 })
+
+describe('rail search on a JMS group', () => {
+  it('does not offer the broker provider, which the override editor does not render', () => {
+    mount({ groups: [{ name: 'Orders', scriptId: 'j1', protocol: 'jms-solace' }] })
+    const search = container.querySelector<HTMLInputElement>('[data-testid="runtime-settings-canonical-group-search"]')!
+    act(() => {
+      Object.getOwnPropertyDescriptor(window.HTMLInputElement.prototype, 'value')!.set!.call(search, 'JMS broker provider')
+      search.dispatchEvent(new Event('input', { bubbles: true }))
+    })
+    expect(container.querySelectorAll('[data-testid="runtime-settings-canonical-groups"] button[data-canonical-group]')).toHaveLength(0)
+  })
+})

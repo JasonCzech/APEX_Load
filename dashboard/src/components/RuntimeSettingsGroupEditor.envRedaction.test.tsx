@@ -265,3 +265,52 @@ describe('reset all to inherited', () => {
     expect(payload()).toEqual({ env: { FOO: 'bar' }, redaction_rules: [{ pattern: 'token=[^&]+' }], override_fields: ['env.FOO', 'redaction_rules'] })
   })
 })
+
+describe('environment variables and redaction rules on the rail and in the summary', () => {
+  const ROW = { env: { REGION: 'west' }, redaction_rules: [{ pattern: 'token=[^&]+' }], override_fields: ['env.REGION', 'redaction_rules'] } as RuntimeSettingsOverride
+  const pillOverrides = (id: string) => container.querySelector(`[data-testid="runtime-settings-canonical-group-overrides-${id}"]`)?.textContent ?? ''
+  const search = (text: string) => {
+    const field = container.querySelector<HTMLInputElement>('[data-testid="runtime-settings-canonical-group-search"]')!
+    type(field, text)
+    return Array.from(container.querySelectorAll('[data-testid="runtime-settings-canonical-groups"] button[data-canonical-group]')).map(pill => pill.getAttribute('data-canonical-group'))
+  }
+
+  it('counts them on the pills of the groups that edit them and finds them in search', () => {
+    mount({ initial: runtimeDraftFromOverride(ROW) })
+    expect(pillOverrides('target_identity')).toContain('1')
+    expect(pillOverrides('errors_logging_diagnostics')).toContain('1')
+    expect(search('Environment variables')).toEqual(['target_identity'])
+    expect(search('Redaction rules')).toEqual(['errors_logging_diagnostics'])
+  })
+
+  it('lists redaction rules in the summary with a reset', () => {
+    mount({ initial: runtimeDraftFromOverride(ROW) })
+    openRuntimeView(container, 'summary')
+    const row = container.querySelector('[data-testid="runtime-summary-row-redaction_rules"]')
+    expect(row?.textContent).toContain('1 rule')
+    act(() => (row!.querySelector('button') as HTMLButtonElement).click())
+    expect(payload()).toEqual({ env: { REGION: 'west' }, override_fields: ['env.REGION'] })
+  })
+
+  it('offers no reset and says where to edit them on a host that cannot save them', () => {
+    mount({ initial: runtimeDraftFromOverride(ROW), editsEnvAndRedaction: false })
+    openRuntimeView(container, 'summary')
+    for (const testId of ['runtime-summary-row-env', 'runtime-summary-row-redaction_rules']) {
+      const row = container.querySelector(`[data-testid="${testId}"]`)
+      expect(row?.querySelector('button')).toBeNull()
+      expect(row?.textContent).toContain('Edit in the scenario editor')
+    }
+    expect(search('Environment variables')).toEqual([])
+  })
+
+  it('flags a typed credential-named variable on a plan entry and says the reference rule', () => {
+    mount({ credentialReferencesOnly: true, initial: runtimeDraftFromOverride({ env: { API_TOKEN: 'abc123' }, override_fields: ['env.API_TOKEN'] } as RuntimeSettingsOverride) })
+    openRuntimeView(container, 'target_identity')
+    const editor = container.querySelector('[data-testid="scenario-env-overrides"]')!
+    expect(editor.textContent).toContain('{{secret.NAME}} reference')
+    expect(editor.textContent).not.toContain('stored as a project secret')
+    expect(editor.querySelector('[role="alert"]')?.textContent).toContain('{{secret.NAME}} reference')
+    type(input('Environment variables API_TOKEN value'), '{{secret.API_TOKEN}}')
+    expect(editor.querySelector('[role="alert"]')).toBeNull()
+  })
+})

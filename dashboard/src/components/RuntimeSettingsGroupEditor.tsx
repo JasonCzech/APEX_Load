@@ -244,6 +244,9 @@ const SUMMARY_FIELDS: RuntimeFieldKey[] = [
  */
 const RESET_ALL_KEPT_ROOTS = ['env', 'redaction_rules'] as const
 
+/** What a host that cannot save environment variables and redaction rules says beside them. */
+const ENV_REDACTION_EDITED_ELSEWHERE = 'Edit in the scenario editor'
+
 /**
  * The horizontal tabs shown below the Focus-group dropdown. Tab 1 (Summary) is the
  * effective-value table; the rest mirror the Script Editor's Runtime Settings tabs.
@@ -369,8 +372,26 @@ function browserOverrideGroup(path: string): CanonicalRuntimeGroupId {
 
 /** The scenario editor's search offers the browser settings it has a control for (the rest are edited on the script). */
 const SCENARIO_BROWSER_CONTROL_PATH_SET: ReadonlySet<string> = new Set(SCENARIO_BROWSER_CONTROL_PATHS.map(path => `config.${path}`))
+/** The protocol section settings the override editor renders (jms.provider, fixed by the script protocol, has no control). */
+const PROTOCOL_OVERRIDE_SPEC_PATH_SET: ReadonlySet<string> = new Set(Object.values(PROTOCOL_OVERRIDE_FIELD_SPECS).flat().map(spec => `config.${spec.path}`))
+const PROTOCOL_OVERRIDE_SECTION_PREFIXES = RUNTIME_PROTOCOL_OVERRIDE_SECTIONS.map(section => `config.${section}.`)
 function scenarioSearchable(field: CanonicalCatalogFieldRef): boolean {
+  if (PROTOCOL_OVERRIDE_SECTION_PREFIXES.some(prefix => field.path.startsWith(prefix)) && !PROTOCOL_OVERRIDE_SPEC_PATH_SET.has(field.path)) return false
   return !field.path.startsWith('config.browser.') || SCENARIO_BROWSER_CONTROL_PATH_SET.has(field.path)
+}
+
+/**
+ * The groups that render the scenario-only editors (environment variables,
+ * redaction rules), which have no catalog row: a host that edits them counts
+ * their overrides on these pills, finds them in search and opens them on a
+ * focus request.
+ */
+const ENV_REDACTION_OVERRIDE_GROUPS: ReadonlyArray<[string, CanonicalRuntimeGroupId]> = [
+  ['env', 'target_identity'],
+  ['redaction_rules', 'errors_logging_diagnostics'],
+]
+function envRedactionOverrideGroup(path: string): CanonicalRuntimeGroupId | null {
+  return ENV_REDACTION_OVERRIDE_GROUPS.find(([root]) => pathUnder(path, root))?.[1] ?? null
 }
 
 function pathUnder(path: string, root: string): boolean {
@@ -540,13 +561,23 @@ export default function RuntimeSettingsGroupEditor({
     }
     return fields
   }, [railProtocolsKey])
-  const railSearchFields = useMemo(() => railCatalogFields.filter(scenarioSearchable), [railCatalogFields])
+  const railSearchFields = useMemo(() => [
+    ...railCatalogFields.filter(scenarioSearchable),
+    ...(editsEnvAndRedaction
+      ? ENV_REDACTION_OVERRIDE_GROUPS.map(([path, group]) => ({ path: `config.${path}`, group, label: catalogLabel(path) }))
+      : []),
+  ], [editsEnvAndRedaction, railCatalogFields])
   // A browser override counts on the pill of the group whose Browser
   // (Playwright) sub-section lists it: a whole v1 browser section and a
   // struct path such as browser.review_policy have no catalog row of their own.
   const railOverrideGroup = useMemo(
-    () => (path: string) => (pathUnder(path, 'browser') ? browserOverrideGroup(path) : getCanonicalGroupForPath(path, railCatalogFields)),
-    [railCatalogFields],
+    () => (path: string) => {
+      if (pathUnder(path, 'browser')) return browserOverrideGroup(path)
+      const envRedaction = envRedactionOverrideGroup(path)
+      if (envRedaction) return editsEnvAndRedaction ? envRedaction : null
+      return getCanonicalGroupForPath(path, railCatalogFields)
+    },
+    [editsEnvAndRedaction, railCatalogFields],
   )
   // A host's focus request opens the field's group, as a rail search hit does.
   const [seenFocusRequest, setSeenFocusRequest] = useState(focusRequest)
@@ -958,6 +989,11 @@ export default function RuntimeSettingsGroupEditor({
   const envSource: RuntimeFieldSource = envPaths.length === 0
     ? 'scenario'
     : envNames.some(name => !overridden(`env.${name}`)) ? 'mixed' : 'group'
+
+  // The redaction rules the layers set: this layer's replace the scenario's.
+  const redactionRulesValue: unknown = overridden('redaction_rules') ? overrideValue('redaction_rules') : scenarioDefault?.redaction_rules
+  const redactionRulesShown: unknown[] = Array.isArray(redactionRulesValue) ? redactionRulesValue : []
+  const redactionSource: RuntimeFieldSource = overridden('redaction_rules') ? 'group' : 'scenario'
 
   // Reset all returns every path this layer lists to inherited. A host that
   // cannot save environment variables and redaction rules keeps them.
@@ -1372,7 +1408,9 @@ export default function RuntimeSettingsGroupEditor({
               setPath={(path, value) => commit(setOverrideField(overrides[index], path, value))}
               resetPath={path => commit(resetOverrideField(overrides[index], path, { lowerMapKeys: mapPath => Object.keys(plainRecord(inheritedAt(mapPath))) }))}
             />
-            <small className="form-hint">Scripts read these as {'{{env.NAME}}'}. Names are case-sensitive. A credential value is stored as a project secret; removing an inherited variable runs it empty for this layer.</small>
+            <small className="form-hint">Scripts read these as {'{{env.NAME}}'}. Names are case-sensitive. {credentialReferencesOnly
+              ? 'A credential-named variable takes a {{secret.NAME}} reference to a project secret; a typed value is refused.'
+              : 'A credential value is stored as a project secret.'} Removing an inherited variable runs it empty for this layer.</small>
           </div>
         ), true, () => resetPaths(...envPaths), true, envPaths),
       }] : []),
@@ -1732,9 +1770,21 @@ export default function RuntimeSettingsGroupEditor({
                   <td>{envNames.length > 0 ? envNames.join(', ') : 'None'}</td>
                   <td><span className={`runtime-source-badge source-${envSource}`}>{summarySourceLabel(envSource)}</span></td>
                   <td>
-                    {envPaths.length > 0 && (
-                      <ResetToInheritedButton fieldLabel="Environment variables" onReset={() => resetPaths(...envPaths)} />
-                    )}
+                    {envPaths.length > 0 && (editsEnvAndRedaction
+                      ? <ResetToInheritedButton fieldLabel="Environment variables" onReset={() => resetPaths(...envPaths)} />
+                      : <span className="form-hint">{ENV_REDACTION_EDITED_ELSEWHERE}</span>)}
+                  </td>
+                </tr>
+              )}
+              {(redactionRulesShown.length > 0 || overridden('redaction_rules')) && (
+                <tr className="runtime-override-row" data-summary-section="redaction_rules" data-testid="runtime-summary-row-redaction_rules">
+                  <td>{catalogLabel('redaction_rules')}</td>
+                  <td>{redactionRulesShown.length > 0 ? `${redactionRulesShown.length} ${redactionRulesShown.length === 1 ? 'rule' : 'rules'}` : 'None'}</td>
+                  <td><span className={`runtime-source-badge source-${redactionSource}`}>{summarySourceLabel(redactionSource)}</span></td>
+                  <td>
+                    {overridden('redaction_rules') && (editsEnvAndRedaction
+                      ? <ResetToInheritedButton fieldLabel={catalogLabel('redaction_rules')} onReset={() => resetPaths('redaction_rules')} />
+                      : <span className="form-hint">{ENV_REDACTION_EDITED_ELSEWHERE}</span>)}
                   </td>
                 </tr>
               )}
