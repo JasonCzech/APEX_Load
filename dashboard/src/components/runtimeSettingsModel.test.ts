@@ -1217,7 +1217,8 @@ describe('work on large override rows', () => {
 
 describe('run logic and web runtime summaries', () => {
   it('name options by their labels and count in words', () => {
-    expect(formatRunLogic({ workload_model: 'open', iterations: 1, block_scheduling: 'sequential' } as never)).toBe('Open workload · 1 iteration · sequential block scheduling')
+    expect(formatRunLogic({ workload_model: 'open', iterations: 1, block_scheduling: 'sequential' } as never)).toBe('Open workload · 1 iteration · Block scheduling: Sequential')
+    expect(formatRunLogic({ global_iterations: 40, auto_transactions: 'per_action', block_scheduling: 'percentage' } as never)).toBe('40 iterations shared by all VUsers · Automatic transactions: Per action · Block scheduling: Percentage')
     expect(formatRunLogic({ iterations: 5 } as never)).toBe('5 iterations')
     expect(formatWebRuntime({ source_ips: ['10.0.0.1'], network_profiles: [{}], content_checks: [{}, {}] } as never)).toBe('1 source IP · 1 profile · 2 checks')
     expect(formatWebRuntime({ source_ips: ['10.0.0.1', '10.0.0.2'] } as never)).toBe('2 source IPs')

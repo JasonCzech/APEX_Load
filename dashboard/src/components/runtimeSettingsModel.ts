@@ -13,7 +13,7 @@ import { runtimeConfigField } from '../types/generated/runtimeConfigCatalog'
 import { formatBrowserRuntimeSummary } from './browserRuntimeSummary'
 import { formatHTTPVersion } from './httpVersionModel'
 import { formatMillisecondsRangeWithHint, formatMillisecondsWithHint, formatPacingTiming, formatRuntimeUnitValue, formatThinkTimeMean } from './runtimeTiming'
-import { AUTO_TRANSACTIONS_OPTIONS, LOG_LEVEL_OPTIONS, RETRY_BACKOFF_OPTIONS, WORKLOAD_MODEL_OPTIONS } from './runtime-settings/scenarioOverrideOptions'
+import { AUTO_TRANSACTIONS_OPTIONS, BLOCK_SCHEDULING_OPTIONS, LOG_LEVEL_OPTIONS, RETRY_BACKOFF_OPTIONS, WORKLOAD_MODEL_OPTIONS } from './runtime-settings/scenarioOverrideOptions'
 import { effectiveThinkTimeMode } from './thinkTimeConfig'
 import { RUNTIME_VALUE_PROVENANCE_LABELS } from './runtime-settings/runtimeValueProvenance'
 import RUNTIME_OVERRIDE_BLOCK_ZERO_LEAVES from './runtimeOverrideBlockZeroLeaves.json'
@@ -721,9 +721,9 @@ export function formatRunLogic(runLogic?: RuntimeSettingsOverride['run_logic']):
   if (runLogic.iterations) parts.push(`${runLogic.iterations} ${runLogic.iterations === 1 ? 'iteration' : 'iterations'}`)
   // global_iterations is a fleet-wide shared cap, distinct from per-VUser
   // iterations — surface it here (rather than conflated into the Iterations row).
-  if (runLogic.global_iterations) parts.push(`${runLogic.global_iterations} shared-iter cap`)
-  if (runLogic.auto_transactions) parts.push(runLogic.auto_transactions.replace(/_/g, ' '))
-  if (runLogic.block_scheduling) parts.push(`${runLogic.block_scheduling.replace(/_/g, ' ')} block scheduling`)
+  if (runLogic.global_iterations) parts.push(`${runLogic.global_iterations} ${runLogic.global_iterations === 1 ? 'iteration' : 'iterations'} shared by all VUsers`)
+  if (runLogic.auto_transactions) parts.push(`Automatic transactions: ${optionLabel(AUTO_TRANSACTIONS_OPTIONS, runLogic.auto_transactions)}`)
+  if (runLogic.block_scheduling) parts.push(`Block scheduling: ${optionLabel(BLOCK_SCHEDULING_OPTIONS, runLogic.block_scheduling)}`)
   return parts.length > 0 ? parts.join(' · ') : null
 }
 
