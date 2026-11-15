@@ -78,6 +78,8 @@ import {
 } from './runtime-settings/ScenarioOverrideFields'
 import { provenanceLabel } from './runtime-settings/scenarioOverrideValues'
 import { InheritedScriptValueProvider } from './runtime-settings/inheritedScriptValue'
+import { TypingRecordContext, typingRecordScopePrefix, type TypingRecord } from './runtime-settings/useValueBeforeTyping'
+import { CredentialReferencesOnlyContext } from './runtime-settings/credentialEntryMode'
 import { INHERIT_SCRIPT_VALUE } from './runtime-settings/inheritedScriptValueState'
 import { inheritLabel, parseIntegerInput } from './runtimeFieldParsers'
 import { AfterInlineFields } from './runtime-settings/AfterInlineFields'
@@ -146,6 +148,17 @@ export interface RuntimeSettingsGroupEditorProps {
   fieldErrors?: Readonly<Record<string, string>>
   /** The canonical group the editor opens on; Summary when unset. */
   initialView?: RuntimeEditorView
+  /**
+   * Credentials on this mount must be {{secret.NAME}} references (an execution
+   * plan entry): credential fields are visible text with a reference
+   * placeholder, and a typed credential is flagged beside its field.
+   */
+  credentialReferencesOnly?: boolean
+  /**
+   * Opens the group showing the first of these paths and focuses its control;
+   * a new object asks again (a host pointing at a field it refused).
+   */
+  focusRequest?: { paths: readonly string[] }
 }
 
 /** What the editor shows: the Summary of effective values, or one canonical group's settings. */
@@ -371,6 +384,8 @@ export default function RuntimeSettingsGroupEditor({
   scopeUsesWebSocketSteps,
   fieldErrors,
   initialView,
+  credentialReferencesOnly = false,
+  focusRequest,
 }: RuntimeSettingsGroupEditorProps) {
   const [applyOpen, setApplyOpen] = useState(false)
   const [applyTargets, setApplyTargets] = useState<number[]>([])
@@ -402,6 +417,25 @@ export default function RuntimeSettingsGroupEditor({
   // that depends on them must run on every render (Rules of Hooks).
   const index = groups.length > 0 ? Math.min(focusedIndex, groups.length - 1) : 0
   const focusGroup = groups[index]
+  // What each credential control typed, held before typing, and saw stored,
+  // kept here per group row and path: a control unmounts while another
+  // group is open, and erasing text typed over a stored secret must still
+  // send the stored secret back. A row this editor did not emit (a reload,
+  // Apply to groups, another entry) drops its records.
+  const typingRecords = useRef(new Map<string, TypingRecord>())
+  const typingRows = useRef(new Map<string, unknown>())
+  const typingScope = `${draftScope ?? ''}\u0000${index}`
+  const typingRow = overrides[index]
+  if (typingRows.current.has(typingScope) && typingRows.current.get(typingScope) !== typingRow) {
+    const prefix = typingRecordScopePrefix(typingScope)
+    for (const key of [...typingRecords.current.keys()]) if (key.startsWith(prefix)) typingRecords.current.delete(key)
+  }
+  typingRows.current.set(typingScope, typingRow)
+  const typingStore = useMemo(() => ({ scope: typingScope, records: typingRecords.current }), [typingScope])
+  const emitRow = (next: ScenarioRuntimeSettingsDraft | undefined) => {
+    typingRows.current.set(typingScope, next)
+    onChange(index, next)
+  }
   // Scenario-/test-wide mounts pass every member protocol; per-group mounts use
   // the focus group's own protocol.
   const scopeMount = Boolean(applicableProtocols && applicableProtocols.length > 0)
@@ -472,6 +506,18 @@ export default function RuntimeSettingsGroupEditor({
     () => (path: string) => (pathUnder(path, 'browser') ? browserOverrideGroup(path) : getCanonicalGroupForPath(path, railCatalogFields)),
     [railCatalogFields],
   )
+  // A host's focus request opens the field's group, as a rail search hit does.
+  const [seenFocusRequest, setSeenFocusRequest] = useState(focusRequest)
+  if (seenFocusRequest !== focusRequest) {
+    setSeenFocusRequest(focusRequest)
+    const target = focusRequest?.paths.find(path => railOverrideGroup(path))
+    const targetGroup = target ? railOverrideGroup(target) : null
+    if (targetGroup) {
+      setView(targetGroup)
+      setLastGroup(targetGroup)
+      setRailFocusPaths([...focusRequest!.paths])
+    }
+  }
   const railLayerProvenance: RuntimeValueProvenance = overrideLabel === RUNTIME_FIELD_SOURCE_LABEL.scenario ? 'scenario_default' : 'group_override'
   const focusOverrideRow = groups.length > 0 ? overrides[index] : undefined
   const railProvenance = useMemo(() => {
@@ -718,7 +764,7 @@ export default function RuntimeSettingsGroupEditor({
   // paths, so editing one field never pins — or wipes — the rest of a section
   // the group inherits from its script.
   const commit = (next: ScenarioRuntimeSettingsDraft) => {
-    onChange(index, isRuntimeDraftEmpty(next) ? undefined : next)
+    emitRow(isRuntimeDraftEmpty(next) ? undefined : next)
   }
   const editSection = (section: string, next: object) => {
     commit(applyRuntimeOverrideEdit(overrides[index], section, next as Record<string, unknown>))
@@ -835,6 +881,24 @@ export default function RuntimeSettingsGroupEditor({
     return { value: text ?? RUNTIME_FIELD_SOURCE_LABEL.engine, source }
   }
 
+  // The environment variables the layers set, by name only (a value may be a
+  // credential). The scenario's names are laid under this layer's: a name this
+  // layer lists with no value is removed for it.
+  const envPaths = listedPaths.filter(path => pathUnder(path, 'env'))
+  const envNames = (() => {
+    // A whole env listed here replaces the scenario's.
+    const names = new Set(envPaths.includes('env') ? [] : Object.keys(scenarioDefault?.env ?? {}))
+    const listedHere = [...Object.keys(draft.env ?? {}), ...envPaths.filter(path => path !== 'env').map(path => path.slice('env.'.length))]
+    for (const name of listedHere) {
+      if (overrideValue(`env.${name}`) === undefined) names.delete(name)
+      else names.add(name)
+    }
+    return [...names].sort()
+  })()
+  const envSource: RuntimeFieldSource = envPaths.length === 0
+    ? 'scenario'
+    : envNames.some(name => !overridden(`env.${name}`)) ? 'mixed' : 'group'
+
   // Reset all returns every path this layer lists to inherited, except the
   // environment variables and redaction rules a host edits or protects apart.
   const resetAllPaths = listedPaths.filter(path => !RESET_ALL_KEPT_ROOTS.some(root => pathUnder(path, root)))
@@ -845,7 +909,7 @@ export default function RuntimeSettingsGroupEditor({
       resetPaths(...resetAllPaths)
       return
     }
-    onChange(index, undefined)
+    emitRow(undefined)
   }
 
   // The Java Env editor hands back the whole effective section; only the fields
@@ -1340,6 +1404,8 @@ export default function RuntimeSettingsGroupEditor({
   const applyPanelAvailable = !hideApplyPanel && groups.length > 1
   return (
     <InheritedScriptValueProvider unknown={inheritsUnknownScriptValue}>
+    <TypingRecordContext.Provider value={typingStore}>
+    <CredentialReferencesOnlyContext.Provider value={credentialReferencesOnly}>
     <div className="scenario-subpanel" data-runtime-editor-mode="scenario" ref={editorRootRef}>
       <div className="scenario-assignment-header">
         <div>
@@ -1464,6 +1530,18 @@ export default function RuntimeSettingsGroupEditor({
                   </tr>
                 )
               })}
+              {(envNames.length > 0 || envPaths.length > 0) && (
+                <tr className="runtime-override-row" data-summary-section="env" data-testid="runtime-summary-row-env">
+                  <td>Environment variables</td>
+                  <td>{envNames.length > 0 ? envNames.join(', ') : 'None'}</td>
+                  <td><span className={`runtime-source-badge source-${envSource}`}>{summarySourceLabel(envSource)}</span></td>
+                  <td>
+                    {envPaths.length > 0 && (
+                      <ResetToInheritedButton fieldLabel="Environment variables" onReset={() => resetPaths(...envPaths)} />
+                    )}
+                  </td>
+                </tr>
+              )}
             </tbody>
           </table>
         )}
@@ -1510,6 +1588,8 @@ export default function RuntimeSettingsGroupEditor({
       </div>
       )}
     </div>
+    </CredentialReferencesOnlyContext.Provider>
+    </TypingRecordContext.Provider>
     </InheritedScriptValueProvider>
   )
 }

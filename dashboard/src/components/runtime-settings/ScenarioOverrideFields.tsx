@@ -6,7 +6,8 @@ import { INHERIT_SCRIPT_VALUE, useInheritsUnknownScriptValue } from './inherited
 import { isProjectSecretReference } from './protocolCredentialLeaves'
 import { effectiveRuntimeFieldLabel } from './effectiveRuntimeSummaryModel'
 import { formatOverrideEntryValue, parseTriStateSelectValue, REDACTED_SECRET, triStateSelectValue } from './scenarioOverrideValues'
-import { useValueBeforeTyping } from './useValueBeforeTyping'
+import { useStoredValueRestorable, useValueBeforeTyping } from './useValueBeforeTyping'
+import { credentialShownAsText, referenceOnlyIssue, SECRET_REFERENCE_PLACEHOLDER, useCredentialReferencesOnly } from './credentialEntryMode'
 
 // Field-level building blocks for the scenario and group override editor: a
 // provenance badge and "Reset to inherited" action per field, a three-state
@@ -151,6 +152,12 @@ function RunSecretEvidenceHint({ value, sealsValue }: { value: string | undefine
 export interface SecretOverrideInputProps {
   label: string
   ariaLabel?: string
+  /**
+   * The override path the field edits. Inside the editor, what the field held
+   * before typing (and a stored value to restore) then survives the control
+   * unmounting while another group is open.
+   */
+  path?: string
   /** This layer's value: undefined inherits, REDACTED_SECRET is a stored secret, "" is an explicit clear. */
   value: string | undefined
   /** Whether a lower layer supplies a value this field would inherit. */
@@ -164,53 +171,99 @@ export interface SecretOverrideInputProps {
 /** The secret placeholder while a lower layer (the script or the scenario) supplies the value. */
 export const INHERIT_SECRET_FROM_LOWER_LAYER = 'Inherit (set by the script or scenario)'
 
+/** What each action on a stored credential does, under the field. */
+export const STORED_CREDENTIAL_ACTIONS_HINT = 'Typing replaces the stored value; erasing what you typed keeps it. Clear runs with no value. Reset to inherited uses the value from the layers below.'
+
+/**
+ * The actions a field holding (or having held) this layer's stored masked
+ * value offers: clear it, put it back after a clear or reset, and what each
+ * action does.
+ */
+function StoredValueActions({ value, restorable, noun, onChange }: {
+  value: string | undefined
+  restorable: boolean
+  noun: 'secret' | 'value'
+  onChange: (next: string | undefined) => void
+}) {
+  const stored = value === REDACTED_SECRET
+  if (!stored && !restorable) return null
+  return (
+    <>
+      {stored && (
+        <button type="button" className="link-button runtime-override-secret-clear" onClick={() => onChange('')}>
+          Clear stored {noun}
+        </button>
+      )}
+      {restorable && (
+        <button type="button" className="link-button runtime-override-secret-restore" onClick={() => onChange(REDACTED_SECRET)}>
+          Restore stored {noun}
+        </button>
+      )}
+      <span className="form-hint runtime-override-stored-hint">{STORED_CREDENTIAL_ACTIONS_HINT}</span>
+    </>
+  )
+}
+
 /**
  * A credential typed into an override. A stored one comes back masked and is
  * sent back as the mask (the server keeps it); typing replaces it, and Clear
- * sends "" so the server removes it.
+ * sends "" so the server removes it. A cleared or reset stored secret can be
+ * restored until the row is saved. A {{secret.NAME}} reference names a
+ * project secret and is shown as text; on a reference-only mount (a plan
+ * entry) every value is, and a typed credential is flagged beside the field.
  */
-export function SecretOverrideInput({ label, ariaLabel, value, inheritsValue, inheritedPlaceholder = INHERIT_SECRET_FROM_LOWER_LAYER, onChange }: SecretOverrideInputProps) {
+export function SecretOverrideInput({ label, ariaLabel, path, value, inheritsValue, inheritedPlaceholder = INHERIT_SECRET_FROM_LOWER_LAYER, onChange }: SecretOverrideInputProps) {
   const stored = value === REDACTED_SECRET
   const cleared = value === ''
-  const emitFor = useValueBeforeTyping(value)
+  const emitFor = useValueBeforeTyping(value, path)
+  const restorable = useStoredValueRestorable(value, path)
+  const referencesOnly = useCredentialReferencesOnly()
+  const issue = referenceOnlyIssue(value, referencesOnly)
   // The editor read keeps a project-secret reference readable; name the
-  // secret the field binds, since the password input hides it.
+  // secret the field binds.
   const boundSecret = value && isProjectSecretReference(value) ? /secret\.\s*([^}\s]+)/.exec(value)?.[1] : undefined
   const placeholder = stored
     ? 'Stored secret (unchanged)'
     : cleared
       ? 'Cleared'
-      : inheritsValue
-        ? inheritedPlaceholder
-        : 'Inherit (not set)'
+      : referencesOnly
+        ? SECRET_REFERENCE_PLACEHOLDER
+        : inheritsValue
+          ? inheritedPlaceholder
+          : 'Inherit (not set)'
   return (
     <label>
       <span>{label}</span>
       <input
         className="settings-input"
-        type="password"
+        type={credentialShownAsText(value, referencesOnly) ? 'text' : 'password'}
         autoComplete="off"
         spellCheck={false}
         aria-label={ariaLabel ?? label}
+        aria-invalid={issue ? true : undefined}
         value={stored || cleared ? '' : value ?? ''}
         placeholder={placeholder}
         // Emptying a typed value returns to what was there before typing: the
         // stored secret, the cleared state the user chose, or inherit.
         onChange={event => onChange(emitFor(event.target.value))}
       />
+      {issue && <span className="form-error" role="alert">{issue}</span>}
       {boundSecret && <span className="runtime-override-secret-reference">Uses project secret {boundSecret}</span>}
-      {(stored || (inheritsValue && value === undefined)) && (
+      {inheritsValue && value === undefined && (
         <button type="button" className="link-button runtime-override-secret-clear" onClick={() => onChange('')}>
-          {stored ? 'Clear stored secret' : 'Override with no value'}
+          Override with no value
         </button>
       )}
-      <RunSecretEvidenceHint value={value} />
+      <StoredValueActions value={value} restorable={restorable} noun="secret" onChange={onChange} />
+      {!referencesOnly && <RunSecretEvidenceHint value={value} />}
     </label>
   )
 }
 
 export interface MaskedTextOverrideInputProps {
   label: string
+  /** The override path the field edits (see SecretOverrideInputProps.path). */
+  path?: string
   /** This layer's value: undefined inherits, REDACTED_SECRET is a stored masked value, "" is an explicit clear. */
   value: string | undefined
   /** Placeholder while the field inherits. */
@@ -230,11 +283,13 @@ export interface MaskedTextOverrideInputProps {
 /**
  * A visible text field (a username) the server may return masked. A masked
  * stored value shows as a placeholder and is sent back as the mask until the
- * user types a replacement; erasing typed text restores the mask.
+ * user types a replacement; erasing typed text restores the mask, and the
+ * stored value can be cleared (run with no value) and restored again.
  */
-export function MaskedTextOverrideInput({ label, value, inheritPlaceholder, inheritsValue, onChange, sealsValue }: MaskedTextOverrideInputProps) {
+export function MaskedTextOverrideInput({ label, path, value, inheritPlaceholder, inheritsValue, onChange, sealsValue }: MaskedTextOverrideInputProps) {
   const stored = value === REDACTED_SECRET
-  const emitFor = useValueBeforeTyping(value)
+  const emitFor = useValueBeforeTyping(value, path)
+  const restorable = useStoredValueRestorable(value, path)
   return (
     <label>
       <span>{label}</span>
@@ -252,6 +307,7 @@ export function MaskedTextOverrideInput({ label, value, inheritPlaceholder, inhe
           Override with no value
         </button>
       )}
+      <StoredValueActions value={value} restorable={restorable} noun="value" onChange={onChange} />
       <RunSecretEvidenceHint value={value} sealsValue={sealsValue} />
     </label>
   )
@@ -259,6 +315,8 @@ export function MaskedTextOverrideInput({ label, value, inheritPlaceholder, inhe
 
 export interface ClearableTextOverrideInputProps {
   label: string
+  /** The override path the field edits (see SecretOverrideInputProps.path). */
+  path?: string
   /** This layer's value: undefined inherits, "" is an explicit override with no value. */
   value: string | undefined
   /** Whether a lower layer supplies a value this field would inherit. */
@@ -275,9 +333,9 @@ export interface ClearableTextOverrideInputProps {
  * the field runs empty instead of with what a lower layer sets. Erasing typed
  * text returns to the state before typing (the clear, or inherit).
  */
-export function ClearableTextOverrideInput({ label, value, inheritsValue, inheritPlaceholder, multiline, onChange }: ClearableTextOverrideInputProps) {
+export function ClearableTextOverrideInput({ label, path, value, inheritsValue, inheritPlaceholder, multiline, onChange }: ClearableTextOverrideInputProps) {
   const cleared = value === ''
-  const emitFor = useValueBeforeTyping(value)
+  const emitFor = useValueBeforeTyping(value, path)
   const common = {
     className: 'settings-input',
     'aria-label': label,

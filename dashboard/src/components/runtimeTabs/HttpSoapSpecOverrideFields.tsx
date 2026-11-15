@@ -120,14 +120,14 @@ function specControl({ spec, label, ctx }: SpecControlProps): ReactNode {
     case 'username':
       return (
         <div data-http-soap-spec={path}>
-          <MaskedTextOverrideInput label={label} value={ctx.stringOverride(path)} inheritPlaceholder={inh(inherited)}
+          <MaskedTextOverrideInput label={label} path={path} value={ctx.stringOverride(path)} inheritPlaceholder={inh(inherited)}
             onChange={next => ctx.setPath(path, next)} />
         </div>
       )
     case 'secret':
       return (
         <div data-http-soap-spec={path}>
-          <SecretOverrideInput label={label} value={ctx.stringOverride(path)} inheritsValue={Boolean(inherited)}
+          <SecretOverrideInput label={label} path={path} value={ctx.stringOverride(path)} inheritsValue={Boolean(inherited)}
             onChange={next => ctx.setPath(path, next)} />
         </div>
       )

@@ -115,3 +115,10 @@
 .runtime-override-subsection .scenario-browser-grid {
   align-items: end;
 }
+.runtime-override-secret-restore {
+  font-size: 12px;
+}
+.runtime-override-stored-hint {
+  font-size: 12px;
+  color: var(--text-secondary);
+}

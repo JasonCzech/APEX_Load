@@ -19,7 +19,7 @@ export default function SecretNameOverrideInput({ label, path, value, inheritPla
   inheritsValue?: boolean
   onChange: (value: string | undefined) => void
 }) {
-  const emitFor = useValueBeforeTyping(value)
+  const emitFor = useValueBeforeTyping(value, path)
   const shown = value ?? ''
   const issue = shown && shown !== REDACTED_SECRET ? secretNameFieldIssue(shown, path) : undefined
   return (

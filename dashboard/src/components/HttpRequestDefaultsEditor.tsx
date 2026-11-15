@@ -706,6 +706,7 @@ export default function HttpRequestDefaultsEditor({
             ? overrideLayer.renderField(`http.${key}`, label, (
               <ClearableTextOverrideInput
                 label={label}
+                path={`http.${key}`}
                 value={overrideLayer.stringOverride(`http.${key}`)}
                 inheritsValue={Boolean(overrideLayer.inherited[key])}
                 inheritPlaceholder={inheritedPlaceholder(overrideLayer.inherited[key])}

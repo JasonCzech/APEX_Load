@@ -1,8 +1,10 @@
-import { useRef, useState } from 'react'
+import { useState } from 'react'
 
 import { isCredentialCapabilityKey, isSensitiveSettingName } from '../runtime-settings/protocolCredentialLeaves'
 import { isRuntimeSensitiveHeader } from '../runtime-settings/runtimeCredentialNames'
 import { REDACTED_SECRET } from '../runtime-settings/scenarioOverrideValues'
+import { useTypingRecord } from '../runtime-settings/useValueBeforeTyping'
+import { credentialShownAsText, SECRET_REFERENCE_PLACEHOLDER, useCredentialReferencesOnly } from '../runtime-settings/credentialEntryMode'
 import { type ProtocolOverrideFieldSpec } from '../runtime-settings/protocolOverrideFieldSpecs'
 
 const NOT_PARSED = Symbol('not parsed')
@@ -72,8 +74,10 @@ function caseVariantKeyGroups(keys: string[]): string[][] {
  * string, a number a number); while a typed value does not parse yet ("12."),
  * the text is kept locally and nothing is written.
  */
-function MapValueInput({ label, value, capability, secret, readOnly, owned, onValue, onInherit }: {
+function MapValueInput({ label, path, value, capability, secret, readOnly, owned, onValue, onInherit }: {
   label: string
+  /** The key's override path: what it held before typing survives the input unmounting. */
+  path: string
   value: unknown
   capability: boolean
   /** A credential-named key: the value is typed hidden. */
@@ -98,25 +102,28 @@ function MapValueInput({ label, value, capability, secret, readOnly, owned, onVa
   // inheriting when it came from a layer below. Writing the mask at this layer
   // for an inherited value would list a key with no prior value here, which the
   // server reconciles as a removal of the inherited credential.
-  const typedRef = useRef<string | undefined>(undefined)
-  const beforeRef = useRef<'mask' | 'inherit' | undefined>(undefined)
+  const record = useTypingRecord(path)
   const restoreFor = (text: string): 'mask' | 'inherit' | undefined => {
-    const typedHere = typedRef.current !== undefined && value === typedRef.current
-    if (!typedHere) beforeRef.current = masked ? (owned ? 'mask' : 'inherit') : undefined
-    typedRef.current = text === '' ? undefined : text
-    return text === '' ? beforeRef.current : undefined
+    const typedHere = record.typed !== undefined && value === record.typed
+    if (!typedHere) record.before = masked ? (owned ? 'mask' : 'inherit') : undefined
+    record.typed = text === '' ? undefined : text
+    return text === '' ? record.before as 'mask' | 'inherit' | undefined : undefined
   }
+  // A credential value that is one {{secret.NAME}} reference names a secret
+  // and is shown as text; on a reference-only mount every credential value is.
+  const referencesOnly = useCredentialReferencesOnly()
+  const hidden = secret && !credentialShownAsText(value, referencesOnly)
   return (
     <input
       className="settings-input"
-      type={secret ? 'password' : 'text'}
+      type={hidden ? 'password' : 'text'}
       autoComplete="off"
       spellCheck={secret ? false : undefined}
       readOnly={readOnly}
       aria-label={label}
       aria-invalid={draft?.invalid ? true : undefined}
       value={draft?.text ?? (masked ? '' : capabilityText(value))}
-      placeholder={masked ? 'Stored secret (unchanged)' : undefined}
+      placeholder={masked ? 'Stored secret (unchanged)' : secret && referencesOnly ? SECRET_REFERENCE_PLACEHOLDER : undefined}
       onBlur={() => setDraft(null)}
       onChange={event => {
         if (readOnly) return
@@ -179,6 +186,8 @@ export default function MapOverrideEditor({ spec, effective, inherited, overridd
   const newParsed = capability ? parseCapability(newValue, newType) : newValue
   const caseVariants = caseVariantKeyGroups(entries.map(([key]) => key))
   const caseInsensitive = CASE_INSENSITIVE_MAP_PATHS.has(spec.path)
+  const referencesOnly = useCredentialReferencesOnly()
+  const newValueSecret = credentialKey(spec, newKey)
   return (
     <div className="runtime-override-kv-table" role="group" aria-label={spec.label}>
       <span>{spec.label}</span>
@@ -200,6 +209,7 @@ export default function MapOverrideEditor({ spec, effective, inherited, overridd
           <code>{key}</code>
           <MapValueInput
             label={`${spec.label} ${key} value`}
+            path={keyPath(key)}
             value={value}
             capability={capability}
             secret={credentialKey(spec, key)}
@@ -225,11 +235,11 @@ export default function MapOverrideEditor({ spec, effective, inherited, overridd
         <input className="settings-input" aria-label={`New ${spec.label} key`} placeholder="Key" value={newKey} onChange={event => setNewKey(event.target.value)} />
         <input
           className="settings-input"
-          type={credentialKey(spec, newKey) ? 'password' : 'text'}
+          type={newValueSecret && !credentialShownAsText(newValue, referencesOnly) ? 'password' : 'text'}
           autoComplete="off"
           aria-label={`New ${spec.label} value`}
           aria-invalid={newParsed === NOT_PARSED ? true : undefined}
-          placeholder={newType === 'json' ? 'JSON value' : 'Value'}
+          placeholder={newType === 'json' ? 'JSON value' : newValueSecret && referencesOnly ? SECRET_REFERENCE_PLACEHOLDER : 'Value'}
           value={newValue}
           onChange={event => setNewValue(event.target.value)}
         />

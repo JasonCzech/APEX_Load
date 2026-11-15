@@ -769,3 +769,27 @@
 .pp-field-help {
   margin: -4px 0 4px;
 }
+.pp-entry-overrides {
+  display: inline-block;
+  vertical-align: middle;
+}
+.pp-entry-overrides > summary {
+  cursor: pointer;
+  list-style: none;
+}
+.pp-entry-overrides > summary::-webkit-details-marker {
+  display: none;
+}
+.pp-entry-overrides > summary:focus-visible {
+  outline: 2px solid var(--focus-ring);
+  outline-offset: 2px;
+}
+.pp-entry-overrides > ul,
+.pp-plan-entry-refused {
+  margin: 6px 0 0;
+  padding-left: 18px;
+  font-size: 12px;
+}
+.pp-plan-entry-refused li {
+  margin: 4px 0;
+}

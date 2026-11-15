@@ -180,7 +180,7 @@ export default function SoapOverrideTab({ effective, inherited, overridden, over
 
   const usernameValue = overridden(`${TOKEN}.username`) ? String(overrideValue(`${TOKEN}.username`) ?? '') : undefined
   const passwordValue = overridden(`${TOKEN}.password`) ? String(overrideValue(`${TOKEN}.password`) ?? '') : undefined
-  const usernameEmitFor = useValueBeforeTyping(usernameValue)
+  const usernameEmitFor = useValueBeforeTyping(usernameValue, `${TOKEN}.username`)
   const inheritedVersion = inherited.version || '1.1'
   // Inheriting the version again also undoes the soapenv sync the version pick
   // made: soapenv goes back to the inherited version's envelope namespace, and
@@ -334,6 +334,7 @@ export default function SoapOverrideTab({ effective, inherited, overridden, over
         {renderField(`${TOKEN}.password`, 'WS-Security password', (
           <SecretOverrideInput
             label="WS-Security password"
+            path={`${TOKEN}.password`}
             value={passwordValue}
             inheritsValue={Boolean(inheritedToken.password)}
             onChange={next => setOrReset(`${TOKEN}.password`, next)}

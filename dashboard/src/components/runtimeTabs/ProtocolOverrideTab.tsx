@@ -317,6 +317,7 @@ export function renderProtocolOverrideFields({ section, effectiveAt, inheritedAt
           <>
             <SecretOverrideInput
               label={label}
+              path={path}
               value={stringOverride(path)}
               inheritsValue={Boolean(inheritedAt(path))}
               onChange={next => setOrReset(path, next)}
@@ -329,6 +330,7 @@ export function renderProtocolOverrideFields({ section, effectiveAt, inheritedAt
         return (
           <MaskedTextOverrideInput
             label={label}
+            path={path}
             value={stringOverride(path)}
             inheritPlaceholder={placeholderFor(spec)}
             inheritsValue={hasText(inheritedAt(path))}
@@ -391,6 +393,7 @@ export function renderProtocolOverrideFields({ section, effectiveAt, inheritedAt
         return (
           <ClearableTextOverrideInput
             label={label}
+            path={path}
             value={stringOverride(path)}
             inheritsValue={hasText(inheritedAt(path))}
             inheritPlaceholder={placeholderFor(spec)}
