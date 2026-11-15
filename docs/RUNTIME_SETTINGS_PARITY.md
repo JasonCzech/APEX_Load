@@ -366,9 +366,12 @@ already carries a blocks value (one written through the API, for example) keeps
 it, and the editor can reset it. The other run logic fields, such as
 `run_logic.termination_mode` and `run_logic.max_in_flight`, stay editable.
 Apply to groups never copies `run_logic.blocks`, `run_logic.action_sequence`
-or `run_logic.block_scheduling` onto another group: a copied run logic section
-carries each target's own (the ones it runs with before the copy), and its
-other run logic fields copy as usual.
+or `run_logic.block_scheduling` onto another group. A target that receives a
+run logic section is written as the equivalent partial row (a whole-section row
+lists every path of each section it carries) with those three fields
+unlisted, so the target's script supplies them at run time and later script
+edits still apply; a value the target's own row already set is kept. Its other
+run logic fields copy as usual.
 
 ### New Test run defaults are quick-edit cards
 

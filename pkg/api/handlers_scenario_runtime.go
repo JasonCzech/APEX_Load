@@ -348,13 +348,6 @@ func (tr *TestRunner) ApplyScenarioRuntimeToGroups(id string, req ApplyRuntimeTo
 			}
 			refs[target].RuntimeSettings = keepTargetMessageDetail(refs[target].RuntimeSettings, priorTargetRuntime)
 		}
-		if slices.Contains(applicable, "run_logic") {
-			// Run logic blocks (and the preserved action_sequence and
-			// block_scheduling) name the script's own actions: the target
-			// keeps the ones it runs with now, never the source's.
-			own := tr.effectiveGroupRuntimeLocked(stored, refs[target].ScriptID, priorTargetRuntime)
-			refs[target].RuntimeSettings = keepTargetRunLogicActions(refs[target].RuntimeSettings, own)
-		}
 		if slices.Contains(applicable, "browser_emulation") && protocolFamilyIsBrowser(proto) {
 			refs[target].RuntimeSettings = browserReadBrowserEmulation(refs[target].RuntimeSettings)
 		}
@@ -402,6 +395,13 @@ func (tr *TestRunner) ApplyScenarioRuntimeToGroups(id string, req ApplyRuntimeTo
 		}
 		if len(withheld) > 0 {
 			withheldCredentials = append(withheldCredentials, ApplyRuntimeToGroupsSkip{Group: target, Protocol: proto, Fields: withheld})
+		}
+		if slices.Contains(applicable, "run_logic") {
+			// Run logic blocks (and the preserved action_sequence and
+			// block_scheduling) name the script's own actions: they are
+			// never copied, and are left unlisted so the target's script
+			// supplies them.
+			refs[target].RuntimeSettings = keepTargetRunLogicActions(refs[target].RuntimeSettings, priorTargetRuntime)
 		}
 		// The copied row is stored as a scenario save stores one: without the
 		// controller-managed HAR directory a browser source's script carries.
@@ -526,21 +526,88 @@ func (tr *TestRunner) effectiveGroupRuntimeLocked(scenario *StoredScenario, scri
 	return mergeRuntimeSettings(effective, group)
 }
 
-// keepTargetRunLogicActions gives a copied run_logic section the run logic
-// blocks, action_sequence and block_scheduling of own (the target's effective
-// profile before the copy), so a v1 row's whole section neither drops the
-// target script's blocks nor brings in blocks naming another script's actions.
-func keepTargetRunLogicActions(next, own *RuntimeSettingsOverride) *RuntimeSettingsOverride {
+// runLogicScriptActionPaths are the run logic fields that name a script's own
+// actions. Apply to groups never copies them.
+var runLogicScriptActionPaths = []string{"run_logic.blocks", "run_logic.action_sequence", "run_logic.block_scheduling"}
+
+// keepTargetRunLogicActions writes a row carrying a copied run_logic section
+// as the equivalent partial row with the run logic action fields unlisted,
+// so the target's script supplies them at run time and later script edits
+// still apply. A v1 row is converted by listing every path of each whole
+// section it carries (effectiveLegacyOverrideFields, split by
+// overrideFieldsWithoutPaths), which applies exactly what the v1 row did for
+// every other field. A value the target's own row (prior) already set for
+// one of those fields is kept, listed.
+func keepTargetRunLogicActions(next, prior *RuntimeSettingsOverride) *RuntimeSettingsOverride {
 	if next == nil || next.RunLogic == nil {
 		return next
 	}
+	next = cloneRuntimeSettings(next)
+	var fields []string
+	if len(next.OverrideFields) == 0 {
+		dropV1ShadowedRuntimeAliases(next)
+		fields = effectiveLegacyOverrideFields(next)
+	} else {
+		normalized, err := normalizeRuntimeOverrideFields(next.OverrideFields)
+		if err != nil {
+			return next
+		}
+		fields = normalized
+	}
+	var priorRunLogic *dsl.RunLogicConfig
+	if prior != nil && prior.RunLogic != nil {
+		priorRunLogic = prior.RunLogic
+	}
+	priorSets := func(path string) bool {
+		if priorRunLogic == nil {
+			return false
+		}
+		if len(prior.OverrideFields) > 0 {
+			listed, err := normalizeRuntimeOverrideFields(prior.OverrideFields)
+			if err != nil || !overrideFieldsCoverPath(listed, path) {
+				return false
+			}
+		}
+		switch path {
+		case "run_logic.blocks":
+			return len(priorRunLogic.Blocks) > 0
+		case "run_logic.action_sequence":
+			return len(priorRunLogic.ActionSequence) > 0
+		default:
+			return priorRunLogic.BlockScheduling != ""
+		}
+	}
+	own := cloneRunLogicConfig(priorRunLogic)
 	runLogic := cloneRunLogicConfig(next.RunLogic)
 	runLogic.Blocks, runLogic.ActionSequence, runLogic.BlockScheduling = nil, nil, ""
-	if own != nil && own.RunLogic != nil {
-		ownCopy := cloneRunLogicConfig(own.RunLogic)
-		runLogic.Blocks, runLogic.ActionSequence, runLogic.BlockScheduling = ownCopy.Blocks, ownCopy.ActionSequence, ownCopy.BlockScheduling
+	var drop, keep []string
+	for _, path := range runLogicScriptActionPaths {
+		if !priorSets(path) {
+			drop = append(drop, path)
+			continue
+		}
+		keep = append(keep, path)
+		switch path {
+		case "run_logic.blocks":
+			runLogic.Blocks = own.Blocks
+		case "run_logic.action_sequence":
+			runLogic.ActionSequence = own.ActionSequence
+		default:
+			runLogic.BlockScheduling = own.BlockScheduling
+		}
 	}
 	next.RunLogic = runLogic
+	kept, _ := overrideFieldsWithoutPaths(next, fields, drop)
+	for _, path := range keep {
+		if !overrideFieldsCoverPath(kept, path) {
+			kept = append(kept, path)
+		}
+	}
+	if len(kept) == 0 {
+		// Nothing else is listed: an empty list would make it a v1 row.
+		return nil
+	}
+	next.OverrideFields = kept
 	return next
 }
 
