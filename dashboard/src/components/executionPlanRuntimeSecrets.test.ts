@@ -1,6 +1,7 @@
 import { describe, expect, it } from 'vitest'
 import type { PartialRuntimeSettingsOverride } from '../types/runtimeSettings'
 import { planEntryRuntimeSecretError, planEntryTypedCredentialPaths } from './executionPlanRuntimeSecrets'
+import { hasCredentialShapedText } from './runtime-settings/protocolCredentialLeaves'
 
 const ref = '{{secret.PROJECT_CRED}}'
 
@@ -190,5 +191,44 @@ describe('planEntryTypedCredentialPaths: native protocol sections', () => {
       kafka: { oauth: { token_url: 'https://idp.example/token', client_id: 'c' } },
       network: { address: 'mail.example.test:25' },
     } as PartialRuntimeSettingsOverride)).toEqual([])
+  })
+})
+
+describe('hasCredentialShapedText', () => {
+  it.each([
+    ['  Bearer eyJabc.def.ghi  ', true],
+    ['basic dXNlcjpwYXNz', true],
+    ['ApiKey secret-123', true],
+    ['AKIAIOSFODNN7EXAMPLE', true],
+    ['ASIA1234567890ABCDEF', true],
+    ['Endpoint=sb://x.servicebus.windows.net/;SharedAccessKey=abc=', true],
+    ['DefaultEndpointsProtocol=https;AccountKey=xyz==', true],
+    ['https://acct.blob.core.windows.net/c?sv=2022-11-02&sig=abcdef', true],
+    ['', false],
+    ['   ', false],
+    ['token=bearer', false],
+    ['my-bearer-label', false],
+    ['prefix AKIAIOSFODNN7EXAMPLE', false],
+    ['AKIA123', false],
+    ['plain-value', false],
+  ])('classifies %j as %s without mixing anchored and unanchored branches', (input, want) => {
+    expect(hasCredentialShapedText(input)).toBe(want)
+  })
+
+  it('keeps plan-entry env and java_vuser VM parameter detection aligned with anchored prefixes', () => {
+    expect(planEntryTypedCredentialPaths({
+      env: {
+        AWS_KEY: 'AKIAIOSFODNN7EXAMPLE',
+        NOTE: 'prefix AKIAIOSFODNN7EXAMPLE',
+        SASTOKEN: 'sv=1&sig=secret',
+      },
+      java_vuser: {
+        additional_vm_parameters: ['Bearer secret-tok', '-Dnote=prefix AKIAIOSFODNN7EXAMPLE', '-Dplain=value'],
+      },
+    } as PartialRuntimeSettingsOverride)).toEqual([
+      'java_vuser.additional_vm_parameters.0',
+      'env.AWS_KEY',
+      'env.SASTOKEN',
+    ])
   })
 })

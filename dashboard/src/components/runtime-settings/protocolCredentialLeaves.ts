@@ -40,8 +40,15 @@ const EXACT_REFERENCE = /^\{\{\s*secret\.([A-Za-z0-9_.-]{1,249})\s*\}\}$/
 const ANY_REFERENCE = /\{\{\s*secret\.([A-Za-z0-9_.-]{1,249})\s*\}\}/g
 const RESERVED_PREFIX = 'APEX_RUNTIME_OVERRIDE_'
 const LOGICAL_SECRET_NAME = /^[A-Za-z0-9_.-]{1,249}$/
-/** sensitiveEnvValue's credential shapes. */
-export const CREDENTIAL_SHAPED_TEXT = /^(bearer|basic|apikey)\s|sharedaccesskey=|accountkey=|sig=|^(AKIA|ASIA)[A-Z0-9]{12,}/i
+/** sensitiveEnvValue's anchored scheme/key-ID prefixes and unanchored connection-string markers. */
+const CREDENTIAL_SHAPED_PREFIX = /^(?:(?:bearer|basic|apikey)\s|(?:AKIA|ASIA)[A-Z0-9]{12,})/i
+const CREDENTIAL_SHAPED_SUBSTRING = /(?:sharedaccesskey|accountkey|sig)=/i
+
+/** True when a trimmed value starts with a scheme/key-ID prefix or carries a secret assignment marker. */
+export function hasCredentialShapedText(value: string): boolean {
+  const trimmed = value.trim()
+  return Boolean(trimmed) && (CREDENTIAL_SHAPED_PREFIX.test(trimmed) || CREDENTIAL_SHAPED_SUBSTRING.test(trimmed))
+}
 /** A credential-named assignment inside free text (JAAS password="x", DSN password=x). */
 const CREDENTIAL_ASSIGNMENT = /([A-Za-z0-9_.-]+)\s*=\s*(?:"([^"]*)"|'([^']*)'|([^\s;&,"']+))/g
 /** Legacy env-key DSN markers (legacySensitiveEnvKey). */
@@ -142,7 +149,7 @@ export function isCookieOfProjectReferences(value: string): boolean {
 export function headerNeedsReference(name: string, value: string): boolean {
   if (!value.trim()) return false
   if (/^cookie$/i.test(name.trim())) return !isCookieOfProjectReferences(value)
-  if (isSensitiveCredentialPreviewHeader(name) || CREDENTIAL_SHAPED_TEXT.test(value.trim())) return !isSchemedProjectSecretReference(value)
+  if (isSensitiveCredentialPreviewHeader(name) || hasCredentialShapedText(value)) return !isSchemedProjectSecretReference(value)
   return false
 }
 
@@ -150,7 +157,7 @@ export function headerNeedsReference(name: string, value: string): boolean {
 export function isCredentialShapedValue(value: string): boolean {
   const trimmed = value.trim()
   if (!trimmed) return false
-  return CREDENTIAL_SHAPED_TEXT.test(trimmed) || urlCarriesTypedCredential(trimmed)
+  return hasCredentialShapedText(trimmed) || urlCarriesTypedCredential(trimmed)
 }
 
 /**

@@ -1,7 +1,7 @@
 import type { PartialRuntimeSettingsOverride } from '../types/runtimeSettings'
 import { isSensitiveCredentialPreviewName } from './credentialPreviewPolicy'
 import {
-  CREDENTIAL_SHAPED_TEXT as CREDENTIAL_SHAPED_VALUE,
+  hasCredentialShapedText,
   headerNeedsReference,
   isProjectSecretReference as isPlanSecretReference,
   isSchemedProjectSecretReference as isSchemedSecretReference,
@@ -27,9 +27,9 @@ function vmParameterNeedsReference(parameter: string): boolean {
   if (property) {
     const [, name, value] = property
     if (!value.trim() || isSchemedSecretReference(value)) return false
-    return isSensitiveCredentialPreviewName(name) || CREDENTIAL_SHAPED_VALUE.test(value.trim()) || urlCarriesTypedCredential(value)
+    return isSensitiveCredentialPreviewName(name) || hasCredentialShapedText(value) || urlCarriesTypedCredential(value)
   }
-  return CREDENTIAL_SHAPED_VALUE.test(parameter.trim())
+  return hasCredentialShapedText(parameter)
 }
 
 /**
@@ -90,7 +90,7 @@ export function planEntryTypedCredentialPaths(overrides?: PartialRuntimeSettings
 
   for (const [key, value] of Object.entries(overrides.env ?? {})) {
     if (!value || !value.trim() || isSchemedSecretReference(value)) continue
-    if (isSensitiveCredentialPreviewName(key) || CREDENTIAL_SHAPED_VALUE.test(value.trim()) || urlCarriesTypedCredential(value)) paths.push(`env.${key}`)
+    if (isSensitiveCredentialPreviewName(key) || hasCredentialShapedText(value) || urlCarriesTypedCredential(value)) paths.push(`env.${key}`)
   }
   return paths
 }
