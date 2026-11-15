@@ -2797,6 +2797,66 @@ describe('TestHub', () => {
     expect(stored).toEqual(original)
   })
 
+  it('does not serialize constituent script bodies again when an unrelated builder field changes', async () => {
+    const marker = 'constituent-body-marker'
+    const groups = Array.from({ length: 10 }, (_, index) => ({ order: index, script_id: 'script-1', vusers: 2, name: `Group ${index + 1}` }))
+    const stored: StoredScenario = { id: 'render-cost', name: 'Render cost', duration: '5m', workload_shape_id: 'closed-vuser', scenario_mode: 'vuser_driven', scripts: groups, created_at: '', updated_at: '', script_count: 10 }
+    apiMock.listScenarios.mockResolvedValue({ scenarios: [stored], count: 1 })
+    apiMock.listScripts.mockResolvedValue({
+      scripts: [{ id: 'script-1', name: 'Checkout Flow', protocol: 'http', version: '1.0.0', created_at: '2026-05-12T00:00:00Z', script: { name: marker, actions: [] } }],
+      count: 1,
+    })
+    await act(async () => root.render(<TestHub testStatuses={{}} onSelectTest={vi.fn()} initialView="library" />))
+    await flushPromises()
+    await clickButton('Edit')
+    await clickWizardStep('Start')
+    const nameInput = Array.from(container.querySelectorAll('input')).find(input => input.placeholder === 'Scenario name')
+    expect(nameInput).toBeTruthy()
+    const stringify = vi.spyOn(JSON, 'stringify')
+    try {
+      await act(async () => setInputValue(nameInput!, 'Render cost 2'))
+      expect(stringify).toHaveBeenCalled()
+      const serializedBodies = stringify.mock.results.filter(result => typeof result.value === 'string' && result.value.includes(marker))
+      expect(serializedBodies).toHaveLength(0)
+    } finally {
+      stringify.mockRestore()
+    }
+  })
+
+  it('asks before a template with runtime settings replaces authored scenario defaults', async () => {
+    const stored: StoredScenario = { id: 'template-runtime-source', name: 'Template runtime source', duration: '5m', workload_shape_id: 'closed-vuser', scenario_mode: 'vuser_driven', scripts: [{ order: 0, script_id: 'script-1', vusers: 12 }], runtime_settings: { base_url: 'https://shop.example.test', http: { request_timeout_ms: 45000 } }, created_at: '', updated_at: '', script_count: 1 }
+    const template: LoadModelTemplate = { id: 'runtime-template', name: 'Runtime profile template', description: 'Brings its own runtime settings', shape_id: 'open-arrival-rate', scenario: { duration: '5m', scenario_mode: 'goal_oriented', groups: [{ name: 'Templated', vusers: 5 }], goal_config: { target_average_tps: 25, min_vusers: 1, max_vusers: 20, transaction_response_time_sla_ms: 500, transaction_rules: [] }, runtime_settings: { pacing: { type: 'none' } } } }
+    apiMock.listScenarios.mockResolvedValue({ scenarios: [stored], count: 1 })
+    apiMock.listLoadModelTemplates.mockResolvedValue({ templates: [template], count: 1 })
+    await act(async () => root.render(<TestHub testStatuses={{}} onSelectTest={vi.fn()} initialView="library" />))
+    await flushPromises()
+    await clickButton('Edit')
+    await clickWizardStep('Model & shape')
+    await clickModelFamily('Goal-Driven')
+    await clickButton('Runtime profile template')
+    const confirm = () => container.querySelector('[data-testid="scenario-template-replace-confirm"]')
+    expect(confirm()?.textContent).toContain('replaces these scenario defaults: Base URL, HTTP.')
+    const templateButton = () => Array.from(container.querySelectorAll('button')).find(button => button.textContent?.trim() === 'Runtime profile template')
+    // Declining leaves the form and the template selection as they were.
+    await clickButton('Keep current defaults')
+    expect(confirm()).toBeNull()
+    expect(templateButton()?.className).not.toContain('btn-primary')
+    await clickButton('Runtime profile template')
+    await clickButton('Apply template')
+    expect(confirm()).toBeNull()
+    expect(templateButton()?.className).toContain('btn-primary')
+    await clickWizardStep('Run settings')
+    const art = container.querySelector<HTMLInputElement>('input[aria-label^="Average response time for "]')
+    expect(art).not.toBeNull()
+    await act(async () => setInputValue(art!, '400'))
+    await clickButton('Save scenario')
+    await flushPromises()
+    expect(apiMock.updateScenario).toHaveBeenCalledOnce()
+    const payload = apiMock.updateScenario.mock.calls[0][1]
+    expect(payload.runtime_settings).not.toHaveProperty('base_url')
+    expect(payload.runtime_settings).not.toHaveProperty('http')
+  })
+
   it('keeps omitted guardrails and applies explicit replacements from an actual workload template', async () => {
     const goal: NonNullable<StoredScenario['goal_config']> = { transaction_response_time_sla_ms: 0.001, p95_latency_ms: 2300, max_error_pct: 9, max_error_count: 3, max_avg_transfer_ms: 125, max_throttled_requests: 0, transaction_rules: [{ transaction: 'orders', metric: 'p95_duration_ms', comparator: 'lte', threshold: 1250 }] }
     const stored: StoredScenario = { id: 'template-guardrail-source', name: 'Template guardrail source', duration: '5m', workload_shape_id: 'closed-vuser', scenario_mode: 'vuser_driven', scripts: [{ order: 0, script_id: 'script-1', vusers: 12 }], goal_config: goal, created_at: '', updated_at: '', script_count: 1 }

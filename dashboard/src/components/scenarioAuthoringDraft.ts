@@ -248,14 +248,25 @@ function assertNoNamedInlineCredentials(value: unknown): void {
   }
 }
 
+const SCENARIO_DRAFT_MAX_CHARS = 2_000_000
+
 export function saveScenarioAuthoringDraft(draft: ScenarioAuthoringDraft): void {
   if (!draft.projectId) throw new Error('Select a project before saving draft progress.')
   assertDraftHasNoInlineCredentials(draft.form, { allowMasks: Boolean(draft.editingId) })
   // What a read withheld is a notice, never part of the checkpoint.
   const stored: Partial<ScenarioAuthoringDraft> = { ...draft }
   delete stored.withheldCredentials
-  const json = JSON.stringify(stored)
-  if (json.length > 2_000_000) throw new Error('The authoring draft exceeds the browser draft limit of 2 MB.')
+  let json = JSON.stringify(stored)
+  // The recorded baseline only refines a later reconciliation: when it is what overflows, the
+  // checkpoint keeps the work and falls back to the listed update time, as a baseline the
+  // browser must not keep does.
+  if (json.length > SCENARIO_DRAFT_MAX_CHARS && stored.baselineForm) {
+    delete stored.baselineTag
+    delete stored.baselineForm
+    delete stored.baselineShapeId
+    json = JSON.stringify(stored)
+  }
+  if (json.length > SCENARIO_DRAFT_MAX_CHARS) throw new Error('The authoring draft exceeds the browser draft limit of 2 MB.')
   // Let storage errors reach the UI. Never announce a checkpoint that was not written.
   window.localStorage.setItem(key(draft.projectId), json)
 }

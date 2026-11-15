@@ -43,6 +43,7 @@ import {
 import { type RuntimeSettingsOverride, type StoredScenario, type SystemInventoryGenerator, type TrafficProfile } from '../types'
 import { effectiveRuntimeSection, resolveRuntimeOverrideFields } from './runtimeSettingsModel'
 import { buildEmptyRunDefaultOverrides } from './newTestRunModel'
+import { type ScriptConfig } from '../types/scripts'
 
 function scenarioFixture(): StoredScenario {
   return {
@@ -1182,7 +1183,53 @@ describe('run-launch overlays on partial (override_fields) rows', () => {
     scenario.scripts = [group]
     const row = buildPartialGroupRunRuntimeOverride(group.runtime_settings, undefined, [{ path: 'log.level', value: undefined }])
     const table = buildGroupRuntimeTableValues(group, scenario, buildEmptyRunDefaultOverrides(), { runtime_settings: row })
-    expect(table.logLevel).toBe('Standard')
+    // The reset leaves the path to the script, which the table says rather than an engine value.
+    expect(table.logLevel).toBe('Script default')
+  })
+
+  describe('group table log level and auto transactions', () => {
+    function unsetScenario(): StoredScenario {
+      const scenario = scenarioFixture()
+      scenario.runtime_settings = { iterations: 3 }
+      scenario.scripts = [{ ...scenario.scripts[0], runtime_settings: undefined }]
+      return scenario
+    }
+    const scriptConfig = { base_url: '', log: { level: 'extended' }, run_logic: { auto_transactions: 'per_action' } } as unknown as ScriptConfig
+
+    it('says the script default when no row sets them', () => {
+      const scenario = unsetScenario()
+      const table = buildGroupRuntimeTableValues(scenario.scripts[0], scenario, buildEmptyRunDefaultOverrides())
+      expect(table.logLevel).toBe('Script default')
+      expect(table.autoTransactions).toBe('Script default')
+    })
+
+    it('names the script value once the script is loaded', () => {
+      const scenario = unsetScenario()
+      const table = buildGroupRuntimeTableValues(scenario.scripts[0], scenario, buildEmptyRunDefaultOverrides(), undefined, scriptConfig)
+      expect(table.logLevel).toBe('Script default (Extended)')
+      expect(table.autoTransactions).toBe('Script default (Per action)')
+    })
+
+    it('shows a run-level value over the script', () => {
+      const scenario = unsetScenario()
+      scenario.runtime_settings = { log: { level: 'debug' }, run_logic: { auto_transactions: 'per_transaction' } } as RuntimeSettingsOverride
+      const table = buildGroupRuntimeTableValues(scenario.scripts[0], scenario, buildEmptyRunDefaultOverrides(), undefined, scriptConfig)
+      expect(table.logLevel).toBe('Debug')
+      expect(table.autoTransactions).toBe('Per transaction')
+    })
+
+    it('shows the engine default when a v1 group section omits the leaf', () => {
+      const scenario = unsetScenario()
+      const group = { ...scenario.scripts[0], runtime_settings: { log: {}, run_logic: {} } as RuntimeSettingsOverride }
+      scenario.scripts = [group]
+      const table = buildGroupRuntimeTableValues(group, scenario, buildEmptyRunDefaultOverrides(), undefined, scriptConfig)
+      expect(table.logLevel).toBe('Standard')
+      expect(table.autoTransactions).toBe('None')
+      const engineDefaults = { base_url: '', log: { level: 'debug' }, run_logic: { auto_transactions: 'per_action' } } as unknown as ScriptConfig
+      const withEngine = buildGroupRuntimeTableValues(group, scenario, buildEmptyRunDefaultOverrides(), undefined, scriptConfig, engineDefaults)
+      expect(withEngine.logLevel).toBe('Debug')
+      expect(withEngine.autoTransactions).toBe('Per action')
+    })
   })
 
   it('makes the error-handling inherit per half only for partial rows', () => {

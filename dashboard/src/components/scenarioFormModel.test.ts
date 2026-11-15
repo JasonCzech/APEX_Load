@@ -7,8 +7,12 @@ import {
   runtimeSettingsFromForm,
   replaceScenarioRuntimeDefaults,
   reseedScenarioGroups,
+  jsonArrayAfter,
+  scenarioConstituentScriptsFingerprint,
   scenarioErrorHandlingFlag,
+  scenarioErrorHandlingSelectValue,
   scenarioGroupWithRuntimeSettings,
+  scenarioRuntimeSectionsReplacedBySeed,
   seededScenarioRuntime,
   withScenarioErrorHandlingFlag,
 } from './scenarioFormModel'
@@ -117,6 +121,49 @@ describe('seededScenarioRuntime', () => {
   })
 })
 
+describe('scenarioRuntimeSectionsReplacedBySeed', () => {
+  it('names the authored sections a template runtime replaces, but not the carried ones', () => {
+    const current = {
+      base_url: 'https://shop.example.test',
+      http: { request_timeout_ms: 45000 },
+      env: { REGION: 'east' },
+      log: { level: 'debug' },
+      run_logic: { iterations: 7 },
+    }
+    const seed = { runtime_settings: { pacing: { type: 'none' } } as never }
+    expect(scenarioRuntimeSectionsReplacedBySeed(current as never, seed)).toEqual(['Base URL', 'HTTP', 'Environment variables'])
+  })
+
+  it('names nothing when the seed carries no runtime settings or the form authors none', () => {
+    expect(scenarioRuntimeSectionsReplacedBySeed({ http: { request_timeout_ms: 45000 } } as never, { pacing: { type: 'none' } as never })).toEqual([])
+    expect(scenarioRuntimeSectionsReplacedBySeed(undefined, { runtime_settings: { pacing: { type: 'none' } } as never })).toEqual([])
+    // A section the template sets to the same value is not replaced.
+    expect(scenarioRuntimeSectionsReplacedBySeed({ http: { request_timeout_ms: 45000 } } as never, { runtime_settings: { http: { request_timeout_ms: 45000 } } as never })).toEqual([])
+  })
+
+  it('reads partial rows per path', () => {
+    const current = { http: { request_timeout_ms: 45000 }, log: { level: 'debug' }, override_fields: ['http.request_timeout_ms', 'log.level'] }
+    expect(scenarioRuntimeSectionsReplacedBySeed(current as never, { runtime_settings: { think_time: { type: 'ignore' } } as never })).toEqual(['HTTP'])
+  })
+})
+
+describe('scenario builder fingerprints', () => {
+  it('serializes an array after its already-serialized first entry exactly as JSON.stringify does', () => {
+    const form = { name: 'Checkout', groups: [{ script_id: 'a' }] }
+    for (const rest of [[], ['shape', 'source'], [undefined, null, 'x'], [3, { a: 1 }]] as unknown[][]) {
+      expect(jsonArrayAfter(JSON.stringify(form), rest)).toBe(JSON.stringify([form, ...rest]))
+    }
+  })
+
+  it('changes the constituent scripts fingerprint when a script body changes', () => {
+    const script = { id: 'script-1', name: 'Checkout', protocol: 'http', version: '1.0.0', created_at: '', script: { actions: [{ type: 'http', url: '/a' }] } } as never
+    const before = scenarioConstituentScriptsFingerprint(['script-1', 'missing', undefined], [script])
+    expect(before).toBe(JSON.stringify([['script-1', '1.0.0', 'http', undefined, { actions: [{ type: 'http', url: '/a' }] }], null, null]))
+    const replaced = { ...(script as object), script: { actions: [{ type: 'http', url: '/b' }] } } as never
+    expect(scenarioConstituentScriptsFingerprint(['script-1', 'missing', undefined], [replaced])).not.toBe(before)
+  })
+})
+
 it('preserves explicit live binding options through edit and clone without aliasing source columns', () => {
  const scenario = { id: 'scenario', created_at: '', updated_at: '', script_count: 0, name: 'Live', duration: '1m', scripts: [], data_pools: [{ id: 'binding', pool_id: 'pool', alias: 'work', access_mode: 'live', selection_strategy: 'lease', live_options: { profile: 'native_queue', columns: ['id'], end_mode: 'discard' } }, { id: 'project-binding', pool_id: '', scope: 'project', project_table_id: 'shared', alias: 'shared_work', access_mode: 'live', selection_strategy: 'manual' }] } as Parameters<typeof scenarioFormStateFromStoredScenario>[0]
  for (const clone of [false, true]) {
@@ -167,6 +214,21 @@ describe('scenarioErrorHandlingFlag & withScenarioErrorHandlingFlag', () => {
 
     const roundTripped = replaceScenarioRuntimeDefaults(optedOut, runtimeSettingsFromForm(optedOut))
     expect(roundTripped.runtime_settings?.error_handling).toEqual(optedOut.runtime_settings?.error_handling)
+  })
+  it('keeps showing snapshot on error disabled after a toggle upgrades a v1 section the whole section still applies', () => {
+    const v1 = { runtime_settings: { error_handling: { max_retries: 2 } }, groups: [] } as unknown as ScenarioFormState
+    expect(scenarioErrorHandlingSelectValue(v1.runtime_settings, 'snapshot_on_error')).toBe('false')
+    const toggled = withScenarioErrorHandlingFlag(v1, 'continue_on_error', false)
+    expect(scenarioErrorHandlingSelectValue(toggled.runtime_settings, 'continue_on_error')).toBe('false')
+    // The upgraded row still lists the whole section, so the run applies snapshot false.
+    expect(scenarioErrorHandlingSelectValue(toggled.runtime_settings, 'snapshot_on_error')).toBe('false')
+  })
+
+  it('shows snapshot on error as inherited when a partial row lists only continue on error', () => {
+    const row = { error_handling: { continue_on_error: false }, override_fields: ['error_handling.continue_on_error'] } as unknown as ScenarioFormState['runtime_settings']
+    expect(scenarioErrorHandlingSelectValue(row, 'snapshot_on_error')).toBe('')
+    expect(scenarioErrorHandlingSelectValue(row, 'continue_on_error')).toBe('false')
+    expect(scenarioErrorHandlingSelectValue(undefined, 'snapshot_on_error')).toBe('')
   })
 })
 

@@ -4,6 +4,7 @@ import type {
   RuntimeSettingsOverride,
   ScenarioRuntimeSettingsDraft,
   StoredScenario,
+  StoredScript,
 } from '../types'
 import type { ScenarioFormGroup, ScenarioFormState } from '../types/scenarioAuthoring'
 import { DEFAULT_GROUP_VUSERS, type ScenarioSeed } from './scenarioWizardUtils'
@@ -14,7 +15,9 @@ import {
   overrideFieldValue,
   overrideFromRuntimeDraft,
   partialRuntimeOverrideFromDraft,
+  prepareRuntimeOverrideReader,
   resetOverrideField,
+  resolveRuntimeRowsValue,
   runtimeDraftFromOverride,
   runtimeDraftOwnsIterations,
   runtimeOverrideFieldPaths,
@@ -219,6 +222,37 @@ export function withScenarioErrorHandlingFlag(form: ScenarioFormState, flag: Sce
   return { ...form, runtime_settings: overrideFromRuntimeDraft(next) }
 }
 
+/**
+ * The scenario default an error-handling select shows, read through the shared row resolver: ''
+ * when the scenario row does not set it (each script's own setting applies), else 'true' or
+ * 'false'. A whole error_handling section (v1, or listed whole in override_fields) applies whole, so a snapshot flag it omits runs as false;
+ * an omitted continue-on-error stays on, as the scenario policy says.
+ */
+export function scenarioErrorHandlingSelectValue(row: RuntimeSettingsOverride | undefined, flag: ScenarioErrorHandlingFlag): '' | 'true' | 'false' {
+  const { index, value } = resolveRuntimeRowsValue(`error_handling.${flag}`, [row])
+  if (index < 0) return ''
+  if (typeof value === 'boolean') return value ? 'true' : 'false'
+  // The row supplies the path without a value: a v1 section, or a partial row listing the whole
+  // section (a v1 row upgraded by a toggle), applies whole, so the snapshot flag runs false.
+  return flag === 'snapshot_on_error' ? 'false' : ''
+}
+
+/** JSON.stringify([first, ...rest]) for a first entry already serialized as firstJson. */
+export function jsonArrayAfter(firstJson: string, rest: readonly unknown[]): string {
+  return `[${[firstJson, ...rest.map(value => JSON.stringify(value) ?? 'null')].join(',')}]`
+}
+
+/**
+ * The identity of the scripts a scenario's groups use, body included: load-model validation goes
+ * stale when it changes. Groups without a listed script contribute null.
+ */
+export function scenarioConstituentScriptsFingerprint(scriptIds: ReadonlyArray<string | null | undefined>, scripts: readonly StoredScript[]): string {
+  return JSON.stringify(scriptIds.map(scriptId => {
+    const script = scriptId ? scripts.find(candidate => candidate.id === scriptId) : undefined
+    return script ? [script.id, script.version, script.protocol, script.authoring_health, script.script] : null
+  }))
+}
+
 const GOAL_BOUNDS = ['target_average_tps', 'min_vusers', 'max_vusers', 'p95_latency_ms', 'max_error_pct'] as const
 
 /**
@@ -292,6 +326,61 @@ export function seededScenarioRuntime(current: RuntimeSettingsOverride | undefin
 }
 
 const ERROR_FLAG_KEYS = ['continue_on_error', 'snapshot_on_error'] as const
+
+const SEED_SECTION_LABELS: Readonly<Record<string, string>> = {
+  base_url: 'Base URL',
+  http: 'HTTP',
+  env: 'Environment variables',
+  pacing: 'Pacing',
+  think_time: 'Think time',
+  log: 'Logging',
+  run_logic: 'Run logic',
+  error_handling: 'Error handling',
+  browser: 'Browser',
+  browser_config: 'Browser',
+  redaction_rules: 'Redaction rules',
+}
+
+function seedSectionLabel(path: string) {
+  const section = path.split('.')[0]
+  const label = SEED_SECTION_LABELS[section] ?? section.replace(/_/g, ' ')
+  return label.charAt(0).toUpperCase() + label.slice(1)
+}
+
+// The leaves a row's override paths hold, keyed by full path, so a v1 section and the same
+// values carried as single paths compare equal.
+function runtimeRowLeaves(row: RuntimeSettingsOverride | undefined): Map<string, string> {
+  const reader = prepareRuntimeOverrideReader(row as PartialRuntimeSettingsOverride | undefined)
+  const leaves = new Map<string, string>()
+  const visit = (path: string, value: unknown) => {
+    if (value === undefined || value === null) return
+    if (typeof value === 'object' && !Array.isArray(value)) {
+      for (const [key, child] of Object.entries(value)) visit(`${path}.${key}`, child)
+      return
+    }
+    leaves.set(path, JSON.stringify(value))
+  }
+  for (const path of reader.fields) visit(path, reader.value(path))
+  return leaves
+}
+
+/**
+ * The authored scenario runtime sections (labels, in authored order) a seed's runtime_settings
+ * replaces: a template is a complete runtime profile, so only the carried settings
+ * (seededScenarioRuntime) survive. Empty when the seed has no runtime_settings, so nothing
+ * authored is replaced.
+ */
+export function scenarioRuntimeSectionsReplacedBySeed(current: RuntimeSettingsOverride | undefined, seed: ScenarioSeedRuntime): string[] {
+  if (!seed.runtime_settings || !current) return []
+  const after = runtimeRowLeaves(seededScenarioRuntime(current, seed))
+  const labels: string[] = []
+  for (const [path, value] of runtimeRowLeaves(current)) {
+    if (after.get(path) === value) continue
+    const label = seedSectionLabel(path)
+    if (!labels.includes(label)) labels.push(label)
+  }
+  return labels
+}
 
 /**
  * A v1 seed row whose error_handling holds only the two flags (the chaos starter template as
