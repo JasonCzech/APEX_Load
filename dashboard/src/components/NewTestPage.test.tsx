@@ -3596,7 +3596,7 @@ describe('NewTestPage', () => {
     if (!modal) return
     const mode = findControlByLabel<HTMLSelectElement>(modal, 'Think time mode', 'select')
     expect(Array.from(mode?.options ?? []).map(option => option.value)).toEqual(['', ...THINK_TIME_TYPE_OPTIONS.map(option => option.value)])
-    if (!mode) return
+    if (!mode) throw new Error('think time mode select missing')
     await act(async () => setSelectValue(mode, 'exponential'))
     expect(mode.value).toBe('exponential')
     const mean = findControlByLabel<HTMLInputElement>(modal, 'Think time mean (ms)', 'input')
