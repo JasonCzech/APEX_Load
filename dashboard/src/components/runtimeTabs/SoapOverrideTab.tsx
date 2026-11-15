@@ -290,7 +290,7 @@ export default function SoapOverrideTab({ effective, inherited, overridden, over
             <div key={`removed-${prefix}`} className="runtime-override-kv-row runtime-override-kv-removed" data-override-path={keyPath(prefix)}>
               <code><s>{prefix}</s></code>
               <span className="form-hint">Removed for this layer</span>
-              <button type="button" className="link-button" aria-label={`Reset namespace ${prefix} to inherited`} onClick={() => resetPath(keyPath(prefix))}>
+              <button type="button" className="link-button runtime-override-reset" aria-label={`Reset namespace ${prefix} to inherited`} onClick={() => resetPath(keyPath(prefix))}>
                 Reset to inherited
               </button>
             </div>

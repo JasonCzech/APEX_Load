@@ -468,6 +468,21 @@ describe('RuntimeSettingsGroupEditor override fields', () => {
     expect(payload()?.override_fields).toEqual(['http.tls.max_version', 'http.auth.domain', 'http.auth.hosts'])
   })
 
+  it('says an empty auth hosts field inherits every host only while this layer does not override it', () => {
+    mount({ group: HTTP_GROUP })
+    clickTab('Authentication')
+    const hosts = () => container.querySelector('input[aria-label="Auth hosts"]') as HTMLInputElement
+    expect(hosts().placeholder).toBe('Inherit (every host)')
+    act(() => root.unmount())
+    root = createRoot(container)
+    mount({ group: { ...HTTP_GROUP, scriptConfig: { base_url: '', http: { auth: { hosts: ['shop.example.com'] } } } } })
+    clickTab('Authentication')
+    setInput(hosts(), '')
+    expect(payload()?.override_fields).toEqual(['http.auth.hosts'])
+    expect(hosts().value).toBe('')
+    expect(hosts().placeholder).toBe('Every host (replaces the inherited hosts)')
+  })
+
   it('adds retry, logging and cache-for-new-user overrides with catalog option values', () => {
     mount({ group: { ...HTTP_GROUP, scriptConfig: { base_url: '', error_handling: { retry_on: ['5xx'] } } } })
     clickTab('Error handling')
@@ -1352,6 +1367,23 @@ describe('RuntimeSettingsGroupEditor inherited list and map units', () => {
     expect(payload()?.web_runtime?.source_ips).toEqual(['10.1.1.1'])
   })
 
+  it('names each inherited list\'s Reset to inherited and Edit inherited action and sizes them as tap targets', () => {
+    mount({
+      group: checksGroup({ source_ips: ['10.1.1.1'], content_checks: THREE_CHECKS, download_filters: { hosts: ['cdn.example.com'] } }),
+      initial: runtimeDraftFromOverride({
+        web_runtime: { source_ips: ['10.2.2.2'] },
+        override_fields: ['web_runtime.source_ips', 'web_runtime.content_checks'],
+      }),
+    })
+    clickTab('Web/HTTP')
+    // The inherited-list notes (the overridden-fields list has its own resets).
+    const resets = Array.from(container.querySelectorAll<HTMLButtonElement>('[data-testid^="web-"] button')).filter(candidate => (candidate.textContent || '').trim() === 'Reset to inherited')
+    expect(resets.map(candidate => candidate.getAttribute('aria-label'))).toEqual(['Reset source IPs to inherited', 'Reset content checks to inherited'])
+    for (const reset of resets) expect(reset.classList.contains('runtime-override-reset')).toBe(true)
+    const edit = button('Edit inherited filter hosts here')
+    expect(edit.classList.contains('runtime-override-reset')).toBe(true)
+  })
+
   it('shows only this layer\'s socket attributes when it replaces the inherited map', () => {
     mount({
       group: checksGroup({ additional_attributes: { 'web_set_sockets_option.SCRIPT_ONLY': '1' } }),
@@ -1392,6 +1424,7 @@ describe('RuntimeSettingsGroupEditor SOAP namespaces without a script', () => {
     expect(latest?.override_fields).toEqual(['soap.namespaces.ord'])
     expect(payload()?.soap?.namespaces?.ord).toBeUndefined()
     expect(container.querySelector('[data-override-path="soap.namespaces.ord"]')?.textContent).toContain('Removed for this layer')
+    expect(container.querySelector('button[aria-label="Reset namespace ord to inherited"]')?.classList.contains('runtime-override-reset')).toBe(true)
   })
 
   it('warns that a whole-map row replaces each script\'s namespaces', () => {

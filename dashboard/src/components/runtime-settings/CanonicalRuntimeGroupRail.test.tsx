@@ -145,5 +145,37 @@ describe('CanonicalRuntimeGroupRail', () => {
     expect(tablet?.[2]).toMatch(/\.runtime-canonical-groups-rail\s*\{[^}]*flex-wrap:\s*nowrap;[^}]*overflow-x:\s*auto;/)
     expect(tablet?.[2]).toMatch(/\.runtime-canonical-group-pill\s*\{[^}]*white-space:\s*nowrap;/)
   })
-})
 
+  it('scrolls the scrolling pill row sideways to keep the active pill in view, never the page', () => {
+    const render = (currentGroupId: 'target_identity' | 'errors_logging_diagnostics') => act(() => root.render(
+      <CanonicalRuntimeGroupRail mode="author" protocol="http" currentGroupId={currentGroupId} onSelectGroup={() => {}} />,
+    ))
+    render('target_identity')
+    const rail = container.querySelector<HTMLElement>('[data-testid="runtime-settings-canonical-groups"]')!
+    // A 300 px wide row of 7 pills 150 px wide each, scrolled to the start.
+    Object.defineProperty(rail, 'clientWidth', { configurable: true, value: 300 })
+    Object.defineProperty(rail, 'scrollWidth', { configurable: true, value: 1050 })
+    rail.getBoundingClientRect = () => ({ left: 0, right: 300, top: 0, bottom: 40, width: 300, height: 40, x: 0, y: 0, toJSON: () => ({}) })
+    Array.from(rail.querySelectorAll<HTMLElement>('button')).forEach((pill, index) => {
+      pill.getBoundingClientRect = () => {
+        const left = index * 150 - rail.scrollLeft
+        return { left, right: left + 150, top: 0, bottom: 40, width: 150, height: 40, x: left, y: 0, toJSON: () => ({}) }
+      }
+    })
+    let scrollLeft = 0
+    Object.defineProperty(rail, 'scrollLeft', { configurable: true, get: () => scrollLeft, set: (value: number) => { scrollLeft = value } })
+    const pageScroll = vi.fn()
+    const originalScrollIntoView = Element.prototype.scrollIntoView
+    Element.prototype.scrollIntoView = pageScroll
+    try {
+      render('errors_logging_diagnostics')
+      // The seventh pill ends at 1050 px, so the row scrolls 750 px to show it.
+      expect(rail.scrollLeft).toBe(750)
+      render('target_identity')
+      expect(rail.scrollLeft).toBe(0)
+      expect(pageScroll).not.toHaveBeenCalled()
+    } finally {
+      Element.prototype.scrollIntoView = originalScrollIntoView
+    }
+  })
+})

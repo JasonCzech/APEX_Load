@@ -8,6 +8,7 @@ import NetworkProfileRows from './NetworkProfileRows'
 import { networkSimulationModeChosen, withImpliedNetworkSimulationMode } from './networkProfileModel'
 import { formatKeyValues, formatList, inheritLabel, inheritedPlaceholder as inh, parseKeyValues, parseList } from '../runtimeFieldParsers'
 import { DurationHint } from '../MillisecondsInput'
+import '../runtime-settings/ScenarioOverrideFields.css'
 
 // The options of each Web/HTTP select, so an inheriting option names the inherited value by its label.
 const DOWNLOAD_FILTER_MODE_OPTIONS = [
@@ -85,18 +86,18 @@ function InheritedUnitNote({ testId, inheritedCount, noun, listed, ownCount, ent
             {entries.map((entry, index) => <li key={index}>{entry}</li>)}
           </ul>
         )}
-        {onCopy && <button type="button" className="link-button" onClick={onCopy}>Edit inherited {noun} here</button>}
+        {onCopy && <button type="button" className="link-button runtime-override-reset" onClick={onCopy}>Edit inherited {noun} here</button>}
       </div>
     )
   }
   if (ownCount > 0) {
     return inheritedCount > 0
-      ? <p className="form-hint" data-testid={`${testId}-replaces`}>These {noun} replace the {inheritedCount} inherited for this layer. <button type="button" className="link-button" onClick={onReset}>Reset to inherited</button></p>
+      ? <p className="form-hint" data-testid={`${testId}-replaces`}>These {noun} replace the {inheritedCount} inherited for this layer. <button type="button" className="link-button runtime-override-reset" aria-label={`Reset ${noun} to inherited`} onClick={onReset}>Reset to inherited</button></p>
       : null
   }
   return (
     <p className="form-hint" data-testid={`${testId}-none`}>
-      No {noun} for this layer{inheritedCount > 0 ? `: this replaces the ${inheritedCount} inherited` : ''}. <button type="button" className="link-button" onClick={onReset}>Reset to inherited</button>
+      No {noun} for this layer{inheritedCount > 0 ? `: this replaces the ${inheritedCount} inherited` : ''}. <button type="button" className="link-button runtime-override-reset" aria-label={`Reset ${noun} to inherited`} onClick={onReset}>Reset to inherited</button>
     </p>
   )
 }

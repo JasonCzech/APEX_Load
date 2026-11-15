@@ -1,4 +1,4 @@
-import { useMemo, useState } from 'react'
+import { useEffect, useMemo, useRef, useState } from 'react'
 import './CanonicalRuntimeGroupRail.css'
 import { formatScriptProtocolLabel } from '../scriptEditorRuntimeSettingsModel'
 import {
@@ -151,6 +151,20 @@ export function CanonicalRuntimeGroupRail({
       ? canonicalGroupSearchFieldMatches(group, search, catalogFields, mode, searchFields)
       : overridePaths[group.id] ?? []
 
+  // At tablet width the pills scroll sideways in one row, so the active pill
+  // can sit past the edge: scroll the row (never the page) to show it.
+  const railRef = useRef<HTMLElement>(null)
+  const activePillKey = leadingEntry?.active ? '' : currentGroupId
+  useEffect(() => {
+    const rail = railRef.current
+    const pill = rail?.querySelector<HTMLElement>('.runtime-canonical-group-pill.active')
+    if (!rail || !pill || rail.scrollWidth <= rail.clientWidth) return
+    const railBox = rail.getBoundingClientRect()
+    const pillBox = pill.getBoundingClientRect()
+    if (pillBox.left < railBox.left) rail.scrollLeft -= railBox.left - pillBox.left
+    else if (pillBox.right > railBox.right) rail.scrollLeft += pillBox.right - railBox.right
+  }, [activePillKey])
+
   return (
     <div className="runtime-canonical-header">
       <div className="runtime-canonical-header-meta">
@@ -211,6 +225,7 @@ export function CanonicalRuntimeGroupRail({
         }}
       />
       <nav
+        ref={railRef}
         className="runtime-canonical-groups-rail"
         aria-label="Runtime settings sections"
         data-testid="runtime-settings-canonical-groups"
