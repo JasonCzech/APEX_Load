@@ -280,6 +280,30 @@ describe('scenario assembly', () => {
     expect(scenarioLoadPreview(scenarioDraftFromStoredScenario({ ...stored, scripts: [] }, )).points).toEqual([])
   })
 
+  it('preserves group parameter_overrides across stored scenario -> draft -> upsert payload', () => {
+    const stored = {
+      id: 'scenario-params',
+      created_at: '',
+      updated_at: '',
+      script_count: 1,
+      name: 'Params',
+      duration: '1m',
+      scripts: [{
+        order: 0,
+        name: 'Checkout',
+        script_id: 'script-a',
+        vusers: 10,
+        parameter_overrides: {
+          env: { values: ['staging'], selection: 'random' },
+        },
+      }],
+    } as Parameters<typeof scenarioDraftFromStoredScenario>[0]
+    const payload = scenarioUpsertPayload(scenarioDraftFromStoredScenario(stored))
+    expect(payload.groups[0].parameter_overrides).toEqual({
+      env: { values: ['staging'], selection: 'random' },
+    })
+  })
+
   it('times the composition timeline from the groups as they would be saved', () => {
     const draft = scenarioDraftFromStoredScenario(kitchenSinkScenario(), )
     expect(scenarioTimelineGroups(draft.groups)).toEqual([

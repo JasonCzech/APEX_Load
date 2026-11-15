@@ -1,4 +1,5 @@
 import type { ScenarioDataPoolBinding } from './dataPools'
+import type { ParameterOverrides } from './inputs'
 import type { GoalConfig, ScenarioMode } from './goals'
 import type { LoadStageDraft } from './loadModels'
 import type { RuntimeSettingsOverride, ScenarioRuntimeSettingsDraft } from './runtimeSettings'
@@ -53,4 +54,7 @@ export interface ScenarioFormGroup {
   runtimeSettings?: ScenarioRuntimeSettingsDraft
   assignment?: GeneratorAssignmentSettings
 	transactionResponseTimeSlaMs?: number
+  parameterOverrides?: ParameterOverrides
+  /** The script the overrides were written for; overrides for another script are dropped. */
+  parameterOverridesScriptId?: string
 }

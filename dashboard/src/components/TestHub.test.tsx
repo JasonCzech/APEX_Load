@@ -21,6 +21,7 @@ import {
 } from './scenarioFormModel'
 import { applyEffectiveRuntimeSettingsToGroups, copyRuntimeSettingsForProtocol } from './runtimeSettingsApply'
 import { scenarioAuthoringDraftFromScripts } from './scenarioAuthoringDraft'
+import { FALLBACK_DSL_PARAMETER_CATALOG } from './dslParameterCatalogFallback'
 
 ;(globalThis as typeof globalThis & { IS_REACT_ACT_ENVIRONMENT?: boolean }).IS_REACT_ACT_ENVIRONMENT = true
 
@@ -45,6 +46,7 @@ const apiMock = {
   // Keyed creates reach the createScenario mock; intent tests assert the key.
   createScenarioKeyed: vi.fn(async (...args: [data: unknown, key?: string]) => ({ kind: 'created' as const, resource: await apiMock.createScenario(args[0]) })),
   getScenario: vi.fn(),
+  getScenarioEffectiveInputs: vi.fn(),
   updateScenario: vi.fn(),
   deleteScenario: vi.fn(),
   listScenarioResults: vi.fn(),
@@ -783,6 +785,7 @@ describe('TestHub', () => {
     apiMock.listScenarioDrafts.mockResolvedValue({ drafts: [], count: 0 })
     // clearAllMocks keeps implementations: no test inherits another's script.
     apiMock.getScript.mockReset()
+    apiMock.getScenarioEffectiveInputs.mockResolvedValue({ groups: [], issues: [] })
     apiMock.listScripts.mockResolvedValue({
       scripts: [{ id: 'script-1', name: 'Checkout Flow', protocol: 'http', version: '1.0.0', created_at: '2026-05-12T00:00:00Z' }],
       count: 1,
@@ -1634,7 +1637,7 @@ describe('TestHub', () => {
 
     expect(apiMock.listScenarios).toHaveBeenCalledWith('project-1', 'all')
     expect(apiMock.listScripts).toHaveBeenCalledWith('project-1', undefined, { archiveState: 'all' })
-    expect(apiMock.listDataPools).toHaveBeenCalledWith('project-1')
+    expect(apiMock.listDataPools).toHaveBeenCalledWith('project-1', true)
     expect(apiMock.listLoadModelTemplates).toHaveBeenCalled()
     expect(apiMock.getLoadModelSupportMatrix).toHaveBeenCalled()
 
@@ -5945,6 +5948,266 @@ describe('TestHub', () => {
       expect(notice).toContain('Validation results no longer apply: constituent scripts, Java approval, project secrets changed since the check. Validate load model again.')
     } finally {
       now.mockRestore()
+    }
+  })
+
+  it('saves parameter overrides from the Data step and reports their count on Review', async () => {
+    vi.stubGlobal('fetch', vi.fn(async () => new Response(JSON.stringify(FALLBACK_DSL_PARAMETER_CATALOG), {
+      status: 200,
+      headers: { 'Content-Type': 'application/json' },
+    })))
+    apiMock.getScenarioEffectiveInputs.mockResolvedValue({
+      groups: [{
+        name: 'Checkout Flow',
+        group_index: 0,
+        script_id: 'script-1',
+        script_name: 'Checkout Flow',
+        data: [],
+        parameters: [{
+          name: 'env',
+          source: 'script',
+          overridden_fields: {},
+          script: { name: 'env', type: 'list', values: ['dev', 'prod'], selection: 'sequential' },
+          effective: { name: 'env', type: 'list', values: ['dev', 'prod'], selection: 'sequential' },
+        }],
+      }],
+      issues: [],
+    })
+    try {
+      await act(async () => root.render(<TestHub testStatuses={{}} onSelectTest={vi.fn()} initialView="builder" />))
+      await flushPromises()
+      await chooseLibraryScriptForGroup()
+      await act(async () => setInputValue(container.querySelector<HTMLInputElement>('input[placeholder="Scenario name"]')!, 'Param Scenario'))
+      await selectManualShapeByName('Closed VUser')
+
+      vi.useFakeTimers({ toFake: ['setTimeout', 'clearTimeout'] })
+      await clickWizardStep('Data')
+      await act(async () => { vi.advanceTimersByTime(650) })
+      vi.useRealTimers()
+      await flushPromises()
+
+      expect(container.querySelector('.scenario-data-editor h4')?.textContent).toBe('Test data and parameters')
+      const editParam = container.querySelector<HTMLButtonElement>('button[aria-label="Edit env"]')
+      expect(editParam).toBeTruthy()
+      await act(async () => { editParam?.click() })
+      await flushPromises()
+
+      const dialog = document.body.querySelector<HTMLElement>('.inputs-override-dialog[role="dialog"]')
+      expect(dialog).toBeTruthy()
+      const selectionSelect = dialog?.querySelector<HTMLSelectElement>('select[aria-label="Selection for env"]')
+      expect(selectionSelect).toBeTruthy()
+      await act(async () => { setSelectValue(selectionSelect!, 'random') })
+      const applyBtn = Array.from(dialog?.querySelectorAll('button') ?? []).find(button => button.textContent === 'Apply')
+      expect(applyBtn).toBeTruthy()
+      await act(async () => { applyBtn?.click() })
+      await flushPromises()
+
+      await clickWizardStep('Review')
+      const overrideCard = Array.from(container.querySelectorAll('.scenario-review-card')).find(card => card.textContent?.includes('Parameter overrides'))
+      expect(overrideCard?.querySelector('strong')?.textContent).toBe('1')
+
+      await clickButton('Save scenario')
+      await flushPromises()
+      expect(apiMock.createScenario).toHaveBeenCalledTimes(1)
+      const payload = apiMock.createScenario.mock.calls[0][0] as { groups: Array<{ parameter_overrides?: Record<string, unknown> }> }
+      expect(payload.groups[0].parameter_overrides).toEqual({ env: { selection: 'random' } })
+    } finally {
+      vi.useRealTimers()
+      vi.unstubAllGlobals()
+    }
+  })
+
+  it('clears group parameter overrides with a notice when changing a group script', async () => {
+    const existing = {
+      ...scenarioFixture('scenario-with-overrides', 'Param Edit'),
+      scripts: [{
+        order: 0,
+        name: 'Checkout Flow',
+        script_id: 'script-1',
+        vusers: 10,
+        initialization: 'at_runtime' as const,
+        parameter_overrides: { env: { selection: 'random' as const } },
+      }],
+    }
+    apiMock.listScenarios.mockResolvedValue({ scenarios: [existing], count: 1 })
+    apiMock.listScripts.mockResolvedValue({
+      scripts: [
+        { id: 'script-1', name: 'Checkout Flow', protocol: 'http', version: '1.0.0', created_at: '2026-05-12T00:00:00Z' },
+        { id: 'script-2', name: 'Payments Flow', protocol: 'http', version: '1.0.0', created_at: '2026-05-12T00:00:00Z' },
+      ],
+      count: 2,
+    })
+
+    await act(async () => root.render(<TestHub testStatuses={{}} onSelectTest={vi.fn()} />))
+    await flushPromises()
+
+    const editBtn = Array.from(container.querySelectorAll('button')).find(button => button.textContent === 'Edit')
+    expect(editBtn).toBeTruthy()
+    await act(async () => { editBtn?.click() })
+    await flushPromises()
+
+    const changeScriptBtn = container.querySelector<HTMLButtonElement>('button[aria-label="Checkout Flow: change the script for Checkout Flow"]')
+    expect(changeScriptBtn).toBeTruthy()
+    await act(async () => { changeScriptBtn?.click() })
+    await flushTimeouts()
+    const usePaymentsBtn = Array.from(document.body.querySelectorAll('.scenario-existing-script-library button')).find(button => (
+      button.textContent?.includes('Use for Group 1') && button.closest('tr')?.textContent?.includes('Payments Flow')
+    ))
+    expect(usePaymentsBtn).toBeTruthy()
+    await act(async () => { usePaymentsBtn?.dispatchEvent(new MouseEvent('click', { bubbles: true })) })
+    await flushTimeouts()
+    await flushPromises()
+
+    const statuses = Array.from(container.querySelectorAll('[role="status"]')).map(el => el.textContent || '')
+    expect(statuses.some(text => text.includes('Parameter overrides for Checkout Flow were cleared because the script changed.'))).toBe(true)
+
+    await clickButton('Save scenario')
+    await flushPromises()
+    const payload = apiMock.updateScenario.mock.calls[0][1] as { groups: Array<Record<string, unknown>> }
+    expect(payload.groups[0]).not.toHaveProperty('parameter_overrides')
+  })
+
+  it('shows input_warnings from scenario save and hints when save fails with an off-tab override error', async () => {
+    const existing: StoredScenario = {
+      ...scenarioFixture('scenario-warn', 'Warning Scenario'),
+      script_count: 1,
+      assignment: { mode: 'auto' },
+      scripts: [{
+        order: 0,
+        name: 'Checkout Flow',
+        script_id: 'script-1',
+        vusers: 10,
+        initialization: 'at_runtime',
+      }],
+    }
+    apiMock.listScenarios.mockResolvedValue({ scenarios: [existing], count: 1 })
+    apiMock.getScenarioEffectiveInputs.mockResolvedValue({
+      groups: [{
+        name: 'Checkout Flow',
+        group_index: 0,
+        script_id: 'script-1',
+        script_name: 'Checkout Flow',
+        data: [],
+        parameters: [],
+      }],
+      issues: [],
+    })
+    apiMock.updateScenario.mockResolvedValueOnce({
+      ...withScenarioAuthoring(existing, '0'),
+      input_warnings: [{
+        severity: 'warning',
+        code: 'unknown_parameter',
+        group: 'Checkout Flow',
+        parameter: 'legacy_param',
+        layer: 'scenario',
+        message: 'Override for "legacy_param" does not match any parameter on the script.',
+      }],
+    })
+
+    await act(async () => root.render(<TestHub testStatuses={{}} onSelectTest={vi.fn()} />))
+    await flushPromises()
+    const editBtn = Array.from(container.querySelectorAll('button')).find(button => button.textContent === 'Edit')
+    await act(async () => { editBtn?.click() })
+    await flushPromises()
+
+    vi.useFakeTimers({ toFake: ['setTimeout', 'clearTimeout'] })
+    try {
+      await clickWizardStep('Data')
+      await act(async () => { vi.advanceTimersByTime(650) })
+      vi.useRealTimers()
+      await flushPromises()
+
+      await clickButton('Save scenario')
+      await flushPromises()
+      expect(container.querySelector('.inputs-panel')?.textContent).toContain('Override for "legacy_param" does not match any parameter on the script.')
+
+      apiMock.updateScenario.mockRejectedValueOnce(new ApiError('group "Checkout Flow": invalid parameter override for "env"', 400, { error: 'group "Checkout Flow": invalid parameter override for "env"' }))
+      await clickWizardStep('Review')
+      await clickButton('Save scenario')
+      await flushPromises()
+      expect(container.querySelector('[role="alert"]')?.textContent).toContain('Open Test data and parameters to fix it.')
+    } finally {
+      vi.useRealTimers()
+    }
+  })
+
+  it('keeps parameter overrides isolated per index when groups share a name on the Data step', async () => {
+    const duplicated: StoredScenario = {
+      ...scenarioFixture('scenario-dup-names', 'Duplicate Group Names'),
+      script_count: 2,
+      assignment: { mode: 'auto' },
+      scripts: [
+        {
+          order: 0,
+          name: 'Buyers',
+          script_id: 'script-1',
+          vusers: 10,
+          initialization: 'at_runtime',
+          parameter_overrides: { user: { selection: 'unique' } },
+        },
+        {
+          order: 1,
+          name: 'Buyers',
+          script_id: 'script-2',
+          vusers: 10,
+          initialization: 'at_runtime',
+          parameter_overrides: { token: { update: 'once' } },
+        },
+      ],
+    }
+    apiMock.listScenarios.mockResolvedValue({ scenarios: [duplicated], count: 1 })
+    apiMock.listScripts.mockResolvedValue({
+      scripts: [
+        { id: 'script-1', name: 'One', protocol: 'http', version: '1.0.0', created_at: '2026-05-12T00:00:00Z' },
+        { id: 'script-2', name: 'Two', protocol: 'http', version: '1.0.0', created_at: '2026-05-12T00:00:00Z' },
+      ],
+      count: 2,
+    })
+    apiMock.getScenarioEffectiveInputs.mockImplementation(async (req: { groups?: Array<{ name?: string; script_id: string }> }) => ({
+      editable: true,
+      fingerprint: 'dup',
+      issues: [],
+      groups: (req.groups || []).map((grp, groupIndex) => ({
+        name: grp.name || `Group ${groupIndex + 1}`,
+        group_index: groupIndex,
+        script_id: grp.script_id,
+        data: [],
+        parameters: groupIndex === 0
+          ? [{ name: 'user', effective: { name: 'user', type: 'list', values: ['alice'], selection: 'sequential' } }]
+          : [{ name: 'token', effective: { name: 'token', type: 'list', values: ['t1'], update: 'each_iteration' } }],
+      })),
+    }))
+
+    await act(async () => root.render(<TestHub testStatuses={{}} onSelectTest={vi.fn()} />))
+    await flushPromises()
+    const editBtn = Array.from(container.querySelectorAll('button')).find(button => button.textContent === 'Edit')
+    await act(async () => { editBtn?.click() })
+    await flushPromises()
+
+    vi.useFakeTimers({ toFake: ['setTimeout', 'clearTimeout'] })
+    try {
+      await clickWizardStep('Data')
+      await act(async () => { vi.advanceTimersByTime(650) })
+      vi.useRealTimers()
+      await flushPromises()
+
+      expect(container.querySelector('.inputs-panel')).toBeTruthy()
+      const summaries = Array.from(container.querySelectorAll('details.inputs-group > summary > strong')).map(el => el.textContent)
+      expect(summaries).toEqual(['Buyers', 'Buyers (#2)'])
+
+      const resetTokenBtn = container.querySelector<HTMLButtonElement>('button[aria-label="Reset token"]')
+      expect(resetTokenBtn).toBeTruthy()
+      await act(async () => { resetTokenBtn?.click() })
+      await flushPromises()
+
+      // First group's override must remain intact after resetting the second group.
+      expect(container.querySelector('button[aria-label="Reset user"]')).toBeTruthy()
+      await clickWizardStep('Review')
+      const reviewCards = Array.from(container.querySelectorAll('.scenario-review-card'))
+      const overridesCard = reviewCards.find(card => card.textContent?.includes('Parameter overrides'))
+      expect(overridesCard?.textContent).toContain('1')
+    } finally {
+      vi.useRealTimers()
     }
   })
 })

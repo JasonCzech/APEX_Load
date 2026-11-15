@@ -58,6 +58,9 @@ export function scenarioDraftGroupFromForm(group: ScenarioFormGroup): ScenarioDr
     runtimeSettings: group.runtimeSettings,
     assignment: group.assignment,
     transactionResponseTimeSlaMs: group.transactionResponseTimeSlaMs,
+    ...(group.parameterOverrides && Object.keys(group.parameterOverrides).length > 0
+      ? { parameterOverrides: structuredClone(group.parameterOverrides) }
+      : {}),
   }
 }
 

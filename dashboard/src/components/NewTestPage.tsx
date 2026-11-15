@@ -54,6 +54,7 @@ import PageViewToggle from './PageViewToggle'
 import GroupPlacementEditor from './GroupPlacementEditor'
 import { CronBuilder } from './ScheduleCronBuilder'
 import { describeDataBinding } from './scenarioDataBindingModel'
+import { useDataPools } from './useDataPools'
 import { ScheduleClockChanges, ScheduleCurrentUtc, ScheduleNextRuns, type SchedulePreviewState } from './ScheduleCadenceFields'
 import TimezoneSelect from './ux/TimezoneSelect'
 import type { ScheduleClockChange } from '../types/executionPlans'
@@ -1612,19 +1613,11 @@ export default function NewTestPage({ activeApplication: workspaceApplication, a
   const groupOverridesCount = useMemo(() => groupOverrideCount(groupRunOverrides), [groupRunOverrides])
   const runOverridesCount = useMemo(() => runDefaultCards.filter(card => card.isOverridden).length + groupOverridesCount, [groupOverridesCount, runDefaultCards])
   // Pool names for the launch review's description of each data binding.
-  const [dataPoolNames, setDataPoolNames] = useState<Record<string, string>>({})
   const scenarioPoolIds = useMemo(() => [...new Set((scenario?.data_pools || []).map(binding => binding.pool_id).filter(Boolean))].join(','), [scenario?.data_pools])
-  useEffect(() => {
-    if (!activeProjectID || !scenarioPoolIds) return undefined
-    let cancelled = false
-    void api.listDataPools(activeProjectID, true).then(response => {
-      if (!cancelled) setDataPoolNames(Object.fromEntries((response.data_pools || []).map(pool => [pool.id, pool.name])))
-    }).catch(() => undefined)
-    return () => { cancelled = true }
-  }, [activeProjectID, api, scenarioPoolIds])
+  const dataPoolsState = useDataPools(scenarioPoolIds ? activeProjectID : undefined)
   const launchSummaryItems = useMemo(() => {
     const capacityAdvisory = immediatePreflight?.capacity_advisory || draftEstimate?.capacity_advisory
-    const bindingSummaries = (scenario?.data_pools || []).map(binding => describeDataBinding(binding, id => dataPoolNames[id]))
+    const bindingSummaries = (scenario?.data_pools || []).map(binding => describeDataBinding(binding, dataPoolsState.nameOf))
     const dataPoolValue = !scenario
       ? 'None'
       : bindingSummaries.length
@@ -1675,7 +1668,7 @@ export default function NewTestPage({ activeApplication: workspaceApplication, a
       { label: 'Conflicts', value: formatLaunchConflicts(immediatePreflight), tone: launchConflict ? 'warning' : 'normal' },
       { label: 'Next Blocking Event', value: formatNextBlockingEvent(immediatePreflight), tone: launchBlocked ? 'warning' : 'normal' },
     ]
-  }, [canManageTests, dataPoolNames, effectiveAccessError, effectiveAccessLoaded, estimateCheckedAt, preflightCheckedAt, draftEstimate?.capacity_advisory, effectiveRunDuration, effectiveScenarioGroups.length, estimateFailed, estimateLoading, groupRunOverrides, immediatePreflight, immediatePreflightError, immediatePreflightLoading, protocols, release?.name, runName, runOverridesCount, scenario, totalVUsers])
+  }, [canManageTests, dataPoolsState.nameOf, effectiveAccessError, effectiveAccessLoaded, estimateCheckedAt, preflightCheckedAt, draftEstimate?.capacity_advisory, effectiveRunDuration, effectiveScenarioGroups.length, estimateFailed, estimateLoading, groupRunOverrides, immediatePreflight, immediatePreflightError, immediatePreflightLoading, protocols, release?.name, runName, runOverridesCount, scenario, totalVUsers])
   const readiness = useMemo(() => {
     const checks: Array<{ label: string; ready: boolean; field: LaunchField }> = [
       { label: activeApplication ? `Application: ${activeApplication.name}` : 'Select an application', ready: !!activeApplication, field: 'application' },

@@ -1,5 +1,6 @@
 export type { TelemetryBudgetPolicy, TelemetryPolicyEvidence } from './types/telemetryPolicy'
 export type { RunAnalysisPolicySelection, RunAnalysisPolicySelections } from './types/analysisPolicies'
+export * from './types/inputs'
 export * from './types/timeAnatomy'
 // Compatibility barrel for dashboard domain contracts. New API/domain code
 // should import from ./types/<domain>; existing consumers can migrate without a
@@ -2816,6 +2817,7 @@ export interface ScenarioDraftGroup {
   assignment?: GeneratorAssignmentSettings
 	/** Optional group override; omitted values inherit the scenario default. */
 	transactionResponseTimeSlaMs?: number
+  parameterOverrides?: import('./types/inputs').ParameterOverrides
 }
 
 export interface ScenarioDraftRevisionContext {

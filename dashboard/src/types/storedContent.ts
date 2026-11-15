@@ -7,6 +7,7 @@ import type { RuntimeSettingsOverride } from './runtimeSettings'
 import type { ScenarioSchedule } from './scheduling'
 import type { ScriptDefinition } from './scripts'
 import type { GeneratorAssignmentSettings } from './testConfiguration'
+import type { EffectiveInputsIssue, ParameterOverrides } from './inputs'
 import type { JointEvidenceProjection } from './jointEvidence'
 import type { TrafficProfile } from './trafficProfiles'
 
@@ -158,9 +159,11 @@ export interface StoredScenario {
     initialization?: 'at_runtime' | 'at_once'
     assignment?: GeneratorAssignmentSettings
 		transaction_response_time_sla_ms?: number
+    parameter_overrides?: ParameterOverrides
   }>
   schedules?: ScenarioSchedule[]
   data_pools?: ScenarioDataPoolBinding[]
+  input_warnings?: EffectiveInputsIssue[]
   created_at: string
   updated_at: string
   script_count: number

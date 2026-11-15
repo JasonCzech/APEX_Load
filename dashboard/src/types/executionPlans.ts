@@ -1,4 +1,5 @@
 import type { ScenarioDataPoolBinding } from './dataPools'
+import type { GroupParameterOverrides } from './inputs'
 import type { PartialRuntimeSettingsOverride } from './runtimeSettings'
 
 /** Contracts for execution plans, persisted plan runs, and plan scheduling. */
@@ -13,6 +14,7 @@ export interface ExecutionPlanEntry {
   runtime_overrides_schema?: number
   failure_policy?: string
   data_pools?: ScenarioDataPoolBinding[]
+  parameter_overrides?: GroupParameterOverrides
   timeslot_id?: string
 }
 

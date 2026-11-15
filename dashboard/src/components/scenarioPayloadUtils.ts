@@ -1,7 +1,7 @@
 import type { JointEvidenceProjection } from '../types/jointEvidence'
 import type { RunAnalysisPolicySelections } from './analysisPolicies/runPolicySelection'
 import type { MonitorBinding } from '../types/runMonitoring'
-import { GeneratorAssignmentSettings, GoalConfig, ScenarioDataPoolBinding, ScenarioDraftGroup, ScenarioMode, TrafficProfile } from '../types'
+import { GeneratorAssignmentSettings, GoalConfig, ParameterOverrides, ScenarioDataPoolBinding, ScenarioDraftGroup, ScenarioMode, TrafficProfile } from '../types'
 import { normalizeRequiredLabels } from './assignmentLabels'
 import { isPartialRuntimeDraft, legacyRuntimeOverridePayload, partialRuntimeOverrideFromDraft, type RuntimeOverridePayload } from './runtimeSettingsModel'
 import { ScenarioRuntimeSettings } from './scenarioDraftUtils'
@@ -30,6 +30,7 @@ export type ScenarioGroupPayload = {
   runtime_settings?: ScenarioUpsertPayload['runtime_settings']
   assignment?: GeneratorAssignmentSettings
 	transaction_response_time_sla_ms?: number
+  parameter_overrides?: ParameterOverrides
 }
 
 export type ScenarioUpsertPayload = {
@@ -197,6 +198,9 @@ export function buildScenarioGroupPayloads(groups: ScenarioDraftGroup[]): Scenar
     const assignment = buildGroupAssignmentPayload(group.assignment)
     if (assignment) {
       payload.assignment = assignment
+    }
+    if (group.parameterOverrides && Object.keys(group.parameterOverrides).length > 0) {
+      payload.parameter_overrides = structuredClone(group.parameterOverrides)
     }
 
     return payload

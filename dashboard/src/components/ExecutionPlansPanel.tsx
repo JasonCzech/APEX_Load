@@ -4,7 +4,7 @@ import { useCallback, useContext, useEffect, useLayoutEffect, useMemo, useRef, u
 import { useExecutionPlansApi } from '../hooks/api/useExecutionPlansApi'
 import { useApplicationApi } from '../hooks/api/useApplicationApi'
 import { useCapacityApi } from '../hooks/api/useCapacityApi'
-import { useScriptApi } from '../hooks/api/useScriptApi'
+import { useDataPools } from './useDataPools'
 import { ApplicationContext } from '../hooks/applicationContext'
 import { isLegacyApplicationId, isLegacyReleaseId } from '../utils/legacyPlacement'
 import type { CapacityTimeslot } from '../types/capacity'
@@ -332,22 +332,23 @@ export default function ExecutionPlansPanel({ projectId, canManage = false, canA
   // Timeslots and data pools are chosen by name, not typed as IDs. When they
   // cannot be listed, the editor falls back to ID fields.
   const { listTimeslots } = useCapacityApi()
-  const { listDataPools } = useScriptApi()
-  const [planReferences, setPlanReferences] = useState<{ timeslots: CapacityTimeslot[] | null; pools: { id: string; name: string }[] | null }>({ timeslots: null, pools: null })
   const draftOpen = draft !== null
+  const dataPoolsState = useDataPools(draftOpen ? projectId : undefined)
+  const [loadedTimeslots, setLoadedTimeslots] = useState<CapacityTimeslot[] | null>(null)
   useEffect(() => { if (!draftOpen) setShowPoolRowProblems(false) }, [draftOpen])
   useEffect(() => {
     if (!draftOpen || !projectId) return undefined
     let cancelled = false
-    void Promise.allSettled([listTimeslots({ project_id: projectId, limit: 200 }), listDataPools(projectId)]).then(([timeslots, pools]) => {
+    void Promise.allSettled([listTimeslots({ project_id: projectId, limit: 200 })]).then(([timeslots]) => {
       if (cancelled) return
-      setPlanReferences({
-        timeslots: timeslots.status === 'fulfilled' && timeslots.value ? timeslots.value.timeslots || [] : null,
-        pools: pools.status === 'fulfilled' && pools.value ? (pools.value.data_pools || []).filter(pool => !pool.archived_at).map(pool => ({ id: pool.id, name: pool.name })) : null,
-      })
+      setLoadedTimeslots(timeslots.status === 'fulfilled' && timeslots.value ? timeslots.value.timeslots || [] : null)
     })
     return () => { cancelled = true }
-  }, [draftOpen, listDataPools, listTimeslots, projectId])
+  }, [draftOpen, listTimeslots, projectId])
+  const planReferences = useMemo<{ timeslots: CapacityTimeslot[] | null; pools: { id: string; name: string }[] | null }>(() => ({
+    timeslots: loadedTimeslots,
+    pools: !projectId || !dataPoolsState.loaded ? null : dataPoolsState.activePools.map(pool => ({ id: pool.id, name: pool.name })),
+  }), [dataPoolsState.activePools, dataPoolsState.loaded, loadedTimeslots, projectId])
   const [deleteTarget, setDeleteTarget] = useState<ExecutionPlan | null>(null)
   const [runResult, setRunResult] = useState<{ plan: string; res: ExecutionPlanRunResponse; names: Record<number, string> } | null>(null)
   const [planRun, setPlanRun] = useState<{ planId: string; planName: string; run: ExecutionPlanRun | ExecutionPlanRunView } | null>(null)

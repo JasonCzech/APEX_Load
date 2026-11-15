@@ -5,7 +5,7 @@ import type { DataPoolImportResult } from '../hooks/api/useScriptApi'
 import { getErrorMessage } from '../utils/errorUtils'
 import ImportDropzone from './ImportDropzone'
 import { describeWorking } from './dropIngestFeedback'
-import { DATA_TABLE_CHOICES, SNAPSHOT_STRATEGY_CHOICES, aliasForPool, bindingColumns, bindingForNeed, dataBindingMismatches, dataPoolColumnNames, dataTableChoice, isUntouchedDataBinding, scenarioDataNeeds, scenarioDataRequirements, snapshotStrategyChoice, tableChoicePatch, touchedDataBindingErrors, type ScenarioDataNeed } from './scenarioDataBindingModel'
+import { DATA_TABLE_CHOICES, SNAPSHOT_STRATEGY_CHOICES, aliasForPool, bindingColumns, bindingForNeed, dataBindingMismatches, dataPoolColumnNames, dataTableChoice, isUntouchedDataBinding, liveBindingSummary, scenarioDataNeeds, scenarioDataRequirements, snapshotStrategyChoice, tableChoicePatch, touchedDataBindingErrors, type DataTableChoice, type ScenarioDataNeed } from './scenarioDataBindingModel'
 import { useDslActionCatalog } from './dslActionCatalog'
 import { useProjectLiveTables } from './useProjectLiveTables'
 import DataRowGrid from './ux/DataRowGrid'
@@ -108,12 +108,21 @@ function DataNeeds({ needs, bindings, onBind }: { needs: ScenarioDataNeed[]; bin
   </section>
 }
 
-export default function ScenarioDataBindings({ bindings, pools, scripts, onChange, canManage, canManageLiveOutput = false, projectId, onPoolsChanged }: {
+const DEFAULT_TABLE_CHOICES: DataTableChoice[] = ['snapshot', 'run', 'project']
+const DEFAULT_EMPTY_TEXT = 'No data bindings. Scripts use their own data sources unless a binding supplies the alias they reference.'
+
+export default function ScenarioDataBindings({ bindings, pools, scripts, onChange, canManage, canManageLiveOutput = false, projectId, onPoolsChanged, hideNeeds = false, hideScriptData = false, tableChoices = DEFAULT_TABLE_CHOICES, disabled = false, emptyText = DEFAULT_EMPTY_TEXT, addLabel = 'Add data binding' }: {
   projectId?: string
   bindings: ScenarioDataPoolBinding[]; pools: SharedDataPool[]; scripts: StoredScript[];
   onChange: (bindings: ScenarioDataPoolBinding[]) => void; canManage: boolean; canManageLiveOutput?: boolean
   /** A pool may have changed in Shared assets: the builder reloads its pools. */
   onPoolsChanged?: () => void
+  hideNeeds?: boolean
+  hideScriptData?: boolean
+  tableChoices?: DataTableChoice[]
+  disabled?: boolean
+  emptyText?: string
+  addLabel?: string
 }) {
   const api = useApi()
   const choiceName = useId()
@@ -150,31 +159,40 @@ export default function ScenarioDataBindings({ bindings, pools, scripts, onChang
     update(index, automatic && pool ? { pool_id: poolId, alias: aliasForPool(pool.name, others) } : { pool_id: poolId })
   }
   return <div className="scenario-data-editor">
+    <fieldset className="scenario-data-editor-fields" disabled={disabled}>
     {!currentDetails ? <p role="status">Checking script data references…</p> : currentDetails.unavailable > 0 && <p role="status">Data requirements could not be inspected for {currentDetails.unavailable} scripts. Review them in Scripts before running.</p>}
     <p>Bindings are shared across scenario groups. Reference a column with <code>{'{{data.customers.email}}'}</code>. Each alias identifies one data binding.</p>
-    {needs.length > 0 && <DataNeeds needs={needs} bindings={bindings} onBind={need => onChange([...bindings, bindingForNeed(need)])} />}
+    {!hideNeeds && needs.length > 0 && <DataNeeds needs={needs} bindings={bindings} onBind={need => onChange([...bindings, bindingForNeed(need)])} />}
     {touchedDataBindingErrors(bindings).map(error => <p key={error} role="alert" className="settings-error-inline">{error}</p>)}
-    {bindings.length === 0 && <p>No data bindings. Scripts use their own data sources unless a binding supplies the alias they reference.</p>}
+    {bindings.length === 0 && <p>{emptyText}</p>}
     {bindings.map((binding, index) => {
       const need = needs.find(candidate => candidate.alias === binding.alias)
       const columns = poolColumns(binding)
       const projectTable = binding.scope === 'project' ? projectTables.tables.find(table => table.id === binding.project_table_id) : undefined
       const mismatches = dataBindingMismatches(binding, need, { columns: bindingColumns(binding, columns, projectTable?.columns), kind: projectTable?.profile })
-      return <fieldset key={index}><legend>Data binding {index + 1}</legend><div className="settings-grid">
+      return <fieldset key={index} data-binding-alias={binding.alias}><legend>Data binding {index + 1}</legend>
+      {!tableChoices.includes(dataTableChoice(binding)) ? (
+        <p className="scenario-data-readonly">{liveBindingSummary(binding)} — kept as saved; it cannot be changed here.</p>
+      ) : (
+        <>
+      <div className="settings-grid">
       {binding.scope !== 'project' && <label><span>Data pool</span><select disabled={binding.access_mode === 'live' && ['empty', 'original_seed'].includes(binding.live_options?.seed_policy || '')} value={binding.pool_id} onChange={event => event.target.value ? selectPool(index, event.target.value) : update(index, { pool_id: '', pool_name: undefined })}><option value="">Select a pool</option>{!pools.some(pool => pool.id === binding.pool_id) && binding.pool_id && <option value={binding.pool_id}>Unavailable pool — choose a replacement</option>}{pools.map(pool => <option key={pool.id} value={pool.id}>{pool.name}</option>)}</select></label>}
       <label><span>Alias</span><input value={binding.alias} onChange={event => update(index, { alias: event.target.value })} placeholder="customers" /></label>
       {binding.access_mode !== 'live' && <label><span>Selection strategy</span><select value={binding.selection_strategy} onChange={event => update(index, { selection_strategy: event.target.value as ScenarioDataPoolBinding['selection_strategy'] })}>{SNAPSHOT_STRATEGY_CHOICES.map(choice => <option key={choice.value} value={choice.value}>{choice.label}</option>)}</select></label>}
       </div>
       <fieldset className="scenario-data-table-choice"><legend>Table</legend>
-        {DATA_TABLE_CHOICES.map(choice => <label key={choice.value}><input type="radio" name={`${choiceName}-${index}`} value={choice.value} checked={dataTableChoice(binding) === choice.value} onChange={() => update(index, tableChoicePatch(binding, choice.value, columns, need))} /><span><strong>{choice.label}</strong> <small>{choice.lifetime}</small></span></label>)}
+        {DATA_TABLE_CHOICES.filter(choice => tableChoices.includes(choice.value)).map(choice => <label key={choice.value}><input type="radio" name={`${choiceName}-${index}`} value={choice.value} checked={dataTableChoice(binding) === choice.value} onChange={() => update(index, tableChoicePatch(binding, choice.value, columns, need))} /><span><strong>{choice.label}</strong> <small>{choice.lifetime}</small></span></label>)}
       </fieldset>
       {mismatches.map(problem => <p key={problem} className="scenario-data-mismatch" role="status">{problem}</p>)}
       {isUntouchedDataBinding(binding) && <p className="new-test-inline-note">Choose a data pool, or a live table above.</p>}{binding.access_mode === 'live' ? binding.scope === 'project' ? <ProjectLiveTableBinding projectId={projectId} binding={binding} tablesState={projectTables} onChange={patch => update(index, patch)} /> : <LiveTableBindingOptions binding={binding} canManage={canManageLiveOutput} knownColumns={[...new Set([...(need?.columns || []), ...columns])]} onChange={patch => update(index, patch)} /> : <p>{snapshotStrategyChoice(binding.selection_strategy).help} Rows are snapshotted when the run is created.</p>}
+        </>
+      )}
       <button type="button" className="btn btn-ghost" onClick={() => onChange(bindings.filter((_, i) => i !== index))}>Remove binding {index + 1}</button>
       {binding.pool_id && !(binding.access_mode === 'live' && ['empty', 'original_seed'].includes(binding.live_options?.seed_policy || '')) && <PoolPreview canManage={canManage} canEditPool={canManageLiveOutput} key={binding.pool_id} binding={binding} poolColumns={columns} required={[...(requirements.get(binding.alias) || [])]} projectId={projectId} onPoolChanged={onPoolsChanged} />}
     </fieldset>
     })}
-    <button type="button" className="btn btn-secondary" onClick={() => onChange([...bindings, { pool_id: '', alias: '', access_mode: 'read_only', selection_strategy: 'sequential' }])}>Add data binding</button>
-    <ScenarioScriptData scripts={scripts} details={currentDetails?.scripts || []} loading={!currentDetails} unavailable={currentDetails?.unavailable || 0} onRetry={() => { setScriptDetails(null); setRetry(value => value + 1) }} />
+    <button type="button" className="btn btn-secondary" onClick={() => onChange([...bindings, { pool_id: '', alias: '', access_mode: 'read_only', selection_strategy: 'sequential' }])}>{addLabel}</button>
+    {!hideScriptData && <ScenarioScriptData scripts={scripts} details={currentDetails?.scripts || []} loading={!currentDetails} unavailable={currentDetails?.unavailable || 0} onRetry={() => { setScriptDetails(null); setRetry(value => value + 1) }} />}
+    </fieldset>
   </div>
 }

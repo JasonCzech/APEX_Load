@@ -308,4 +308,69 @@ describe('ScenarioDataBindings binding what the scripts need', () => {
     await render([snapshot], onChange)
     expect(container.querySelector('.scenario-data-mismatch')!.textContent).toBe('Worker changes rows in jobs with table steps, which a read-only snapshot cannot run. Choose a live table.')
   })
+
+  it('hides the needs list and script data when asked', async () => {
+    await act(async () => root.render(
+      <ScenarioDataBindings
+        scripts={[stored]}
+        bindings={[]}
+        pools={pools}
+        onChange={() => {}}
+        canManage={false}
+        hideNeeds
+        hideScriptData
+      />,
+    ))
+    expect(container.querySelector('[aria-label="Data the scripts need"]')).toBeNull()
+    expect(container.querySelector('[aria-label="Script data & parameters"]')).toBeNull()
+  })
+
+  it('offers only the allowed table choices', async () => {
+    const live: ScenarioDataPoolBinding = {
+      pool_id: '',
+      alias: 'work',
+      access_mode: 'live',
+      selection_strategy: 'lease',
+      scope: 'run',
+    }
+    const snap: ScenarioDataPoolBinding = {
+      pool_id: 'pool-1',
+      alias: 'jobs',
+      access_mode: 'read_only',
+      selection_strategy: 'sequential',
+    }
+    await act(async () => root.render(
+      <ScenarioDataBindings
+        scripts={[worker]}
+        bindings={[live, snap]}
+        pools={pools}
+        onChange={() => {}}
+        canManage={false}
+        tableChoices={['snapshot']}
+      />,
+    ))
+    expect(container.querySelector('.scenario-data-readonly')?.textContent).toContain('kept as saved')
+    expect(container.querySelector('fieldset[data-binding-alias="work"] .scenario-data-readonly')).not.toBeNull()
+    const radios = [...container.querySelectorAll<HTMLInputElement>('.scenario-data-table-choice input[type="radio"]')]
+    expect(radios.map(radio => radio.value)).toEqual(['snapshot'])
+    expect(container.querySelector('fieldset[data-binding-alias="jobs"]')).not.toBeNull()
+  })
+
+  it('disabled turns every control off', async () => {
+    await act(async () => root.render(
+      <ScenarioDataBindings
+        scripts={[worker]}
+        bindings={[{ pool_id: 'pool-1', alias: 'jobs', access_mode: 'read_only', selection_strategy: 'sequential' }]}
+        pools={pools}
+        onChange={() => {}}
+        canManage
+        disabled
+      />,
+    ))
+    const fields = container.querySelector<HTMLFieldSetElement>('fieldset.scenario-data-editor-fields')!
+    expect(fields.disabled).toBe(true)
+    const controls = [...container.querySelectorAll<HTMLInputElement | HTMLSelectElement | HTMLButtonElement>('input, select, button')]
+    expect(controls.length).toBeGreaterThan(0)
+    expect(controls.every(control => control.matches(':disabled'))).toBe(true)
+  })
 })

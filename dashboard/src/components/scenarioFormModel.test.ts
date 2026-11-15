@@ -242,11 +242,12 @@ describe('mergeCloneWithScriptSelections', () => {
       duration: '7m',
       data_pools: [{ pool_id: 'pool-2', alias: 'orders', access_mode: 'read_only' as const, selection_strategy: 'sequential' as const }],
     }
-    const result = mergeCloneWithScriptSelections(current, cloned)
+    const { form: result, droppedOverrideGroups } = mergeCloneWithScriptSelections(current, cloned)
     expect(result.name).toBe('Mine')
     expect(result.duration).toBe('7m')
     expect(result.groups[0].script_id).toBe('mine')
     expect(result.data_pools).toEqual(current.data_pools)
+    expect(droppedOverrideGroups).toEqual([])
   })
 
   it('leaves a draft without bindings without any', () => {
@@ -257,7 +258,52 @@ describe('mergeCloneWithScriptSelections', () => {
       duration: '7m',
       data_pools: [{ pool_id: 'pool-2', alias: 'orders', access_mode: 'read_only' as const, selection_strategy: 'sequential' as const }],
     }
-    const result = mergeCloneWithScriptSelections(current, cloned)
+    const { form: result } = mergeCloneWithScriptSelections(current, cloned)
     expect(result.data_pools).toBeUndefined()
+  })
+
+  it('drops cloned parameter overrides and reports affected groups when keeping a different script', () => {
+    const current = {
+      ...emptyScenarioForm('mine'),
+      name: 'Mine',
+      groups: [{ ...emptyScenarioForm('mine').groups[0], name: 'Payments', script_id: 'mine' }],
+    }
+    const cloned = {
+      ...emptyScenarioForm('theirs'),
+      name: 'Theirs',
+      groups: [{
+        ...emptyScenarioForm('theirs').groups[0],
+        name: 'Checkout',
+        script_id: 'theirs',
+        parameterOverrides: { env: { values: ['staging'], selection: 'random' } },
+        parameterOverridesScriptId: 'theirs',
+      }],
+    }
+    const { form: result, droppedOverrideGroups } = mergeCloneWithScriptSelections(current, cloned)
+    expect(result.groups[0].script_id).toBe('mine')
+    expect(result.groups[0].parameterOverrides).toBeUndefined()
+    expect(droppedOverrideGroups).toEqual(['Payments'])
+  })
+
+  it('retains parameter overrides from a stored scenario and carries script attribution', () => {
+    const stored = {
+      id: 'scenario-po',
+      created_at: '',
+      updated_at: '',
+      script_count: 1,
+      name: 'Params',
+      duration: '1m',
+      scripts: [{
+        order: 0,
+        name: 'Checkout',
+        script_id: 'script-a',
+        vusers: 10,
+        parameter_overrides: { env: { values: ['staging'], selection: 'random' } },
+      }],
+    } as unknown as Parameters<typeof scenarioFormStateFromStoredScenario>[0]
+    const form = scenarioFormStateFromStoredScenario(stored, 'fallback')
+    expect(form.groups[0].parameterOverrides).toEqual({ env: { values: ['staging'], selection: 'random' } })
+    expect(form.groups[0].parameterOverridesScriptId).toBe('script-a')
+    expect(form.groups[0].parameterOverrides).not.toBe(stored.scripts[0].parameter_overrides)
   })
 })
