@@ -122,7 +122,13 @@ describe('scriptEditorRuntimeSettingsModel', () => {
     expect(httpTransportTabIsAvailable('browser', 'http')).toBe(false)
     expect(httpTransportTabIsAvailable('browser', 'soap')).toBe(false)
     expect(httpTransportTabIsAvailable('connection', 'http')).toBe(true)
-    expect(httpTransportTabIsAvailable('timeouts', 'browser')).toBe(true)
+  })
+
+  it('offers a browser script none of the HTTP transport panels the Playwright runtime ignores', () => {
+    for (const tab of ['request_defaults', 'session_cache', 'connection', 'timeouts', 'tls', 'proxy', 'authentication'] as const) {
+      expect(httpTransportTabIsAvailable(tab, 'browser')).toBe(false)
+      expect(httpTransportTabIsAvailable(tab, 'http')).toBe(true)
+    }
   })
 
   it('summarizes browser emulation for the nav button', () => {

@@ -1246,7 +1246,9 @@ export function runtimeSettingRows(
   'Error handling',
   'Logging',
   'Diagnostics',
-  ...(isHttpFamily ? ['HTTP', 'Browser emulation'] : []),
+  // A browser script lists the shared HTTP rows it honors (settingIsRelevant
+  // keeps only the catalog's browser rows of these categories).
+  ...(isHttpFamily || script.protocol === 'browser' ? ['HTTP', 'Browser emulation'] : []),
   ...(script.protocol === 'soap' ? ['SOAP'] : []),
   ...(script.protocol === 'browser' ? ['Browser'] : []),
   ...(webSocketSettingsApply(script) ? ['WebSocket'] : []),
@@ -1384,7 +1386,11 @@ export function settingIsRelevant(script: ScriptDefinition, path: string, isConf
  const nativeReplayPolicies = ['http_errors_as_warnings', 'fail_noncritical_resources', 'resource_timeout_as_warning', 'legacy_html_checks', 'dns_cache', 'challenge_delay_ms']
  if (nativeReplayPolicies.some(key => path === `config.http.${key}`) && !['http', 'http/1.1', 'http/2', 'http/3', 'soap', 'java_http'].includes(script.protocol)) return false
  if (!isConfigured) {
-  if ((path.startsWith('config.http.') || path.startsWith('config.browser_emulation.') || path.startsWith('config.web_runtime.')) && !HTTP_FAMILY_PROTOCOLS.includes(script.protocol)) return false
+  // A browser script reads only the shared rows the catalog lists for it (HTTP
+  // errors as warnings, the new-user cache pair, download filters and network
+  // simulation); its proxy, TLS, credentials and timeouts are config.browser's.
+  const browserSharedRow = script.protocol === 'browser' && catalogFieldAppliesTo(path, 'browser') === true
+  if ((path.startsWith('config.http.') || path.startsWith('config.browser_emulation.') || path.startsWith('config.web_runtime.')) && !HTTP_FAMILY_PROTOCOLS.includes(script.protocol) && !browserSharedRow) return false
   const section = PROTOCOL_SECTION_PREFIXES.find(([prefix]) => path.startsWith(prefix))
   if (section && !section[1](script.protocol || '', script)) return false
   // The catalog names the protocols a setting applies to.

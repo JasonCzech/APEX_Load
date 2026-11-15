@@ -1638,14 +1638,22 @@ describe('ScriptRuntimeSettingsView proxy credential note', () => {
       name: 'Browser', version: '1', protocol: 'browser', actions: [],
       config: { base_url: '', browser: { proxy: { server, password: '{{secret.BP}}' } } } as ScriptDefinition['config'],
     })
-    // Security, proxy & auth holds the browser proxy fields, and the note with them.
-    expect(renderScript(browserScript(''), 'proxy')).toEqual([browserNote])
+    // A browser script has no HTTP proxy tab: Security, proxy & auth opens
+    // its Playwright tab, which holds the browser proxy fields and the note.
+    const inSecurityGroup = (script: ScriptDefinition) => {
+      renderScript(script, 'browser')
+      act(() => container.querySelector<HTMLButtonElement>('[data-testid="runtime-settings-canonical-group-security_proxy_auth"]')?.click())
+      return Array.from(container.querySelectorAll('[data-inactive-proxy-credential-note]')).map(note => note.textContent)
+    }
+    expect(inSecurityGroup(browserScript(''))).toEqual([browserNote])
     expect(container.querySelector('#http-transport-panel-browser [data-inactive-proxy-credential-note]')).not.toBeNull()
     expect(container.querySelector('[data-catalog-path="config.browser.proxy.server"]')).not.toBeNull()
+    expect(container.querySelector('#http-transport-panel-proxy')).toBeNull()
     // Protocol behavior & session shows the browser runtime, not its access settings.
+    act(() => root.render(<></>))
     expect(renderScript(browserScript(''), 'browser')).toEqual([])
     // With a server the credential is in use: required, so no note.
-    expect(renderScript(browserScript('http://proxy.example.test:3128'), 'proxy')).toEqual([])
+    expect(inSecurityGroup(browserScript('http://proxy.example.test:3128'))).toEqual([])
   })
 
   it('notes a browser proxy secret in the Proxy sub-tab for a script without a Browser sub-tab', () => {

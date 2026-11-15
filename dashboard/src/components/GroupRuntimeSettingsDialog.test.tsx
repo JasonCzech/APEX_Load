@@ -251,9 +251,10 @@ describe('GroupRuntimeSettingsDialog', () => {
     await flush()
   }
 
-  // The first plain text field of a section, else its first number field.
+  // The first plain text field of a section, else its first number field
+  // (one every group of the protocol shows: not provider- or mode-specific).
   const firstTypableSpec = (section: (typeof RUNTIME_PROTOCOL_OVERRIDE_SECTIONS)[number]) => {
-    const specs = PROTOCOL_OVERRIDE_FIELD_SPECS[section].filter(spec => !spec.unsupported)
+    const specs = PROTOCOL_OVERRIDE_FIELD_SPECS[section].filter(spec => !spec.unsupported && !spec.shownWhen)
     return specs.find(spec => spec.kind === 'text') ?? specs.find(spec => spec.kind === 'number')!
   }
 

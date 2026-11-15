@@ -201,6 +201,11 @@ describe('canonicalRuntimeTaxonomy', () => {
     expect(getCanonicalGroupDestination('security_proxy_auth', 'soap')).toEqual({
       section: 'soap',
     })
+    // A browser script's proxy, transport and session settings are its
+    // Playwright tab's, never the HTTP transport panels.
+    for (const group of ['transport_connections', 'security_proxy_auth', 'protocol_behavior_session'] as const) {
+      expect(getCanonicalGroupDestination(group, 'browser')).toEqual({ section: 'http', httpTransportTab: 'browser' })
+    }
 
     expect(getCanonicalGroupForPath('config.base_url')).toBe('target_identity')
     expect(getCanonicalGroupForPath('config.run_logic.termination_mode')).toBe('run_logic_pacing')
@@ -294,6 +299,13 @@ describe('canonicalRuntimeTaxonomy', () => {
     // config.browser stays on the browser tab, apart from config.http.
     expect(getRuntimeFieldLocation('config.browser.headless', 'browser')).toEqual({ section: 'http', httpTransportTab: 'browser' })
     expect(getRuntimeFieldLocation('config.browser.headless', 'http')).toBeNull()
+    // A browser script has no HTTP transport panels; the shared rows it
+    // honors render on its Playwright tab.
+    expect(getRuntimeFieldLocation('config.http.proxy.url', 'browser')).toBeNull()
+    expect(getRuntimeFieldLocation('config.http.tls.insecure_skip_verify', 'browser')).toBeNull()
+    expect(getRuntimeFieldLocation('config.http.request_timeout_ms', 'browser')).toBeNull()
+    expect(getRuntimeFieldLocation('config.http.http_errors_as_warnings', 'browser')).toEqual({ section: 'http', httpTransportTab: 'browser' })
+    expect(getRuntimeFieldLocation('config.browser_emulation.cache.new_user_each_iteration', 'browser')).toEqual({ section: 'http', httpTransportTab: 'browser' })
     // Hidden sections and panel-less paths have no location.
     expect(getRuntimeFieldLocation('config.browser_emulation.mode', 'browser')).toBeNull()
     expect(getRuntimeFieldLocation('config.soap.version', 'http')).toBeNull()

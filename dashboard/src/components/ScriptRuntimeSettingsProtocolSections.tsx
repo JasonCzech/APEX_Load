@@ -463,6 +463,10 @@ export function WebRuntimeCompatibilitySection({ script, sectionIsActive, onSele
   const selectRuntimeSettingsSection = onSelectSection
   const updateField = onUpdateField
   const isSoapScript = script.protocol.trim().toLowerCase() === 'soap'
+  // A browser script applies the download filters and network emulation; the
+  // HTTP replay's proxy, socket attributes, content checks, source IPs,
+  // streaming and data formatting do not reach the Playwright runtime.
+  const browserScript = script.protocol.trim().toLowerCase() === 'browser'
 
   return (
     <div className={`settings-section ${runtimeSectionIsActive('web_runtime') ? 'open' : ''}`}>
@@ -470,7 +474,7 @@ export function WebRuntimeCompatibilitySection({ script, sectionIsActive, onSele
         <RuntimeSectionIcon section="web_runtime" />
         <span className="section-label">Web HTTP/HTML Compatibility</span>
         <span className="section-summary">
-          {httpProxySummary !== 'Default'
+          {!browserScript && httpProxySummary !== 'Default'
             ? httpProxySummary
             : script.config.web_runtime?.content_checks?.length
             ? `${script.config.web_runtime.content_checks.length} content checks`
@@ -483,6 +487,7 @@ export function WebRuntimeCompatibilitySection({ script, sectionIsActive, onSele
           <div className="cell-muted" style={{ marginBottom: 12 }}>
             These settings are captured in the draft now so Web HTTP/HTML scripts can mirror source runtime coverage even where full APEX Load execution support is still rolling out.
           </div>
+          {!browserScript && <>
           <div className="http-cache-canonical-note" role="note" data-testid="web-runtime-canonical-proxy-note" style={{ marginBottom: 12 }}>
             <span>
               Canonical Proxy Routing (Proxy Mode, PAC URL, Proxy URL, and Bypass Hosts) is managed in Security, proxy &amp; auth → HTTP Transport → Proxy ({httpProxySummary}).
@@ -493,6 +498,8 @@ export function WebRuntimeCompatibilitySection({ script, sectionIsActive, onSele
               </button>
             )}
           </div>
+          </>}
+          {!browserScript && <>
           <div className="settings-sub-group">
             <h5>Additional attributes</h5>
             <label className="full-width">
@@ -504,6 +511,7 @@ export function WebRuntimeCompatibilitySection({ script, sectionIsActive, onSele
                 })} />
             </label>
           </div>
+          </>}
           <div className="settings-sub-group">
             <div className="sub-header">
               <h5>Download filters</h5>
@@ -542,6 +550,7 @@ export function WebRuntimeCompatibilitySection({ script, sectionIsActive, onSele
               </label>
             </div>
           </div>
+          {!browserScript && <>
           <div className="settings-sub-group">
             <h5>Content check</h5>
             <label className="full-width">
@@ -553,6 +562,7 @@ export function WebRuntimeCompatibilitySection({ script, sectionIsActive, onSele
                 })} />
             </label>
           </div>
+          </>}
           <div className="settings-sub-group">
             <h5>Network Emulation</h5>
             <div className="form-grid">
@@ -633,6 +643,7 @@ export function WebRuntimeCompatibilitySection({ script, sectionIsActive, onSele
               </label>
             </div>
           </div>
+          {!browserScript && <>
           <div className="settings-sub-group" data-testid="web-runtime-source-ips">
             <h5>Source IPs (IP spoofing)</h5>
             <div className="cell-muted" style={{ marginBottom: 12 }}>
@@ -652,6 +663,7 @@ export function WebRuntimeCompatibilitySection({ script, sectionIsActive, onSele
               placeholder={'10.0.0.5\n10.0.0.6'}
             />
           </div>
+          </>}
           <div className="settings-sub-group" data-testid="web-runtime-network-profiles">
             <h5>Network profile mix</h5>
             <div className="cell-muted" style={{ marginBottom: 12 }}>
@@ -669,6 +681,7 @@ export function WebRuntimeCompatibilitySection({ script, sectionIsActive, onSele
               removeButtonClassName="btn btn-ghost"
             />
           </div>
+          {!browserScript && <>
           <div className="settings-sub-group">
             <h5>Streaming</h5>
             <div className="cell-muted" style={{ marginBottom: 12 }}>
@@ -727,6 +740,8 @@ export function WebRuntimeCompatibilitySection({ script, sectionIsActive, onSele
               </label>
             </div>
           </div>
+          </>}
+          {!browserScript && <>
           <div className="settings-sub-group">
             <h5>Data Formatting</h5>
             <div className="form-grid">
@@ -754,6 +769,7 @@ export function WebRuntimeCompatibilitySection({ script, sectionIsActive, onSele
               </label>
             </div>
           </div>
+          </>}
         </div>
       )}
     </div>

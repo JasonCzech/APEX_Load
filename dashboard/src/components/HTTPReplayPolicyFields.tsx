@@ -16,7 +16,8 @@ type Props = {
   value?: HTTPConfig
   inherited?: HTTPConfig
   onChange: (patch: Partial<HTTPConfig>) => void
-  section: 'timeouts' | 'connection' | 'session'
+  /** `browser`: the one HTTP outcome policy a browser (Playwright) script honors. */
+  section: 'timeouts' | 'connection' | 'session' | 'browser'
 }
 
 /** Shared native HTTP policies for script settings and scenario overrides. */
@@ -31,9 +32,13 @@ export function HTTPReplayPolicyFields({ value = {}, inherited, onChange, sectio
       placeholder={inherited?.[key]?.join('\n') || 'One exact MIME type per line'}
       onChange={event => onChange({ [key]: event.target.value.split('\n').map(item => item.trim()).filter(Boolean) })} /></label>
   )
-  const toggle = (key: 'http_errors_as_warnings' | 'fail_noncritical_resources' | 'resource_timeout_as_warning' | 'legacy_html_checks' | 'dns_cache', label: string) => <label><span>{label}</span><select className="settings-input" value={value[key] == null ? '' : String(value[key])} onChange={event => onChange({ [key]: event.target.value === '' ? undefined : event.target.value === 'true' })}>
+  const toggle = (key: 'http_errors_as_warnings' | 'fail_noncritical_resources' | 'resource_timeout_as_warning' | 'legacy_html_checks' | 'dns_cache', label: string, catalogPath?: string) => <label data-catalog-path={catalogPath}><span>{label}</span><select className="settings-input" value={value[key] == null ? '' : String(value[key])} onChange={event => onChange({ [key]: event.target.value === '' ? undefined : event.target.value === 'true' })}>
     <option value="">{inherited ? inheritLabel(inheritedOrDefault(inherited[key], key), TOGGLE_OPTIONS) : 'Default'}</option>{TOGGLE_OPTIONS.map(option => <option key={option.value} value={option.value}>{option.label}</option>)}
   </select></label>
+  if (section === 'browser') return <>
+    {toggle('http_errors_as_warnings', 'HTTP errors as warnings', 'config.http.http_errors_as_warnings')}
+    <div className="form-hint">A page or request answered with a 4xx or 5xx status is recorded as a warning instead of failing the step.</div>
+  </>
   if (section === 'timeouts') return <>{number('page_timeout_ms', 'Whole-page timeout (ms)', 3600000)}{number('challenge_delay_ms', 'Digest authentication delay (ms)', 3600000)}<div className="form-hint">Covers the request, redirects, and embedded resources. Zero disables this additional deadline.</div></>
   // Transport & connections: the connection-level policies (catalog group transport_connections).
   if (section === 'connection') return <>

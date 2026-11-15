@@ -255,8 +255,10 @@ export function ScriptRuntimeSettingsView({
   // The 'browser' sub-tab edits config.browser.* (Playwright runtime) and is
   // shown only for browser-protocol scripts; HTTP scripts use the top-level
   // Browser Emulation section. Clamp a stale hidden tab to the first visible.
+  // A browser script has only the Playwright tab, which spans the groups: an
+  // HTTP tab it was left on (connection, proxy) still names the group to show.
   const visibleHTTPTransportTabs = HTTP_TRANSPORT_TAB_OPTIONS.filter(tab => httpTransportTabIsAvailable(tab.id, script.protocol))
-  const effectiveHTTPTransportTab: HTTPTransportTabId = visibleHTTPTransportTabs.some(tab => tab.id === activeHTTPTransportTab)
+  const effectiveHTTPTransportTab: HTTPTransportTabId = capabilities.browser || visibleHTTPTransportTabs.some(tab => tab.id === activeHTTPTransportTab)
     ? activeHTTPTransportTab
     : (visibleHTTPTransportTabs[0]?.id ?? 'request_defaults')
 

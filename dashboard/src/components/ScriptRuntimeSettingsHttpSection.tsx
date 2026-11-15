@@ -530,7 +530,21 @@ export function HttpTransportRuntimeSection({ script, sectionIsActive, onSelectS
                     onChange={e => updateField('config.browser', { ...script.config.browser, new_user_per_iteration: e.target.checked })} />
                   <span>{runtimeConfigFieldDisplayLabel('config.browser.new_user_per_iteration')}</span>
                 </label>
+                {/* Shared with HTTP scripts: the browser maps the new-user pair onto
+                    its per-iteration context policy (a new browser context wins). */}
+                <label data-catalog-path="config.browser_emulation.cache.new_user_each_iteration" className="checkbox-label">
+                  <input type="checkbox" checked={Boolean(script.config.browser_emulation?.cache?.new_user_each_iteration)}
+                    onChange={e => updateBrowserEmulationCache({ new_user_each_iteration: e.target.checked || undefined })} />
+                  <span>{runtimeConfigFieldDisplayLabel('config.browser_emulation.cache.new_user_each_iteration')}</span>
+                </label>
+                <label data-catalog-path="config.browser_emulation.cache.clear_cache_for_new_user" className="checkbox-label">
+                  <input type="checkbox" checked={script.config.browser_emulation?.cache?.clear_cache_for_new_user ?? true}
+                    disabled={!script.config.browser_emulation?.cache?.new_user_each_iteration}
+                    onChange={e => updateBrowserEmulationCache({ clear_cache_for_new_user: e.target.checked })} />
+                  <span>{runtimeConfigFieldDisplayLabel('config.browser_emulation.cache.clear_cache_for_new_user')}</span>
+                </label>
               </div>
+              <HTTPReplayPolicyFields section="browser" value={script.config.http} onChange={patch => updateField('config.http', { ...script.config.http, ...patch })} />
             </div>
             </CanonicalSubGroup>
             <CanonicalSubGroup group="errors_logging_diagnostics" heading="Errors, logging & diagnostics">

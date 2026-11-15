@@ -414,6 +414,59 @@ describe('ScriptRuntimeSettingsView canonical group rail', () => {
     expect(rendered).not.toContain('config.browser.engine')
   })
 
+  it('offers a browser script no HTTP transport panel and keeps the shared settings it honors on the Playwright tab', () => {
+    act(() => {
+      root.render(<AuthorView script={{ ...baseScript, protocol: 'browser', config: { base_url: 'https://shop.example.test', browser: { engine: 'chromium' } } }} />)
+    })
+    const httpPanels = ['request-defaults', 'session-cache', 'connection', 'timeouts', 'tls', 'proxy', 'authentication']
+    const rendered = new Set<string>()
+    for (const groupId of CANONICAL_RUNTIME_GROUP_IDS) {
+      act(() => {
+        pill(groupId)?.click()
+      })
+      for (const panel of httpPanels) {
+        expect(container.querySelector(`#http-transport-panel-${panel}`), `${groupId}: ${panel}`).toBeNull()
+      }
+      // Nothing points to an HTTP panel the browser script does not have.
+      expect(container.querySelector('[data-testid^="runtime-group-pointer-http-"]'), groupId).toBeNull()
+      container.querySelectorAll('[data-active-canonical-group] [data-catalog-path]').forEach(element => {
+        rendered.add(element.getAttribute('data-catalog-path')!)
+      })
+    }
+    expect([...rendered].filter(path => path.startsWith('config.http.'))).toEqual(['config.http.http_errors_as_warnings'])
+    expect(rendered).toContain('config.browser_emulation.cache.new_user_each_iteration')
+    expect(rendered).toContain('config.browser_emulation.cache.clear_cache_for_new_user')
+    // The shared settings sit on the Playwright tab under Protocol behavior & session.
+    act(() => {
+      pill('protocol_behavior_session')?.click()
+    })
+    const browserPanel = container.querySelector('#http-transport-panel-browser')
+    expect(browserPanel?.querySelector('[data-catalog-path="config.http.http_errors_as_warnings"]')).toBeTruthy()
+    expect(browserPanel?.querySelector('[data-catalog-path="config.browser_emulation.cache.new_user_each_iteration"]')).toBeTruthy()
+    // The Web HTTP/HTML section keeps the download filters and network
+    // emulation the browser applies, and drops the HTTP proxy pointer.
+    expect(container.querySelector('[data-testid="web-runtime-canonical-proxy-note"]')).toBeNull()
+    expect(container.querySelector('[data-testid="web-runtime-source-ips"]')).toBeNull()
+    expect(container.querySelector('[data-catalog-path="config.web_runtime.network_simulation.mode"], [data-runtime-section="web_runtime"]')).toBeTruthy()
+  })
+
+  it('writes a browser script\'s HTTP errors as warnings to config.http from the Playwright tab', () => {
+    act(() => {
+      root.render(<AuthorView script={{ ...baseScript, protocol: 'browser', config: { base_url: 'https://shop.example.test', browser: { engine: 'chromium' } } }} />)
+    })
+    act(() => {
+      pill('protocol_behavior_session')?.click()
+    })
+    const select = container.querySelector<HTMLSelectElement>('#http-transport-panel-browser [data-catalog-path="config.http.http_errors_as_warnings"] select')
+    expect(select).toBeTruthy()
+    act(() => {
+      const setter = Object.getOwnPropertyDescriptor(window.HTMLSelectElement.prototype, 'value')?.set
+      setter?.call(select!, 'true')
+      select!.dispatchEvent(new Event('change', { bubbles: true }))
+    })
+    expect(container.querySelector<HTMLSelectElement>('#http-transport-panel-browser [data-catalog-path="config.http.http_errors_as_warnings"] select')?.value).toBe('true')
+  })
+
   // Every control an Author panel renders sits in the group the catalog files
   // its setting under, sub-groups of a shared panel included (the Playwright
   // tab spans five groups, the Java VUser section two).

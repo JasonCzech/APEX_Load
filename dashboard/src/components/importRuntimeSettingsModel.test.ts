@@ -53,6 +53,23 @@ describe('importRuntimeSettingsModel', () => {
   expect(settingIsRelevant(makeScript('kafka', { base_url: '' }), 'config.http.http_errors_as_warnings')).toBe(false)
  })
 
+ it('offers a browser draft only the shared HTTP rows the Playwright runtime honors', () => {
+  const browser = makeScript('browser', { base_url: 'https://shop.example.test', browser: { engine: 'chromium' } } as ScriptDefinition['config'])
+  const paths = Object.values(runtimeSettingRows(browser)).flat().map(row => row.path).filter((path): path is string => Boolean(path))
+  expect(paths.filter(path => path.startsWith('config.http.'))).toEqual(['config.http.http_errors_as_warnings'])
+  expect(paths.filter(path => path.startsWith('config.browser_emulation.')).sort()).toEqual([
+   'config.browser_emulation.cache.clear_cache_for_new_user',
+   'config.browser_emulation.cache.new_user_each_iteration',
+  ])
+  expect(paths).toContain('config.web_runtime.network_simulation.mode')
+  expect(paths).toContain('config.web_runtime.download_filters.mode')
+  expect(paths.filter(path => path.startsWith('config.web_runtime.source_ips') || path.startsWith('config.web_runtime.content_checks'))).toEqual([])
+  expect(paths.some(path => path.startsWith('config.browser.'))).toBe(true)
+  // A value the draft already holds stays listed so it can be reviewed and cleared.
+  const configured = makeScript('browser', { base_url: '', browser: { engine: 'chromium' }, http: { proxy_mode: 'custom' } } as ScriptDefinition['config'])
+  expect(Object.values(runtimeSettingRows(configured)).flat().map(row => row.path)).toContain('config.http.proxy_mode')
+ })
+
  it('resolves a path through the shared Author taxonomy and keeps category mapping for rows without a path', () => {
   const paths = [
    'config.http.user_agent',

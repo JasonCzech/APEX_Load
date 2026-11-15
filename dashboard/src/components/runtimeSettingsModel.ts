@@ -274,6 +274,18 @@ export function isBrowserEmulationTabApplicable(protocol?: string): boolean {
 }
 
 /**
+ * The HTTP transport panels (request defaults, session and cache, connection,
+ * timeouts, TLS, proxy, authentication) are for HTTP-family groups. A browser
+ * group takes its proxy, credentials, certificates and timeouts from
+ * config.browser; the http override section still applies to it for the one
+ * row it honors (HTTP errors as warnings), which its Browser (Playwright)
+ * sub-section edits.
+ */
+export function isHttpTransportTabApplicable(protocol?: string): boolean {
+  return isHTTPProtocol(protocol)
+}
+
+/**
  * The rows of a browser emulation section the browser adapter reads (the
  * new-user cache rows), for a copy onto a browser group. Mirrors the backend
  * browserReadBrowserEmulation.
@@ -326,8 +338,9 @@ export function isRuntimeFieldApplicable(field: RuntimeFieldKey, protocol?: stri
     case 'browser_config':
       return isBrowser
     case 'http':
-      // HTTP transport (which now also hosts the browser-emulation settings in the
-      // editor) applies to HTTP-family protocols AND the browser protocol.
+      // HTTP transport applies to HTTP-family protocols; the browser protocol
+      // reads only HTTP errors as warnings from it (browserReadHTTP), so the
+      // section stays applicable there for that row.
       return isHTTPProtocol(protocol) || isBrowser
     case 'results':
       // Property analytics and CSV exports run for every protocol; exchange

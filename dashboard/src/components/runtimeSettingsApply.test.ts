@@ -189,6 +189,20 @@ describe('materializeRuntimeSettingsForApply', () => {
     expect(copyRuntimeSettingsForProtocol(source, 'grpc').browser_emulation).toBeUndefined()
   })
 
+  it('copies only HTTP errors as warnings of the HTTP section to a browser group', () => {
+    const source: ScenarioRuntimeSettingsDraft = {
+      log_level: '',
+      auto_transactions: '',
+      http: { http_errors_as_warnings: true, request_timeout_ms: 45000, proxy_mode: 'custom', proxy: { url: 'http://proxy.example.test:8080' } },
+      override_fields: ['http.http_errors_as_warnings', 'http.request_timeout_ms', 'http.proxy_mode', 'http.proxy.url'],
+    }
+    const browser = copyRuntimeSettingsForProtocol(source, 'browser')
+    expect(browser.http).toEqual({ http_errors_as_warnings: true })
+    expect(browser.override_fields).toEqual(['http.http_errors_as_warnings'])
+    expect(copyRuntimeSettingsForProtocol({ ...source, http: { request_timeout_ms: 45000 } }, 'browser').http).toBeUndefined()
+    expect(copyRuntimeSettingsForProtocol(source, 'http').http).toEqual(source.http)
+  })
+
   it('copies property analytics to a gRPC group and keeps that group\'s own exchange capture', () => {
     const analytics = [{ name: 'tier', extraction: 'tier', values: ['gold'] }]
     const source: ScenarioRuntimeSettingsDraft = { log_level: '', auto_transactions: '', results: { property_analytics: analytics, message_detail: { mode: 'sampled', sample_rate: 0.2 } } }

@@ -1,6 +1,7 @@
 import type { ScriptConfig } from '../../types/scripts'
 import { RUNTIME_CONFIG_FIELDS, RUNTIME_CONFIG_GROUPS, runtimeConfigGroupLabel, type RuntimeConfigGroupId } from '../../types/generated/runtimeConfigCatalog'
 import { inheritedHTTPActionVersion } from '../httpVersionModel'
+import { isBrowserSharedRuntimePath } from './browserSharedRuntimePaths'
 import {
   httpTransportTabIsAvailable,
   runtimeSettingsSectionIsAvailable,
@@ -603,6 +604,11 @@ export function getCanonicalGroupDestination(
   protocol?: string,
 ): { section: RuntimeSettingsSectionId; httpTransportTab?: HTTPTransportTabId } {
   const normalized = normalizeRuntimeProtocol(protocol)
+  // A browser script's transport, security and session settings are its
+  // Playwright tab's (the HTTP transport panels are not offered to it).
+  if (normalized === 'browser' && (groupId === 'transport_connections' || groupId === 'security_proxy_auth' || groupId === 'protocol_behavior_session')) {
+    return { section: 'http', httpTransportTab: 'browser' }
+  }
   switch (groupId) {
     case 'target_identity':
       // JMS scripts edit their broker target in the JMS section.
@@ -651,6 +657,10 @@ export function isLocationInCanonicalGroup(
   }
   if (section !== 'http') {
     return true
+  }
+  // The Playwright tab lays its fields out in the groups it holds.
+  if (httpTransportTab === 'browser') {
+    return BROWSER_TAB_SUB_GROUPS.includes(groupId)
   }
   return getCanonicalGroupForSection('http', httpTransportTab) === groupId
 }
@@ -848,8 +858,14 @@ export function getRuntimeFieldLocation(
   protocol?: string,
   context: RuntimeProtocolContext = {},
 ): RuntimeFieldLocation | null {
+  const normalized = normalizeRuntimeProtocol(protocol)
+  // The shared HTTP rows a browser script honors (HTTP errors as warnings, the
+  // new-user cache pair) render on its Playwright tab.
+  if (normalized === 'browser' && isBrowserSharedRuntimePath(path)) {
+    return { section: 'http', httpTransportTab: 'browser' }
+  }
   const location = longestSegmentPrefix(normalizeConfigPath(path), RUNTIME_FIELD_LOCATIONS)
-  if (!location || !isRuntimeFieldLocationAvailable(location, normalizeRuntimeProtocol(protocol), context)) {
+  if (!location || !isRuntimeFieldLocationAvailable(location, normalized, context)) {
     return null
   }
   return location

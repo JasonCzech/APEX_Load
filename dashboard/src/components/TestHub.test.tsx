@@ -612,7 +612,8 @@ describe('TestHub', () => {
     const browser = copyRuntimeSettingsForProtocol(source, 'browser')
     expect(browser.browser).toEqual({ headless: true })
     expect(browser.browser_config).toEqual({ engine: 'chromium' })
-    expect(browser.http).toEqual({ request_timeout_ms: 1500 })
+    // A browser group reads only HTTP errors as warnings from the HTTP section.
+    expect(browser.http).toBeUndefined()
     expect(browser.web_runtime).toEqual({ additional_attributes: { runner: 'ApexLoad' } })
     browser.env!.REGION = 'changed'
     expect(source.env.REGION).toBe('east')

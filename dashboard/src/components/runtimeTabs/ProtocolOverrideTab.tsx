@@ -60,6 +60,12 @@ export interface ProtocolOverrideTabProps {
    * Kafka, not "Kafka client ID").
    */
   groupId?: CanonicalRuntimeGroupId
+  /**
+   * The script protocols of the groups in scope, for provider-specific fields
+   * (the Solace message VPN shows for a jms-solace group). Unset or empty
+   * shows them all.
+   */
+  protocols?: readonly string[]
 }
 
 /** A label or sub-heading without a leading protocol name ("Kafka TLS" → "TLS" inside the Kafka sub-section). */
@@ -130,10 +136,13 @@ function asRecord(value: unknown): Record<string, unknown> {
  * own render, so every renderField call has run before the host lists the
  * section's remaining overrides.
  */
-export function renderProtocolOverrideFields({ section, effectiveAt, inheritedAt, overridden, overrideValue, edit, renderField, paths, groupId }: ProtocolOverrideTabProps): ReactNode {
+export function renderProtocolOverrideFields({ section, effectiveAt, inheritedAt, overridden, overrideValue, edit, renderField, paths, groupId, protocols = [] }: ProtocolOverrideTabProps): ReactNode {
   const specs = PROTOCOL_OVERRIDE_FIELD_SPECS[section]
     .filter(spec => !paths || paths.includes(spec.path))
     .filter(spec => !groupId || protocolOverrideSpecGroup(spec) === groupId)
+    // A provider- or mode-specific field shows where it applies, and wherever
+    // this layer overrides it (so it can be reset).
+    .filter(spec => !spec.shownWhen || overridden(spec.path) || spec.shownWhen({ effectiveAt, protocols }))
   const protocolLabel = PROTOCOL_OVERRIDE_TAB_LABELS[section]
   // Inside the protocol's own sub-section the protocol name is not repeated.
   const fieldLabel = (spec: ProtocolOverrideFieldSpec) => groupId ? withoutProtocolPrefix(protocolOverrideFieldLabel(spec), protocolLabel) : protocolOverrideFieldLabel(spec)

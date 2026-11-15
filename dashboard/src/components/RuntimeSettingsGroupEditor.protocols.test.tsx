@@ -1050,6 +1050,76 @@ describe('RuntimeSettingsGroupEditor settings for another protocol', () => {
     expect(container.querySelector('[data-testid="runtime-stale-sections-notice"]')).toBeNull()
   })
 
+  it('resets one section that no longer applies and keeps the others listed', () => {
+    const initial = runtimeDraftFromOverride({
+      soap: { version: '1.2' },
+      kafka: { topic: 'orders' },
+      override_fields: ['soap.version', 'kafka.topic'],
+    })
+    mount({ group: HTTP_GROUP, initial })
+    act(() => {
+      (container.querySelector('[data-testid="runtime-stale-reset-soap"]') as HTMLButtonElement).click()
+    })
+    expect(lastRow()?.soap).toBeUndefined()
+    expect(lastRow()?.override_fields).toEqual(['kafka.topic'])
+    const notice = container.querySelector('[data-testid="runtime-stale-sections-notice"]')
+    expect(notice?.textContent).toContain('Kafka')
+    expect(notice?.textContent).not.toContain('SOAP')
+  })
+
+  it('offers a browser group no HTTP transport panel and edits the shared settings it honors on its Browser sub-section', () => {
+    const browserGroup: RuntimeEditorGroup = { name: 'Experience', scriptId: 'b1', protocol: 'browser', scriptConfig: { base_url: 'https://shop.example.test', browser: { engine: 'chromium' } } }
+    mount({ group: browserGroup })
+    for (const groupId of CANONICAL_RUNTIME_GROUP_IDS) {
+      const pill = container.querySelector<HTMLButtonElement>(`[data-testid="runtime-settings-canonical-group-${groupId}"]`)
+      expect(pill, groupId).not.toBeNull()
+      act(() => pill!.click())
+      expect(container.querySelector('[data-override-panel="http"]'), groupId).toBeNull()
+      expect(container.querySelector('[data-http-subtab-panel]:not([data-http-subtab-panel="browser_emulation"])'), groupId).toBeNull()
+      // The Target & identity hint does not send a browser group to HTTP Transport.
+      expect(container.textContent ?? '', groupId).not.toContain('HTTP Transport → Request Defaults')
+    }
+    act(() => container.querySelector<HTMLButtonElement>('[data-testid="runtime-settings-canonical-group-protocol_behavior_session"]')!.click())
+    const browserPanel = container.querySelector('[data-override-panel="browser"]')
+    expect(browserPanel).not.toBeNull()
+    const errorsSelect = browserPanel!.querySelector<HTMLSelectElement>(`select[aria-label="${runtimeConfigField('config.http.http_errors_as_warnings')!.label}"]`)
+    expect(errorsSelect).not.toBeNull()
+    act(() => {
+      const setter = Object.getOwnPropertyDescriptor(window.HTMLSelectElement.prototype, 'value')?.set
+      setter?.call(errorsSelect!, 'true')
+      errorsSelect!.dispatchEvent(new Event('change', { bubbles: true }))
+    })
+    expect(lastRow()?.override_fields).toEqual(['http.http_errors_as_warnings'])
+    expect(lastRow()?.http).toEqual({ http_errors_as_warnings: true })
+    expect(browserPanel!.querySelector(`select[aria-label="${runtimeConfigField('config.browser_emulation.cache.new_user_each_iteration')!.label}"]`)).not.toBeNull()
+  })
+
+  it('lists HTTP settings a browser group does not read, each with its own reset, and keeps the one it honors', () => {
+    const browserGroup: RuntimeEditorGroup = { name: 'Experience', scriptId: 'b1', protocol: 'browser', scriptConfig: { base_url: 'https://shop.example.test', browser: { engine: 'chromium' } } }
+    const initial = runtimeDraftFromOverride({
+      http: { http_errors_as_warnings: true, request_timeout_ms: 45000, proxy_mode: 'custom' },
+      browser_emulation: { mode: 'specific', cache: { new_user_each_iteration: true } },
+      override_fields: ['http.http_errors_as_warnings', 'http.request_timeout_ms', 'http.proxy_mode', 'browser_emulation.mode', 'browser_emulation.cache.new_user_each_iteration'],
+    })
+    mount({ group: browserGroup, initial })
+    const notice = container.querySelector('[data-testid="runtime-stale-sections-notice"]')
+    expect(notice).not.toBeNull()
+    const listed = Array.from(notice!.querySelectorAll('[data-stale-path]')).map(item => item.getAttribute('data-stale-path'))
+    expect(listed.sort()).toEqual(['browser_emulation.mode', 'http.proxy_mode', 'http.request_timeout_ms'])
+    act(() => {
+      (container.querySelector('[data-testid="runtime-stale-reset-http.request_timeout_ms"]') as HTMLButtonElement).click()
+    })
+    expect(lastRow()?.override_fields).toEqual(expect.arrayContaining(['http.http_errors_as_warnings', 'http.proxy_mode', 'browser_emulation.cache.new_user_each_iteration']))
+    expect(lastRow()?.override_fields).not.toContain('http.request_timeout_ms')
+    expect(lastRow()?.http?.request_timeout_ms).toBeUndefined()
+    act(() => {
+      (container.querySelector('[data-testid="runtime-stale-sections-remove"]') as HTMLButtonElement).click()
+    })
+    expect(lastRow()?.override_fields?.slice().sort()).toEqual(['browser_emulation.cache.new_user_each_iteration', 'http.http_errors_as_warnings'])
+    expect(lastRow()?.http).toEqual({ http_errors_as_warnings: true })
+    expect(container.querySelector('[data-testid="runtime-stale-sections-notice"]')).toBeNull()
+  })
+
   it('shows no notice while the group protocol is unknown', () => {
     mount({ group: { ...HTTP_GROUP, protocol: '' }, initial: runtimeDraftFromOverride({ soap: { version: '1.2' }, override_fields: ['soap.version'] }) })
     expect(container.querySelector('[data-testid="runtime-stale-sections-notice"]')).toBeNull()

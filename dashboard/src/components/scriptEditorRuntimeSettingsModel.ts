@@ -252,9 +252,13 @@ export const FALLBACK_BROWSER_EMULATION_CATALOG: BrowserEmulationCatalog = {
 // The 'browser' sub-tab edits config.browser.* (Playwright runtime) and is
 // shown only for browser-protocol scripts; HTTP-transport scripts use the
 // top-level Browser Emulation section instead so no field has two editors.
+// A browser script gets only the Playwright tab: the browser takes its proxy,
+// credentials, certificates and timeouts from config.browser and never reads
+// the HTTP transport panels. The shared settings it does honor (HTTP errors as
+// warnings, the new-user cache rows) render inside the Playwright tab.
 export function httpTransportTabIsAvailable(tab: HTTPTransportTabId, protocol: string): boolean {
-  if (tab === 'browser') return getRuntimeProtocolCapabilities(protocol).browser
-  return true
+  const browser = getRuntimeProtocolCapabilities(protocol).browser
+  return tab === 'browser' ? browser : !browser
 }
 
 export function formatBrowserEmulationSummary(emulation?: BrowserEmulationConfig | null): string {

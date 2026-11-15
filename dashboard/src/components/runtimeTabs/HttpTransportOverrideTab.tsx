@@ -92,6 +92,12 @@ export interface HttpTransportOverrideTabProps {
    * Errors), so each group shows its own.
    */
   browserGroup?: CanonicalRuntimeGroupId
+  /**
+   * Shows the shared HTTP settings a browser script honors (HTTP errors as
+   * warnings, the new-user cache pair) in the Browser (Playwright) sub-section:
+   * set where no HTTP transport panel holds them (a browser group).
+   */
+  browserSharedControls?: boolean
   /** Each section this layer runs with, and the one the layers below supply. */
   effectiveHttp: HTTPSettings
   inheritedHttp: HTTPSettings
@@ -118,7 +124,7 @@ export interface HttpTransportOverrideTabProps {
  * defaults, session and cache, connection, timeouts, TLS, proxy,
  * authentication and (for browser groups) the Playwright browser.
  */
-export default function HttpTransportOverrideTab({ ctx, subTabs, protocol, scriptActions, scriptBaseURL, browserApplicable, browserGroup, effectiveHttp, inheritedHttp, effectiveSoap, inheritedSoap, effectiveBrowser, inheritedBrowser, effectiveBrowserEmulation, inheritedBrowserEmulation, effectiveWebRuntime, httpSettingsValue, httpOriginLabel, webOriginLabel, layerLabel, children }: HttpTransportOverrideTabProps) {
+export default function HttpTransportOverrideTab({ ctx, subTabs, protocol, scriptActions, scriptBaseURL, browserApplicable, browserGroup, browserSharedControls, effectiveHttp, inheritedHttp, effectiveSoap, inheritedSoap, effectiveBrowser, inheritedBrowser, effectiveBrowserEmulation, inheritedBrowserEmulation, effectiveWebRuntime, httpSettingsValue, httpOriginLabel, webOriginLabel, layerLabel, children }: HttpTransportOverrideTabProps) {
   const { row, draft, commit, editSection, resetPaths, overridden, overrideValue, boolOverride, stringOverride, triInherited, field } = ctx
   const show = (id: HttpSubTabId) => subTabs.includes(id) && (id !== 'browser_emulation' || browserApplicable)
   const subHeading = (id: HttpSubTabId) => (
@@ -232,6 +238,22 @@ export default function HttpTransportOverrideTab({ ctx, subTabs, protocol, scrip
   const browserShown = (path: string) => !browserGroup || browserSettingGroup(path) === browserGroup
   const browserField: typeof field = (path, ...rest) => (browserShown(path) ? field(path, ...rest) : null)
   const browserCards = BROWSER_OPTION_CARDS.filter(card => browserShown(card.path))
+  // The shared HTTP rows a browser script honors, each a tri-state over the
+  // layers below (catalog defaults: errors fail the step, a new user clears
+  // the cache).
+  const sharedToggle = (path: string, inheritedValue: boolean, effectiveValue: boolean) => browserField(path, catalogLabel(path), (
+    <TriStateOverrideSelect
+      label={catalogLabel(path)}
+      value={boolOverride(path)}
+      inheritedValue={triInherited(path, inheritedValue, effectiveValue)}
+      onChange={next => (next === undefined ? resetPaths(path) : commit(setOverrideField(row, path, next)))}
+    />
+  ))
+  const browserSharedFields = browserSharedControls ? [
+    sharedToggle('http.http_errors_as_warnings', Boolean(inheritedHttp.http_errors_as_warnings), Boolean(effectiveHttp.http_errors_as_warnings)),
+    sharedToggle('browser_emulation.cache.new_user_each_iteration', Boolean(inheritedBrowserEmulation.cache?.new_user_each_iteration), Boolean(effectiveBrowserEmulation.cache?.new_user_each_iteration)),
+    sharedToggle('browser_emulation.cache.clear_cache_for_new_user', inheritedBrowserEmulation.cache?.clear_cache_for_new_user ?? true, effectiveBrowserEmulation.cache?.clear_cache_for_new_user ?? true),
+  ].filter(Boolean) : []
   const browserGridShown = SCENARIO_BROWSER_CONTROL_PATHS.some(path => browserShown(path) && !BROWSER_OPTION_CARDS.some(card => card.path === path))
   // The HTTP summary sits after the fields it sums up, and a group showing only
   // the Playwright browser has no HTTP settings to sum up.
@@ -455,6 +477,11 @@ export default function HttpTransportOverrideTab({ ctx, subTabs, protocol, scrip
                   <div className="form-hint">WebKit cannot launch with QUIC disabled. Choose Browser default, or another engine to keep HTTP/3 off.</div>
                 )}
               </div>}
+              {browserSharedFields.length > 0 && (
+                <div className="scenario-browser-grid" aria-label="Shared HTTP settings the browser honors">
+                  {browserSharedFields}
+                </div>
+              )}
               {browserCards.length > 0 && (
                 <div className="scenario-option-grid">
                   {browserCards.map(card => {

@@ -266,9 +266,14 @@ describe('canonicalRuntimeTaxonomy navigation parity with section availability',
   })
 
   it('places every HTTP transport tab in exactly one group', () => {
-    for (const tab of HTTP_TRANSPORT_TAB_OPTIONS) {
+    for (const tab of HTTP_TRANSPORT_TAB_OPTIONS.filter(option => option.id !== 'browser')) {
       const owners = CANONICAL_RUNTIME_GROUP_IDS.filter(groupId => isLocationInCanonicalGroup(groupId, 'http', tab.id))
       expect(owners, tab.id).toHaveLength(1)
+    }
+    // The Playwright tab is shared: a browser script's transport, security and
+    // session pills all land on it.
+    for (const groupId of ['transport_connections', 'security_proxy_auth', 'protocol_behavior_session'] as const) {
+      expect(isLocationInCanonicalGroup(groupId, 'http', 'browser'), groupId).toBe(true)
     }
     // The SOAP section is shared by Security (WS-Security) and Protocol behavior (envelope).
     expect(isLocationInCanonicalGroup('security_proxy_auth', 'soap')).toBe(true)

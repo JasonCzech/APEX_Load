@@ -669,6 +669,9 @@ func (tr *TestRunner) UpdateTestGroupRuntimeSettings(id string, groupName string
 	if err := report.err(runtimeReconcileGroupOwner(oldGroup.Name, index)); err != nil {
 		return nil, err
 	}
+	if err := rejectBrowserInertHTTPWrites(runtimeSettingsAsApplied(storedSettings), runtimeSettingsAsApplied(merged), normalizedFields, oldGroup.Protocol); err != nil {
+		return nil, err
+	}
 	// Compare what is stored and applied: a partial row keeps only the values
 	// at its listed paths (the recompile drops the rest), so an unlisted value
 	// the client sent is not a change.
@@ -1475,6 +1478,55 @@ func rejectInapplicableGroupRuntimeFields(selected *RuntimeSettingsOverride, fie
 		return fmt.Errorf("runtime settings field %q does not apply to this group's %s script; it can only be cleared", field, protocol)
 	}
 	return nil
+}
+
+// rejectBrowserInertHTTPWrites refuses a new HTTP value a browser group would
+// ignore: the browser adapter reads only HTTP errors as warnings from the
+// HTTP section (browserHonoredHTTPLeaves) and takes its proxy, credentials,
+// certificates and timeouts from browser_config. A value the row already
+// holds may stay (a stored row keeps loading) and clearing one is allowed.
+func rejectBrowserInertHTTPWrites(before, after *RuntimeSettingsOverride, fields []string, protocol string) error {
+	if !protocolFamilyIsBrowser(protocol) || !slices.Contains(fields, "http") || after == nil || after.HTTP == nil {
+		return nil
+	}
+	leaves := func(settings *RuntimeSettingsOverride) map[string]any {
+		out := map[string]any{}
+		if settings == nil || settings.HTTP == nil {
+			return out
+		}
+		var tree map[string]any
+		if raw, err := json.Marshal(settings.HTTP); err == nil && json.Unmarshal(raw, &tree) == nil {
+			flattenRuntimeLeaves("http", tree, out)
+		}
+		return out
+	}
+	prior := leaves(before)
+	next := leaves(after)
+	paths := make([]string, 0, len(next))
+	for path := range next {
+		paths = append(paths, path)
+	}
+	slices.Sort(paths)
+	for _, path := range paths {
+		if browserHTTPPathHonored(path) || reflect.DeepEqual(prior[path], next[path]) {
+			continue
+		}
+		return fmt.Errorf("runtime settings field %q does not apply to this group's browser script: the browser reads only HTTP errors as warnings from the HTTP section and takes its proxy, credentials, certificates and timeouts from its browser settings; it can only be cleared", path)
+	}
+	return nil
+}
+
+// flattenRuntimeLeaves writes each non-empty leaf of a decoded JSON tree under
+// prefix as a dot path.
+func flattenRuntimeLeaves(prefix string, node map[string]any, out map[string]any) {
+	for key, value := range node {
+		path := prefix + "." + key
+		if child, ok := value.(map[string]any); ok {
+			flattenRuntimeLeaves(path, child, out)
+			continue
+		}
+		out[path] = value
+	}
 }
 
 // runtimeSettingsAsApplied returns a partial row (non-empty override_fields)
