@@ -409,6 +409,15 @@ func executionPlanTypedCredentialPaths(overrides *RuntimeSettingsOverride) []str
 	return paths
 }
 
+// secretReferenceRequirement names the paths that must hold a project
+// credential reference, in the number the path count calls for.
+func secretReferenceRequirement(paths []string) string {
+	if len(paths) == 1 {
+		return paths[0] + " must be a {{secret.NAME}} reference to a project credential"
+	}
+	return strings.Join(paths, ", ") + " must be {{secret.NAME}} references to project credentials"
+}
+
 // validateExecutionPlanRuntimeOverrideSecrets keeps typed credentials out of
 // plan entries, which are stored and returned verbatim.
 // JVM arguments are checked first by validateExecutionPlanJavaVMParameters,
@@ -424,7 +433,7 @@ func validateExecutionPlanRuntimeOverrideSecrets(overrides *RuntimeSettingsOverr
 		return rejectAuthoredReservedRuntimeSecretReferences("entry", overrides, nil)
 	}
 	sort.Strings(paths)
-	return fmt.Errorf("runtime_overrides %s must be {{secret.NAME}} references to project credentials; typed passwords, tokens, URL credentials and credential-shaped usernames are not stored in execution plans", strings.Join(paths, ", "))
+	return fmt.Errorf("runtime_overrides %s; typed passwords, tokens, URL credentials and credential-shaped usernames are not stored in execution plans", secretReferenceRequirement(paths))
 }
 
 // validateExecutionPlanRuntimeOverrideApplies dry-runs a plan entry row the
@@ -1258,6 +1267,10 @@ func maskExecutionPlansForResponse(plans []*storage.ExecutionPlan) []*storage.Ex
 // startup_timeout_ms, action_timeout_ms, param_left_brace and
 // param_right_brace fields. Rows written before it (schema 0) were validated
 // and executed with those keys ignored, and keep that meaning.
+//
+// soap and override_fields are deliberately not gated by the marker: they
+// were added before it existed, so rows saved with them earlier in the
+// program are legitimately schema 0 and still apply them.
 const executionPlanRuntimeOverridesSchema = 1
 
 // executionPlanSchema1JavaVuserFields are the java_vuser fields schema 1 added.
@@ -1269,13 +1282,15 @@ var executionPlanSchema1JavaVuserFields = []string{"startup_timeout_ms", "action
 // an override_fields path naming them fails the entry as it did then. The
 // row's native protocol sections must also still be reference-only: plan
 // writes enforce that, and a row that reached storage another way never runs
-// a typed credential.
-func prepareExecutionPlanEntryRuntimeOverrides(overrides *RuntimeSettingsOverride, schema int) error {
+// a typed credential. dropped names the keys a schema-0 row held that were
+// dropped, so the caller can say so (such a row comes from a rollback rewrite
+// or a hand-written API row, never from the dashboard).
+func prepareExecutionPlanEntryRuntimeOverrides(overrides *RuntimeSettingsOverride, schema int) (dropped []string, err error) {
 	if overrides == nil {
-		return nil
+		return nil, nil
 	}
 	if schema > executionPlanRuntimeOverridesSchema {
-		return fmt.Errorf("entry runtime_overrides were saved under runtime overrides schema %d, newer than the schema %d this controller reads; run the plan on a controller of that version or save the entry again here", schema, executionPlanRuntimeOverridesSchema)
+		return nil, fmt.Errorf("entry runtime_overrides were saved under runtime overrides schema %d, newer than the schema %d this controller reads; run the plan on a controller of that version or save the entry again here", schema, executionPlanRuntimeOverridesSchema)
 	}
 	if schema < executionPlanRuntimeOverridesSchema {
 		var unknown []string
@@ -1292,16 +1307,35 @@ func prepareExecutionPlanEntryRuntimeOverrides(overrides *RuntimeSettingsOverrid
 			}
 		}
 		if len(unknown) > 0 {
-			return fmt.Errorf("entry runtime_overrides override_fields %s were not recognized when this plan entry was saved; save the plan again to use them", strings.Join(unknown, ", "))
+			return nil, fmt.Errorf("entry runtime_overrides override_fields %s were not recognized when this plan entry was saved; save the plan again to use them", strings.Join(unknown, ", "))
 		}
+		// A partial row applies only the paths it lists, and listing one of
+		// these keys was refused above, so only a v1 row loses a value here.
+		v1Row := len(overrides.OverrideFields) == 0
 		for _, key := range runtimeProtocolOverrideSections {
 			field := runtimeProtocolOverrideField(overrides, key)
+			if v1Row && !field.IsZero() {
+				dropped = append(dropped, key)
+			}
 			field.Set(reflect.Zero(field.Type()))
+		}
+		if jv := overrides.JavaVuser; jv != nil && v1Row {
+			for name, set := range map[string]bool{
+				"startup_timeout_ms": jv.StartupTimeoutMs != 0,
+				"action_timeout_ms":  jv.ActionTimeoutMs != 0,
+				"param_left_brace":   jv.ParamLeftBrace != "",
+				"param_right_brace":  jv.ParamRightBrace != "",
+			} {
+				if set {
+					dropped = append(dropped, "java_vuser."+name)
+				}
+			}
 		}
 		if jv := overrides.JavaVuser; jv != nil {
 			jv.StartupTimeoutMs, jv.ActionTimeoutMs = 0, 0
 			jv.ParamLeftBrace, jv.ParamRightBrace = "", ""
 		}
+		sort.Strings(dropped)
 	}
 	var paths []string
 	executionPlanProtocolCredentials(overrides, func(path, _ string, _ bool, _ ...any) {
@@ -1310,8 +1344,8 @@ func prepareExecutionPlanEntryRuntimeOverrides(overrides *RuntimeSettingsOverrid
 		}
 	})
 	if len(paths) == 0 {
-		return nil
+		return dropped, nil
 	}
 	sort.Strings(paths)
-	return fmt.Errorf("entry runtime_overrides %s must be {{secret.NAME}} references to project credentials; typed passwords, tokens and URL credentials are not run from execution plans", strings.Join(paths, ", "))
+	return nil, fmt.Errorf("entry runtime_overrides %s; typed passwords, tokens and URL credentials are not run from execution plans", secretReferenceRequirement(paths))
 }

@@ -520,6 +520,14 @@ export default function GroupRuntimeSettingsDialog({ testId, groupName, onClose,
         onSaved(result)
       })
       .catch((saveError: unknown) => {
+        // A run that started while the dialog was open answers 409
+        // not_editable: show that and refresh the lifecycle state rather
+        // than calling it a revision conflict.
+        if (saveError instanceof ApiError && saveError.code === 'not_editable') {
+          setError('This run has started, so its runtime settings can no longer be edited.')
+          void loadView({ preserveDraft: true })
+          return
+        }
         if (saveError instanceof ApiError && saveError.status === 409) {
           setConflict(true)
           setError('Runtime settings changed in another session. Reload settings and re-apply your edits.')

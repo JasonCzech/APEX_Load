@@ -1053,6 +1053,14 @@ export default function ExecutionPlansPanel({ projectId, canManage = false, canA
                             </span>
                           </>
                         )}
+                        {planEntryLegacyIgnoredPaths(entry.runtime_overrides, entry.runtime_overrides_schema).length > 0 && (
+                          <>
+                            {' · '}
+                            <span className="pp-pill pp-pill-warning" title={planEntryLegacyIgnoredMessage(planEntryLegacyIgnoredPaths(entry.runtime_overrides, entry.runtime_overrides_schema))} data-testid={`plan-entry-${entry.order}-legacy-ignored-badge`}>
+                              Settings not applied
+                            </span>
+                          </>
+                        )}
                       </li>
                     ))}
                     {plan.entries.length > CARD_ENTRY_LIMIT ? <li className="pp-plan-entries-more">and {plan.entries.length - CARD_ENTRY_LIMIT} more</li> : null}

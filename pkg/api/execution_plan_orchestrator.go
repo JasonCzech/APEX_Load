@@ -140,8 +140,13 @@ func buildPlanEntryCreateRequest(planName, projectID string, planTimeslot *strin
 		if err := json.Unmarshal(entry.RuntimeOverrides, &parsed); err != nil {
 			return CreateTestRequest{}, fmt.Errorf("decode runtime overrides for scenario %s: %w", entry.ScenarioID, err)
 		}
-		if err := prepareExecutionPlanEntryRuntimeOverrides(parsed, entry.RuntimeOverridesSchema); err != nil {
+		dropped, err := prepareExecutionPlanEntryRuntimeOverrides(parsed, entry.RuntimeOverridesSchema)
+		if err != nil {
 			return CreateTestRequest{}, fmt.Errorf("runtime overrides for scenario %s: %w", entry.ScenarioID, err)
+		}
+		if len(dropped) > 0 {
+			slog.Warn("execution plan entry runtime overrides were saved without the schema marker; settings that marker introduced are not applied (save the plan again to apply them)",
+				"plan", planName, "scenario", entry.ScenarioID, "entry_order", entry.Order, "dropped", strings.Join(dropped, ", "))
 		}
 		// An entry row layers over the scenario's runtime defaults (a partial row
 		// per listed path, a v1 row per whole section); a row that sets nothing

@@ -453,7 +453,7 @@ func TestRuntimeProtocolSecretsReconcileMaskedEcho(t *testing.T) {
 	if len(reordered.Kafka.Brokers) != 1 || reordered.Kafka.Brokers[0] != scrub.Redacted {
 		t.Errorf("broker sentinel restored across a length change: %v", reordered.Kafka.Brokers)
 	}
-	if _, _, _, err := protectLegacyRuntimeOverrideSecrets("scope", 0, nil, reordered); err == nil || !strings.Contains(err.Error(), "re-enter the credential brokers") {
+	if _, _, _, err := protectLegacyRuntimeOverrideSecrets("scope", 0, nil, reordered); err == nil || !strings.Contains(err.Error(), "kafka.brokers.") || !strings.Contains(err.Error(), "the broker list changed") {
 		t.Errorf("unmatched broker sentinel saved: %v", err)
 	}
 }

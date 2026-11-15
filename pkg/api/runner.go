@@ -609,6 +609,10 @@ type ManagedTest struct {
 	MonitorBindings *storage.MonitorBindings `json:"monitor_bindings,omitempty"`
 	TraceContext    *RunTraceContextSettings `json:"trace_context,omitempty"`
 	MonitorWarnings []string                 `json:"monitor_warnings,omitempty"`
+	// IgnoredRuntimeFields is set only on a create response: the paths of
+	// values the request's partial runtime rows held that their
+	// override_fields do not list. Those values do not apply to the run.
+	IgnoredRuntimeFields []string `json:"ignored_runtime_fields,omitempty" openapi:"readonly"`
 	// ScriptSourcedRedactionDroppedGroups names the groups whose
 	// config.log.redact_run_evidence is on but whose script credential values
 	// exceed the redaction matcher limit, so they are not redacted from this
@@ -1867,6 +1871,10 @@ type StoredScenario struct {
 	// build, or a field a later release renamed). The scenario still loads,
 	// but it cannot run until its runtime settings are saved again.
 	RuntimeSettingsIssues []string `json:"runtime_settings_issues,omitempty" openapi:"readonly"`
+	// IgnoredRuntimeFields is set only on a create or save response: the
+	// paths of values the request's partial runtime rows held that their
+	// override_fields do not list. Those values were not stored.
+	IgnoredRuntimeFields []string `json:"ignored_runtime_fields,omitempty" openapi:"readonly"`
 	// unreadableRuntimeSettings is the root row as stored when it could not
 	// be decoded, kept so a rewrite of the scenario for another reason does
 	// not replace it with null.

@@ -1021,6 +1021,31 @@ describe('ExecutionPlansPanel', () => {
     expect(document.getElementById(runNow?.getAttribute('aria-describedby') || '')?.textContent).toBe('A run of this plan is in progress; Run now is available when it ends.')
   })
 
+  it('flags a plan entry saved without the schema marker whose native sections its runs ignore', async () => {
+    plansApiMock.listExecutionPlans.mockResolvedValue({
+      execution_plans: [
+        plan({
+          revision: 2,
+          entries: [
+            { order: 0, scenario_id: 's1', scenario_name: 'Orders', enabled: true, runtime_overrides: { kafka: { client_id: 'apex' } } },
+            { order: 1, scenario_id: 's2', scenario_name: 'Orders (current)', enabled: true, runtime_overrides: { kafka: { client_id: 'apex' } }, runtime_overrides_schema: 1 },
+          ],
+        }),
+      ],
+      count: 1,
+    })
+
+    await act(async () => {
+      root.render(<ExecutionPlansPanel projectId="proj-a" canManage />)
+    })
+    await flush()
+
+    const legacy = container.querySelector('[data-testid="plan-entry-0-legacy-ignored-badge"]')
+    expect(legacy?.textContent).toBe('Settings not applied')
+    expect(legacy?.getAttribute('title')).toContain('kafka')
+    expect(container.querySelector('[data-testid="plan-entry-1-legacy-ignored-badge"]')).toBeNull()
+  })
+
   it('preserves entry runtime_overrides across edit and save and renders a read-only indicator badge', async () => {
     const runtimeOverrides = {
       log_level: 'extended',
@@ -1048,6 +1073,8 @@ describe('ExecutionPlansPanel', () => {
 
     expect(container.querySelector('[data-testid="plan-entry-0-runtime-overrides-badge"]')?.textContent).toBe('Runtime overrides')
     expect(container.querySelector('[data-testid="plan-entry-1-runtime-overrides-badge"]')).toBeNull()
+    // A row with no native section is not flagged.
+    expect(container.querySelector('[data-testid="plan-entry-0-legacy-ignored-badge"]')).toBeNull()
 
     await act(async () => {
       Array.from(container.querySelectorAll<HTMLButtonElement>('button')).find(button => button.textContent === 'Edit')?.click()
@@ -1343,7 +1370,7 @@ describe('ExecutionPlansPanel', () => {
     it('shows a server credential refusal beside the refused field', async () => {
       const jwt = 'eyJhbGciOiJIUzI1NiJ9.eyJzdWIiOiJzdmMifQ.c2lnbmF0dXJlLXZhbHVlLXNlcnZlcg'
       await openEditor([{ order: 0, scenario_id: 's1', scenario_name: 'Checkout', enabled: true, runtime_overrides: { http: { auth: { username: jwt } }, override_fields: ['http.auth.username'] } }])
-      plansApiMock.updateExecutionPlan.mockRejectedValue(new ApiError('entry 1 (Checkout): runtime_overrides http.auth.username must be {{secret.NAME}} references to project credentials; typed passwords, tokens, URL credentials and credential-shaped usernames are not stored in execution plans', 400))
+      plansApiMock.updateExecutionPlan.mockRejectedValue(new ApiError('entry 1 (Checkout): runtime_overrides http.auth.username must be a {{secret.NAME}} reference to a project credential; typed passwords, tokens, URL credentials and credential-shaped usernames are not stored in execution plans', 400))
       await clickIn(document, 'Save')
       expect(plansApiMock.updateExecutionPlan).toHaveBeenCalledTimes(1)
       const dialog = await openEntryRuntime(1)
@@ -1359,6 +1386,8 @@ describe('ExecutionPlansPanel', () => {
     it('maps a plan save refusal to its entry and fields', () => {
       expect(planEntryServerCredentialRefusal('entry 2 (Checkout (EU)): runtime_overrides env.BUILD_SHA, http.auth.username must be {{secret.NAME}} references to project credentials; typed ...'))
         .toEqual({ entryIndex: 1, paths: ['env.BUILD_SHA', 'http.auth.username'] })
+      expect(planEntryServerCredentialRefusal('entry 1 (Checkout): runtime_overrides http.auth.password must be a {{secret.NAME}} reference to a project credential; typed ...'))
+        .toEqual({ entryIndex: 0, paths: ['http.auth.password'] })
       expect(planEntryServerCredentialRefusal('entry 1 (Checkout): runtime_overrides exceeds the 65536-byte limit')).toBeNull()
     })
 

@@ -182,13 +182,14 @@ export const PLAN_ENTRY_SERVER_CREDENTIAL_REASON = 'The server refused this valu
 /**
  * The entry and fields a plan save's 400 names when the server refuses typed
  * credentials ("entry 2 (Checkout): runtime_overrides http.auth.username, env.BUILD_SHA
- * must be {{secret.NAME}} references ..."; validateExecutionPlanRuntimeOverrideSecrets),
+ * must be {{secret.NAME}} references ...", or "... http.auth.username must be a
+ * {{secret.NAME}} reference ..." for one field; validateExecutionPlanRuntimeOverrideSecrets),
  * or null for any other error. The server also refuses shapes the dashboard
  * does not mirror (a JWT, a high-entropy token), so its paths are mapped back
  * to the fields.
  */
 export function planEntryServerCredentialRefusal(message: string): { entryIndex: number, paths: string[] } | null {
-  const match = /^entry (\d+) \(.*\): runtime_overrides (.+?) must be \{\{secret\.NAME\}\} references/s.exec(message)
+  const match = /^entry (\d+) \(.*\): runtime_overrides (.+?) must be (?:a )?\{\{secret\.NAME\}\} reference/s.exec(message)
   if (!match) return null
   const paths = match[2].split(', ').map(path => path.trim()).filter(Boolean)
   return paths.length > 0 ? { entryIndex: Number(match[1]) - 1, paths } : null

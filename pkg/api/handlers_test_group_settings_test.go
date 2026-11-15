@@ -1659,6 +1659,17 @@ func TestGroupSettingsEndpointsOverHTTP(t *testing.T) {
 	if conflictRec.Code != http.StatusConflict {
 		t.Fatalf("PATCH on running test status = %d, want 409", conflictRec.Code)
 	}
+	if code := groupSettingsErrorCode(t, conflictRec); code != "not_editable" {
+		t.Fatalf("PATCH on running test code = %q, want not_editable; body=%s", code, conflictRec.Body.String())
+	}
+	// The failed audit row says why, without the error text.
+	failed, err := store.ListAuditEvents(storage.AuditEventFilter{ResourceType: "test", ResourceID: test.ID, Action: "test.runtime_settings.update", Status: "failed", Limit: 10})
+	if err != nil || len(failed) != 1 {
+		t.Fatalf("failed audit events = %d (%v), want 1", len(failed), err)
+	}
+	if failed[0].Details["reason"] != "not_editable" {
+		t.Fatalf("failed audit reason = %#v", failed[0].Details)
+	}
 
 	missing := httptest.NewRequest(http.MethodGet, "/api/v1/tests/"+test.ID+"/groups/Nope/runtime-settings", nil)
 	missingRec := httptest.NewRecorder()
@@ -1766,4 +1777,19 @@ func TestUpdateTestGroupParametersStaleHTTPClientGetsConflict(t *testing.T) {
 	if secondRec.Code != http.StatusConflict {
 		t.Fatalf("stale update = %d, want 409 body=%s", secondRec.Code, secondRec.Body.String())
 	}
+	if code := groupSettingsErrorCode(t, secondRec); code != "revision_conflict" {
+		t.Fatalf("stale update code = %q, want revision_conflict; body=%s", code, secondRec.Body.String())
+	}
+}
+
+func groupSettingsErrorCode(t *testing.T, rec *httptest.ResponseRecorder) string {
+	t.Helper()
+	var body struct {
+		Error string `json:"error"`
+		Code  string `json:"code"`
+	}
+	if err := json.Unmarshal(rec.Body.Bytes(), &body); err != nil || body.Error == "" {
+		t.Fatalf("error body = %s (%v)", rec.Body.String(), err)
+	}
+	return body.Code
 }

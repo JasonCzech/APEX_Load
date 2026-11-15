@@ -140,6 +140,27 @@ type ImportSettingsResponse struct {
 	ExpiresAt       *time.Time `json:"expires_at,omitempty"`
 }
 
+// maxImportSettingsChanges bounds one import settings request.
+const maxImportSettingsChanges = 256
+
+// importSettingsDecodeErrorMessage says why an import settings body could not
+// be read: too large, an unknown key (named), or not valid JSON for the
+// request shape.
+func importSettingsDecodeErrorMessage(err error) string {
+	var tooLarge *http.MaxBytesError
+	if errors.As(err, &tooLarge) {
+		return fmt.Sprintf("The request body is larger than the %d MB limit", tooLarge.Limit>>20)
+	}
+	if field, ok := strings.CutPrefix(err.Error(), "json: unknown field "); ok {
+		return "The request has an unknown field " + field
+	}
+	var typeErr *json.UnmarshalTypeError
+	if errors.As(err, &typeErr) && typeErr.Field != "" {
+		return fmt.Sprintf("The request field %s has the wrong type", typeErr.Field)
+	}
+	return "The request body is not valid JSON"
+}
+
 // handleImportSettings applies one category atomically to the exact import draft.
 // Source metadata, credentials and executable actions are never client replacements.
 func (s *Server) handleImportSettings(w http.ResponseWriter, r *http.Request) {
@@ -148,8 +169,16 @@ func (s *Server) handleImportSettings(w http.ResponseWriter, r *http.Request) {
 	var req ImportSettingsRequest
 	decoder := json.NewDecoder(r.Body)
 	decoder.DisallowUnknownFields()
-	if err := decoder.Decode(&req); err != nil || req.Script == nil || len(req.Changes) == 0 || len(req.Changes) > 256 {
-		writeError(w, 400, "Supply a draft and between 1 and 256 setting changes")
+	if err := decoder.Decode(&req); err != nil {
+		writeError(w, 400, importSettingsDecodeErrorMessage(err))
+		return
+	}
+	if req.Script == nil {
+		writeError(w, 400, "Supply the import draft in script")
+		return
+	}
+	if len(req.Changes) == 0 || len(req.Changes) > maxImportSettingsChanges {
+		writeError(w, 400, fmt.Sprintf("Supply between 1 and %d setting changes; this request has %d", maxImportSettingsChanges, len(req.Changes)))
 		return
 	}
 	var claim *importDraftAttestationClaim
@@ -355,6 +384,50 @@ func (s *Server) replaceProtectedImportCandidateSession(
 	return id, expiresAt, nil
 }
 
+// appliedImportSetting is one change written into the draft's wire form.
+type appliedImportSetting struct {
+	key   string
+	path  []string
+	value any
+}
+
+// importSettingNotEditableMessage says why a change has no editable field:
+// a known catalog field filed under another category, a known setting
+// import does not edit, or a path the catalog does not have.
+func importSettingNotEditableMessage(change ImportSettingsChange, catalogMeta *dsl.ConfigFieldMeta) string {
+	if change.Parameter != "" || catalogMeta != nil {
+		return "This field is not editable in this category"
+	}
+	if _, known := dsl.ConfigFieldForPath(change.Path); known || importOperatorOwnedPaths[change.Path] {
+		return "This setting cannot be changed during import"
+	}
+	return "Unknown setting path"
+}
+
+// importSettingsDecodeFailureKey finds the change whose value alone makes
+// the strict script decode fail, by applying each change to a fresh copy of
+// the source (raw). It returns "" when no single change explains it.
+func importSettingsDecodeFailureKey(raw []byte, applied []appliedImportSetting) string {
+	for _, change := range applied {
+		var trial map[string]any
+		if decodeImportSettingJSON(raw, &trial) != nil {
+			return ""
+		}
+		setImportSettingValue(trial, change.path, change.value)
+		encoded, err := json.Marshal(trial)
+		if err != nil {
+			return change.key
+		}
+		var script dsl.Script
+		decoder := json.NewDecoder(bytes.NewReader(encoded))
+		decoder.DisallowUnknownFields()
+		if decoder.Decode(&script) != nil {
+			return change.key
+		}
+	}
+	return ""
+}
+
 func applyImportSettings(source *dsl.Script, category string, changes []ImportSettingsChange) (*dsl.Script, map[string]string) {
 	return applyImportSettingsWithContext(context.Background(), source, category, changes)
 }
@@ -372,9 +445,16 @@ func applyImportSettingsWithContext(ctx context.Context, source *dsl.Script, cat
 	var safe map[string]any
 	_ = decodeImportSettingJSON(safeRaw, &safe)
 	seen := map[string]bool{}
+	var applied []appliedImportSetting
 	for _, change := range changes {
 		key := change.Path
 		path := strings.Split(change.Path, ".")
+		// The catalog lookup trims a path, but the draft is written at the
+		// path as sent, so a padded path would land under a padded key.
+		if change.Path != strings.TrimSpace(change.Path) {
+			errors[key] = "Remove the spaces around this setting path"
+			continue
+		}
 		var field *importSettingField
 		var catalogMeta *dsl.ConfigFieldMeta
 		if change.Parameter != "" {
@@ -408,8 +488,12 @@ func applyImportSettingsWithContext(ctx context.Context, source *dsl.Script, cat
 			errors[key] = "The operator configures this setting on the runner"
 			continue
 		}
-		if field == nil || seen[key] {
-			errors[key] = "This field is not editable in this category"
+		if seen[key] {
+			errors[key] = "This setting is listed more than once"
+			continue
+		}
+		if field == nil {
+			errors[key] = importSettingNotEditableMessage(change, catalogMeta)
 			continue
 		}
 		seen[key] = true
@@ -474,6 +558,7 @@ func applyImportSettingsWithContext(ctx context.Context, source *dsl.Script, cat
 			continue
 		}
 		setImportSettingValue(wire, path, value)
+		applied = append(applied, appliedImportSetting{key: key, path: path, value: value})
 	}
 	if len(errors) > 0 {
 		return nil, errors
@@ -483,7 +568,11 @@ func applyImportSettingsWithContext(ctx context.Context, source *dsl.Script, cat
 	dec := json.NewDecoder(bytes.NewReader(updated))
 	dec.DisallowUnknownFields()
 	if err := dec.Decode(&draft); err != nil {
-		errors["category"] = "One or more settings have an invalid type"
+		if key := importSettingsDecodeFailureKey(raw, applied); key != "" {
+			errors[key] = "This setting has an invalid type"
+		} else {
+			errors["category"] = "One or more settings have an invalid type"
+		}
 		return nil, errors
 	}
 	// Only new validation failures block this category; existing import blockers remain visible.

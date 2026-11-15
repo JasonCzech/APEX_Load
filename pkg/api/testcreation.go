@@ -1642,7 +1642,7 @@ func (tr *TestRunner) buildManagedTestLocked(req CreateTestRequest, id string, s
 	}
 	protectedRuntimeSettings, _, err := protectRootRuntime(id, -1, nil, effectiveRuntimeSettings, false)
 	if err != nil {
-		return nil, fmt.Errorf("protect test runtime credentials: %w", err)
+		return nil, runtimeProtectError("run runtime_settings", "protect test runtime credentials", err)
 	}
 
 	applicationID, releaseID, err := resolveCreateTestReleaseContextWithEvidence(projectID, req.ApplicationID, req.ReleaseID, status, req.releaseContextEvidence)
@@ -3244,11 +3244,11 @@ func (tr *TestRunner) compileManagedTestGroupForModeWithRevisionLocked(index int
 	}
 	protectedRootSettings, rootRuntimeSecretValues, err := protectRootRuntime(runtimeScope, -1, &scriptCopy, runtimeSettings, true)
 	if err != nil {
-		return TestGroup{}, engine.GroupConfig{}, fmt.Errorf("group[%d]: protect root runtime credentials: %w", index, err)
+		return TestGroup{}, engine.GroupConfig{}, runtimeProtectError(fmt.Sprintf("group[%d]: root runtime_settings", index), fmt.Sprintf("group[%d]: protect root runtime credentials", index), err)
 	}
 	protectedGroupSettings, groupRuntimeSecretValues, err := protectRuntimeOverrideSecrets(runtimeScope, index, &scriptCopy, group.RuntimeSettings, true)
 	if err != nil {
-		return TestGroup{}, engine.GroupConfig{}, fmt.Errorf("group[%d]: protect group runtime credentials: %w", index, err)
+		return TestGroup{}, engine.GroupConfig{}, runtimeProtectError(fmt.Sprintf("group[%d] runtime_settings", index), fmt.Sprintf("group[%d]: protect group runtime credentials", index), err)
 	}
 	executionRuntimeSettings := mergeRuntimeSettings(protectedRootSettings, protectedGroupSettings)
 	if effectiveIterations != nil {

@@ -187,6 +187,29 @@ func protectScenarioUpdateRuntimeOverrideSecrets(scope, sealScope string, groupI
 	return protectRuntimeOverrideSecretsSealing(scope, sealScope, groupIndex, nil, overrides, false, true, false)
 }
 
+// runtimeOverrideFieldsError is an override_fields list the protect step
+// cannot read (an unknown or empty path). It is a request error about the
+// path list, so callers report it as one (runtimeProtectError) rather than
+// as a credential-protection failure.
+type runtimeOverrideFieldsError struct{ err error }
+
+func (e *runtimeOverrideFieldsError) Error() string {
+	return "invalid override_fields: " + e.err.Error()
+}
+
+func (e *runtimeOverrideFieldsError) Unwrap() error { return e.err }
+
+// runtimeProtectError wraps a protect-step failure of one row: an
+// override_fields error is prefixed with the row's place (place), any other
+// failure with the credential context the caller names.
+func runtimeProtectError(place, credentialContext string, err error) error {
+	var fieldsErr *runtimeOverrideFieldsError
+	if errors.As(err, &fieldsErr) {
+		return fmt.Errorf("%s: %w", place, fieldsErr)
+	}
+	return fmt.Errorf("%s: %w", credentialContext, err)
+}
+
 func protectRuntimeOverrideSecretsWithOptions(scope string, groupIndex int, script *dsl.Script, overrides *RuntimeSettingsOverride, rejectExistingRefs, deferRedacted, storedKeyRule bool) (*RuntimeSettingsOverride, map[string]string, bool, error) {
 	return protectRuntimeOverrideSecretsSealing(scope, scope, groupIndex, script, overrides, rejectExistingRefs, deferRedacted, storedKeyRule)
 }
@@ -210,7 +233,7 @@ func protectRuntimeOverrideSecretsSealingIdentities(scope, sealScope string, gro
 	}
 	if len(protected.OverrideFields) > 0 {
 		if _, err := normalizeRuntimeOverrideFields(protected.OverrideFields); err != nil {
-			return nil, nil, false, err
+			return nil, nil, false, &runtimeOverrideFieldsError{err: err}
 		}
 		protected = mergeRuntimeSettingsPartial(nil, protected)
 	}

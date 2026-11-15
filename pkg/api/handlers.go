@@ -51,6 +51,7 @@ func (s *Server) handleCreateTest(w http.ResponseWriter, r *http.Request) {
 		return
 	}
 	req.clientAuthoredRuntime = true
+	ignoredRuntimeFields := ignoredRuntimeFieldsForRequest(req.RuntimeSettings, req.Groups)
 	// Normalized before the keyed-create digest, so a retry spelling the
 	// same choice differently is the same request.
 	req.TelemetryAcceptancePolicyID = strings.TrimSpace(req.TelemetryAcceptancePolicyID)
@@ -135,7 +136,11 @@ func (s *Server) handleCreateTest(w http.ResponseWriter, r *http.Request) {
 	}
 	s.recordAuditEvent(r, "test.create", "success", "test", test.ID, test.ProjectID, map[string]any{"name": test.Name, "status": test.Status})
 	markAuthoringReceiptVersion(w, receipt)
-	writeJSON(w, http.StatusCreated, maskManagedTest(test))
+	response := maskManagedTest(test)
+	if response != nil {
+		response.IgnoredRuntimeFields = ignoredRuntimeFields
+	}
+	writeJSON(w, http.StatusCreated, response)
 }
 
 // claimTestCreate claims a run create's Idempotency-Key, if any, and fixes

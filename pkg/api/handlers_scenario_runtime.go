@@ -90,6 +90,19 @@ var runtimeOverrideFieldKeys = map[string]bool{
 	"java_http": true,
 }
 
+// scenarioRuntimeApplyStoreError is a store failure while apply-to-groups
+// persisted its result. It keeps the store error for errors.Is, so the
+// writer's typed refusals (a stale precondition, an unknown outcome) are
+// still reported as such; anything else is a server failure (500), not a
+// bad request.
+type scenarioRuntimeApplyStoreError struct{ err error }
+
+func (e *scenarioRuntimeApplyStoreError) Error() string {
+	return "persist applied runtime settings: " + e.err.Error()
+}
+
+func (e *scenarioRuntimeApplyStoreError) Unwrap() error { return e.err }
+
 func (s *Server) handleApplyScenarioRuntimeToGroups(w http.ResponseWriter, r *http.Request) {
 	// The mutation lookup keeps the cached updated_at so a raced HA write is
 	// reported by the writer's CAS (409), not hidden as a 404.
@@ -128,9 +141,13 @@ func (s *Server) handleApplyScenarioRuntimeToGroups(w http.ResponseWriter, r *ht
 	if err != nil {
 		status := http.StatusBadRequest
 		reason := "invalid_request"
+		var storeErr *scenarioRuntimeApplyStoreError
 		if errors.Is(err, errScenarioConcurrentChange) {
 			status = http.StatusConflict
 			reason = "concurrent_change"
+		} else if errors.As(err, &storeErr) {
+			status = http.StatusInternalServerError
+			reason = "store_failure"
 		}
 		auditFailure(reason)
 		writeError(w, status, err.Error())
@@ -452,7 +469,10 @@ func (tr *TestRunner) ApplyScenarioRuntimeToGroups(id string, req ApplyRuntimeTo
 		}
 		return nil
 	}); err != nil {
-		return nil, true, err
+		if errors.Is(err, errScenarioConcurrentChange) {
+			return nil, true, err
+		}
+		return nil, true, &scenarioRuntimeApplyStoreError{err: err}
 	}
 	// Schedule transitions can complete while content persistence is in flight.
 	// They own their own durable revisions and must survive this content publish.

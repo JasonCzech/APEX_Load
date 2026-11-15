@@ -148,7 +148,7 @@ func TestImportSettingsRejectsSourceOwnedJMeterFields(t *testing.T) {
 		settingChange("config.jmeter.context_confirmed", `true`),
 		settingChange("config.sampler_schedules", `[]`),
 	} {
-		if draft, errs := applyImportSettings(script, "all", []ImportSettingsChange{change}); draft != nil || errs[change.Path] != "This field is not editable in this category" {
+		if draft, errs := applyImportSettings(script, "all", []ImportSettingsChange{change}); draft != nil || errs[change.Path] != "This setting cannot be changed during import" {
 			t.Errorf("%s: source-owned edit accepted: errs=%v", change.Path, errs)
 		}
 	}

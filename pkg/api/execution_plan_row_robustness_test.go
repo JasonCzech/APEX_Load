@@ -1,7 +1,9 @@
 package api
 
 import (
+	"bytes"
 	"encoding/json"
+	"log/slog"
 	"net/http"
 	"reflect"
 	"runtime"
@@ -222,5 +224,62 @@ func TestExecutionPlanOpenAPIMarksRuntimeOverridesSchemaReadOnly(t *testing.T) {
 		if !ok || !schema.ReadOnly || schema.Type != "integer" {
 			t.Fatalf("%s %s runtime_overrides_schema = %#v, want a readOnly integer", route.method, route.path, schema)
 		}
+	}
+}
+
+// A schema-0 row (written without the marker) runs with the keys the marker
+// introduced dropped, and the controller logs which ones; the keys that
+// pre-date the marker (soap, override_fields) still apply.
+func TestBuildPlanEntryCreateRequestLogsKeysDroppedFromSchemaZeroRows(t *testing.T) {
+	var logs bytes.Buffer
+	previous := slog.Default()
+	slog.SetDefault(slog.New(slog.NewTextHandler(&logs, &slog.HandlerOptions{Level: slog.LevelWarn})))
+	t.Cleanup(func() { slog.SetDefault(previous) })
+
+	req, err := buildPlanEntryCreateRequest("plan", storage.DefaultProjectID, nil, storage.ExecutionPlanEntry{
+		ScenarioID: "scenario",
+		RuntimeOverrides: json.RawMessage(`{"kafka":{"topic":"orders"},"java_vuser":{"startup_timeout_ms":5000},` +
+			`"soap":{"fault_handling":{"fail_on_fault":true}},"http":{"request_timeout_ms":1000}}`),
+	})
+	if err != nil {
+		t.Fatalf("schema-0 entry: %v", err)
+	}
+	if req.RuntimeSettings == nil || req.RuntimeSettings.Kafka != nil {
+		t.Fatalf("schema-0 row kept its kafka section: %+v", req.RuntimeSettings)
+	}
+	if req.RuntimeSettings.SOAP == nil || req.RuntimeSettings.SOAP.FaultHandling.FailOnFault == nil || !*req.RuntimeSettings.SOAP.FaultHandling.FailOnFault {
+		t.Fatalf("schema-0 row lost its soap section: %+v", req.RuntimeSettings.SOAP)
+	}
+	logged := logs.String()
+	if !strings.Contains(logged, "schema marker") || !strings.Contains(logged, "kafka") || !strings.Contains(logged, "java_vuser.startup_timeout_ms") {
+		t.Fatalf("no warning naming the dropped keys: %q", logged)
+	}
+	if strings.Contains(logged, "soap") {
+		t.Fatalf("warning names a key that still applies: %q", logged)
+	}
+
+	// A schema-0 partial row keeps soap and override_fields, which pre-date
+	// the marker, and loses nothing it lists.
+	logs.Reset()
+	partial, err := buildPlanEntryCreateRequest("plan", storage.DefaultProjectID, nil, storage.ExecutionPlanEntry{
+		ScenarioID: "scenario",
+		RuntimeOverrides: json.RawMessage(`{"soap":{"fault_handling":{"fail_on_fault":true}},"http":{"request_timeout_ms":1000},` +
+			`"override_fields":["soap.fault_handling.fail_on_fault","http.request_timeout_ms"]}`),
+	})
+	if err != nil || partial.RuntimeSettings == nil || partial.RuntimeSettings.SOAP == nil || len(partial.RuntimeSettings.OverrideFields) != 2 {
+		t.Fatalf("schema-0 partial row: err=%v settings=%+v", err, partial.RuntimeSettings)
+	}
+	if logs.Len() != 0 {
+		t.Fatalf("schema-0 partial row that drops nothing logged: %q", logs.String())
+	}
+
+	// A current row drops nothing and logs nothing.
+	logs.Reset()
+	if _, err := buildPlanEntryCreateRequest("plan", storage.DefaultProjectID, nil, storage.ExecutionPlanEntry{
+		ScenarioID:             "scenario",
+		RuntimeOverrides:       json.RawMessage(`{"kafka":{"topic":"orders"}}`),
+		RuntimeOverridesSchema: executionPlanRuntimeOverridesSchema,
+	}); err != nil || logs.Len() != 0 {
+		t.Fatalf("current-schema entry: err=%v logs=%q", err, logs.String())
 	}
 }

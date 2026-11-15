@@ -435,6 +435,15 @@ Useful scenario endpoints:
 - `DELETE /api/v1/projects/{id}/scenario-drafts/{draftID}` — Delete a draft; `?revision=` deletes
   it only at that revision, keeping later work
 
+A scenario's or run's `runtime_settings` row (the root and each group's) has two shapes. Without
+`override_fields` it is a v1 row: every section it gives replaces that whole section. With a
+non-empty `override_fields` only the listed paths apply, and a value the row holds at a path the
+list does not name is ignored and not stored. The write still succeeds; scenario create and save
+responses and run create responses name those paths in `ignored_runtime_fields` (for example
+`runtime_settings.base_url` or `groups[0].runtime_settings.think_time.type`), so add a path to
+`override_fields` when its value should apply. An unknown `override_fields` path is refused with
+400 `... invalid override_fields: unknown runtime override field "..."`.
+
 #### IP Spoofing (Source-IP Pool)
 
 Set a pool of local source IP addresses and APEX Load binds each virtual user to one of them

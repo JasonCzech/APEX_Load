@@ -394,7 +394,7 @@ func (tr *TestRunner) storeScenarioLockedWithSources(id string, req CreateScenar
 	}
 	protectedRoot, rootValues, _, err := protectScenarioUpdateRuntimeOverrideSecrets(id, sealScope, -1, req.RuntimeSettings)
 	if err != nil {
-		return nil, fmt.Errorf("protect scenario runtime credentials: %w", err)
+		return nil, runtimeProtectError("scenario runtime_settings", "protect scenario runtime credentials", err)
 	}
 	runtimeSecretValues := cloneRuntimeSecretValues(rootValues)
 	clearRuntimeValues := func(values map[string]string) {
@@ -410,7 +410,7 @@ func (tr *TestRunner) storeScenarioLockedWithSources(id string, req CreateScenar
 		protected, values, _, protectErr := protectScenarioUpdateRuntimeOverrideSecrets(id, sealScope, i, req.Groups[i].RuntimeSettings)
 		if protectErr != nil {
 			clearRuntimeValues(values)
-			return nil, fmt.Errorf("protect scenario group[%d] runtime credentials: %w", i, protectErr)
+			return nil, runtimeProtectError(fmt.Sprintf("scenario group[%d] runtime_settings", i), fmt.Sprintf("protect scenario group[%d] runtime credentials", i), protectErr)
 		}
 		if runtimeSecretValues == nil && len(values) > 0 {
 			runtimeSecretValues = make(map[string]string, len(values))
