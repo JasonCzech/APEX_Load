@@ -153,9 +153,9 @@ describe('section-wide controls on a mount with no single script', () => {
   })
 
   it('names a profile row\'s inherited network simulation only where a layer states it', () => {
-    const render = (listed: string[], inheritedFromThisLayer = false) => act(() => root.render(
+    const render = (listed: string[], statedHere: string[] = []) => act(() => root.render(
       <InheritedScriptValueProvider unknown={below(listed)}>
-        <NetworkProfileRows profiles={[{ name: 'Slow', weight: 1 }]} inherited={{ mode: 'custom', latency_ms: 40 }} inheritedFromThisLayer={inheritedFromThisLayer} onChange={() => {}} />
+        <NetworkProfileRows profiles={[{ name: 'Slow', weight: 1 }]} inherited={{ mode: 'custom', latency_ms: 40 }} statedByThisLayer={path => statedHere.includes(path)} onChange={() => {}} />
       </InheritedScriptValueProvider>,
     ))
     render(['web_runtime.source_ips'])
@@ -164,7 +164,34 @@ describe('section-wide controls on a mount with no single script', () => {
     render(['web_runtime.network_simulation.latency_ms'])
     expect(placeholderOf('Latency (ms)')).toBe('Inherit (40)')
     expect(optionOf('Mode')).toBe(INHERIT_SCRIPT_VALUE)
-    render([], true)
+    render([], ['web_runtime.network_simulation.mode'])
     expect(optionOf('Mode')).toBe('Inherit (Custom)')
+    expect(placeholderOf('Latency (ms)')).toBe(INHERIT_SCRIPT_VALUE)
+  })
+
+  it('keeps a profile row\'s other simulation fields unknown when the edited layer states one leaf', () => {
+    const render = (overridden?: (path: string) => boolean) => act(() => root.render(
+      <InheritedScriptValueProvider unknown={below(['web_runtime.network_simulation.jitter_ms'])}>
+        <WebHttpTab
+          web={{ network_simulation: { latency_ms: 50 }, network_profiles: [{ name: 'Slow', weight: 1 }] }}
+          inheritedWeb={{ network_simulation: { jitter_ms: 20, bandwidth_kbps: 900 } }}
+          overridden={overridden}
+          setWeb={() => {}}
+        />
+      </InheritedScriptValueProvider>,
+    ))
+    const profileField = (aria: string) => container.querySelector<HTMLElement>(`[data-testid="network-profile-row"] [aria-label="${aria}"]`)!
+    render()
+    // The layer's own leaf is known, the row below states jitter, every other leaf is each script's.
+    expect((profileField('Profile latency') as HTMLInputElement).placeholder).toBe('Inherit (50)')
+    expect((profileField('Profile jitter') as HTMLInputElement).placeholder).toBe('Inherit (20)')
+    expect((profileField('Profile bandwidth') as HTMLInputElement).placeholder).toBe(INHERIT_SCRIPT_VALUE)
+    expect((profileField('Profile packet loss') as HTMLInputElement).placeholder).toBe(INHERIT_SCRIPT_VALUE)
+    expect((profileField('Profile preset') as HTMLSelectElement).options[0].textContent).toBe(INHERIT_SCRIPT_VALUE)
+    // A v1 whole-section row covers every leaf: what it omits runs unset.
+    render(path => path.startsWith('web_runtime'))
+    expect((profileField('Profile latency') as HTMLInputElement).placeholder).toBe('Inherit (50)')
+    expect((profileField('Profile bandwidth') as HTMLInputElement).placeholder).toBe('Inherit (not set)')
+    expect((profileField('Profile jitter') as HTMLInputElement).placeholder).toBe('Inherit (not set)')
   })
 })

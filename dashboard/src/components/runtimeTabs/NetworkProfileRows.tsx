@@ -48,8 +48,8 @@ export interface NetworkProfileRowsProps {
   removeButtonClassName?: string
   /** The single network simulation a mode-less row inherits and layers onto, named in its Inherit options. */
   inherited?: NetworkSimulationConfig
-  /** True when `inherited` is the edited layer's own network simulation, so its values are known. */
-  inheritedFromThisLayer?: boolean
+  /** Whether the edited layer states the network-simulation leaf at `path`, so `inherited` names its known value there. */
+  statedByThisLayer?: (path: string) => boolean
 }
 
 /** The readable hint beside a millisecond field, e.g. "300 ms (0.3 s)". */
@@ -74,13 +74,13 @@ export default function NetworkProfileRows({
   addButtonClassName = 'btn btn-sm btn-secondary',
   removeButtonClassName = 'link-button',
   inherited,
-  inheritedFromThisLayer = false,
+  statedByThisLayer,
 }: NetworkProfileRowsProps) {
   // A mode-less row inherits the network simulation: on a mount with no single
   // script, each field resolves to each script's value unless this layer or the
-  // row below states it.
+  // row below states that field's leaf.
   const unknownAt = useInheritedScriptValueAt()
-  const simulationUnknownAt = (paths: readonly string[]) => !inheritedFromThisLayer && unknownAt(paths)
+  const simulationUnknownAt = (paths: readonly string[]) => !paths.every(path => statedByThisLayer?.(path) ?? false) && unknownAt(paths)
   const scriptValueUnknown = simulationUnknownAt(['web_runtime.network_simulation'])
   const patchProfile = (index: number, next: Partial<NetworkProfileWeight>) => {
     onChange(profiles.map((profile, i) => {

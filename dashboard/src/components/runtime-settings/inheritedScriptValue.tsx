@@ -8,7 +8,7 @@ import {
 } from './inheritedScriptValueState'
 
 // The providers and wrapper behind inheritedScriptValueState: a mount with no
-// single script says "script value" where it cannot name the inherited value.
+// single script says INHERIT_SCRIPT_VALUE ("Inherit (script default)") where it cannot name the inherited value.
 
 export function InheritedScriptValueProvider({ unknown, children }: InheritedScriptValueState & { children: ReactNode }) {
   return <InheritedScriptValueContext.Provider value={{ unknown }}>{children}</InheritedScriptValueContext.Provider>

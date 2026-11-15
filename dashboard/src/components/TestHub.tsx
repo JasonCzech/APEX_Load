@@ -54,6 +54,7 @@ import { readImportedJavaVMParameters } from './scriptEditorImportModel'
 import GroupPlacementEditor from './GroupPlacementEditor'
 import { ALL_RUNTIME_SECTION_PROTOCOLS, effectiveRuntimeSection, formatPacing, formatThinkTime, formatReviewErrorHandling, isPartialRuntimeDraft, resolveRuntimeRowsValue, runtimeBrowserSettings, runtimeOverrideRowFromDraft, runtimeSectionSource, scriptUsesWebSocketSteps } from './runtimeSettingsModel'
 import { applyEffectiveRuntimeSettingsToGroupsWithReport, type RuntimeApplyReport } from './runtimeSettingsApply'
+import { INHERIT_SCRIPT_VALUE } from './runtime-settings/inheritedScriptValueState'
 import { adaptScenarioShapeDefaults, availableScenarioModelFamilies, BROWSER_DEFAULT_GROUP_VUSERS, DEFAULT_GROUP_VUSERS, shapeFamilyFor, type ScenarioModelFamilyId,buildClosedVUserPlan, buildScenarioModelPreview, buildScenarioShapeCatalog, buildShapeStages, buildSteppedRampPlan, formatModelTimeLabel, getScenarioShapePreset, isGuidedClosedVUserOwned, MAX_STEPPED_RAMP_STEPS, remapClosedRampDownHistory, remapGoalDrivenIndexedState, ScenarioModelPreview, ScenarioSeed, ScenarioShapePreset, ScenarioSourceMode, ScenarioWizardStep, shapeStageStrategyFor, validateStageTimeline } from './scenarioWizardUtils'
 import ReplaceScenarioScriptsModal from './ReplaceScenarioScriptsModal'
 import type { ClosedVUserConfig, ClosedVUserDefinition, GoalDrivenARTConfig, GoalDrivenConfig, GoalDrivenGroupDefinition, SteppedRampConfig, SteppedRampDefinition } from '../types/goals'
@@ -407,10 +408,11 @@ function formatProfileLoad(value: number, runtimeTarget?: 'tps' | 'vusers') {
 }
 
 /** The two error-handling defaults on the Advanced card: Inherit leaves each script's own
- *  setting (continue-on-error stays on unless a layer disables it). */
+ *  setting (continue-on-error stays on unless a layer disables it), named as the runtime
+ *  editors name the script's value. */
 const ERROR_HANDLING_ASSURANCE_CARDS = [
   { flag: 'continue_on_error', title: runtimeConfigFieldLabel('error_handling.continue_on_error') ?? 'Continue iteration on action error', description: 'Keep collecting resilience evidence after request-level failures.', inheritLabel: 'Inherit (on unless a script disables it)' },
-  { flag: 'snapshot_on_error', title: runtimeConfigFieldLabel('error_handling.snapshot_on_error') ?? 'Capture exchange snapshot on error', description: 'Preserve request/response context for failed actions.', inheritLabel: "Inherit (each script's setting)" },
+  { flag: 'snapshot_on_error', title: runtimeConfigFieldLabel('error_handling.snapshot_on_error') ?? 'Capture exchange snapshot on error', description: 'Preserve request/response context for failed actions.', inheritLabel: INHERIT_SCRIPT_VALUE },
 ] as const
 
 /**

@@ -50,7 +50,7 @@ export interface RuntimeOverrideFieldProps {
 /**
  * A control with its provenance badge and, when this layer overrides it, a
  * reset action. Where the value below this layer comes from a script the
- * mount does not know, its inherit text says "script value".
+ * mount does not know, its inherit text says "Inherit (script default)".
  */
 export function RuntimeOverrideField({ path, label, provenance, badgeLabel, overridden, onReset, wide, error, alsoPaths, children }: RuntimeOverrideFieldProps) {
   const paths = alsoPaths && alsoPaths.length > 0 ? [path, ...alsoPaths] : [path]

@@ -1307,6 +1307,8 @@ describe('TestHub', () => {
     expect(flagSelect('Continue iteration on action error').value).toBe('')
     expect(flagSelect('Continue iteration on action error').options[0].textContent).toBe('Inherit (on unless a script disables it)')
     expect(flagSelect('Capture exchange snapshot on error').value).toBe('')
+    // The same name the runtime-defaults editor gives the script's own value.
+    expect(flagSelect('Capture exchange snapshot on error').options[0].textContent).toBe('Inherit (script default)')
     await act(async () => setSelectValue(flagSelect('Continue iteration on action error'), 'false'))
     await act(async () => setSelectValue(flagSelect('Capture exchange snapshot on error'), 'true'))
     expect(flagSelect('Capture exchange snapshot on error').closest('.scenario-option-card')?.classList.contains('selected')).toBe(true)

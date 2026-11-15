@@ -2,6 +2,7 @@ import { type ReactNode, useEffect, useState } from 'react'
 import {
   type ContentCheckConfig,
   type DFETransform,
+  type NetworkSimulationConfig,
   type WebRuntimeConfig,
 } from '../../types/scripts'
 import NetworkProfileRows from './NetworkProfileRows'
@@ -98,6 +99,24 @@ function InheritedUnitNote({ testId, inheritedCount, noun, listed, ownCount, ent
   )
 }
 
+const NETWORK_SIMULATION_PATH = 'web_runtime.network_simulation.'
+const NETWORK_SIMULATION_LEAVES = ['mode', 'preset', 'bandwidth_kbps', 'latency_ms', 'jitter_ms', 'packet_loss_pct'] as const satisfies ReadonlyArray<keyof NetworkSimulationConfig>
+
+/**
+ * The network simulation a mode-less profile row layers onto, leaf by leaf:
+ * this layer's value where it states the leaf (a v1 whole-section row states
+ * every leaf, so one it omits runs unset), else the inherited one.
+ */
+function profileBaseSimulation(own: NetworkSimulationConfig | undefined, inherited: NetworkSimulationConfig | undefined, stated: (path: string) => boolean): NetworkSimulationConfig | undefined {
+  if (!own && !inherited) return undefined
+  const base: Record<string, unknown> = {}
+  for (const leaf of NETWORK_SIMULATION_LEAVES) {
+    const value = stated(`${NETWORK_SIMULATION_PATH}${leaf}`) ? own?.[leaf] : inherited?.[leaf]
+    if (value !== undefined) base[leaf] = value
+  }
+  return base as NetworkSimulationConfig
+}
+
 function contentCheckSummary(check: ContentCheckConfig): string {
   const target = check.text || [check.left_boundary, check.right_boundary].filter(Boolean).join(' ... ') || 'Empty check'
   const scope = check.scope === 'main_document' ? 'main document' : check.scope === 'resource' ? 'resource' : 'any response'
@@ -157,6 +176,12 @@ export default function WebHttpTab({ web, inheritedWeb, setWeb, overridden, rese
   }
   const listed = (path: string, own: unknown) => own !== undefined || Boolean(overridden?.(`web_runtime.${path}`))
   const reset = (path: string, clear: () => void) => () => (resetPath ? resetPath(`web_runtime.${path}`) : clear())
+  // Whether this layer states one network-simulation leaf: a value it sets, or a path it covers.
+  const simulationLeafStated = (path: string) => {
+    if (!path.startsWith(NETWORK_SIMULATION_PATH)) return false
+    const leaf = path.slice(NETWORK_SIMULATION_PATH.length) as keyof NetworkSimulationConfig
+    return web?.network_simulation?.[leaf] !== undefined || Boolean(overridden?.(path))
+  }
 
   const contentChecks = web?.content_checks ?? []
   const profiles = web?.network_profiles ?? []
@@ -381,7 +406,7 @@ export default function WebHttpTab({ web, inheritedWeb, setWeb, overridden, rese
         onCopy={() => patchWeb({ network_profiles: structuredClone(inheritedProfiles) })}
         onReset={reset('network_profiles', () => patchWeb({ network_profiles: undefined }))}
       />
-      <NetworkProfileRows profiles={profiles} addFrom={baseProfiles} inherited={web?.network_simulation ?? inheritedWeb?.network_simulation} inheritedFromThisLayer={web?.network_simulation !== undefined} onChange={next => patchWeb({ network_profiles: next })} />
+      <NetworkProfileRows profiles={profiles} addFrom={baseProfiles} inherited={profileBaseSimulation(web?.network_simulation, inheritedWeb?.network_simulation, simulationLeafStated)} statedByThisLayer={simulationLeafStated} onChange={next => patchWeb({ network_profiles: next })} />
 
       <div className="scenario-assignment-header">
         <div><h4>Data formatting</h4></div>
