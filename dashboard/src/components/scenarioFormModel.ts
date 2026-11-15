@@ -122,21 +122,25 @@ export interface MergeCloneResult {
  * one the server restores its masked credentials from; with none, the row at
  * its position is used without its masked credentials, so a group never
  * carries one source group's settings with another's credentials. Parameter
- * overrides apply only where the script is the same.
+ * overrides come from the same source group, or from the one at its position
+ * when that has the same script; a source group's overrides that no group
+ * took are reported under the group the author kept at its position.
  */
 
 export function mergeCloneWithScriptSelections(current: ScenarioFormState, cloned: ScenarioFormState): MergeCloneResult {
-  const droppedOverrideGroups: string[] = []
   const credentialsCleared: string[] = []
+  const appliedOverrideSources = new Set<ScenarioFormGroup>()
   const groups = cloned.groups.map((clonedGroup, index) => {
     const authoredGroup = current.groups[index]
-    if (!authoredGroup?.script_id) return clonedGroup
-    const sameScript = authoredGroup.script_id === clonedGroup.script_id
-    if (!sameScript && hasParameterOverrides(clonedGroup.parameterOverrides)) {
-      droppedOverrideGroups.push(authoredGroup.name || clonedGroup.name || `Group ${index + 1}`)
+    if (!authoredGroup?.script_id) {
+      appliedOverrideSources.add(clonedGroup)
+      return clonedGroup
     }
-    const parameterOverrides = sameScript && hasParameterOverrides(clonedGroup.parameterOverrides)
-      ? clonedGroup.parameterOverrides
+    const sameGroup = cloned.groups.find(group => group.script_id === authoredGroup.script_id && group.name === authoredGroup.name)
+    const overrideSource = sameGroup ?? (clonedGroup.script_id === authoredGroup.script_id ? clonedGroup : undefined)
+    if (overrideSource) appliedOverrideSources.add(overrideSource)
+    const parameterOverrides = overrideSource && hasParameterOverrides(overrideSource.parameterOverrides)
+      ? overrideSource.parameterOverrides
       : (hasParameterOverrides(authoredGroup.parameterOverrides) ? authoredGroup.parameterOverrides : undefined)
     const parameterOverridesScriptId = parameterOverrides
       ? (authoredGroup.parameterOverridesScriptId || authoredGroup.script_id)
@@ -152,7 +156,6 @@ export function mergeCloneWithScriptSelections(current: ScenarioFormState, clone
       role: authoredGroup.role,
       ...(parameterOverrides ? { parameterOverrides, ...(parameterOverridesScriptId ? { parameterOverridesScriptId } : {}) } : {}),
     }
-    const sameGroup = cloned.groups.find(group => group.script_id === authoredGroup.script_id && group.name === authoredGroup.name)
     if (sameGroup) {
       return { ...merged, runtimeSettings: sameGroup.runtimeSettings ? structuredClone(sameGroup.runtimeSettings) : undefined }
     }
@@ -160,6 +163,11 @@ export function mergeCloneWithScriptSelections(current: ScenarioFormState, clone
     if (cleared) credentialsCleared.push(group.name || `Group ${index + 1}`)
     return group
   })
+  const droppedOverrideGroups = cloned.groups.flatMap((clonedGroup, index) => (
+    !appliedOverrideSources.has(clonedGroup) && hasParameterOverrides(clonedGroup.parameterOverrides)
+      ? [current.groups[index]?.name || clonedGroup.name || `Group ${index + 1}`]
+      : []
+  ))
   for (const authoredGroup of current.groups.slice(cloned.groups.length)) {
     if (authoredGroup.script_id) groups.push(authoredGroup)
   }

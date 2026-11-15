@@ -522,31 +522,90 @@ func (tr *TestRunner) auditRuntimeOverrideSecretRetirement(projectID, name, reso
 // source as it is now.
 var errScenarioCopyCredentialRetired = fmt.Errorf("%w: a credential of the source scenario was changed while it was being copied; reload the source and copy it again", errScenarioConcurrentChange)
 
-// missingScenarioCopyRuntimeSecrets returns the controller-reserved names a
-// committed scenario copy holds, other than the ones its own save provisioned
-// (provisioned), that the governed store no longer has. A provider error is
-// not a missing value. The caller must not hold tr.mu.
-func (tr *TestRunner) missingScenarioCopyRuntimeSecrets(projectID string, provisioned map[string]string, rows ...any) []string {
+// scenarioCopyRuntimeSecretNames returns the controller-reserved names a
+// scenario copy holds, other than the ones its own save provisioned
+// (provisioned), and the governed store that keeps their values, or a nil
+// store when nothing can be retired under the copy.
+func (tr *TestRunner) scenarioCopyRuntimeSecretNames(provisioned map[string]string, rows ...any) (secretstore.Store, []string) {
 	store := tr.projectSecretStore
 	if store == nil || !secretstore.SupportsCreatedValueRollback(store) {
 		// Without retirement nothing is deleted under a copy.
-		return nil
+		return nil, nil
 	}
 	names := map[string]struct{}{}
 	if err := reservedRuntimeSecretNamesIn(names, rows...); err != nil {
+		return nil, nil
+	}
+	held := make([]string, 0, len(names))
+	for name := range names {
+		if _, own := provisioned[name]; !own {
+			held = append(held, name)
+		}
+	}
+	sort.Strings(held)
+	return store, held
+}
+
+// resolvingScenarioCopyRuntimeSecrets returns the reserved names a scenario
+// copy restored from its source (every reserved name it holds other than the
+// ones it provisions) that the governed store has a value for before the
+// copy commits. A reference the source already held with no value (a
+// repaired legacy placeholder, a value an operator deleted) is not one: the
+// copy keeps it, as the source does. A provider error counts as resolving,
+// so the check after the commit decides. The caller must not hold tr.mu.
+func (tr *TestRunner) resolvingScenarioCopyRuntimeSecrets(projectID string, provisioned map[string]string, rows ...any) map[string]struct{} {
+	store, names := tr.scenarioCopyRuntimeSecretNames(provisioned, rows...)
+	if store == nil || len(names) == 0 {
+		return nil
+	}
+	ctx, cancel := context.WithTimeout(context.Background(), runtimeOverrideSecretProviderTimeout)
+	defer cancel()
+	resolved := map[string]struct{}{}
+	for _, name := range names {
+		if _, _, err := store.Get(ctx, normalizeProjectID(projectID), name); !errors.Is(err, secretstore.ErrNotFound) {
+			resolved[name] = struct{}{}
+		}
+	}
+	return resolved
+}
+
+// missingScenarioCopyRuntimeSecrets returns the controller-reserved names a
+// committed scenario copy holds, other than the ones its own save provisioned
+// (provisioned), that the governed store no longer has and that were retired
+// while the copy was saved: the value resolved before the commit
+// (resolvedBefore), or the source no longer holds the reference
+// (sourceHolds reports false: its credential was replaced or the source
+// deleted between the copy's read of it and that check). A reference the
+// source still holds with no value is kept, as the source keeps it. A
+// provider error is not a missing value. The caller must not hold tr.mu.
+func (tr *TestRunner) missingScenarioCopyRuntimeSecrets(projectID string, provisioned map[string]string, resolvedBefore map[string]struct{}, sourceHolds func() (map[string]struct{}, error), rows ...any) []string {
+	store, names := tr.scenarioCopyRuntimeSecretNames(provisioned, rows...)
+	if store == nil || len(names) == 0 {
 		return nil
 	}
 	ctx, cancel := context.WithTimeout(context.Background(), runtimeOverrideSecretProviderTimeout)
 	defer cancel()
 	var missing []string
-	for name := range names {
-		if _, own := provisioned[name]; own {
+	var held map[string]struct{}
+	heldRead := false
+	for _, name := range names {
+		if _, _, err := store.Get(ctx, normalizeProjectID(projectID), name); !errors.Is(err, secretstore.ErrNotFound) {
 			continue
 		}
-		if _, _, err := store.Get(ctx, normalizeProjectID(projectID), name); errors.Is(err, secretstore.ErrNotFound) {
-			missing = append(missing, name)
+		if _, resolved := resolvedBefore[name]; !resolved {
+			if !heldRead {
+				heldRead = true
+				var err error
+				if held, err = sourceHolds(); err != nil {
+					// Unknown: the source cannot vouch for the reference.
+					held = nil
+				}
+			}
+			if _, still := held[name]; still {
+				continue
+			}
 		}
+		missing = append(missing, name)
 	}
-	sort.Strings(missing)
 	return missing
 }

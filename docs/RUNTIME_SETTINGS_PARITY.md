@@ -158,7 +158,8 @@ Rules:
   import and remote pull that share it) refuses such a scenario item instead
   of writing a value for it: the import answers 409 with a conflict naming
   the item and the row (`groups[0].runtime_settings: override_fields lists
-  ...`), and nothing is stored for that item. Other listed paths with no value
+  ...`), and the whole import is rolled back, so nothing in the bundle (its
+  scripts, data pools and other scenarios included) is stored. Other listed paths with no value
   clear to an engine default, but an env template has none, so a missing
   entry is far more often a forgotten value. Send `""` to clear it on
   purpose. A row stored before this rule still runs (the run blanks the
@@ -217,7 +218,19 @@ Execution plan entries accept only `{{secret.NAME}}` references at credential
 places. A scenario or group save, run create or revision, or Command Center
 group edit that echoes a `[REDACTED]` value read back from a masked row keeps
 the credential saved at that place, and refuses it when nothing is saved there
-(the group, its script or the key changed, or the row was copied). Execution
+(the group, its script or the key changed, or the row was copied into a new
+scenario that does not name its source). A scenario create
+(`POST /api/v1/scenarios`) that names the scenario it copies in
+`source_scenario_id` restores each echoed `[REDACTED]` value from the source's
+row of the same group (same script and name) or its scenario-wide row, so the
+copy keeps the source's stored credentials; a masked value the source has no
+credential for at that place is refused. The source and every script of the
+copy must be in the same project; the field is ignored on an update and never
+stored. If a credential the copy restores is retired while the copy is saved
+(another controller replaced it or deleted the source), the copy is refused
+with a 409 conflict and is not stored: copy it again from the source as it is
+now. A reference the source already holds with no stored value is copied as
+it is, and runs of either fail closed until it is entered again. Execution
 plan entry rows and runs apexctl creates refuse a `[REDACTED]` value: they have
 no saved credential to keep. Every write refuses a reserved
 `{{secret.APEX_RUNTIME_OVERRIDE_*}}` reference.

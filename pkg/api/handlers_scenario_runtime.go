@@ -597,7 +597,7 @@ func keepTargetRunLogicActions(next, prior *RuntimeSettingsOverride) *RuntimeSet
 		}
 	}
 	next.RunLogic = runLogic
-	kept, _ := overrideFieldsWithoutPaths(next, fields, drop)
+	kept, _, _ := overrideFieldsWithoutPaths(next, fields, drop)
 	for _, path := range keep {
 		if !overrideFieldsCoverPath(kept, path) {
 			kept = append(kept, path)

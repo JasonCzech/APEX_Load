@@ -117,6 +117,13 @@ export const AUTO_TRANSACTIONS_OPTIONS: readonly OverrideOption[] = [
   { value: 'per_iteration', label: 'Per iteration' },
 ]
 
+/** Action block scheduling preserved from an import (it does not change execution order). */
+export const BLOCK_SCHEDULING_OPTIONS: readonly OverrideOption[] = [
+  { value: 'sequential', label: 'Sequential' },
+  { value: 'random', label: 'Random' },
+  { value: 'percentage', label: 'Percentage' },
+]
+
 export const WORKLOAD_MODEL_OPTIONS: readonly OverrideOption[] = [
   { value: 'closed', label: 'Closed' },
   { value: 'open', label: 'Open' },
@@ -221,6 +228,7 @@ export const SCENARIO_OVERRIDE_SELECT_OPTIONS: Readonly<Record<string, readonly 
   'config.log.level': LOG_LEVEL_OPTIONS,
   'config.run_logic.auto_transactions': AUTO_TRANSACTIONS_OPTIONS,
   'config.run_logic.workload_model': WORKLOAD_MODEL_OPTIONS,
+  'config.run_logic.block_scheduling': BLOCK_SCHEDULING_OPTIONS,
   'config.browser.device_profile': BROWSER_DEVICE_PROFILE_OPTIONS,
   'config.browser.orientation': BROWSER_ORIENTATION_OPTIONS,
   'config.browser.engine': BROWSER_ENGINE_OPTIONS,

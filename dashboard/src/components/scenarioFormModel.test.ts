@@ -530,6 +530,30 @@ describe('Copy from scenario keeping my scripts', () => {
     expect(credentialsCleared).toEqual(['Checkout'])
   })
 
+  it('gives each group the parameter overrides of the source group with its script and name, wherever it sits', () => {
+    const withOverrides = () => {
+      const form = cloned()
+      form.groups[0] = { ...form.groups[0], parameterOverrides: { user: { values: ['login-user'] } }, parameterOverridesScriptId: 'script-l' }
+      form.groups[1] = { ...form.groups[1], parameterOverrides: { term: { values: ['search-term'] } }, parameterOverridesScriptId: 'script-r' }
+      return form
+    }
+    const { form, droppedOverrideGroups, credentialsCleared } = mergeCloneWithScriptSelections(authored([{ name: 'Search', script_id: 'script-r' }, { name: 'Login', script_id: 'script-l' }]), withOverrides())
+    expect(form.groups[0].parameterOverrides).toEqual({ term: { values: ['search-term'] } })
+    expect(form.groups[1].parameterOverrides).toEqual({ user: { values: ['login-user'] } })
+    expect(row(form, 0)?.base_url).toBe('https://search.example.test')
+    expect(row(form, 1)?.base_url).toBe('https://login.example.test')
+    expect(droppedOverrideGroups).toEqual([])
+    expect(credentialsCleared).toEqual([])
+
+    // A renamed group falls back to the source group at its position only
+    // when it kept that group's script; the Login overrides no group took
+    // are reported under the group kept there.
+    const renamed = mergeCloneWithScriptSelections(authored([{ name: 'Checkout', script_id: 'script-c' }, { name: 'Search 2', script_id: 'script-r' }]), withOverrides())
+    expect(renamed.form.groups[0].parameterOverrides).toBeUndefined()
+    expect(renamed.form.groups[1].parameterOverrides).toEqual({ term: { values: ['search-term'] } })
+    expect(renamed.droppedOverrideGroups).toEqual(['Checkout'])
+  })
+
   it('keeps a source group the author left without a script as it was', () => {
     const { form, credentialsCleared } = mergeCloneWithScriptSelections(authored([{ name: 'Group 1', script_id: '' }]), cloned())
     expect(form.groups[0].name).toBe('Login')

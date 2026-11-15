@@ -646,6 +646,38 @@ func TestLibraryImportKeepsWholeSectionResetsAroundADroppedCredential(t *testing
 	}
 }
 
+// A whole-section (v1) row whose masked credential header cannot be restored
+// keeps its header map listed whole: the source's runs replaced the script's
+// headers with the row's, so the script's other headers stay reset, and the
+// script's own value for the dropped header does not apply either.
+func TestLibraryImportKeepsAWholeHeaderMapAroundADroppedCredentialHeader(t *testing.T) {
+	row := &RuntimeSettingsOverride{HTTP: &dsl.HTTPConfig{
+		DefaultHeaders:   map[string]string{"Authorization": scrub.Redacted, "X-Env": "prod"},
+		RequestTimeoutMs: 4500,
+	}}
+	req := CreateScenarioRequest{Groups: []CreateGroupEntry{{Name: "A", ScriptID: "s", RuntimeSettings: row}}}
+	notes := dropUnresolvedRuntimeSentinels(&req, nil)
+	if len(notes) != 1 || !strings.Contains(notes[0], "http.default_headers.Authorization") || !strings.Contains(notes[0], "http.default_headers still replaces the script's whole map") {
+		t.Fatalf("notes = %q, want the dropped header named and the whole map said to still apply", notes)
+	}
+	got := req.Groups[0].RuntimeSettings
+	if !slices.Contains(got.OverrideFields, "http.default_headers") || slices.Contains(got.OverrideFields, "http.default_headers.X-Env") {
+		t.Fatalf("override_fields = %v, want the header map listed whole", got.OverrideFields)
+	}
+	script := &dsl.Script{Protocol: "http", Config: dsl.ScriptConfig{HTTP: dsl.HTTPConfig{
+		DefaultHeaders: map[string]string{"X-Debug": "1", "Authorization": "Bearer own"},
+	}}}
+	if err := applyRuntimeOverrides(script, got); err != nil {
+		t.Fatalf("apply: %v", err)
+	}
+	if headers := script.Config.HTTP.DefaultHeaders; len(headers) != 1 || headers["X-Env"] != "prod" {
+		t.Fatalf("default headers = %v, want only the row's X-Env (the script's other headers still reset)", headers)
+	}
+	if script.Config.HTTP.RequestTimeoutMs != 4500 {
+		t.Fatalf("request_timeout_ms = %d, want the row's other setting kept", script.Config.HTTP.RequestTimeoutMs)
+	}
+}
+
 func sortedStringsCopy(values []string) []string {
 	out := slices.Clone(values)
 	slices.Sort(out)

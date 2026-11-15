@@ -178,9 +178,12 @@ func TestLibraryImportRefusesAListedEnvKeyWithoutAValue(t *testing.T) {
 				t.Fatal(err)
 			}
 			listed := &RuntimeSettingsOverride{OverrideFields: []string{"env.REGION"}}
-			found := false
+			found, scriptItems := false, 0
 			for index := range bundle.Items {
 				item := &bundle.Items[index]
+				if item.Script != nil {
+					scriptItems++
+				}
 				if item.Scenario == nil {
 					continue
 				}
@@ -192,8 +195,8 @@ func TestLibraryImportRefusesAListedEnvKeyWithoutAValue(t *testing.T) {
 				}
 				item.ContentHash = hashCanonical(item.Scenario.Request)
 			}
-			if !found {
-				t.Fatalf("bundle has no scenario item: %s", exportResp.Body.String())
+			if !found || scriptItems == 0 {
+				t.Fatalf("bundle has no scenario item or no script item beside it: %s", exportResp.Body.String())
 			}
 			target, targetStore := newRuntimeOverrideTestServer(t)
 			if err := targetStore.SaveProject(&storage.Project{ID: "project-local", Name: "Local", CreatedAt: time.Now().UTC(), UpdatedAt: time.Now().UTC()}); err != nil {
@@ -206,6 +209,11 @@ func TestLibraryImportRefusesAListedEnvKeyWithoutAValue(t *testing.T) {
 			}
 			if scenarios := target.runner.ListScenariosFiltered("project-local"); len(scenarios) != 0 {
 				t.Fatalf("refused import stored scenarios %+v", scenarios)
+			}
+			// The refusal rolls back the whole import: the bundle's script
+			// beside the refused scenario is not stored either.
+			if scripts := target.runner.ListScriptsFiltered("project-local", nil); len(scripts) != 0 {
+				t.Fatalf("refused import stored scripts %+v, want nothing in the bundle stored", scripts)
 			}
 		})
 	}
