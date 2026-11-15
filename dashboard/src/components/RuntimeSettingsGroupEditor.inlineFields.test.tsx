@@ -217,17 +217,17 @@ describe('RuntimeSettingsGroupEditor erase and whole numbers', () => {
     mount({ group: { name: 'G', scriptId: 's1', protocol: 'http', scriptConfig: { base_url: '', http: { cache_excluded_mime_types: ['image/png'] } } } })
     const path = 'http.cache_excluded_mime_types'
     const textarea = () => fieldFor(path).querySelector('textarea') as HTMLTextAreaElement
-    expect(textarea().placeholder).toBe('image/png')
+    expect(textarea().placeholder).toBe('Inherit (image/png)')
     setInput(textarea(), 'text/css')
     expect(payload()?.http?.cache_excluded_mime_types).toEqual(['text/css'])
     setInput(textarea(), '')
     expect(listed()).not.toContain(path)
-    expect(textarea().placeholder).toBe('image/png')
+    expect(textarea().placeholder).toBe('Inherit (image/png)')
     // Running with no exclusions is its own action, shown as an override.
     click(Array.from(fieldFor(path).querySelectorAll('button')).find(button => button.textContent === 'Override with no value')!)
     expect(listed()).toContain(path)
     expect(badgeText(path)).toBe('Group override')
-    expect(textarea().placeholder).toBe('No MIME types (overrides inherited)')
+    expect(textarea().placeholder).toBe('No entries (overrides inherited)')
   })
 })
 
@@ -303,7 +303,7 @@ describe('RuntimeSettingsGroupEditor controls sweep', () => {
       openRuntimeView(container, groupId)
       for (const control of Array.from(container.querySelectorAll<HTMLElement>('input, select, textarea'))) {
         // The rail's group search is navigation, not a setting.
-        if (control.closest('.runtime-override-field') || control.getAttribute('aria-label') === 'Search runtime settings groups') continue
+        if (control.closest('.runtime-override-field') || control.getAttribute('aria-label') === 'Search runtime settings') continue
         stray.add(`${groupId}: ${(control.closest('label')?.querySelector('span')?.textContent || control.getAttribute('aria-label') || '').trim()}`)
       }
     }

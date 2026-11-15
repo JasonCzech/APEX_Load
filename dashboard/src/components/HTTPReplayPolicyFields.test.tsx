@@ -71,13 +71,13 @@ it('keeps an emptied MIME list empty in the script editor, and offers an explici
   expect(onChange).toHaveBeenLastCalledWith({ cache_excluded_mime_types: [] })
   // An override layer inheriting a list: the explicit empty is its own action.
   act(() => root.render(<HTTPReplayPolicyFields section="session" inherited={{ cache_excluded_mime_types: ['image/png'] }} onChange={onChange} />))
-  expect(textarea('Do not cache MIME types').placeholder).toBe('image/png')
+  expect(textarea('Do not cache MIME types').placeholder).toBe('Inherit (image/png)')
   const clear = [...container.querySelectorAll('button')].find(button => button.textContent === 'Override with no value')!
   act(() => clear.dispatchEvent(new MouseEvent('click', { bubbles: true })))
   expect(onChange).toHaveBeenLastCalledWith({ cache_excluded_mime_types: [] })
   // Overridden with no value: the placeholder says so instead of showing the inherited list.
   act(() => root.render(<HTTPReplayPolicyFields section="session" value={{ cache_excluded_mime_types: [] }} inherited={{ cache_excluded_mime_types: ['image/png'] }} onChange={onChange} />))
-  expect(textarea('Do not cache MIME types').placeholder).toBe('No MIME types (overrides inherited)')
+  expect(textarea('Do not cache MIME types').placeholder).toBe('No entries (overrides inherited)')
  } finally { act(() => root.unmount()); container.remove() }
 })
 

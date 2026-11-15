@@ -687,7 +687,7 @@ describe('RuntimeSettingsGroupEditor provenance and reset', () => {
       applicableProtocols: ['http'],
     })
     clickTab('Target & identity')
-    expect(badgeText('base_url')).toBe('Script value')
+    expect(badgeText('base_url')).toBe('Script or engine default')
     setInput(control<HTMLInputElement>('Base URL', 'input'), 'https://staging.example.com')
     expect(badgeText('base_url')).toBe('Test override')
   })
@@ -1591,7 +1591,7 @@ describe('RuntimeSettingsGroupEditor inherited values with no single script', ()
     mount({ group: { ...HTTP_GROUP, scriptConfig: { base_url: '', pacing: { type: 'fixed_delay', delay_ms: 2500 } } } })
     clickTab('Iteration Pacing')
     setSelect(control<HTMLSelectElement>('Pacing mode', 'select'), 'fixed_delay')
-    expect(fieldFor('pacing.delay_ms').querySelector('input')!.placeholder).toBe('Inherit (2.5)')
+    expect(fieldFor('pacing.delay_ms').querySelector('input')!.placeholder).toBe('Inherit (2500)')
   })
 
   it('names the Summary reset the way the field resets are named', () => {

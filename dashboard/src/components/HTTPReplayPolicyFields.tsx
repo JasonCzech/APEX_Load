@@ -2,7 +2,7 @@ import type { ReactNode } from 'react'
 
 import type { HTTPConfig } from '../types/scripts'
 import { IP_VERSION_OPTIONS } from './runtime-settings/scenarioOverrideOptions'
-import { inheritLabel, parseIntegerInput } from './runtimeFieldParsers'
+import { inheritLabel, inheritedPlaceholder, parseIntegerInput } from './runtimeFieldParsers'
 import { runtimeConfigField } from '../types/generated/runtimeConfigCatalog'
 import { ScriptValueInheritText } from './runtime-settings/inheritedScriptValue'
 import { useInheritedScriptValueAt, useInheritsUnknownScriptValue } from './runtime-settings/inheritedScriptValueState'
@@ -51,9 +51,13 @@ function replayPolicyFields({ value = {}, inherited, onChange, section, renderFi
     const own = value[key]
     const inheritedList = inherited?.[key] ?? []
     const clearedHere = inherited !== undefined && Array.isArray(own) && own.length === 0
-    const placeholder = clearedHere
-      ? 'No MIME types (overrides inherited)'
-      : inheritedList.join('\n') || 'One exact MIME type per line'
+    // An override layer says what it inherits (the example moves to the hint); the
+    // script editor, with no layer below, keeps the example.
+    const placeholder = inherited === undefined
+      ? 'One exact MIME type per line'
+      : clearedHere
+        ? 'No entries (overrides inherited)'
+        : inheritedPlaceholder(inheritedList.join(', '))
     return wrap(key, label, (
       <label key={key} data-inherit-path={`http.${key}`}><span>{label}</span><textarea className="settings-input" rows={3} value={own?.join('\n') ?? ''}
         placeholder={placeholder}
@@ -61,6 +65,7 @@ function replayPolicyFields({ value = {}, inherited, onChange, section, renderFi
           const entries = event.target.value.split('\n').map(item => item.trim()).filter(Boolean)
           onChange({ [key]: entries.length === 0 && inherited !== undefined ? undefined : entries })
         }} />
+        {inherited !== undefined && <small className="form-hint">One exact MIME type per line.</small>}
         {inherited !== undefined && own === undefined && inheritedList.length > 0 && (
           <button type="button" className="link-button runtime-override-secret-clear" onClick={() => onChange({ [key]: [] })}>
             Override with no value

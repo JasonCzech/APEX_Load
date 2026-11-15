@@ -47,7 +47,7 @@ describe('HTTPQUICSettingsFields', () => {
   it('says an empty override field inherits, with the value it resolves to', () => {
     act(() => root.render(<HTTPQUICSettingsFields overrideLayer onChange={vi.fn()} />))
     expect(input('Max idle timeout (ms)').placeholder).toBe('Inherit (30,000)')
-    expect((input('Alt-Svc cache') as unknown as HTMLSelectElement).options[0].textContent).toBe('Inherit (Per virtual user)')
+    expect((input('Alt-Svc cache') as unknown as HTMLSelectElement).options[0].textContent).toBe('Inherit (Per VUser)')
     const hint = container.querySelector('.form-hint')?.textContent ?? ''
     expect(hint).not.toContain('take the default')
     expect(hint).toContain('Empty fields inherit the value shown.')

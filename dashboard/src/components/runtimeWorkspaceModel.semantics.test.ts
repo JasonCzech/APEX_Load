@@ -20,8 +20,8 @@ describe('runtimeTimingIssues runtime semantics', () => {
 
   it('labels an empty think-time type as no delay, since the engine samples nothing for it', () => {
     expect(effectiveThinkTimeLabel(config({ think_time: { type: '', mean_ms: 3000 } }))).toBe('No think-time delay')
-    expect(effectiveThinkTimeLabel(config({ think_time: { type: 'Uniform', min_ms: 1000, max_ms: 2000 } }))).toBe('1–2 seconds × 1')
-    expect(effectiveThinkTimeLabel(config({ think_time: { type: '', distribution: 'exponential', mean_ms: 3000 } }))).toBe('exponential 3 seconds × 1')
+    expect(effectiveThinkTimeLabel(config({ think_time: { type: 'Uniform', min_ms: 1000, max_ms: 2000 } }))).toBe('Uniform · 1000–2000 ms (1–2 s) × 1')
+    expect(effectiveThinkTimeLabel(config({ think_time: { type: '', distribution: 'exponential', mean_ms: 3000 } }))).toBe('Exponential · 3000 ms (3 s) × 1')
   })
 
   it('rejects an exponential minimum above max_ms, matching DSL validation (not the 4x engine cap)', () => {

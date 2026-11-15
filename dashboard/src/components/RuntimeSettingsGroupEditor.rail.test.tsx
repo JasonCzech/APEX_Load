@@ -76,7 +76,7 @@ describe('RuntimeSettingsGroupEditor canonical rail', () => {
     expect(legend()).toEqual(['Test override', 'Engine default'])
 
     mount({ groups: [{ name: 'Scenario defaults', scriptId: 'scenario' }], applicableProtocols: ['http'], overrideLabel: 'Scenario default' })
-    expect(legend()).toEqual(['Scenario default', 'Script value'])
+    expect(legend()).toEqual(['Scenario default', 'Script or engine default'])
     expect(legend()).not.toContain('Session override')
 
     mount({ groups: [{ name: 'Entry overrides', scriptId: 'plan-entry-overrides' }], applicableProtocols: ALL_RUNTIME_SECTION_PROTOCOLS, overrideLabel: 'Entry override', scenarioDefault: { log_level: 'standard' } })

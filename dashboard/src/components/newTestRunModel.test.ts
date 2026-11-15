@@ -1209,7 +1209,7 @@ describe('run-launch overlays on partial (override_fields) rows', () => {
       const scenario = scenarioFixture()
       scenario.runtime_settings = {
         pacing: { type: 'fixed_delay', delay_ms: 100 },
-        think_time: { type: 'random', mean_ms: 200 },
+        think_time: { type: 'gaussian', mean_ms: 200 },
       }
       scenario.scripts = [{ ...scenario.scripts[0], runtime_settings: undefined }]
       return scenario
@@ -1225,11 +1225,11 @@ describe('run-launch overlays on partial (override_fields) rows', () => {
       const group = { ...scenario.scripts[0], runtime_settings: leafGroupRow }
       scenario.scripts = [group]
       const runDefaults = buildEmptyRunDefaultOverrides()
-      const wholeGroup = { ...group, runtime_settings: { pacing: { type: 'fixed_delay', delay_ms: 500 }, think_time: { type: 'random', mean_ms: 800 } } as RuntimeSettingsOverride }
+      const wholeGroup = { ...group, runtime_settings: { pacing: { type: 'fixed_delay', delay_ms: 500 }, think_time: { type: 'gaussian', mean_ms: 800 } } as RuntimeSettingsOverride }
       const table = buildGroupRuntimeTableValues(group, scenario, runDefaults)
       expect(table.pacing).toBe(buildGroupRuntimeTableValues(wholeGroup, scenario, runDefaults).pacing)
       expect(table.pacing).not.toBe('Script timing')
-      expect(table.thinkTime).toBe('Random · 800 ms')
+      expect(table.thinkTime).toBe('Gaussian · 800 ms')
 
       const draft = buildGroupEditDraft(group, scenario, runDefaults)
       expect(draft.pacingType).toBe('fixed_delay')
@@ -1248,7 +1248,7 @@ describe('run-launch overlays on partial (override_fields) rows', () => {
         runtime_settings: buildPartialGroupRunRuntimeOverride(group.runtime_settings, undefined, [{ path: 'log.level', value: 'debug' }]),
       }
       const table = buildGroupRuntimeTableValues(group, scenario, runDefaults, override)
-      expect(table.thinkTime).toBe('Random · 800 ms')
+      expect(table.thinkTime).toBe('Gaussian · 800 ms')
       expect(table.logLevel).not.toBe('Standard')
       expect(buildGroupEditDraft(group, scenario, runDefaults, override).pacingType).toBe('fixed_delay')
     })
@@ -1258,16 +1258,18 @@ describe('run-launch overlays on partial (override_fields) rows', () => {
       const group = { ...scenario.scripts[0], runtime_settings: { think_time: { mean_ms: 800 } } as RuntimeSettingsOverride }
       scenario.scripts = [group]
       const runDefaults = buildEmptyRunDefaultOverrides()
-      expect(buildGroupRuntimeTableValues(group, scenario, runDefaults).thinkTime).toBe('Fixed · 800 ms')
+      // The v1 section replaces the scenario's whole think_time, type included: with no type
+      // the engine samples no delay.
+      expect(buildGroupRuntimeTableValues(group, scenario, runDefaults).thinkTime).toBe('None')
     })
 
     it('writes group pacing and think time in one unit format, with option labels and a readable hint', () => {
       const scenario = typedTimingScenario()
-      const group = { ...scenario.scripts[0], runtime_settings: { pacing: { type: 'fixed_delay', delay_ms: 5000 }, think_time: { type: 'random', mean_ms: 3000 } } as RuntimeSettingsOverride }
+      const group = { ...scenario.scripts[0], runtime_settings: { pacing: { type: 'fixed_delay', delay_ms: 5000 }, think_time: { type: 'gaussian', mean_ms: 3000 } } as RuntimeSettingsOverride }
       scenario.scripts = [group]
       const table = buildGroupRuntimeTableValues(group, scenario, buildEmptyRunDefaultOverrides())
       expect(table.pacing).toBe('Fixed delay · 5000 ms (5 s)')
-      expect(table.thinkTime).toBe('Random · 3000 ms (3 s)')
+      expect(table.thinkTime).toBe('Gaussian · 3000 ms (3 s)')
 
       const partial = { ...group, runtime_settings: { think_time: { mean_ms: 3000 }, override_fields: ['think_time.mean_ms'] } as PartialRow as RuntimeSettingsOverride }
       scenario.scripts = [partial]
@@ -1281,7 +1283,7 @@ describe('run-launch overlays on partial (override_fields) rows', () => {
       scenario.runtime_settings = {
         // The type is not listed, so the backend never applies it: the script's type runs.
         pacing: { type: 'tps', delay_ms: 500 },
-        think_time: { type: 'random', mean_ms: 800 },
+        think_time: { type: 'gaussian', mean_ms: 800 },
         override_fields: ['pacing.delay_ms', 'think_time.mean_ms'],
       } as PartialRow as RuntimeSettingsOverride
       const runDefaults = buildEmptyRunDefaultOverrides()
@@ -1330,7 +1332,7 @@ describe('empty v1 sections keep whole-section semantics', () => {
 
   it('shows an empty v1 think_time or pacing as the zero value, not the layer below', () => {
     const scenario = scenarioFixture()
-    scenario.runtime_settings = { think_time: { type: 'random', mean_ms: 100 }, pacing: { type: 'fixed_delay', delay_ms: 100 } }
+    scenario.runtime_settings = { think_time: { type: 'gaussian', mean_ms: 100 }, pacing: { type: 'fixed_delay', delay_ms: 100 } }
     const runDefaults = { runtime_settings: {} }
     const inherited = buildGroupRuntimeTableValues(scenario.scripts[0], scenario, runDefaults)
     const group = { ...scenario.scripts[0], runtime_settings: { think_time: {}, pacing: {} } as RuntimeSettingsOverride }
