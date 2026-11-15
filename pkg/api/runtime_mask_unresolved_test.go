@@ -1,6 +1,8 @@
 package api
 
 import (
+	"encoding/json"
+	"net/http"
 	"reflect"
 	"slices"
 	"strings"
@@ -655,5 +657,59 @@ func TestLibraryImportNamesTheWholeListDroppedWithAMaskedEntry(t *testing.T) {
 	notes := dropUnresolvedRuntimeSentinels(&req, nil)
 	if len(notes) != 2 || !strings.Contains(notes[0], "whole list browser.client_certificates") || !strings.Contains(notes[1], "whole list java_vuser.additional_vm_parameters") {
 		t.Fatalf("notes = %q, want each dropped list named", notes)
+	}
+}
+
+// A scenario copy echoes its source's masked rows; a Kafka broker list whose
+// broker carries credentials reads back masked, and the create handler's
+// request identity must not refuse that unchanged echo before the copy
+// restores it from its source.
+func TestScenarioCopyThroughTheAPIKeepsAMaskedKafkaCredentialBroker(t *testing.T) {
+	server, _ := newRuntimeOverrideTestServer(t)
+	server.runner.StoreScript(kafkaScriptForProtocolApply("kafka-a"))
+	row := &RuntimeSettingsOverride{Kafka: &dsl.KafkaConfig{Mock: true, Topic: "orders", Brokers: []string{"k1.example.test:9092", "u:broker-secret@k2.example.test:9092"}}}
+	source, err := server.runner.StoreScenario(CreateScenarioRequest{
+		Name: "Source", Duration: "1m", ScenarioMode: "vuser_driven",
+		Groups: []CreateGroupEntry{{Name: "A", ScriptID: "kafka-a", VUsers: 1, RuntimeSettings: row}},
+	})
+	if err != nil {
+		t.Fatalf("StoreScenario source: %v", err)
+	}
+	echo := editorEchoGroups(t, server, source.ID)
+	if brokers := echo[0].RuntimeSettings.Kafka.Brokers; len(brokers) != 2 || !maskedRuntimeBroker(brokers[1]) {
+		t.Fatalf("masked read brokers = %v, want the credential broker masked", brokers)
+	}
+	encoded, err := json.Marshal(CreateScenarioRequest{
+		Name: "Source (copy)", Duration: "1m", ScenarioMode: "vuser_driven",
+		Groups: echo, SourceScenarioID: source.ID,
+	})
+	if err != nil {
+		t.Fatal(err)
+	}
+	var body map[string]any
+	if err := json.Unmarshal(encoded, &body); err != nil {
+		t.Fatal(err)
+	}
+	rec := serveStrictRuntimeRoute(t, server, strictRuntimeRouteCase{method: http.MethodPost, path: "/api/v1/scenarios", body: body})
+	if rec.Code != http.StatusCreated {
+		t.Fatalf("POST /scenarios copy with a masked credential broker = %d %s, want 201", rec.Code, rec.Body.String())
+	}
+	var created StoredScenario
+	if err := json.Unmarshal(rec.Body.Bytes(), &created); err != nil || created.ID == "" {
+		t.Fatalf("decode created scenario: %v %s", err, rec.Body.String())
+	}
+	want := server.runner.scenarios[source.ID].Scripts[0].RuntimeSettings.Kafka.Brokers
+	got := server.runner.scenarios[created.ID].Scripts[0].RuntimeSettings.Kafka.Brokers
+	if !reflect.DeepEqual(got, want) {
+		t.Fatalf("copied brokers = %v, want the source's stored brokers %v", got, want)
+	}
+
+	// A run of the scenario echoing the masked rows, as run-only editors
+	// send them, is not refused before the run restores them either.
+	run := serveStrictRuntimeRoute(t, server, strictRuntimeRouteCase{method: http.MethodPost, path: "/api/v1/tests", body: map[string]any{
+		"scenario_id": source.ID, "groups": body["groups"],
+	}})
+	if strings.Contains(run.Body.String(), "the broker list changed") {
+		t.Fatalf("POST /tests echoing the masked credential broker = %d %s, want no broker refusal", run.Code, run.Body.String())
 	}
 }
