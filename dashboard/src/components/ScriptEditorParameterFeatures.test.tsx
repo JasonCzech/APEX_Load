@@ -8,7 +8,7 @@ import type { ScriptDefinition } from '../types/scripts'
 import {
   ParameterDataDialog,
   type ParameterDataDialogProps,
-} from './ScriptEditorParameterFeatures'
+} from './ScriptEditorParameterDataDialog'
 
 ;(globalThis as typeof globalThis & { IS_REACT_ACT_ENVIRONMENT?: boolean }).IS_REACT_ACT_ENVIRONMENT = true
 
