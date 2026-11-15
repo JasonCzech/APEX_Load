@@ -2030,6 +2030,9 @@ func TestReplayPreflightOmitsSealedSessionCredentialNames(t *testing.T) {
 	if !strings.Contains(body, "1 session credential supplied") {
 		t.Fatalf("replay preflight does not count the session credential: %s", body)
 	}
+	if strings.Contains(body, ".;") {
+		t.Fatalf("replay preflight secrets detail joins sentences badly: %s", body)
+	}
 }
 
 func TestWithoutSealedSessionSecretNamesKeepsProjectAndMissingNames(t *testing.T) {

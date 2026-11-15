@@ -2474,7 +2474,10 @@ func validateWebRuntimeIssues(script *Script) []string {
 	}
 	if httpCfg.ProxyMode == "custom" && strings.TrimSpace(httpCfg.Proxy.URL) == "" {
 		issues = append(issues, "config.http.proxy.url is required when config.http.proxy_mode is custom")
-	} else if httpCfg.ProxyMode == "custom" {
+	} else if httpCfg.ProxyMode == "custom" && !browserStorageStateSecretPattern.MatchString(strings.TrimSpace(httpCfg.Proxy.URL)) {
+		// A proxy URL that is one whole {{secret.NAME}} reference (how a run
+		// seals one carrying userinfo or a query credential) is checked once
+		// resolved, when the transport is built.
 		proxyURL, err := url.Parse(strings.TrimSpace(httpCfg.Proxy.URL))
 		if err != nil || proxyURL.Host == "" || !isAllowedValue(strings.ToLower(proxyURL.Scheme), "http", "https", "socks5", "socks5h") {
 			issues = append(issues, "config.http.proxy.url must be an absolute http, https, socks5, or socks5h URL")

@@ -54,7 +54,7 @@ func withoutSealedSessionSecretNames(script *dsl.Script, preflight *ReplayPrefli
 		if check.Status != "fail" {
 			check.Status = importreview.ReplayCheckStatus(true, len(required) > 0)
 		}
-		check.Detail = importreview.ReplaySecretCheckDetail(script, required, preflight.MissingSecrets) +
+		check.Detail = strings.TrimSuffix(importreview.ReplaySecretCheckDetail(script, required, preflight.MissingSecrets), ".") +
 			fmt.Sprintf("; %d session credential%s supplied", supplied, importreview.ReplayPluralSuffix(supplied))
 	}
 	return preflight

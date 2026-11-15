@@ -2,6 +2,7 @@ package api
 
 import (
 	"encoding/json"
+	"net/http"
 	"sort"
 	"strings"
 	"testing"
@@ -182,5 +183,26 @@ func TestEditorProjectionKeepsProjectSecretReferencesReadable(t *testing.T) {
 	want, _ := json.Marshal(stored)
 	if got, _ := json.Marshal(protected); string(got) != string(want) {
 		t.Fatalf("round trip = %s, want %s", got, want)
+	}
+}
+
+// A run whose custom proxy URL carries a signature query is sealed whole and
+// still creates: the sealed reference is checked once resolved.
+func TestRunCreateAcceptsCustomProxyURLWithSignatureQuery(t *testing.T) {
+	server, _ := newRuntimeOverrideTestServer(t)
+	server.runner.StoreScript(httpScript("script-sig", "Buyers"))
+	body := CreateTestRequest{Name: "Sig", Duration: "1m", Groups: []CreateGroupEntry{{
+		Name: "Buyers", ScriptID: "script-sig", VUsers: 1,
+		RuntimeSettings: &RuntimeSettingsOverride{HTTP: &dsl.HTTPConfig{
+			ProxyMode: "custom",
+			Proxy:     dsl.ProxyConfig{URL: "http://proxy.example.test:8080/?sig=abcdef123456"},
+		}},
+	}}}
+	resp := authoringAPIRequest(t, server, http.MethodPost, "/api/v1/tests", body, "")
+	if resp.Code != http.StatusCreated {
+		t.Fatalf("status = %d, want 201 body=%s", resp.Code, resp.Body.String())
+	}
+	if strings.Contains(resp.Body.String(), "abcdef123456") {
+		t.Fatalf("run create response leaks the proxy signature: %s", resp.Body.String())
 	}
 }
