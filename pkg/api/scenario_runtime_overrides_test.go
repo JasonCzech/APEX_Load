@@ -6,6 +6,8 @@ import (
 	"encoding/json"
 	"net/http"
 	"net/http/httptest"
+	"reflect"
+	"strings"
 	"testing"
 	"time"
 
@@ -890,4 +892,277 @@ func TestScenarioSecretReferencesSurviveSaveAndReload(t *testing.T) {
 	}
 	read(server)
 	read(NewServer(ServerConfig{Store: store}))
+}
+
+// runtimeCredentialLifecycleShape is one way a scenario group row can hold a
+// typed credential: a v1 whole-section row, a partial (override_fields) row,
+// or a native protocol section.
+type runtimeCredentialLifecycleShape struct {
+	name    string
+	scripts func(id, name string) *dsl.Script
+	row     func(owner string) *RuntimeSettingsOverride
+	// sealed returns the row's credential leaves (sealed references once stored).
+	sealed func(row *RuntimeSettingsOverride) []string
+	// compiled returns the credential leaves of a compiled group script.
+	compiled func(script *dsl.Script) []string
+}
+
+func runtimeCredentialLifecycleShapes() []runtimeCredentialLifecycleShape {
+	authScript := func(id, name string) *dsl.Script {
+		s := httpScript(id, name)
+		s.Config.HTTP.Auth = dsl.AuthConfig{Type: "basic", Username: "script-user", Password: "script-pw"}
+		s.Actions[0].Headers = map[string]string{"X-Token": "{{env.API_TOKEN}}"}
+		return s
+	}
+	httpSealed := func(row *RuntimeSettingsOverride) []string {
+		if row == nil || row.HTTP == nil {
+			return nil
+		}
+		return []string{row.HTTP.Auth.Username, row.HTTP.Auth.Password, row.Env["API_TOKEN"]}
+	}
+	httpCompiled := func(script *dsl.Script) []string {
+		return []string{script.Config.HTTP.Auth.Username, script.Config.HTTP.Auth.Password, script.Actions[0].Headers["X-Token"]}
+	}
+	return []runtimeCredentialLifecycleShape{
+		{
+			name:    "v1 row",
+			scripts: authScript,
+			row: func(owner string) *RuntimeSettingsOverride {
+				return &RuntimeSettingsOverride{
+					HTTP: &dsl.HTTPConfig{Auth: dsl.AuthConfig{Type: "basic", Username: owner + "-typed-user", Password: owner + "-typed-pw"}},
+					Env:  map[string]string{"API_TOKEN": owner + "-typed-token"},
+				}
+			},
+			sealed:   httpSealed,
+			compiled: httpCompiled,
+		},
+		{
+			name:    "partial row",
+			scripts: authScript,
+			row: func(owner string) *RuntimeSettingsOverride {
+				return &RuntimeSettingsOverride{
+					HTTP:           &dsl.HTTPConfig{Auth: dsl.AuthConfig{Type: "basic", Username: owner + "-typed-user", Password: owner + "-typed-pw"}},
+					Env:            map[string]string{"API_TOKEN": owner + "-typed-token"},
+					OverrideFields: []string{"http.auth.type", "http.auth.username", "http.auth.password", "env.API_TOKEN"},
+				}
+			},
+			sealed:   httpSealed,
+			compiled: httpCompiled,
+		},
+		{
+			name:    "kafka section",
+			scripts: func(id, _ string) *dsl.Script { return kafkaScriptForProtocolApply(id) },
+			row: func(owner string) *RuntimeSettingsOverride {
+				return &RuntimeSettingsOverride{Kafka: &dsl.KafkaConfig{Mock: true, Topic: "orders", SecurityProtocol: "sasl_ssl", SASLMechanism: "plain", SASLUsername: owner + "-typed-kafka-user", SASLPassword: owner + "-typed-kafka-pw"}}
+			},
+			sealed: func(row *RuntimeSettingsOverride) []string {
+				if row == nil || row.Kafka == nil {
+					return nil
+				}
+				return []string{row.Kafka.SASLUsername, row.Kafka.SASLPassword}
+			},
+			compiled: func(script *dsl.Script) []string {
+				return []string{script.Config.Kafka.SASLUsername, script.Config.Kafka.SASLPassword}
+			},
+		},
+	}
+}
+
+// echoScenarioEditorRead is what the scenario editor posts back: the masked
+// editor read, round-tripped through JSON, with an optional per-group edit.
+func echoScenarioEditorRead(t *testing.T, masked *StoredScenario, name string, mutate func(index int, group *CreateGroupEntry)) CreateScenarioRequest {
+	t.Helper()
+	raw, err := json.Marshal(masked)
+	if err != nil {
+		t.Fatal(err)
+	}
+	var back StoredScenario
+	if err := json.Unmarshal(raw, &back); err != nil {
+		t.Fatal(err)
+	}
+	req := CreateScenarioRequest{Name: name, Duration: back.Duration, ScenarioMode: back.ScenarioMode, RuntimeSettings: back.RuntimeSettings}
+	for index, ref := range back.Scripts {
+		group := CreateGroupEntry{Name: ref.Name, ScriptID: ref.ScriptID, VUsers: ref.VUsers, RuntimeSettings: ref.RuntimeSettings}
+		if mutate != nil {
+			mutate(index, &group)
+		}
+		req.Groups = append(req.Groups, group)
+	}
+	return req
+}
+
+// A scenario group row holding a typed credential, in each row shape, through
+// the scenario lifecycle: the editor's masked echo of the same scenario keeps
+// the sealed references; copying the masked read into a new scenario, or
+// swapping the group's script under the masked row, is refused instead of
+// carrying another group's sealed credential; a library export and import
+// does not carry the sealed credential across; and a queued run's revision
+// recompile keeps each group's own sealed references through a reorder.
+func TestScenarioRuntimeCredentialLifecycle(t *testing.T) {
+	const noSavedValue = "the masked credential has no saved value to keep"
+	for _, shape := range runtimeCredentialLifecycleShapes() {
+		t.Run(shape.name, func(t *testing.T) {
+			server, _ := newRuntimeOverrideTestServer(t)
+			for _, id := range []string{"script-a", "script-b", "script-c"} {
+				server.runner.StoreScript(shape.scripts(id, id))
+			}
+			scenario, err := server.runner.StoreScenario(CreateScenarioRequest{
+				Name: "Credentials", Duration: "1m", ScenarioMode: "vuser_driven",
+				Groups: []CreateGroupEntry{
+					{Name: "Group A", ScriptID: "script-a", VUsers: 2, RuntimeSettings: shape.row("a")},
+					{Name: "Group B", ScriptID: "script-b", VUsers: 2, RuntimeSettings: shape.row("b")},
+				},
+			})
+			if err != nil {
+				t.Fatalf("StoreScenario: %v", err)
+			}
+			storedRows := func() []*RuntimeSettingsOverride {
+				server.runner.mu.RLock()
+				defer server.runner.mu.RUnlock()
+				current := server.runner.scenarios[scenario.ID]
+				return []*RuntimeSettingsOverride{cloneRuntimeSettings(current.Scripts[0].RuntimeSettings), cloneRuntimeSettings(current.Scripts[1].RuntimeSettings)}
+			}
+			original := storedRows()
+			for index, row := range original {
+				for _, leaf := range shape.sealed(row) {
+					if !isReservedRuntimeOverrideSecretReference(leaf) {
+						t.Fatalf("group %d credential leaf %q is not sealed", index, leaf)
+					}
+				}
+			}
+			masked := maskStoredScenarioForEditor(server.runner.scenarios[scenario.ID])
+			if encoded, _ := json.Marshal(masked); strings.Contains(string(encoded), runtimeOverrideSecretPrefix) || strings.Contains(string(encoded), "-typed-") {
+				t.Fatalf("editor read leaks a credential or a sealed reference: %s", encoded)
+			}
+
+			t.Run("same scenario echo keeps the sealed references", func(t *testing.T) {
+				if _, _, err := server.runner.UpdateScenario(scenario.ID, echoScenarioEditorRead(t, masked, "Credentials", nil)); err != nil {
+					t.Fatalf("UpdateScenario: %v", err)
+				}
+				if got := storedRows(); !reflect.DeepEqual(got, original) {
+					t.Fatalf("stored rows changed on an unchanged echo:\n got %s\nwant %s", runtimeRowsJSON(got), runtimeRowsJSON(original))
+				}
+			})
+
+			t.Run("copy into a new scenario is refused", func(t *testing.T) {
+				before := len(server.runner.ListScenariosFiltered(""))
+				_, err := server.runner.StoreScenario(echoScenarioEditorRead(t, masked, "Credentials (copy)", nil))
+				if err == nil || !strings.Contains(err.Error(), noSavedValue) {
+					t.Fatalf("copy error = %v, want %q", err, noSavedValue)
+				}
+				if after := len(server.runner.ListScenariosFiltered("")); after != before {
+					t.Fatalf("a refused copy stored a scenario: %d -> %d", before, after)
+				}
+			})
+
+			t.Run("swapping the group script under the masked row is refused", func(t *testing.T) {
+				_, _, err := server.runner.UpdateScenario(scenario.ID, echoScenarioEditorRead(t, masked, "Credentials", func(index int, group *CreateGroupEntry) {
+					if index == 0 {
+						group.ScriptID = "script-c"
+					}
+				}))
+				if err == nil || !strings.Contains(err.Error(), noSavedValue) {
+					t.Fatalf("script replace error = %v, want %q", err, noSavedValue)
+				}
+				if got := storedRows(); !reflect.DeepEqual(got, original) {
+					t.Fatalf("a refused script replace changed the stored rows")
+				}
+			})
+
+			t.Run("library export and import does not carry the sealed credential", func(t *testing.T) {
+				exportBody := marshalLibraryTestJSON(t, LibraryTransferRequest{Kind: "scenario", ID: scenario.ID, IncludeDependencies: true})
+				exportResp := httptest.NewRecorder()
+				server.mux.ServeHTTP(exportResp, httptest.NewRequest(http.MethodPost, "/api/v1/library/export", bytes.NewReader(exportBody)))
+				if exportResp.Code != http.StatusOK {
+					t.Fatalf("export status = %d body=%s", exportResp.Code, exportResp.Body.String())
+				}
+				if strings.Contains(exportResp.Body.String(), runtimeOverrideSecretPrefix) || strings.Contains(exportResp.Body.String(), "-typed-") {
+					t.Fatalf("library bundle carries a sealed reference or credential: %s", exportResp.Body.String())
+				}
+				var bundle LibraryBundle
+				if err := json.Unmarshal(exportResp.Body.Bytes(), &bundle); err != nil {
+					t.Fatal(err)
+				}
+				target, targetStore := newRuntimeOverrideTestServer(t)
+				if err := targetStore.SaveProject(&storage.Project{ID: "project-local", Name: "Local", CreatedAt: time.Now().UTC(), UpdatedAt: time.Now().UTC()}); err != nil {
+					t.Fatal(err)
+				}
+				importResp := httptest.NewRecorder()
+				target.mux.ServeHTTP(importResp, httptest.NewRequest(http.MethodPost, "/api/v1/library/import", bytes.NewReader(marshalLibraryTestJSON(t, LibraryImportRequest{Bundle: bundle, ProjectID: "project-local"}))))
+				if importResp.Code != http.StatusCreated {
+					t.Fatalf("import status = %d body=%s", importResp.Code, importResp.Body.String())
+				}
+				// The imported scenario keeps the rows' other settings and
+				// clears each typed credential, so the importing project's
+				// groups fall back to their own scripts' credentials.
+				imported := target.runner.ListScenariosFiltered("project-local")
+				if len(imported) != 1 || len(imported[0].Scripts) != 2 {
+					t.Fatalf("imported scenarios = %+v, want one with two groups", imported)
+				}
+				for _, ref := range imported[0].Scripts {
+					encoded := runtimeRowsJSON(ref.RuntimeSettings)
+					if strings.Contains(encoded, runtimeOverrideSecretPrefix) || strings.Contains(encoded, "-typed-") || strings.Contains(encoded, scrub.Redacted) {
+						t.Fatalf("imported %s row carries a credential, sealed reference or mask: %s", ref.Name, encoded)
+					}
+					for _, leaf := range shape.sealed(ref.RuntimeSettings) {
+						if leaf != "" {
+							t.Fatalf("imported %s row kept credential leaf %q", ref.Name, leaf)
+						}
+					}
+					for _, path := range ref.RuntimeSettings.OverrideFields {
+						if strings.HasSuffix(path, "password") || strings.HasSuffix(path, "username") || strings.HasPrefix(path, "env.") {
+							t.Fatalf("imported %s row still overrides credential path %s: %s", ref.Name, path, encoded)
+						}
+					}
+				}
+			})
+
+			t.Run("queued revision recompile keeps each group's own references", func(t *testing.T) {
+				source, err := server.runner.CreateTest(CreateTestRequest{ScenarioID: scenario.ID})
+				if err != nil {
+					t.Fatalf("CreateTest: %v", err)
+				}
+				server.runner.mu.Lock()
+				server.runner.tests[source.ID].Status = "QUEUED"
+				sourceCompiled := [][]string{shape.compiled(server.runner.tests[source.ID].Groups[0].script), shape.compiled(server.runner.tests[source.ID].Groups[1].script)}
+				maskedRun := maskManagedTest(server.runner.tests[source.ID])
+				server.runner.mu.Unlock()
+				for index, leaves := range sourceCompiled {
+					for _, leaf := range leaves {
+						if !strings.Contains(leaf, "{{secret."+runtimeOverrideSecretPrefix) {
+							t.Fatalf("source group %d compiled leaf %q is not a sealed reference", index, leaf)
+						}
+					}
+				}
+				revise := func(index int) CreateGroupEntry {
+					group := maskedRun.Groups[index]
+					row := cloneRuntimeSettings(group.RuntimeSettings)
+					row.LogLevel = "debug"
+					if len(row.OverrideFields) > 0 {
+						row.OverrideFields = append(row.OverrideFields, "log.level")
+					}
+					source := index
+					return CreateGroupEntry{Name: group.Name, ScriptID: group.ScriptID, VUsers: group.VUsers, RevisionSourceGroupIndex: &source, RuntimeSettings: row}
+				}
+				revised, err := server.runner.CreateTest(CreateTestRequest{RevisionSourceTestID: source.ID, Groups: []CreateGroupEntry{revise(1), revise(0)}})
+				if err != nil {
+					t.Fatalf("revision CreateTest: %v", err)
+				}
+				for position, sourceIndex := range []int{1, 0} {
+					group := revised.Groups[position]
+					if group.script.Config.Log.Level != "debug" {
+						t.Fatalf("revised %s log level = %q, want the edit applied", group.Name, group.script.Config.Log.Level)
+					}
+					if got := shape.compiled(group.script); !reflect.DeepEqual(got, sourceCompiled[sourceIndex]) {
+						t.Fatalf("revised %s compiled credentials = %v, want its own %v", group.Name, got, sourceCompiled[sourceIndex])
+					}
+				}
+			})
+		})
+	}
+}
+
+func runtimeRowsJSON(v any) string {
+	encoded, _ := json.Marshal(v)
+	return string(encoded)
 }

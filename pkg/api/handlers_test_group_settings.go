@@ -6,10 +6,14 @@ package api
 // exposes each group's effective runtime settings and script parameters for
 // inspection, and accepts targeted edits that are applied to the run in place:
 // the group is recompiled from its immutable base script through the same
-// revision machinery the queued-run editor uses, so every creation-time gate
-// (secret protection, runtime-settings review, Java Vuser approval, launch
-// conflicts) re-applies. Once a run has started the views stay readable but the
-// mutation endpoints refuse.
+// revision machinery the queued-run editor uses, so the per-group creation
+// gates (secret protection, project feature gates, runtime-settings review,
+// iteration-termination validation, Java Vuser approval, launch conflicts)
+// re-apply. Run-level creation gates (joint evidence categories, the start
+// offset bound against the run deadline) are not re-run: an edit changes only
+// runtime fields, never their inputs, and the recompile carries every other
+// group field unchanged. Once a run has started the views stay readable but
+// the mutation endpoints refuse.
 //
 // Env and redaction rules are deliberately not editable here — secrets and PII
 // policy stay in the scenario editor, mirroring apply-to-groups. Every applied
@@ -94,11 +98,16 @@ func testGroupSettingsEditableReason(status string) string {
 	if testGroupSettingsEditableStatus(status) {
 		return ""
 	}
+	if status == "SHAKEOUT_REVIEW" {
+		// The shakeout already ran these settings; the operator either
+		// continues the full load with them or cancels and changes them.
+		return "run is SHAKEOUT_REVIEW; settings were locked when the shakeout started; cancel the run and change them in the scenario editor, or continue the full load with these settings"
+	}
 	return fmt.Sprintf("run is %s; settings were locked when the run left the pre-start queue", status)
 }
 
 // commandCenterRuntimeFieldKeys is the field set the Command Center group
-// dialog may replace. It is the apply-to-groups vocabulary plus java_vuser
+// dialog may replace: the apply-to-groups vocabulary, java_vuser included
 // (safe here because the recompile re-runs the Java Env validation and the
 // authoring-approval executable-surface gate). Env and redaction rules remain
 // excluded: credentials and PII policy are never editable from the run view.
@@ -714,6 +723,9 @@ func (tr *TestRunner) UpdateTestGroupRuntimeSettings(id string, groupName string
 		TransactionResponseTimeSLAMs: cloneFloat64Ptr(oldGroup.TransactionResponseTimeSLAMs),
 		runtimeSecretScope:           test.ID,
 		iterationCompletion:          test.TerminationMode == dsl.TerminationIterations,
+		// A plan entry run keeps its root row's plain usernames literal, as
+		// creation and restore compile it.
+		literalRuntimeIdentities: test.ExecutionPlan != nil,
 	}
 	projectQuota, quotaOK := projectQuotaEvidence.quotaFor(test)
 	if !quotaOK && test.Status != "DRAFT" {
