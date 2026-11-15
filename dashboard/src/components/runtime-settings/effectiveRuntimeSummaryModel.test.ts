@@ -67,6 +67,30 @@ describe('buildEffectiveRuntimeSummary', () => {
     expect(entry(http, 'http.request_timeout_ms')).toMatchObject({ provenance: 'scenario_default' })
   })
 
+  it('lists for a Kafka group only the settings Kafka reads, and every row for a group of unknown protocol', () => {
+    const scenario: PartialRuntimeSettingsOverride = {
+      base_url: 'https://shop.example.test',
+      http: { request_timeout_ms: 45000, proxy_mode: 'custom', tls: { min_version: '1.2' } },
+      kafka: { client_id: 'orders' },
+      log: { level: 'debug' },
+      override_fields: ['base_url', 'http.request_timeout_ms', 'http.proxy_mode', 'http.tls.min_version', 'kafka.client_id', 'log.level'],
+    } as PartialRuntimeSettingsOverride
+    const kafka = buildEffectiveRuntimeSummary({ name: 'Orders', protocol: 'kafka', scriptConfig: { base_url: '', http: { version: '2' } } as ScriptConfig, row: { http: { request_timeout_ms: 1000 } } }, scenario)
+    for (const path of ['base_url', 'http', 'http.request_timeout_ms', 'http.proxy_mode', 'http.tls.min_version', 'http.version']) {
+      expect(entry(kafka, path), path).toBeUndefined()
+    }
+    expect(entry(kafka, 'kafka.client_id')).toMatchObject({ provenance: 'scenario_default' })
+    expect(entry(kafka, 'log.level')).toMatchObject({ provenance: 'scenario_default' })
+
+    // No protocol, or one the catalog does not name, keeps every row.
+    for (const protocol of [undefined, '', 'mystery']) {
+      const unknown = buildEffectiveRuntimeSummary({ name: 'Orders', protocol }, scenario)
+      for (const path of ['base_url', 'http.request_timeout_ms', 'http.proxy_mode', 'http.tls.min_version', 'kafka.client_id', 'log.level']) {
+        expect(entry(unknown, path), `${protocol}: ${path}`).toMatchObject({ provenance: 'scenario_default' })
+      }
+    }
+  })
+
   it('keeps v1 whole-section semantics: a v1 group section hides the scenario leaves it omits', () => {
     const group: PartialRuntimeSettingsOverride = { http: { request_timeout_ms: 10000 } }
     const scenario: PartialRuntimeSettingsOverride = { http: { tls: { max_version: '1.3' } }, override_fields: ['http.tls.max_version'] }
