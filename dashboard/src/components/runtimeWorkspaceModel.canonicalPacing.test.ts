@@ -1,7 +1,10 @@
 import { describe, expect, it } from 'vitest'
 
 import type { PacingRateStage, ScriptConfig } from '../types/scripts'
-import { canonicalPacingType, exponentialThinkTimeStopMs, runtimeTimingIssues } from './runtimeWorkspaceModel'
+import { canonicalPacingType, exponentialThinkTimeStopMs, runtimeTimingIssueEntries } from './runtimeWorkspaceModel'
+
+/** The timing issue messages the Author view lists for a config. */
+const runtimeTimingIssues = (config: ScriptConfig): string[] => runtimeTimingIssueEntries(config).map(issue => issue.message)
 
 const config = (extra: Partial<ScriptConfig>): ScriptConfig => ({ base_url: '', ...extra }) as ScriptConfig
 const OPEN_ISSUE = 'Open arrival-rate requires TPS pacing and a target greater than zero.'

@@ -1200,31 +1200,6 @@ export const RUNTIME_PROTOCOL_OVERRIDE_SECTIONS = ['kafka', 'jms', 'eventhubs', 
  */
 export const ALL_RUNTIME_SECTION_PROTOCOLS: readonly string[] = ['http', 'browser', 'java_vuser', 'websocket', 'soap', ...RUNTIME_PROTOCOL_OVERRIDE_SECTIONS]
 
-/**
- * The summary-table row for a native protocol section: how many of its
- * settings the group layer, else the scenario-default layer, overrides (a v1
- * row that carries the section whole reads "Whole section overridden"), else
- * whether the script or the engine supplies it.
- */
-export function formatProtocolSectionSummary(
-  section: RuntimeProtocolSectionKey,
-  group: ScenarioRuntimeSettingsDraft | PartialRuntimeSettingsOverride | undefined,
-  scenario: ScenarioRuntimeSettingsDraft | PartialRuntimeSettingsOverride | undefined,
-  script?: RuntimeSettingsOverride,
-): { value: string; source: RuntimeFieldSource; groupPaths: string[] } {
-  const under = (path: string) => path === section || path.startsWith(`${section}.`)
-  const groupPaths = runtimeOverrideFieldPaths(group).filter(under)
-  for (const [paths, source] of [[groupPaths, 'group'], [runtimeOverrideFieldPaths(scenario).filter(under), 'scenario']] as const) {
-    if (paths.length === 0) continue
-    const value = paths.includes(section)
-      ? 'Whole section overridden'
-      : paths.length === 1 ? '1 setting overridden' : `${paths.length} settings overridden`
-    return { value, source, groupPaths }
-  }
-  const scriptCarries = hasNonZeroValue((script as Record<string, unknown> | undefined)?.[section])
-  return { value: scriptCarries ? 'Script settings' : 'Engine defaults', source: scriptCarries ? 'script' : 'engine', groupPaths }
-}
-
 /** dsl.ProtocolFamily: the http/N spellings are http and every jms-* variant is jms. */
 export function runtimeProtocolFamily(protocol?: string): string {
   const trimmed = (protocol || '').trim().toLowerCase()

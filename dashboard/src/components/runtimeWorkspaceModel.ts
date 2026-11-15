@@ -180,7 +180,3 @@ export const RUNTIME_SEARCH_TERMS: Partial<Record<RuntimeSettingsSectionId, stri
   network: 'smtp from to recipients ldap base dn ftp tcp udp dns',
   java_vuser: 'jvm classpath startup action timeout parameter braces delimiters',
 }
-
-export function runtimeTimingIssues(config: ScriptConfig): string[] {
-  return runtimeTimingIssueEntries(config).map(issue => issue.message)
-}

@@ -121,9 +121,3 @@ export function thinkTimeConfigForType(
 	else next.multiplier = multiplier
 	return next
 }
-
-export function normalizedThinkTimeConfig(
-  current: Partial<ThinkTimeConfig>,
-): ThinkTimeConfig {
-  return thinkTimeConfigForType(current, current.type || 'fixed')
-}
