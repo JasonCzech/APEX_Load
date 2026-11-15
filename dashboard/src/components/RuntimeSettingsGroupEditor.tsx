@@ -4,7 +4,7 @@ import { HTTPReplayPolicyFields } from './HTTPReplayPolicyFields'
 import ThinkTimePercentageInputs from './ThinkTimePercentageInputs'
 import TabList from './ux/TabList'
 import { handleTabKey } from './tabKeyboard'
-import { useEffect, useId, useRef, useState, type ReactNode } from 'react'
+import { useEffect, useId, useMemo, useRef, useState, type ReactNode } from 'react'
 
 import { type RuntimeSettingsOverride, type ScenarioRuntimeSettingsDraft } from '../types'
 import { type PacingRateStage as ScriptPacingRateStage, type QuotaPacingConfig, type ScriptActionDefinition, type ScriptConfig } from '../types/scripts'
@@ -17,7 +17,6 @@ import {
   applyRuntimeOverrideEdit,
   formatEffectiveRuntimeField,
   isBaseURLApplicable,
-  isFieldOverridden,
   isPartialRuntimeDraft,
   isRuntimeProtocolSectionApplicable,
   RUNTIME_PROTOCOL_OVERRIDE_SECTIONS,
@@ -26,8 +25,9 @@ import {
   isExchangeCaptureApplicable,
   isRuntimeFieldApplicable,
   overlayRuntimeOverrideSection,
-  overrideFieldValue,
   overrideFromRuntimeDraft,
+  prepareRuntimeOverrideReader,
+  prepareRuntimeRows,
   resetOverrideField,
   resolveRuntimeRowsValue,
   effectiveRuntimeValue,
@@ -82,7 +82,7 @@ import { type PartialRuntimeSettingsOverride, type RuntimeProtocolSectionKey } f
 import { canonicalPacingType, canonicalWorkloadModel } from './runtimeWorkspaceModel'
 import { baseUrlFieldLabel, formatScriptProtocolLabel, scriptHasLLMActions, type HTTPTransportTabId, type RuntimeSettingsSectionId } from './scriptEditorRuntimeSettingsModel'
 import { CanonicalRuntimeGroupRail } from './runtime-settings/CanonicalRuntimeGroupRail'
-import { focusRuntimeSettingControl } from './runtime-settings/focusRuntimeSettingControl'
+import { focusRuntimeSettingControl, scrollToCanonicalGroupBlock } from './runtime-settings/focusRuntimeSettingControl'
 import {
   catalogFieldsForProtocol,
   getCanonicalGroupDestinationForPaths,
@@ -90,6 +90,7 @@ import {
   getRuntimeFieldLocation,
   getTlsMaxVersionHttp3Warning,
   isHttpLikeRuntimeProtocol,
+  isSharedRuntimePanel,
   normalizeRuntimeProtocol,
   type CanonicalCatalogFieldRef,
   type CanonicalRuntimeGroupId,
@@ -181,6 +182,9 @@ export interface RuntimeSettingsGroupEditorProps {
   scopeUsesWebSocketSteps?: boolean
   /** Server refusals keyed by override path, each shown beside its field. */
   fieldErrors?: Readonly<Record<string, string>>
+  /** The tab (and HTTP Transport sub-tab) the editor opens on; Summary when unset or not shown for the group. */
+  initialTab?: RuntimeTabId
+  initialHttpSubTab?: HttpSubTabId
 }
 
 // A summary row that stands for one setting carries that setting's catalog
@@ -232,7 +236,7 @@ const RESET_ALL_KEPT_ROOTS = ['env', 'redaction_rules'] as const
  * `summary` plus the universal sections always show; `http_transport`/`web_http` are
  * gated by protocol applicability and hidden when not applicable.
  */
-type RuntimeTabId =
+export type RuntimeTabId =
   | 'summary'
   | 'target'
   | 'think_time'
@@ -248,7 +252,7 @@ type RuntimeTabId =
   | RuntimeProtocolSectionKey
 
 /** Nested sub-tabs within the HTTP Transport tab (mirrors the Script Editor). */
-type HttpSubTabId = 'request_defaults' | 'session_cache' | 'timeouts' | 'connection' | 'tls' | 'proxy' | 'authentication' | 'browser_emulation'
+export type HttpSubTabId = 'request_defaults' | 'session_cache' | 'timeouts' | 'connection' | 'tls' | 'proxy' | 'authentication' | 'browser_emulation'
 
 const HTTP_SUBTAB_TRANSPORT: Record<HttpSubTabId, HTTPTransportTabId> = {
   request_defaults: 'request_defaults',
@@ -365,8 +369,7 @@ const TAB_SECTION: Record<RuntimeTabId, RuntimeSettingsSectionId> = {
   soap: 'soap',
   java_env: 'java_vuser',
   websocket: 'websocket',
-  // Kafka has no Author runtime section of its own; its fields sit with the target.
-  kafka: 'script_config',
+  kafka: 'kafka',
   jms: 'jms',
   eventhubs: 'eventhubs',
   grpc: 'grpc',
@@ -453,6 +456,8 @@ const BROWSER_IDENTITY_LEAVES = ['mode', 'browser_type', 'browser_version', 'pla
 type BrowserIdentityLeaf = (typeof BROWSER_IDENTITY_LEAVES)[number]
 const ENGINE_DEFAULT_MODE_OPTION = '__engine_default__'
 const MULTI_GROUP_INHERITED_LABEL = 'Script or engine default'
+/** The rail's protocol badge on a mount whose groups run more than one protocol. */
+const MULTI_PROTOCOL_BADGE_LABEL = 'Multiple protocols'
 /** The HTTP cache toggle writes both switches once browser emulation sets simulate_cache. */
 const HTTP_CACHE_PATHS = ['http.cache_enabled', 'browser_emulation.cache.simulate_cache'] as const
 
@@ -481,6 +486,8 @@ export default function RuntimeSettingsGroupEditor({
   scopeUsesLLMActions,
   scopeUsesWebSocketSteps,
   fieldErrors,
+  initialTab,
+  initialHttpSubTab,
 }: RuntimeSettingsGroupEditorProps) {
   const tabPrefix = useId()
   const [applyOpen, setApplyOpen] = useState(false)
@@ -495,9 +502,8 @@ export default function RuntimeSettingsGroupEditor({
     setApplyTargets([])
     setApplyNotice(null)
   }
-  const [rawActiveTab, setRawActiveTab] = useState<RuntimeTabId>('summary')
-  const [rawHttpSubTab, setRawHttpSubTab] = useState<HttpSubTabId>('request_defaults')
-  const [railSearch, setRailSearch] = useState('')
+  const [rawActiveTab, setRawActiveTab] = useState<RuntimeTabId>(initialTab ?? 'summary')
+  const [rawHttpSubTab, setRawHttpSubTab] = useState<HttpSubTabId>(initialHttpSubTab ?? 'request_defaults')
   const [resetAllPending, setResetAllPending] = useState(false)
   // The canonical group pill the user clicked and the tab it opened; it stays
   // active while that tab is shown (a tab shared by two groups keeps the pill).
@@ -505,12 +511,20 @@ export default function RuntimeSettingsGroupEditor({
   // The config paths a clicked pill stood for (search hits, else overridden
   // paths); once the tab they live on renders, the first one's control takes focus.
   const [railFocusPaths, setRailFocusPaths] = useState<string[] | null>(null)
+  // A pill that opens a panel shared by several groups (a protocol tab) with
+  // no field to focus brings its group's sub-group into view instead.
+  const [railFocusGroup, setRailFocusGroup] = useState<CanonicalRuntimeGroupId | null>(null)
   const editorRootRef = useRef<HTMLDivElement>(null)
   useEffect(() => {
     if (!railFocusPaths) return
     focusRuntimeSettingControl(editorRootRef.current, railFocusPaths)
     setRailFocusPaths(null)
   }, [railFocusPaths])
+  useEffect(() => {
+    if (!railFocusGroup) return
+    scrollToCanonicalGroupBlock(editorRootRef.current, railFocusGroup)
+    setRailFocusGroup(null)
+  }, [railFocusGroup])
 
   // Derived above the empty-groups early return below, because the catalog hook
   // that depends on them must run on every render (Rules of Hooks).
@@ -546,6 +560,45 @@ export default function RuntimeSettingsGroupEditor({
   const browserEmulationCatalog = useBrowserEmulationCatalog(
     fieldApplicable('browser_emulation') && (scopeMount ? applicableProtocols! : [focusGroup?.protocol]).some(protocol => isBrowserEmulationTabApplicable(protocol)),
   )
+
+  // The canonical rail's inputs, memoized so typing elsewhere in the editor
+  // (or in the rail's own search) does not regroup its override paths. The
+  // rail protocol is the focus group's; a scope mount with no protocol of its
+  // own uses an HTTP-family member (all seven pills) and badges the scope.
+  const scopeProtocolList = (scopeMount ? applicableProtocols! : [focusGroup?.protocol])
+    .map(protocol => normalizeRuntimeProtocol(protocol))
+  const railProtocol = normalizeRuntimeProtocol(
+    focusGroup?.protocol
+      || (applicableProtocols?.includes('http') ? 'http' : applicableProtocols?.find(isHttpLikeRuntimeProtocol) ?? applicableProtocols?.[0])
+      || 'http',
+  )
+  const railProtocolBadge = !focusGroup?.protocol && scopeMount && new Set(scopeProtocolList.map(runtimeProtocolFamily)).size > 1
+    ? MULTI_PROTOCOL_BADGE_LABEL
+    : undefined
+  const railProtocolsKey = [...new Set([railProtocol, ...scopeProtocolList])].join('|')
+  // Every protocol this mount spans contributes its catalog rows, so a native
+  // protocol override (kafka.topic on a scenario-wide mount) is counted on its
+  // pill and its on-screen label is searchable.
+  const railCatalogFields = useMemo(() => {
+    const fields: CanonicalCatalogFieldRef[] = []
+    const seen = new Set<string>()
+    for (const protocol of railProtocolsKey.split('|')) {
+      for (const field of catalogFieldsForProtocol(protocol, 'scenario')) {
+        if (!seen.has(field.path)) {
+          seen.add(field.path)
+          fields.push(field)
+        }
+      }
+    }
+    return fields
+  }, [railProtocolsKey])
+  const railLayerProvenance: RuntimeValueProvenance = overrideLabel === RUNTIME_FIELD_SOURCE_LABEL.scenario ? 'scenario_default' : 'group_override'
+  const focusOverrideRow = groups.length > 0 ? overrides[index] : undefined
+  const railProvenance = useMemo(() => {
+    const out: Record<string, RuntimeValueProvenance> = {}
+    for (const path of runtimeOverrideFieldPaths(focusOverrideRow)) out[path] = railLayerProvenance
+    return out
+  }, [focusOverrideRow, railLayerProvenance])
 
   if (groups.length === 0) {
     return (
@@ -679,7 +732,7 @@ export default function RuntimeSettingsGroupEditor({
   // scenario default row, else the script, else the engine default. The
   // scenario-defaults mount edits the scenario row itself, so its own layer
   // reads as Scenario default.
-  const groupProvenance: RuntimeValueProvenance = overrideLabel === RUNTIME_FIELD_SOURCE_LABEL.scenario ? 'scenario_default' : 'group_override'
+  const groupProvenance: RuntimeValueProvenance = railLayerProvenance
   const groupBadgeLabel = overrideLabel || provenanceLabel(groupProvenance)
   const scenarioBadgeLabel = scenarioDefaultLabel || RUNTIME_FIELD_SOURCE_LABEL.scenario
   // A test- or scenario-wide mount has no script of its own: an unset field
@@ -699,17 +752,20 @@ export default function RuntimeSettingsGroupEditor({
     if (source === 'engine') return engineBadgeLabel
     return RUNTIME_FIELD_SOURCE_LABEL[source]
   }
-  const overrideRows = [groupOverride, scenarioDefault]
+  // Each row is read once per render: the field helpers below query it per
+  // field, and rebuilding a row's partial state per query grows with its paths.
+  const overrideRows = prepareRuntimeRows([groupOverride, scenarioDefault])
   const fieldSource = (path: string): RuntimeValueProvenance => {
     const row = resolveRuntimeRowsValue(path, overrideRows).index
     if (row === 0) return groupProvenance
     if (row === 1) return 'scenario_default'
     return effectiveRuntimeValue(path, { script: focusGroup.scriptConfig, engine: engineDefaults }).provenance
   }
-  const overridden = (path: string) => isFieldOverridden(overrides[index], path)
+  const focusReader = prepareRuntimeOverrideReader(overrides[index])
+  const overridden = (path: string) => focusReader.isOverridden(path)
   const baseURLOverridden = overridden('base_url')
-  const overrideValue = (path: string) => overrideFieldValue(overrides[index], path)
-  const listedPaths = runtimeOverrideFieldPaths(overrides[index])
+  const overrideValue = (path: string) => focusReader.value(path)
+  const listedPaths = focusReader.fields
   /** This layer's boolean override, or undefined when it sets no value. A
    *  covered path with no value (a v1 section that omits it, or a listed path
    *  left empty) on a *bool field is applied as nil, which is the field's
@@ -941,16 +997,16 @@ export default function RuntimeSettingsGroupEditor({
     }
     const patch: Partial<BrowserEmulationSettings> = { [field]: value }
     for (const leaf of BROWSER_IDENTITY_LEAVES) {
-      if (leaf !== field && !isFieldOverridden(overrides[index], `browser_emulation.${leaf}`)) (patch as Record<string, string>)[leaf] = next[leaf]
+      if (leaf !== field && !overridden(`browser_emulation.${leaf}`)) (patch as Record<string, string>)[leaf] = next[leaf]
     }
     patchBrowserEmulation(patch)
   }
-  const customUserAgentOverridden = isFieldOverridden(overrides[index], 'browser_emulation.custom_user_agent')
+  const customUserAgentOverridden = overridden('browser_emulation.custom_user_agent')
   // A lower layer in custom mode supplies a User-Agent this group can inherit.
   const inheritedCustomUserAgent = inheritedBrowserEmulation.mode === 'custom' ? inheritedBrowserEmulation.custom_user_agent || '' : ''
   // Mode overridden to empty (after Browser > Engine default) is shown apart from
   // Inherit, so Inherit can be picked to return the identity to the lower layer.
-  const modeOverriddenEmpty = isFieldOverridden(overrides[index], 'browser_emulation.mode') && !draft.browser_emulation?.mode
+  const modeOverriddenEmpty = overridden('browser_emulation.mode') && !draft.browser_emulation?.mode
   const engineDefaultIdentity: Partial<BrowserEmulationSettings> = { mode: '', browser_type: '', browser_version: '', platform: '', custom_user_agent: '' }
 
   const httpSettingsValue: HTTPSettings = {
@@ -1044,7 +1100,7 @@ export default function RuntimeSettingsGroupEditor({
   const clearField = (field: RuntimeFieldKey) => resetPaths(...rowPaths(field))
 
   const fieldHasOverride = (field: RuntimeFieldKey): boolean =>
-    rowPaths(field).some(path => isFieldOverridden(overrides[index], path))
+    rowPaths(field).some(path => overridden(path))
 
   // Summary rows for the base URL and the protocol-scoped sections: the effective
   // value is the section with each layer's listed paths laid over the script (else
@@ -1229,31 +1285,24 @@ export default function RuntimeSettingsGroupEditor({
 
   // Canonical 7-group rail. Each pill opens the tab (and HTTP sub-tab) holding
   // its fields; the active pill follows the tab shown.
-  const railProtocol = normalizeRuntimeProtocol(
-    focusGroup.protocol
-      || (applicableProtocols?.includes('http') ? 'http' : applicableProtocols?.find(isHttpLikeRuntimeProtocol) ?? applicableProtocols?.[0])
-      || 'http',
-  )
   const railPinActive = railPin && railPin.tab === activeTab && (activeTab !== 'http_transport' || railPin.sub === httpSubTab)
   const railGroupId: CanonicalRuntimeGroupId = railPinActive
     ? railPin.groupId
     : getCanonicalGroupForSection(TAB_SECTION[activeTab], activeTab === 'http_transport' ? HTTP_SUBTAB_TRANSPORT[httpSubTab] : undefined)
-  // Every protocol this mount spans contributes its catalog rows, so a native
-  // protocol override (kafka.topic on a scenario-wide mount) is counted on its
-  // pill and its on-screen label is searchable.
-  const railCatalogFields: CanonicalCatalogFieldRef[] = []
-  for (const protocol of new Set([railProtocol, ...scopeProtocols.map(protocol => normalizeRuntimeProtocol(protocol))])) {
-    for (const field of catalogFieldsForProtocol(protocol, 'scenario')) {
-      if (!railCatalogFields.some(existing => existing.path === field.path)) railCatalogFields.push(field)
-    }
-  }
   // config.base_url reads as the Author view names it for the script's
   // protocol (WebSocket URL, gRPC target); a mount spanning protocols that name
   // it differently uses the catalog's Base URL.
   const baseUrlLabels = new Set(scopeProtocols.map(protocol => baseUrlFieldLabel(protocol)))
   const baseUrlLabel = baseUrlLabels.size === 1 ? [...baseUrlLabels][0] : catalogLabel('base_url')
-  const railProvenance: Record<string, RuntimeValueProvenance> = {}
-  for (const path of listedPaths) railProvenance[path] = groupProvenance
+  // The legend lists the kinds this mount's fields can carry, in its own words.
+  const railProvenanceKinds: RuntimeValueProvenance[] = groupProvenance === 'scenario_default'
+    ? ['scenario_default', 'script', 'engine_default']
+    : ['group_override', 'scenario_default', 'script', 'engine_default']
+  const railProvenanceLabels: Partial<Record<RuntimeValueProvenance, string>> = {
+    [groupProvenance]: groupBadgeLabel,
+    ...(groupProvenance === 'scenario_default' ? {} : { scenario_default: scenarioBadgeLabel }),
+    engine_default: engineBadgeLabel,
+  }
   const selectCanonicalGroup = (groupId: CanonicalRuntimeGroupId, focusPaths: string[]) => {
     const destination = getCanonicalGroupDestinationForPaths(groupId, railProtocol, focusPaths, { webSocketSteps: fieldApplicable('websocket') })
     const destinationTab = SECTION_TAB[destination.section]
@@ -1263,6 +1312,7 @@ export default function RuntimeSettingsGroupEditor({
     if (tab === 'http_transport') setRawHttpSubTab(sub)
     setRailPin({ groupId, tab, sub })
     setRailFocusPaths(focusPaths.length > 0 ? focusPaths : null)
+    setRailFocusGroup(focusPaths.length === 0 && isSharedRuntimePanel(destination) ? groupId : null)
   }
 
   // The tab's overridden paths that no control on it shows (sub-editor fields,
@@ -1376,15 +1426,16 @@ export default function RuntimeSettingsGroupEditor({
         </div>
       )}
 
- <CanonicalRuntimeGroupRail
+      <CanonicalRuntimeGroupRail
         mode="scenario"
         protocol={railProtocol}
+        protocolBadgeLabel={railProtocolBadge}
         currentGroupId={railGroupId}
-        search={railSearch}
-        onSearchChange={setRailSearch}
         onSelectGroup={selectCanonicalGroup}
         catalogFields={railCatalogFields}
         provenance={railProvenance}
+        provenanceKinds={railProvenanceKinds}
+        provenanceLabels={railProvenanceLabels}
       />
 
       <TabList className="scenario-run-settings-tabs runtime-override-tabs" role="tablist" aria-label={`${title || "Group runtime"} sections`} onKeyDown={handleTabKey}>
@@ -1455,7 +1506,7 @@ export default function RuntimeSettingsGroupEditor({
                     <td>{effective.value}</td>
                     <td><span className={`runtime-source-badge source-${effective.source}`}>{summarySourceLabel(effective.source)}</span></td>
                     <td>
-                      {isFieldOverridden(overrides[index], root) && (
+                      {overridden(root) && (
                         <button type="button" className="link-button" onClick={() => resetPaths(root)} aria-label={`Clear ${label} override`}>
                           Clear
                         </button>

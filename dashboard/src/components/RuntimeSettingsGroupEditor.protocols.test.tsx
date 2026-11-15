@@ -7,7 +7,7 @@ import { afterEach, beforeEach, describe, expect, it } from 'vitest'
 import RuntimeSettingsGroupEditor, { type RuntimeEditorGroup } from './RuntimeSettingsGroupEditor'
 import { type RuntimeSettingsOverride, type ScenarioRuntimeSettingsDraft } from '../types'
 import { type ScriptConfig } from '../types/scripts'
-import { PLAN_ENTRY_RUNTIME_PROTOCOLS, effectiveRuntimeValue, runtimeDraftFromOverride } from './runtimeSettingsModel'
+import { ALL_RUNTIME_SECTION_PROTOCOLS, effectiveRuntimeValue, runtimeDraftFromOverride } from './runtimeSettingsModel'
 import { buildRuntimeSettingsPayload } from './scenarioPayloadUtils'
 import { runtimeConfigField } from '../types/generated/runtimeConfigCatalog'
 
@@ -278,7 +278,7 @@ describe('RuntimeSettingsGroupEditor protocol override tabs', () => {
   it('writes only the edited leaf, with provenance and Reset to inherited', () => {
     mount({ group: KAFKA_GROUP })
     clickTab('Kafka')
-    expect(badgeText('kafka.topic')).toBe('Script value')
+    expect(badgeText('kafka.topic')).toBe('Script default')
     expect(resetButton('kafka.topic')).toBeNull()
     expect(control<HTMLInputElement>('Default Kafka topic', 'input').placeholder).toBe('orders')
     setInput(control<HTMLInputElement>('Default Kafka topic', 'input'), 'payments')
@@ -735,8 +735,61 @@ describe('RuntimeSettingsGroupEditor protocol override tabs', () => {
     expect((container.querySelector('input[aria-label="Desired device capabilities platformName value"]') as HTMLInputElement).type).toBe('text')
   })
 
+  // Java over HTTP runs on the HTTP transport, so its pill opens HTTP Transport.
+  it.each([
+    ['kafka', 'Kafka', 'Kafka'],
+    ['jms-solace', 'JMS', 'JMS'],
+    ['eventhubs', 'Event Hubs', 'Event Hubs'],
+    ['grpc', 'gRPC', 'gRPC'],
+    ['database', 'Database', 'Database'],
+    ['network', 'Network', 'Network'],
+    ['appium', 'Appium', 'Appium'],
+    ['java_http', 'Java over HTTP', 'HTTP Transport'],
+  ])('routes Transport & connections for %s and marks that pill on the protocol tab', (protocol, tabLabel, pillTab) => {
+    const group: RuntimeEditorGroup = { name: `${protocol} group`, scriptId: protocol, protocol }
+    const pill = (id: string) => container.querySelector<HTMLButtonElement>(`[data-testid="runtime-settings-canonical-group-${id}"]`)!
+    const selectedTab = () => (container.querySelector('[role="tab"][aria-selected="true"]')?.textContent || '').trim()
+    mount({ group })
+    clickTab(tabLabel)
+    expect(pill('transport_connections').getAttribute('aria-pressed')).toBe('true')
+    expect(pill('target_identity').getAttribute('aria-pressed')).toBe('false')
+    act(() => root.unmount())
+    root = createRoot(container)
+    mount({ group })
+    act(() => pill('transport_connections').click())
+    expect(selectedTab()).toBe(pillTab)
+    expect(pill('transport_connections').getAttribute('aria-pressed')).toBe('true')
+  })
+
+  it.each([
+    ['kafka', 'kafka', 'Kafka'],
+    ['jms-solace', 'jms', 'JMS'],
+    ['eventhubs', 'eventhubs', 'Event Hubs'],
+    ['grpc', 'grpc', 'gRPC'],
+    ['database', 'database', 'Database'],
+    ['network', 'network', 'Network'],
+    ['appium', 'appium', 'Appium'],
+    ['java_http', 'java_http', 'Java over HTTP'],
+    ['websocket', 'websocket', 'WebSocket'],
+  ])('lays out the %s override tab in the catalog groups of its fields', (protocol, section, tabLabel) => {
+    mount({ group: { name: `${protocol} group`, scriptId: protocol, protocol } })
+    clickTab(tabLabel)
+    const tab = container.querySelector(`[data-testid="runtime-${section}-overrides"]`)
+    expect(tab, section).not.toBeNull()
+    const problems: string[] = []
+    const fields = Array.from(tab!.querySelectorAll('.runtime-override-field[data-override-path]'))
+    expect(fields.length).toBeGreaterThan(0)
+    for (const element of fields) {
+      const path = element.getAttribute('data-override-path')!
+      const catalogGroup = runtimeConfigField(path)?.group
+      const rendered = element.closest('[data-canonical-group]')?.getAttribute('data-canonical-group')
+      if (catalogGroup !== rendered) problems.push(`${path}: rendered under ${rendered}, catalog group ${catalogGroup}`)
+    }
+    expect(problems).toEqual([])
+  })
+
   it('offers the native protocol tabs in a plan entry editor', () => {
-    mount({ group: { name: 'Entry overrides', scriptId: 'plan-entry-overrides' }, applicableProtocols: [...PLAN_ENTRY_RUNTIME_PROTOCOLS], overrideLabel: 'Entry override' })
+    mount({ group: { name: 'Entry overrides', scriptId: 'plan-entry-overrides' }, applicableProtocols: [...ALL_RUNTIME_SECTION_PROTOCOLS], overrideLabel: 'Entry override' })
     const tabs = Array.from(container.querySelectorAll('[role="tab"]')).map(tab => (tab.textContent || '').trim())
     expect(tabs).toEqual(expect.arrayContaining(['Kafka', 'JMS', 'Event Hubs', 'gRPC', 'Database', 'Network', 'Appium', 'Java over HTTP']))
   })

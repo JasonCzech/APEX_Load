@@ -146,7 +146,7 @@ describe('RuntimeOverrideField', () => {
       </>,
     )
     const fields = Array.from(container.querySelectorAll('.runtime-override-field'))
-    expect(fields.map(field => field.querySelector('.runtime-field-provenance')?.textContent)).toEqual(['Group override', 'Script value'])
+    expect(fields.map(field => field.querySelector('.runtime-field-provenance')?.textContent)).toEqual(['Group override', 'Script default'])
     expect(fields[1].querySelector('.runtime-override-reset')).toBeNull()
     const reset = fields[0].querySelector('button[aria-label="Reset Request timeout (ms) to inherited"]')
     expect(reset).toBeTruthy()

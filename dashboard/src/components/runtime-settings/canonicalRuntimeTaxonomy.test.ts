@@ -14,7 +14,10 @@ import {
   hasReadOnlyScheduleCompatibility,
   isCanonicalGroupSupportedForProtocol,
   isTlsMaxVersionIncompatibleWithHttp3,
+  runtimePathHasPanel,
+  runtimePathInMode,
 } from './canonicalRuntimeTaxonomy'
+import { canonicalGroupMatchesSearch, canonicalGroupSearchFieldMatches } from './canonicalRuntimeGroupSearch'
 
 describe('canonicalRuntimeTaxonomy', () => {
   it('defines the canonical 7-group taxonomy in exact order with sentence-case labels', () => {
@@ -41,7 +44,7 @@ describe('canonicalRuntimeTaxonomy', () => {
   it('includes all required config paths across the 7 canonical groups', () => {
     const targetIdentity = getCanonicalRuntimeGroup('target_identity')
     expect(targetIdentity.configPaths).toEqual(
-      expect.arrayContaining(['base_url', 'http.user_agent', 'http.accept_language', 'browser_emulation.custom_user_agent']),
+      expect.arrayContaining(['base_url', 'native_services', 'jmeter', 'sampler_schedules']),
     )
 
     const runLogicPacing = getCanonicalRuntimeGroup('run_logic_pacing')
@@ -52,7 +55,6 @@ describe('canonicalRuntimeTaxonomy', () => {
         'pacing.quota',
         'pacing.arrival_process',
         'pacing.rate_stages',
-        'sampler_schedules',
       ]),
     )
 
@@ -74,6 +76,8 @@ describe('canonicalRuntimeTaxonomy', () => {
         'http.page_timeout_ms',
         'http.max_conns_per_host',
         'http.max_idle_conns',
+        'http.max_redirects',
+        'http.challenge_delay_ms',
         'http.keep_alive',
         'http.dns_cache',
         'http.receive_buffer_bytes',
@@ -89,7 +93,6 @@ describe('canonicalRuntimeTaxonomy', () => {
         'http.auth.type',
         'http.auth.domain',
         'http.auth.hosts',
-        'http.challenge_delay_ms',
         'soap.ws_security',
       ]),
     )
@@ -102,9 +105,12 @@ describe('canonicalRuntimeTaxonomy', () => {
         'soap.version',
         'soap.namespaces',
         'soap.fault_handling',
-        'http.max_redirects',
-        'native_services',
-        'jmeter',
+        'http.user_agent',
+        'http.accept_language',
+        'http.traceparent',
+        'http.http_errors_as_warnings',
+        'browser_emulation',
+        'web_runtime.network_simulation',
       ]),
     )
 
@@ -319,5 +325,28 @@ describe('canonicalRuntimeTaxonomy', () => {
     // No panel for the protocol: fall back to the group default.
     expect(getCanonicalGroupDestinationForPaths('target_identity', 'browser', ['config.browser_emulation.mode'])).toEqual({ section: 'script_config' })
     expect(getCanonicalGroupDestinationForPaths('errors_logging_diagnostics', 'http', ['config.observability.trace_carrier'])).toEqual({ section: 'errors' })
+  })
+
+  it('decides per field from the catalog scopes which modes offer a setting', () => {
+    // think_time.force is an import and Author setting only (catalog scopes).
+    expect(runtimePathInMode('config.think_time.force', 'author')).toBe(true)
+    expect(runtimePathInMode('think_time.force', 'import')).toBe(true)
+    expect(runtimePathInMode('think_time.force', 'scenario')).toBe(false)
+    expect(runtimePathInMode('think_time.force', 'debug')).toBe(false)
+    expect(runtimePathHasPanel('think_time.force', 'scenario')).toBe(false)
+    // Its siblings stay offered everywhere; a struct follows its fields, a map key its map.
+    expect(runtimePathInMode('think_time.type', 'scenario')).toBe(true)
+    expect(runtimePathInMode('http.tls', 'debug')).toBe(true)
+    expect(runtimePathInMode('http.default_headers.X-Trace', 'scenario')).toBe(true)
+    expect(runtimePathInMode('sampler_schedules', 'scenario')).toBe(false)
+    expect(runtimePathInMode('script.name', 'scenario')).toBe(true)
+  })
+
+  it('never offers a search hit on a field the mode does not edit', () => {
+    const think = getCanonicalRuntimeGroup('think_time')
+    expect(canonicalGroupSearchFieldMatches(think, 'force', undefined, 'author')).toEqual(['think_time.force'])
+    expect(canonicalGroupSearchFieldMatches(think, 'force', undefined, 'scenario')).toEqual([])
+    expect(canonicalGroupSearchFieldMatches(think, 'force', undefined, 'debug')).toEqual([])
+    expect(canonicalGroupMatchesSearch(think, 'think_time.force', undefined, 'scenario')).toBe(false)
   })
 })

@@ -57,7 +57,7 @@ describe('EffectiveRuntimeSettingsView', () => {
     expect(shared.querySelector('[data-runtime-path="base_url"]')?.getAttribute('data-provenance')).toBe('scenario_default')
     expect(shared.querySelector('[data-runtime-path="base_url"]')?.textContent).toContain('Scenario default')
     expect(container.querySelectorAll('[data-runtime-path="base_url"]')).toHaveLength(1)
-    expect(entry('Browse', 'http.tls.max_version')?.textContent).toBe('Maximum TLS version1.3Script value')
+    expect(entry('Browse', 'http.tls.max_version')?.textContent).toBe('Maximum TLS version1.3Script default')
     expect(container.textContent).toContain("Settings not listed here run with the script's own values.")
   })
 

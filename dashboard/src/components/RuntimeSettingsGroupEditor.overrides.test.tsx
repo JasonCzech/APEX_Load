@@ -193,7 +193,7 @@ describe('RuntimeSettingsGroupEditor override fields', () => {
     clickTab('Target & identity')
     const input = control<HTMLInputElement>('Base URL', 'input')
     expect(input.placeholder).toBe('https://script.example.com')
-    expect(badgeText('base_url')).toBe('Script value')
+    expect(badgeText('base_url')).toBe('Script default')
     setInput(input, 'https://staging.example.com')
     expect(payload()).toEqual({ base_url: 'https://staging.example.com', override_fields: ['base_url'] })
     expect(badgeText('base_url')).toBe('Group override')
@@ -617,7 +617,7 @@ describe('RuntimeSettingsGroupEditor provenance and reset', () => {
     clickTab('Timeouts')
     expect(badgeText('http.request_timeout_ms')).toBe('Group override')
     expect(badgeText('http.idle_timeout_ms')).toBe('Scenario default')
-    expect(badgeText('http.connect_timeout_ms')).toBe('Script value')
+    expect(badgeText('http.connect_timeout_ms')).toBe('Script default')
     expect(badgeText('http.tls_timeout_ms')).toBe('Engine default')
     expect(resetButton('http.idle_timeout_ms')).toBeNull()
     const reset = resetButton('http.request_timeout_ms')
@@ -699,7 +699,7 @@ describe('RuntimeSettingsGroupEditor pacing and run logic', () => {
     expect(payload()).toEqual({ run_logic: { termination_mode: 'iterations' }, override_fields: ['run_logic.termination_mode'] })
     expect(container.querySelector('[data-testid="run-logic-termination-iterations-hint"]')?.textContent).toContain("the run itself ends by the scenario's own termination setting")
     expect(container.querySelector('[data-testid="run-logic-blocks-summary"]')?.textContent).toContain('Browse · random · 2 steps')
-    expect(badgeText('run_logic.blocks')).toBe('Script value')
+    expect(badgeText('run_logic.blocks')).toBe('Script default')
   })
 
   it('shows the LLM quota editor for a group with LLM actions', () => {

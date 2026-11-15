@@ -1,4 +1,4 @@
-import { useMemo } from 'react'
+import { useMemo, useState } from 'react'
 import './CanonicalRuntimeGroupRail.css'
 import { formatScriptProtocolLabel } from '../scriptEditorRuntimeSettingsModel'
 import {
@@ -28,13 +28,39 @@ import {
 
 const PROVENANCE_MODES: readonly RuntimeSettingsEditorMode[] = ['debug', 'scenario']
 
+/** The provenance kinds a mode's values can carry: a scenario surface has no debug session layer. */
+const MODE_PROVENANCE_KINDS: Partial<Record<RuntimeSettingsEditorMode, readonly RuntimeValueProvenance[]>> = {
+  scenario: ['group_override', 'scenario_default', 'script', 'engine_default'],
+}
+
+/** A stable identity key for provenance content, so a host that rebuilds an equal map each render still hits the memo. */
+function provenanceContentKey(provenance?: Readonly<Record<string, RuntimeValueProvenance>>): string {
+  if (!provenance) return ''
+  return Object.keys(provenance).sort().map(path => `${path}=${provenance[path]}`).join('\n')
+}
+
+function catalogContentKey(fields?: readonly CanonicalCatalogFieldRef[]): string {
+  return fields ? fields.map(field => `${field.path}=${field.group}=${field.label ?? ''}`).join('\n') : ''
+}
+
 export interface CanonicalRuntimeGroupRailProps {
   mode: RuntimeSettingsEditorMode
   /** Normalized protocol; decides which groups the rail offers. */
   protocol: string
   currentGroupId: CanonicalRuntimeGroupId
-  search: string
-  onSearchChange: (search: string) => void
+  /**
+   * The rail search, controlled when given (a host that also filters its own
+   * sections by it); otherwise the rail keeps it, so typing re-renders only
+   * the rail.
+   */
+  search?: string
+  onSearchChange?: (search: string) => void
+  /** The protocol badge text; defaults to the protocol's label (a mount spanning several protocols says so). */
+  protocolBadgeLabel?: string
+  /** The provenance kinds the legend lists; defaults to the kinds the mode's values can carry. */
+  provenanceKinds?: readonly RuntimeValueProvenance[]
+  /** The mount's own wording for a provenance kind (its layer badge labels). */
+  provenanceLabels?: Readonly<Partial<Record<RuntimeValueProvenance, string>>>
   /** Called with the pill clicked and the paths it stands for (search hits, else overridden paths). */
   onSelectGroup: (groupId: CanonicalRuntimeGroupId, focusPaths: string[]) => void
   /**
@@ -54,17 +80,32 @@ export function CanonicalRuntimeGroupRail({
   mode,
   protocol,
   currentGroupId,
-  search,
+  search: searchProp,
   onSearchChange,
+  protocolBadgeLabel,
+  provenanceKinds,
+  provenanceLabels,
   onSelectGroup,
   catalogFields: catalogFieldsProp,
-  provenance,
+  provenance: provenanceProp,
   availableGroupIds,
   searchFields,
 }: CanonicalRuntimeGroupRailProps) {
+  const [ownSearch, setOwnSearch] = useState('')
+  const search = searchProp ?? ownSearch
+  const setSearch = (next: string) => {
+    if (searchProp === undefined) setOwnSearch(next)
+    onSearchChange?.(next)
+  }
+  // Hosts may rebuild equal catalog rows and provenance maps on every render;
+  // the memos below follow their content, not their identity.
+  const catalogKey = catalogContentKey(catalogFieldsProp)
+  const stableCatalogProp = useMemo(() => catalogFieldsProp, [catalogKey]) // eslint-disable-line react-hooks/exhaustive-deps
+  const provenanceKey = provenanceContentKey(provenanceProp)
+  const provenance = useMemo(() => provenanceProp, [provenanceKey]) // eslint-disable-line react-hooks/exhaustive-deps
   const catalogFields = useMemo(
-    () => catalogFieldsProp ?? catalogFieldsForProtocol(protocol, mode),
-    [catalogFieldsProp, protocol, mode],
+    () => stableCatalogProp ?? catalogFieldsForProtocol(protocol, mode),
+    [stableCatalogProp, protocol, mode],
   )
   const supportedGroups = useMemo(
     () => getCanonicalRuntimeGroupsForProtocol(protocol, mode)
@@ -72,6 +113,9 @@ export function CanonicalRuntimeGroupRail({
     [protocol, mode, availableGroupIds],
   )
   const showProvenance = PROVENANCE_MODES.includes(mode)
+  const legendKinds = provenanceKinds
+    ?? MODE_PROVENANCE_KINDS[mode]
+    ?? (Object.keys(RUNTIME_VALUE_PROVENANCE_LABELS) as RuntimeValueProvenance[])
   const overridePaths = useMemo(
     () => (showProvenance ? overridePathsByCanonicalGroup(provenance, catalogFields) : {}),
     [showProvenance, provenance, catalogFields],
@@ -101,7 +145,7 @@ export function CanonicalRuntimeGroupRail({
           data-testid="runtime-editor-protocol-badge"
           data-protocol={protocol}
         >
-          {formatScriptProtocolLabel(protocol)}
+          {protocolBadgeLabel ?? formatScriptProtocolLabel(protocol)}
         </span>
         <span
           className="text-muted"
@@ -118,7 +162,7 @@ export function CanonicalRuntimeGroupRail({
         placeholder="Search groups and settings"
         data-testid="runtime-settings-canonical-group-search"
         value={search}
-        onChange={event => onSearchChange(event.target.value)}
+        onChange={event => setSearch(event.target.value)}
       />
       {showProvenance && (
         <ul
@@ -126,10 +170,10 @@ export function CanonicalRuntimeGroupRail({
           aria-label="Value provenance"
           data-testid="runtime-settings-provenance-legend"
         >
-          {(Object.keys(RUNTIME_VALUE_PROVENANCE_LABELS) as RuntimeValueProvenance[]).map(source => (
+          {legendKinds.map(source => (
             <li key={source} data-provenance={source}>
               <span className={`repository-status-pill provenance-${source}`}>
-                {RUNTIME_VALUE_PROVENANCE_LABELS[source]}
+                {provenanceLabels?.[source] ?? RUNTIME_VALUE_PROVENANCE_LABELS[source]}
               </span>
             </li>
           ))}
@@ -140,10 +184,10 @@ export function CanonicalRuntimeGroupRail({
         aria-label="Canonical runtime settings groups"
         data-testid="runtime-settings-canonical-groups"
       >
-        {CANONICAL_RUNTIME_GROUPS.map((group, index) => {
-          if (!visibleGroups.some(item => item.id === group.id)) {
-            return null
-          }
+        {CANONICAL_RUNTIME_GROUPS.filter(group => visibleGroups.some(item => item.id === group.id)).map(group => {
+          // Numbered by position among the groups this protocol offers, so the
+          // numbers run 1, 2, 3... and stay put while a search filters the rail.
+          const number = supportedGroups.findIndex(item => item.id === group.id) + 1
           const isActive = group.id === currentGroupId
           const groupOverridePaths = overridePaths[group.id] ?? []
           const overrides = groupOverridePaths.length
@@ -157,7 +201,7 @@ export function CanonicalRuntimeGroupRail({
               aria-pressed={isActive}
               onClick={() => onSelectGroup(group.id, focusPathsForGroup(group))}
             >
-              <span className="runtime-canonical-group-index">{index + 1}.</span>
+              <span className="runtime-canonical-group-index">{number}.</span>
               <span>{group.label}</span>
               {overrides > 0 && (
                 <span

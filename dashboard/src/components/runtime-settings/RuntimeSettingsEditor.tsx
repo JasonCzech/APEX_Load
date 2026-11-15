@@ -12,6 +12,7 @@ import {
   getCanonicalGroupDestinationForPaths,
   getCanonicalGroupForSection,
   isLocationInCanonicalGroup,
+  isSharedRuntimePanel,
   normalizeRuntimeProtocol,
   type CanonicalCatalogFieldRef,
   type CanonicalRuntimeGroupId,
@@ -20,7 +21,7 @@ import {
   type RuntimeValueProvenance,
 } from './canonicalRuntimeTaxonomy'
 import { CanonicalRuntimeGroupRail } from './CanonicalRuntimeGroupRail'
-import { focusRuntimeSettingControl } from './focusRuntimeSettingControl'
+import { focusRuntimeSettingControl, scrollToCanonicalGroupBlock } from './focusRuntimeSettingControl'
 
 export interface RuntimeSettingsEditorProps {
   mode?: RuntimeSettingsEditorMode
@@ -144,6 +145,14 @@ export function RuntimeSettingsEditor({
     focusRuntimeSettingControl(editorRootRef.current, pendingFocusPaths)
     setPendingFocusPaths(null)
   }, [pendingFocusPaths])
+  // A pill that opens a section shared by several groups (a protocol's own
+  // section) with no field to focus brings that group's sub-group into view.
+  const [pendingFocusGroup, setPendingFocusGroup] = useState<CanonicalRuntimeGroupId | null>(null)
+  useEffect(() => {
+    if (!pendingFocusGroup) return
+    scrollToCanonicalGroupBlock(editorRootRef.current, pendingFocusGroup)
+    setPendingFocusGroup(null)
+  }, [pendingFocusGroup])
   const handleSelectSection = (nextSection: RuntimeSettingsSectionId) => {
     if (onSelectSection) {
       onSelectSection(nextSection)
@@ -166,6 +175,7 @@ export function RuntimeSettingsEditor({
     pinReachedRef.current = false
     setPinnedGroup({ groupId, ...destination })
     setPendingFocusPaths(focusPaths.length > 0 ? focusPaths : null)
+    setPendingFocusGroup(focusPaths.length === 0 && isSharedRuntimePanel(destination) ? groupId : null)
     handleSelectSection(destination.section)
     if (destination.httpTransportTab) {
       handleSelectHttpTab(destination.httpTransportTab)

@@ -702,27 +702,17 @@ export function ScriptRuntimeSettingsView({
                   ))}
                 </select>
               </label>
-              <label data-catalog-path="config.database.dsn_secret">
-                <span>{runtimeConfigFieldDisplayLabel('config.database.dsn_secret')}</span>
-                <input value={script.config.database?.dsn_secret || ''} onChange={e => updateField('config.database.dsn_secret', e.target.value)} placeholder="DB_DSN" autoComplete="off" spellCheck={false} />
-                {script.config.database?.dsn_secret?.trim() && (script.config.database.dsn?.trim()
-                  // The database protocol reads the DSN first and uses the secret only when it is empty.
-                  ? <small className="field-hint" data-secret-reference-note>The DSN / fixture below is used at run time; clear it to use project secret {script.config.database.dsn_secret.trim()}.</small>
-                  : <small className="field-hint" data-secret-reference-note>Project secret {script.config.database.dsn_secret.trim()} is resolved at run time.</small>)}
-              </label>
-              <CredentialField fullWidth label="DSN / Fixture" path="config.database.dsn" value={script.config.database?.dsn}
-                onChange={value => updateField('config.database.dsn', value)} placeholder={databaseDSNPlaceholder(script.config.database?.driver)} />
             </>
           )}
           {isNetworkScript && (
             <>
               <SelectField label="Subprotocol" path="config.network.subprotocol" value={script.config.network?.subprotocol} defaultValue="tcp"
                 onChange={value => updateField('config.network.subprotocol', value)} />
-              <label>
+              <label data-catalog-path="config.network.host">
                 <span>{runtimeConfigFieldDisplayLabel('config.network.host')}</span>
                 <input value={script.config.network?.host || ''} onChange={e => updateField('config.network.host', e.target.value)} placeholder="localhost" />
               </label>
-              <label>
+              <label data-catalog-path="config.network.port">
                 <span>{runtimeConfigFieldDisplayLabel('config.network.port')}</span>
                 <input type="number" value={script.config.network?.port || 0} onChange={e => updateField('config.network.port', Number(e.target.value) || undefined)} placeholder="443" />
               </label>
@@ -1898,34 +1888,48 @@ export function ScriptRuntimeSettingsView({
         <span className="chevron">{runtimeSectionIsActive('websocket') ? '▾' : '▸'}</span>
       </button>
       {runtimeSectionIsActive('websocket') && (
-        <div className="section-body">
-          <div className="form-grid">
-            <label><span>{runtimeConfigFieldDisplayLabel('config.websocket.callback_interval_ms')}</span><input type="number" min={1} max={60000} value={script.config.websocket?.callback_interval_ms || 500} onChange={e => updateField('config.websocket', {...script.config.websocket,callback_interval_ms:Number(e.target.value)})} /></label>
-            <label><span>Read Timeout (s)</span>
-              <SecondsFromMillisecondsInput valueMs={script.config.websocket?.read_timeout_ms} fallbackMs={30000}
-                onChangeMs={value => updateField('config.websocket', { ...script.config.websocket, read_timeout_ms: value ?? 0 })} /></label>
-            <label><span>Write Timeout (s)</span>
-              <SecondsFromMillisecondsInput valueMs={script.config.websocket?.write_timeout_ms} fallbackMs={10000}
-                onChangeMs={value => updateField('config.websocket', { ...script.config.websocket, write_timeout_ms: value ?? 0 })} /></label>
-            <label><span>{runtimeConfigFieldDisplayLabel('config.websocket.max_message_size')}</span>
-              <input type="number" value={script.config.websocket?.max_message_size || 1048576}
-                onChange={e => updateField('config.websocket', { ...script.config.websocket, max_message_size: Number(e.target.value) })} /></label>
-            <label><span>{runtimeConfigFieldDisplayLabel('config.websocket.subprotocol')}</span>
-              <input value={script.config.websocket?.subprotocol || ''}
-                onChange={e => updateField('config.websocket', { ...script.config.websocket, subprotocol: e.target.value })} placeholder="graphql-transport-ws" /></label>
-            <label><span>{runtimeConfigFieldDisplayLabel('config.websocket.origin')}</span>
-              <input value={script.config.websocket?.origin || ''}
-                onChange={e => updateField('config.websocket', { ...script.config.websocket, origin: e.target.value })} placeholder="https://app.example.com" /></label>
-            <label className="checkbox-label">
-              <input type="checkbox" checked={script.config.websocket?.compression ?? false}
-                onChange={e => updateField('config.websocket', { ...script.config.websocket, compression: e.target.checked })} />
-              <span>{runtimeConfigFieldDisplayLabel('config.websocket.compression')}</span>
-            </label>
-            <label className="checkbox-label">
-              <input type="checkbox" checked={script.config.websocket?.reconnect ?? true}
-                onChange={e => updateField('config.websocket', { ...script.config.websocket, reconnect: e.target.checked })} />
-              <span>{runtimeConfigFieldDisplayLabel('config.websocket.reconnect')}</span>
-            </label>
+        <div className="section-body" data-testid="websocket-runtime-section">
+          {/* Laid out in the canonical groups the catalog assigns each field. */}
+          <div className="settings-sub-group" data-canonical-group="target_identity">
+            <h5>Target &amp; identity</h5>
+            <div className="form-grid">
+              <label data-catalog-path="config.websocket.origin"><span>{runtimeConfigFieldDisplayLabel('config.websocket.origin')}</span>
+                <input value={script.config.websocket?.origin || ''}
+                  onChange={e => updateField('config.websocket', { ...script.config.websocket, origin: e.target.value })} placeholder="https://app.example.com" /></label>
+            </div>
+          </div>
+          <div className="settings-sub-group" data-canonical-group="transport_connections">
+            <h5>Transport &amp; connections</h5>
+            <div className="form-grid">
+              <label data-catalog-path="config.websocket.read_timeout_ms"><span>Read Timeout (s)</span>
+                <SecondsFromMillisecondsInput valueMs={script.config.websocket?.read_timeout_ms} fallbackMs={30000}
+                  onChangeMs={value => updateField('config.websocket', { ...script.config.websocket, read_timeout_ms: value ?? 0 })} /></label>
+              <label data-catalog-path="config.websocket.write_timeout_ms"><span>Write Timeout (s)</span>
+                <SecondsFromMillisecondsInput valueMs={script.config.websocket?.write_timeout_ms} fallbackMs={10000}
+                  onChangeMs={value => updateField('config.websocket', { ...script.config.websocket, write_timeout_ms: value ?? 0 })} /></label>
+              <label data-catalog-path="config.websocket.max_message_size"><span>{runtimeConfigFieldDisplayLabel('config.websocket.max_message_size')}</span>
+                <input type="number" value={script.config.websocket?.max_message_size || 1048576}
+                  onChange={e => updateField('config.websocket', { ...script.config.websocket, max_message_size: Number(e.target.value) })} /></label>
+              <label className="checkbox-label" data-catalog-path="config.websocket.compression">
+                <input type="checkbox" checked={script.config.websocket?.compression ?? false}
+                  onChange={e => updateField('config.websocket', { ...script.config.websocket, compression: e.target.checked })} />
+                <span>{runtimeConfigFieldDisplayLabel('config.websocket.compression')}</span>
+              </label>
+              <label className="checkbox-label" data-catalog-path="config.websocket.reconnect">
+                <input type="checkbox" checked={script.config.websocket?.reconnect ?? true}
+                  onChange={e => updateField('config.websocket', { ...script.config.websocket, reconnect: e.target.checked })} />
+                <span>{runtimeConfigFieldDisplayLabel('config.websocket.reconnect')}</span>
+              </label>
+            </div>
+          </div>
+          <div className="settings-sub-group" data-canonical-group="protocol_behavior_session">
+            <h5>Protocol behavior &amp; session</h5>
+            <div className="form-grid">
+              <label data-catalog-path="config.websocket.callback_interval_ms"><span>{runtimeConfigFieldDisplayLabel('config.websocket.callback_interval_ms')}</span><input type="number" min={1} max={60000} value={script.config.websocket?.callback_interval_ms || 500} onChange={e => updateField('config.websocket', {...script.config.websocket,callback_interval_ms:Number(e.target.value)})} /></label>
+              <label data-catalog-path="config.websocket.subprotocol"><span>{runtimeConfigFieldDisplayLabel('config.websocket.subprotocol')}</span>
+                <input value={script.config.websocket?.subprotocol || ''}
+                  onChange={e => updateField('config.websocket', { ...script.config.websocket, subprotocol: e.target.value })} placeholder="graphql-transport-ws" /></label>
+            </div>
           </div>
         </div>
       )}
@@ -1991,33 +1995,58 @@ export function ScriptRuntimeSettingsView({
         <span className="chevron">{runtimeSectionIsActive('database') ? '▾' : '▸'}</span>
       </button>
       {runtimeSectionIsActive('database') && (
-        <div className="section-body">
-          <div className="form-grid">
-            <label><span>Query Timeout (s)</span>
-              <SecondsFromMillisecondsInput valueMs={script.config.database?.query_timeout_ms} fallbackMs={30000}
-                onChangeMs={value => updateField('config.database', { ...script.config.database, query_timeout_ms: value ?? 0 })} /></label>
-            <label><span>{runtimeConfigFieldDisplayLabel('config.database.max_rows')}</span>
-              <input type="number" value={script.config.database?.max_rows || 100}
-                onChange={e => updateField('config.database', { ...script.config.database, max_rows: Number(e.target.value) })} /></label>
-            <IntegerField label="Max open connections" path="config.database.max_open_conns" value={script.config.database?.max_open_conns} min={0} placeholder="Unlimited"
-              onChange={value => updateField('config.database', { ...script.config.database, max_open_conns: value })} />
-            <label data-catalog-path="config.database.conn_max_lifetime_ms"><span>Connection max lifetime (s)</span>
-              <SecondsFromMillisecondsInput aria-label="Connection max lifetime" valueMs={script.config.database?.conn_max_lifetime_ms} emptyWhenUndefined placeholder="No limit"
-                onChangeMs={value => updateField('config.database', { ...script.config.database, conn_max_lifetime_ms: value || undefined })} /></label>
-            <label><span>{runtimeConfigFieldDisplayLabel('config.database.max_idle_conns')}</span>
-              <input type="number" value={script.config.database?.max_idle_conns || 0}
-                onChange={e => updateField('config.database', { ...script.config.database, max_idle_conns: Number(e.target.value) || undefined })} /></label>
-            <label className="checkbox-label">
-              {/* Unset is off at run time (database_read_only is sent only when true). */}
-              <input type="checkbox" checked={script.config.database?.read_only ?? false}
-                onChange={e => updateField('config.database', { ...script.config.database, read_only: e.target.checked })} />
-              <span>{runtimeConfigFieldDisplayLabel('config.database.read_only')}</span>
-            </label>
-            <label className="checkbox-label">
-              <input type="checkbox" checked={script.config.database?.rollback_on_teardown ?? false}
-                onChange={e => updateField('config.database', { ...script.config.database, rollback_on_teardown: e.target.checked })} />
-              <span>{runtimeConfigFieldDisplayLabel('config.database.rollback_on_teardown')}</span>
-            </label>
+        <div className="section-body" data-testid="database-runtime-section">
+          {/* Laid out in the canonical groups the catalog assigns each field; the
+              driver is the script's target and stays with the script settings. */}
+          <div className="settings-sub-group" data-canonical-group="security_proxy_auth">
+            <h5>Security, proxy &amp; auth</h5>
+            <div className="form-grid">
+              <label data-catalog-path="config.database.dsn_secret">
+                <span>{runtimeConfigFieldDisplayLabel('config.database.dsn_secret')}</span>
+                <input value={script.config.database?.dsn_secret || ''} onChange={e => updateField('config.database.dsn_secret', e.target.value)} placeholder="DB_DSN" autoComplete="off" spellCheck={false} />
+                {script.config.database?.dsn_secret?.trim() && (script.config.database.dsn?.trim()
+                  // The database protocol reads the DSN first and uses the secret only when it is empty.
+                  ? <small className="field-hint" data-secret-reference-note>The DSN / fixture below is used at run time; clear it to use project secret {script.config.database.dsn_secret.trim()}.</small>
+                  : <small className="field-hint" data-secret-reference-note>Project secret {script.config.database.dsn_secret.trim()} is resolved at run time.</small>)}
+              </label>
+              <CredentialField fullWidth label="DSN / Fixture" path="config.database.dsn" value={script.config.database?.dsn}
+                onChange={value => updateField('config.database.dsn', value)} placeholder={databaseDSNPlaceholder(script.config.database?.driver)} />
+            </div>
+          </div>
+          <div className="settings-sub-group" data-canonical-group="transport_connections">
+            <h5>Transport &amp; connections</h5>
+            <div className="form-grid">
+              <label data-catalog-path="config.database.query_timeout_ms"><span>Query Timeout (s)</span>
+                <SecondsFromMillisecondsInput valueMs={script.config.database?.query_timeout_ms} fallbackMs={30000}
+                  onChangeMs={value => updateField('config.database', { ...script.config.database, query_timeout_ms: value ?? 0 })} /></label>
+              <IntegerField label="Max open connections" path="config.database.max_open_conns" value={script.config.database?.max_open_conns} min={0} placeholder="Unlimited"
+                onChange={value => updateField('config.database', { ...script.config.database, max_open_conns: value })} />
+              <label data-catalog-path="config.database.conn_max_lifetime_ms"><span>Connection max lifetime (s)</span>
+                <SecondsFromMillisecondsInput aria-label="Connection max lifetime" valueMs={script.config.database?.conn_max_lifetime_ms} emptyWhenUndefined placeholder="No limit"
+                  onChangeMs={value => updateField('config.database', { ...script.config.database, conn_max_lifetime_ms: value || undefined })} /></label>
+              <label data-catalog-path="config.database.max_idle_conns"><span>{runtimeConfigFieldDisplayLabel('config.database.max_idle_conns')}</span>
+                <input type="number" value={script.config.database?.max_idle_conns || 0}
+                  onChange={e => updateField('config.database', { ...script.config.database, max_idle_conns: Number(e.target.value) || undefined })} /></label>
+            </div>
+          </div>
+          <div className="settings-sub-group" data-canonical-group="protocol_behavior_session">
+            <h5>Protocol behavior &amp; session</h5>
+            <div className="form-grid">
+              <label data-catalog-path="config.database.max_rows"><span>{runtimeConfigFieldDisplayLabel('config.database.max_rows')}</span>
+                <input type="number" value={script.config.database?.max_rows || 100}
+                  onChange={e => updateField('config.database', { ...script.config.database, max_rows: Number(e.target.value) })} /></label>
+              <label className="checkbox-label" data-catalog-path="config.database.read_only">
+                {/* Unset is off at run time (database_read_only is sent only when true). */}
+                <input type="checkbox" checked={script.config.database?.read_only ?? false}
+                  onChange={e => updateField('config.database', { ...script.config.database, read_only: e.target.checked })} />
+                <span>{runtimeConfigFieldDisplayLabel('config.database.read_only')}</span>
+              </label>
+              <label className="checkbox-label" data-catalog-path="config.database.rollback_on_teardown">
+                <input type="checkbox" checked={script.config.database?.rollback_on_teardown ?? false}
+                  onChange={e => updateField('config.database', { ...script.config.database, rollback_on_teardown: e.target.checked })} />
+                <span>{runtimeConfigFieldDisplayLabel('config.database.rollback_on_teardown')}</span>
+              </label>
+            </div>
           </div>
         </div>
       )}
@@ -2033,37 +2062,58 @@ export function ScriptRuntimeSettingsView({
         <span className="chevron">{runtimeSectionIsActive('network') ? '▾' : '▸'}</span>
       </button>
       {runtimeSectionIsActive('network') && (
-        <div className="section-body">
-          <div className="form-grid">
-            <label><span>Timeout (s)</span>
-              <SecondsFromMillisecondsInput valueMs={script.config.network?.timeout_ms} fallbackMs={30000}
-                onChangeMs={value => updateField('config.network', { ...script.config.network, timeout_ms: value ?? 0 })} /></label>
-            <label><span>{runtimeConfigFieldDisplayLabel('config.network.address')}</span>
-              <input value={script.config.network?.address || ''}
-                onChange={e => updateField('config.network', { ...script.config.network, address: e.target.value })} placeholder="127.0.0.1:2525" /></label>
-            <label className="checkbox-label">
-              <input type="checkbox" checked={script.config.network?.tls ?? false}
-                onChange={e => updateField('config.network', { ...script.config.network, tls: e.target.checked })} />
-              <span>{runtimeConfigFieldDisplayLabel('config.network.tls')}</span>
-            </label>
-            <label><span>{runtimeConfigFieldDisplayLabel('config.network.username')}</span>
-              <input value={script.config.network?.username || ''}
-                onChange={e => updateField('config.network', { ...script.config.network, username: e.target.value })} /></label>
-            <CredentialField label="Password" path="config.network.password" value={script.config.network?.password}
-              onChange={value => updateField('config.network', { ...script.config.network, password: value })} />
-            <label><span>{runtimeConfigFieldDisplayLabel('config.network.base_dn')}</span>
-              <input value={script.config.network?.base_dn || ''}
-                onChange={e => updateField('config.network', { ...script.config.network, base_dn: e.target.value })} placeholder="dc=example,dc=com" /></label>
-          </div>
-          {((script.config.network?.subprotocol || '').trim().toLowerCase() === 'smtp' || Boolean(script.config.network?.from) || Boolean(script.config.network?.to?.length)) && <div className="settings-sub-group" data-testid="network-smtp-defaults">
-            <h5>SMTP defaults</h5>
+        <div className="section-body" data-testid="network-runtime-section">
+          {/* Laid out in the canonical groups the catalog assigns each field; the
+              subprotocol, host and port are the script's target and stay with
+              the script settings. */}
+          <div className="settings-sub-group" data-canonical-group="target_identity">
+            <h5>Target &amp; identity</h5>
             <div className="form-grid">
-              <TextField label="Sender address (MAIL FROM)" path="config.network.from" value={script.config.network?.from} placeholder="loadtest@example.test"
-                onChange={value => updateField('config.network', { ...script.config.network, from: value || undefined })} />
-              <LineListField label="Recipient addresses (RCPT TO)" path="config.network.to" value={script.config.network?.to} placeholder={'ops@example.test\nqa@example.test'}
-                onChange={value => updateField('config.network', { ...script.config.network, to: value.length > 0 ? value : undefined })} />
+              <label data-catalog-path="config.network.address"><span>{runtimeConfigFieldDisplayLabel('config.network.address')}</span>
+                <input value={script.config.network?.address || ''}
+                  onChange={e => updateField('config.network', { ...script.config.network, address: e.target.value })} placeholder="127.0.0.1:2525" /></label>
             </div>
-          </div>}
+          </div>
+          <div className="settings-sub-group" data-canonical-group="transport_connections">
+            <h5>Transport &amp; connections</h5>
+            <div className="form-grid">
+              <label data-catalog-path="config.network.timeout_ms"><span>Timeout (s)</span>
+                <SecondsFromMillisecondsInput valueMs={script.config.network?.timeout_ms} fallbackMs={30000}
+                  onChangeMs={value => updateField('config.network', { ...script.config.network, timeout_ms: value ?? 0 })} /></label>
+            </div>
+          </div>
+          <div className="settings-sub-group" data-canonical-group="security_proxy_auth">
+            <h5>Security, proxy &amp; auth</h5>
+            <div className="form-grid">
+              <label className="checkbox-label" data-catalog-path="config.network.tls">
+                <input type="checkbox" checked={script.config.network?.tls ?? false}
+                  onChange={e => updateField('config.network', { ...script.config.network, tls: e.target.checked })} />
+                <span>{runtimeConfigFieldDisplayLabel('config.network.tls')}</span>
+              </label>
+              <label data-catalog-path="config.network.username"><span>{runtimeConfigFieldDisplayLabel('config.network.username')}</span>
+                <input value={script.config.network?.username || ''}
+                  onChange={e => updateField('config.network', { ...script.config.network, username: e.target.value })} /></label>
+              <CredentialField label="Password" path="config.network.password" value={script.config.network?.password}
+                onChange={value => updateField('config.network', { ...script.config.network, password: value })} />
+            </div>
+          </div>
+          <div className="settings-sub-group" data-canonical-group="protocol_behavior_session">
+            <h5>Protocol behavior &amp; session</h5>
+            <div className="form-grid">
+              <label data-catalog-path="config.network.base_dn"><span>{runtimeConfigFieldDisplayLabel('config.network.base_dn')}</span>
+                <input value={script.config.network?.base_dn || ''}
+                  onChange={e => updateField('config.network', { ...script.config.network, base_dn: e.target.value })} placeholder="dc=example,dc=com" /></label>
+            </div>
+            {((script.config.network?.subprotocol || '').trim().toLowerCase() === 'smtp' || Boolean(script.config.network?.from) || Boolean(script.config.network?.to?.length)) && <div className="settings-sub-group" data-testid="network-smtp-defaults">
+              <h5>SMTP defaults</h5>
+              <div className="form-grid">
+                <TextField label="Sender address (MAIL FROM)" path="config.network.from" value={script.config.network?.from} placeholder="loadtest@example.test"
+                  onChange={value => updateField('config.network', { ...script.config.network, from: value || undefined })} />
+                <LineListField label="Recipient addresses (RCPT TO)" path="config.network.to" value={script.config.network?.to} placeholder={'ops@example.test\nqa@example.test'}
+                  onChange={value => updateField('config.network', { ...script.config.network, to: value.length > 0 ? value : undefined })} />
+              </div>
+            </div>}
+          </div>
         </div>
       )}
     </div>
@@ -2078,7 +2128,7 @@ export function ScriptRuntimeSettingsView({
         <span className="chevron">{runtimeSectionIsActive('appium') ? '▾' : '▸'}</span>
       </button>
       {runtimeSectionIsActive('appium') && (
-        <div className="section-body">
+        <div className="section-body" data-testid="appium-runtime-section">
           <AppiumRuntimeFields config={script.config.appium} onChange={appium => updateField('config.appium', appium)} />
         </div>
       )}

@@ -3,6 +3,7 @@ import { useSystemApi } from '../hooks/api/useSystemApi'
 import { ScenarioDraft } from '../types'
 import { type ScriptConfig } from '../types/scripts'
 import RuntimeSettingsGroupEditor from './RuntimeSettingsGroupEditor'
+import { ALL_RUNTIME_SECTION_PROTOCOLS } from './runtimeSettingsModel'
 
 type RuntimeSettingsState = ScenarioDraft['runtimeSettings']
 
@@ -13,16 +14,12 @@ interface Props {
   engineDefaults?: ScriptConfig
   /** Protocols of the groups already added to the test, so protocol-gated
    *  sections (HTTP transport, Web/HTTP, Java Env, Browser) stay editable when
-   *  at least one group can use them. Empty/omitted shows every section. */
+   *  at least one group can use them. Empty/omitted shows every section,
+   *  SOAP and the native protocol sections included, so the operator can stage
+   *  overrides before adding a group. */
   groupProtocols?: Array<string | undefined>
   onReplaceRuntimeSettings: (next: RuntimeSettingsState) => void
 }
-
-/** The protocol families whose shared protocol-gated sections (HTTP transport,
- *  Web/HTTP, Java Env, Browser) stay editable when no group is added yet, so the
- *  operator can still stage overrides. SOAP and the native protocol sections
- *  show once a group of that protocol is added. */
-const ALL_RUNTIME_PROTOCOLS = ['http', 'browser', 'java_vuser']
 
 /**
  * Test-level "Runtime Settings Overrides" for the Create Test modal. This is
@@ -61,7 +58,7 @@ export default function CreateTestRuntimeOverrides({ draftScope, runtimeSettings
       engineDefaults={engineDefaults ?? fetchedEngineDefaults}
       onChange={(_, next) => onReplaceRuntimeSettings(next ?? { log_level: '', auto_transactions: '' })}
       onApplyToGroups={() => {}}
-      applicableProtocols={protocols.length > 0 ? protocols : ALL_RUNTIME_PROTOCOLS}
+      applicableProtocols={protocols.length > 0 ? protocols : ALL_RUNTIME_SECTION_PROTOCOLS}
     />
   )
 }

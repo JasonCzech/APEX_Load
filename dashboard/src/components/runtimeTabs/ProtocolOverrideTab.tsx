@@ -6,7 +6,8 @@ import { resetOverrideField, setOverrideField } from '../runtimeSettingsModel'
 import { ClearableTextOverrideInput, MaskedTextOverrideInput, SecretOverrideInput, TriStateOverrideSelect } from '../runtime-settings/ScenarioOverrideFields'
 import { REDACTED_SECRET } from '../runtime-settings/scenarioOverrideValues'
 import { protocolLeafSecretBearing } from '../runtime-settings/protocolCredentialLeaves'
-import { runtimeConfigField } from '../../types/generated/runtimeConfigCatalog'
+import { RUNTIME_CONFIG_FIELDS, runtimeConfigField, runtimeConfigGroupLabel } from '../../types/generated/runtimeConfigCatalog'
+import { CANONICAL_RUNTIME_GROUP_IDS, getCanonicalGroupForPath, type CanonicalRuntimeGroupId } from '../runtime-settings/canonicalRuntimeTaxonomy'
 import { runtimeSelectOptionLabel } from '../runtime-settings/scenarioOverrideOptions'
 import ListOverrideTextarea from './ListOverrideTextarea'
 import MapOverrideEditor from './MapOverrideEditor'
@@ -26,6 +27,8 @@ import {
 } from '../runtime-settings/protocolOverrideFieldSpecs'
 
 type Draft = ScenarioRuntimeSettingsDraft | undefined
+
+const CATALOG_GROUP_REFS = RUNTIME_CONFIG_FIELDS.map(field => ({ path: field.path, group: field.group }))
 
 export interface ProtocolOverrideTabProps {
   section: ProtocolOverrideSpecSection
@@ -58,6 +61,16 @@ export interface ProtocolOverrideTabProps {
 function optionLabel(path: string, value: string): string {
   const key = `${path}:${value}`
   return PROTOCOL_OVERRIDE_OPTION_LABELS[key] ?? runtimeSelectOptionLabel(path, value) ?? (value === '' ? 'Not set' : value)
+}
+
+/**
+ * The canonical group a spec's field belongs to: its catalog row, else the
+ * row holding it (a map key under its map), else Protocol behavior & session.
+ */
+function protocolOverrideSpecGroup(spec: ProtocolOverrideFieldSpec): CanonicalRuntimeGroupId {
+  const exact = runtimeConfigField(`config.${spec.path}`)?.group
+  if (exact) return exact
+  return getCanonicalGroupForPath(spec.path, CATALOG_GROUP_REFS) ?? 'protocol_behavior_session'
 }
 
 /**
@@ -363,32 +376,45 @@ export function renderProtocolOverrideFields({ section, effectiveAt, inheritedAt
     }
   }
 
-  const groups: Array<{ name: string; specs: ProtocolOverrideFieldSpec[] }> = []
-  for (const spec of specs) {
-    const name = spec.group ?? ''
-    const existing = groups.find(group => group.name === name)
-    if (existing) existing.specs.push(spec)
-    else groups.push({ name, specs: [spec] })
+  // The tab lays its fields out in the canonical groups the catalog assigns
+  // them (as the Author view's protocol sections do), each group holding the
+  // fields' catalog subgroups, so a group pill lands on its own sub-group.
+  const canonicalGroups: Array<{ id: CanonicalRuntimeGroupId; subgroups: Array<{ name: string; specs: ProtocolOverrideFieldSpec[] }> }> = []
+  for (const groupId of CANONICAL_RUNTIME_GROUP_IDS) {
+    const subgroups: Array<{ name: string; specs: ProtocolOverrideFieldSpec[] }> = []
+    for (const spec of specs) {
+      if (protocolOverrideSpecGroup(spec) !== groupId) continue
+      const name = spec.group ?? ''
+      const existing = subgroups.find(subgroup => subgroup.name === name)
+      if (existing) existing.specs.push(spec)
+      else subgroups.push({ name, specs: [spec] })
+    }
+    if (subgroups.length > 0) canonicalGroups.push({ id: groupId, subgroups })
   }
 
   return (
     <div className="runtime-protocol-overrides" data-testid={`runtime-${section}-overrides`}>
-      {groups.map(group => (
-        <section key={group.name || 'fields'}>
-          {group.name && <h5>{group.name}</h5>}
-          <div className="scenario-browser-grid">
-            {group.specs.map(spec => {
-              const owns = spec.kind === 'map' || spec.kind === 'capabilities'
-              const wide = owns || spec.kind === 'textarea' || spec.kind === 'list' || spec.kind === 'brokers'
-              // A curated hint (the Solace message VPN) wins over the catalog description.
-              const help = spec.help ?? runtimeConfigField(spec.path)?.description
-              const body = help
-                ? <>{control(spec)}<small className="form-hint runtime-override-field-help" data-testid={`protocol-override-help-${spec.path}`} data-field-help={spec.path}>{help}</small></>
-                : control(spec)
-              return renderField(spec.path, protocolOverrideFieldLabel(spec), body, wide, resetFor(spec.path), owns)
-            })}
-          </div>
-        </section>
+      {canonicalGroups.map(group => (
+        <div key={group.id} className="runtime-protocol-override-group" data-canonical-group={group.id}>
+          <h5>{runtimeConfigGroupLabel(group.id)}</h5>
+          {group.subgroups.map(subgroup => (
+            <section key={subgroup.name || 'fields'}>
+              {subgroup.name && <h6>{subgroup.name}</h6>}
+              <div className="scenario-browser-grid">
+                {subgroup.specs.map(spec => {
+                  const owns = spec.kind === 'map' || spec.kind === 'capabilities'
+                  const wide = owns || spec.kind === 'textarea' || spec.kind === 'list' || spec.kind === 'brokers'
+                  // A curated hint (the Solace message VPN) wins over the catalog description.
+                  const help = spec.help ?? runtimeConfigField(spec.path)?.description
+                  const body = help
+                    ? <>{control(spec)}<small className="form-hint runtime-override-field-help" data-testid={`protocol-override-help-${spec.path}`} data-field-help={spec.path}>{help}</small></>
+                    : control(spec)
+                  return renderField(spec.path, protocolOverrideFieldLabel(spec), body, wide, resetFor(spec.path), owns)
+                })}
+              </div>
+            </section>
+          ))}
+        </div>
       ))}
     </div>
   )

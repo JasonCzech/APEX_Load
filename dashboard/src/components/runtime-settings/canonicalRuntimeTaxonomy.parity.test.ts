@@ -18,6 +18,7 @@ import {
   getRuntimeFieldLocation,
   getTlsMaxVersionHttp3Warning,
   isCanonicalGroupSupportedForProtocol,
+  isSharedRuntimePanel,
   isLocationInCanonicalGroup,
   isTlsMaxVersionIncompatibleWithHttp3,
   mapLegacySectionToCanonicalGroup,
@@ -106,17 +107,74 @@ describe('canonicalRuntimeTaxonomy parity with pkg/dsl/config_catalog.go', () =>
   })
 })
 
+// Plan 5.2 places each of these where the panels render them: request
+// defaults and HTTP outcome policies are protocol behavior, redirects and the
+// challenge delay are transport, and the script metadata blocks are target.
+const PLAN_GROUPS: Record<string, string> = {
+  'config.http.user_agent': 'protocol_behavior_session',
+  'config.http.accept_language': 'protocol_behavior_session',
+  'config.http.traceparent': 'protocol_behavior_session',
+  'config.http.traceparent_sampled': 'protocol_behavior_session',
+  'config.http.http_errors_as_warnings': 'protocol_behavior_session',
+  'config.http.content_check_error_limit': 'protocol_behavior_session',
+  'config.http.max_redirects': 'transport_connections',
+  'config.http.challenge_delay_ms': 'transport_connections',
+  'config.http.dns_cache': 'transport_connections',
+  'config.http.receive_buffer_bytes': 'transport_connections',
+  'config.web_runtime.content_checks': 'protocol_behavior_session',
+  'config.web_runtime.source_ips': 'protocol_behavior_session',
+  'config.browser_emulation.browser_type': 'protocol_behavior_session',
+  'config.native_services.live_tables': 'target_identity',
+  'config.sampler_schedules': 'target_identity',
+}
+
+describe('canonicalRuntimeTaxonomy panel placement parity with the catalog', () => {
+  it('assigns the plan 5.2 groups', () => {
+    for (const [path, group] of Object.entries(PLAN_GROUPS)) {
+      expect(RUNTIME_CONFIG_FIELDS.find(field => field.path === path)?.group, path).toBe(group)
+    }
+  })
+
+  it('renders every catalog field on a panel of its catalog group, or on a panel shared by several groups', () => {
+    const mismatches: string[] = []
+    let placed = 0
+    for (const field of RUNTIME_CONFIG_FIELDS) {
+      const protocols = field.protocols.includes('*') ? ['http'] : field.protocols
+      for (const protocol of protocols) {
+        const location = getRuntimeFieldLocation(field.path, protocol, { webSocketSteps: true })
+        if (!location) continue // no panel renders the field for this protocol (Bruno, SAP GUI, CSV exports)
+        placed++
+        if (isSharedRuntimePanel(location)) continue
+        if (!isLocationInCanonicalGroup(field.group, location.section, location.httpTransportTab)) {
+          mismatches.push(`${field.path} (${protocol}): catalog ${field.group}, panel ${location.section}${location.httpTransportTab ? `/${location.httpTransportTab}` : ''} (${getCanonicalGroupForSection(location.section, location.httpTransportTab)})`)
+        }
+      }
+    }
+    expect(placed).toBeGreaterThan(300)
+    expect(mismatches).toEqual([])
+  })
+
+  it('opens a group pill on a panel holding the group fields without a pin', () => {
+    for (const path of ['config.http.max_redirects', 'config.http.challenge_delay_ms', 'config.http.dns_cache', 'config.http.user_agent', 'config.http.traceparent']) {
+      const group = getCanonicalGroupForPath(path)!
+      const location = getRuntimeFieldLocation(path, 'http')!
+      expect(getCanonicalGroupForSection(location.section, location.httpTransportTab), path).toBe(group)
+    }
+  })
+})
+
 describe('canonicalRuntimeTaxonomy path resolution', () => {
   it('matches whole dot segments so http.tls does not capture http.tls_timeout_ms', () => {
     expect(getCanonicalGroupForPath('config.http.tls_timeout_ms')).toBe('transport_connections')
     expect(getCanonicalGroupForPath('config.http.tls.max_version')).toBe('security_proxy_auth')
     expect(getCanonicalGroupForPath('config.http.tls')).toBe('security_proxy_auth')
-    expect(getCanonicalGroupForPath('config.http.challenge_delay_ms')).toBe('security_proxy_auth')
-    expect(getCanonicalGroupForPath('config.http.user_agent')).toBe('target_identity')
-    expect(getCanonicalGroupForPath('config.http.accept_language')).toBe('target_identity')
-    expect(getCanonicalGroupForPath('config.http.max_redirects')).toBe('protocol_behavior_session')
-    expect(getCanonicalGroupForPath('config.sampler_schedules')).toBe('run_logic_pacing')
-    expect(getCanonicalGroupForPath('config.web_runtime.network_simulation.latency_ms')).toBe('transport_connections')
+    expect(getCanonicalGroupForPath('config.http.challenge_delay_ms')).toBe('transport_connections')
+    expect(getCanonicalGroupForPath('config.http.user_agent')).toBe('protocol_behavior_session')
+    expect(getCanonicalGroupForPath('config.http.accept_language')).toBe('protocol_behavior_session')
+    expect(getCanonicalGroupForPath('config.http.traceparent')).toBe('protocol_behavior_session')
+    expect(getCanonicalGroupForPath('config.http.max_redirects')).toBe('transport_connections')
+    expect(getCanonicalGroupForPath('config.sampler_schedules')).toBe('target_identity')
+    expect(getCanonicalGroupForPath('config.web_runtime.network_simulation.latency_ms')).toBe('protocol_behavior_session')
     expect(getCanonicalGroupForPath('config.http.default_headers.X-Trace')).toBe('protocol_behavior_session')
     expect(getCanonicalGroupForPath('config.soap.ws_security.username_token.password')).toBe('security_proxy_auth')
     expect(getCanonicalGroupForPath('config.browser.user_agent')).toBeNull()

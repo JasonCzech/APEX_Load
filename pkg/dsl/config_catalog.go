@@ -420,7 +420,7 @@ var canonicalConfigCatalog = withReflectedValueMetadata(withOverrideScopePolicy(
 	// Native services
 	{
 		Path:        "config.native_services.live_tables",
-		Group:       ConfigGroupProtocolBehaviorSession,
+		Group:       ConfigGroupTargetIdentity,
 		Subgroup:    "Native services",
 		Label:       "Live table requirements",
 		Description: "Declared live table aliases and operations required by native script actions.",
@@ -433,7 +433,7 @@ var canonicalConfigCatalog = withReflectedValueMetadata(withOverrideScopePolicy(
 	// import settings and excluded from scenario scope)
 	{
 		Path:        "config.jmeter.profile",
-		Group:       ConfigGroupProtocolBehaviorSession,
+		Group:       ConfigGroupTargetIdentity,
 		Subgroup:    "JMeter compatibility",
 		Label:       "JMeter compatibility profile",
 		Description: "Source-engine compatibility profile identifier.",
@@ -443,7 +443,7 @@ var canonicalConfigCatalog = withReflectedValueMetadata(withOverrideScopePolicy(
 	},
 	{
 		Path:        "config.jmeter.source_plan_id",
-		Group:       ConfigGroupProtocolBehaviorSession,
+		Group:       ConfigGroupTargetIdentity,
 		Subgroup:    "JMeter compatibility",
 		Label:       "Source plan ID",
 		Description: "Source JMeter test plan identifier.",
@@ -453,7 +453,7 @@ var canonicalConfigCatalog = withReflectedValueMetadata(withOverrideScopePolicy(
 	},
 	{
 		Path:        "config.jmeter.source_group_id",
-		Group:       ConfigGroupProtocolBehaviorSession,
+		Group:       ConfigGroupTargetIdentity,
 		Subgroup:    "JMeter compatibility",
 		Label:       "Source thread group ID",
 		Description: "Source JMeter thread group identifier.",
@@ -463,7 +463,7 @@ var canonicalConfigCatalog = withReflectedValueMetadata(withOverrideScopePolicy(
 	},
 	{
 		Path:        "config.jmeter.timezone",
-		Group:       ConfigGroupProtocolBehaviorSession,
+		Group:       ConfigGroupTargetIdentity,
 		Subgroup:    "JMeter compatibility",
 		Label:       "Source timezone",
 		Description: "IANA timezone used for JMeter time functions.",
@@ -473,7 +473,7 @@ var canonicalConfigCatalog = withReflectedValueMetadata(withOverrideScopePolicy(
 	},
 	{
 		Path:        "config.jmeter.context_confirmed",
-		Group:       ConfigGroupProtocolBehaviorSession,
+		Group:       ConfigGroupTargetIdentity,
 		Subgroup:    "JMeter compatibility",
 		Label:       "Execution context confirmed",
 		Description: "Confirms operator review of source JMeter execution context.",
@@ -484,7 +484,7 @@ var canonicalConfigCatalog = withReflectedValueMetadata(withOverrideScopePolicy(
 	},
 	{
 		Path:        "config.jmeter.producer_lifecycle",
-		Group:       ConfigGroupProtocolBehaviorSession,
+		Group:       ConfigGroupTargetIdentity,
 		Subgroup:    "JMeter compatibility",
 		Label:       "Producer lifecycle",
 		Description: "Messaging producer lifecycle mode imported from JMeter.",
@@ -495,7 +495,7 @@ var canonicalConfigCatalog = withReflectedValueMetadata(withOverrideScopePolicy(
 	},
 	{
 		Path:        "config.jmeter.sample_timing",
-		Group:       ConfigGroupProtocolBehaviorSession,
+		Group:       ConfigGroupTargetIdentity,
 		Subgroup:    "JMeter compatibility",
 		Label:       "Sample timing boundary",
 		Description: "Sample timing measurement boundary for imported JMeter samplers.",
@@ -506,7 +506,7 @@ var canonicalConfigCatalog = withReflectedValueMetadata(withOverrideScopePolicy(
 	},
 	{
 		Path:        "config.jmeter.configuration_id",
-		Group:       ConfigGroupProtocolBehaviorSession,
+		Group:       ConfigGroupTargetIdentity,
 		Subgroup:    "JMeter compatibility",
 		Label:       "Configuration ID",
 		Description: "Source JMeter broker or client configuration identifier.",
@@ -516,7 +516,7 @@ var canonicalConfigCatalog = withReflectedValueMetadata(withOverrideScopePolicy(
 	},
 	{
 		Path:        "config.sampler_schedules",
-		Group:       ConfigGroupRunLogicPacing,
+		Group:       ConfigGroupTargetIdentity,
 		Subgroup:    "Sampler schedules",
 		Label:       "Sampler rate schedules",
 		Description: "Shared rate-shaping schedules referenced by action pacing IDs.",
@@ -1213,8 +1213,8 @@ var canonicalConfigCatalog = withReflectedValueMetadata(withOverrideScopePolicy(
 	},
 	{
 		Path:        "config.http.challenge_delay_ms",
-		Group:       ConfigGroupSecurityProxyAuth,
-		Subgroup:    "HTTP authentication",
+		Group:       ConfigGroupTransportConnections,
+		Subgroup:    "Timeouts",
 		Label:       "Authentication challenge delay",
 		ShortLabel:  "Digest authentication delay",
 		Description: "Delay before sending a follow-up request on a 401/407 challenge.",
@@ -1518,8 +1518,8 @@ var canonicalConfigCatalog = withReflectedValueMetadata(withOverrideScopePolicy(
 	},
 	{
 		Path:        "config.http.user_agent",
-		Group:       ConfigGroupTargetIdentity,
-		Subgroup:    "HTTP identity",
+		Group:       ConfigGroupProtocolBehaviorSession,
+		Subgroup:    "Headers and identity",
 		Label:       "User-Agent header",
 		ShortLabel:  "Default User-Agent header",
 		Description: "Default User-Agent header value when browser emulation is not active. Unset sends no User-Agent header.",
@@ -1540,8 +1540,8 @@ var canonicalConfigCatalog = withReflectedValueMetadata(withOverrideScopePolicy(
 	},
 	{
 		Path:        "config.http.accept_language",
-		Group:       ConfigGroupTargetIdentity,
-		Subgroup:    "HTTP identity",
+		Group:       ConfigGroupProtocolBehaviorSession,
+		Subgroup:    "Headers and identity",
 		Label:       "Accept-Language header",
 		ShortLabel:  "Accept language",
 		Description: "Default Accept-Language header value. Unset sends no Accept-Language header.",
@@ -1551,8 +1551,8 @@ var canonicalConfigCatalog = withReflectedValueMetadata(withOverrideScopePolicy(
 	},
 	{
 		Path:        "config.http.max_redirects",
-		Group:       ConfigGroupProtocolBehaviorSession,
-		Subgroup:    "Redirects and HTML",
+		Group:       ConfigGroupTransportConnections,
+		Subgroup:    "HTTP transport",
 		Label:       "Maximum redirects",
 		Description: "Maximum HTTP 3xx redirects followed per request (-1 disables redirects).",
 		Type:        ConfigFieldTypeInt,
@@ -1656,7 +1656,7 @@ var canonicalConfigCatalog = withReflectedValueMetadata(withOverrideScopePolicy(
 	},
 	{
 		Path:        "config.http.http_errors_as_warnings",
-		Group:       ConfigGroupErrorsLoggingDiagnostics,
+		Group:       ConfigGroupProtocolBehaviorSession,
 		Subgroup:    "HTTP outcome policies",
 		Label:       "Treat HTTP status errors as warnings",
 		ShortLabel:  "HTTP errors as warnings",
@@ -1669,7 +1669,7 @@ var canonicalConfigCatalog = withReflectedValueMetadata(withOverrideScopePolicy(
 	},
 	{
 		Path:        "config.http.fail_noncritical_resources",
-		Group:       ConfigGroupErrorsLoggingDiagnostics,
+		Group:       ConfigGroupProtocolBehaviorSession,
 		Subgroup:    "HTTP outcome policies",
 		Label:       "Fail on non-critical resource errors",
 		Description: "Fail the parent step when an embedded page resource download fails. Unset reports resource failures as warnings; false still fails the step on a failed document resource.",
@@ -1680,7 +1680,7 @@ var canonicalConfigCatalog = withReflectedValueMetadata(withOverrideScopePolicy(
 	},
 	{
 		Path:        "config.http.resource_timeout_as_warning",
-		Group:       ConfigGroupErrorsLoggingDiagnostics,
+		Group:       ConfigGroupProtocolBehaviorSession,
 		Subgroup:    "HTTP outcome policies",
 		Label:       "Treat resource timeouts as warnings",
 		ShortLabel:  "Resource timeouts as warnings",
@@ -1705,7 +1705,7 @@ var canonicalConfigCatalog = withReflectedValueMetadata(withOverrideScopePolicy(
 	},
 	{
 		Path:        "config.http.content_check_error_limit",
-		Group:       ConfigGroupErrorsLoggingDiagnostics,
+		Group:       ConfigGroupProtocolBehaviorSession,
 		Subgroup:    "HTTP outcome policies",
 		Label:       "Content-check error match limit",
 		Description: "Maximum content-check matches reported per response.",
@@ -1729,8 +1729,8 @@ var canonicalConfigCatalog = withReflectedValueMetadata(withOverrideScopePolicy(
 	},
 	{
 		Path:        "config.http.traceparent",
-		Group:       ConfigGroupErrorsLoggingDiagnostics,
-		Subgroup:    "Observability",
+		Group:       ConfigGroupProtocolBehaviorSession,
+		Subgroup:    "Headers and identity",
 		Label:       "Propagate W3C traceparent header",
 		Description: "Inject W3C traceparent headers on outgoing HTTP requests.",
 		Type:        ConfigFieldTypeBoolean,
@@ -1741,8 +1741,8 @@ var canonicalConfigCatalog = withReflectedValueMetadata(withOverrideScopePolicy(
 	},
 	{
 		Path:        "config.http.traceparent_sampled",
-		Group:       ConfigGroupErrorsLoggingDiagnostics,
-		Subgroup:    "Observability",
+		Group:       ConfigGroupProtocolBehaviorSession,
+		Subgroup:    "Headers and identity",
 		Label:       "Mark synthesized traceparent as sampled",
 		ShortLabel:  "Set traceparent sampled flag",
 		Description: "Set the sampled flag (01) on synthesized W3C traceparent headers.",
@@ -1787,7 +1787,7 @@ var canonicalConfigCatalog = withReflectedValueMetadata(withOverrideScopePolicy(
 	},
 	{
 		Path:        "config.web_runtime.content_checks",
-		Group:       ConfigGroupErrorsLoggingDiagnostics,
+		Group:       ConfigGroupProtocolBehaviorSession,
 		Subgroup:    "Content checks",
 		Label:       "Global content checks",
 		Description: "Text and boundary rules checked on every HTTP response.",
@@ -1797,7 +1797,7 @@ var canonicalConfigCatalog = withReflectedValueMetadata(withOverrideScopePolicy(
 	},
 	{
 		Path:        "config.web_runtime.network_simulation.mode",
-		Group:       ConfigGroupTransportConnections,
+		Group:       ConfigGroupProtocolBehaviorSession,
 		Subgroup:    "Network simulation",
 		Label:       "Network simulation mode",
 		Description: "Bandwidth and latency shaping mode.",
@@ -1808,7 +1808,7 @@ var canonicalConfigCatalog = withReflectedValueMetadata(withOverrideScopePolicy(
 	},
 	{
 		Path:        "config.web_runtime.network_simulation.preset",
-		Group:       ConfigGroupTransportConnections,
+		Group:       ConfigGroupProtocolBehaviorSession,
 		Subgroup:    "Network simulation",
 		Label:       "Network simulation preset",
 		Description: "Named network link profile preset, used when the mode is preset.",
@@ -1819,7 +1819,7 @@ var canonicalConfigCatalog = withReflectedValueMetadata(withOverrideScopePolicy(
 	},
 	{
 		Path:        "config.web_runtime.network_simulation.bandwidth_kbps",
-		Group:       ConfigGroupTransportConnections,
+		Group:       ConfigGroupProtocolBehaviorSession,
 		Subgroup:    "Network simulation",
 		Label:       "Simulated bandwidth (kbps)",
 		ShortLabel:  "Simulated shared bandwidth (kbps)",
@@ -1831,7 +1831,7 @@ var canonicalConfigCatalog = withReflectedValueMetadata(withOverrideScopePolicy(
 	},
 	{
 		Path:        "config.web_runtime.network_simulation.latency_ms",
-		Group:       ConfigGroupTransportConnections,
+		Group:       ConfigGroupProtocolBehaviorSession,
 		Subgroup:    "Network simulation",
 		Label:       "Simulated latency",
 		ShortLabel:  "Simulated network latency",
@@ -1844,7 +1844,7 @@ var canonicalConfigCatalog = withReflectedValueMetadata(withOverrideScopePolicy(
 	},
 	{
 		Path:        "config.web_runtime.network_simulation.jitter_ms",
-		Group:       ConfigGroupTransportConnections,
+		Group:       ConfigGroupProtocolBehaviorSession,
 		Subgroup:    "Network simulation",
 		Label:       "Simulated jitter",
 		Description: "Latency jitter in milliseconds.",
@@ -1856,7 +1856,7 @@ var canonicalConfigCatalog = withReflectedValueMetadata(withOverrideScopePolicy(
 	},
 	{
 		Path:        "config.web_runtime.network_simulation.packet_loss_pct",
-		Group:       ConfigGroupTransportConnections,
+		Group:       ConfigGroupProtocolBehaviorSession,
 		Subgroup:    "Network simulation",
 		Label:       "Simulated packet loss",
 		Description: "Simulated packet loss percentage.",
@@ -1935,7 +1935,7 @@ var canonicalConfigCatalog = withReflectedValueMetadata(withOverrideScopePolicy(
 	},
 	{
 		Path:        "config.web_runtime.source_ips",
-		Group:       ConfigGroupTransportConnections,
+		Group:       ConfigGroupProtocolBehaviorSession,
 		Subgroup:    "IP spoofing",
 		Label:       "Local source IP pool",
 		Description: "Local source IP addresses bound by VUsers.",
@@ -1945,7 +1945,7 @@ var canonicalConfigCatalog = withReflectedValueMetadata(withOverrideScopePolicy(
 	},
 	{
 		Path:        "config.web_runtime.network_profiles",
-		Group:       ConfigGroupTransportConnections,
+		Group:       ConfigGroupProtocolBehaviorSession,
 		Subgroup:    "Network simulation",
 		Label:       "Weighted network profiles",
 		Description: "Weighted mix of network simulation profiles assigned across VUsers.",
@@ -3448,7 +3448,7 @@ var canonicalConfigCatalog = withReflectedValueMetadata(withOverrideScopePolicy(
 	// Browser emulation (HTTP transport)
 	{
 		Path:        "config.browser_emulation.mode",
-		Group:       ConfigGroupTargetIdentity,
+		Group:       ConfigGroupProtocolBehaviorSession,
 		Subgroup:    "Browser emulation",
 		Label:       "Browser emulation mode",
 		Description: "How HTTP-transport replay selects User-Agent and browser cache behavior.",
@@ -3459,7 +3459,7 @@ var canonicalConfigCatalog = withReflectedValueMetadata(withOverrideScopePolicy(
 	},
 	{
 		Path:        "config.browser_emulation.browser_type",
-		Group:       ConfigGroupTargetIdentity,
+		Group:       ConfigGroupProtocolBehaviorSession,
 		Subgroup:    "Browser emulation",
 		Label:       "Emulated browser family",
 		ShortLabel:  "Browser type",
@@ -3471,7 +3471,7 @@ var canonicalConfigCatalog = withReflectedValueMetadata(withOverrideScopePolicy(
 	},
 	{
 		Path:        "config.browser_emulation.browser_version",
-		Group:       ConfigGroupTargetIdentity,
+		Group:       ConfigGroupProtocolBehaviorSession,
 		Subgroup:    "Browser emulation",
 		Label:       "Emulated browser version",
 		ShortLabel:  "Browser version",
@@ -3482,7 +3482,7 @@ var canonicalConfigCatalog = withReflectedValueMetadata(withOverrideScopePolicy(
 	},
 	{
 		Path:        "config.browser_emulation.platform",
-		Group:       ConfigGroupTargetIdentity,
+		Group:       ConfigGroupProtocolBehaviorSession,
 		Subgroup:    "Browser emulation",
 		Label:       "Emulated operating system",
 		ShortLabel:  "Platform",
@@ -3494,7 +3494,7 @@ var canonicalConfigCatalog = withReflectedValueMetadata(withOverrideScopePolicy(
 	},
 	{
 		Path:        "config.browser_emulation.language",
-		Group:       ConfigGroupTargetIdentity,
+		Group:       ConfigGroupProtocolBehaviorSession,
 		Subgroup:    "Browser emulation",
 		Label:       "Emulated Accept-Language",
 		ShortLabel:  "Language",
@@ -3505,7 +3505,7 @@ var canonicalConfigCatalog = withReflectedValueMetadata(withOverrideScopePolicy(
 	},
 	{
 		Path:        "config.browser_emulation.custom_user_agent",
-		Group:       ConfigGroupTargetIdentity,
+		Group:       ConfigGroupProtocolBehaviorSession,
 		Subgroup:    "Browser emulation",
 		Label:       "Custom User-Agent string",
 		ShortLabel:  "User agent",

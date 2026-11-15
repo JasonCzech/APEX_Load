@@ -1427,7 +1427,7 @@ describe('ScriptRuntimeSettingsView extracted protocol sections', () => {
       root.render(
         <ScriptRuntimeSettingsView
           activeHTTPTransportTab="timeouts"
-          activeSection="script_config"
+          activeSection="database"
           canEditProtocol={false}
           onSave={vi.fn()}
           onSelectHTTPTransportTab={vi.fn()}

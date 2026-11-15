@@ -155,13 +155,13 @@ func TestImportSettingsEveryServedFieldIsAccepted(t *testing.T) {
 // arrives under.
 func TestImportSettingsSelectValidationIgnoresCategorySpelling(t *testing.T) {
 	for _, path := range []string{"config.browser_emulation.browser_type", "config.browser_emulation.platform"} {
-		for _, category := range []string{"", "all", "Browser emulation", "target_identity"} {
+		for _, category := range []string{"", "all", "Browser emulation", "protocol_behavior_session"} {
 			if draft, errs := applyImportSettings(settingsTestScript(), category, []ImportSettingsChange{settingChange(path, `"netscape"`)}); draft != nil || !strings.HasPrefix(errs[path], "Enter a valid select value") {
 				t.Errorf("%s=netscape under %q: draft=%v errs=%v", path, category, draft != nil, errs)
 			}
 		}
 	}
-	for _, category := range []string{"", "all", "Browser emulation", "target_identity"} {
+	for _, category := range []string{"", "all", "Browser emulation", "protocol_behavior_session"} {
 		if _, errs := applyImportSettings(settingsTestScript(), category, []ImportSettingsChange{settingChange("config.browser_emulation.browser_type", `"firefox"`)}); len(errs) != 0 {
 			t.Errorf("browser_type=firefox under %q refused: %v", category, errs)
 		}

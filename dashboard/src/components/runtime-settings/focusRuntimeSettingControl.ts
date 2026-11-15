@@ -49,3 +49,18 @@ export function focusRuntimeSettingControl(root: ParentNode | null | undefined, 
   focusTarget.focus?.()
   return true
 }
+
+/**
+ * Scrolls a canonical group's sub-group into view inside a panel shared by
+ * several groups (the Kafka section's Security, proxy & auth block, for one).
+ * The rail's own pills carry the same attribute and are skipped. Returns
+ * whether a block was found.
+ */
+export function scrollToCanonicalGroupBlock(root: ParentNode | null | undefined, groupId: string): boolean {
+  if (!root) return false
+  const block = Array.from(root.querySelectorAll(`[data-canonical-group="${groupId}"]`))
+    .find(element => !element.closest('[data-testid="runtime-settings-canonical-groups"]'))
+  if (!block) return false
+  ;(block as HTMLElement).scrollIntoView?.({ block: 'start' })
+  return true
+}

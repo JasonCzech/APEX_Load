@@ -52,7 +52,7 @@ import { buildRuntimeSettingsPayload } from './scenarioPayloadUtils'
 import RuntimeSettingsGroupEditor from './RuntimeSettingsGroupEditor'
 import { readImportedJavaVMParameters } from './scriptEditorImportModel'
 import GroupPlacementEditor from './GroupPlacementEditor'
-import { effectiveRuntimeSection, formatPacing, formatThinkTime, formatReviewErrorHandling, isPartialRuntimeDraft, resolveRuntimeRowsValue, runtimeBrowserSettings, runtimeOverrideRowFromDraft, runtimeSectionSource, scriptUsesWebSocketSteps } from './runtimeSettingsModel'
+import { ALL_RUNTIME_SECTION_PROTOCOLS, effectiveRuntimeSection, formatPacing, formatThinkTime, formatReviewErrorHandling, isPartialRuntimeDraft, resolveRuntimeRowsValue, runtimeBrowserSettings, runtimeOverrideRowFromDraft, runtimeSectionSource, scriptUsesWebSocketSteps } from './runtimeSettingsModel'
 import { applyEffectiveRuntimeSettingsToGroupsWithReport, type RuntimeApplyReport } from './runtimeSettingsApply'
 import { adaptScenarioShapeDefaults, availableScenarioModelFamilies, BROWSER_DEFAULT_GROUP_VUSERS, DEFAULT_GROUP_VUSERS, shapeFamilyFor, type ScenarioModelFamilyId,buildClosedVUserPlan, buildScenarioModelPreview, buildScenarioShapeCatalog, buildShapeStages, buildSteppedRampPlan, formatModelTimeLabel, getScenarioShapePreset, isGuidedClosedVUserOwned, MAX_STEPPED_RAMP_STEPS, remapClosedRampDownHistory, remapGoalDrivenIndexedState, ScenarioModelPreview, ScenarioSeed, ScenarioShapePreset, ScenarioSourceMode, ScenarioWizardStep, shapeStageStrategyFor, validateStageTimeline } from './scenarioWizardUtils'
 import ReplaceScenarioScriptsModal from './ReplaceScenarioScriptsModal'
@@ -2585,12 +2585,12 @@ function TestHub({ onScriptWorkflowChange, applicationRepository, onSelectTest, 
 
   // Protocols represented in the scenario, so the scenario-defaults editor keeps
   // every section editable that at least one group can use. Before any group is
-  // added, every section stays available.
+  // added, every section stays available, SOAP and native protocols included.
   const scenarioDefaultProtocols = (() => {
     const protocols = formGroups
       .map(group => findScriptById(scripts, group.script_id)?.protocol)
       .filter((protocol): protocol is string => Boolean(protocol && protocol.trim()))
-    return protocols.length > 0 ? protocols : ['http', 'browser', 'java_vuser']
+    return protocols.length > 0 ? protocols : ALL_RUNTIME_SECTION_PROTOCOLS
   })()
   // Whether any group's script runs ws_* steps, so the scenario-defaults editor
   // offers the WebSocket section to HTTP groups; unknown while a group's script

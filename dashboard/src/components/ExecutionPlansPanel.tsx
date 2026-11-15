@@ -25,7 +25,7 @@ import type { ScriptConfig } from '../types/scripts'
 import RuntimeSettingsGroupEditor from './RuntimeSettingsGroupEditor'
 import { buildRuntimeSettingsDraft, sameRuntimeOverrideRow } from './scenarioDraftUtils'
 import { buildRuntimeSettingsPayload } from './scenarioPayloadUtils'
-import { PLAN_ENTRY_RUNTIME_PROTOCOLS, isPartialRuntimeDraft, legacyRuntimeOverrideFields, runtimeOverrideFieldPaths } from './runtimeSettingsModel'
+import { ALL_RUNTIME_SECTION_PROTOCOLS, isPartialRuntimeDraft, legacyRuntimeOverrideFields, runtimeOverrideFieldPaths } from './runtimeSettingsModel'
 import type { ExecutionPlanListItem, ExecutionPlanOverlap, ExecutionPlanOverlapPolicy, ExecutionPlanRunEntry, ExecutionPlanRunEntryView, ExecutionPlanRunView } from '../types/executionPlans'
 import {
   OVERLAP_POLICY_OPTIONS,
@@ -169,7 +169,7 @@ function PlanEntryRuntimeDialog({ entryLabel, value, scenarioDefault, schema, se
             onChange={(_, next) => { setTouched(true); setError(''); setFieldErrors(undefined); setDraft(next) }}
             fieldErrors={fieldErrors}
             onApplyToGroups={() => {}}
-            applicableProtocols={PLAN_ENTRY_RUNTIME_PROTOCOLS}
+            applicableProtocols={ALL_RUNTIME_SECTION_PROTOCOLS}
           />
         </div>
         {error && <div className="pp-error" role="alert">{error}</div>}

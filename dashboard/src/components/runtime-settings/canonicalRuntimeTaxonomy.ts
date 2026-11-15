@@ -28,7 +28,7 @@ export const RUNTIME_VALUE_PROVENANCE_LABELS: Readonly<Record<RuntimeValueProven
   session_override: 'Session override',
   group_override: 'Group override',
   scenario_default: 'Scenario default',
-  script: 'Script value',
+  script: 'Script default',
   engine_default: 'Engine default',
 }
 
@@ -105,19 +105,14 @@ export const CANONICAL_RUNTIME_GROUPS: readonly CanonicalRuntimeGroupDefinition[
     id: 'target_identity',
     label: runtimeConfigGroupLabel('target_identity'),
     description:
-      'Base URL, protocol identity, user agent and language, browser emulation identity, and script metadata.',
+      'Base URL, protocol identity, native service bindings, script metadata, and read-only JMeter and sampler schedule metadata.',
     defaultSectionId: 'script_config',
     sectionIds: ['script_config', 'imported_source'],
     configPaths: [
       'base_url',
-      'http.user_agent',
-      'http.accept_language',
-      'browser_emulation.mode',
-      'browser_emulation.browser_type',
-      'browser_emulation.browser_version',
-      'browser_emulation.platform',
-      'browser_emulation.language',
-      'browser_emulation.custom_user_agent',
+      'native_services',
+      'jmeter',
+      'sampler_schedules',
       'script.name',
       'script.version',
       'script.protocol',
@@ -129,7 +124,7 @@ export const CANONICAL_RUNTIME_GROUPS: readonly CanonicalRuntimeGroupDefinition[
     id: 'run_logic_pacing',
     label: runtimeConfigGroupLabel('run_logic_pacing'),
     description:
-      'VUsers iteration limits, termination mode, block scheduling, action sequences, open or closed iteration pacing, and read-only sampler schedules.',
+      'VUsers iteration limits, termination mode, block scheduling, action sequences, and open or closed iteration pacing.',
     defaultSectionId: 'runlogic',
     sectionIds: ['runlogic', 'pacing'],
     configPaths: [
@@ -163,7 +158,6 @@ export const CANONICAL_RUNTIME_GROUPS: readonly CanonicalRuntimeGroupDefinition[
       'pacing.quota.adaptive_aimd',
       'pacing.quota.default_tokens',
       'pacing.quota.headroom_ratio',
-      'sampler_schedules',
     ],
     modes: ALL_EDITOR_MODES,
   },
@@ -194,7 +188,7 @@ export const CANONICAL_RUNTIME_GROUPS: readonly CanonicalRuntimeGroupDefinition[
     id: 'transport_connections',
     label: runtimeConfigGroupLabel('transport_connections'),
     description:
-      'HTTP version, QUIC transport, IP family, connection pooling, DNS cache, timeouts, network simulation and source IPs, and native protocol transport.',
+      'HTTP version, QUIC transport, IP family, connection pooling, redirects, DNS cache, receive buffer, timeouts and challenge delay, and native protocol transport.',
     defaultSectionId: 'http',
     defaultHttpTransportTab: 'connection',
     sectionIds: [
@@ -225,14 +219,13 @@ export const CANONICAL_RUNTIME_GROUPS: readonly CanonicalRuntimeGroupDefinition[
       'http.tls_timeout_ms',
       'http.idle_timeout_ms',
       'http.page_timeout_ms',
+      'http.challenge_delay_ms',
       'http.max_conns_per_host',
       'http.max_idle_conns',
+      'http.max_redirects',
       'http.keep_alive',
       'http.dns_cache',
       'http.receive_buffer_bytes',
-      'web_runtime.network_simulation',
-      'web_runtime.source_ips',
-      'web_runtime.network_profiles',
     ],
     modes: ALL_EDITOR_MODES,
   },
@@ -240,7 +233,7 @@ export const CANONICAL_RUNTIME_GROUPS: readonly CanonicalRuntimeGroupDefinition[
     id: 'security_proxy_auth',
     label: runtimeConfigGroupLabel('security_proxy_auth'),
     description:
-      'TLS versions and certificates, single canonical HTTP proxy policy, HTTP authentication (including digest and NTLM) and challenge delay, and SOAP WS-Security.',
+      'TLS versions and certificates, single canonical HTTP proxy policy, HTTP authentication (including digest and NTLM), and SOAP WS-Security.',
     defaultSectionId: 'http',
     defaultHttpTransportTab: 'tls',
     // A native protocol's section also holds its security settings (Kafka
@@ -255,7 +248,6 @@ export const CANONICAL_RUNTIME_GROUPS: readonly CanonicalRuntimeGroupDefinition[
       'http.tls.ca_cert_file',
       'http.tls.client_cert_file',
       'http.tls.client_key_file',
-      'http.challenge_delay_ms',
       'http.proxy_mode',
       'http.proxy',
       'http.proxy.url',
@@ -286,14 +278,17 @@ export const CANONICAL_RUNTIME_GROUPS: readonly CanonicalRuntimeGroupDefinition[
     id: 'protocol_behavior_session',
     label: runtimeConfigGroupLabel('protocol_behavior_session'),
     description:
-      'Request defaults, redirects, cookie and session cache policies, SOAP envelope and faults, browser emulation cache, Web HTTP/HTML compatibility, native service bindings, and JMeter import context.',
+      'Request defaults (user agent, language, trace context), cookie, cache and HTML policies, HTTP outcome policies, SOAP envelope and faults, browser emulation, and Web HTTP/HTML compatibility.',
     defaultSectionId: 'http',
     defaultHttpTransportTab: 'request_defaults',
     sectionIds: ['http', 'soap', 'browser_emulation', 'web_runtime', 'jms', 'kafka', 'eventhubs', 'websocket', 'grpc', 'database', 'network', 'appium', 'java_vuser'],
     httpTransportTabs: ['request_defaults', 'session_cache', 'browser'],
     configPaths: [
+      'http.user_agent',
       'http.accept_encoding',
-      'http.max_redirects',
+      'http.accept_language',
+      'http.traceparent',
+      'http.traceparent_sampled',
       'http.max_meta_refresh',
       'http.default_headers',
       'http.default_header_list',
@@ -306,17 +301,23 @@ export const CANONICAL_RUNTIME_GROUPS: readonly CanonicalRuntimeGroupDefinition[
       'http.html_excluded_mime_types',
       'http.legacy_html_checks',
       'http.aura_recorded_failures',
+      'http.http_errors_as_warnings',
+      'http.fail_noncritical_resources',
+      'http.resource_timeout_as_warning',
+      'http.content_check_error_limit',
       'soap.version',
       'soap.namespaces',
       'soap.fault_handling',
       'soap.fault_handling.fail_on_fault',
-      'browser_emulation.cache',
+      'browser_emulation',
       'web_runtime.additional_attributes',
       'web_runtime.download_filters',
+      'web_runtime.content_checks',
+      'web_runtime.network_simulation',
+      'web_runtime.source_ips',
+      'web_runtime.network_profiles',
       'web_runtime.streaming',
       'web_runtime.data_formatting',
-      'native_services',
-      'jmeter',
     ],
     modes: ALL_EDITOR_MODES,
   },
@@ -324,7 +325,7 @@ export const CANONICAL_RUNTIME_GROUPS: readonly CanonicalRuntimeGroupDefinition[
     id: 'errors_logging_diagnostics',
     label: runtimeConfigGroupLabel('errors_logging_diagnostics'),
     description:
-      'Tri-state continue-on-error policy, HTTP retry rules, Retry-After handling, runtime log verbosity, evidence redaction, and result diagnostics.',
+      'Tri-state continue-on-error policy, retry rules, Retry-After handling, runtime log verbosity, evidence redaction, result diagnostics, and observability.',
     defaultSectionId: 'errors',
     sectionIds: ['errors', 'log'],
     configPaths: [
@@ -337,13 +338,6 @@ export const CANONICAL_RUNTIME_GROUPS: readonly CanonicalRuntimeGroupDefinition[
       'error_handling.retry_after_max_ms',
       'error_handling.snapshot_on_error',
       'error_handling.fail_transaction_on_error_message',
-      'http.http_errors_as_warnings',
-      'http.fail_noncritical_resources',
-      'http.resource_timeout_as_warning',
-      'http.content_check_error_limit',
-      'http.traceparent',
-      'http.traceparent_sampled',
-      'web_runtime.content_checks',
       'log.level',
       'log.on_error_only',
       'log.extended_options',
@@ -380,9 +374,43 @@ const PATHS_WITHOUT_PANEL: Partial<Record<RuntimeSettingsEditorMode, readonly st
   author: ['results.protocol_mix', 'results.csv_exports'],
 }
 
+// Catalog scopes by bare path (no config. prefix): the modes each field is offered in.
+const CATALOG_SCOPES_BY_PATH: ReadonlyMap<string, readonly string[]> = new Map(
+  RUNTIME_CONFIG_FIELDS.map(field => [field.path.replace(/^config\./, ''), field.scopes]),
+)
+
+/**
+ * Whether the catalog offers a config path (with or without the config.
+ * prefix) in a mode, decided per field from its catalog scopes: the path's own
+ * row decides; a struct path is offered when any field under it is; a key
+ * under a map (http.default_headers.NAME) follows its map; a path the catalog
+ * does not list (script metadata) is offered everywhere. think_time.force,
+ * for one, is an import and Author setting only.
+ */
+export function runtimePathInMode(path: string, mode: RuntimeSettingsEditorMode): boolean {
+  const bare = path.trim().replace(/^config\./, '')
+  const own = CATALOG_SCOPES_BY_PATH.get(bare)
+  if (own) return own.includes(mode)
+  let descendants = false
+  for (const [candidate, scopes] of CATALOG_SCOPES_BY_PATH) {
+    if (!candidate.startsWith(`${bare}.`)) continue
+    if (scopes.includes(mode)) return true
+    descendants = true
+  }
+  if (descendants) return false
+  const segments = bare.split('.')
+  for (let length = segments.length - 1; length >= 1; length--) {
+    const ancestor = CATALOG_SCOPES_BY_PATH.get(segments.slice(0, length).join('.'))
+    if (ancestor) return ancestor.includes(mode)
+  }
+  return true
+}
+
 /** Whether a mode's editor renders a control for a config path (with or without the config. prefix). */
 export function runtimePathHasPanel(path: string, mode?: RuntimeSettingsEditorMode): boolean {
-  const excluded = mode ? PATHS_WITHOUT_PANEL[mode] : undefined
+  if (!mode) return true
+  if (!runtimePathInMode(path, mode)) return false
+  const excluded = PATHS_WITHOUT_PANEL[mode]
   if (!excluded) return true
   const bare = path.replace(/^config\./, '')
   return !excluded.some(prefix => bare === prefix || bare.startsWith(`${prefix}.`))
@@ -624,11 +652,9 @@ function longestSegmentPrefix<T>(
   return best ? best.value : null
 }
 
-function offlineConfigPathEntries(): Array<[string, CanonicalRuntimeGroupId]> {
-  return CANONICAL_RUNTIME_GROUPS.flatMap(group =>
-    group.configPaths.map(path => [path, group.id] as [string, CanonicalRuntimeGroupId]),
-  )
-}
+const OFFLINE_CONFIG_PATH_ENTRIES: ReadonlyArray<[string, CanonicalRuntimeGroupId]> = CANONICAL_RUNTIME_GROUPS.flatMap(group =>
+  group.configPaths.map(path => [path, group.id] as [string, CanonicalRuntimeGroupId]),
+)
 
 /**
  * Resolve the canonical group for a config path. Backend catalog fields win
@@ -653,7 +679,7 @@ export function getCanonicalGroupForPath(
       return fromCatalog
     }
   }
-  return longestSegmentPrefix(normalized, offlineConfigPathEntries())
+  return longestSegmentPrefix(normalized, OFFLINE_CONFIG_PATH_ENTRIES)
 }
 
 /** The runtime section (and HTTP transport tab) whose panel renders a setting. */
@@ -664,12 +690,13 @@ export interface RuntimeFieldLocation {
 
 /**
  * Where ScriptRuntimeSettingsView renders each config path, matched by whole
- * dot segments (longest prefix wins). A field's canonical group follows the
- * Go catalog, while its panel follows the existing section layout, so the two
- * can differ (http.max_redirects is protocol behavior but sits on the
- * Connection tab). Search hits and override badges route through this map so
- * a pill opens the panel that actually holds the matched field. Paths with no
- * panel (results.csv_exports, observability) fall back to the group default.
+ * dot segments (longest prefix wins). A panel belongs to one canonical group
+ * and holds only that group's catalog fields, except the panels listed in
+ * SHARED_RUNTIME_PANELS, which lay their fields out by group (the parity
+ * tests check both). Search hits and override badges
+ * route through this map so a pill opens the panel that holds the matched
+ * field. Paths with no panel (results.csv_exports, observability) fall back to
+ * the group default.
  */
 const RUNTIME_FIELD_LOCATIONS: ReadonlyArray<[string, RuntimeFieldLocation]> = [
   ['base_url', { section: 'script_config' }],
@@ -716,8 +743,6 @@ const RUNTIME_FIELD_LOCATIONS: ReadonlyArray<[string, RuntimeFieldLocation]> = [
   ['http.legacy_html_checks', { section: 'http', httpTransportTab: 'session_cache' }],
   ['http.aura_recorded_failures', { section: 'http', httpTransportTab: 'session_cache' }],
   ['http.max_meta_refresh', { section: 'http', httpTransportTab: 'session_cache' }],
-  ['http.receive_buffer_bytes', { section: 'http', httpTransportTab: 'session_cache' }],
-  ['http.dns_cache', { section: 'http', httpTransportTab: 'session_cache' }],
   ['http.http_errors_as_warnings', { section: 'http', httpTransportTab: 'session_cache' }],
   ['http.fail_noncritical_resources', { section: 'http', httpTransportTab: 'session_cache' }],
   ['http.resource_timeout_as_warning', { section: 'http', httpTransportTab: 'session_cache' }],
@@ -728,6 +753,8 @@ const RUNTIME_FIELD_LOCATIONS: ReadonlyArray<[string, RuntimeFieldLocation]> = [
   ['http.max_conns_per_host', { section: 'http', httpTransportTab: 'connection' }],
   ['http.max_idle_conns', { section: 'http', httpTransportTab: 'connection' }],
   ['http.max_redirects', { section: 'http', httpTransportTab: 'connection' }],
+  ['http.dns_cache', { section: 'http', httpTransportTab: 'connection' }],
+  ['http.receive_buffer_bytes', { section: 'http', httpTransportTab: 'connection' }],
   ['http.keep_alive', { section: 'http', httpTransportTab: 'connection' }],
   ['http.connect_timeout_ms', { section: 'http', httpTransportTab: 'timeouts' }],
   ['http.request_timeout_ms', { section: 'http', httpTransportTab: 'timeouts' }],
@@ -740,6 +767,34 @@ const RUNTIME_FIELD_LOCATIONS: ReadonlyArray<[string, RuntimeFieldLocation]> = [
   ['http.proxy', { section: 'http', httpTransportTab: 'proxy' }],
   ['http.auth', { section: 'http', httpTransportTab: 'authentication' }],
 ]
+
+/**
+ * Panels shared by several canonical groups: a protocol's own section holds
+ * its target, transport, security and session settings, and lays them out in
+ * data-canonical-group sub-groups (Kafka, Database, Network, Appium,
+ * WebSocket); the SOAP section heads its envelope and WS-Security parts; the
+ * Browser tab groups the Playwright identity, access and diagnostics. Every
+ * other panel belongs to exactly one group and holds only that group's
+ * catalog fields.
+ */
+export const SHARED_RUNTIME_PANELS: readonly RuntimeFieldLocation[] = [
+  { section: 'soap' },
+  { section: 'jms' },
+  { section: 'kafka' },
+  { section: 'eventhubs' },
+  { section: 'websocket' },
+  { section: 'grpc' },
+  { section: 'database' },
+  { section: 'network' },
+  { section: 'appium' },
+  { section: 'java_http' },
+  { section: 'java_vuser' },
+  { section: 'http', httpTransportTab: 'browser' },
+]
+
+export function isSharedRuntimePanel(location: RuntimeFieldLocation): boolean {
+  return SHARED_RUNTIME_PANELS.some(panel => sameRuntimeFieldLocation(panel, location))
+}
 
 function isRuntimeFieldLocationAvailable(location: RuntimeFieldLocation, protocol: string, context: RuntimeProtocolContext): boolean {
   if (!runtimeSettingsSectionIsAvailable(location.section, protocol, context)) {

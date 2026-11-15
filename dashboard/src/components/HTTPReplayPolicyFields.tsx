@@ -24,21 +24,25 @@ export function HTTPReplayPolicyFields({ value = {}, inherited, onChange, sectio
     <option value="">{inherited ? `Inherit (${inherited[key] == null ? 'default' : inherited[key] ? 'enabled' : 'disabled'})` : 'Default'}</option><option value="true">Enabled</option><option value="false">Disabled</option>
   </select></label>
   if (section === 'timeouts') return <>{number('page_timeout_ms', 'Whole-page timeout (ms)', 3600000)}{number('challenge_delay_ms', 'Digest authentication delay (ms)', 3600000)}<div className="form-hint">Covers the request, redirects, and embedded resources. Zero disables this additional deadline.</div></>
-  if (section === 'connection') return <label><span>IP family</span><select className="settings-input" value={value.ip_version ?? ''}
-    onChange={event => onChange({ ip_version: (event.target.value || undefined) as HTTPConfig['ip_version'] })}>
-    <option value="">{inherited ? `Inherit (${inherited.ip_version || 'auto'})` : 'Default (auto)'}</option>
-    {IP_VERSION_OPTIONS.map(option => <option key={option.value} value={option.value}>{option.label}</option>)}
-  </select><small>Controls outgoing TCP connections, including connections to proxies.</small></label>
-  return <>
+  // Transport & connections: the connection-level policies (catalog group transport_connections).
+  if (section === 'connection') return <>
+    <label><span>IP family</span><select className="settings-input" value={value.ip_version ?? ''}
+      onChange={event => onChange({ ip_version: (event.target.value || undefined) as HTTPConfig['ip_version'] })}>
+      <option value="">{inherited ? `Inherit (${inherited.ip_version || 'auto'})` : 'Default (auto)'}</option>
+      {IP_VERSION_OPTIONS.map(option => <option key={option.value} value={option.value}>{option.label}</option>)}
+    </select><small>Controls outgoing TCP connections, including connections to proxies.</small></label>
+    {toggle('dns_cache', 'Per-VUser DNS cache')}
     {number('receive_buffer_bytes', 'Response read buffer (bytes)', 1048576)}
+    <div className="form-hint">DNS entries expire after 60 seconds; system resolver caches remain independent.</div>
+  </>
+  return <>
     {number('max_meta_refresh', 'Meta-refresh limit per URL', 50)}
     {number('content_check_error_limit', 'Content-check error match limit', 1000)}
     {toggle('http_errors_as_warnings', 'HTTP errors as warnings')}
     {toggle('fail_noncritical_resources', 'Fail on non-critical resource errors')}
     {toggle('resource_timeout_as_warning', 'Resource timeouts as warnings')}
     {toggle('legacy_html_checks', 'Legacy HTML checks')}
-    {toggle('dns_cache', 'Per-VUser DNS cache')}
-    <div className="form-hint">Warnings preserve explicit assertion failures. Legacy checks affect imported HTML checks only. DNS entries expire after 60 seconds; system resolver caches remain independent.</div>
+    <div className="form-hint">Warnings preserve explicit assertion failures. Legacy checks affect imported HTML checks only.</div>
     <label><span>Aura actions that failed in the recording</span><select className="settings-input" value={value.aura_recorded_failures ?? ''}
       onChange={event => onChange({ aura_recorded_failures: (event.target.value || undefined) as HTTPConfig['aura_recorded_failures'] })}>
       <option value="">{inherited ? `Inherit (${inherited.aura_recorded_failures === 'accept_recorded' ? 'accept the recorded outcome' : 'require success'})` : 'Default (require success)'}</option>

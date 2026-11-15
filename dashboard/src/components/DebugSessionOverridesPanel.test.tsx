@@ -338,7 +338,6 @@ describe('DebugSessionOverridesPanel', () => {
     expect(container.querySelector('[role="status"]')?.textContent).toContain('from 1 to 3600000')
     await typeInto(conns, '256')
     expect(sessionOverrideValue(latest, 'http.max_conns_per_host')).toBe(256)
-    await selectGroup('protocol_behavior_session')
     expect(field('http.max_redirects')!.querySelector<HTMLInputElement>('input')!.max).toBe('50')
   })
 
@@ -362,12 +361,14 @@ describe('DebugSessionOverridesPanel', () => {
   it('says browser emulation owns the User-Agent instead of offering an override that is never sent', async () => {
     const emulated: ScriptDefinition = { ...SCRIPT, config: { ...SCRIPT.config, browser_emulation: { mode: 'custom', custom_user_agent: 'LoadAgent/1.0' } } }
     await render(<Harness script={emulated} />)
+    await selectGroup('protocol_behavior_session')
     const input = field('http.user_agent')!.querySelector<HTMLInputElement>('input')!
     expect(input.disabled).toBe(true)
     expect(input.placeholder).toBe('Inherit (LoadAgent/1.0)')
     expect(field('http.user_agent')!.getAttribute('data-provenance')).toBe('script')
     expect(container.querySelector('[data-testid="debug-session-field-note-http.user_agent"]')?.textContent).toContain('Browser emulation (custom User-Agent) sets the User-Agent')
     await render(<Harness />)
+    await selectGroup('protocol_behavior_session')
     expect(field('http.user_agent')!.querySelector<HTMLInputElement>('input')!.disabled).toBe(false)
     expect(container.querySelector('[data-testid="debug-session-field-note-http.user_agent"]')).toBeNull()
   })

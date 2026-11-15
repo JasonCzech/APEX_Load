@@ -226,6 +226,46 @@ describe('RuntimeSettingsEditor', () => {
     expect(onSelectSection).toHaveBeenCalledWith('jms')
   })
 
+  it('opens the Kafka section on its Security sub-group from the Security pill, with consecutive pill numbers', () => {
+    const scrolled: Element[] = []
+    const original = Element.prototype.scrollIntoView
+    Element.prototype.scrollIntoView = function scrollIntoView(this: Element) { scrolled.push(this) }
+    try {
+      act(() => {
+        root.render(
+          <RuntimeSettingsEditor
+            mode="author"
+            script={{
+              name: 'Orders producer',
+              version: '1.0.0',
+              protocol: 'kafka',
+              config: { kafka: { brokers: ['broker-1:9092'], topic: 'orders' } } as ScriptConfig,
+              actions: [],
+            }}
+          />,
+        )
+      })
+      expect(pill('security_proxy_auth')).toBeTruthy()
+      expect(pill('protocol_behavior_session')).toBeTruthy()
+      act(() => {
+        pill('security_proxy_auth')?.click()
+      })
+      expect(pill('security_proxy_auth')?.getAttribute('aria-pressed')).toBe('true')
+      const block = container.querySelector('[data-testid="kafka-runtime-section"] [data-canonical-group="security_proxy_auth"]')
+      expect(block).toBeTruthy()
+      expect(scrolled).toContain(block)
+    } finally {
+      Element.prototype.scrollIntoView = original
+    }
+
+    act(() => {
+      root.render(<RuntimeSettingsEditor mode="author" script={{ ...baseScript, protocol: 'websocket', config: { base_url: 'wss://example.test' } }} />)
+    })
+    const numbers = Array.from(container.querySelectorAll('.runtime-canonical-group-index')).map(item => item.textContent)
+    expect(numbers.length).toBeLessThan(7)
+    expect(numbers).toEqual(numbers.map((_, position) => `${position + 1}.`))
+  })
+
   it('highlights Transport & connections when the Kafka tab is open and routes that pill to Kafka', () => {
     act(() => {
       root.render(
@@ -339,11 +379,11 @@ describe('RuntimeSettingsEditor', () => {
 
     renderMode('scenario')
     const legend = container.querySelector('[data-testid="runtime-settings-provenance-legend"]')
+    // A scenario surface has no debug session layer, so its legend omits it.
     expect(Array.from(legend?.querySelectorAll('li') || []).map(item => item.textContent)).toEqual([
-      'Session override',
       'Group override',
       'Scenario default',
-      'Script value',
+      'Script default',
       'Engine default',
     ])
     expect(
@@ -355,7 +395,7 @@ describe('RuntimeSettingsEditor', () => {
     expect(container.querySelector('[data-testid="runtime-settings-canonical-group-overrides-think_time"]')).toBeNull()
 
     renderMode('debug')
-    expect(container.querySelector('[data-testid="runtime-settings-provenance-legend"]')).toBeTruthy()
+    expect(container.querySelector('[data-testid="runtime-settings-provenance-legend"]')?.textContent).toContain('Session override')
 
     renderMode('author')
     expect(container.querySelector('[data-testid="runtime-settings-provenance-legend"]')).toBeNull()
@@ -386,13 +426,13 @@ describe('RuntimeSettingsEditor', () => {
     return container.querySelector('#runtime-settings-active-heading')?.textContent
   }
 
-  // Each field's Go catalog group differs from the group whose default panel
-  // its section belongs to, so the pill must open the field's own panel.
+  // Each field sits on a panel of its group other than the group's default
+  // panel, so the pill must open the field's own panel.
   it.each([
-    ['max_redirects', 'protocol_behavior_session', 'Maximum redirects', 'HTTP Transport'],
-    ['custom_user_agent', 'target_identity', 'Browser', 'Browser Emulation'],
-    ['browser_type', 'target_identity', 'Browser', 'Browser Emulation'],
-    ['network_simulation', 'transport_connections', 'Network simulation preset', 'Web HTTP/HTML Compatibility'],
+    ['challenge_delay', 'transport_connections', 'Digest authentication delay (ms)', 'HTTP Transport'],
+    ['custom_user_agent', 'protocol_behavior_session', 'Browser', 'Browser Emulation'],
+    ['browser_type', 'protocol_behavior_session', 'Browser', 'Browser Emulation'],
+    ['network_simulation', 'protocol_behavior_session', 'Network simulation preset', 'Web HTTP/HTML Compatibility'],
   ] as const)('opens the panel that renders the %s search hit', (query, groupId, expectedLabel, expectedHeading) => {
     act(() => {
       root.render(<RuntimeSettingsEditor mode="author" script={baseScript} />)
@@ -409,24 +449,28 @@ describe('RuntimeSettingsEditor', () => {
 
   it('clears a pinned pill once the user moves away, so coming back shows the derived group', () => {
     act(() => {
-      root.render(<RuntimeSettingsEditor mode="author" script={baseScript} />)
+      root.render(
+        <RuntimeSettingsEditor
+          mode="author"
+          script={{ ...baseScript, protocol: 'soap', config: { base_url: 'https://soap.example.com', soap: { version: '1.1' } } }}
+        />,
+      )
     })
-    typeRailSearch('max_redirects')
+    // The SOAP section is shared: the Security pill opens it and stays pressed.
     act(() => {
-      pill('protocol_behavior_session')?.click()
+      pill('security_proxy_auth')?.click()
     })
-    expect(container.querySelector('#http-transport-tab-connection')?.getAttribute('aria-selected')).toBe('true')
+    expect(pill('security_proxy_auth')?.getAttribute('aria-pressed')).toBe('true')
+    act(() => {
+      pill('errors_logging_diagnostics')?.click()
+    })
+    const soapToggle = container.querySelector<HTMLButtonElement>('#runtime-settings-tab-soap')
+    expect(soapToggle).toBeTruthy()
+    act(() => {
+      soapToggle?.click()
+    })
     expect(pill('protocol_behavior_session')?.getAttribute('aria-pressed')).toBe('true')
-    typeRailSearch('')
-    act(() => {
-      container.querySelector<HTMLButtonElement>('#http-transport-tab-timeouts')?.click()
-    })
-    expect(pill('transport_connections')?.getAttribute('aria-pressed')).toBe('true')
-    act(() => {
-      container.querySelector<HTMLButtonElement>('#http-transport-tab-connection')?.click()
-    })
-    expect(pill('transport_connections')?.getAttribute('aria-pressed')).toBe('true')
-    expect(pill('protocol_behavior_session')?.getAttribute('aria-pressed')).toBe('false')
+    expect(pill('security_proxy_auth')?.getAttribute('aria-pressed')).toBe('false')
   })
 
   it('keeps the group default panel when a search hit already lives there', () => {
@@ -449,16 +493,16 @@ describe('RuntimeSettingsEditor', () => {
       })
     }
 
-    renderWith({ 'config.http.max_redirects': 'group_override' })
-    const badge = container.querySelector('[data-testid="runtime-settings-canonical-group-overrides-protocol_behavior_session"]')
+    renderWith({ 'config.http.challenge_delay_ms': 'group_override' })
+    const badge = container.querySelector('[data-testid="runtime-settings-canonical-group-overrides-transport_connections"]')
     expect(badge?.textContent).toBe('1 override')
-    expect(badge?.getAttribute('title')).toBe('config.http.max_redirects')
+    expect(badge?.getAttribute('title')).toBe('config.http.challenge_delay_ms')
     act(() => {
-      pill('protocol_behavior_session')?.click()
+      pill('transport_connections')?.click()
     })
-    expect(container.querySelector('#http-transport-panel-connection')).toBeTruthy()
-    expect(fieldLabels()).toContain('Maximum redirects')
-    expect(pill('protocol_behavior_session')?.getAttribute('aria-pressed')).toBe('true')
+    expect(container.querySelector('#http-transport-panel-timeouts')).toBeTruthy()
+    expect(fieldLabels()).toContain('Digest authentication delay (ms)')
+    expect(pill('transport_connections')?.getAttribute('aria-pressed')).toBe('true')
 
     act(() => {
       root.unmount()
@@ -466,10 +510,10 @@ describe('RuntimeSettingsEditor', () => {
     root = createRoot(container)
     renderWith({ 'config.browser_emulation.mode': 'scenario_default' })
     expect(
-      container.querySelector('[data-testid="runtime-settings-canonical-group-overrides-target_identity"]')?.textContent,
+      container.querySelector('[data-testid="runtime-settings-canonical-group-overrides-protocol_behavior_session"]')?.textContent,
     ).toBe('1 override')
     act(() => {
-      pill('target_identity')?.click()
+      pill('protocol_behavior_session')?.click()
     })
     expect(activeHeading()).toContain('Browser Emulation')
     expect(fieldLabels()).toContain('Browser')

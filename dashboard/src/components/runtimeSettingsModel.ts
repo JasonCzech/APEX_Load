@@ -1069,10 +1069,12 @@ export const RUNTIME_PROTOCOL_OVERRIDE_SECTIONS = ['kafka', 'jms', 'eventhubs', 
 
 /**
  * Every protocol family with protocol-gated runtime sections, for a mount that
- * spans every group (a plan entry's row applies to every group of the scenario
- * it runs, and execution plans accept the native sections from schema 1).
+ * spans every group: a plan entry's row applies to every group of the scenario
+ * it runs (execution plans accept the native sections from schema 1), and the
+ * Create Test and scenario-default editors offer every section until a group
+ * is added.
  */
-export const PLAN_ENTRY_RUNTIME_PROTOCOLS: readonly string[] = ['http', 'browser', 'java_vuser', 'websocket', 'soap', ...RUNTIME_PROTOCOL_OVERRIDE_SECTIONS]
+export const ALL_RUNTIME_SECTION_PROTOCOLS: readonly string[] = ['http', 'browser', 'java_vuser', 'websocket', 'soap', ...RUNTIME_PROTOCOL_OVERRIDE_SECTIONS]
 
 /**
  * The summary-table row for a native protocol section: how many of its
@@ -2076,17 +2078,41 @@ export function runtimeOverrideFieldPaths(draft?: ScenarioRuntimeSettingsDraft |
 /** True when the draft overrides `path`, through the path itself, an ancestor
  * section, or (for a section path) any field inside it. */
 export function isFieldOverridden(draft: ScenarioRuntimeSettingsDraft | PartialRuntimeSettingsOverride | undefined, path: string): boolean {
-  const canonical = normalizeRuntimeOverrideFieldPath(path) ?? path
-  const fields = partialRuntimeState(draft).fields
-  return fields.some(field => pathCoveredBy(canonical, field) || pathCoveredBy(field, canonical))
+  return prepareRuntimeOverrideReader(draft).isOverridden(path)
 }
 
 /** The value a draft holds at `path` (undefined when it does not override it). */
 export function overrideFieldValue(draft: ScenarioRuntimeSettingsDraft | PartialRuntimeSettingsOverride | undefined, path: string): unknown {
-  const canonical = normalizeRuntimeOverrideFieldPath(path) ?? path
+  return prepareRuntimeOverrideReader(draft).value(path)
+}
+
+/**
+ * A draft (or stored row) read once for many isFieldOverridden /
+ * overrideFieldValue / runtimeOverrideFieldPaths queries: its canonical wire
+ * and field list are built here, not per query. Only for callers that do not
+ * change the draft while reading (one editor render).
+ */
+export interface RuntimeOverrideReader {
+  readonly fields: readonly string[]
+  isOverridden: (path: string) => boolean
+  value: (path: string) => unknown
+}
+
+export function prepareRuntimeOverrideReader(draft?: ScenarioRuntimeSettingsDraft | PartialRuntimeSettingsOverride): RuntimeOverrideReader {
   const state = partialRuntimeState(draft)
-  if (!fieldsCoverPath(state.fields, canonical)) return undefined
-  return cloneRuntimeValue(stateListedValue(state, canonical))
+  const fields: readonly string[] = [...state.fields]
+  return {
+    fields,
+    isOverridden: path => {
+      const canonical = normalizeRuntimeOverrideFieldPath(path) ?? path
+      return state.fields.some(field => pathCoveredBy(canonical, field) || pathCoveredBy(field, canonical))
+    },
+    value: path => {
+      const canonical = normalizeRuntimeOverrideFieldPath(path) ?? path
+      if (!fieldsCoverPath(state.fields, canonical)) return undefined
+      return cloneRuntimeValue(stateListedValue(state, canonical))
+    },
+  }
 }
 
 /** Leaf entries of a nested patch under `base`, recursing only into struct fields

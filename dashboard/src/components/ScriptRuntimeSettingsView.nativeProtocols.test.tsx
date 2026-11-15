@@ -8,6 +8,7 @@ import type { ScriptDefinition } from '../types/scripts'
 import { ScriptRuntimeSettingsView } from './ScriptRuntimeSettingsView'
 import type { HTTPTransportTabId, RuntimeSettingsSectionId } from './scriptEditorRuntimeSettingsModel'
 import AppiumRuntimeFields from './AppiumRuntimeFields'
+import { RUNTIME_CONFIG_FIELDS, runtimeConfigField } from '../types/generated/runtimeConfigCatalog'
 
 ;(globalThis as typeof globalThis & { IS_REACT_ACT_ENVIRONMENT?: boolean }).IS_REACT_ACT_ENVIRONMENT = true
 
@@ -172,11 +173,17 @@ describe('Database runtime fields', () => {
   })
 
   it('switches the DSN placeholder to the selected driver and keeps the DSN readable', () => {
-    const onUpdateField = render(script('database', { database: { driver: 'postgres', dsn: 'postgres://app:pw@db.example.test/orders' } }), 'script_config')
+    // The DSN is a security setting of the Database section; the driver is the script's target.
+    render(script('database', { database: { driver: 'postgres', dsn: 'postgres://app:pw@db.example.test/orders' } }), 'database')
     const dsn = field('config.database.dsn')
+    expect(dsn.closest('[data-canonical-group]')?.getAttribute('data-canonical-group')).toBe('security_proxy_auth')
     expect(dsn.type).toBe('text')
     expect(dsn.value).toBe('postgres://app:pw@db.example.test/orders')
     expect(dsn.placeholder).toMatch(/^postgres:\/\//)
+    render(script('database', { database: { driver: 'sqlite', dsn: ':memory:' } }), 'database')
+    expect(field('config.database.dsn').placeholder).not.toMatch(/^postgres:\/\//)
+    const onUpdateField = render(script('database', { database: { driver: 'postgres', dsn: 'postgres://app:pw@db.example.test/orders' } }), 'script_config')
+    expect(container.querySelector('[data-catalog-path="config.database.dsn"]')).toBeNull()
     choose(field<HTMLSelectElement>('config.database.driver', 'select'), 'sqlite')
     expect(onUpdateField).toHaveBeenLastCalledWith('config.database.driver', 'sqlite')
   })
@@ -186,7 +193,6 @@ describe('Database runtime fields', () => {
       .find(toggle => toggle.querySelector('.section-label')?.textContent === 'Database Runtime')?.querySelector('.section-summary')?.textContent
     render(script('database', { database: { driver: 'postgres', dsn: 'postgres://app@db.example.test/orders', dsn_secret: 'ORDERS_DSN' } }), 'database')
     expect(summary()).toBe('DSN configured')
-    render(script('database', { database: { driver: 'postgres', dsn: 'postgres://app@db.example.test/orders', dsn_secret: 'ORDERS_DSN' } }), 'script_config')
     expect(container.querySelector('[data-catalog-path="config.database.dsn_secret"] [data-secret-reference-note]')?.textContent)
       .toBe('The DSN / fixture below is used at run time; clear it to use project secret ORDERS_DSN.')
     render(script('database', { database: { driver: 'postgres', dsn_secret: 'ORDERS_DSN' } }), 'database')
@@ -435,5 +441,43 @@ describe('WebSocket runtime section', () => {
     render(script('websocket', { websocket: { reconnect: false } }), 'websocket')
     expect(reconnectBox().checked).toBe(false)
     expect(summary()).toBe('Single connection')
+  })
+})
+
+describe('native protocol Author sections render catalog fields in their catalog group', () => {
+  // Each field sits under the data-canonical-group sub-group its catalog
+  // group names, inside its protocol's section; the fields that are the
+  // script's target sit with the script settings (Target & identity).
+  const cases: Array<{ protocol: string; section: RuntimeSettingsSectionId; prefix: string; testId: string; targetFields: string[]; config: Partial<ScriptDefinition['config']> }> = [
+    { protocol: 'websocket', section: 'websocket', prefix: 'config.websocket.', testId: 'websocket-runtime-section', targetFields: [], config: {} },
+    { protocol: 'database', section: 'database', prefix: 'config.database.', testId: 'database-runtime-section', targetFields: ['config.database.driver'], config: { database: { driver: 'sqlite' } } },
+    { protocol: 'network', section: 'network', prefix: 'config.network.', testId: 'network-runtime-section', targetFields: ['config.network.subprotocol', 'config.network.host', 'config.network.port'], config: { network: { subprotocol: 'smtp' } } },
+    { protocol: 'appium', section: 'appium', prefix: 'config.appium.', testId: 'appium-runtime-section', targetFields: [], config: {} },
+  ]
+
+  it.each(cases)('lays out every $protocol catalog field under its catalog group', ({ protocol, section, prefix, testId, targetFields, config }) => {
+    render(script(protocol, config), section)
+    const body = container.querySelector(`[data-testid="${testId}"]`)
+    expect(body, testId).not.toBeNull()
+    const rendered = new Map<string, string | undefined>()
+    for (const element of Array.from(body!.querySelectorAll('[data-catalog-path]'))) {
+      rendered.set(element.getAttribute('data-catalog-path')!, element.closest('[data-canonical-group]')?.getAttribute('data-canonical-group') ?? undefined)
+    }
+    const problems: string[] = []
+    for (const [path, group] of rendered) {
+      const catalog = runtimeConfigField(path)
+      if (!catalog) problems.push(`${path}: not a catalog path`)
+      else if (catalog.group !== group) problems.push(`${path}: rendered under ${group}, catalog group ${catalog.group}`)
+    }
+    expect(problems).toEqual([])
+
+    render(script(protocol, config), 'script_config')
+    for (const path of targetFields) {
+      expect(container.querySelector(`[data-catalog-path="${path}"]`), path).not.toBeNull()
+      expect(runtimeConfigField(path)?.group, path).toBe('target_identity')
+    }
+    const missing = RUNTIME_CONFIG_FIELDS.map(field => field.path)
+      .filter(path => path.startsWith(prefix) && !rendered.has(path) && !targetFields.includes(path))
+    expect(missing).toEqual([])
   })
 })
