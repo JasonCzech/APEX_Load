@@ -2695,7 +2695,7 @@ describe('NewTestPage', () => {
       await flushPromises()
       const editor = document.querySelector('[data-testid="run-group-runtime-editor"]') as HTMLElement
       expect(editor).toBeTruthy()
-      const clear = editor.querySelector('button[aria-label="Clear HTTP transport override"]') as HTMLButtonElement
+      const clear = editor.querySelector('button[aria-label="Reset HTTP transport to inherited"]') as HTMLButtonElement
       expect(clear).toBeTruthy()
       await act(async () => { clear.click() })
       const apply = Array.from(editor.querySelectorAll('button')).find(button => button.textContent === 'Apply for this run')
@@ -2708,6 +2708,47 @@ describe('NewTestPage', () => {
       const groupRow = await createAndReadGroupRow()
       expect(resolveRuntimeOverrideFields(groupRow)).toEqual(['log.level'])
       expect(groupRow?.http).toBeUndefined()
+    })
+
+    async function openFullEditor() {
+      const modal = await openGroupDialog()
+      await act(async () => { (modal.querySelector('[data-testid="run-group-open-full-runtime"]') as HTMLButtonElement).click() })
+      await flushPromises()
+      return document.querySelector('[data-testid="run-group-runtime-editor"]') as HTMLElement
+    }
+    const sourceBadges = (editor: HTMLElement) => Array.from(editor.querySelectorAll('.runtime-source-badge')).map(badge => badge.textContent)
+
+    it('names hidden timing the group inherits by the layer above it', async () => {
+      scenarioWith(undefined, { think_time: { mean_ms: 800 }, override_fields: ['think_time.mean_ms'] })
+      const modal = await openGroupDialog()
+      const note = modal.querySelector('[data-testid="group-hidden-think-time"]')
+      expect(note?.textContent).toContain('(scenario or run default)')
+      expect(modal.textContent).not.toContain('scenario override')
+    })
+
+    it('badges values from the run-level row as Run default in the full editor', async () => {
+      scenarioWith(undefined, { log_level: 'debug' })
+      apiMock.getScript.mockResolvedValue({ id: 'script-1', script: { config: {} } })
+      const editor = await openFullEditor()
+      const logRow = Array.from(editor.querySelectorAll('.runtime-override-summary tr')).find(row => row.textContent?.startsWith('VUser log level'))
+      expect(logRow?.querySelector('.runtime-source-badge')?.textContent).toBe('Run default')
+      expect(editor.textContent).not.toContain('Scenario default')
+      expect(editor.querySelector('[role="status"], [role="alert"]')?.textContent ?? '').not.toContain("script's runtime settings")
+    })
+
+    it('says while the script loads, and when its read fails, that inherited values cannot name the script value', async () => {
+      scenarioWith(undefined)
+      let reject: (error: Error) => void = () => {}
+      apiMock.getScript.mockReturnValue(new Promise((_, fail) => { reject = fail }))
+      const editor = await openFullEditor()
+      expect(editor.querySelector('[role="status"]')?.textContent).toBe("Loading the script's runtime settings…")
+      expect(sourceBadges(editor)).not.toContain('Engine default')
+      await act(async () => { reject(new Error('unavailable')) })
+      await flushPromises()
+      const failed = document.querySelector('[data-testid="run-group-runtime-editor"]') as HTMLElement
+      expect(failed.querySelector('[role="alert"]')?.textContent).toContain("script's own runtime settings could not be loaded")
+      expect(sourceBadges(failed)).toContain('Script or engine default')
+      expect(sourceBadges(failed)).not.toContain('Engine default')
     })
 
     async function openFullEditorPacing() {
@@ -2740,7 +2781,7 @@ describe('NewTestPage', () => {
       await act(async () => { (modal.querySelector('[data-testid="run-group-open-full-runtime"]') as HTMLButtonElement).click() })
       await flushPromises()
       const editor = document.querySelector('[data-testid="run-group-runtime-editor"]') as HTMLElement
-      await act(async () => { (editor.querySelector('button[aria-label="Clear HTTP transport override"]') as HTMLButtonElement).click() })
+      await act(async () => { (editor.querySelector('button[aria-label="Reset HTTP transport to inherited"]') as HTMLButtonElement).click() })
       const apply = Array.from(editor.querySelectorAll('button')).find(button => button.textContent === 'Apply for this run')
       await act(async () => { apply?.dispatchEvent(new MouseEvent('click', { bubbles: true })) })
       const close = Array.from(modal.querySelectorAll('button')).find(button => button.textContent === 'Close')

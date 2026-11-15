@@ -5,6 +5,8 @@ import {
   type WebRuntimeConfig,
 } from '../../types/scripts'
 import NetworkProfileRows from './NetworkProfileRows'
+import { ScriptValueInheritText } from '../runtime-settings/inheritedScriptValue'
+import { useInheritsUnknownScriptValue } from '../runtime-settings/inheritedScriptValueState'
 import { networkSimulationModeChosen, withImpliedNetworkSimulationMode } from './networkProfileModel'
 import { formatKeyValues, formatList, inheritLabel, inheritedPlaceholder as inh, parseKeyValues, parseList } from '../runtimeFieldParsers'
 
@@ -135,6 +137,8 @@ function looksLikeIp(value: string): boolean {
  * an all-cleared tab does not emit a spurious override.
  */
 export default function WebHttpTab({ web, inheritedWeb, setWeb, overridden, resetPath }: WebHttpTabProps) {
+  // On a mount with no single script, an inheriting field resolves to each script's value.
+  const scriptValueUnknown = useInheritsUnknownScriptValue(['web_runtime'])
   // Whether the network simulation mode was picked in the Mode select, so a
   // value typed and cleared again does not drop it back to Inherit. A stored
   // mode its values do not imply reads as picked.
@@ -185,7 +189,7 @@ export default function WebHttpTab({ web, inheritedWeb, setWeb, overridden, rese
   }
 
   return (
-    <>
+    <ScriptValueInheritText unknown={scriptValueUnknown}>
       <div className="scenario-browser-grid">
         <label>
           <span>Source IPs</span>
@@ -416,6 +420,6 @@ export default function WebHttpTab({ web, inheritedWeb, setWeb, overridden, rese
         </div>
       ))}
       <button type="button" className="btn btn-sm btn-secondary" onClick={() => patchChain([...structuredClone(baseChain), {}])}>Add transform</button>
-    </>
+    </ScriptValueInheritText>
   )
 }

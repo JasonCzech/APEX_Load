@@ -61,6 +61,27 @@ describe('EffectiveRuntimeSettingsView', () => {
     expect(container.textContent).toContain("Settings not listed here run with the script's own values.")
   })
 
+  it('names the run row on a run surface and the continue-on-error policy as a default', async () => {
+    await render(
+      <EffectiveRuntimeSettingsView
+        groups={[
+          { name: 'Orders', protocol: 'http', scriptConfig: {} as ScriptConfig },
+          { name: 'Browse', protocol: 'http', scriptConfig: {} as ScriptConfig },
+        ]}
+        scenarioRow={{ base_url: 'https://shop.example.test' }}
+        scenarioRowLabel="Run default"
+      />,
+    )
+    const shared = container.querySelector('[data-testid="effective-runtime-shared"]')!
+    expect(shared.textContent).toContain('Run defaults for every group')
+    expect(shared.querySelector('[data-runtime-path="base_url"] .runtime-field-provenance')?.textContent).toBe('Run default')
+    // Nobody set continue on error: the policy turns it on, which no row states.
+    const policy = entry('Orders', 'error_handling.continue_on_error')
+    expect(policy?.getAttribute('data-provenance')).toBe('engine_default')
+    expect(policy?.querySelector('.runtime-field-provenance')?.textContent).toBe('Default')
+    expect(container.textContent).not.toContain('Scenario default')
+  })
+
   it('never renders the "[REDACTED]" mask as a value and shows secret references as references', async () => {
     await render(
       <EffectiveRuntimeSettingsView

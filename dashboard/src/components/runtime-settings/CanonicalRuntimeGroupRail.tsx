@@ -29,9 +29,13 @@ import {
 
 const PROVENANCE_MODES: readonly RuntimeSettingsEditorMode[] = ['debug', 'scenario']
 
-/** The provenance kinds a mode's values can carry: a scenario surface has no debug session layer. */
+/**
+ * The provenance kinds a mode's values can carry: a scenario surface has no
+ * debug session layer, and a debug session has no group or scenario row.
+ */
 const MODE_PROVENANCE_KINDS: Partial<Record<RuntimeSettingsEditorMode, readonly RuntimeValueProvenance[]>> = {
   scenario: ['group_override', 'scenario_default', 'script', 'engine_default'],
+  debug: ['session_override', 'script', 'engine_default'],
 }
 
 /** A stable identity key for provenance content, so a host that rebuilds an equal map each render still hits the memo. */
@@ -46,6 +50,8 @@ function catalogContentKey(fields?: readonly CanonicalCatalogFieldRef[]): string
 
 export interface CanonicalRuntimeGroupRailProps {
   mode: RuntimeSettingsSurfaceMode
+  /** The mode badge text; defaults to the mode's label (a host names the layer it edits). */
+  modeBadgeLabel?: string
   /** Normalized protocol; decides which groups the rail offers. */
   protocol: string
   currentGroupId: CanonicalRuntimeGroupId
@@ -90,6 +96,7 @@ export interface CanonicalRuntimeGroupRailProps {
 
 export function CanonicalRuntimeGroupRail({
   mode,
+  modeBadgeLabel,
   protocol,
   currentGroupId,
   search: searchProp,
@@ -158,7 +165,7 @@ export function CanonicalRuntimeGroupRail({
           className="repository-status-pill"
           data-testid="runtime-editor-mode-badge"
         >
-          {RUNTIME_EDITOR_MODE_LABELS[mode]}
+          {modeBadgeLabel ?? RUNTIME_EDITOR_MODE_LABELS[mode]}
         </span>
         <span
           className="repository-status-pill"

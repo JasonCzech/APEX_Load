@@ -194,6 +194,7 @@ describe('DebugSessionOverridesPanel', () => {
     const password = field('http.proxy.password')?.querySelector<HTMLInputElement>('input[type="password"]')
     expect(password).toBeTruthy()
     expect(password!.value).toBe('')
+    expect(password!.placeholder).toBe('Inherit (set by the script)')
     expect(container.innerHTML).not.toContain('script-proxy-secret')
     await typeInto(password!, 'session-secret')
     expect(latest?.http?.proxy?.password).toBe('session-secret')
@@ -320,6 +321,8 @@ describe('DebugSessionOverridesPanel', () => {
     expect(field('think_time.min_percent')).toBeTruthy()
     const multiplier = field('think_time.multiplier')!.querySelector<HTMLInputElement>('input')!
     expect(multiplier.max).toBe('100')
+    // The defaults payload omits the multiplier; it runs at the catalog default 1.
+    expect(multiplier.placeholder).toBe('Inherit (1)')
     await typeInto(multiplier, '150')
     expect(sessionOverrideValue(latest, 'think_time.multiplier')).toBeUndefined()
     expect(container.querySelector('[role="status"]')?.textContent).toContain('must be from 0 to 100')

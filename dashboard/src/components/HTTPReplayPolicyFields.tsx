@@ -2,6 +2,8 @@ import type { HTTPConfig } from '../types/scripts'
 import { IP_VERSION_OPTIONS } from './runtime-settings/scenarioOverrideOptions'
 import { inheritLabel } from './runtimeFieldParsers'
 import { runtimeConfigField } from '../types/generated/runtimeConfigCatalog'
+import { ScriptValueInheritText } from './runtime-settings/inheritedScriptValue'
+import { useInheritsUnknownScriptValue } from './runtime-settings/inheritedScriptValueState'
 
 const TOGGLE_OPTIONS = [{ value: 'true', label: 'Enabled' }, { value: 'false', label: 'Disabled' }] as const
 const HTML_PARSE_MODE_OPTIONS = [{ value: 'html', label: 'HTML only' }, { value: 'text', label: 'Text except text/xml' }, { value: 'any', label: 'Any content type' }] as const
@@ -20,7 +22,13 @@ type Props = {
 }
 
 /** Shared native HTTP policies for script settings and scenario overrides. */
-export function HTTPReplayPolicyFields({ value = {}, inherited, onChange, section }: Props) {
+export function HTTPReplayPolicyFields(props: Props) {
+  // On a mount with no single script, an inheriting field resolves to each script's value.
+  const scriptValueUnknown = useInheritsUnknownScriptValue(['http'])
+  return <ScriptValueInheritText unknown={scriptValueUnknown}>{replayPolicyFields(props)}</ScriptValueInheritText>
+}
+
+function replayPolicyFields({ value = {}, inherited, onChange, section }: Props) {
   const number = (key: 'receive_buffer_bytes' | 'max_meta_refresh' | 'content_check_error_limit' | 'page_timeout_ms' | 'cache_max_unused_iterations' | 'challenge_delay_ms', label: string, max: number) => (
     <label><span>{label}</span><input className="settings-input" type="number" min={0} max={max}
       placeholder={inherited ? inheritLabel(inherited[key] ?? 0) : '0 (disabled)'} value={value[key] ?? ''}

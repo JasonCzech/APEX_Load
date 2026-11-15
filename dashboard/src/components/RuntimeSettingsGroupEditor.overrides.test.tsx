@@ -36,6 +36,7 @@ afterEach(() => {
 })
 
 interface HarnessProps {
+  scriptLayerUnknown?: boolean
   group: RuntimeEditorGroup
   initial?: ScenarioRuntimeSettingsDraft
   scenarioDefault?: RuntimeSettingsOverride
@@ -46,7 +47,7 @@ interface HarnessProps {
   scopeUsesLLMActions?: boolean
 }
 
-function Harness({ group, initial, scenarioDefault, engineDefaults, overrideLabel, scenarioDefaultLabel, applicableProtocols, scopeUsesLLMActions }: HarnessProps) {
+function Harness({ group, initial, scenarioDefault, engineDefaults, overrideLabel, scenarioDefaultLabel, applicableProtocols, scopeUsesLLMActions, scriptLayerUnknown }: HarnessProps) {
   const [draft, setDraft] = useState<ScenarioRuntimeSettingsDraft | undefined>(initial)
   return (
     <RuntimeSettingsGroupEditor
@@ -60,6 +61,7 @@ function Harness({ group, initial, scenarioDefault, engineDefaults, overrideLabe
       scenarioDefaultLabel={scenarioDefaultLabel}
       applicableProtocols={applicableProtocols}
       scopeUsesLLMActions={scopeUsesLLMActions}
+      scriptLayerUnknown={scriptLayerUnknown}
       onChange={(_, next) => {
         latest = next
         setDraft(next)
@@ -437,6 +439,8 @@ describe('RuntimeSettingsGroupEditor override fields', () => {
     clickTab('Error Handling')
     setSelect(control<HTMLSelectElement>('Retry backoff strategy', 'select'), 'retry_after')
     setSelect(control<HTMLSelectElement>('Honor HTTP Retry-After header', 'select'), 'true')
+    // Nothing below sets the cap: the engine's built-in 60 s applies, not 0.
+    expect(control<HTMLInputElement>('Maximum Retry-After wait (ms)', 'input').placeholder).toBe('Inherit (60000)')
     setInput(control<HTMLInputElement>('Maximum Retry-After wait (ms)', 'input'), '8000')
     setSelect(control<HTMLSelectElement>('Fail open transactions on error message', 'select'), 'false')
     const retryOn429 = Array.from(container.querySelectorAll('fieldset[aria-label="Retryable failure conditions"] input')).find(input => input.parentElement?.textContent?.includes('429')) as HTMLInputElement
@@ -582,8 +586,8 @@ describe('RuntimeSettingsGroupEditor two-state HTTP controls', () => {
 })
 
 describe('RuntimeSettingsGroupEditor provenance and reset', () => {
-  it('labels the test-level mount as Test override over script or engine defaults', () => {
-    // CreateTestRuntimeOverrides: one row for every group, no script of its own.
+  it('badges a scope-wide layer with the label the host names, over script or engine defaults', () => {
+    // A row for every group with no script of its own (the hosts pass their label).
     mount({
       group: { name: 'Test overrides', scriptId: 'test-overrides' },
       engineDefaults: { base_url: '' },
@@ -596,8 +600,7 @@ describe('RuntimeSettingsGroupEditor provenance and reset', () => {
     expect(badgeText('base_url')).toBe('Test override')
   })
 
-  it('labels the run mount\'s lower row with the layer the caller names', () => {
-    // GroupRuntimeSettingsDialog: the test's runtime settings sit in the scenarioDefault row.
+  it('badges the lower row and this layer with the labels the host names', () => {
     mount({
       group: HTTP_GROUP,
       scenarioDefault: { base_url: 'https://test.example.com' },
@@ -809,7 +812,7 @@ describe('RuntimeSettingsGroupEditor review fixes', () => {
     expect(resetButton('http.cache_enabled')).toBeNull()
   })
 
-  it('clears the paired simulate_cache override from the summary HTTP transport Clear', () => {
+  it('clears the paired simulate_cache override from the Summary HTTP transport reset', () => {
     mount({
       group: { ...HTTP_GROUP, scriptConfig: { base_url: '', browser_emulation: { cache: { simulate_cache: true } } } as ScriptConfig },
       initial: runtimeDraftFromOverride({ pacing: { type: 'fixed_delay', delay_ms: 250 }, override_fields: ['pacing'] } as RuntimeSettingsOverride),
@@ -819,7 +822,7 @@ describe('RuntimeSettingsGroupEditor review fixes', () => {
     setSelect(control<HTMLSelectElement>('Enable HTTP response cache', 'select'), 'false')
     expect(payload()?.override_fields).toEqual(expect.arrayContaining(['http.cache_enabled', 'browser_emulation.cache.simulate_cache']))
     clickTab('Summary')
-    click(container.querySelector('button[aria-label="Clear HTTP transport override"]')!)
+    click(container.querySelector('button[aria-label="Reset HTTP transport to inherited"]')!)
     expect(payload()?.override_fields).toEqual(['pacing'])
     expect(payload()?.browser_emulation).toBeUndefined()
     expect(payload()?.http).toBeUndefined()
@@ -830,7 +833,7 @@ describe('RuntimeSettingsGroupEditor review fixes', () => {
     mount({ group: HTTP_GROUP, initial: runtimeDraftFromOverride(v1) })
     clickTab('Summary')
     // The v1 section covers simulate_cache, but no HTTP setting is overridden.
-    expect(container.querySelector('button[aria-label="Clear HTTP transport override"]')).toBeNull()
+    expect(container.querySelector('button[aria-label="Reset HTTP transport to inherited"]')).toBeNull()
     expect(latest).toBeUndefined()
   })
 
@@ -840,7 +843,7 @@ describe('RuntimeSettingsGroupEditor review fixes', () => {
       initial: runtimeDraftFromOverride({ browser_emulation: { mode: 'specific', cache: { simulate_cache: false } }, override_fields: ['browser_emulation.mode', 'browser_emulation.cache.simulate_cache'] } as RuntimeSettingsOverride),
     })
     clickTab('Summary')
-    click(container.querySelector('button[aria-label="Clear HTTP transport override"]')!)
+    click(container.querySelector('button[aria-label="Reset HTTP transport to inherited"]')!)
     expect(payload()?.override_fields).toEqual(['browser_emulation.mode'])
     expect(payload()?.browser_emulation).toEqual({ mode: 'specific' })
   })
@@ -855,7 +858,7 @@ describe('RuntimeSettingsGroupEditor review fixes', () => {
       } as RuntimeSettingsOverride),
     })
     clickTab('Summary')
-    click(container.querySelector('button[aria-label="Clear HTTP transport override"]')!)
+    click(container.querySelector('button[aria-label="Reset HTTP transport to inherited"]')!)
     expect(payload()?.override_fields).toEqual(['browser_emulation'])
     expect(payload()?.browser_emulation).toEqual({ mode: 'specific', cache: { simulate_cache: true } })
   })
@@ -1370,5 +1373,66 @@ describe('RuntimeSettingsGroupEditor SOAP namespaces without a script', () => {
     setInput(container.querySelector('input[aria-label="New namespace URI"]') as HTMLInputElement, 'urn:orders')
     click(button('Add namespace'))
     expect(payload()).toEqual({ soap: { namespaces: { xsi: 'urn:xsi', ord: 'urn:orders' } }, override_fields: ['soap.namespaces'] })
+  })
+})
+
+describe('RuntimeSettingsGroupEditor inherited values with no single script', () => {
+  const ENGINE: ScriptConfig = { base_url: '', http: { keep_alive: true, request_timeout_ms: 60000 } }
+  const SCOPE = { group: { name: 'Scenario defaults', scriptId: 'scope' }, engineDefaults: ENGINE, applicableProtocols: ['http', 'soap'] }
+
+  it('says each script decides an inheriting tri-state, select and number on a scope-wide mount', () => {
+    mount(SCOPE)
+    clickTab('Connection')
+    expect(control<HTMLSelectElement>('Keep connections alive', 'select').options[0].textContent).toBe('Inherit (script value)')
+    clickTab('Timeouts')
+    expect(control<HTMLInputElement>('Request timeout (ms)', 'input').placeholder).toBe('Inherit (script value)')
+    clickTab('SOAP')
+    const failOnFault = fieldFor('soap.fault_handling.fail_on_fault').querySelector('select')!
+    expect(failOnFault.options[0].textContent).toBe('Inherit (script value)')
+    expect(container.textContent).not.toContain('Inherit (Disabled)')
+  })
+
+  it('keeps the value a scenario row below states, and the script value where a script is known', () => {
+    mount({ ...SCOPE, scenarioDefault: { http: { keep_alive: false }, override_fields: ['http.keep_alive'] } as RuntimeSettingsOverride })
+    clickTab('Connection')
+    expect(control<HTMLSelectElement>('Keep connections alive', 'select').options[0].textContent).toBe('Inherit (Disabled)')
+    clickTab('Timeouts')
+    expect(control<HTMLInputElement>('Request timeout (ms)', 'input').placeholder).toBe('Inherit (script value)')
+    act(() => root.unmount())
+    root = createRoot(container)
+    mount({ group: { ...HTTP_GROUP, scriptConfig: { base_url: '', http: { keep_alive: false } } }, engineDefaults: ENGINE })
+    clickTab('Connection')
+    expect(control<HTMLSelectElement>('Keep connections alive', 'select').options[0].textContent).toBe('Inherit (Disabled)')
+  })
+
+  it('treats a group whose script is not loaded like a scope-wide mount', () => {
+    mount({ group: { name: 'Checkout', scriptId: 's1', protocol: 'http' }, engineDefaults: ENGINE, scriptLayerUnknown: true })
+    clickTab('Connection')
+    expect(control<HTMLSelectElement>('Keep connections alive', 'select').options[0].textContent).toBe('Inherit (script value)')
+    expect(badgeText('http.keep_alive')).toBe('Script or engine default')
+  })
+
+  it('shows engine values in the Summary as the fallback of each script value', () => {
+    mount(SCOPE)
+    clickTab('Summary')
+    const rows = Array.from(container.querySelectorAll<HTMLTableRowElement>('.runtime-override-summary tbody tr'))
+    const transport = rows.find(row => row.cells[0].textContent === 'HTTP transport')!
+    expect(transport.cells[1].textContent).toMatch(/^Script value, else /)
+    expect(transport.cells[2].textContent).toBe('Script or engine default')
+  })
+
+  it('shows an inherited pacing delay in the Inherit format', () => {
+    mount({ group: { ...HTTP_GROUP, scriptConfig: { base_url: '', pacing: { type: 'fixed_delay', delay_ms: 2500 } } } })
+    clickTab('Iteration Pacing')
+    setSelect(control<HTMLSelectElement>('Pacing mode', 'select'), 'fixed_delay')
+    expect(fieldFor('pacing.delay_ms').querySelector('input')!.placeholder).toBe('Inherit (2.5)')
+  })
+
+  it('names the Summary reset the way the field resets are named', () => {
+    mount({ group: HTTP_GROUP, initial: runtimeDraftFromOverride({ pacing: { type: 'fixed_delay', delay_ms: 250 }, override_fields: ['pacing'] } as RuntimeSettingsOverride) })
+    clickTab('Summary')
+    const reset = container.querySelector<HTMLButtonElement>('.runtime-override-summary button')!
+    expect(reset.textContent).toBe('Reset to inherited')
+    expect(reset.getAttribute('aria-label')).toBe('Reset Pacing to inherited')
   })
 })

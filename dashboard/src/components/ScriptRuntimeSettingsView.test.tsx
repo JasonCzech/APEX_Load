@@ -2342,6 +2342,8 @@ describe('ScriptRuntimeSettingsView canonical HTTP & SOAP gaps', () => {
     })
 
     const retryAfterMaxInput = container.querySelector<HTMLInputElement>('input[aria-label="Maximum Retry-After wait (ms)"]')!
+    // An empty cap runs with the built-in 60 s, not 0.
+    expect(retryAfterMaxInput.placeholder).toBe('Default (60000)')
     act(() => {
       Object.getOwnPropertyDescriptor(HTMLInputElement.prototype, 'value')?.set?.call(retryAfterMaxInput, '15000')
       retryAfterMaxInput.dispatchEvent(new Event('input', { bubbles: true }))
@@ -2556,6 +2558,7 @@ describe('ScriptRuntimeSettingsView canonical HTTP & SOAP gaps', () => {
     })
 
     const termSelect = container.querySelector<HTMLSelectElement>('select[aria-label="Termination mode"]')!
+    expect(termSelect.options[0].textContent).toBe('Default (duration)')
     const termOptions = Array.from(termSelect.options).map(o => o.value)
     expect(termOptions).toEqual(['', 'duration', 'iterations'])
 

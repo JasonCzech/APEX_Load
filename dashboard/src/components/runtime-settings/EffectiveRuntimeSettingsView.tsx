@@ -10,6 +10,7 @@ import {
   type EffectiveRuntimeSummary,
   type StoredRuntimeRow,
 } from './effectiveRuntimeSummaryModel'
+import { RUNTIME_VALUE_PROVENANCE_LABELS } from './runtimeValueProvenance'
 
 // The one read-only view of the runtime settings each group runs with, shared
 // by the queued scenario preview, the test manifest, the run report and the
@@ -21,6 +22,12 @@ export interface EffectiveRuntimeSettingsViewProps {
   groups: readonly EffectiveRuntimeGroupSource[]
   /** The scenario (run-level) override row every group inherits. */
   scenarioRow?: StoredRuntimeRow
+  /**
+   * The name of that row's layer on its badges and headings: a run surface's
+   * row is the run's own (RUN_DEFAULT_LABEL), which may be a launch's row
+   * rather than the saved scenario's. Defaults to "Scenario default".
+   */
+  scenarioRowLabel?: string
   /** Show each group's name above its settings (off for a single group shown in its own row). */
   showGroupNames?: boolean
   /**
@@ -49,7 +56,7 @@ function EntryValue({ entry }: { entry: EffectiveRuntimeEntry }) {
   return <span className={`effective-runtime-value kind-${entry.kind}`}>{entry.text}</span>
 }
 
-function Categories({ categories, groupName, level }: { categories: readonly EffectiveRuntimeCategory[]; groupName?: string; level: number }) {
+function Categories({ categories, groupName, level, scenarioRowLabel }: { categories: readonly EffectiveRuntimeCategory[]; groupName?: string; level: number; scenarioRowLabel: string }) {
   const id = useId()
   return categories.map(category => (
     <div
@@ -69,7 +76,12 @@ function Categories({ categories, groupName, level }: { categories: readonly Eff
             <dt>{entry.label}</dt>
             <dd>
               <EntryValue entry={entry} />
-              {entry.provenance && <RuntimeFieldProvenanceBadge provenance={entry.provenance} />}
+              {entry.provenance && (
+                <RuntimeFieldProvenanceBadge
+                  provenance={entry.provenance}
+                  label={entry.provenanceLabel ?? (entry.provenance === 'scenario_default' ? scenarioRowLabel : undefined)}
+                />
+              )}
             </dd>
           </div>
         ))}
@@ -108,7 +120,7 @@ function GroupHeading({ group }: { group: EffectiveRuntimeGroupSource }) {
 
 const NO_OVERRIDES = "No group or scenario runtime overrides. This group runs with its script's runtime settings."
 
-export function EffectiveRuntimeSettingsView({ groups, scenarioRow, showGroupNames = true, title, headingLevel = 4, omitPaths }: EffectiveRuntimeSettingsViewProps) {
+export function EffectiveRuntimeSettingsView({ groups, scenarioRow, scenarioRowLabel = RUNTIME_VALUE_PROVENANCE_LABELS.scenario_default, showGroupNames = true, title, headingLevel = 4, omitPaths }: EffectiveRuntimeSettingsViewProps) {
   // Reused across renders while the stored rows are the same objects (effectiveRuntimeSummaryFor).
   const omit = new Set(omitPaths ?? [])
   const fullSummaries = groups.map(group => effectiveRuntimeSummaryFor(group, scenarioRow))
@@ -135,8 +147,8 @@ export function EffectiveRuntimeSettingsView({ groups, scenarioRow, showGroupNam
       {groups.length === 0 && <p className="empty-hint">No groups were recorded.</p>}
       {shared && shared.categories.length > 0 && (
         <div className="effective-runtime-group effective-runtime-shared" data-testid="effective-runtime-shared">
-          <Heading level={groupLevel} className="effective-runtime-group-name">Scenario defaults for every group</Heading>
-          <Categories categories={shared.categories} groupName="every group" level={categoryLevel} />
+          <Heading level={groupLevel} className="effective-runtime-group-name">{scenarioRowLabel}s for every group</Heading>
+          <Categories categories={shared.categories} groupName="every group" level={categoryLevel} scenarioRowLabel={scenarioRowLabel} />
         </div>
       )}
       {groups.map((group, index) => {
@@ -149,9 +161,9 @@ export function EffectiveRuntimeSettingsView({ groups, scenarioRow, showGroupNam
             ) : summary.categories.length === 0 ? (
               <p className="empty-hint">No runtime settings beyond the ones above.</p>
             ) : categories.length === 0 ? (
-              <p className="empty-hint">Only the scenario defaults above apply to this group.</p>
+              <p className="empty-hint">Only the {scenarioRowLabel.toLowerCase()}s above apply to this group.</p>
             ) : (
-              <Categories categories={categories} groupName={group.name || undefined} level={categoryLevel} />
+              <Categories categories={categories} groupName={group.name || undefined} level={categoryLevel} scenarioRowLabel={scenarioRowLabel} />
             )}
             {summary.categories.length > 0 && !summary.scriptKnown && (
               <p className="effective-runtime-note">Settings not listed here run with the script&apos;s own values.</p>

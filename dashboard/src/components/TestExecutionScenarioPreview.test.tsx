@@ -342,12 +342,12 @@ describe('TestExecutionScenarioPreview', () => {
       ?.textContent
 
     // The group's section wins whole, so the omitted snapshot half executes false. Reporting the
-    // run-level 'Enabled (scenario default)' here would claim snapshots the run never takes.
+    // run-level 'Enabled (run default)' here would claim snapshots the run never takes.
     expect(cardValue('.scenario-script-detail-card', 'Snapshot on error')).toBe('Disabled (group override)')
 
     // continue_on_error is the exception: a section omitting it states nothing, so the
     // scenario policy stays enabled by default (continue_on_error_policy.go).
-    expect(cardValue('.scenario-setting-card', 'Continue on error')).toBe('Enabled (scenario default)')
+    expect(cardValue('.scenario-setting-card', 'Continue on error')).toBe('Enabled (default)')
     expect(cardValue('.scenario-setting-card', 'Snapshot on error')).toBe('Enabled')
   })
 
@@ -398,10 +398,10 @@ describe('TestExecutionScenarioPreview', () => {
       ?.querySelector('.scenario-setting-value, .scenario-script-detail-value')
       ?.textContent
     // The partial group lists only continue_on_error, so the run's snapshot setting applies.
-    expect(cardValue('.scenario-script-detail-card', 'Snapshot on error')).toBe('Enabled (scenario default)')
+    expect(cardValue('.scenario-script-detail-card', 'Snapshot on error')).toBe('Enabled (run default)')
     expect(cardValue('.scenario-setting-card', 'Iterations')).toBe('7')
     expect(cardValue('.scenario-setting-card', 'Log level')).toBe('Extended')
-    expect(cardValue('.scenario-setting-card', 'Continue on error')).toBe('Enabled (scenario default)')
+    expect(cardValue('.scenario-setting-card', 'Continue on error')).toBe('Enabled (default)')
     expect(cardValue('.scenario-setting-card', 'Browser Runtime')).toBe('iphone-15')
     const text = container.textContent || ''
     expect(text).toContain('5 (group override)')
@@ -979,7 +979,9 @@ describe('TestExecutionScenarioPreview', () => {
     expect(iterationsCard?.querySelector('.scenario-script-detail-value')?.textContent).toBe('Script cap 1 (overridden by the schedule)')
     const continueOnError = view.querySelector('[data-runtime-path="error_handling.continue_on_error"]')
     expect(continueOnError?.textContent).toContain('Enabled')
-    expect(continueOnError?.getAttribute('data-provenance')).toBe('scenario_default')
+    // The policy default is no row's value: it reads as Default, not as the run row.
+    expect(continueOnError?.getAttribute('data-provenance')).toBe('engine_default')
+    expect(continueOnError?.querySelector('.runtime-field-provenance')?.textContent).toBe('Default')
   })
 
   it('labels a scenario-row iteration count the way the shared runtime view does', async () => {
@@ -1016,7 +1018,7 @@ describe('TestExecutionScenarioPreview', () => {
     })
     const iterationsCard = Array.from(container.querySelectorAll('.scenario-script-detail-card'))
       .find(card => card.querySelector('.scenario-script-detail-label')?.textContent === 'Iterations')
-    expect(iterationsCard?.querySelector('.scenario-script-detail-value')?.textContent).toBe('5 (scenario default)')
+    expect(iterationsCard?.querySelector('.scenario-script-detail-value')?.textContent).toBe('5 (run default)')
     // The card carries the count once; the list below does not repeat it.
     expect(container.querySelector('[data-testid="effective-runtime-settings"] [data-runtime-path="run_logic.iterations"]')).toBeNull()
   })
@@ -1061,7 +1063,7 @@ describe('TestExecutionScenarioPreview', () => {
     expect(cardValue('Base URL')).toBe('Not set (engine default applies) (group override)')
     expect(cardValue('Log level')).toBe('Not set (engine default applies) (group override)')
     // The scenario row's layer reads as the shared view names it.
-    expect(cardValue('Auto transactions')).toBe('actions (scenario default)')
+    expect(cardValue('Auto transactions')).toBe('actions (run default)')
     const view = container.querySelector('[data-testid="effective-runtime-settings"]')
     // The cards are the one place these read; the list leaves them out.
     for (const path of ['base_url', 'log.level']) expect(view?.querySelector(`[data-runtime-path="${path}"]`)).toBeNull()
@@ -1088,8 +1090,8 @@ describe('TestExecutionScenarioPreview', () => {
     ?.querySelector('.scenario-script-detail-value')?.textContent
 
   it.each([
-    { name: 'a v1 error_handling section omitting the flag', runtime: { error_handling: { max_retries: 2 } }, expected: 'Enabled (scenario default)' },
-    { name: 'no run row', runtime: undefined, expected: 'Enabled (scenario default)' },
+    { name: 'a v1 error_handling section omitting the flag', runtime: { error_handling: { max_retries: 2 } }, expected: 'Enabled (default)' },
+    { name: 'no run row', runtime: undefined, expected: 'Enabled (default)' },
     { name: 'an explicit false', runtime: { error_handling: { continue_on_error: false } }, expected: 'Disabled' },
     { name: 'an explicit true', runtime: { error_handling: { continue_on_error: true } }, expected: 'Enabled' },
   ])('shows the run continue-on-error policy for $name', async ({ runtime, expected }) => {
@@ -1153,6 +1155,6 @@ describe('TestExecutionScenarioPreview', () => {
       { groups: [group], runtime_settings: { http: { max_conns_per_host: 12 }, override_fields: ['http.max_conns_per_host'] } },
       { id: 'script-1', name: 'Checkout', protocol: 'http', script: { config: { http: { max_conns_per_host: 7 } }, actions: [] } },
     )
-    expect(detailCard('HTTP Runtime')).toBe('HTTP/2 required (no fallback) (group override) · 12 conns/host (scenario default)')
+    expect(detailCard('HTTP Runtime')).toBe('HTTP/2 required (no fallback) (group override) · 12 conns/host (run default)')
   })
 })

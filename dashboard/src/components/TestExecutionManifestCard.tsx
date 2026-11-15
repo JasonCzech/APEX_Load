@@ -14,6 +14,7 @@ import { copyTextToClipboard } from '../utils/clipboardUtils'
 import { downloadBlob } from '../utils/fileUtils'
 import { formatDateTime } from '../utils/dateTime'
 import { EffectiveRuntimeSettingsView } from './runtime-settings/EffectiveRuntimeSettingsView'
+import { RUN_DEFAULT_LABEL } from './runtime-settings/runtimeValueProvenance'
 import { effectiveRuntimeSourcesFromManifest } from './runtime-settings/effectiveRuntimeSources'
 
 interface Props {
@@ -112,7 +113,7 @@ function renderEffectiveRuntime(manifest: TestRunManifest) {
   return (
     <div className="manifest-section" aria-label="Runtime overrides">
       <p className="empty-hint">{sources.immutable ? 'Resolved from the immutable initial configuration the run started with.' : 'Resolved from the current configuration; the initial configuration is not verified as immutable.'}</p>
-      <EffectiveRuntimeSettingsView groups={sources.groups} scenarioRow={sources.scenarioRow} />
+      <EffectiveRuntimeSettingsView groups={sources.groups} scenarioRow={sources.scenarioRow} scenarioRowLabel={RUN_DEFAULT_LABEL} />
     </div>
   )
 }

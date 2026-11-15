@@ -21,7 +21,9 @@ describe('HTTPQUICSettingsFields', () => {
     expect(handshake.getAttribute('aria-invalid')).toBe('true')
     const errorId = handshake.getAttribute('aria-describedby')!.split(' ')[1]
     expect(document.getElementById(errorId)?.textContent).toBe('Enter 1,000 to 60,000 ms.')
-    expect(input('Max idle timeout (ms)').placeholder).toBe('Inherit (30,000)')
+    // Script settings have no layer below them: an empty field takes the default.
+    expect(input('Max idle timeout (ms)').placeholder).toBe('Default (30,000)')
+    expect(container.querySelector('.form-hint')?.textContent).toContain('Empty fields take the default.')
     act(() => {
       const setter = Object.getOwnPropertyDescriptor(HTMLInputElement.prototype, 'value')!.set!
       setter.call(handshake, '3000')
@@ -40,6 +42,15 @@ describe('HTTPQUICSettingsFields', () => {
     expect(input('Broken origin TTL (ms)').placeholder).toBe('Inherit (60,000)')
     expect((input('Alt-Svc cache') as unknown as HTMLSelectElement).options[0].textContent).toBe('Inherit (Per iteration)')
     expect(container.querySelector('[role="alert"]')?.textContent).toContain('Not script settings: receive_window')
+  })
+
+  it('says an empty override field inherits, with the value it resolves to', () => {
+    act(() => root.render(<HTTPQUICSettingsFields overrideLayer onChange={vi.fn()} />))
+    expect(input('Max idle timeout (ms)').placeholder).toBe('Inherit (30,000)')
+    expect((input('Alt-Svc cache') as unknown as HTMLSelectElement).options[0].textContent).toBe('Inherit (Per virtual user)')
+    const hint = container.querySelector('.form-hint')?.textContent ?? ''
+    expect(hint).not.toContain('take the default')
+    expect(hint).toContain('Empty fields inherit the value shown.')
   })
 
   it('disables every field with the reason', () => {

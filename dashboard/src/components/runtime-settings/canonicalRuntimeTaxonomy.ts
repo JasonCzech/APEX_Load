@@ -10,6 +10,7 @@ import type {
   RuntimeProtocolContext,
   RuntimeSettingsSectionId,
 } from '../scriptEditorRuntimeSettingsModel'
+import type { RuntimeValueProvenance } from './runtimeValueProvenance'
 
 /** The canonical group ids, generated from pkg/dsl/config_catalog.go. */
 export type CanonicalRuntimeGroupId = RuntimeConfigGroupId
@@ -24,21 +25,7 @@ export type RuntimeSettingsEditorMode = 'author' | 'import' | 'debug' | 'scenari
 export const RUNTIME_SETTINGS_SURFACE_MODES = ['author', 'debug', 'scenario'] as const satisfies readonly RuntimeSettingsEditorMode[]
 export type RuntimeSettingsSurfaceMode = (typeof RUNTIME_SETTINGS_SURFACE_MODES)[number]
 
-/** Where an effective runtime value comes from on the scenario and debug surfaces. */
-export type RuntimeValueProvenance =
-  | 'group_override'
-  | 'scenario_default'
-  | 'script'
-  | 'engine_default'
-  | 'session_override'
-
-export const RUNTIME_VALUE_PROVENANCE_LABELS: Readonly<Record<RuntimeValueProvenance, string>> = {
-  session_override: 'Session override',
-  group_override: 'Group override',
-  scenario_default: 'Scenario default',
-  script: 'Script default',
-  engine_default: 'Engine default',
-}
+export { RUNTIME_VALUE_PROVENANCE_LABELS, type RuntimeValueProvenance } from './runtimeValueProvenance'
 
 /** Provenance kinds that replace the script's own value. */
 export function isOverrideProvenance(provenance: RuntimeValueProvenance): boolean {

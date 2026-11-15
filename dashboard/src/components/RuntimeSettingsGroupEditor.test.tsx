@@ -359,7 +359,7 @@ describe('RuntimeSettingsGroupEditor', () => {
         />,
       )
     })
-    const clear = findButton('Clear')
+    const clear = findButton('Reset to inherited')
     expect(clear).toBeTruthy()
     act(() => clear!.dispatchEvent(new MouseEvent('click', { bubbles: true })))
     expect(onChange).toHaveBeenCalledWith(0, expect.anything())
@@ -623,7 +623,7 @@ describe('RuntimeSettingsGroupEditor', () => {
         />,
       )
     })
-    const clearIterations = container.querySelector('button[aria-label="Clear Iterations per VUser override"]') as HTMLButtonElement
+    const clearIterations = container.querySelector('button[aria-label="Reset Iterations per VUser to inherited"]') as HTMLButtonElement
     expect(clearIterations).toBeTruthy()
     act(() => clearIterations.dispatchEvent(new MouseEvent('click', { bubbles: true })))
     const last = onChange.mock.calls[onChange.mock.calls.length - 1][1]
@@ -650,7 +650,7 @@ describe('RuntimeSettingsGroupEditor', () => {
         />,
       )
     })
-    const clear = container.querySelector('button[aria-label="Clear Iterations per VUser override"]') as HTMLButtonElement
+    const clear = container.querySelector('button[aria-label="Reset Iterations per VUser to inherited"]') as HTMLButtonElement
     act(() => clear.dispatchEvent(new MouseEvent('click', { bubbles: true })))
     const last = onChange.mock.calls[onChange.mock.calls.length - 1][1]
     expect(last.iterations).toBeUndefined()
@@ -678,7 +678,7 @@ describe('RuntimeSettingsGroupEditor', () => {
         />,
       )
     })
-    const clear = container.querySelector('button[aria-label="Clear Automatic transaction wrapping override"]') as HTMLButtonElement
+    const clear = container.querySelector('button[aria-label="Reset Automatic transaction wrapping to inherited"]') as HTMLButtonElement
     act(() => clear.dispatchEvent(new MouseEvent('click', { bubbles: true })))
     const last = onChange.mock.calls[onChange.mock.calls.length - 1][1]
     expect(last.auto_transactions).toBe('')
@@ -702,7 +702,7 @@ describe('RuntimeSettingsGroupEditor', () => {
         />,
       )
     })
-    const clear = container.querySelector('button[aria-label="Clear VUser log level override"]') as HTMLButtonElement
+    const clear = container.querySelector('button[aria-label="Reset VUser log level to inherited"]') as HTMLButtonElement
     act(() => clear.dispatchEvent(new MouseEvent('click', { bubbles: true })))
     const last = onChange.mock.calls[onChange.mock.calls.length - 1][1]
     expect(last.log_level).toBe('')
@@ -2380,9 +2380,9 @@ describe('RuntimeSettingsGroupEditor', () => {
       http: { connect_timeout_ms: 2000 },
       override_fields: ['http.connect_timeout_ms'],
     })
-    // The engine default still shows as the inherited placeholder.
+    // Each group's script decides an unset field, so the engine default is not shown as its value.
     expect(Array.from(container.querySelectorAll<HTMLInputElement>('input[type="number"]'))
-      .find(input => input.closest('label')?.textContent?.includes('Request timeout'))?.placeholder).toContain('30000')
+      .find(input => input.closest('label')?.textContent?.includes('Request timeout'))?.placeholder).toBe('Inherit (script value)')
   })
 
   it('emits one listed path per edit on the scenario-defaults mount, never an engine-default section', () => {
@@ -2431,7 +2431,7 @@ describe('RuntimeSettingsGroupEditor', () => {
     // Clear on the summary row resets just that row.
     render(last)
     clickTab('Summary')
-    const clear = container.querySelector('button[aria-label="Clear Error handling override"]') as HTMLButtonElement
+    const clear = container.querySelector('button[aria-label="Reset Error handling to inherited"]') as HTMLButtonElement
     act(() => clear.dispatchEvent(new MouseEvent('click', { bubbles: true })))
     last = onChange.mock.calls[onChange.mock.calls.length - 1]?.[1] as ScenarioRuntimeSettingsDraft
     expect(buildRuntimeSettingsPayload(last)).toEqual({ websocket: { callback_interval_ms: 250 }, override_fields: ['websocket.callback_interval_ms'] })

@@ -274,12 +274,14 @@ function groupTextInheritLabel(field: GroupInheritableTextField, inherited: stri
  * layer and the group's script config. Every edit is a partial path written through the runtime
  * settings model; Apply hands back the group's complete row, or nothing when it is unchanged.
  */
-function RunGroupRuntimeEditorDialog({ label, protocol, groupRow, runLevelRow, scriptConfig, scriptActions, engineDefaults, draftScope, onApply, onClose }: {
+function RunGroupRuntimeEditorDialog({ label, protocol, groupRow, runLevelRow, scriptConfig, scriptStatus, scriptActions, engineDefaults, draftScope, onApply, onClose }: {
   label: string
   protocol?: string
   groupRow?: RuntimeSettingsOverride
   runLevelRow?: RuntimeSettingsOverride
   scriptConfig?: ScriptConfig
+  /** Whether the group's script settings were read: until they are, inherited values cannot name them. */
+  scriptStatus: 'loading' | 'failed' | 'loaded'
   /** Undefined while unknown: the editor then offers the LLM quota fields. */
   scriptActions?: ScriptActionDefinition[]
   engineDefaults?: ScriptConfig
@@ -310,10 +312,15 @@ function RunGroupRuntimeEditorDialog({ label, protocol, groupRow, runLevelRow, s
           <button type="button" className="btn btn-secondary btn-sm" onClick={onClose}>Close</button>
         </div>
         <div className="new-test-default-editor">
+          {scriptStatus === 'loading' && <p className="new-test-inline-note" role="status">Loading the script's runtime settings…</p>}
+          {scriptStatus === 'failed' && <p className="new-test-inline-note" role="alert">The script's own runtime settings could not be loaded, so inherited values cannot show what the script sets.</p>}
           <RuntimeSettingsGroupEditor
             draftScope={draftScope}
             title={`Run overrides · ${label}`}
             description="Overrides for this group in this run only. Unset fields inherit the run defaults, then the script and engine defaults. The scenario is not changed."
+            overrideLabel="Group override"
+            scenarioDefaultLabel="Run default"
+            scriptLayerUnknown={scriptStatus !== 'loaded'}
             hideApplyPanel
             hideGroupSelector
             groups={[{ name: label, scriptId: 'run-group', protocol, scriptConfig, scriptActions }]}
@@ -907,6 +914,8 @@ export default function NewTestPage({ activeApplication: workspaceApplication, a
   // Script configs (null: could not be read) and engine defaults, so the group dialog names the
   // value an inherit option really runs with.
   const [groupScriptConfigs, setGroupScriptConfigs] = useState<Record<string, ScriptConfig | null>>({})
+  // The scripts whose read failed (a script with no config of its own is also null above).
+  const [groupScriptReadFailed, setGroupScriptReadFailed] = useState<Record<string, true>>({})
   // The same scripts' init, actions and teardown (absent: unknown), which gate the LLM quota editor.
   const [groupScriptActions, setGroupScriptActions] = useState<Record<string, ScriptActionDefinition[]>>({})
   const [runtimeEngineDefaults, setRuntimeEngineDefaults] = useState<ScriptConfig | undefined>()
@@ -1411,7 +1420,11 @@ export default function NewTestPage({ activeApplication: workspaceApplication, a
         }
         setGroupScriptConfigs(current => ({ ...current, [scriptId]: definition?.config ?? null }))
       })
-      .catch(() => { if (!cancelled) setGroupScriptConfigs(current => ({ ...current, [scriptId]: null })) })
+      .catch(() => {
+        if (cancelled) return
+        setGroupScriptReadFailed(current => ({ ...current, [scriptId]: true }))
+        setGroupScriptConfigs(current => ({ ...current, [scriptId]: null }))
+      })
     return () => { cancelled = true }
   }, [api, editingGroupScriptId, groupScriptConfigs])
   useEffect(() => {
@@ -4343,7 +4356,7 @@ export default function NewTestPage({ activeApplication: workspaceApplication, a
                     </label>
                     {groupHiddenTiming.pacing && !groupEditDraft.pacingType && groupEditDraft.pacingConfig && (
                       <p className="new-test-default-editor-note" data-testid="group-hidden-pacing">
-                        {groupHiddenTiming.pacing.summary} ({groupHiddenTiming.pacing.groupOwned ? 'group override' : 'scenario override'})
+                        {groupHiddenTiming.pacing.summary} ({groupHiddenTiming.pacing.groupOwned ? 'group override' : 'scenario or run default'})
                         {groupHiddenTiming.pacing.groupOwned && (
                           <> <button type="button" className="btn btn-ghost btn-sm" onClick={() => setGroupEditDraft(prev => ({ ...prev, pacingAmount: '', pacingConfig: undefined }))}>Reset to script timing</button></>
                         )}
@@ -4447,7 +4460,7 @@ export default function NewTestPage({ activeApplication: workspaceApplication, a
                     </label>
                     {groupHiddenTiming.think_time && !canonicalThinkTimeType(groupEditDraft.thinkTimeConfig?.type) && !groupEditDraft.thinkIgnore && groupEditDraft.thinkTimeConfig && (
                       <p className="new-test-default-editor-note" data-testid="group-hidden-think-time">
-                        {groupHiddenTiming.think_time.summary} ({groupHiddenTiming.think_time.groupOwned ? 'group override' : 'scenario override'})
+                        {groupHiddenTiming.think_time.summary} ({groupHiddenTiming.think_time.groupOwned ? 'group override' : 'scenario or run default'})
                         {groupHiddenTiming.think_time.groupOwned && (
                           <> <button type="button" className="btn btn-ghost btn-sm" onClick={() => setGroupEditDraft(prev => ({ ...prev, thinkTimeMs: '', thinkTimeConfig: undefined }))}>Reset to script think time</button></>
                         )}
@@ -4581,6 +4594,9 @@ export default function NewTestPage({ activeApplication: workspaceApplication, a
           groupRow={mergeRuntimeSettingsForRun(editingGroup.runtime_settings, groupRunOverrides[editingGroupKey]?.runtime_settings)}
           runLevelRow={runLevelRuntimeSettings(scenario, runDefaultOverrides)}
           scriptConfig={groupScriptConfigs[editingGroup.script_id] ?? undefined}
+          scriptStatus={groupScriptReadFailed[editingGroup.script_id]
+            ? 'failed'
+            : hasOwnKey(groupScriptConfigs, editingGroup.script_id) || typeof api.getScript !== 'function' ? 'loaded' : 'loading'}
           scriptActions={groupScriptActions[editingGroup.script_id]}
           engineDefaults={runtimeEngineDefaults}
           draftScope={`${activeProjectID}:${scenarioId}:${editingGroupKey}:full-runtime`}

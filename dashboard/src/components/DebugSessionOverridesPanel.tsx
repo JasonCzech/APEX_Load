@@ -10,6 +10,7 @@ import {
   TriStateOverrideSelect,
 } from './runtime-settings/ScenarioOverrideFields'
 import { formatOverrideValue } from './runtime-settings/scenarioOverrideValues'
+import { runtimeFieldEffectiveDefault } from './runtime-settings/runtimeEffectiveDefaults'
 import {
   browserEmulationUserAgent,
   DEBUG_PACING_SKIPPED_LABEL,
@@ -135,7 +136,9 @@ export default function DebugSessionOverridesPanel({
   const inheritedLabel = (path: string) => {
     const inherited = inheritedDebugValue(path, layers)
     const fallback = inherited.value === undefined ? inheritedDebugValue(path, { engine: ENGINE_DEFAULTS_FALLBACK }) : inherited
-    return fallback.value === undefined || fallback.value === '' ? 'Inherit (not set)' : `Inherit (${formatOverrideValue(fallback.value)})`
+    // A field the defaults payload omits (a zero sentinel, a float default) runs with its catalog or built-in value.
+    const shown = fallback.value === undefined || fallback.value === '' ? runtimeFieldEffectiveDefault(path) : fallback.value
+    return shown === undefined || shown === null || shown === '' ? 'Inherit (not set)' : `Inherit (${formatOverrideValue(shown)})`
   }
 
   const renderControl = (spec: DebugOverrideFieldSpec) => {
@@ -182,6 +185,8 @@ export default function DebugSessionOverridesPanel({
             label={spec.label}
             value={overridden ? (value === undefined || value === null ? '' : String(value)) : undefined}
             inheritsValue={Boolean(inherited.value)}
+            // A debug session's only lower layer is the script.
+            inheritedPlaceholder="Inherit (set by the script)"
             onChange={next => (next === undefined ? reset(spec.path) : set(spec.path, next))}
           />
         )

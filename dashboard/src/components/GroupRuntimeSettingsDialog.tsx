@@ -283,11 +283,17 @@ function scriptSettingsClaimField(settings: RuntimeSettingsOverride | undefined,
   return (SCRIPT_SETTINGS_KEYS[key] ?? [key]).some(name => record[name] !== undefined)
 }
 
+/** The run's own runtime settings (the test row every group of this run inherits). */
+const RUN_DEFAULT_LABEL = 'Run default'
+
 /**
- * Which layer supplies a summary key, with the editor's provenance labels
- * (RUNTIME_FIELD_SOURCE_LABEL), so the read-only table and the editable
- * Summary tab name the same layer the same way.
+ * The editor's provenance labels with the run row named as this dialog's
+ * editor names it, so the read-only table and the editable Summary tab name
+ * the same layer the same way.
  */
+const RUN_SOURCE_LABEL: Record<RuntimeFieldSource, string> = { ...RUNTIME_FIELD_SOURCE_LABEL, scenario: RUN_DEFAULT_LABEL }
+
+/** Which layer supplies a summary key, in RUN_SOURCE_LABEL's words. */
 function runtimeValueSource(view: TestGroupRuntimeSettingsView, key: string): { source: RuntimeFieldSource; label: string } {
   const layers: Array<[RuntimeSettingsOverride | undefined, RuntimeFieldSource]> = [
     [view.runtime_settings, 'group'],
@@ -295,13 +301,13 @@ function runtimeValueSource(view: TestGroupRuntimeSettingsView, key: string): { 
   ]
   for (const [settings, source] of layers) {
     const claim = runtimeLayerClaimsField(settings, key)
-    if (claim === 'whole') return { source, label: RUNTIME_FIELD_SOURCE_LABEL[source] }
+    if (claim === 'whole') return { source, label: RUN_SOURCE_LABEL[source] }
     // Some fields come from this layer, the rest from the layers below it.
-    if (claim === 'part') return { source: 'mixed', label: `${RUNTIME_FIELD_SOURCE_LABEL[source]} (some fields)` }
+    if (claim === 'part') return { source: 'mixed', label: `${RUN_SOURCE_LABEL[source]} (some fields)` }
   }
   return scriptSettingsClaimField(view.script_settings, key)
-    ? { source: 'script', label: RUNTIME_FIELD_SOURCE_LABEL.script }
-    : { source: 'engine', label: RUNTIME_FIELD_SOURCE_LABEL.engine }
+    ? { source: 'script', label: RUN_SOURCE_LABEL.script }
+    : { source: 'engine', label: RUN_SOURCE_LABEL.engine }
 }
 
 /** The field keys the PATCH may name: the server's editable_fields when the view
@@ -551,7 +557,7 @@ export default function GroupRuntimeSettingsDialog({ testId, groupName, onClose,
       >
         <header className="editor-dialog-header group-run-settings-header">
           <div>
-            <h2 id={titleId} className="panel-title">Runtime Settings — {groupName}</h2>
+            <h2 id={titleId} className="panel-title">Runtime settings · {groupName}</h2>
             <p className="editor-dialog-subtitle">
               {view?.script_name ? `${view.script_name} · ` : ''}
               {view?.protocol ? `${formatScriptProtocolLabel(view.protocol)} · ` : ''}
@@ -589,7 +595,9 @@ export default function GroupRuntimeSettingsDialog({ testId, groupName, onClose,
               onChange={(_, next) => setDraft(next ?? buildRuntimeSettingsDraft(undefined))}
               onApplyToGroups={() => {}}
               title="Run overrides"
-              description="Overrides for this run's group; unset fields inherit the script default. Saved changes apply to this run only."
+              description="Overrides for this run's group; unset fields inherit the run defaults, then the script default. Saved changes apply to this run only."
+              overrideLabel={RUNTIME_FIELD_SOURCE_LABEL.group}
+              scenarioDefaultLabel={RUN_DEFAULT_LABEL}
               hideApplyPanel
             />
           )}

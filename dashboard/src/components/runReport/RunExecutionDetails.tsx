@@ -9,6 +9,7 @@ import type { useExecutionTestManifest } from '../useExecutionTestManifest'
 import { executionDate, executionFacts, executionLoadPlan, executionLoadPoints, executionObservedLoad, executionPauses, recordedNumber } from './executionPresentation'
 import { formatTimeLong } from '../../utils/timeUtils'
 import { EffectiveRuntimeSettingsView } from '../runtime-settings/EffectiveRuntimeSettingsView'
+import { RUN_DEFAULT_LABEL } from '../runtime-settings/runtimeValueProvenance'
 import { effectiveRuntimeGroupSources } from '../runtime-settings/effectiveRuntimeSources'
 
 export function RunExecutionFacts({ test, report, manifest }: { test: TestSummary; report: RunArchiveReport | null; manifest?: TestRunManifest | null }) {
@@ -137,7 +138,7 @@ export default function RunExecutionDetails({ test, report, history = [], histor
               <div className="manifest-definition"><dt>Ramp up</dt><dd>{group.ramp_up || 'Not recorded'}</dd></div>
               <div className="manifest-definition"><dt>Initialization</dt><dd>{group.initialization || 'Not recorded'}</dd></div>
             </dl>
-            <EffectiveRuntimeSettingsView groups={[{ ...runtimeGroups[index], protocol }]} scenarioRow={runtimeScenarioRow} showGroupNames={false} headingLevel={4} />
+            <EffectiveRuntimeSettingsView groups={[{ ...runtimeGroups[index], protocol }]} scenarioRow={runtimeScenarioRow} scenarioRowLabel={RUN_DEFAULT_LABEL} showGroupNames={false} headingLevel={4} />
           </section>
         })}
       </section>}

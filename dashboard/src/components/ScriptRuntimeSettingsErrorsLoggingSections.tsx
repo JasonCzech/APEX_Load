@@ -8,6 +8,7 @@ import PropertyAnalyticsFields from './PropertyAnalyticsFields'
 import { RUN_EVIDENCE_REDACTION_LABEL, RUN_EVIDENCE_REDACTION_NOTE } from './runEvidenceRedactionCopy'
 import { DraftTextInput } from './RuntimeDraftTextInput'
 import { RuntimeSectionIcon } from './RuntimeSectionIcon'
+import { defaultValueLabel } from './runtime-settings/runtimeEffectiveDefaults'
 import { ENGINE_RETRY_DELAY_MS, formatMillisecondsAsSecondsValue } from './runtimeTiming'
 import {
   MAX_SCRIPT_TRANSACTION_SLA_RULES,
@@ -162,7 +163,7 @@ export function ErrorHandlingRuntimeSection({ script, sectionIsActive, onSelectS
                 type="number"
                 min={0}
                 aria-label={runtimeConfigFieldDisplayLabel('config.error_handling.retry_after_max_ms')}
-                placeholder="Default"
+                placeholder={defaultValueLabel('config.error_handling.retry_after_max_ms')}
                 value={script.config.error_handling?.retry_after_max_ms ?? ''}
                 onChange={e => updateField('config.error_handling', {
                   ...script.config.error_handling,

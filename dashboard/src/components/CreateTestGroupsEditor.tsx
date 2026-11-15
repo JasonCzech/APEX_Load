@@ -173,13 +173,14 @@ function GroupRuntimeSettingsDrawer({ groups, scripts, index, testRuntimeSetting
           <RuntimeSettingsGroupEditor
             draftScope={draftScope ? `${draftScope}:group:${index}` : undefined}
             title={`Runtime overrides · ${label}`}
-            description="Overrides for this group only. Unset fields inherit the test-wide runtime overrides, then the script and engine defaults."
+            description="Overrides for this group only. Unset fields inherit the test overrides, then the script and engine defaults."
             hideApplyPanel
             hideGroupSelector
             groups={editorGroups}
             focusedIndex={index}
             onFocusChange={() => {}}
             scenarioDefault={runtimeOverrideRowFromDraft(testRuntimeSettings) as RuntimeSettingsOverride | undefined}
+            scenarioDefaultLabel="Test override"
             engineDefaults={engineDefaults}
             overrides={overrides}
             onChange={(_, next) => { setTouched(true); setDraft(next) }}

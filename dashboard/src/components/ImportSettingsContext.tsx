@@ -9,6 +9,7 @@ import { importRefusesRestoring } from './importSettingCredentialMaterial'
 import { importedSelectOptionLabel, parseLines } from './protocolRuntimeOptions'
 import { KeyValueMapField } from './RuntimeConfigFieldControls'
 import { runtimeSelectOptionLabel } from './runtime-settings/scenarioOverrideOptions'
+import { defaultValueLabel } from './runtime-settings/runtimeEffectiveDefaults'
 import { canonicalThinkTimeType, thinkTimeConfigForType } from './thinkTimeConfig'
 import './ImportSettingsTables.css'
 
@@ -256,7 +257,7 @@ export function SettingValue({ category, path, parameter, value, label, type = '
   return <SoapTimestampSettingInput label={label} value={value} draftPresent={draftPresent} pending={editor.changes[key]} error={editor.errors[key]}
    disabled={context?.disabled || context?.busy} original={context?.original} change={next => context?.change(activeCategory, { path, value: next })} />
  }
- if (!editor || readOnly) return <span className="import-setting-value">{formatSettingValue(currentValue)}</span>
+ if (!editor || readOnly) return <span className="import-setting-value">{formatSettingValue(currentValue, path)}</span>
  const change = (next: unknown) => context?.change(activeCategory, { path, parameter, value: next })
  const structured = type === 'key_value_map' || type === 'object_list' || type === 'object'
  const nonEmptyOptions = options?.filter(option => option !== '')
@@ -267,14 +268,14 @@ export function SettingValue({ category, path, parameter, value, label, type = '
  // A map or list editor holds several inputs, so it sits in a group, not a label.
  const Shell = structured && !clearOnly ? 'div' : 'label'
  return <Shell className="import-setting-input">{Shell === 'label' && <span className="sr-only">{label}</span>}
-  {clearOnly ? <span className="import-setting-value">{formatSettingValue(currentValue)}</span>
+  {clearOnly ? <span className="import-setting-value">{formatSettingValue(currentValue, path)}</span>
    : type === 'key_value_map' ? <KeyValueMapField label={label} path={path} value={stringMap(currentValue)} onChange={next => change(next ?? null)} keyPlaceholder="Name" valuePlaceholder="Value" addLabel="Add entry" />
    : type === 'object_list' || type === 'object' ? <JsonSettingInput {...props} kind={type} value={currentValue} onChange={change} />
-   : type === 'boolean' ? <select {...props} value={currentValue == null ? '' : String(currentValue)} onChange={e => change(e.target.value === '' ? null : e.target.value === 'true')}><option value="">Default</option><option value="true">Enabled</option><option value="false">Disabled</option></select>
-   : type === 'select' ? <select {...props} value={String(currentValue ?? '')} onChange={e => change(importedOption !== null && e.target.value === importedOption ? undefined : (e.target.value || null))}><option value="">Default</option>{preservedOption ? <option value={preservedOption}>{importedSelectOptionLabel(path, preservedOption)}</option> : null}{nonEmptyOptions?.map(option => <option key={option} value={option}>{runtimeSelectOptionLabel(path, option) ?? option.replace(/_/g, ' ')}</option>)}</select>
+   : type === 'boolean' ? <select {...props} value={currentValue == null ? '' : String(currentValue)} onChange={e => change(e.target.value === '' ? null : e.target.value === 'true')}><option value="">{importDefaultLabel(path)}</option><option value="true">Enabled</option><option value="false">Disabled</option></select>
+   : type === 'select' ? <select {...props} value={String(currentValue ?? '')} onChange={e => change(importedOption !== null && e.target.value === importedOption ? undefined : (e.target.value || null))}><option value="">{importDefaultLabel(path)}</option>{preservedOption ? <option value={preservedOption}>{importedSelectOptionLabel(path, preservedOption)}</option> : null}{nonEmptyOptions?.map(option => <option key={option} value={option}>{runtimeSelectOptionLabel(path, option) ?? option.replace(/_/g, ' ')}</option>)}</select>
    : type === 'lines' ? <LinesSettingInput {...props} value={currentValue} onChange={change} />
-   : type === 'number' || type === 'signed' ? <NumberSettingInput {...props} signed={type === 'signed'} value={currentValue} onChange={change} />
-   : <input {...props} type="text" value={String(currentValue ?? '')} placeholder="Default" onChange={e => change(e.target.value === '' ? null : e.target.value)} />}
+   : type === 'number' || type === 'signed' ? <NumberSettingInput {...props} signed={type === 'signed'} value={currentValue} placeholder={importDefaultLabel(path)} onChange={change} />
+   : <input {...props} type="text" value={String(currentValue ?? '')} placeholder={importDefaultLabel(path)} onChange={e => change(e.target.value === '' ? null : e.target.value)} />}
   {credentialReference && <small className="import-settings-hint">{credentialReferenceHint(path)}</small>}
   {clearOnly && <small className="import-settings-hint">{clearOnlyHint(path)}</small>}
   {!parameter && <SettingResetActions path={path} label={label} draftValue={value} currentValue={pendingValue} onChange={change} disabled={props.disabled} acceptedOptions={clearOnly ? [] : type === 'select' ? nonEmptyOptions : undefined} credentialReference={credentialReference} removeLabel={clearOnly ? 'Remove value' : undefined} />}
@@ -300,10 +301,10 @@ type InputProps = { 'aria-label': string; disabled?: boolean; 'aria-invalid': bo
  * "1e") queues nothing, so Apply never clears the value over it; the field
  * says it is invalid until the text is a number or empty.
  */
-function NumberSettingInput({ value, onChange, signed, ...props }: InputProps & { value: unknown; signed: boolean; onChange: (next: unknown) => void }) {
+function NumberSettingInput({ value, onChange, signed, placeholder, ...props }: InputProps & { value: unknown; signed: boolean; placeholder: string; onChange: (next: unknown) => void }) {
  const [badInput, setBadInput] = useState(false)
  return <>
-  <input {...props} aria-invalid={props['aria-invalid'] || badInput} type="number" min={signed ? undefined : 0} step="any" value={String(value ?? '')} placeholder="Default" onChange={e => {
+  <input {...props} aria-invalid={props['aria-invalid'] || badInput} type="number" min={signed ? undefined : 0} step="any" value={String(value ?? '')} placeholder={placeholder} onChange={e => {
    if (e.target.validity?.badInput) { setBadInput(true); return }
    setBadInput(false)
    onChange(e.target.value === '' ? null : Number(e.target.value))
@@ -446,8 +447,14 @@ function SettingResetActions({ path, label, draftValue, currentValue, onChange, 
   {canResetDefault && <button type="button" className="btn btn-secondary btn-sm" disabled={disabled} aria-label={removeLabel ? `${removeLabel}: ${label}` : `Reset ${label} to default`} onClick={() => restore(null)}>{removeLabel ?? 'Reset to default'}</button>}
  </span>
 }
-export function formatSettingValue(value: unknown): string {
- if (value == null || value === '') return 'Default / not set'
+/** What an unset setting runs with, in its option's words: "Default (60000)", "Default (Enabled)", else "Default". */
+function importDefaultLabel(path: string): string {
+ return defaultValueLabel(path, value => typeof value === 'boolean' ? (value ? 'Enabled' : 'Disabled') : runtimeSelectOptionLabel(path, String(value)) ?? String(value))
+}
+
+/** A setting's value as review text; an unset one names the default it runs with when the path is given. */
+export function formatSettingValue(value: unknown, path?: string): string {
+ if (value == null || value === '') return path ? importDefaultLabel(path) : 'Default / not set'
  if (typeof value === 'boolean') return value ? 'Enabled' : 'Disabled'
  if (Array.isArray(value)) {
   if (!value.some(item => item && typeof item === 'object')) return value.join(', ') || '(empty list)'

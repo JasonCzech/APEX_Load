@@ -3545,14 +3545,14 @@ describe('CommandCenterPrototype', () => {
     expect(document.querySelector('.command-group-context-menu')).toBeNull()
     const dialog = document.querySelector('.group-run-settings-dialog') as HTMLElement
     expect(dialog).not.toBeNull()
-    expect(dialog.textContent).toContain('Runtime Settings — Live Checkout')
+    expect(dialog.textContent).toContain('Runtime settings · Live Checkout')
     expect(fetchMock).toHaveBeenCalledWith(
       expect.stringContaining('/api/v1/tests/live-vuser-1/groups/Live%20Checkout/runtime-settings'),
       expect.anything(),
     )
     // A running run is read-only: the reason banner shows and there is no save action.
     expect(dialog.textContent).toContain('Read-only')
-    expect(dialog.textContent).toContain('fixed_delay')
+    expect(dialog.textContent).toContain('Pacing mode: Fixed delay')
     expect(Array.from(dialog.querySelectorAll('button')).some(button => button.textContent?.includes('Save to run'))).toBe(false)
   })
 

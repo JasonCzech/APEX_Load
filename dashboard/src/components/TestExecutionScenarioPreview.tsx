@@ -11,11 +11,12 @@ import { formatPacingTiming } from './runtimeTiming'
 import { formatDateTime } from '../utils/dateTime'
 import type { ScriptConfig } from '../types/scripts'
 import { EffectiveRuntimeSettingsView } from './runtime-settings/EffectiveRuntimeSettingsView'
+import { CONTINUE_ON_ERROR_POLICY_LABEL, RUN_DEFAULT_LABEL } from './runtime-settings/runtimeValueProvenance'
 import { formatEffectiveRuntimeValue } from './runtime-settings/effectiveRuntimeSummaryModel'
 import { effectiveRuntimeGroupSources } from './runtime-settings/effectiveRuntimeSources'
 import type { EffectiveRuntimeGroupSource } from './runtime-settings/effectiveRuntimeSummaryModel'
 import { effectiveRuntimeEntry, formatEffectiveRuntimeEntryInline } from './runtime-settings/effectiveRuntimeEntryText'
-import { RUNTIME_VALUE_PROVENANCE_LABELS, type RuntimeValueProvenance } from './runtime-settings/canonicalRuntimeTaxonomy'
+import { RUNTIME_VALUE_PROVENANCE_LABELS } from './runtime-settings/canonicalRuntimeTaxonomy'
 
 interface Props {
   test: TestSummary
@@ -124,10 +125,10 @@ function previewRuntimeValue(path: string, group: PreviewGroup, test: TestSummar
   return { value, origin: previewLayerOrigin(index, group) }
 }
 
-/** The layer's name as the shared runtime view gives it ("group override", "scenario default"). */
+/** The layer's name as the shared runtime view below the cards gives it ("group override", "run default"). */
 function previewLayerOrigin(index: number, group: PreviewGroup): string {
-  const provenance: RuntimeValueProvenance = index === 0 && group ? 'group_override' : 'scenario_default'
-  return ` (${RUNTIME_VALUE_PROVENANCE_LABELS[provenance].toLowerCase()})`
+  const label = index === 0 && group ? RUNTIME_VALUE_PROVENANCE_LABELS.group_override : RUN_DEFAULT_LABEL
+  return ` (${label.toLowerCase()})`
 }
 
 /** A listed path as the shared view shows it: a cleared value reads as the engine default. */
@@ -229,7 +230,7 @@ function formatEffectiveThinkTime(group: TestSummary['groups'][number], scriptDe
 function formatContinueOnError(test: TestSummary): string {
   const resolved = previewRuntimeValue('error_handling.continue_on_error', undefined, test)
   if (resolved && typeof resolved.value === 'boolean') return resolved.value ? 'Enabled' : 'Disabled'
-  return 'Enabled (scenario default)'
+  return `Enabled (${CONTINUE_ON_ERROR_POLICY_LABEL.toLowerCase()})`
 }
 
 function formatRunSnapshotOnError(test: TestSummary): string {
@@ -253,7 +254,7 @@ function formatEffectiveIterations(group: TestSummary['groups'][number], scriptD
   const entry = effectiveRuntimeEntry(previewRuntimeGroupSource(group, scriptDetail, test), test.runtime_settings, 'run_logic.iterations')
   // A script cap of 0 (from the script itself, not a kept effective count) means no cap.
   const uncappedScript = entry?.provenance === 'script' && group.iterations === undefined && !scriptDetail?.script?.config?.run_logic?.iterations
-  if (entry && !uncappedScript) return formatEffectiveRuntimeEntryInline(entry)
+  if (entry && !uncappedScript) return formatEffectiveRuntimeEntryInline(entry, RUN_DEFAULT_LABEL)
   return scriptDetail ? 'Duration driven' : 'Not exposed by run snapshot'
 }
 
@@ -788,6 +789,7 @@ export default function TestExecutionScenarioPreview({
                         <EffectiveRuntimeSettingsView
                           groups={[previewRuntimeGroupSource(group, detail, test)]}
                           scenarioRow={test.runtime_settings}
+                          scenarioRowLabel={RUN_DEFAULT_LABEL}
                           showGroupNames={false}
                           omitPaths={previewCardPaths(group, detail, test)}
                         />

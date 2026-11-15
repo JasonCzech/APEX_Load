@@ -7,12 +7,16 @@ import PropertyAnalyticsFields from '../PropertyAnalyticsFields'
 import { RUN_EVIDENCE_REDACTION_LABEL, RUN_EVIDENCE_REDACTION_NOTE } from '../runEvidenceRedactionCopy'
 import { TriStateOverrideSelect } from '../runtime-settings/ScenarioOverrideFields'
 import { editorRuntimeFieldLabel as catalogLabel } from '../runtime-settings/effectiveRuntimeSummaryModel'
+import { runtimeFieldEffectiveDefault } from '../runtime-settings/runtimeEffectiveDefaults'
 import {
   LOG_LEVEL_OPTIONS,
   LOG_MAX_RESPONSE_BYTES,
   RETRY_BACKOFF_OPTIONS,
   RETRY_ON_OPTIONS,
 } from '../runtime-settings/scenarioOverrideOptions'
+
+/** Continue on error is on unless a layer disables it; on a mount with no single script, a script may. */
+const CONTINUE_ON_ERROR_SCRIPT_INHERIT_LABEL = 'Inherit (on unless a script disables it)'
 
 type ErrorHandlingSettings = NonNullable<RuntimeSettingsOverride['error_handling']>
 type LogSettings = NonNullable<RuntimeSettingsOverride['log']>
@@ -107,6 +111,7 @@ export default function ErrorsLoggingOverrideTab({
             value={boolOverride('error_handling.continue_on_error')}
             // Inside a scenario continue-on-error is on unless a layer disables it.
             inheritedValue={triInherited('error_handling.continue_on_error', explicitInheritedContinueOnError ?? true, effectiveError.continue_on_error ?? true)}
+            scriptValueInheritLabel={CONTINUE_ON_ERROR_SCRIPT_INHERIT_LABEL}
             onChange={next => (next === undefined ? resetPaths('error_handling.continue_on_error') : patchErrorHandling({ continue_on_error: next }))}
           />
         ))}
@@ -191,7 +196,7 @@ export default function ErrorsLoggingOverrideTab({
               min={0}
               value={overridden('error_handling.retry_after_max_ms') ? String(overrideValue('error_handling.retry_after_max_ms') ?? '') : ''}
               onChange={event => patchErrorHandling({ retry_after_max_ms: event.target.value === '' ? undefined : Math.max(0, Number(event.target.value) || 0) })}
-              placeholder={inh(inheritedError.retry_after_max_ms)}
+              placeholder={inh(inheritedError.retry_after_max_ms, inheritLabel(runtimeFieldEffectiveDefault('error_handling.retry_after_max_ms')))}
             />
           </label>
         ))}
@@ -240,7 +245,7 @@ export default function ErrorsLoggingOverrideTab({
               max={LOG_MAX_RESPONSE_BYTES}
               value={overridden('log.max_response_bytes') ? String(overrideValue('log.max_response_bytes') ?? '') : ''}
               onChange={event => patchLog({ max_response_bytes: event.target.value === '' ? undefined : Math.min(LOG_MAX_RESPONSE_BYTES, Math.max(0, Math.trunc(Number(event.target.value) || 0))) })}
-              placeholder={inh(inheritedLog.max_response_bytes)}
+              placeholder={inh(inheritedLog.max_response_bytes, inheritLabel(runtimeFieldEffectiveDefault('log.max_response_bytes')))}
             />
           </label>
         ))}

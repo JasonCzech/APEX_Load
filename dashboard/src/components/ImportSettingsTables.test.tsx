@@ -9,6 +9,7 @@ import { importRuntimeFields, runtimeSettingRows } from './importRuntimeSettings
 import { runtimeSettingEffects } from './importRuntimeSettingNotes'
 import ImportParameterInventory from './ImportParameterInventory'
 import { ImportSettingsProvider, formatSettingValue, useImportSettings, type SettingsResult } from './ImportSettingsContext'
+import { HTTP_VERSION_OPTIONS } from './httpVersionModel'
 const mocks = vi.hoisted(() => ({ request: vi.fn() }))
 vi.mock('../hooks/apiClient', async importOriginal => ({ ...await importOriginal<typeof import('../hooks/apiClient')>(), request: mocks.request }))
 // The settings POSTs, leaving out the served field list requests the Runtime tab makes.
@@ -126,6 +127,9 @@ it('hides empty statuses and places details after current draft values', () => {
   expect(container.textContent).toContain('Disabled')
   expect(formatSettingValue(0)).toBe('0')
   expect(formatSettingValue(undefined)).toBe('Default / not set')
+  // With its path, an unset setting names the default it runs with.
+  expect(formatSettingValue(undefined, 'config.http.request_timeout_ms')).toBe('Default (60000)')
+  expect(formatSettingValue(undefined, 'config.base_url')).toBe('Default')
  } finally { act(() => root.unmount()) }
 })
 it('shows source values and preserved settings without duplicating mapped destination fields', () => {
@@ -761,13 +765,17 @@ it('navigates all 7 canonical groups and edits SOAP and HTTP/3 runtime settings 
   await act(async () => editSoap.click())
   const soapFaultSelect = container.querySelector<HTMLSelectElement>('[aria-label="SOAP: Fail action on SOAP fault"]')!
   expect(soapFaultSelect).not.toBeNull()
-  expect(Array.from(soapFaultSelect.options).map(option => option.textContent)).toEqual(['Default', 'Enabled', 'Disabled'])
+  // An unset fault policy runs disabled (the runtime default), and the empty option says so.
+  expect(Array.from(soapFaultSelect.options).map(option => option.textContent)).toEqual(['Default (Disabled)', 'Enabled', 'Disabled'])
 
   await selectCanonicalGroup('Transport & connections')
   const editHttp = Array.from(container.querySelectorAll<HTMLButtonElement>('button')).find(button => button.textContent === 'Edit HTTP')!
   await act(async () => editHttp.click())
   const httpVersionSelect = container.querySelector<HTMLSelectElement>('[aria-label="HTTP: HTTP version"]')!
   expect(Array.from(httpVersionSelect.options).map(option => option.value)).toEqual(['', '1.1', '2', 'auto+h3', '3'])
+  // The values read as Author and the override editor name them, not as raw tokens.
+  expect(Array.from(httpVersionSelect.options).slice(1).map(option => option.textContent)).toEqual(HTTP_VERSION_OPTIONS.slice(1).map(option => option.label))
+  expect(container.querySelector<HTMLInputElement>('[aria-label="HTTP: Request timeout (ms)"]')?.placeholder).toBe('Default (60000)')
   expect(container.querySelector('[aria-label="HTTP: QUIC handshake timeout (ms)"]')).not.toBeNull()
  } finally {
   await act(async () => root.unmount())

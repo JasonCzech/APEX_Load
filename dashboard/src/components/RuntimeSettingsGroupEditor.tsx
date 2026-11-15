@@ -71,10 +71,14 @@ import {
 } from './runtime-settings/canonicalRuntimeTaxonomy'
 import { describeEffectiveRuntimeSection } from './runtime-settings/effectiveRuntimeSummaryModel'
 import {
+  ResetToInheritedButton,
   RuntimeOverrideField,
   RuntimeOverridePanelList,
 } from './runtime-settings/ScenarioOverrideFields'
 import { provenanceLabel } from './runtime-settings/scenarioOverrideValues'
+import { InheritedScriptValueProvider } from './runtime-settings/inheritedScriptValue'
+import { INHERIT_SCRIPT_VALUE } from './runtime-settings/inheritedScriptValueState'
+import { inheritLabel } from './runtimeFieldParsers'
 import { AfterInlineFields } from './runtime-settings/AfterInlineFields'
 import { createInlineOverridePaths } from './runtime-settings/inlineOverridePaths'
 import { editorRuntimeFieldLabel as catalogLabel } from './runtime-settings/effectiveRuntimeSummaryModel'
@@ -123,6 +127,10 @@ export interface RuntimeSettingsGroupEditorProps {
    *  groups with no single script (test- or scenario-wide) defaults to
    *  "Script or engine default", since each group's script still applies. */
   inheritedDefaultLabel?: string
+  /** The focus group's script settings are not known (still loading, or the
+   *  read failed): an inheriting field then resolves to a script value this
+   *  editor cannot show, as on a scope-wide mount. */
+  scriptLayerUnknown?: boolean
   /** Section applicability protocols. A scenario- or test-wide mount passes every
    *  member protocol so a section applicable to at least one group stays editable;
    *  unset falls back to the focus group's own protocol. */
@@ -350,6 +358,7 @@ export default function RuntimeSettingsGroupEditor({
   overrideLabel,
   scenarioDefaultLabel,
   inheritedDefaultLabel,
+  scriptLayerUnknown,
   applicableProtocols,
   scopeUsesLLMActions,
   scopeUsesWebSocketSteps,
@@ -474,6 +483,7 @@ export default function RuntimeSettingsGroupEditor({
   // afresh on every render, and serializing it is cheaper than laying it over.
   const scenarioDefaultKey = JSON.stringify(scenarioDefault ?? null)
   const scenarioDefaultDraft = useMemo(() => runtimeDraftFromOverride(scenarioDefault), [scenarioDefaultKey]) // eslint-disable-line react-hooks/exhaustive-deps
+  const scenarioListedPaths = useMemo(() => runtimeOverrideFieldPaths(scenarioDefaultDraft), [scenarioDefaultDraft])
   const inheritedOverride = useMemo(
     () => overrideFromRuntimeDraft(materializeRuntimeSettingsForApply(engineDefaults, focusScriptConfig, scenarioDefaultDraft)),
     [engineDefaults, focusScriptConfig, scenarioDefaultDraft],
@@ -601,14 +611,25 @@ export default function RuntimeSettingsGroupEditor({
   // A test- or scenario-wide mount has no script of its own: an unset field
   // resolves to each member group's script default, else the engine default.
   const multiGroupWithoutScript = !focusGroup.scriptConfig && Boolean(applicableProtocols && applicableProtocols.length > 0)
+  // No script value is known below the override rows: each member group's
+  // script (or the one still loading) decides what an inheriting field runs with.
+  const scriptValueUnknown = !focusGroup.scriptConfig && (multiGroupWithoutScript || Boolean(scriptLayerUnknown))
   const engineBadgeLabel = inheritedDefaultLabel
-    || (multiGroupWithoutScript ? MULTI_GROUP_INHERITED_LABEL : RUNTIME_FIELD_SOURCE_LABEL.engine)
+    || (scriptValueUnknown ? MULTI_GROUP_INHERITED_LABEL : RUNTIME_FIELD_SOURCE_LABEL.engine)
+  // The paths the scenario row (the layer below this one) states: there the
+  // inherited value is known; elsewhere it is the script's, when unknown.
+  const inheritsUnknownScriptValue = (paths: readonly string[]): boolean => scriptValueUnknown
+    && !paths.some(path => scenarioListedPaths.some(listed => pathUnder(path, listed) || pathUnder(listed, path)))
   const badgeLabelFor = (provenance: RuntimeValueProvenance): string | undefined => {
     if (provenance === groupProvenance) return groupBadgeLabel
     if (provenance === 'scenario_default') return scenarioBadgeLabel
     if (provenance === 'engine_default') return engineBadgeLabel
     return undefined
   }
+  // Where no row sets a field and the script is unknown, the engine value
+  // applies only to groups whose script leaves it unset.
+  const summaryValueText = (effective: { value: string; source: RuntimeFieldSource }): string =>
+    scriptValueUnknown && effective.source === 'engine' ? `Script value, else ${effective.value}` : effective.value
   const summarySourceLabel = (source: keyof typeof RUNTIME_FIELD_SOURCE_LABEL): string => {
     if (source === 'group') return groupBadgeLabel
     if (source === 'scenario') return scenarioBadgeLabel
@@ -677,6 +698,7 @@ export default function RuntimeSettingsGroupEditor({
         onReset={onReset ?? (() => resetPaths(path))}
         wide={wide}
         error={fieldErrors?.[path]}
+        alsoPaths={alsoPaths}
       >
         {control}
       </RuntimeOverrideField>
@@ -1288,6 +1310,7 @@ export default function RuntimeSettingsGroupEditor({
 
   const applyPanelAvailable = !hideApplyPanel && groups.length > 1
   return (
+    <InheritedScriptValueProvider unknown={inheritsUnknownScriptValue}>
     <div className="scenario-subpanel" data-runtime-editor-mode="scenario" ref={editorRootRef}>
       <div className="scenario-assignment-header">
         <div>
@@ -1351,6 +1374,7 @@ export default function RuntimeSettingsGroupEditor({
 
       <CanonicalRuntimeGroupRail
         mode="scenario"
+        modeBadgeLabel={overrideLabel ? `${overrideLabel}s` : undefined}
         protocol={railProtocol}
         protocolBadgeLabel={railProtocolBadge}
         currentGroupId={view === 'summary' ? lastGroup : view}
@@ -1386,13 +1410,11 @@ export default function RuntimeSettingsGroupEditor({
                 return (
                   <tr key={field} className="runtime-override-row">
                     <td>{FIELD_LABELS[field]}</td>
-                    <td>{effective.value}</td>
+                    <td>{summaryValueText(effective)}</td>
                     <td><span className={`runtime-source-badge source-${effective.source}`}>{summarySourceLabel(effective.source)}</span></td>
                     <td>
                       {fieldHasOverride(field) && (
-                        <button type="button" className="link-button" onClick={() => clearField(field)} aria-label={`Clear ${FIELD_LABELS[field]} override`}>
-                          Clear
-                        </button>
+                        <ResetToInheritedButton fieldLabel={FIELD_LABELS[field]} onReset={() => clearField(field)} />
                       )}
                     </td>
                   </tr>
@@ -1403,13 +1425,11 @@ export default function RuntimeSettingsGroupEditor({
                 return (
                   <tr key={root} className="runtime-override-row" data-summary-section={root} data-testid={`runtime-summary-row-${root}`}>
                     <td>{label}</td>
-                    <td>{effective.value}</td>
+                    <td>{summaryValueText(effective)}</td>
                     <td><span className={`runtime-source-badge source-${effective.source}`}>{summarySourceLabel(effective.source)}</span></td>
                     <td>
                       {overridden(root) && (
-                        <button type="button" className="link-button" onClick={() => resetPaths(root)} aria-label={`Clear ${label} override`}>
-                          Clear
-                        </button>
+                        <ResetToInheritedButton fieldLabel={label} onReset={() => resetPaths(root)} />
                       )}
                     </td>
                   </tr>
@@ -1433,7 +1453,7 @@ export default function RuntimeSettingsGroupEditor({
       </div>
 
       {/* The callback interval keeps its compact row beside the groups (the run settings dialog edits it there); a group showing the WebSocket settings holds it. */}
-      {fieldApplicable('websocket') && !(view === WEBSOCKET_CALLBACK_GROUP && viewPanels.some(panel => panel.key === 'websocket')) && <label className="runtime-apply-row"><span>{catalogLabel('websocket.callback_interval_ms')}</span><input className="settings-input" type="number" min={0} max={60000} value={draft.websocket?.callback_interval_ms ?? ''} placeholder={String(inheritedOverride?.websocket?.callback_interval_ms ?? runtimeConfigField('config.websocket.callback_interval_ms')?.default ?? '')} onChange={event => editSection('websocket', { callback_interval_ms: event.target.value === '' ? undefined : Number(event.target.value) })} /></label>}
+      {fieldApplicable('websocket') && !(view === WEBSOCKET_CALLBACK_GROUP && viewPanels.some(panel => panel.key === 'websocket')) && <label className="runtime-apply-row"><span>{catalogLabel('websocket.callback_interval_ms')}</span><input className="settings-input" type="number" min={0} max={60000} value={draft.websocket?.callback_interval_ms ?? ''} placeholder={inheritsUnknownScriptValue(['websocket.callback_interval_ms']) ? INHERIT_SCRIPT_VALUE : inheritLabel(inheritedOverride?.websocket?.callback_interval_ms ?? runtimeConfigField('config.websocket.callback_interval_ms')?.default)} onChange={event => editSection('websocket', { callback_interval_ms: event.target.value === '' ? undefined : Number(event.target.value) })} /></label>}
       {applyPanelAvailable && (
       <div className="runtime-apply-row">
         <button type="button" className="btn btn-sm btn-secondary" onClick={() => setApplyOpen(open => !open)} disabled={groups.length < 2}>
@@ -1461,5 +1481,6 @@ export default function RuntimeSettingsGroupEditor({
       </div>
       )}
     </div>
+    </InheritedScriptValueProvider>
   )
 }

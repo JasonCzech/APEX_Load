@@ -151,10 +151,12 @@ describe('buildEffectiveRuntimeSummary', () => {
   it('shows continue on error as the API resolved it', () => {
     const resolution = (source: string, effective: boolean) => ({ effective, source, scenario_value: true, scenario_explicit: false })
     const v1Group: PartialRuntimeSettingsOverride = { error_handling: { max_retries: 2 } }
-    const cases: Array<[string, boolean, string]> = [['group', false, 'group_override'], ['scenario', false, 'scenario_default'], ['script', false, 'script'], ['scenario_default', true, 'scenario_default']]
-    for (const [source, effective, provenance] of cases) {
+    // The policy default (source scenario_default) is no layer's value: it reads as Default, not as the scenario row.
+    const cases: Array<[string, boolean, string, string | undefined]> = [['group', false, 'group_override', undefined], ['scenario', false, 'scenario_default', undefined], ['script', false, 'script', undefined], ['scenario_default', true, 'engine_default', 'Default']]
+    for (const [source, effective, provenance, provenanceLabel] of cases) {
       const summary = buildEffectiveRuntimeSummary({ name: 'Checkout', row: v1Group, continueOnError: resolution(source, effective) })
       expect(entry(summary, 'error_handling.continue_on_error')).toMatchObject({ provenance, text: effective ? 'Enabled' : 'Disabled' })
+      expect(entry(summary, 'error_handling.continue_on_error')?.provenanceLabel).toBe(provenanceLabel)
     }
   })
 
@@ -162,7 +164,7 @@ describe('buildEffectiveRuntimeSummary', () => {
     // A v1 scenario section without the field: the scenario's enabled-by-default policy applies.
     const v1Scenario: PartialRuntimeSettingsOverride = { error_handling: { max_retries: 2 } }
     const plain = buildEffectiveRuntimeSummary({ name: 'Checkout', scriptConfig: { run_logic: {} } as ScriptConfig }, v1Scenario)
-    expect(entry(plain, 'error_handling.continue_on_error')).toMatchObject({ provenance: 'scenario_default', text: 'Enabled' })
+    expect(entry(plain, 'error_handling.continue_on_error')).toMatchObject({ provenance: 'engine_default', provenanceLabel: 'Default', text: 'Enabled' })
     expect(entry(plain, 'error_handling')?.text).toContain('except continue on error')
     // The script's own value applies when no layer states one.
     const scripted = buildEffectiveRuntimeSummary({ name: 'Checkout', scriptConfig: { error_handling: { continue_on_error: false } } as ScriptConfig }, v1Scenario)

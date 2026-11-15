@@ -4,6 +4,8 @@
 // so a list cannot drift from the backend contract.
 
 import { PROTOCOL_RUNTIME_SELECT_OPTIONS } from '../protocolRuntimeOptions'
+import { ALT_SVC_CACHE_OPTIONS } from '../httpQUICModel'
+import { HTTP_VERSION_OPTIONS } from '../httpVersionModel'
 
 export interface OverrideOption {
   value: string
@@ -207,8 +209,19 @@ export const SCENARIO_OVERRIDE_SELECT_OPTIONS: Readonly<Record<string, readonly 
   'config.browser_emulation.mode': BROWSER_EMULATION_MODE_OPTIONS,
 }
 
+/**
+ * Selects whose options another module owns (the HTTP version policy, IP
+ * family, Alt-Svc cache scope), so import review names their values the way
+ * Author and the override editor do.
+ */
+const SHARED_SELECT_OPTION_LABELS: Readonly<Record<string, readonly OverrideOption[]>> = {
+  'config.http.version': HTTP_VERSION_OPTIONS.filter(option => option.value !== ''),
+  'config.http.ip_version': IP_VERSION_OPTIONS,
+  'config.http.quic.alt_svc_cache': ALT_SVC_CACHE_OPTIONS,
+}
+
 const SELECT_OPTION_LABELS: ReadonlyMap<string, string> = new Map(
-  [...Object.entries(SCENARIO_OVERRIDE_SELECT_OPTIONS), ...Object.entries(PROTOCOL_RUNTIME_SELECT_OPTIONS)].flatMap(([path, options]) =>
+  [...Object.entries(SCENARIO_OVERRIDE_SELECT_OPTIONS), ...Object.entries(PROTOCOL_RUNTIME_SELECT_OPTIONS), ...Object.entries(SHARED_SELECT_OPTION_LABELS)].flatMap(([path, options]) =>
     (options as readonly OverrideOption[]).map(option => [`${path.replace(/^config\./, '')}:${option.value}`, option.label] as [string, string])),
 )
 

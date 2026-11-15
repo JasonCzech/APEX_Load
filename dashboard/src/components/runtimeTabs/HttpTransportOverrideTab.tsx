@@ -309,7 +309,7 @@ export default function HttpTransportOverrideTab({ ctx, subTabs, protocol, scrip
                       Inherit uses the next configured layer; an effective empty value auto-negotiates. Explicit versions are exact, and required HTTP/2 never falls back to HTTP/1.1.
                       <HTTP3ExecutionNote policy={effectiveHttp.version} />
                     </div>
-                    <HTTPQUICSettingsFields value={draft.http?.quic} inherited={inheritedHttp.quic}
+                    <HTTPQUICSettingsFields value={draft.http?.quic} inherited={inheritedHttp.quic} overrideLayer
                       disabledReason={quicPanelDisabledReason(effectiveHttp, effectiveWebRuntimeForHTTP3)}
                       onChange={patch => patchQuic(patch as Record<string, unknown>)} />
                   </>

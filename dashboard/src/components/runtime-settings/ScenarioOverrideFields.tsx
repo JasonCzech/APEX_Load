@@ -1,6 +1,8 @@
 import type { ReactNode } from 'react'
 import './ScenarioOverrideFields.css'
 import { RUNTIME_VALUE_PROVENANCE_LABELS, type RuntimeValueProvenance } from './canonicalRuntimeTaxonomy'
+import { OverrideFieldPathsProvider, ScriptValueInheritText } from './inheritedScriptValue'
+import { INHERIT_SCRIPT_VALUE, useInheritsUnknownScriptValue } from './inheritedScriptValueState'
 import { isProjectSecretReference } from './protocolCredentialLeaves'
 import { formatOverrideEntryValue, parseTriStateSelectValue, REDACTED_SECRET, triStateSelectValue } from './scenarioOverrideValues'
 import { useValueBeforeTyping } from './useValueBeforeTyping'
@@ -40,14 +42,24 @@ export interface RuntimeOverrideFieldProps {
   wide?: boolean
   /** Why the server refused this field's value, shown beside the control. */
   error?: string
+  /** Further override paths the control writes (see the editor's field renderer). */
+  alsoPaths?: readonly string[]
   children: ReactNode
 }
 
-/** A control with its provenance badge and, when this layer overrides it, a reset action. */
-export function RuntimeOverrideField({ path, label, provenance, badgeLabel, overridden, onReset, wide, error, children }: RuntimeOverrideFieldProps) {
+/**
+ * A control with its provenance badge and, when this layer overrides it, a
+ * reset action. Where the value below this layer comes from a script the
+ * mount does not know, its inherit text says "script value".
+ */
+export function RuntimeOverrideField({ path, label, provenance, badgeLabel, overridden, onReset, wide, error, alsoPaths, children }: RuntimeOverrideFieldProps) {
+  const paths = alsoPaths && alsoPaths.length > 0 ? [path, ...alsoPaths] : [path]
+  const scriptValueUnknown = useInheritsUnknownScriptValue(paths)
   return (
     <div className={`runtime-override-field${wide ? ' scenario-browser-grid-wide' : ''}`} data-override-path={path} data-provenance={provenance}>
-      {children}
+      <OverrideFieldPathsProvider paths={paths}>
+        <ScriptValueInheritText unknown={scriptValueUnknown}>{children}</ScriptValueInheritText>
+      </OverrideFieldPathsProvider>
       {error && <p className="runtime-override-field-error" role="alert">{error}</p>}
       <div className="runtime-override-field-meta">
         <RuntimeFieldProvenanceBadge provenance={provenance} label={badgeLabel} />
@@ -64,6 +76,10 @@ export interface TriStateOverrideSelectProps {
   value: boolean | undefined
   /** What the field resolves to when this layer inherits. */
   inheritedValue: boolean
+  /** The override paths the select edits, when it renders outside a RuntimeOverrideField. */
+  paths?: readonly string[]
+  /** The Inherit option where each script decides the value; defaults to INHERIT_SCRIPT_VALUE. */
+  scriptValueInheritLabel?: string
   /** undefined returns the field to inherited. */
   onChange: (next: boolean | undefined) => void
   enabledLabel?: string
@@ -80,11 +96,15 @@ export function TriStateOverrideSelect({
   ariaLabel,
   value,
   inheritedValue,
+  paths,
+  scriptValueInheritLabel = INHERIT_SCRIPT_VALUE,
   onChange,
   enabledLabel = 'Enabled',
   disabledLabel = 'Disabled',
   disabled,
 }: TriStateOverrideSelectProps) {
+  // On a mount with no single script, Inherit resolves to each script's value.
+  const scriptValueUnknown = useInheritsUnknownScriptValue(paths)
   return (
     <label>
       <span>{label}</span>
@@ -95,7 +115,7 @@ export function TriStateOverrideSelect({
         disabled={disabled}
         onChange={event => onChange(parseTriStateSelectValue(event.target.value))}
       >
-        <option value="">Inherit ({inheritedValue ? enabledLabel : disabledLabel})</option>
+        <option value="">{scriptValueUnknown ? scriptValueInheritLabel : `Inherit (${inheritedValue ? enabledLabel : disabledLabel})`}</option>
         <option value="true">{enabledLabel}</option>
         <option value="false">{disabledLabel}</option>
       </select>
@@ -130,16 +150,21 @@ export interface SecretOverrideInputProps {
   value: string | undefined
   /** Whether a lower layer supplies a value this field would inherit. */
   inheritsValue: boolean
+  /** Placeholder while a lower layer supplies the value; names the layers a surface has. */
+  inheritedPlaceholder?: string
   /** undefined returns to inherited, "" clears, REDACTED_SECRET keeps the stored secret. */
   onChange: (next: string | undefined) => void
 }
+
+/** The secret placeholder while a lower layer (the script or the scenario) supplies the value. */
+export const INHERIT_SECRET_FROM_LOWER_LAYER = 'Inherit (set by the script or scenario)'
 
 /**
  * A credential typed into an override. A stored one comes back masked and is
  * sent back as the mask (the server keeps it); typing replaces it, and Clear
  * sends "" so the server removes it.
  */
-export function SecretOverrideInput({ label, ariaLabel, value, inheritsValue, onChange }: SecretOverrideInputProps) {
+export function SecretOverrideInput({ label, ariaLabel, value, inheritsValue, inheritedPlaceholder = INHERIT_SECRET_FROM_LOWER_LAYER, onChange }: SecretOverrideInputProps) {
   const stored = value === REDACTED_SECRET
   const cleared = value === ''
   const emitFor = useValueBeforeTyping(value)
@@ -151,7 +176,7 @@ export function SecretOverrideInput({ label, ariaLabel, value, inheritsValue, on
     : cleared
       ? 'Cleared'
       : inheritsValue
-        ? 'Inherit (set by a lower layer)'
+        ? inheritedPlaceholder
         : 'Inherit (not set)'
   return (
     <label>

@@ -468,7 +468,7 @@ export function RunLogicRuntimeSection({ script, sectionIsActive, onSelectSectio
                   ...script.config.run_logic,
                   termination_mode: (e.target.value || undefined) as NonNullable<ScriptConfig['run_logic']>['termination_mode'],
                 })}>
-                <option value="">Default</option>
+                <option value="">Default (duration)</option>
                 <option value="duration">Duration</option>
                 <option value="iterations">Iterations</option>
               </select>

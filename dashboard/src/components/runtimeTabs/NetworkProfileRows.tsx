@@ -1,5 +1,7 @@
 import { type NetworkProfileWeight, type NetworkSimulationConfig } from '../../types/scripts'
 import { inheritLabel } from '../runtimeFieldParsers'
+import { ScriptValueInheritText } from '../runtime-settings/inheritedScriptValue'
+import { useInheritsUnknownScriptValue } from '../runtime-settings/inheritedScriptValueState'
 import { NEW_NETWORK_PROFILE, effectiveNetworkProfileMode } from './networkProfileModel'
 import { formatMillisecondsAsSecondsValue } from '../runtimeTiming'
 
@@ -71,6 +73,8 @@ export default function NetworkProfileRows({
   removeButtonClassName = 'link-button',
   inherited,
 }: NetworkProfileRowsProps) {
+  // On a mount with no single script, an inheriting field resolves to each script's value.
+  const scriptValueUnknown = useInheritsUnknownScriptValue(['web_runtime.network_profiles'])
   const patchProfile = (index: number, next: Partial<NetworkProfileWeight>) => {
     onChange(profiles.map((profile, i) => {
       if (i !== index) return profile
@@ -83,7 +87,7 @@ export default function NetworkProfileRows({
   }
 
   return (
-    <>
+    <ScriptValueInheritText unknown={scriptValueUnknown}>
       {profiles.map((profile, index) => {
         const mode = effectiveNetworkProfileMode(profile)
         return (
@@ -128,6 +132,6 @@ export default function NetworkProfileRows({
         )
       })}
       <button type="button" className={addButtonClassName} onClick={() => onChange([...structuredClone(addFrom ?? profiles), { ...NEW_NETWORK_PROFILE }])}>Add network profile</button>
-    </>
+    </ScriptValueInheritText>
   )
 }

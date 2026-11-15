@@ -147,9 +147,9 @@ describe('GroupRuntimeSettingsDialog', () => {
     await flush()
     const dialog = document.querySelector('.group-run-settings-dialog') as HTMLElement
     const callback = Array.from(dialog.querySelectorAll('label')).find(label => label.textContent?.includes('Callback dispatch interval (ms)'))!.querySelector('input')!
-    expect(callback.placeholder).toBe('0')
+    expect(callback.placeholder).toBe('Inherit (0)')
     if (operation === 'explicit clear') {
-      const clear = dialog.querySelector<HTMLButtonElement>('button[aria-label="Clear WebSocket override"]')!
+      const clear = dialog.querySelector<HTMLButtonElement>('button[aria-label="Reset WebSocket to inherited"]')!
       expect(clear).not.toBeNull()
       await act(async () => clear.click())
     } else {
@@ -182,7 +182,7 @@ describe('GroupRuntimeSettingsDialog', () => {
     await act(async () => root.render(<GroupRuntimeSettingsDialog testId="clear-run" groupName="HTTP" onClose={() => {}} onSaved={() => {}} />))
     await flush()
     const dialog = document.querySelector('.group-run-settings-dialog') as HTMLElement
-    const clear = dialog.querySelector('button[aria-label="Clear VUser log level override"]') as HTMLButtonElement
+    const clear = dialog.querySelector('button[aria-label="Reset VUser log level to inherited"]') as HTMLButtonElement
     expect(clear).not.toBeNull()
     await act(async () => clear.click())
     const save = Array.from(dialog.querySelectorAll('button')).find(button => button.textContent?.includes('Save to run'))!
@@ -290,7 +290,7 @@ describe('GroupRuntimeSettingsDialog', () => {
     await act(async () => root.render(<GroupRuntimeSettingsDialog testId="mixed-run" groupName="Orders" onClose={() => {}} onSaved={() => {}} />))
     await flush()
     const dialog = document.querySelector('.group-run-settings-dialog') as HTMLElement
-    await act(async () => (dialog.querySelector('button[aria-label="Clear Pacing override"]') as HTMLButtonElement).click())
+    await act(async () => (dialog.querySelector('button[aria-label="Reset Pacing to inherited"]') as HTMLButtonElement).click())
     await openTab(dialog, 'Kafka')
     await typeInto(labeledInput(dialog, 'Client ID')!, 'orders-client')
     await clickSave(dialog)
@@ -416,7 +416,7 @@ describe('GroupRuntimeSettingsDialog', () => {
     await act(async () => root.render(<GroupRuntimeSettingsDialog testId="soap-run" groupName="SOAP" onClose={() => {}} onSaved={() => {}} />))
     await flush()
     const dialog = document.querySelector('.group-run-settings-dialog') as HTMLElement
-    await act(async () => (dialog.querySelector('button[aria-label="Clear Pacing override"]') as HTMLButtonElement).click())
+    await act(async () => (dialog.querySelector('button[aria-label="Reset Pacing to inherited"]') as HTMLButtonElement).click())
     await act(async () => Array.from(dialog.querySelectorAll('button')).find(button => button.textContent?.includes('Save to run'))!.click())
     await flush()
     expect(patchBody?.fields).toEqual(['pacing'])
@@ -474,7 +474,7 @@ describe('GroupRuntimeSettingsDialog', () => {
     const kafka = { topic: 'v1-topic', sasl_password: '[REDACTED]' }
     const grpc = { metadata: { authorization: '[REDACTED]', 'x-trace': '1' } }
     const { dialog, sent } = await mountQueuedProtocolRun('kafka', { pacing: { type: 'fixed_delay', delay_ms: 500 }, kafka, grpc } as RuntimeSettingsOverride & RuntimeOverrideFieldsExtension)
-    await act(async () => (dialog.querySelector('button[aria-label="Clear Pacing override"]') as HTMLButtonElement).click())
+    await act(async () => (dialog.querySelector('button[aria-label="Reset Pacing to inherited"]') as HTMLButtonElement).click())
     await saveToRun(dialog)
     expect(sent.body?.fields).toEqual(['pacing'])
     expect(sent.body?.runtime_settings.kafka).toEqual(kafka)
@@ -547,12 +547,18 @@ describe('GroupRuntimeSettingsDialog', () => {
     await flush()
 
     const dialog = document.querySelector('.group-run-settings-dialog') as HTMLElement
-    expect(dialog.textContent).toContain('Runtime Settings — Buyers')
+    expect(dialog.textContent).toContain('Runtime settings · Buyers')
     expect(dialog.textContent).not.toContain('Read-only')
     // The per-group runtime editor is mounted in editable mode with the
     // single-target framing: no cross-group apply affordance, no focus picker.
     expect(dialog.querySelector('[data-testid="runtime-settings-canonical-groups"]')).not.toBeNull()
     expect(dialog.textContent).toContain('Run overrides')
+    // The test row below the group reads as the run's default, the group row as its own.
+    const summarySource = (label: string) => Array.from(dialog.querySelectorAll('.runtime-override-summary tr'))
+      .find(row => row.querySelector('td')?.textContent === label)?.querySelector('.runtime-source-badge')?.textContent
+    expect(summarySource('Think time')).toBe('Run default')
+    expect(summarySource('Pacing')).toBe('Group override')
+    expect(dialog.textContent).not.toContain('Scenario default')
     // The apply row is a div; the WebSocket callback-interval label reuses its
     // class, and the run has no script steps here, so that row is offered.
     expect(dialog.querySelector('div.runtime-apply-row')).toBeNull()
@@ -895,7 +901,8 @@ describe('GroupRuntimeSettingsDialog', () => {
     expect(pacingRow?.textContent).toContain('Pacing mode: Fixed delay')
     expect(pacingRow?.textContent).toContain('Group override')
     const thinkTimeRow = rows.find(row => row.textContent?.includes('Think time'))
-    expect(thinkTimeRow?.textContent).toContain('Scenario default')
+    // The test row every group of this run inherits reads as the run's default, as in the editor.
+    expect(thinkTimeRow?.textContent).toContain('Run default')
     const iterationsRow = rows.find(row => row.textContent?.includes('Iterations per VUser'))
     expect(iterationsRow?.textContent).toContain('—')
     expect(iterationsRow?.textContent).toContain('Group override')
@@ -940,7 +947,7 @@ describe('GroupRuntimeSettingsDialog', () => {
     const rows = Array.from(document.querySelectorAll('.group-run-settings-summary-row'))
     const source = (label: string) => rows.find(row => row.querySelector('td')?.textContent === label)?.querySelector('.group-run-settings-source')?.textContent
     expect(source('Iterations per VUser')).toBe('Group override')
-    expect(source('Automatic transaction wrapping')).toBe('Scenario default')
+    expect(source('Automatic transaction wrapping')).toBe('Run default')
     expect(source('HTTP transport')).toBe('Group override (some fields)')
     expect(source('Run logic')).toBe('Group override (some fields)')
   })
@@ -969,11 +976,11 @@ describe('GroupRuntimeSettingsDialog', () => {
     const source = (label: string) => rows.find(row => row.querySelector('td')?.textContent === label)?.querySelector('.group-run-settings-source')?.textContent
     expect(source('Pacing')).toBe('Group override')
     // The read-only table uses the editor's provenance labels and badges.
-    expect(source('Think time')).toBe('Scenario default')
+    expect(source('Think time')).toBe('Run default')
     expect(rows.find(row => row.querySelector('td')?.textContent === 'Pacing')?.querySelector('.runtime-source-badge.source-group')).not.toBeNull()
     expect(source('Base URL')).toBe('Engine default')
     expect(source('Error handling')).toBe('Group override')
-    expect(source('Think time')).toBe('Scenario default')
+    expect(source('Think time')).toBe('Run default')
     expect(source('Logging')).toBe('Script default')
   })
 

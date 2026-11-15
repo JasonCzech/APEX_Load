@@ -50,7 +50,8 @@ describe('CreateTestRuntimeOverrides', () => {
       )
     })
 
-    expect(container.textContent).toContain('Runtime Settings Overrides')
+    expect(container.textContent).toContain('Runtime settings overrides')
+    expect(container.textContent).not.toMatch(/test-wide|Test-level/)
     expect(allRuntimePanelLabels(container)).toEqual(expect.arrayContaining(['Target & identity', 'Think Time', 'Iteration Pacing', 'Run Logic', 'Error Handling', 'HTTP Transport', 'Browser Emulation', 'Web/HTTP']))
     expect(tabButton('Summary')).toBeTruthy()
     // Single settings object: no cross-group copy panel and no focus dropdown.
@@ -108,5 +109,28 @@ describe('CreateTestRuntimeOverrides', () => {
     expect(onReplace).toHaveBeenCalled()
     const latest = onReplace.mock.calls[onReplace.mock.calls.length - 1]?.[0] as ScenarioDraft['runtimeSettings']
     expect(latest?.pacing?.type).toBe('fixed_delay')
+  })
+
+  it('badges the test-wide values the user sets as Test override, in the fields, the Summary and the legend', async () => {
+    function Harness() {
+      const [runtimeSettings, setRuntimeSettings] = useState<ScenarioDraft['runtimeSettings']>(EMPTY_SETTINGS)
+      return <CreateTestRuntimeOverrides runtimeSettings={runtimeSettings} engineDefaults={{ base_url: '' }} groupProtocols={['http']} onReplaceRuntimeSettings={setRuntimeSettings} />
+    }
+    await act(async () => { root.render(<Harness />) })
+    await act(async () => { tabButton('Target & identity').click() })
+    const field = () => container.querySelector<HTMLElement>('.runtime-override-field[data-override-path="base_url"]')!
+    const input = field().querySelector('input')!
+    await act(async () => {
+      Object.getOwnPropertyDescriptor(window.HTMLInputElement.prototype, 'value')!.set!.call(input, 'https://staging.example.com')
+      input.dispatchEvent(new Event('input', { bubbles: true }))
+    })
+    expect(field().querySelector('.runtime-field-provenance')?.textContent).toBe('Test override')
+    const legend = Array.from(container.querySelectorAll('[data-testid="runtime-settings-provenance-legend"] li')).map(item => item.textContent)
+    expect(legend).toContain('Test override')
+    expect(container.querySelector('[data-testid="runtime-editor-mode-badge"]')?.textContent).toBe('Test overrides')
+    await act(async () => { tabButton('Summary').click() })
+    const baseUrlRow = Array.from(container.querySelectorAll('.runtime-override-summary tr')).find(row => row.textContent?.startsWith('Base URL'))
+    expect(baseUrlRow?.textContent).toContain('Test override')
+    expect(container.textContent).not.toContain('Group override')
   })
 })

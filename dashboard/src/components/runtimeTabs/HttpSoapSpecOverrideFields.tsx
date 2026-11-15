@@ -2,6 +2,8 @@ import { Fragment, type ReactNode } from 'react'
 
 import { INHERIT_NOT_SET, inheritedPlaceholder as inh } from '../runtimeFieldParsers'
 import { MaskedTextOverrideInput, SecretOverrideInput, TriStateOverrideSelect } from '../runtime-settings/ScenarioOverrideFields'
+import { ScriptValueInheritText } from '../runtime-settings/inheritedScriptValue'
+import { useInheritsUnknownScriptValue } from '../runtime-settings/inheritedScriptValueState'
 import { editorRuntimeFieldLabel } from '../runtime-settings/effectiveRuntimeSummaryModel'
 import {
   httpSoapSharedControlPaths,
@@ -53,7 +55,15 @@ function zeroInheritsValue(raw: string): number | undefined {
   return Number.isFinite(value) && value >= 1 ? value : undefined
 }
 
-function SpecControl({ spec, label, ctx }: { spec: HttpSoapOverrideFieldSpec; label: string; ctx: HttpSoapSpecOverrideContext }) {
+type SpecControlProps = { spec: HttpSoapOverrideFieldSpec; label: string; ctx: HttpSoapSpecOverrideContext }
+
+/** The spec's control; on a mount with no single script, its inherit text says the script decides. */
+function SpecControl(props: SpecControlProps) {
+  const scriptValueUnknown = useInheritsUnknownScriptValue([props.spec.path])
+  return <ScriptValueInheritText unknown={scriptValueUnknown}>{specControl(props)}</ScriptValueInheritText>
+}
+
+function specControl({ spec, label, ctx }: SpecControlProps): ReactNode {
   const { path } = spec
   const overridden = ctx.overridden(path)
   const value = overridden ? ctx.overrideValue(path) : undefined

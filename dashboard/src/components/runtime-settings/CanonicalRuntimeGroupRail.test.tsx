@@ -82,4 +82,15 @@ describe('CanonicalRuntimeGroupRail', () => {
     const legend = Array.from(container.querySelectorAll('[data-testid="runtime-settings-provenance-legend"] li')).map(item => item.textContent)
     expect(legend).toEqual(['Entry override', 'Scenario default', 'Script default', 'Engine default'])
   })
+
+  it('lists only the debug session layers in the debugger legend', () => {
+    act(() => root.render(<CanonicalRuntimeGroupRail mode="debug" protocol="http" currentGroupId="target_identity" onSelectGroup={() => {}} />))
+    const legend = Array.from(container.querySelectorAll('[data-testid="runtime-settings-provenance-legend"] li')).map(item => item.getAttribute('data-provenance'))
+    expect(legend).toEqual(['session_override', 'script', 'engine_default'])
+  })
+
+  it('names the layer the host edits in the mode badge', () => {
+    act(() => root.render(<CanonicalRuntimeGroupRail mode="scenario" modeBadgeLabel="Test runtime overrides" protocol="http" currentGroupId="target_identity" onSelectGroup={() => {}} />))
+    expect(container.querySelector('[data-testid="runtime-editor-mode-badge"]')?.textContent).toBe('Test runtime overrides')
+  })
 })

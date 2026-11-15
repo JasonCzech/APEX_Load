@@ -188,11 +188,11 @@ describe('CreateTestModal', () => {
     expect(snapshotOnErrorCheckbox).toBeTruthy()
     if (!continueOnErrorSelect || !snapshotOnErrorCheckbox) return
     // Continue-on-error is enabled for every scenario unless it is explicitly
-    // disabled, so the field starts inheriting "Enabled"; choosing Disabled is
+    // disabled (a group's script may), so the field starts inheriting; choosing Disabled is
     // the explicit opt-out, which has to reach the payload as a literal false
     // rather than as silence.
     expect(continueOnErrorSelect.value).toBe('')
-    expect(continueOnErrorSelect.selectedOptions[0]?.textContent).toBe('Inherit (Enabled)')
+    expect(continueOnErrorSelect.selectedOptions[0]?.textContent).toBe('Inherit (on unless a script disables it)')
     expect(snapshotOnErrorCheckbox.checked).toBe(false)
     await act(async () => {
       continueOnErrorSelect.value = 'false'
@@ -312,7 +312,7 @@ describe('CreateTestModal', () => {
 
     it('resets the iteration alongside another drawer edit and keeps the other override', async () => {
       const drawer = await openDrawer()
-      await clickIn(drawer, 'Clear Iterations per VUser override')
+      await clickIn(drawer, 'Reset Iterations per VUser to inherited')
       await act(async () => { runtimePanelButton(drawer, 'Iteration Pacing').click() })
       await editPacing(drawer)
       const group = await applyAndSubmit(drawer)
@@ -325,8 +325,8 @@ describe('CreateTestModal', () => {
 
     it('clears the whole row when every override is reset', async () => {
       const drawer = await openDrawer()
-      await clickIn(drawer, 'Clear Iterations per VUser override')
-      await clickIn(drawer, 'Clear VUser log level override')
+      await clickIn(drawer, 'Reset Iterations per VUser to inherited')
+      await clickIn(drawer, 'Reset VUser log level to inherited')
       const group = await applyAndSubmit(drawer)
       expect(group.runtime_settings).toBeUndefined()
       expect(group.iterations).toBeUndefined()

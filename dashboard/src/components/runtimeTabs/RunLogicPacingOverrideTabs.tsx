@@ -137,7 +137,7 @@ export function PacingOverrideTab({ ctx, effective, inherited, openWorkload, use
         {pacingType === 'fixed_delay' && field('pacing.delay_ms', catalogLabel('pacing.delay_ms', 'seconds'), (
           <label>
             <span>{catalogLabel('pacing.delay_ms', 'seconds')}</span>
-            <SecondsFromMillisecondsInput className="settings-input" valueMs={draft.pacing?.delay_ms} emptyWhenUndefined onChangeMs={delayMs => patchPacing({ delay_ms: delayMs })} placeholder={formatMillisecondsAsSecondsValue(inheritedPacing.delay_ms)} />
+            <SecondsFromMillisecondsInput className="settings-input" valueMs={draft.pacing?.delay_ms} emptyWhenUndefined onChangeMs={delayMs => patchPacing({ delay_ms: delayMs })} placeholder={inh(formatMillisecondsAsSecondsValue(inheritedPacing.delay_ms, 0, true))} />
           </label>
         ))}
         {pacingType === 'random_delay' && (
@@ -145,13 +145,13 @@ export function PacingOverrideTab({ ctx, effective, inherited, openWorkload, use
             {field('pacing.min_delay_ms', catalogLabel('pacing.min_delay_ms', 'seconds'), (
               <label>
                 <span>{catalogLabel('pacing.min_delay_ms', 'seconds')}</span>
-                <SecondsFromMillisecondsInput className="settings-input" valueMs={draft.pacing?.min_delay_ms} emptyWhenUndefined onChangeMs={minDelayMs => patchPacing({ min_delay_ms: minDelayMs })} placeholder={formatMillisecondsAsSecondsValue(inheritedPacing.min_delay_ms)} />
+                <SecondsFromMillisecondsInput className="settings-input" valueMs={draft.pacing?.min_delay_ms} emptyWhenUndefined onChangeMs={minDelayMs => patchPacing({ min_delay_ms: minDelayMs })} placeholder={inh(formatMillisecondsAsSecondsValue(inheritedPacing.min_delay_ms, 0, true))} />
               </label>
             ))}
             {field('pacing.max_delay_ms', catalogLabel('pacing.max_delay_ms', 'seconds'), (
               <label>
                 <span>{catalogLabel('pacing.max_delay_ms', 'seconds')}</span>
-                <SecondsFromMillisecondsInput className="settings-input" valueMs={draft.pacing?.max_delay_ms} emptyWhenUndefined onChangeMs={maxDelayMs => patchPacing({ max_delay_ms: maxDelayMs })} placeholder={formatMillisecondsAsSecondsValue(inheritedPacing.max_delay_ms)} />
+                <SecondsFromMillisecondsInput className="settings-input" valueMs={draft.pacing?.max_delay_ms} emptyWhenUndefined onChangeMs={maxDelayMs => patchPacing({ max_delay_ms: maxDelayMs })} placeholder={inh(formatMillisecondsAsSecondsValue(inheritedPacing.max_delay_ms, 0, true))} />
               </label>
             ))}
           </>
@@ -159,7 +159,7 @@ export function PacingOverrideTab({ ctx, effective, inherited, openWorkload, use
         {pacingType === 'fixed_interval' && field('pacing.interval_ms', catalogLabel('pacing.interval_ms', 'seconds'), (
           <label>
             <span>{catalogLabel('pacing.interval_ms', 'seconds')}</span>
-            <SecondsFromMillisecondsInput className="settings-input" valueMs={draft.pacing?.interval_ms} emptyWhenUndefined onChangeMs={intervalMs => patchPacing({ interval_ms: intervalMs })} placeholder={formatMillisecondsAsSecondsValue(inheritedPacing.interval_ms)} />
+            <SecondsFromMillisecondsInput className="settings-input" valueMs={draft.pacing?.interval_ms} emptyWhenUndefined onChangeMs={intervalMs => patchPacing({ interval_ms: intervalMs })} placeholder={inh(formatMillisecondsAsSecondsValue(inheritedPacing.interval_ms, 0, true))} />
           </label>
         ))}
         {pacingType === 'random_interval' && (
@@ -167,13 +167,13 @@ export function PacingOverrideTab({ ctx, effective, inherited, openWorkload, use
             {field('pacing.min_interval_ms', catalogLabel('pacing.min_interval_ms', 'seconds'), (
               <label>
                 <span>{catalogLabel('pacing.min_interval_ms', 'seconds')}</span>
-                <SecondsFromMillisecondsInput className="settings-input" valueMs={draft.pacing?.min_interval_ms} emptyWhenUndefined onChangeMs={minIntervalMs => patchPacing({ min_interval_ms: minIntervalMs })} placeholder={formatMillisecondsAsSecondsValue(inheritedPacing.min_interval_ms)} />
+                <SecondsFromMillisecondsInput className="settings-input" valueMs={draft.pacing?.min_interval_ms} emptyWhenUndefined onChangeMs={minIntervalMs => patchPacing({ min_interval_ms: minIntervalMs })} placeholder={inh(formatMillisecondsAsSecondsValue(inheritedPacing.min_interval_ms, 0, true))} />
               </label>
             ))}
             {field('pacing.max_interval_ms', catalogLabel('pacing.max_interval_ms', 'seconds'), (
               <label>
                 <span>{catalogLabel('pacing.max_interval_ms', 'seconds')}</span>
-                <SecondsFromMillisecondsInput className="settings-input" valueMs={draft.pacing?.max_interval_ms} emptyWhenUndefined onChangeMs={maxIntervalMs => patchPacing({ max_interval_ms: maxIntervalMs })} placeholder={formatMillisecondsAsSecondsValue(inheritedPacing.max_interval_ms)} />
+                <SecondsFromMillisecondsInput className="settings-input" valueMs={draft.pacing?.max_interval_ms} emptyWhenUndefined onChangeMs={maxIntervalMs => patchPacing({ max_interval_ms: maxIntervalMs })} placeholder={inh(formatMillisecondsAsSecondsValue(inheritedPacing.max_interval_ms, 0, true))} />
               </label>
             ))}
           </>

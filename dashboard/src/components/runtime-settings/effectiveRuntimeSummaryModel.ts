@@ -21,6 +21,7 @@ import {
   type CanonicalRuntimeGroupId,
   type RuntimeValueProvenance,
 } from './canonicalRuntimeTaxonomy'
+import { CONTINUE_ON_ERROR_POLICY_LABEL } from './runtimeValueProvenance'
 import {
   isCredentialShapedValue,
   protocolCredentialLeaves,
@@ -107,6 +108,8 @@ export interface EffectiveRuntimeEntry {
   secretName?: string
   /** The layer that supplies the value; absent when only the resolved value is known (legacy rows). */
   provenance?: RuntimeValueProvenance
+  /** The badge text when it is not the provenance's own label (the continue-on-error policy default). */
+  provenanceLabel?: string
 }
 
 export type EffectiveRuntimeCategoryId = CanonicalRuntimeGroupId | 'other'
@@ -540,15 +543,17 @@ export function effectiveRuntimeCategoryFor(path: string): EffectiveRuntimeCateg
 const ITERATIONS_PATH = 'run_logic.iterations'
 const CONTINUE_ON_ERROR_PATH = 'error_handling.continue_on_error'
 
-type ResolvedValue = { value: unknown; provenance?: RuntimeValueProvenance; text?: string }
+type ResolvedValue = { value: unknown; provenance?: RuntimeValueProvenance; provenanceLabel?: string; text?: string }
 
 /** The provenance of each continue-on-error source the API reports (continue_on_error_policy.go). */
 const CONTINUE_ON_ERROR_PROVENANCE: Readonly<Record<string, RuntimeValueProvenance>> = {
   group: 'group_override',
   scenario: 'scenario_default',
   script: 'script',
-  scenario_default: 'scenario_default',
 }
+
+/** Continue on error no layer states: the policy's default, not a value the scenario row holds. */
+const CONTINUE_ON_ERROR_POLICY_DEFAULT = { provenance: 'engine_default', provenanceLabel: CONTINUE_ON_ERROR_POLICY_LABEL } as const
 
 /** Whether a row states continue-on-error: it supplies the path with a value (a section omitting it states nothing). */
 function statedContinueOnError(row: PreparedRuntimeRows): boolean | undefined {
@@ -564,6 +569,7 @@ function statedContinueOnError(row: PreparedRuntimeRows): boolean | undefined {
 function resolveContinueOnError(group: EffectiveRuntimeGroupSource, groupRow: PreparedRuntimeRows, scenarioRow: PreparedRuntimeRows): ResolvedValue | undefined {
   const reported = group.continueOnError
   if (reported && typeof reported.effective === 'boolean') {
+    if (reported.source === 'scenario_default') return { value: reported.effective, ...CONTINUE_ON_ERROR_POLICY_DEFAULT }
     return { value: reported.effective, provenance: CONTINUE_ON_ERROR_PROVENANCE[reported.source] }
   }
   const groupValue = statedContinueOnError(groupRow)
@@ -574,7 +580,7 @@ function resolveContinueOnError(group: EffectiveRuntimeGroupSource, groupRow: Pr
   if (!group.scriptConfig) return undefined
   const scriptValue = group.scriptConfig.error_handling?.continue_on_error
   if (typeof scriptValue === 'boolean') return { value: scriptValue, provenance: 'script' }
-  return { value: true, provenance: 'scenario_default' }
+  return { value: true, ...CONTINUE_ON_ERROR_POLICY_DEFAULT }
 }
 
 /**
@@ -643,6 +649,7 @@ export function buildEffectiveRuntimeSummary(group: EffectiveRuntimeGroupSource,
       path,
       label: effectiveRuntimeFieldLabel(path),
       provenance: resolved.provenance,
+      ...(resolved.provenanceLabel ? { provenanceLabel: resolved.provenanceLabel } : {}),
       ...described,
       ...(resolved.text ? { text: resolved.text } : {}),
     })

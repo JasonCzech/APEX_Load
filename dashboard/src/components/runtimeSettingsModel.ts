@@ -13,6 +13,7 @@ import { formatBrowserRuntimeSummary } from './browserRuntimeSummary'
 import { formatHTTPVersion } from './httpVersionModel'
 import { formatMillisecondsAsSecondsValue, formatPacingTiming } from './runtimeTiming'
 import { RETRY_BACKOFF_OPTIONS } from './runtime-settings/scenarioOverrideOptions'
+import { RUNTIME_VALUE_PROVENANCE_LABELS } from './runtime-settings/runtimeValueProvenance'
 import RUNTIME_OVERRIDE_BLOCK_ZERO_LEAVES from './runtimeOverrideBlockZeroLeaves.json'
 import RUNTIME_OVERRIDE_ZERO_LEAVES from './runtimeOverrideZeroLeaves.json'
 
@@ -22,13 +23,14 @@ export { formatHTTPVersion, HTTP_VERSION_OPTIONS } from './httpVersionModel'
 /** The layer an effective runtime value resolves to, most specific first. */
 export type RuntimeFieldSource = 'group' | 'scenario' | 'mixed' | 'script' | 'engine'
 
+/** The field badges' words (RUNTIME_VALUE_PROVENANCE_LABELS), so a Summary row and a field name one layer the same way. */
 export const RUNTIME_FIELD_SOURCE_LABEL: Record<RuntimeFieldSource, string> = {
-  group: 'Group override',
-  scenario: 'Scenario default',
+  group: RUNTIME_VALUE_PROVENANCE_LABELS.group_override,
+  scenario: RUNTIME_VALUE_PROVENANCE_LABELS.scenario_default,
   // A partial row lists only some fields of the section; the rest are inherited.
   mixed: 'Partly overridden',
-  script: 'Script default',
-  engine: 'Engine default',
+  script: RUNTIME_VALUE_PROVENANCE_LABELS.script,
+  engine: RUNTIME_VALUE_PROVENANCE_LABELS.engine_default,
 }
 
 /**
