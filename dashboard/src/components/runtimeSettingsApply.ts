@@ -115,6 +115,27 @@ export function copyRuntimeSettingsForProtocol(
   return copy
 }
 
+/**
+ * Like keepTargetRunLogicActions (handlers_scenario_runtime.go): run logic blocks,
+ * action_sequence and block_scheduling name a script's own actions, so a copied
+ * run_logic section carries the target's own (its effective profile before the
+ * copy), never the source's. Its other run logic fields still copy.
+ */
+function keepTargetRunLogicActions(
+  copy: ScenarioRuntimeSettingsDraft,
+  own: ScenarioRuntimeSettingsDraft['run_logic'],
+): ScenarioRuntimeSettingsDraft {
+  if (!copy.run_logic) return copy
+  const runLogic = { ...copy.run_logic }
+  delete runLogic.blocks
+  delete runLogic.action_sequence
+  delete runLogic.block_scheduling
+  if (own?.blocks !== undefined) runLogic.blocks = structuredClone(own.blocks)
+  if (own?.action_sequence !== undefined) runLogic.action_sequence = structuredClone(own.action_sequence)
+  if (own?.block_scheduling !== undefined) runLogic.block_scheduling = own.block_scheduling
+  return { ...copy, run_logic: runLogic }
+}
+
 const SOAP_CREDENTIAL_FIELD_PATHS = [
   'soap.ws_security.username_token.username',
   'soap.ws_security.username_token.password',
@@ -681,7 +702,12 @@ export function applyEffectiveRuntimeSettingsToGroupsWithReport<T extends Runtim
     const protocol = targetScript?.protocol
     const targetEnv = group.runtimeSettings?.env
     const targetRedactionRules = group.runtimeSettings?.redaction_rules
-    const copiedProfile = effectiveSource ? copyRuntimeSettingsForProtocol(effectiveSource, protocol) : undefined
+    const copiedProfile = effectiveSource
+      ? keepTargetRunLogicActions(
+          copyRuntimeSettingsForProtocol(effectiveSource, protocol),
+          materializeRuntimeSettingsForApply(engineDefaults, targetScript?.script?.config, scenarioDraft, group.runtimeSettings, group.iterations)?.run_logic,
+        )
+      : undefined
     const copied = copiedProfile ? { ...copiedProfile, base_url: appliedBaseURL } : undefined
     const protectedTargetFields = targetEnv !== undefined || targetRedactionRules !== undefined
       ? {

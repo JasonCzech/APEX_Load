@@ -225,6 +225,23 @@ describe('materializeRuntimeSettingsForApply', () => {
     expect(applyEffectiveRuntimeSettingsToGroupsWithReport(groups, httpTargets, undefined, undefined, 0, [1]).report.exchangeCaptureNotCopiedTargets).toEqual([])
   })
 
+  it('never copies run logic blocks, action sequence or block scheduling onto another group', () => {
+    const blocks = [{ name: 'mix', mode: 'percentage', children: [{ action: 'Browse', weight: 70 }, { action: 'Buy', weight: 30 }] }]
+    const scripts = [
+      { id: 'plain', protocol: 'http', script: { config: { base_url: '', run_logic: { auto_transactions: 'per_action' } } } },
+      { id: 'blocked', protocol: 'http', script: { config: { base_url: '', run_logic: { blocks, block_scheduling: 'percentage', action_sequence: ['init', 'action'] } } } },
+    ] as unknown as StoredScript[]
+    const groups = [{ script_id: 'plain' }, { script_id: 'blocked' }]
+    // Plain -> Blocked: the target keeps running its own blocks.
+    const toBlocked = applyEffectiveRuntimeSettingsToGroupsWithReport(groups, scripts, undefined, undefined, 0, [1]).groups[1].runtimeSettings
+    expect(toBlocked?.run_logic).toEqual(expect.objectContaining({ auto_transactions: 'per_action', blocks, block_scheduling: 'percentage', action_sequence: ['init', 'action'] }))
+    // Blocked -> Plain: no blocks naming the other script's actions arrive.
+    const toPlain = applyEffectiveRuntimeSettingsToGroupsWithReport(groups, scripts, undefined, undefined, 1, [0]).groups[0].runtimeSettings
+    expect(toPlain?.run_logic?.blocks).toBeUndefined()
+    expect(toPlain?.run_logic?.block_scheduling).toBeUndefined()
+    expect(toPlain?.run_logic?.action_sequence).toBeUndefined()
+  })
+
   it('keeps a partial target\'s env.KEY clear when Apply to groups copies the source profile', () => {
     const scripts = [
       { id: 'src', protocol: 'http', script: { config: { base_url: '', http: { request_timeout_ms: 9000 } } } },

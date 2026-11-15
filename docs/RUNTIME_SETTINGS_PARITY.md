@@ -365,6 +365,10 @@ cannot edit them safely. Edit blocks in the script's Run Logic. A row that
 already carries a blocks value (one written through the API, for example) keeps
 it, and the editor can reset it. The other run logic fields, such as
 `run_logic.termination_mode` and `run_logic.max_in_flight`, stay editable.
+Apply to groups never copies `run_logic.blocks`, `run_logic.action_sequence`
+or `run_logic.block_scheduling` onto another group: a copied run logic section
+carries each target's own (the ones it runs with before the copy), and its
+other run logic fields copy as usual.
 
 ### New Test run defaults are quick-edit cards
 

@@ -348,6 +348,13 @@ func (tr *TestRunner) ApplyScenarioRuntimeToGroups(id string, req ApplyRuntimeTo
 			}
 			refs[target].RuntimeSettings = keepTargetMessageDetail(refs[target].RuntimeSettings, priorTargetRuntime)
 		}
+		if slices.Contains(applicable, "run_logic") {
+			// Run logic blocks (and the preserved action_sequence and
+			// block_scheduling) name the script's own actions: the target
+			// keeps the ones it runs with now, never the source's.
+			own := tr.effectiveGroupRuntimeLocked(stored, refs[target].ScriptID, priorTargetRuntime)
+			refs[target].RuntimeSettings = keepTargetRunLogicActions(refs[target].RuntimeSettings, own)
+		}
 		if slices.Contains(applicable, "browser_emulation") && protocolFamilyIsBrowser(proto) {
 			refs[target].RuntimeSettings = browserReadBrowserEmulation(refs[target].RuntimeSettings)
 		}
@@ -517,6 +524,24 @@ func (tr *TestRunner) effectiveGroupRuntimeLocked(scenario *StoredScenario, scri
 		effective = mergeRuntimeSettings(effective, scenario.RuntimeSettings)
 	}
 	return mergeRuntimeSettings(effective, group)
+}
+
+// keepTargetRunLogicActions gives a copied run_logic section the run logic
+// blocks, action_sequence and block_scheduling of own (the target's effective
+// profile before the copy), so a v1 row's whole section neither drops the
+// target script's blocks nor brings in blocks naming another script's actions.
+func keepTargetRunLogicActions(next, own *RuntimeSettingsOverride) *RuntimeSettingsOverride {
+	if next == nil || next.RunLogic == nil {
+		return next
+	}
+	runLogic := cloneRunLogicConfig(next.RunLogic)
+	runLogic.Blocks, runLogic.ActionSequence, runLogic.BlockScheduling = nil, nil, ""
+	if own != nil && own.RunLogic != nil {
+		ownCopy := cloneRunLogicConfig(own.RunLogic)
+		runLogic.Blocks, runLogic.ActionSequence, runLogic.BlockScheduling = ownCopy.Blocks, ownCopy.ActionSequence, ownCopy.BlockScheduling
+	}
+	next.RunLogic = runLogic
+	return next
 }
 
 // soapCredentialFieldPaths are the WS-Security UsernameToken credential leaves
