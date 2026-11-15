@@ -370,6 +370,24 @@ export function normalizeRuntimeProtocol(protocol?: string): string {
 const HTTP_PROTOCOL_ALIASES: readonly string[] = ['http/1.1', 'http/2', 'http/3', 'https']
 
 /**
+ * Config subtrees a mode's editor has no control for. Search never offers
+ * them there, so a pill never points at a panel without the setting (the
+ * Author view has no protocol-mix or CSV export editor; those are set in the
+ * script source or a scenario override).
+ */
+const PATHS_WITHOUT_PANEL: Partial<Record<RuntimeSettingsEditorMode, readonly string[]>> = {
+  author: ['results.protocol_mix', 'results.csv_exports'],
+}
+
+/** Whether a mode's editor renders a control for a config path (with or without the config. prefix). */
+export function runtimePathHasPanel(path: string, mode?: RuntimeSettingsEditorMode): boolean {
+  const excluded = mode ? PATHS_WITHOUT_PANEL[mode] : undefined
+  if (!excluded) return true
+  const bare = path.replace(/^config\./, '')
+  return !excluded.some(prefix => bare === prefix || bare.startsWith(`${prefix}.`))
+}
+
+/**
  * The generated catalog rows (pkg/dsl/config_catalog.go) a protocol's editor
  * offers in a mode: universal rows plus the protocol's own, as
  * GET /api/v1/dsl/config-catalog serves them.
@@ -381,7 +399,8 @@ export function catalogFieldsForProtocol(
   const normalized = normalizeRuntimeProtocol(protocol)
   const catalogProtocol = HTTP_PROTOCOL_ALIASES.includes(normalized) ? 'http' : normalized
   return RUNTIME_CONFIG_FIELDS.filter(field =>
-    field.scopes.includes(mode) && (field.protocols.includes('*') || field.protocols.includes(catalogProtocol)))
+    field.scopes.includes(mode) && (field.protocols.includes('*') || field.protocols.includes(catalogProtocol))
+    && runtimePathHasPanel(field.path, mode))
 }
 
 export function isHttpLikeRuntimeProtocol(protocol?: string): boolean {
@@ -412,7 +431,10 @@ export function isCanonicalGroupSupportedForProtocol(
     // A native protocol's own section holds its security and session settings
     // (Kafka SASL, database DSN); the pill shows when the catalog places some
     // of the protocol's settings in this group, and opens that section.
-    return getNativeTransportSectionForProtocol(normalized) !== null
+    // The debugger has no session overrides for those sections, so it keeps
+    // the pills hidden rather than opening an empty panel.
+    return mode !== 'debug'
+      && getNativeTransportSectionForProtocol(normalized) !== null
       && RUNTIME_CONFIG_FIELDS.some(field => field.group === groupId && field.scopes.includes(mode) && field.protocols.includes(normalized))
   }
   if (groupId === 'transport_connections') {

@@ -245,6 +245,18 @@ export function formatScriptProtocolLabel(protocol: string): string {
   return SCRIPT_PROTOCOL_OPTIONS.find(option => option.value === protocol)?.label || protocol.toUpperCase()
 }
 
+/**
+ * The on-screen name of config.base_url for a protocol: a gRPC script's target,
+ * a WebSocket script's URL, else the catalog's "Base URL". Author and the
+ * override editors both call it, so one script's field reads alike on each.
+ */
+export function baseUrlFieldLabel(protocol?: string): string {
+  const normalized = (protocol || '').trim().toLowerCase()
+  if (normalized === 'grpc') return 'gRPC target'
+  if (normalized === 'websocket') return 'WebSocket URL'
+  return 'Base URL'
+}
+
 export {
   formatMillisecondsAsSecondsLabel,
   formatMillisecondsAsSecondsValue,

@@ -1,6 +1,7 @@
 import {
   getCanonicalGroupForPath,
   isOverrideProvenance,
+  runtimePathHasPanel,
   type CanonicalCatalogFieldRef,
   type CanonicalRuntimeGroupDefinition,
   type CanonicalRuntimeGroupId,
@@ -30,12 +31,14 @@ export function runtimeSearchMatches(query: string, ...texts: string[]): boolean
 /**
  * The config paths of a group that a rail search hits by path or catalog
  * label. A path counts for the group it resolves to (catalog first), so a
- * pill is never credited with a field the catalog places elsewhere.
+ * pill is never credited with a field the catalog places elsewhere; with a
+ * mode, paths that mode's editor has no control for never match.
  */
 export function canonicalGroupSearchFieldMatches(
   group: CanonicalRuntimeGroupDefinition,
   query: string,
   catalogFields?: readonly CanonicalCatalogFieldRef[],
+  mode?: RuntimeSettingsEditorMode,
 ): string[] {
   if (!normalizeRuntimeSearchText(query)) {
     return []
@@ -48,6 +51,7 @@ export function canonicalGroupSearchFieldMatches(
   }
   const matches: string[] = []
   for (const { path, label } of candidates) {
+    if (!runtimePathHasPanel(path, mode)) continue
     if (!runtimeSearchMatches(query, path, label)) continue
     if (getCanonicalGroupForPath(path, catalogFields) !== group.id) continue
     if (!matches.includes(path)) matches.push(path)
@@ -60,6 +64,7 @@ export function canonicalGroupMatchesSearch(
   group: CanonicalRuntimeGroupDefinition,
   query: string,
   catalogFields?: readonly CanonicalCatalogFieldRef[],
+  mode?: RuntimeSettingsEditorMode,
 ): boolean {
   if (!normalizeRuntimeSearchText(query)) {
     return true
@@ -67,7 +72,7 @@ export function canonicalGroupMatchesSearch(
   if (runtimeSearchMatches(query, group.label) || runtimeSearchMatches(query, group.description)) {
     return true
   }
-  return canonicalGroupSearchFieldMatches(group, query, catalogFields).length > 0
+  return canonicalGroupSearchFieldMatches(group, query, catalogFields, mode).length > 0
 }
 
 /** Override-provenance paths per canonical group. */

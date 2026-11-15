@@ -4,7 +4,7 @@ import { act } from 'react'
 import { createRoot, type Root } from 'react-dom/client'
 import { afterEach, beforeEach, describe, expect, it } from 'vitest'
 
-import { IntegerField, LineListField, SelectField, TextField } from './RuntimeConfigFieldControls'
+import { CheckboxField, IntegerField, LineListField, SelectField, TextField } from './RuntimeConfigFieldControls'
 
 ;(globalThis as typeof globalThis & { IS_REACT_ACT_ENVIRONMENT?: boolean }).IS_REACT_ACT_ENVIRONMENT = true
 
@@ -42,5 +42,14 @@ describe('runtime config field controls', () => {
       'Future setting',
     ])
     expect(container.querySelector('select')?.getAttribute('aria-label')).toBe('Java payload codec')
+  })
+
+  it('keeps a caution beside an insecure option the catalog label replaces', () => {
+    act(() => root.render(
+      <CheckboxField label="Skip broker TLS verification" caution="Test brokers only: the broker certificate is not checked." path="config.kafka.tls.insecure_skip_verify" checked={false} onChange={noop} />,
+    ))
+    const label = container.querySelector('label[data-catalog-path="config.kafka.tls.insecure_skip_verify"]')
+    expect(label?.querySelector('span')?.textContent).toBe('Skip Kafka TLS certificate verification')
+    expect(label?.querySelector('[data-testid="runtime-field-caution"]')?.textContent).toBe('Test brokers only: the broker certificate is not checked.')
   })
 })

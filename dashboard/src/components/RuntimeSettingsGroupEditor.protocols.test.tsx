@@ -1000,4 +1000,33 @@ describe('RuntimeSettingsGroupEditor native protocol summary and rail', () => {
     railSearch('proxy password')
     expect(visiblePills()).toContain('security_proxy_auth')
   })
+
+  it('names the base URL the way the Author view does for the script protocol', () => {
+    mount({ group: { name: 'Feed', scriptId: 'w1', protocol: 'websocket', scriptConfig: { base_url: 'wss://feed.example.test' } } })
+    clickTab('Target & identity')
+    expect(control<HTMLInputElement>('WebSocket URL', 'input').placeholder).toContain('wss://feed.example.test')
+    act(() => root.unmount())
+    root = createRoot(container)
+    mount({ group: GRPC_GROUP })
+    clickTab('Target & identity')
+    expect(control<HTMLInputElement>('gRPC target', 'input')).toBeTruthy()
+  })
+
+  it('focuses the control a search hit stands for when its pill opens the tab', () => {
+    mount({ group: { name: 'API', scriptId: 'h1', protocol: 'http', scriptConfig: { base_url: '' } } })
+    railSearch('Max retries')
+    expect(visiblePills()).toContain('errors_logging_diagnostics')
+    click(container.querySelector<HTMLButtonElement>('[data-testid="runtime-settings-canonical-group-errors_logging_diagnostics"]')!)
+    const focused = document.activeElement as HTMLElement | null
+    expect(focused?.closest('[data-override-path]')?.getAttribute('data-override-path')).toBe('error_handling.max_retries')
+    expect(focused?.tagName).toBe('INPUT')
+
+    act(() => root.unmount())
+    root = createRoot(container)
+    mount({ group: KAFKA_GROUP })
+    railSearch('brokers')
+    click(container.querySelector<HTMLButtonElement>('[data-testid="runtime-settings-canonical-group-target_identity"]')!)
+    expect(container.querySelector('[role="tab"][aria-selected="true"]')?.textContent).toBe('Kafka')
+    expect((document.activeElement as HTMLElement | null)?.closest('[data-override-path]')?.getAttribute('data-override-path')).toBe('kafka.brokers')
+  })
 })

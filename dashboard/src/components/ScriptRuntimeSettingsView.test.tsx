@@ -1,10 +1,11 @@
 // @vitest-environment jsdom
 
-import { act } from 'react'
+import { act, useState } from 'react'
 import { createRoot, type Root } from 'react-dom/client'
 import { afterEach, beforeEach, describe, expect, it, vi } from 'vitest'
 
 import type { ScriptDefinition } from '../types/scripts'
+import type { RuntimeSettingsSectionId } from './scriptEditorRuntimeSettingsModel'
 import { ScriptRuntimeSettingsSidebar, ScriptRuntimeSettingsView } from './ScriptRuntimeSettingsView'
 
 ;(globalThis as typeof globalThis & { IS_REACT_ACT_ENVIRONMENT?: boolean }).IS_REACT_ACT_ENVIRONMENT = true
@@ -91,7 +92,7 @@ describe('ScriptRuntimeSettingsView Java Vuser settings', () => {
       )
     })
     const distribution = Array.from(container.querySelectorAll<HTMLSelectElement>('select'))
-      .find(select => select.parentElement?.textContent?.includes('Distribution'))
+      .find(select => select.parentElement?.textContent?.includes('Think time mode'))
     act(() => {
       expect(distribution).toBeTruthy()
       if (!distribution) return
@@ -1504,6 +1505,32 @@ describe('ScriptRuntimeSettingsView runtime tabs', () => {
     expect(pills()).toContain('transport_connections')
     expect(sections()).not.toContain('Think Time')
   })
+
+  it('focuses the setting a search hit stands for when its pill opens the section', () => {
+    const script: ScriptDefinition = {
+      name: 'Kafka runtime script',
+      version: '1.0.0',
+      protocol: 'kafka',
+      config: { base_url: '', kafka: { brokers: ['broker-1:9092'] } },
+      actions: [],
+    }
+    function Harness() {
+      const [section, setSection] = useState<RuntimeSettingsSectionId>('think')
+      return (
+        <ScriptRuntimeSettingsView activeHTTPTransportTab="timeouts" activeSection={section} canEditProtocol={false} onSave={vi.fn()}
+          onSelectHTTPTransportTab={vi.fn()} onSelectSection={setSection} onUpdateField={vi.fn()} onUpdateProtocol={vi.fn()}
+          saveDisabled={false} saving={false} script={script} />
+      )
+    }
+    act(() => root.render(<Harness />))
+    const search = container.querySelector<HTMLInputElement>('[data-testid="runtime-settings-canonical-group-search"]')!
+    act(() => {
+      Object.getOwnPropertyDescriptor(HTMLInputElement.prototype, 'value')?.set?.call(search, 'brokers')
+      search.dispatchEvent(new Event('input', { bubbles: true }))
+    })
+    act(() => container.querySelector<HTMLButtonElement>('[data-testid="runtime-settings-canonical-group-target_identity"]')!.click())
+    expect((document.activeElement as HTMLElement | null)?.closest('[data-catalog-path]')?.getAttribute('data-catalog-path')).toBe('config.kafka.brokers')
+  })
 })
 
 describe('ScriptRuntimeSettingsView proxy credential note', () => {
@@ -2526,7 +2553,7 @@ describe('ScriptRuntimeSettingsView canonical HTTP & SOAP gaps', () => {
     expect(maxLabel).toBeTruthy()
 
     const distSelect = Array.from(container.querySelectorAll<HTMLSelectElement>('select'))
-      .find(s => s.closest('label')?.textContent?.includes('Distribution'))!
+      .find(s => s.closest('label')?.textContent?.includes('Think time mode'))!
     act(() => {
       distSelect.value = 'fixed'
       distSelect.dispatchEvent(new Event('change', { bubbles: true }))

@@ -4,7 +4,7 @@ import { HTTPReplayPolicyFields } from './HTTPReplayPolicyFields'
 import ThinkTimePercentageInputs from './ThinkTimePercentageInputs'
 import TabList from './ux/TabList'
 import { handleTabKey } from './tabKeyboard'
-import { useId, useState, type ReactNode } from 'react'
+import { useEffect, useId, useRef, useState, type ReactNode } from 'react'
 
 import { type RuntimeSettingsOverride, type ScenarioRuntimeSettingsDraft } from '../types'
 import { type PacingRateStage as ScriptPacingRateStage, type QuotaPacingConfig, type ScriptActionDefinition, type ScriptConfig } from '../types/scripts'
@@ -71,8 +71,9 @@ import { renderProtocolOverrideFields } from './runtimeTabs/ProtocolOverrideTab'
 import { PROTOCOL_OVERRIDE_ENGINE_DEFAULTS, PROTOCOL_OVERRIDE_TAB_LABELS } from './runtime-settings/protocolOverrideFieldSpecs'
 import { type PartialRuntimeSettingsOverride, type RuntimeProtocolSectionKey } from '../types/runtimeSettings'
 import { canonicalPacingType, canonicalWorkloadModel } from './runtimeWorkspaceModel'
-import { formatScriptProtocolLabel, scriptHasLLMActions, type HTTPTransportTabId, type RuntimeSettingsSectionId } from './scriptEditorRuntimeSettingsModel'
+import { baseUrlFieldLabel, formatScriptProtocolLabel, scriptHasLLMActions, type HTTPTransportTabId, type RuntimeSettingsSectionId } from './scriptEditorRuntimeSettingsModel'
 import { CanonicalRuntimeGroupRail } from './runtime-settings/CanonicalRuntimeGroupRail'
+import { focusRuntimeSettingControl } from './runtime-settings/focusRuntimeSettingControl'
 import {
   catalogFieldsForProtocol,
   getCanonicalGroupDestinationForPaths,
@@ -367,6 +368,7 @@ const SECTION_TAB: Partial<Record<RuntimeSettingsSectionId, RuntimeTabId>> = {
   soap: 'soap',
   java_vuser: 'java_env',
   websocket: 'websocket',
+  kafka: 'kafka',
   jms: 'jms',
   eventhubs: 'eventhubs',
   grpc: 'grpc',
@@ -475,6 +477,15 @@ export default function RuntimeSettingsGroupEditor({
   // The canonical group pill the user clicked and the tab it opened; it stays
   // active while that tab is shown (a tab shared by two groups keeps the pill).
   const [railPin, setRailPin] = useState<{ groupId: CanonicalRuntimeGroupId; tab: RuntimeTabId; sub: HttpSubTabId } | null>(null)
+  // The config paths a clicked pill stood for (search hits, else overridden
+  // paths); once the tab they live on renders, the first one's control takes focus.
+  const [railFocusPaths, setRailFocusPaths] = useState<string[] | null>(null)
+  const editorRootRef = useRef<HTMLDivElement>(null)
+  useEffect(() => {
+    if (!railFocusPaths) return
+    focusRuntimeSettingControl(editorRootRef.current, railFocusPaths)
+    setRailFocusPaths(null)
+  }, [railFocusPaths])
 
   // Derived above the empty-groups early return below, because the catalog hook
   // that depends on them must run on every render (Rules of Hooks).
@@ -1119,6 +1130,11 @@ export default function RuntimeSettingsGroupEditor({
       if (!railCatalogFields.some(existing => existing.path === field.path)) railCatalogFields.push(field)
     }
   }
+  // config.base_url reads as the Author view names it for the script's
+  // protocol (WebSocket URL, gRPC target); a mount spanning protocols that name
+  // it differently uses the catalog's Base URL.
+  const baseUrlLabels = new Set(scopeProtocols.map(protocol => baseUrlFieldLabel(protocol)))
+  const baseUrlLabel = baseUrlLabels.size === 1 ? [...baseUrlLabels][0] : catalogLabel('base_url')
   const railProvenance: Record<string, RuntimeValueProvenance> = {}
   for (const path of listedPaths) railProvenance[path] = groupProvenance
   const selectCanonicalGroup = (groupId: CanonicalRuntimeGroupId, focusPaths: string[]) => {
@@ -1129,6 +1145,7 @@ export default function RuntimeSettingsGroupEditor({
     setRawActiveTab(tab)
     if (tab === 'http_transport') setRawHttpSubTab(sub)
     setRailPin({ groupId, tab, sub })
+    setRailFocusPaths(focusPaths.length > 0 ? focusPaths : null)
   }
 
   // The tab's overridden paths that no control on it shows (sub-editor fields,
@@ -1181,7 +1198,7 @@ export default function RuntimeSettingsGroupEditor({
 
   const applyPanelAvailable = !hideApplyPanel && groups.length > 1
   return (
-    <div className="scenario-subpanel" data-runtime-editor-mode="scenario">
+    <div className="scenario-subpanel" data-runtime-editor-mode="scenario" ref={editorRootRef}>
       <div className="scenario-assignment-header">
         <div>
           <h4>{title || 'Per-group runtime overrides'}</h4>
@@ -1318,9 +1335,9 @@ export default function RuntimeSettingsGroupEditor({
         {activeTab === 'target' && (
           <>
             <div className="scenario-browser-grid">
-              {field('base_url', catalogLabel('base_url'), (
+              {field('base_url', baseUrlLabel, (
                 <label className="scenario-browser-grid-wide">
-                  <span>{catalogLabel('base_url')}</span>
+                  <span>{baseUrlLabel}</span>
                   <input
                     className="settings-input"
                     type="url"

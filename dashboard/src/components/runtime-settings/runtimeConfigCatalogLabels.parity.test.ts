@@ -128,7 +128,11 @@ describe('runtime settings labels come from the generated config catalog', () =>
   it('names every scenario group editor field with the catalog label of the path it edits', () => {
     const calls = Array.from(groupEditorSource.matchAll(/\bfield\('([^']+)', ([^,]+?)(?:, '([a-z]+)')?\)?, /g))
     expect(calls.length).toBeGreaterThan(80)
-    const handWritten = calls.filter(([, path, label]) => label !== `catalogLabel('${path}'`).map(([, path, label]) => `${path}: ${label}`)
+    // base_url takes the protocol's name for it (WebSocket URL, gRPC target),
+    // as Author does; the catalog row covers only the HTTP family.
+    const handWritten = calls
+      .filter(([, path, label]) => label !== `catalogLabel('${path}'` && !(path === 'base_url' && label === 'baseUrlLabel'))
+      .map(([, path, label]) => `${path}: ${label}`)
     expect(handWritten).toEqual([])
   })
 

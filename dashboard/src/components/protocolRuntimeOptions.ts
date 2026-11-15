@@ -126,13 +126,13 @@ export const PROTOCOL_RUNTIME_SELECT_OPTIONS = {
     { value: 'always', label: 'Always' },
   ],
   'config.java_http.codec': [
-    { value: 'java_serialized_object_base64', label: 'java_serialized_object_base64' },
+    { value: 'java_serialized_object_base64', label: 'Java serialized object (Base64)' },
   ],
   'config.java_http.helper_mode': [
-    { value: 'embedded', label: 'embedded' },
+    { value: 'embedded', label: 'Embedded helper' },
   ],
   'config.java_http.body_encoding': [
-    { value: 'base64', label: 'base64' },
+    { value: 'base64', label: 'Base64' },
   ],
   // APEX Load ships the sqlite and postgres (pgx) drivers only; the catalog's
   // other spellings (sqlite3, mysql, oracle, odbc) are not offered.

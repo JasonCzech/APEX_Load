@@ -19,6 +19,7 @@ import {
   type RuntimeValueProvenance,
 } from './canonicalRuntimeTaxonomy'
 import { CanonicalRuntimeGroupRail } from './CanonicalRuntimeGroupRail'
+import { focusRuntimeSettingControl } from './focusRuntimeSettingControl'
 
 export interface RuntimeSettingsEditorProps {
   mode?: RuntimeSettingsEditorMode
@@ -130,6 +131,15 @@ export function RuntimeSettingsEditor({
     }
   }, [pinnedGroup, pinnedGroupId])
   const currentGroupId = activeGroupId ?? pinnedGroupId ?? derivedGroupId
+  // The paths a clicked pill stood for; once their panel renders, the first
+  // one's control takes focus.
+  const [pendingFocusPaths, setPendingFocusPaths] = useState<string[] | null>(null)
+  const editorRootRef = useRef<HTMLDivElement>(null)
+  useEffect(() => {
+    if (!pendingFocusPaths) return
+    focusRuntimeSettingControl(editorRootRef.current, pendingFocusPaths)
+    setPendingFocusPaths(null)
+  }, [pendingFocusPaths])
   const handleSelectSection = (nextSection: RuntimeSettingsSectionId) => {
     if (onSelectSection) {
       onSelectSection(nextSection)
@@ -151,6 +161,7 @@ export function RuntimeSettingsEditor({
     const destination = getCanonicalGroupDestinationForPaths(groupId, effectiveProtocol, focusPaths)
     pinReachedRef.current = false
     setPinnedGroup({ groupId, ...destination })
+    setPendingFocusPaths(focusPaths.length > 0 ? focusPaths : null)
     handleSelectSection(destination.section)
     if (destination.httpTransportTab) {
       handleSelectHttpTab(destination.httpTransportTab)
@@ -188,6 +199,7 @@ export function RuntimeSettingsEditor({
 
   return (
     <div
+      ref={editorRootRef}
       className="runtime-settings-editor"
       data-testid="runtime-settings-editor"
       data-runtime-editor-mode={mode}

@@ -122,3 +122,16 @@ describe('kafkaRuntimeSummary', () => {
     expect(kafkaRuntimeSummary({ brokers: ['a:9092'] })).toBe('1 broker · plaintext')
   })
 })
+
+describe('PROTOCOL_RUNTIME_SELECT_OPTIONS labels', () => {
+  it('gives every option a readable label rather than its stored id', () => {
+    for (const [path, options] of Object.entries(PROTOCOL_RUNTIME_SELECT_OPTIONS)) {
+      for (const option of options as readonly { value: string; label: string }[]) {
+        if (path.startsWith('config.java_http.') || option.value.includes('_')) {
+          expect(option.label, `${path} ${option.value}`).not.toBe(option.value)
+        }
+      }
+    }
+    expect(PROTOCOL_RUNTIME_SELECT_OPTIONS['config.java_http.codec'].map(option => option.label)).toEqual(['Java serialized object (Base64)'])
+  })
+})

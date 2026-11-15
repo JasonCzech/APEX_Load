@@ -152,6 +152,12 @@ describe('canonicalRuntimeTaxonomy', () => {
     expect(isCanonicalGroupSupportedForProtocol('security_proxy_auth', 'websocket')).toBe(false)
     // A protocol with no runtime section of its own has nowhere to open them.
     expect(isCanonicalGroupSupportedForProtocol('security_proxy_auth', 'sap_gui')).toBe(false)
+    // The debugger offers no session overrides for a native protocol's own
+    // section, so those pills would open an empty panel there.
+    for (const protocol of ['kafka', 'jms', 'database']) {
+      expect(isCanonicalGroupSupportedForProtocol('security_proxy_auth', protocol, 'debug')).toBe(false)
+      expect(isCanonicalGroupSupportedForProtocol('protocol_behavior_session', protocol, 'debug')).toBe(false)
+    }
   })
 
   it('maps sections, HTTP transport sub-tabs, and config paths to canonical groups', () => {

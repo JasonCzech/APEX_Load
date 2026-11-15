@@ -135,7 +135,7 @@ export const HTTP_FAMILY_PROTOCOLS: readonly string[] = ['http', ...VERSIONED_HT
 const ADDITIONAL_SETTING_EFFECTS: Record<string, string> = {
  'config.base_url': 'Sets the base target origin prepended to relative request URLs during replay.',
  'config.run_logic.workload_model': 'Selects how virtual users or arrival rates are scheduled across the run.',
- 'config.run_logic.max_in_flight': 'Caps concurrent in-flight virtual users when using open arrival-rate scheduling.',
+ 'config.run_logic.max_in_flight': 'Caps how many open-model iterations run at once when using arrival-rate scheduling; arrivals beyond it are shed.',
  'config.run_logic.auto_transactions': 'Wraps each top-level action in an automatic transaction for per-action SLA tracking.',
  'config.run_logic.termination_mode': 'Chooses whether the run duration or the iteration count stops execution.',
  'config.run_logic.block_scheduling': 'Runs top-level run logic blocks in sequence, in random order, or by percentage weight.',

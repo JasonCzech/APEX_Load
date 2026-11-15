@@ -77,6 +77,7 @@ import {
   readImportedRuntimeSettingDispositions,
   summarizeImportedRuntimeDispositions,
   runtimeSettingsSectionIsAvailable,
+  baseUrlFieldLabel,
   type HTTPTransportTabId,
   type RuntimeSettingsSectionId,
 } from './scriptEditorRuntimeSettingsModel'
@@ -680,7 +681,7 @@ export function ScriptRuntimeSettingsView({
           </label>
           {capabilities.requiresBaseURL && (
             <label>
-              <span>{isGrpcScript ? 'gRPC target' : isWebSocketScript ? 'WebSocket URL' : 'Base URL'}</span>
+              <span>{baseUrlFieldLabel(script.protocol)}</span>
               <input data-author-field="base_url" required={requiresScriptBaseURL(script.protocol)} value={script.config.base_url} onChange={e => updateField('config.base_url', e.target.value)} placeholder={isGrpcScript ? 'dns:///api.example.com:443' : isWebSocketScript ? 'wss://api.example.com' : 'https://api.example.com'} />
             </label>
           )}
@@ -796,9 +797,9 @@ export function ScriptRuntimeSettingsView({
       <div className="section-body">
         <label className="checkbox-label"><input type="checkbox" aria-label="Enable think time" checked={!script.config.think_time?.ignore && thinkTimeType !== 'none'} onChange={event => updateField('config.think_time', { ...script.config.think_time, ignore: !event.target.checked, type: thinkTimeType === 'none' ? 'fixed' : thinkTimeType })} />Enable think time</label>
         <p>{effectiveThinkTimeLabel(script.config)}. Think time occurs between actions; iteration pacing controls when the next iteration begins.</p>
-        <fieldset disabled={script.config.think_time?.ignore || thinkTimeType === 'none'}><legend className="sr-only">Think time distribution</legend><div className="form-grid">
+        <fieldset disabled={script.config.think_time?.ignore || thinkTimeType === 'none'}><legend className="sr-only">Think time settings</legend><div className="form-grid">
           <label>
-            <span>Distribution</span>
+            <span>{runtimeConfigFieldDisplayLabel('config.think_time.type')}</span>
             <select value={thinkTimeType}
               onChange={e => updateField(
                 'config.think_time',

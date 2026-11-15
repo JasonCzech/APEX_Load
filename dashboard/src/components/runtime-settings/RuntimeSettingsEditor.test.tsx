@@ -297,6 +297,28 @@ describe('RuntimeSettingsEditor', () => {
     expect(visibleIds()).toHaveLength(7)
   })
 
+  it.each([
+    ['author', []],
+    ['scenario', ['errors_logging_diagnostics']],
+  ] as const)('offers a protocol mix search hit only where the %s editor has a control for it', (mode, expected) => {
+    act(() => {
+      root.render(<RuntimeSettingsEditor mode={mode} script={baseScript}><div /></RuntimeSettingsEditor>)
+    })
+    const search = container.querySelector<HTMLInputElement>('[data-testid="runtime-settings-canonical-group-search"]')!
+    const visibleIds = (value: string) => {
+      act(() => {
+        Object.getOwnPropertyDescriptor(window.HTMLInputElement.prototype, 'value')?.set?.call(search, value)
+        search.dispatchEvent(new Event('input', { bubbles: true }))
+      })
+      return Array.from(container.querySelectorAll('[data-testid="runtime-settings-canonical-groups"] button'))
+        .map(button => button.getAttribute('data-canonical-group'))
+    }
+    expect(visibleIds('protocol_mix')).toEqual(expected)
+    expect(visibleIds('csv exports')).toEqual(expected)
+    // Settings the editor does render still match by their on-screen label.
+    expect(visibleIds('message detail')).toEqual(['errors_logging_diagnostics'])
+  })
+
   it('shows the provenance legend and per-group override badges only in debug and scenario modes', () => {
     const provenance = {
       'config.http.tls.max_version': 'group_override',

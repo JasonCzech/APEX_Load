@@ -1255,7 +1255,7 @@ it('preserves converter-authored think_time, pacing, max_retries, request_timeou
     await act(async () => {
       setControlValue(fieldInput('Think time (ms)'), '400')
       setControlValue(fieldInput('Pacing'), 'fixed_delay')
-      setControlValue(fieldInput('Max Retries'), '2')
+      setControlValue(fieldInput('Max retries'), '2')
       setControlValue(fieldInput('Request Timeout (ms)'), '9000')
       continueCheckbox.click()
     })

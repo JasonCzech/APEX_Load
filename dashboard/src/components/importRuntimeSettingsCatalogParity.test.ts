@@ -174,3 +174,12 @@ describe('offline import runtime catalog parity with pkg/dsl/config_catalog.go',
   expect(merged.find(field => field.path === 'config.soap.namespaces')).toBeUndefined()
  })
 })
+
+describe('import setting effects', () => {
+ it('describe the max in-flight cap in the catalog terms (iterations, not VUsers)', async () => {
+  const { runtimeSettingEffects } = await import('./importRuntimeSettingNotes')
+  const effect = runtimeSettingEffects['config.run_logic.max_in_flight']
+  expect(effect).toMatch(/iterations/)
+  expect(effect).not.toMatch(/virtual users|VUsers/i)
+ })
+})

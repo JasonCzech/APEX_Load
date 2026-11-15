@@ -1256,7 +1256,7 @@ export default function SampleScriptImport({ initialFiles, projectId, folderId, 
             <input value={options.user_agent} onChange={e => updateOption('user_agent', e.target.value)} placeholder="APEX Load Sample Import" />
           </label>
           <label className="sample-import-field">
-            <span>Max Retries</span>
+            <span>Max retries</span>
             <input value={options.max_retries} onChange={e => updateOption('max_retries', e.target.value)} inputMode="numeric" />
           </label>
 

@@ -116,7 +116,7 @@ export function KafkaRuntimeSection({ script, sectionIsActive, onSelectSection, 
               <TextField label="CA certificate file" path="config.kafka.tls.ca_cert_file" value={kafka.tls?.ca_cert_file} onChange={value => set('tls.ca_cert_file', value)} placeholder="certs/kafka-ca.pem" />
               <TextField label="Client certificate file" path="config.kafka.tls.client_cert_file" value={kafka.tls?.client_cert_file} onChange={value => set('tls.client_cert_file', value)} />
               <TextField label="Client private key file" path="config.kafka.tls.client_key_file" value={kafka.tls?.client_key_file} onChange={value => set('tls.client_key_file', value)} />
-              <CheckboxField label="Skip broker TLS verification (test brokers only)" path="config.kafka.tls.insecure_skip_verify" checked={Boolean(kafka.tls?.insecure_skip_verify)} onChange={value => set('tls.insecure_skip_verify', value || undefined)} />
+              <CheckboxField label="Skip broker TLS verification" caution="Test brokers only: the broker certificate is not checked." path="config.kafka.tls.insecure_skip_verify" checked={Boolean(kafka.tls?.insecure_skip_verify)} onChange={value => set('tls.insecure_skip_verify', value || undefined)} />
             </div>
           </div>
 

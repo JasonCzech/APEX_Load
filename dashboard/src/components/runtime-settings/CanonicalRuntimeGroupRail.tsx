@@ -73,14 +73,14 @@ export function CanonicalRuntimeGroupRail({
     [showProvenance, provenance, catalogFields],
   )
   const visibleGroups = supportedGroups.filter(group =>
-    canonicalGroupMatchesSearch(group, search, catalogFields),
+    canonicalGroupMatchesSearch(group, search, catalogFields, mode),
   )
   const currentGroup = getCanonicalRuntimeGroup(currentGroupId)
   // A pill standing for specific fields (search hits, else overridden paths)
   // opens the panel that renders them, not only the group's default panel.
   const focusPathsForGroup = (group: CanonicalRuntimeGroupDefinition): string[] =>
     search.trim()
-      ? canonicalGroupSearchFieldMatches(group, search, catalogFields)
+      ? canonicalGroupSearchFieldMatches(group, search, catalogFields, mode)
       : overridePaths[group.id] ?? []
 
   return (

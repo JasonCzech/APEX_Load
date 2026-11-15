@@ -149,17 +149,20 @@ export function SelectField({ label: callerLabel, path, value, defaultValue, uns
   )
 }
 
-export function CheckboxField({ label: callerLabel, path, checked, onChange }: {
+/** A checkbox; `caution` keeps a context warning (e.g. test-only use) beside the catalog label. */
+export function CheckboxField({ label: callerLabel, path, checked, onChange, caution }: {
   label: string
   path: string
   checked: boolean
   onChange: (checked: boolean) => void
+  caution?: string
 }) {
   const label = fieldLabel(path, callerLabel)
   return (
     <label className="checkbox-label" data-catalog-path={path}>
       <input type="checkbox" checked={checked} onChange={event => onChange(event.target.checked)} />
       <span>{label}</span>
+      {caution && <small className="form-hint" data-testid="runtime-field-caution">{caution}</small>}
     </label>
   )
 }
