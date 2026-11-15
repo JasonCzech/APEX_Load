@@ -172,7 +172,7 @@ export default function MapOverrideEditor({ spec, effective, inherited, overridd
   // Inherited keys this layer removed: listed with no value, so absent from the effective map.
   const removed = Object.keys(inherited).filter(key => !hasKey(effective, key) && overridden(keyPath(key)))
   const resetButton = (key: string) => (
-    <button type="button" className="link-button" aria-label={`Reset ${spec.label} ${key} to inherited`} onClick={() => resetPath(keyPath(key))}>
+    <button type="button" className="link-button runtime-override-reset" aria-label={`Reset ${spec.label} ${key} to inherited`} onClick={() => resetPath(keyPath(key))}>
       Reset to inherited
     </button>
   )
@@ -242,6 +242,7 @@ export default function MapOverrideEditor({ spec, effective, inherited, overridd
         <button
           type="button"
           className="btn btn-sm btn-secondary"
+          aria-label={`Add ${spec.label} entry`}
           disabled={!newKey.trim() || newParsed === NOT_PARSED}
           onClick={() => {
             setPath(keyPath(newKey.trim()), newParsed)

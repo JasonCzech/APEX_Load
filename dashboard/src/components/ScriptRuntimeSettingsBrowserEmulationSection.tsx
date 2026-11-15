@@ -32,11 +32,11 @@ export function BrowserEmulationRuntimeSection({ script, sectionIsActive, onSele
   const { httpSettingsValue, updateBrowserEmulationCache } = scriptHTTPSettingsWriters(script, updateField)
   return (
     <div className={`settings-section ${runtimeSectionIsActive('browser_emulation') ? 'open' : ''}`}>
-      <button className="section-toggle" onClick={() => selectRuntimeSettingsSection('browser_emulation')}>
+      <button className="section-toggle" aria-expanded={runtimeSectionIsActive('browser_emulation')} onClick={() => selectRuntimeSettingsSection('browser_emulation')}>
         <RuntimeSectionIcon section="browser_emulation" />
         <span className="section-label">Browser emulation</span>
         <span className="section-summary">{formatBrowserEmulationSummary(script.config.browser_emulation)}</span>
-        <span className="chevron">{runtimeSectionIsActive('browser_emulation') ? '▾' : '▸'}</span>
+        <span className="chevron" aria-hidden="true">{runtimeSectionIsActive('browser_emulation') ? '▾' : '▸'}</span>
       </button>
       {runtimeSectionIsActive('browser_emulation') && (
         <div className="section-body">

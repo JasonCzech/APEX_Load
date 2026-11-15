@@ -567,9 +567,9 @@ describe('RuntimeSettingsGroupEditor', () => {
       )
     })
     clickTab('Web/HTTP')
-    const sourceInput = Array.from(container.querySelectorAll('input[type="text"]')).find(
-      input => (input as HTMLInputElement).placeholder.includes('10.0.0.1'),
-    ) as HTMLInputElement
+    const sourceInput = Array.from(container.querySelectorAll('label'))
+      .find(label => label.querySelector('span')?.textContent === 'Source IPs')
+      ?.querySelector('input') as HTMLInputElement
     expect(sourceInput).toBeTruthy()
     const setter = Object.getOwnPropertyDescriptor(window.HTMLInputElement.prototype, 'value')!.set!
     setter.call(sourceInput, '10.0.0.1, 10.0.0.2')
@@ -1126,9 +1126,8 @@ describe('RuntimeSettingsGroupEditor', () => {
     expect(httpSubsections()).toEqual(['timeouts', 'connection'])
     clickTab('Proxy')
     expect(httpSubsections()).toEqual(['tls', 'proxy', 'authentication'])
-    const noProxyInput = Array.from(container.querySelectorAll('input[type="text"]')).find(
-      input => (input as HTMLInputElement).placeholder.includes('localhost'),
-    ) as HTMLInputElement
+    const noProxyInput = container.querySelector('[data-http-soap-spec="http.proxy.no_proxy"] input') as HTMLInputElement
+    expect(noProxyInput.placeholder).toBe('Inherit (not set)')
     expect(noProxyInput).toBeTruthy()
     const setter = Object.getOwnPropertyDescriptor(window.HTMLInputElement.prototype, 'value')!.set!
     setter.call(noProxyInput, 'localhost, 10.0.0.0/8')

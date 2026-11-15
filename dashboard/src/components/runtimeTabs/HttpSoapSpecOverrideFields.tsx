@@ -134,7 +134,8 @@ function SpecControl({ spec, label, ctx }: { spec: HttpSoapOverrideFieldSpec; la
               const entries = event.target.value.split(',').map(entry => entry.trim()).filter(Boolean)
               ctx.setPath(path, entries.length ? entries : undefined)
             }}
-            placeholder={inh(inheritedList, spec.placeholder)} />
+            placeholder={inh(inheritedList)} />
+          {spec.example && <small className="form-hint" data-field-example={path}>For example {spec.example}</small>}
         </label>
       )
     }
@@ -144,7 +145,8 @@ function SpecControl({ spec, label, ctx }: { spec: HttpSoapOverrideFieldSpec; la
         <label data-http-soap-spec={path}><span>{label}</span>
           <input className="settings-input" type="text" value={String(value ?? '')}
             onChange={event => ctx.setPath(path, event.target.value || undefined)}
-            placeholder={inh(inherited, spec.placeholder)} />
+            placeholder={inh(inherited)} />
+          {spec.example && <small className="form-hint" data-field-example={path}>For example {spec.example}</small>}
         </label>
       )
     default:

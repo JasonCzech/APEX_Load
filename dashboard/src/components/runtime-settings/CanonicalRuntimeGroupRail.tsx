@@ -167,10 +167,27 @@ export function CanonicalRuntimeGroupRail({
         >
           {protocolBadgeLabel ?? formatScriptProtocolLabel(protocol)}
         </span>
-        {/* The group's description stays one click away, so the header does not push the first field down. */}
+        {/* The group's description and the value-source legend stay one click
+            away, so the header keeps to one line above the pills and does not
+            push the first field down (each field's badge names its source). */}
         <details className="runtime-canonical-group-about text-muted" data-testid="runtime-editor-active-group-summary">
           <summary>{leadingEntry?.active ? leadingEntry.label : currentGroup.label}</summary>
-          {!leadingEntry?.active && <span> — {canonicalGroupDescription(currentGroup, searchFields)}</span>}
+          {!leadingEntry?.active && <span className="runtime-canonical-group-description"> — {canonicalGroupDescription(currentGroup, searchFields)}</span>}
+          {showProvenance && (
+            <ul
+              className="runtime-canonical-provenance-legend"
+              aria-label="Where values come from"
+              data-testid="runtime-settings-provenance-legend"
+            >
+              {legendKinds.map(source => (
+                <li key={source} data-provenance={source}>
+                  <span className={`repository-status-pill provenance-${source}`}>
+                    {provenanceLabels?.[source] ?? RUNTIME_VALUE_PROVENANCE_LABELS[source]}
+                  </span>
+                </li>
+              ))}
+            </ul>
+          )}
         </details>
       </div>
       <input
@@ -193,21 +210,6 @@ export function CanonicalRuntimeGroupRail({
           }
         }}
       />
-      {showProvenance && (
-        <ul
-          className="runtime-canonical-provenance-legend"
-          aria-label="Where values come from"
-          data-testid="runtime-settings-provenance-legend"
-        >
-          {legendKinds.map(source => (
-            <li key={source} data-provenance={source}>
-              <span className={`repository-status-pill provenance-${source}`}>
-                {provenanceLabels?.[source] ?? RUNTIME_VALUE_PROVENANCE_LABELS[source]}
-              </span>
-            </li>
-          ))}
-        </ul>
-      )}
       <nav
         className="runtime-canonical-groups-rail"
         aria-label="Runtime settings sections"

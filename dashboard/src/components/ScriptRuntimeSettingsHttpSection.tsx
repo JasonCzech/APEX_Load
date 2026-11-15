@@ -93,7 +93,7 @@ export function HttpTransportRuntimeSection({ script, sectionIsActive, onSelectS
   const pinnedCookieErrorCount = countPinnedCookieErrors(httpSettingsValue)
   return (
     <div className={`settings-section ${runtimeSectionIsActive('http') ? 'open' : ''}`}>
-      <button className="section-toggle" onClick={() => selectRuntimeSettingsSection('http')}>
+      <button className="section-toggle" aria-expanded={runtimeSectionIsActive('http')} onClick={() => selectRuntimeSettingsSection('http')}>
         <RuntimeSectionIcon section="http" />
         <span className="section-label">HTTP transport</span>
         <span className="section-summary">
@@ -102,7 +102,7 @@ export function HttpTransportRuntimeSection({ script, sectionIsActive, onSelectS
             Boolean(script.config.browser_emulation?.cache?.new_user_each_iteration),
           )}
         </span>
-        <span className="chevron">{runtimeSectionIsActive('http') ? '▾' : '▸'}</span>
+        <span className="chevron" aria-hidden="true">{runtimeSectionIsActive('http') ? '▾' : '▸'}</span>
       </button>
       {runtimeSectionIsActive('http') && (
         <div className="section-body">
@@ -587,7 +587,7 @@ export function HttpTransportRuntimeSection({ script, sectionIsActive, onSelectS
           </div>}
           {/* The summary follows the fields it sums up; the Playwright browser tab alone has no HTTP settings to sum up. */}
           {httpTransportTabs.some(tab => tab !== 'browser' && showTab(tab)) && (
-            <div className="http-settings-persistent-summary" role="status">
+            <div className="http-settings-persistent-summary">
               <strong>Effective HTTP settings</strong>
               <span>{formatHTTPSettingsSummary(
                 httpSettingsValue,

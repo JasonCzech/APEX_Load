@@ -365,9 +365,10 @@ export function UnsupportedStoredValue({ label, path, value, reason, onClear }: 
   onClear: () => void
 }) {
   return (
-    <div className="parameter-empty-state full-width" role="status" data-unsupported-stored-value={path}>
-      <strong>{label}</strong> is set to <code>{value}</code>. {reason}
-      <button type="button" className="btn btn-sm btn-ghost" onClick={onClear}>Remove {label.toLowerCase()}</button>
+    <div className="parameter-empty-state full-width" data-unsupported-stored-value={path}>
+      {/* The status announces the notice; its action stays outside it. */}
+      <span role="status"><strong>{label}</strong> is set to <code>{value}</code>. {reason}</span>
+      {' '}<button type="button" className="btn btn-sm btn-ghost" onClick={onClear}>Remove {label.toLowerCase()}</button>
     </div>
   )
 }

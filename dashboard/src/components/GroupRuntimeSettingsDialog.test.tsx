@@ -147,7 +147,7 @@ describe('GroupRuntimeSettingsDialog', () => {
     await flush()
     const dialog = document.querySelector('.group-run-settings-dialog') as HTMLElement
     const callback = Array.from(dialog.querySelectorAll('label')).find(label => label.textContent?.includes('Callback dispatch interval (ms)'))!.querySelector('input')!
-    expect(callback.placeholder).toBe('0')
+    expect(callback.placeholder).toBe('Inherit (0)')
     if (operation === 'explicit clear') {
       const clear = dialog.querySelector<HTMLButtonElement>('button[aria-label="Clear WebSocket override"]')!
       expect(clear).not.toBeNull()

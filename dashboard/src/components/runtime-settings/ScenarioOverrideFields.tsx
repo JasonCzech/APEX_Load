@@ -171,7 +171,7 @@ export function SecretOverrideInput({ label, ariaLabel, value, inheritsValue, on
       />
       {boundSecret && <span className="runtime-override-secret-reference">Uses project secret {boundSecret}</span>}
       {(stored || (inheritsValue && value === undefined)) && (
-        <button type="button" className="link-button runtime-override-secret-clear" onClick={() => onChange('')}>
+        <button type="button" className="link-button runtime-override-secret-clear" aria-label={stored ? `Clear stored ${label}` : `Override ${label} with no value`} onClick={() => onChange('')}>
           {stored ? 'Clear stored secret' : 'Override with no value'}
         </button>
       )}
@@ -219,7 +219,7 @@ export function MaskedTextOverrideInput({ label, value, inheritPlaceholder, inhe
         onChange={event => onChange(emitFor(event.target.value))}
       />
       {inheritsValue && value === undefined && (
-        <button type="button" className="link-button runtime-override-secret-clear" onClick={() => onChange('')}>
+        <button type="button" className="link-button runtime-override-secret-clear" aria-label={`Override ${label} with no value`} onClick={() => onChange('')}>
           Override with no value
         </button>
       )}
@@ -261,7 +261,7 @@ export function ClearableTextOverrideInput({ label, value, inheritsValue, inheri
       <span>{label}</span>
       {multiline ? <textarea rows={4} {...common} /> : <input {...common} />}
       {inheritsValue && value === undefined && (
-        <button type="button" className="link-button runtime-override-secret-clear" onClick={() => onChange('')}>
+        <button type="button" className="link-button runtime-override-secret-clear" aria-label={`Override ${label} with no value`} onClick={() => onChange('')}>
           Override with no value
         </button>
       )}

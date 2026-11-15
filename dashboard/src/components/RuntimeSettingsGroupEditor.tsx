@@ -78,6 +78,7 @@ import { provenanceLabel } from './runtime-settings/scenarioOverrideValues'
 import { AfterInlineFields } from './runtime-settings/AfterInlineFields'
 import { createInlineOverridePaths } from './runtime-settings/inlineOverridePaths'
 import { editorRuntimeFieldLabel as catalogLabel } from './runtime-settings/effectiveRuntimeSummaryModel'
+import { inheritedPlaceholder } from './runtimeFieldParsers'
 // The editor's layout rules (field grid, sub-panels, summary, source badges,
 // apply panel, HTTP and Java sub-sections) live in these sheets. The editor
 // imports them itself so every host (New test, Create test, plans, Command
@@ -380,11 +381,14 @@ export default function RuntimeSettingsGroupEditor({
   const [resetAllPending, setResetAllPending] = useState(false)
   // The config paths a clicked pill stood for (search hits, else overridden
   // paths); once its group renders, the first one's control takes focus.
+  // An empty list moves focus to the view the pill opened, so keyboard and
+  // screen reader users land on its settings instead of staying on the rail.
   const [railFocusPaths, setRailFocusPaths] = useState<string[] | null>(null)
   const editorRootRef = useRef<HTMLDivElement>(null)
+  const viewRef = useRef<HTMLDivElement>(null)
   useEffect(() => {
     if (!railFocusPaths) return
-    focusRuntimeSettingControl(editorRootRef.current, railFocusPaths)
+    if (!focusRuntimeSettingControl(editorRootRef.current, railFocusPaths)) viewRef.current?.focus()
     setRailFocusPaths(null)
   }, [railFocusPaths])
 
@@ -923,7 +927,7 @@ export default function RuntimeSettingsGroupEditor({
   const selectCanonicalGroup = (groupId: CanonicalRuntimeGroupId, focusPaths: string[]) => {
     setView(groupId)
     setLastGroup(groupId)
-    setRailFocusPaths(focusPaths.length > 0 ? focusPaths : null)
+    setRailFocusPaths(focusPaths)
   }
 
   // The panel's overridden paths that no control on it shows (sub-editor
@@ -1369,10 +1373,12 @@ export default function RuntimeSettingsGroupEditor({
         overrideGroupForPath={railOverrideGroup}
         provenanceKinds={railProvenanceKinds}
         provenanceLabels={railProvenanceLabels}
-        leadingEntry={{ label: 'Summary', active: view === 'summary', onSelect: () => setView('summary'), testId: 'runtime-editor-summary-entry' }}
+        leadingEntry={{ label: 'Summary', active: view === 'summary', onSelect: () => { setView('summary'); setRailFocusPaths([]) }, testId: 'runtime-editor-summary-entry' }}
       />
 
       <div
+        ref={viewRef}
+        tabIndex={-1}
         className="scenario-run-settings-tab-panel runtime-override-tab-panel runtime-override-group-view"
         role="region"
         aria-label={viewGroup ? viewGroup.label : 'Summary'}
@@ -1441,7 +1447,7 @@ export default function RuntimeSettingsGroupEditor({
       </div>
 
       {/* The callback interval keeps its compact row beside the groups (the run settings dialog edits it there); a group showing the WebSocket settings holds it. */}
-      {fieldApplicable('websocket') && !(view === WEBSOCKET_CALLBACK_GROUP && viewPanels.some(panel => panel.key === 'websocket')) && <label className="runtime-apply-row"><span>{catalogLabel('websocket.callback_interval_ms')}</span><input className="settings-input" type="number" min={0} max={60000} value={draft.websocket?.callback_interval_ms ?? ''} placeholder={String(inheritedOverride?.websocket?.callback_interval_ms ?? runtimeConfigField('config.websocket.callback_interval_ms')?.default ?? '')} onChange={event => editSection('websocket', { callback_interval_ms: event.target.value === '' ? undefined : Number(event.target.value) })} /></label>}
+      {fieldApplicable('websocket') && !(view === WEBSOCKET_CALLBACK_GROUP && viewPanels.some(panel => panel.key === 'websocket')) && <label className="runtime-apply-row"><span>{catalogLabel('websocket.callback_interval_ms')}</span><input className="settings-input" type="number" min={0} max={60000} value={draft.websocket?.callback_interval_ms ?? ''} placeholder={inheritedPlaceholder(inheritedOverride?.websocket?.callback_interval_ms ?? runtimeConfigField('config.websocket.callback_interval_ms')?.default)} onChange={event => editSection('websocket', { callback_interval_ms: event.target.value === '' ? undefined : Number(event.target.value) })} /></label>}
       {applyPanelAvailable && (
       <div className="runtime-apply-row">
         <button type="button" className="btn btn-sm btn-secondary" onClick={() => setApplyOpen(open => !open)} disabled={groups.length < 2}>
@@ -1461,7 +1467,7 @@ export default function RuntimeSettingsGroupEditor({
                 </label>
               )
             })}
-            <button type="button" className="primary-button" onClick={applyNow} disabled={!applyTargets.some(target => target !== index && target < groups.length)}>
+            <button type="button" className="btn btn-sm btn-primary" onClick={applyNow} disabled={!applyTargets.some(target => target !== index && target < groups.length)}>
               Apply
             </button>
           </div>

@@ -249,7 +249,7 @@ export default function ErrorsLoggingOverrideTab({
         ))}
       </div>
       <div className="scenario-option-grid">
-        <label><span>Error history buffer (bytes)</span><input type="number" min={0} max={1048576} value={effectiveLog.error_buffer_bytes ?? ''} placeholder="102400 by default" onChange={event => patchLog({ error_buffer_bytes: event.target.value === '' ? undefined : Number(event.target.value) })} /></label>
+        <label><span>Error history buffer (bytes)</span><input type="number" min={0} max={1048576} value={effectiveLog.error_buffer_bytes ?? ''} placeholder={inh(inheritedLog.error_buffer_bytes, 'Inherit (102400)')} onChange={event => patchLog({ error_buffer_bytes: event.target.value === '' ? undefined : Number(event.target.value) })} /></label>
         <label className={`scenario-option-card ${effectiveLog.on_error_only ? 'selected' : ''}`}>
           <input type="checkbox" checked={Boolean(effectiveLog.on_error_only)} onChange={event => patchLog({ on_error_only: event.target.checked })} />
           <div><strong>Extended logging on error only</strong><span>Use extended logging only when a step fails.</span></div>

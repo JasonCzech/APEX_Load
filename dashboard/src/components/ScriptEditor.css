@@ -5309,6 +5309,11 @@ details.replay-code-block > summary,
 
 /* Sub-sections */
 .sub-section { display: flex; flex-direction: column; gap: 8px; }
+/* Native script services follow the target fields, folded while none are declared. */
+.native-services-section { margin-top: 12px; }
+.native-services-disclosure > summary { cursor: pointer; }
+.native-services-heading { display: inline; margin: 0 6px 0 0; font-size: 14px; }
+.native-services-disclosure > :not(summary) { margin: 8px 0 0; }
 .sub-header { display: flex; justify-content: space-between; align-items: center; }
 .sub-header h4 { font-size: 13px; color: var(--text-secondary); font-weight: 600; margin: 0; text-transform: var(--label-case, uppercase); letter-spacing: var(--label-tracking, 0.03em); }
 .kv-row, .extractor-row, .assertion-row { display: flex; gap: 6px; align-items: center; }
@@ -8137,6 +8142,8 @@ button.debugger-problem-row:hover {
 .runtime-context-toolbar .runtime-settings-search { flex: 1 1 220px; max-width: 340px; }
 .runtime-context-toolbar .runtime-settings-search input { min-width: 100px; }
 .runtime-context-details { margin-top: 8px; font-size: 12px; }
+.runtime-context-toolbar > .runtime-context-details { margin-top: 0; }
+.runtime-context-toolbar > .runtime-context-details[open] { flex: 1 0 100%; }
 .runtime-context-details > summary { cursor: pointer; color: var(--text-secondary); }
 .runtime-settings-detail .runtime-active-heading { margin: 0 0 12px; }
 

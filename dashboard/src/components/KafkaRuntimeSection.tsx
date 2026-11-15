@@ -47,11 +47,11 @@ export function KafkaRuntimeSection({ script, sectionIsActive, onSelectSection, 
 
   return (
     <div className={`settings-section ${active ? 'open' : ''}`}>
-      <button type="button" className="section-toggle" onClick={() => onSelectSection('kafka')}>
+      <button type="button" className="section-toggle" aria-expanded={active} onClick={() => onSelectSection('kafka')}>
         <RuntimeSectionIcon section="kafka" />
         <span className="section-label">Kafka runtime</span>
         <span className="section-summary">{kafkaRuntimeSummary(kafka)}</span>
-        <span className="chevron">{active ? '▾' : '▸'}</span>
+        <span className="chevron" aria-hidden="true">{active ? '▾' : '▸'}</span>
       </button>
       {active && (
         <div className="section-body" data-testid="kafka-runtime-section">
@@ -140,9 +140,10 @@ export function KafkaRuntimeSection({ script, sectionIsActive, onSelectSection, 
               <CheckboxField label={runtimeConfigFieldDisplayLabel('config.kafka.mock') ?? 'config.kafka.mock'} path="config.kafka.mock" checked={Boolean(kafka.mock)} onChange={value => set('mock', value || undefined)} />
             </div>
             {kafka.properties && Object.keys(kafka.properties).length > 0 && (
-              <div className="parameter-empty-state" role="status" data-catalog-path="config.kafka.properties" data-testid="kafka-preserved-properties">
-                <strong>Preserved client properties</strong> ({Object.keys(kafka.properties).join(', ')}) are not executable: validation rejects them. Move each one to its typed setting above, then remove them.
-                <button type="button" className="btn btn-sm btn-ghost" onClick={() => set('properties', undefined)}>Remove preserved properties</button>
+              <div className="parameter-empty-state" data-catalog-path="config.kafka.properties" data-testid="kafka-preserved-properties">
+                {/* The status announces the notice; its action stays outside it. */}
+                <span role="status"><strong>Preserved client properties</strong> ({Object.keys(kafka.properties).join(', ')}) are not executable: validation rejects them. Move each one to its typed setting above, then remove them.</span>
+                {' '}<button type="button" className="btn btn-sm btn-ghost" onClick={() => set('properties', undefined)}>Remove preserved properties</button>
               </div>
             )}
           </CanonicalSubGroup>

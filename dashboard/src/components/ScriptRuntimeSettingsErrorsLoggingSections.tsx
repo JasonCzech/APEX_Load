@@ -71,7 +71,7 @@ export function ErrorHandlingRuntimeSection({ script, sectionIsActive, onSelectS
     : null
   return (
     <div className={`settings-section ${runtimeSectionIsActive('errors') ? 'open' : ''}`}>
-      <button className="section-toggle" onClick={() => selectRuntimeSettingsSection('errors')}>
+      <button className="section-toggle" aria-expanded={runtimeSectionIsActive('errors')} onClick={() => selectRuntimeSettingsSection('errors')}>
         <RuntimeSectionIcon section="errors" />
         <span className="section-label">Error handling</span>
         <span className="section-summary">
@@ -81,7 +81,7 @@ export function ErrorHandlingRuntimeSection({ script, sectionIsActive, onSelectS
               ? 'Continue on error'
               : 'Stop on error'}
         </span>
-        <span className="chevron">{runtimeSectionIsActive('errors') ? '▾' : '▸'}</span>
+        <span className="chevron" aria-hidden="true">{runtimeSectionIsActive('errors') ? '▾' : '▸'}</span>
       </button>
       {runtimeSectionIsActive('errors') && (
         <div className="section-body">
@@ -342,11 +342,11 @@ export function LoggingRuntimeSection({ script, sectionIsActive, onSelectSection
   const updateField = onUpdateField
   return (
     <div className={`settings-section ${runtimeSectionIsActive('log') ? 'open' : ''}`}>
-      <button className="section-toggle" onClick={() => selectRuntimeSettingsSection('log')}>
+      <button className="section-toggle" aria-expanded={runtimeSectionIsActive('log')} onClick={() => selectRuntimeSettingsSection('log')}>
         <RuntimeSectionIcon section="log" />
         <span className="section-label">Logging</span>
         <span className="section-summary">{script.config.log?.level || 'standard'}</span>
-        <span className="chevron">{runtimeSectionIsActive('log') ? '▾' : '▸'}</span>
+        <span className="chevron" aria-hidden="true">{runtimeSectionIsActive('log') ? '▾' : '▸'}</span>
       </button>
       {runtimeSectionIsActive('log') && (
         <div className="section-body">

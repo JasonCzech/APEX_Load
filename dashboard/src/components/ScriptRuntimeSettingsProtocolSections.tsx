@@ -88,7 +88,7 @@ export function SoapRuntimeSection({ script, sectionIsActive, onSelectSection, o
 
   return (
     <div className={`settings-section ${runtimeSectionIsActive('soap') ? 'open' : ''}`}>
-      <button className="section-toggle" onClick={() => selectRuntimeSettingsSection('soap')}>
+      <button className="section-toggle" aria-expanded={runtimeSectionIsActive('soap')} onClick={() => selectRuntimeSettingsSection('soap')}>
         <RuntimeSectionIcon section="soap" />
         <span className="section-label">SOAP settings</span>
         <span className="section-summary">
@@ -96,7 +96,7 @@ export function SoapRuntimeSection({ script, sectionIsActive, onSelectSection, o
             ? 'WS-Security configured'
             : script.config.soap?.version || '1.1'}
         </span>
-        <span className="chevron">{runtimeSectionIsActive('soap') ? '▾' : '▸'}</span>
+        <span className="chevron" aria-hidden="true">{runtimeSectionIsActive('soap') ? '▾' : '▸'}</span>
       </button>
       {runtimeSectionIsActive('soap') && (
         <div className="section-body">
@@ -271,11 +271,11 @@ export function JavaHTTPRuntimeSection({ script, sectionIsActive, onSelectSectio
 
   return (
     <div className={`settings-section ${runtimeSectionIsActive('java_http') ? 'open' : ''}`}>
-      <button className="section-toggle" onClick={() => selectRuntimeSettingsSection('java_http')}>
+      <button className="section-toggle" aria-expanded={runtimeSectionIsActive('java_http')} onClick={() => selectRuntimeSettingsSection('java_http')}>
         <RuntimeSectionIcon section="java_http" />
         <span className="section-label">Java over HTTP settings</span>
         <span className="section-summary">{`${javaHTTP?.codec || 'java_serialized_object_base64'} · ${javaHTTP?.helper_mode || 'embedded'}`}</span>
-        <span className="chevron">{runtimeSectionIsActive('java_http') ? '▾' : '▸'}</span>
+        <span className="chevron" aria-hidden="true">{runtimeSectionIsActive('java_http') ? '▾' : '▸'}</span>
       </button>
       {runtimeSectionIsActive('java_http') && (
         <div className="section-body">
@@ -350,13 +350,13 @@ export function JmsRuntimeSection({ script, sectionIsActive, onSelectSection, on
   }
   return (
     <div className={`settings-section ${sectionIsActive('jms') ? 'open' : ''}`}>
-      <button className="section-toggle" onClick={() => onSelectSection('jms')}>
+      <button className="section-toggle" aria-expanded={sectionIsActive('jms')} onClick={() => onSelectSection('jms')}>
         <RuntimeSectionIcon section="jms" />
         <span className="section-label">{formatScriptProtocolLabel(script.protocol)}</span>
         <span className="section-summary">
           {script.config.jms?.mock ? 'Mock broker' : script.config.jms?.broker_url ? 'Broker configured' : 'Not configured'}
         </span>
-        <span className="chevron">{sectionIsActive('jms') ? '▾' : '▸'}</span>
+        <span className="chevron" aria-hidden="true">{sectionIsActive('jms') ? '▾' : '▸'}</span>
       </button>
       {sectionIsActive('jms') && (
         <div className="section-body">
@@ -468,7 +468,7 @@ export function WebRuntimeCompatibilitySection({ script, sectionIsActive, onSele
 
   return (
     <div className={`settings-section ${runtimeSectionIsActive('web_runtime') ? 'open' : ''}`}>
-      <button className="section-toggle" onClick={() => selectRuntimeSettingsSection('web_runtime')}>
+      <button className="section-toggle" aria-expanded={runtimeSectionIsActive('web_runtime')} onClick={() => selectRuntimeSettingsSection('web_runtime')}>
         <RuntimeSectionIcon section="web_runtime" />
         <span className="section-label">Web HTTP/HTML compatibility</span>
         <span className="section-summary">
@@ -478,7 +478,7 @@ export function WebRuntimeCompatibilitySection({ script, sectionIsActive, onSele
             ? `${script.config.web_runtime.content_checks.length} content checks`
             : effectiveNetworkSimulationMode(script.config.web_runtime?.network_simulation) || 'Compatibility settings'}
         </span>
-        <span className="chevron">{runtimeSectionIsActive('web_runtime') ? '▾' : '▸'}</span>
+        <span className="chevron" aria-hidden="true">{runtimeSectionIsActive('web_runtime') ? '▾' : '▸'}</span>
       </button>
       {runtimeSectionIsActive('web_runtime') && (
         <div className="section-body">
@@ -820,7 +820,7 @@ export function ImportedSourceRuntimeSection({
 
   return (
     <div className={`settings-section ${runtimeSectionIsActive('imported_source') ? 'open' : ''}`}>
-      <button className="section-toggle" onClick={() => selectRuntimeSettingsSection('imported_source')}>
+      <button className="section-toggle" aria-expanded={runtimeSectionIsActive('imported_source')} onClick={() => selectRuntimeSettingsSection('imported_source')}>
         <RuntimeSectionIcon section="imported_source" />
         <span className="section-label">Imported source runtime settings</span>
         <span className="section-summary">
@@ -828,7 +828,7 @@ export function ImportedSourceRuntimeSection({
             ? `${importedDispositionSummary.mapped} mapped · ${importedDispositionSummary.compatibility} compatibility-only · ${importedDispositionSummary.nonApplicable} not applicable${importedDispositionSummary.unclassified > 0 ? ` · ${importedDispositionSummary.unclassified} unclassified` : ''}`
             : 'Preserved source files'}
         </span>
-        <span className="chevron">{runtimeSectionIsActive('imported_source') ? '▾' : '▸'}</span>
+        <span className="chevron" aria-hidden="true">{runtimeSectionIsActive('imported_source') ? '▾' : '▸'}</span>
       </button>
       {runtimeSectionIsActive('imported_source') && (
         <div className="section-body">

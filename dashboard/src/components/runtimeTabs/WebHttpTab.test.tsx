@@ -35,6 +35,13 @@ function findButton(text: string): HTMLButtonElement {
   return btn as HTMLButtonElement
 }
 
+function fieldControl<T extends HTMLElement>(label: string, selector: string): T {
+  const owner = Array.from(container.querySelectorAll('label')).find(item => item.querySelector('span')?.textContent === label)
+  const control = owner?.querySelector<T>(selector)
+  if (!control) throw new Error(`control not found: ${label}`)
+  return control
+}
+
 function setTextarea(el: HTMLTextAreaElement, value: string) {
   const setter = Object.getOwnPropertyDescriptor(window.HTMLTextAreaElement.prototype, 'value')!.set!
   setter.call(el, value)
@@ -45,9 +52,7 @@ describe('WebHttpTab', () => {
   it('parses additional attributes into a key→value map', () => {
     const setWeb = vi.fn()
     render(undefined, setWeb)
-    const textarea = Array.from(container.querySelectorAll('textarea')).find(
-      t => (t as HTMLTextAreaElement).placeholder.includes('key=value'),
-    ) as HTMLTextAreaElement
+    const textarea = fieldControl<HTMLTextAreaElement>('Additional attributes', 'textarea')
     expect(textarea).toBeTruthy()
     act(() => setTextarea(textarea, 'env=prod\nregion=us'))
     expect(setWeb).toHaveBeenCalledWith(expect.objectContaining({ additional_attributes: { env: 'prod', region: 'us' } }))
@@ -228,9 +233,7 @@ describe('WebHttpTab', () => {
   it('collapses to undefined when the last field is cleared', () => {
     const setWeb = vi.fn()
     render({ source_ips: ['10.0.0.1'] }, setWeb)
-    const sourceInput = Array.from(container.querySelectorAll('input[type="text"]')).find(
-      i => (i as HTMLInputElement).placeholder.includes('10.0.0.1'),
-    ) as HTMLInputElement
+    const sourceInput = fieldControl<HTMLInputElement>('Source IPs', 'input')
     const setter = Object.getOwnPropertyDescriptor(window.HTMLInputElement.prototype, 'value')!.set!
     setter.call(sourceInput, '')
     act(() => sourceInput.dispatchEvent(new Event('input', { bubbles: true })))
@@ -251,9 +254,7 @@ describe('WebHttpTab', () => {
 
   it('retains source-IP validation in the shared runtime editor', () => {
     render({ source_ips: ['999.10.10.10'] }, vi.fn())
-    const sourceInput = Array.from(container.querySelectorAll('input[type="text"]')).find(
-      input => (input as HTMLInputElement).placeholder.includes('10.0.0.1'),
-    ) as HTMLInputElement
+    const sourceInput = fieldControl<HTMLInputElement>('Source IPs', 'input')
     expect(sourceInput.getAttribute('aria-invalid')).toBe('true')
     expect(container.textContent).toContain('Enter valid IPv4 or IPv6 addresses.')
   })
@@ -311,4 +312,39 @@ describe('WebHttpTab enum vocabulary', () => {
     expect(options).toContain('Inherit (Fixed bitrate)')
     expect(options.filter(text => text === 'Inherit' || /Inherit \([a-z0-9]+_[a-z_]+\)/.test(text))).toEqual([])
   })
+
+  it('keeps each inherited list note outside the label of its field, worded for how that field is edited', () => {
+    act(() => {
+      root.render(
+        <WebHttpTab
+          web={undefined}
+          inheritedWeb={{ source_ips: ['10.1.1.1'], download_filters: { hosts: ['cdn.example.test'] }, additional_attributes: { a: '1' }, content_checks: [{ text: 'ok' }] }}
+          setWeb={vi.fn()}
+        />,
+      )
+    })
+    for (const testId of ['web-source-ips-inherited', 'web-filter-hosts-inherited', 'web-additional-attributes-inherited', 'web-content-checks-inherited']) {
+      const note = container.querySelector(`[data-testid="${testId}"]`)
+      expect(note, testId).not.toBeNull()
+      expect(note!.closest('label'), testId).toBeNull()
+    }
+    // A label wraps only its own field: no buttons or lists inside it.
+    expect(Array.from(container.querySelectorAll('label')).filter(label => label.querySelector('button, ul'))).toEqual([])
+    // A typed field starts empty; a list edited with Add starts from the inherited entries.
+    const sourceNote = container.querySelector('[data-testid="web-source-ips-inherited"] p')?.textContent
+    expect(sourceNote).toBe('Inherited source IPs (1). What you type here replaces the inherited source IPs for this layer. To keep them, use Edit inherited source IPs here first.')
+    expect(sourceNote).not.toContain('copied in first')
+    expect(container.querySelector('[data-testid="web-content-checks-inherited"] p')?.textContent).toBe('Inherited content checks (1). Adding here replaces the inherited content checks for this layer; the first Add starts from the inherited entries, so you can keep them.')
+  })
+
+  it('shows Inherit placeholders on the list fields and keeps the examples in hints', () => {
+    act(() => {
+      root.render(<WebHttpTab web={undefined} inheritedWeb={{ source_ips: ['10.1.1.1'] }} setWeb={vi.fn()} />)
+    })
+    expect(fieldControl<HTMLInputElement>('Source IPs', 'input').placeholder).toBe('Inherit (10.1.1.1)')
+    expect(fieldControl<HTMLInputElement>('Filter hosts', 'input').placeholder).toBe('Inherit (not set)')
+    expect(fieldControl<HTMLTextAreaElement>('Additional attributes', 'textarea').placeholder).toBe('Inherit (not set)')
+    expect(container.textContent).toContain('for example cdn.example.com, static.example.com')
+  })
 })
+

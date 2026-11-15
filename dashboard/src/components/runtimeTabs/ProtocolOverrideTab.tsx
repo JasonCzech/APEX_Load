@@ -368,11 +368,11 @@ export function renderProtocolOverrideFields({ section, effectiveAt, inheritedAt
             <ListOverrideTextarea
               label={label}
               listed={listed}
-              placeholder={listed !== undefined && listed.length === 0 ? 'No entries (overrides inherited)' : below.length > 0 ? below.join('\n') : 'Inherit (not set; one per line)'}
+              placeholder={listed !== undefined && listed.length === 0 ? 'No entries (overrides inherited)' : below.length > 0 ? inh(below.join(', ')) : 'Inherit (not set; one per line)'}
               onList={next => setOrReset(path, next.length === 0 ? undefined : next)}
             />
             {clearable && listed === undefined && below.length > 0 && (
-              <button type="button" className="link-button runtime-override-secret-clear" onClick={() => setPath(path, [])}>
+              <button type="button" className="link-button runtime-override-secret-clear" aria-label={`Override ${label} with no entries`} onClick={() => setPath(path, [])}>
                 Override with no entries
               </button>
             )}
@@ -430,7 +430,10 @@ export function renderProtocolOverrideFields({ section, effectiveAt, inheritedAt
           {!groupId && <h5>{runtimeConfigGroupLabel(group.id)}</h5>}
           {group.subgroups.map(subgroup => (
             <section key={subgroup.name || 'fields'}>
-              {subgroup.name && <h6 className="runtime-protocol-override-subheading">{subgroup.name}</h6>}
+              {/* One level below the sub-section heading above it: the canonical group heading when the tab shows several groups, else the protocol's panel heading. */}
+              {subgroup.name && (groupId
+                ? <h5 className="runtime-protocol-override-subheading">{subgroup.name}</h5>
+                : <h6 className="runtime-protocol-override-subheading">{subgroup.name}</h6>)}
               <div className="scenario-browser-grid">
                 {subgroup.specs.map(spec => {
                   const owns = spec.kind === 'map' || spec.kind === 'capabilities'

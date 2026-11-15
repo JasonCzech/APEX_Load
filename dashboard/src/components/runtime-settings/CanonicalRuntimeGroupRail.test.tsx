@@ -122,4 +122,28 @@ describe('CanonicalRuntimeGroupRail', () => {
     const legend = Array.from(container.querySelectorAll('[data-testid="runtime-settings-provenance-legend"] li')).map(item => item.textContent)
     expect(legend).toEqual(['Entry override', 'Scenario default', 'Script value', 'Engine default'])
   })
+
+  it('keeps the header to one line above one row of pills: chips, folded description with the legend, and search', async () => {
+    act(() => root.render(<CanonicalRuntimeGroupRail mode="debug" protocol="http" currentGroupId="target_identity" onSelectGroup={() => {}} />))
+    const header = container.querySelector('.runtime-canonical-header')!
+    expect(Array.from(header.children).map(child => child.className.split(' ')[0])).toEqual([
+      'runtime-canonical-header-meta',
+      'runtime-canonical-group-search',
+      'runtime-canonical-groups-rail',
+    ])
+    // The value-source legend folds with the group description instead of taking its own row.
+    const about = container.querySelector<HTMLDetailsElement>('details[data-testid="runtime-editor-active-group-summary"]')!
+    expect(about.open).toBe(false)
+    expect(about.querySelector('[data-testid="runtime-settings-provenance-legend"]')).toBeTruthy()
+    // At tablet width the pills scroll sideways in one row rather than wrapping to two.
+    // @ts-expect-error Vitest runs in Node, but the dashboard app tsconfig intentionally omits Node types.
+    const { readFileSync } = await import('node:fs')
+    const cwd = (globalThis as typeof globalThis & { process: { cwd: () => string } }).process.cwd()
+    const css = readFileSync(`${cwd}/src/components/runtime-settings/CanonicalRuntimeGroupRail.css`, 'utf8') as string
+    const tablet = /@media \(max-width: (\d+)px\)\s*\{([\s\S]*?)\n\}/.exec(css)
+    expect(Number(tablet?.[1])).toBeGreaterThanOrEqual(1024)
+    expect(tablet?.[2]).toMatch(/\.runtime-canonical-groups-rail\s*\{[^}]*flex-wrap:\s*nowrap;[^}]*overflow-x:\s*auto;/)
+    expect(tablet?.[2]).toMatch(/\.runtime-canonical-group-pill\s*\{[^}]*white-space:\s*nowrap;/)
+  })
 })
+

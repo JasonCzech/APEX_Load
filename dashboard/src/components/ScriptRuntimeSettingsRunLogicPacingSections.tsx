@@ -61,11 +61,11 @@ export function PacingRuntimeSection({ script, sectionIsActive, onSelectSection,
   }
   return (
     <div className={`settings-section ${runtimeSectionIsActive('pacing') ? 'open' : ''}`}>
-      <button className="section-toggle" onClick={() => selectRuntimeSettingsSection('pacing')}>
+      <button className="section-toggle" aria-expanded={runtimeSectionIsActive('pacing')} onClick={() => selectRuntimeSettingsSection('pacing')}>
         <RuntimeSectionIcon section="pacing" />
         <span className="section-label">Iteration pacing</span>
         <span className="section-summary">{formatPacingTiming(script.config.pacing) || 'None'}</span>
-        <span className="chevron">{runtimeSectionIsActive('pacing') ? '▾' : '▸'}</span>
+        <span className="chevron" aria-hidden="true">{runtimeSectionIsActive('pacing') ? '▾' : '▸'}</span>
       </button>
       {runtimeSectionIsActive('pacing') && (
         <div className="section-body">
@@ -426,13 +426,13 @@ export function RunLogicRuntimeSection({ script, sectionIsActive, onSelectSectio
   const pacingIsOpenWorkload = isOpenWorkloadModel(script.config)
   return (
     <div className={`settings-section ${runtimeSectionIsActive('runlogic') ? 'open' : ''}`}>
-      <button className="section-toggle" onClick={() => selectRuntimeSettingsSection('runlogic')}>
+      <button className="section-toggle" aria-expanded={runtimeSectionIsActive('runlogic')} onClick={() => selectRuntimeSettingsSection('runlogic')}>
         <RuntimeSectionIcon section="runlogic" />
         <span className="section-label">Run logic</span>
         <span className="section-summary">
           {['iterations', 'global_iterations', 'max_transactions'].filter(field => Number(script.config.run_logic?.[field as keyof NonNullable<ScriptConfig['run_logic']>]) > 0).length} active count limits
         </span>
-        <span className="chevron">{runtimeSectionIsActive('runlogic') ? '▾' : '▸'}</span>
+        <span className="chevron" aria-hidden="true">{runtimeSectionIsActive('runlogic') ? '▾' : '▸'}</span>
       </button>
       {runtimeSectionIsActive('runlogic') && (
         <div className="section-body">

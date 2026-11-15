@@ -390,7 +390,10 @@ describe('DebugSessionOverridesPanel', () => {
   })
 
   it('describes each group by the settings the session can override and searches that description', async () => {
-    const summary = () => container.querySelector('[data-testid="runtime-editor-active-group-summary"]')?.textContent ?? ''
+    // The group's label and description (the folded header also holds the value-source legend).
+    const summary = () => ['summary', '.runtime-canonical-group-description']
+      .map(selector => container.querySelector(`[data-testid="runtime-editor-active-group-summary"] ${selector}`)?.textContent ?? '')
+      .join(' ')
     await render(<Harness />)
     await selectGroup('transport_connections')
     // The full group description lists QUIC and other settings the debugger never offers.

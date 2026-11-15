@@ -47,6 +47,9 @@
 .runtime-canonical-provenance-legend .repository-status-pill {
   padding: 1px 6px;
 }
+.runtime-canonical-group-about .runtime-canonical-provenance-legend {
+  margin-top: 6px;
+}
 .runtime-canonical-group-about {
   min-width: 0;
 }
@@ -112,4 +115,20 @@
 .runtime-canonical-group-index {
   color: var(--text-muted);
   font-variant-numeric: tabular-nums;
+}
+
+/* At tablet width the pills keep to one row that scrolls sideways, instead of
+   wrapping to two rows above the group's first field. */
+@media (max-width: 1180px) {
+  .runtime-canonical-groups-rail {
+    flex-wrap: nowrap;
+    overflow-x: auto;
+    overscroll-behavior-x: contain;
+    scrollbar-width: thin;
+    padding-bottom: 2px;
+  }
+  .runtime-canonical-group-pill {
+    flex: 0 0 auto;
+    white-space: nowrap;
+  }
 }

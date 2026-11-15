@@ -180,7 +180,7 @@ export function PacingOverrideTab({ ctx, effective, inherited, openWorkload, use
         {(pacingType === 'tps' || (!pacingType && effectivePacingType === 'tps')) && field('pacing.tps', catalogLabel('pacing.tps'), (
           <label>
             <span>{catalogLabel('pacing.tps')}</span>
-            <input className="settings-input" type="number" min={0} value={draft.pacing?.tps ?? ''} onChange={event => patchPacing({ tps: event.target.value === '' ? undefined : Number(event.target.value) })} placeholder={inh(inheritedPacing.tps, '0')} />
+            <input className="settings-input" type="number" min={0} value={draft.pacing?.tps ?? ''} onChange={event => patchPacing({ tps: event.target.value === '' ? undefined : Number(event.target.value) })} placeholder={inh(inheritedPacing.tps, 'Inherit (0)')} />
           </label>
         ))}
       </div>

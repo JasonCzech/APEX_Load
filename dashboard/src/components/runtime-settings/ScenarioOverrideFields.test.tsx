@@ -4,7 +4,10 @@ import { act, useState, type ReactNode } from 'react'
 import { createRoot, type Root } from 'react-dom/client'
 import { afterEach, beforeEach, describe, expect, it, vi } from 'vitest'
 
+import MapOverrideEditor from '../runtimeTabs/MapOverrideEditor'
+import SecretNameOverrideInput from '../runtimeTabs/SecretNameOverrideInput'
 import {
+  ClearableTextOverrideInput,
   MaskedTextOverrideInput,
   RuntimeOverrideField,
   RuntimeOverridePanelList,
@@ -190,3 +193,79 @@ describe('formatOverrideValue', () => {
     expect(formatOverrideEntryValue('http.page_timeout_ms', 30000)).toBe('30000')
   })
 })
+
+async function readStylesheet(relativePath: string): Promise<string> {
+  // @ts-expect-error Vitest runs in Node, but the dashboard app tsconfig intentionally omits Node types.
+  const { readFileSync } = await import('node:fs')
+  const cwd = (globalThis as typeof globalThis & { process: { cwd: () => string } }).process.cwd()
+  return readFileSync(`${cwd}/src/components/${relativePath}`, 'utf8') as string
+}
+
+describe('per-field override actions', () => {
+  it('name the field they act on, so repeated actions are told apart outside the reading order', () => {
+    const map = (path: string, label: string) => (
+      <MapOverrideEditor
+        spec={{ path, label, kind: 'map' }}
+        effective={{ trace: 'on' }}
+        inherited={{ trace: 'on' }}
+        overridden={() => true}
+        setPath={() => {}}
+        resetPath={() => {}}
+      />
+    )
+    render(
+      <>
+        <SecretOverrideInput label="SASL password" value={REDACTED_SECRET} inheritsValue={false} onChange={() => {}} />
+        <SecretOverrideInput label="OAuth client secret" value={REDACTED_SECRET} inheritsValue={false} onChange={() => {}} />
+        <SecretOverrideInput label="Truststore password" value={undefined} inheritsValue onChange={() => {}} />
+        <ClearableTextOverrideInput label="Transactional ID" value={undefined} inheritsValue onChange={() => {}} />
+        <ClearableTextOverrideInput label="Client ID" value={undefined} inheritsValue onChange={() => {}} />
+        <MaskedTextOverrideInput label="SASL username" value={undefined} inheritsValue onChange={() => {}} />
+        <SecretNameOverrideInput label="SASL password secret name" value={undefined} inheritPlaceholder="Inherit (set)" inheritsValue onChange={() => {}} />
+        {map('grpc.metadata', 'Metadata')}
+        {map('kafka.headers', 'Record headers')}
+      </>,
+    )
+    const names = Array.from(container.querySelectorAll('button')).map(button => button.getAttribute('aria-label') ?? button.textContent ?? '')
+    expect(names).toEqual([
+      'Clear stored SASL password',
+      'Clear stored OAuth client secret',
+      'Override Truststore password with no value',
+      'Override Transactional ID with no value',
+      'Override Client ID with no value',
+      'Override SASL username with no value',
+      'Override SASL password secret name with no value',
+      'Reset Metadata trace to inherited',
+      'Remove Metadata trace',
+      'Add Metadata entry',
+      'Reset Record headers trace to inherited',
+      'Remove Record headers trace',
+      'Add Record headers entry',
+    ])
+    // The visible text stays short.
+    expect(Array.from(container.querySelectorAll('button')).filter(button => button.textContent === 'Add entry')).toHaveLength(2)
+  })
+
+  it('are at least 24 px tall, 44 px on touch screens, without padding the global inline link', async () => {
+    const overrideFieldsCss = await readStylesheet('runtime-settings/ScenarioOverrideFields.css')
+    // Every declaration the stylesheet gives a selector, across its rules.
+    const rule = (selector: string, css: string) => Array.from(css.replace(/\/\*[\s\S]*?\*\//g, '').matchAll(/([^{}]+)\{([^{}]*)\}/g))
+      .filter(match => match[1].split(',').map(part => part.trim()).includes(selector))
+      .map(match => match[2])
+      .join('')
+    const coarse = /@media \(pointer: coarse\)\s*\{([\s\S]*?\})\s*\}/.exec(overrideFieldsCss)?.[1] ?? ''
+    for (const selector of ['.runtime-override-reset', '.runtime-override-secret-clear', '.runtime-override-summary .link-button']) {
+      const fine = overrideFieldsCss.replace(/@media \(pointer: coarse\)\s*\{[\s\S]*?\}\s*\}/, '')
+      expect(rule(selector, fine), selector).toMatch(/min-height:\s*24px/)
+      expect(rule(selector, fine), selector).toMatch(/align-self:\s*flex-start/)
+      expect(rule(selector, coarse), selector).toMatch(/min-height:\s*44px/)
+    }
+    expect(rule('.link-button', overrideFieldsCss)).toBe('')
+    // The map rows' Reset to inherited uses the same sized class.
+    render(
+      <MapOverrideEditor spec={{ path: 'grpc.metadata', label: 'Metadata', kind: 'map' }} effective={{}} inherited={{ trace: 'on' }} overridden={() => true} setPath={() => {}} resetPath={() => {}} />,
+    )
+    expect(container.querySelector('[aria-label="Reset Metadata trace to inherited"]')?.classList.contains('runtime-override-reset')).toBe(true)
+  })
+})
+

@@ -46,6 +46,14 @@ describe('HttpTransportRuntimeSection', () => {
     expect(container.querySelector('#http-transport-panel-browser')).toBeTruthy()
   })
 
+  it('keeps the persistent HTTP summary out of the live regions, so field edits do not re-announce it', () => {
+    mount(script('http'), ['request_defaults'])
+    const summary = container.querySelector('.http-settings-persistent-summary')
+    expect(summary?.textContent).toContain('Effective HTTP settings')
+    expect(summary?.getAttribute('role')).toBeNull()
+    expect(summary?.closest('[role="status"], [aria-live]')).toBeNull()
+  })
+
   it('shows the panels a group asks for as headed sub-sections, with no tab row', () => {
     mount(script('http'), ['tls', 'proxy', 'authentication'])
     expect(container.querySelector('[role="tab"]')).toBeNull()

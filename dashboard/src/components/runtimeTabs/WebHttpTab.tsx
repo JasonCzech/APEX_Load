@@ -59,13 +59,15 @@ export interface WebHttpTabProps {
  * the inherited one whole. These helpers show what is inherited and what an
  * edit replaces, so adding one entry never silently drops the inherited ones.
  */
-function InheritedUnitNote({ testId, inheritedCount, noun, listed, ownCount, entries, onCopy, onReset }: {
+function InheritedUnitNote({ testId, inheritedCount, noun, listed, ownCount, entries, addStartsFromInherited, onCopy, onReset }: {
   testId: string
   inheritedCount: number
   noun: string
   listed: boolean
   ownCount: number
   entries?: ReactNode[]
+  /** A list edited with an Add button: the first Add starts from the inherited entries. A typed field starts empty. */
+  addStartsFromInherited?: boolean
   onCopy?: () => void
   onReset: () => void
 }) {
@@ -74,7 +76,9 @@ function InheritedUnitNote({ testId, inheritedCount, noun, listed, ownCount, ent
     return (
       <div className="runtime-inherited-unit" data-testid={`${testId}-inherited`}>
         <p className="form-hint">
-          Inherited {noun} ({inheritedCount}). Editing here replaces the inherited {noun} for this layer; the inherited entries are copied in first so you can keep them.
+          Inherited {noun} ({inheritedCount}). {addStartsFromInherited
+            ? `Adding here replaces the inherited ${noun} for this layer; the first Add starts from the inherited entries, so you can keep them.`
+            : `What you type here replaces the inherited ${noun} for this layer.${onCopy ? ` To keep them, use Edit inherited ${noun} here first.` : ''}`}
         </p>
         {entries && entries.length > 0 && (
           <ul className="runtime-inherited-unit-list" aria-label={`Inherited ${noun}`}>
@@ -188,20 +192,24 @@ export default function WebHttpTab({ web, inheritedWeb, setWeb, overridden, rese
   return (
     <>
       <div className="scenario-browser-grid">
-        <label>
-          <span>Source IPs</span>
-          <input
-            className="settings-input"
-            type="text"
-            value={formatList(web?.source_ips)}
-            aria-invalid={hasInvalidSourceIp}
-            onChange={event => {
-              const ips = parseList(event.target.value)
-              patchWeb({ source_ips: ips.length ? ips : undefined })
-            }}
-            placeholder={!sourceIpsListed && inheritedSourceIps.length ? formatList(inheritedSourceIps) : '10.0.0.1, 10.0.0.2'}
-          />
-          {hasInvalidSourceIp && <small className="settings-field-error" role="alert">Enter valid IPv4 or IPv6 addresses.</small>}
+        {/* Each unit's inherited note holds a list and buttons, so it sits beside the field's label, not inside it. */}
+        <div className="runtime-inherited-unit-field">
+          <label>
+            <span>Source IPs</span>
+            <input
+              className="settings-input"
+              type="text"
+              value={formatList(web?.source_ips)}
+              aria-invalid={hasInvalidSourceIp}
+              onChange={event => {
+                const ips = parseList(event.target.value)
+                patchWeb({ source_ips: ips.length ? ips : undefined })
+              }}
+              placeholder={sourceIpsListed ? undefined : inh(formatList(inheritedSourceIps))}
+            />
+            <small className="form-hint">Comma-separated IPv4 or IPv6 addresses, for example 10.0.0.1, 10.0.0.2.</small>
+            {hasInvalidSourceIp && <small className="settings-field-error" role="alert">Enter valid IPv4 or IPv6 addresses.</small>}
+          </label>
           <InheritedUnitNote
             testId="web-source-ips"
             noun="source IPs"
@@ -211,19 +219,22 @@ export default function WebHttpTab({ web, inheritedWeb, setWeb, overridden, rese
             onCopy={() => patchWeb({ source_ips: [...inheritedSourceIps] })}
             onReset={reset('source_ips', () => patchWeb({ source_ips: undefined }))}
           />
-        </label>
-        <label>
-          <span>Additional attributes</span>
-          <textarea
-            className="settings-input"
-            rows={3}
-            value={formatKeyValues(web?.additional_attributes)}
-            onChange={event => {
-              const map = parseKeyValues(event.target.value)
-              patchWeb({ additional_attributes: Object.keys(map).length ? map : undefined })
-            }}
-            placeholder={!attributesListed && Object.keys(inheritedAttributes).length ? formatKeyValues(inheritedAttributes) : 'key=value\none per line'}
-          />
+        </div>
+        <div className="runtime-inherited-unit-field">
+          <label>
+            <span>Additional attributes</span>
+            <textarea
+              className="settings-input"
+              rows={3}
+              value={formatKeyValues(web?.additional_attributes)}
+              onChange={event => {
+                const map = parseKeyValues(event.target.value)
+                patchWeb({ additional_attributes: Object.keys(map).length ? map : undefined })
+              }}
+              placeholder={attributesListed ? undefined : inh(formatKeyValues(inheritedAttributes))}
+            />
+            <small className="form-hint">One key=value per line.</small>
+          </label>
           <InheritedUnitNote
             testId="web-additional-attributes"
             noun="additional attributes"
@@ -233,7 +244,7 @@ export default function WebHttpTab({ web, inheritedWeb, setWeb, overridden, rese
             onCopy={() => patchWeb({ additional_attributes: { ...inheritedAttributes } })}
             onReset={reset('additional_attributes', () => patchWeb({ additional_attributes: undefined }))}
           />
-        </label>
+        </div>
       </div>
 
       <div className="scenario-assignment-header">
@@ -251,18 +262,21 @@ export default function WebHttpTab({ web, inheritedWeb, setWeb, overridden, rese
             {DOWNLOAD_FILTER_MODE_OPTIONS.map(option => <option key={option.value} value={option.value}>{option.label}</option>)}
           </select>
         </label>
-        <label>
-          <span>Filter hosts</span>
-          <input
-            className="settings-input"
-            type="text"
-            value={formatList(web?.download_filters?.hosts)}
-            onChange={event => {
-              const hosts = parseList(event.target.value)
-              patchWeb({ download_filters: { ...web?.download_filters, hosts: hosts.length ? hosts : undefined } })
-            }}
-            placeholder={!hostsListed && inheritedHosts.length ? formatList(inheritedHosts) : 'cdn.example.com, static.example.com'}
-          />
+        <div className="runtime-inherited-unit-field">
+          <label>
+            <span>Filter hosts</span>
+            <input
+              className="settings-input"
+              type="text"
+              value={formatList(web?.download_filters?.hosts)}
+              onChange={event => {
+                const hosts = parseList(event.target.value)
+                patchWeb({ download_filters: { ...web?.download_filters, hosts: hosts.length ? hosts : undefined } })
+              }}
+              placeholder={hostsListed ? undefined : inh(formatList(inheritedHosts))}
+            />
+            <small className="form-hint">Comma-separated, for example cdn.example.com, static.example.com.</small>
+          </label>
           <InheritedUnitNote
             testId="web-filter-hosts"
             noun="filter hosts"
@@ -272,7 +286,7 @@ export default function WebHttpTab({ web, inheritedWeb, setWeb, overridden, rese
             onCopy={() => patchWeb({ download_filters: { ...web?.download_filters, hosts: [...inheritedHosts] } })}
             onReset={reset('download_filters.hosts', () => patchWeb({ download_filters: { ...web?.download_filters, hosts: undefined } }))}
           />
-        </label>
+        </div>
       </div>
 
       <div className="scenario-assignment-header">
@@ -329,6 +343,7 @@ export default function WebHttpTab({ web, inheritedWeb, setWeb, overridden, rese
       </div>
       <InheritedUnitNote
         testId="web-content-checks"
+        addStartsFromInherited
         noun="content checks"
         inheritedCount={inheritedChecks.length}
         listed={checksListed}
@@ -368,6 +383,7 @@ export default function WebHttpTab({ web, inheritedWeb, setWeb, overridden, rese
       </div>
       <InheritedUnitNote
         testId="web-network-profiles"
+        addStartsFromInherited
         noun="network profiles"
         inheritedCount={inheritedProfiles.length}
         listed={profilesListed}
@@ -389,6 +405,7 @@ export default function WebHttpTab({ web, inheritedWeb, setWeb, overridden, rese
       </div>
       <InheritedUnitNote
         testId="web-transform-chain"
+        addStartsFromInherited
         noun="transforms"
         inheritedCount={inheritedChain.length}
         listed={chainListed}

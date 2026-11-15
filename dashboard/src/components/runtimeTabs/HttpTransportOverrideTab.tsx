@@ -356,6 +356,8 @@ export default function HttpTransportOverrideTab({ ctx, subTabs, protocol, scrip
               {field('http.auth.hosts', catalogLabel('http.auth.hosts'), (
                 <AuthHostsField
                   hosts={effectiveHttp.auth?.hosts}
+                  // The field shows the effective hosts, so an empty one inherits none: credentials go to every host.
+                  inheritPlaceholder="Inherit (every host)"
                   // Clearing the list over inherited hosts sends credentials to every host.
                   onChange={hosts => (hosts === undefined && !(inheritedHttp.auth?.hosts?.length) ? resetPaths('http.auth.hosts') : patchAuth({ hosts: hosts ?? [] }))}
                 />
@@ -473,7 +475,7 @@ export default function HttpTransportOverrideTab({ ctx, subTabs, protocol, scrip
           </section>
         )}
         {httpSummaryShown && (
-          <div className="http-settings-persistent-summary" role="status">
+          <div className="http-settings-persistent-summary">
             <strong>Effective HTTP settings</strong>
             <span>{formatHTTPSettingsSummary(
               httpSettingsValue,

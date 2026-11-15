@@ -4,7 +4,7 @@ import { type ScenarioRuntimeSettingsDraft } from '../../types'
 import { type SOAPConfig } from '../../types/scripts'
 import { runtimeConfigFieldDisplayLabel } from '../../types/generated/runtimeConfigCatalog'
 import { inheritedPlaceholder as inh } from '../runtimeFieldParsers'
-import { resetOverrideField, setOverrideField } from '../runtimeSettingsModel'
+import { EMPTY_RUNTIME_DRAFT, resetOverrideField, setOverrideField } from '../runtimeSettingsModel'
 import { defaultSOAPEnvelopeNamespace, syncSOAPEnvelopeNamespace } from '../scriptEditorRuntimeSettingsModel'
 import { SecretOverrideInput, TriStateOverrideSelect } from '../runtime-settings/ScenarioOverrideFields'
 import { useValueBeforeTyping } from '../runtime-settings/useValueBeforeTyping'
@@ -89,11 +89,12 @@ export default function SoapOverrideTab({ effective, inherited, overridden, over
   const ttlOverride = overridden(TTL) ? overrideValue(TTL) : undefined
   const timestampOff = overridden(TIMESTAMP) && overrideValue(TIMESTAMP) === undefined && ttlOverride === undefined
   const timestampOverride: boolean | undefined = timestampOff ? false : overrideValue(TIMESTAMP) !== undefined ? true : undefined
+  // In the one Inherit format, like every other override input.
   const ttlPlaceholder = timestampOverride === true
-    ? '300 (default)'
+    ? 'Inherit (default 300)'
     : inheritedTimestamp === undefined
-      ? 'Not sent'
-      : inheritedTimestamp.ttl_seconds && inheritedTimestamp.ttl_seconds > 0 ? String(inheritedTimestamp.ttl_seconds) : '300 (default)'
+      ? 'Inherit (not sent)'
+      : inheritedTimestamp.ttl_seconds && inheritedTimestamp.ttl_seconds > 0 ? inh(inheritedTimestamp.ttl_seconds) : 'Inherit (default 300)'
   const setTimestamp = (next: boolean | undefined) => {
     if (next === undefined) {
       resetPath(TIMESTAMP)
@@ -131,7 +132,7 @@ export default function SoapOverrideTab({ effective, inherited, overridden, over
       return setOverrideField(draft, NAMESPACES, next)
     }
     const before = effective.namespaces ?? {}
-    let updated: Draft = draft
+    let updated: ScenarioRuntimeSettingsDraft = draft ?? { ...EMPTY_RUNTIME_DRAFT }
     for (const [prefix, uri] of Object.entries(next)) {
       if (hasKey(before, prefix) && before[prefix] === uri) continue
       updated = hasKey(inheritedNamespaces, prefix) && inheritedNamespaces[prefix] === uri
@@ -144,7 +145,7 @@ export default function SoapOverrideTab({ effective, inherited, overridden, over
         ? setOverrideField(updated, keyPath(prefix), undefined)
         : resetOverrideField(updated, keyPath(prefix))
     }
-    return updated ?? resetOverrideField(updated, NAMESPACES)
+    return updated
   }
   const writeNamespaces = (next: Record<string, string>) => edit(draft => applyNamespaces(draft, next))
   const replaceNamespace = (index: number, prefix: string, uri: string) => {

@@ -58,4 +58,24 @@ describe('ScriptConfigRuntimeSection', () => {
     mount(script('kafka'))
     expect(container.querySelector('[data-author-field="base_url"]')).toBeNull()
   })
+
+  it('opens with the base URL, protocol and version, and folds native services until the script declares one', () => {
+    mount(script('http', { base_url: 'https://api.example.test' }))
+    const baseUrl = container.querySelector('[data-author-field="base_url"]')!
+    const services = container.querySelector('[aria-label="Native script services"]')!
+    // The target fields come before the native services in document order.
+    expect(baseUrl.compareDocumentPosition(services) & Node.DOCUMENT_POSITION_FOLLOWING).toBeTruthy()
+    expect(container.querySelector('[aria-label="Protocol"]')!.compareDocumentPosition(services) & Node.DOCUMENT_POSITION_FOLLOWING).toBeTruthy()
+    const disclosure = container.querySelector<HTMLDetailsElement>('[data-testid="native-services-disclosure"]')!
+    expect(disclosure.open).toBe(false)
+    expect(disclosure.querySelector('summary')?.textContent).toBe('Native script services None declared')
+
+    act(() => root.unmount())
+    root = createRoot(container)
+    mount(script('http', { native_services: { live_tables: [{ alias: 'work', operations: ['lease'] }] } }))
+    const declared = container.querySelector<HTMLDetailsElement>('[data-testid="native-services-disclosure"]')!
+    expect(declared.open).toBe(true)
+    expect(declared.querySelector('summary')?.textContent).toBe('Native script services 1 live-table declaration')
+  })
 })
+

@@ -33,11 +33,11 @@ export function EventHubsRuntimeSection({ script, sectionIsActive, onSelectSecti
       : 'Not configured'
   return (
     <div className={`settings-section ${runtimeSectionIsActive('eventhubs') ? 'open' : ''}`}>
-      <button className="section-toggle" onClick={() => selectRuntimeSettingsSection('eventhubs')}>
+      <button className="section-toggle" aria-expanded={runtimeSectionIsActive('eventhubs')} onClick={() => selectRuntimeSettingsSection('eventhubs')}>
         <RuntimeSectionIcon section="eventhubs" />
         <span className="section-label">Event Hubs runtime</span>
         <span className="section-summary">{eventHubsSummary}</span>
-        <span className="chevron">{runtimeSectionIsActive('eventhubs') ? '▾' : '▸'}</span>
+        <span className="chevron" aria-hidden="true">{runtimeSectionIsActive('eventhubs') ? '▾' : '▸'}</span>
       </button>
       {runtimeSectionIsActive('eventhubs') && (
         <div className="section-body">
@@ -142,11 +142,11 @@ export function WebSocketRuntimeSection({ script, sectionIsActive, onSelectSecti
   const updateField = onUpdateField
   return (
     <div className={`settings-section ${runtimeSectionIsActive('websocket') ? 'open' : ''}`}>
-      <button className="section-toggle" onClick={() => selectRuntimeSettingsSection('websocket')}>
+      <button className="section-toggle" aria-expanded={runtimeSectionIsActive('websocket')} onClick={() => selectRuntimeSettingsSection('websocket')}>
         <RuntimeSectionIcon section="websocket" />
         <span className="section-label">WebSocket runtime</span>
         <span className="section-summary">{(script.config.websocket?.reconnect ?? true) ? 'Reconnect enabled' : 'Single connection'}</span>
-        <span className="chevron">{runtimeSectionIsActive('websocket') ? '▾' : '▸'}</span>
+        <span className="chevron" aria-hidden="true">{runtimeSectionIsActive('websocket') ? '▾' : '▸'}</span>
       </button>
       {runtimeSectionIsActive('websocket') && (
         <div className="section-body" data-testid="websocket-runtime-section">
@@ -201,11 +201,11 @@ export function GrpcRuntimeSection({ script, sectionIsActive, onSelectSection, o
   const updateField = onUpdateField
   return (
     <div className={`settings-section ${runtimeSectionIsActive('grpc') ? 'open' : ''}`}>
-      <button className="section-toggle" onClick={() => selectRuntimeSettingsSection('grpc')}>
+      <button className="section-toggle" aria-expanded={runtimeSectionIsActive('grpc')} onClick={() => selectRuntimeSettingsSection('grpc')}>
         <RuntimeSectionIcon section="grpc" />
         <span className="section-label">gRPC runtime</span>
         <span className="section-summary">{script.config.grpc?.use_reflection ? 'Reflection' : script.config.grpc?.proto_files?.length ? 'Proto files' : 'Contract pending'}</span>
-        <span className="chevron">{runtimeSectionIsActive('grpc') ? '▾' : '▸'}</span>
+        <span className="chevron" aria-hidden="true">{runtimeSectionIsActive('grpc') ? '▾' : '▸'}</span>
       </button>
       {runtimeSectionIsActive('grpc') && (
         <div className="section-body">
@@ -271,11 +271,11 @@ export function DatabaseRuntimeSection({ script, sectionIsActive, onSelectSectio
   const updateField = onUpdateField
   return (
     <div className={`settings-section ${runtimeSectionIsActive('database') ? 'open' : ''}`}>
-      <button className="section-toggle" onClick={() => selectRuntimeSettingsSection('database')}>
+      <button className="section-toggle" aria-expanded={runtimeSectionIsActive('database')} onClick={() => selectRuntimeSettingsSection('database')}>
         <RuntimeSectionIcon section="database" />
         <span className="section-label">Database runtime</span>
         <span className="section-summary">{script.config.database?.dsn?.trim() ? 'DSN configured' : script.config.database?.dsn_secret?.trim() ? 'Secret-backed DSN' : 'Not configured'}</span>
-        <span className="chevron">{runtimeSectionIsActive('database') ? '▾' : '▸'}</span>
+        <span className="chevron" aria-hidden="true">{runtimeSectionIsActive('database') ? '▾' : '▸'}</span>
       </button>
       {runtimeSectionIsActive('database') && (
         <div className="section-body" data-testid="database-runtime-section">
@@ -340,11 +340,11 @@ export function NetworkRuntimeSection({ script, sectionIsActive, onSelectSection
   const updateField = onUpdateField
   return (
     <div className={`settings-section ${runtimeSectionIsActive('network') ? 'open' : ''}`}>
-      <button className="section-toggle" onClick={() => selectRuntimeSettingsSection('network')}>
+      <button className="section-toggle" aria-expanded={runtimeSectionIsActive('network')} onClick={() => selectRuntimeSettingsSection('network')}>
         <RuntimeSectionIcon section="network" />
         <span className="section-label">Network runtime</span>
         <span className="section-summary">{script.config.network?.subprotocol || 'tcp'} · {script.config.network?.host || script.config.network?.address || 'host pending'}</span>
-        <span className="chevron">{runtimeSectionIsActive('network') ? '▾' : '▸'}</span>
+        <span className="chevron" aria-hidden="true">{runtimeSectionIsActive('network') ? '▾' : '▸'}</span>
       </button>
       {runtimeSectionIsActive('network') && (
         <div className="section-body" data-testid="network-runtime-section">
@@ -407,11 +407,11 @@ export function AppiumRuntimeSection({ script, sectionIsActive, onSelectSection,
   const updateField = onUpdateField
   return (
     <div className={`settings-section ${runtimeSectionIsActive('appium') ? 'open' : ''}`}>
-      <button className="section-toggle" onClick={() => selectRuntimeSettingsSection('appium')}>
+      <button className="section-toggle" aria-expanded={runtimeSectionIsActive('appium')} onClick={() => selectRuntimeSettingsSection('appium')}>
         <RuntimeSectionIcon section="appium" />
         <span className="section-label">Appium device</span>
         <span className="section-summary">{appiumDeviceSummary(script.config.appium)}</span>
-        <span className="chevron">{runtimeSectionIsActive('appium') ? '▾' : '▸'}</span>
+        <span className="chevron" aria-hidden="true">{runtimeSectionIsActive('appium') ? '▾' : '▸'}</span>
       </button>
       {runtimeSectionIsActive('appium') && (
         <div className="section-body" data-testid="appium-runtime-section">
@@ -451,11 +451,11 @@ export function JavaVuserRuntimeSection({ script, sectionIsActive, onSelectSecti
   const importedJavaVMParameters = readImportedJavaVMParameters(script.metadata?.import)
   return (
     <div className={`settings-section ${runtimeSectionIsActive('java_vuser') ? 'open' : ''}`}>
-      <button className="section-toggle" onClick={() => selectRuntimeSettingsSection('java_vuser')}>
+      <button className="section-toggle" aria-expanded={runtimeSectionIsActive('java_vuser')} onClick={() => selectRuntimeSettingsSection('java_vuser')}>
         <RuntimeSectionIcon section="java_vuser" />
         <span className="section-label">Java VUser settings</span>
         <span className="section-summary">{script.config.java_vuser?.jdk_selection === 'specified' ? 'Specified JDK' : 'Internal JDK logic'}</span>
-        <span className="chevron">{runtimeSectionIsActive('java_vuser') ? '▾' : '▸'}</span>
+        <span className="chevron" aria-hidden="true">{runtimeSectionIsActive('java_vuser') ? '▾' : '▸'}</span>
       </button>
       {runtimeSectionIsActive('java_vuser') && (
         <div className="section-body">

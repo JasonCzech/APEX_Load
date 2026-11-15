@@ -187,6 +187,8 @@ describe('settings workspace review regressions', () => {
     act(() => root.render(<RuntimeContextSummary script={script} debug={{ ignoreThinkTime: true, logLevel: 'debug', breakOnFailure: false }} />))
     const details = container.querySelector<HTMLDetailsElement>('.runtime-context-details')!
     expect(details.open).toBe(false)
+    // The context details share the editing toolbar's row instead of taking one of their own.
+    expect(details.parentElement?.classList.contains('runtime-context-toolbar')).toBe(true)
     expect(container.querySelector('.runtime-context-toolbar')?.textContent).toContain('Editing: Script defaults')
     act(() => details.querySelector('summary')!.click())
     expect(details.open).toBe(true)

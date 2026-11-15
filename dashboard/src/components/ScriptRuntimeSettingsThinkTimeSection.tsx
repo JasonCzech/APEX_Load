@@ -93,13 +93,13 @@ export function ThinkTimeRuntimeSection({ script, sectionIsActive, onSelectSecti
   }
   return (
     <div className={`settings-section ${runtimeSectionIsActive('think') ? 'open' : ''}`}>
-      <button className="section-toggle" onClick={() => selectRuntimeSettingsSection('think')}>
+      <button className="section-toggle" aria-expanded={runtimeSectionIsActive('think')} onClick={() => selectRuntimeSettingsSection('think')}>
         <RuntimeSectionIcon section="think" />
         <span className="section-label">Think time</span>
         <span className="section-summary">
           {effectiveThinkTimeLabel(script.config)}
         </span>
-        <span className="chevron">{runtimeSectionIsActive('think') ? '▾' : '▸'}</span>
+        <span className="chevron" aria-hidden="true">{runtimeSectionIsActive('think') ? '▾' : '▸'}</span>
       </button>
       {runtimeSectionIsActive('think') && (
         <div className="section-body">

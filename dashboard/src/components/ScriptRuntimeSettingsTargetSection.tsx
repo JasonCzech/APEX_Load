@@ -44,11 +44,11 @@ export function ScriptConfigRuntimeSection({ script, sectionIsActive, onSelectSe
   } = capabilities
   return (
     <div className={`settings-section ${runtimeSectionIsActive('script_config') ? 'open' : ''}`}>
-      <button className="section-toggle" onClick={() => selectRuntimeSettingsSection('script_config')}>
+      <button className="section-toggle" aria-expanded={runtimeSectionIsActive('script_config')} onClick={() => selectRuntimeSettingsSection('script_config')}>
         <RuntimeSectionIcon section="script_config" />
         <span className="section-label">Script configuration</span>
         <span className="section-summary">{formatScriptProtocolLabel(script.protocol)}</span>
-        <span className="chevron">{runtimeSectionIsActive('script_config') ? '▾' : '▸'}</span>
+        <span className="chevron" aria-hidden="true">{runtimeSectionIsActive('script_config') ? '▾' : '▸'}</span>
       </button>
       {runtimeSectionIsActive('script_config') && (
         <div className="section-body">
@@ -57,7 +57,6 @@ export function ScriptConfigRuntimeSection({ script, sectionIsActive, onSelectSe
               Read-only compatibility notice: imported JMeter or sampler schedule metadata (config.jmeter / config.sampler_schedules) is preserved on this script for scenario conversion.
             </div>
           )}
-          <NativeServicesEditor declarations={script.config.native_services?.live_tables} onChange={live_tables => updateField('config.native_services', { ...script.config.native_services, live_tables })} />
           <div className="form-grid">
             <label>
               <span>Protocol</span>
@@ -114,6 +113,8 @@ export function ScriptConfigRuntimeSection({ script, sectionIsActive, onSelectSe
               </>
             )}
           </div>
+          {/* Base URL, protocol and version come first; native services follow, folded while the script declares none. */}
+          <NativeServicesEditor declarations={script.config.native_services?.live_tables} onChange={live_tables => updateField('config.native_services', { ...script.config.native_services, live_tables })} />
           {isJmsScript && (
             <div className="parameter-empty-state" style={{ marginTop: 12 }}>
               {formatScriptProtocolLabel(script.protocol)} scripts use publish, consume, and request/reply actions with message body, headers, properties, correlation IDs, and reply destinations in the action editor below.

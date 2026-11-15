@@ -165,6 +165,8 @@ test('native service declarations, literal JavaScript and distributed rendezvous
   const workbench = page.getByRole('region', { name: 'Author center workbench' })
   await workbench.getByRole('tab', { name: 'Runtime settings', exact: true }).click()
   const services = page.getByRole('region', { name: 'Native script services' })
+  // The section starts folded while the script declares no services.
+  await services.getByText('Native script services', { exact: true }).click()
   await services.getByRole('button', { name: 'Add live-table declaration', exact: true }).click()
   await services.getByLabel('Alias', { exact: true }).fill('work')
   await services.getByLabel('push', { exact: true }).check()

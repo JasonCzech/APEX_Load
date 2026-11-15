@@ -180,6 +180,42 @@ describe('RuntimeSettingsGroupEditor canonical rail', () => {
     // The pill stood for the overridden timeouts: the first one takes focus.
     expect(document.activeElement?.closest('[data-http-subtab-panel]')?.getAttribute('data-http-subtab-panel')).toBe('timeouts')
   })
+
+  it('keeps the persistent HTTP summary out of the live regions, so field edits do not re-announce it', () => {
+    mount({ group: HTTP_GROUP })
+    click(container.querySelector('[data-testid="runtime-settings-canonical-group-transport_connections"]')!)
+    const summary = container.querySelector('.http-settings-persistent-summary')
+    expect(summary?.textContent).toContain('Effective HTTP settings')
+    expect(summary?.getAttribute('role')).toBeNull()
+    expect(summary?.closest('[role="status"], [aria-live]')).toBeNull()
+  })
+})
+
+describe('RuntimeSettingsGroupEditor inherit placeholders', () => {
+  it('says what each override input inherits, never an example that reads like an inherited value', () => {
+    const allowed = /^(Inherit \(|Stored |Cleared|No value|No entries|Engine default|Required)/
+    for (const protocol of ['http', 'soap', 'kafka', 'jms', 'grpc', 'database', 'websocket', 'browser']) {
+      act(() => root.unmount())
+      root = createRoot(container)
+      mount({ group: { name: 'Group', scriptId: `g-${protocol}`, protocol, scriptConfig: { base_url: '' } } })
+      for (const pill of Array.from(container.querySelectorAll<HTMLButtonElement>('[data-testid^="runtime-settings-canonical-group-"][data-canonical-group]')).map(item => item.getAttribute('data-canonical-group'))) {
+        click(container.querySelector(`[data-testid="runtime-settings-canonical-group-${pill}"]`)!)
+        const offending = Array.from(container.querySelectorAll<HTMLInputElement | HTMLTextAreaElement>('[data-override-path] input:not([type="checkbox"]):not([type="radio"]), [data-override-path] textarea'))
+          .filter(input => !input.closest('.runtime-override-kv-row'))
+          .filter(input => input.placeholder !== '' && !allowed.test(input.placeholder))
+          .map(input => `${input.closest('[data-override-path]')?.getAttribute('data-override-path')}: ${input.placeholder}`)
+        expect([protocol, pill, offending]).toEqual([protocol, pill, []])
+      }
+    }
+  })
+
+  it('moves the proxy examples into hints beside their fields', () => {
+    mount({ group: HTTP_GROUP })
+    click(container.querySelector('[data-testid="runtime-settings-canonical-group-security_proxy_auth"]')!)
+    expect(control<HTMLInputElement>('Proxy server URL', 'input').placeholder).toBe('Inherit (not set)')
+    expect(container.querySelector('[data-field-example="http.proxy.url"]')?.textContent).toBe('For example http://proxy.example.test:8080')
+    expect(container.querySelector('[data-field-example="http.proxy.no_proxy"]')?.textContent).toBe('For example localhost, 127.0.0.1')
+  })
 })
 
 describe('RuntimeSettingsGroupEditor override fields', () => {
@@ -292,7 +328,7 @@ describe('RuntimeSettingsGroupEditor override fields', () => {
     clickTab('SOAP')
     const ttl = control<HTMLInputElement>('Timestamp TTL (seconds)', 'input')
     expect(ttl.min).toBe('1')
-    expect(ttl.placeholder).toBe('Not sent')
+    expect(ttl.placeholder).toBe('Inherit (not sent)')
     expect(container.textContent).toContain('A TTL override sends a wsu:Timestamp on every request')
     setInput(ttl, '0')
     // 0 is not "off" at run time (it means the 300 s default), so it is not written.
@@ -339,7 +375,7 @@ describe('RuntimeSettingsGroupEditor override fields', () => {
     }
     mount({ group: inheritedTimestamp })
     clickTab('SOAP')
-    expect(control<HTMLInputElement>('Timestamp TTL (seconds)', 'input').placeholder).toBe('300 (default)')
+    expect(control<HTMLInputElement>('Timestamp TTL (seconds)', 'input').placeholder).toBe('Inherit (default 300)')
   })
 
   it('round-trips a stored WS-Security password as [REDACTED], clears it with "", and replaces it when typed', () => {
@@ -1308,7 +1344,7 @@ describe('RuntimeSettingsGroupEditor inherited list and map units', () => {
     mount({ group: checksGroup({ source_ips: ['10.1.1.1'], network_profiles: [{ name: 'lte', weight: 2 }] }) })
     clickTab('Web/HTTP')
     expect(container.querySelector('[data-testid="web-source-ips-inherited"]')?.textContent).toContain('Inherited source IPs (1)')
-    expect(control<HTMLInputElement>('Source IPs', 'input').placeholder).toBe('10.1.1.1')
+    expect(control<HTMLInputElement>('Source IPs', 'input').placeholder).toBe('Inherit (10.1.1.1)')
     click(button('Add network profile'))
     // A new profile row starts in custom mode, so it shapes as entered.
     expect(payload()?.web_runtime?.network_profiles).toEqual([{ name: 'lte', weight: 2 }, { name: '', weight: 1, mode: 'custom' }])
