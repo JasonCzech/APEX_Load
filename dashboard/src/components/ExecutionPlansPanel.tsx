@@ -20,12 +20,12 @@ import {
   ScenarioDataPoolBinding,
 } from '../types'
 import { useSystemApi } from '../hooks/api/useSystemApi'
-import type { PartialRuntimeSettingsOverride, ScenarioRuntimeSettingsDraft } from '../types/runtimeSettings'
+import type { PartialRuntimeSettingsOverride, RuntimeSettingsOverride, ScenarioRuntimeSettingsDraft } from '../types/runtimeSettings'
 import type { ScriptConfig } from '../types/scripts'
 import RuntimeSettingsGroupEditor from './RuntimeSettingsGroupEditor'
-import { buildRuntimeSettingsDraft } from './scenarioDraftUtils'
+import { buildRuntimeSettingsDraft, sameRuntimeOverrideRow } from './scenarioDraftUtils'
 import { buildRuntimeSettingsPayload } from './scenarioPayloadUtils'
-import { isPartialRuntimeDraft, legacyRuntimeOverrideFields, runtimeOverrideFieldPaths, sameRuntimeValue } from './runtimeSettingsModel'
+import { PLAN_ENTRY_RUNTIME_PROTOCOLS, isPartialRuntimeDraft, legacyRuntimeOverrideFields, runtimeOverrideFieldPaths } from './runtimeSettingsModel'
 import type { ExecutionPlanListItem, ExecutionPlanOverlap, ExecutionPlanOverlapPolicy, ExecutionPlanRunEntry, ExecutionPlanRunEntryView, ExecutionPlanRunView } from '../types/executionPlans'
 import {
   OVERLAP_POLICY_OPTIONS,
@@ -57,10 +57,6 @@ import RowActions from './ux/RowActions'
 import { scenarioNameCounts, scenarioNameKey } from './scenarioNames'
 import { planEntryRuntimeSecretError } from './executionPlanRuntimeSecrets'
 
-/** Every protocol family with protocol-gated runtime sections: a plan entry's
- *  overrides apply to every group of the scenario it runs. */
-const PLAN_ENTRY_RUNTIME_PROTOCOLS = ['http', 'browser', 'java_vuser', 'websocket', 'soap']
-
 /** The paths an entry's stored row overrides, for its badge. */
 function planEntryOverridePaths(overrides?: PartialRuntimeSettingsOverride): string[] {
   if (!overrides) return []
@@ -74,13 +70,15 @@ function hasPlanEntryRuntimeOverrides(overrides?: PartialRuntimeSettingsOverride
 
 /**
  * Edits one plan entry's runtime_overrides with the shared runtime settings editor.
- * The entry's row becomes the run's test-level runtime row (buildPlanEntryCreateRequest),
- * so edits are written as override paths through the runtime settings model. Applying
- * without a change keeps the stored row exactly as saved.
+ * The entry's row layers over the scenario's runtime defaults at run time
+ * (buildPlanEntryCreateRequest), so the editor shows those defaults as the
+ * inherited layer and edits are written as override paths through the runtime
+ * settings model. Applying without a change keeps the stored row exactly as saved.
  */
-function PlanEntryRuntimeDialog({ entryLabel, value, onApply, onClose }: {
+function PlanEntryRuntimeDialog({ entryLabel, value, scenarioDefault, onApply, onClose }: {
   entryLabel: string
   value?: PartialRuntimeSettingsOverride
+  scenarioDefault?: RuntimeSettingsOverride
   onApply: (next: PartialRuntimeSettingsOverride | undefined) => void
   onClose: () => void
 }) {
@@ -99,9 +97,9 @@ function PlanEntryRuntimeDialog({ entryLabel, value, onApply, onClose }: {
   const apply = () => {
     if (!touched) { onClose(); return }
     const payload = draft ? buildRuntimeSettingsPayload(draft) as PartialRuntimeSettingsOverride | undefined : undefined
-    // An edit undone back to the stored row keeps the row byte-for-byte as saved.
-    const baseline = value ? buildRuntimeSettingsPayload(buildRuntimeSettingsDraft(value)) : undefined
-    if (sameRuntimeValue(payload ?? null, baseline ?? null)) { onClose(); return }
+    // An edit undone back to the stored row (in any path order, or a v1 row
+    // re-expressed as paths) keeps the row byte-for-byte as saved.
+    if (sameRuntimeOverrideRow(payload, value)) { onClose(); return }
     const secretError = planEntryRuntimeSecretError(payload)
     if (secretError) { setError(secretError); return }
     onApply(payload && Object.keys(payload).length > 0 ? payload : undefined)
@@ -115,8 +113,9 @@ function PlanEntryRuntimeDialog({ entryLabel, value, onApply, onClose }: {
         <div className="pp-modal-form">
           <RuntimeSettingsGroupEditor
             title="Entry runtime overrides"
-            description="These overrides become the run's runtime defaults for this entry and replace the scenario's own runtime defaults. Fields left unset use each group's overrides and script settings."
+            description="These overrides layer over the scenario's runtime defaults for this entry: only the fields you set here change, and every other field keeps the scenario's value. Each group's own overrides and script settings still apply beneath them."
             overrideLabel="Entry override"
+            scenarioDefault={scenarioDefault}
             hideApplyPanel
             groups={[{ name: 'Entry overrides', scriptId: 'plan-entry-overrides' }]}
             focusedIndex={0}
@@ -142,7 +141,7 @@ interface Props {
   projectId?: string
   canManage?: boolean
   canAdmin?: boolean
-  scenarioOptions?: { id: string; name: string; ref_key?: string; data_pools?: ScenarioDataPoolBinding[] }[]
+  scenarioOptions?: { id: string; name: string; ref_key?: string; data_pools?: ScenarioDataPoolBinding[]; runtime_settings?: RuntimeSettingsOverride }[]
   onOpenTest?: (testId: string) => void
   // When set, opens a new-plan draft pre-seeded with this scenario as the first entry.
   seedScenarioId?: string
@@ -1251,6 +1250,7 @@ export default function ExecutionPlansPanel({ projectId, canManage = false, canA
           key={runtimeEntryIndex}
           entryLabel={draft.entries[runtimeEntryIndex].scenario_id ? entryScenarioName(draft.entries[runtimeEntryIndex]) : `Entry ${runtimeEntryIndex + 1}`}
           value={draft.entries[runtimeEntryIndex].runtime_overrides}
+          scenarioDefault={scenarioOptions?.find(option => option.id === draft.entries[runtimeEntryIndex].scenario_id)?.runtime_settings}
           onClose={() => setRuntimeEntryIndex(null)}
           onApply={next => {
             const target = runtimeEntryIndex

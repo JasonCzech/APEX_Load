@@ -369,10 +369,12 @@ function withoutMasks(text: string): string {
 }
 
 function describeValue(path: string, value: unknown): Pick<EffectiveRuntimeEntry, 'kind' | 'text' | 'secretName'> {
-  if (!hasDisplayValue(value)) {
+  const leaf = path.slice(path.lastIndexOf('.') + 1)
+  // A zero timeout is passed to no protocol (each applies its own only when > 0), so a
+  // listed timeout with no value reads as the engine default, not as "0".
+  if (!hasDisplayValue(value) || (value === 0 && /timeout/.test(leaf))) {
     return { kind: 'cleared', text: 'Not set (engine default applies)' }
   }
-  const leaf = path.slice(path.lastIndexOf('.') + 1)
   if (typeof value === 'string') {
     const trimmed = value.trim()
     if (trimmed === REDACTED_SECRET) return { kind: 'stored_secret', text: 'Stored secret (hidden)' }
@@ -502,7 +504,8 @@ export function buildEffectiveRuntimeSummary(group: EffectiveRuntimeGroupSource,
   const entries = new Map<string, EffectiveRuntimeEntry>()
 
   const resolveLayers = (path: string): ResolvedValue | undefined => {
-    const { index, value } = resolveRuntimeRowsValue(path, rows)
+    // The script decides whether a pointer block (jms.tls) exists for a listed leaf inside it.
+    const { index, value } = resolveRuntimeRowsValue(path, rows, group.scriptConfig)
     if (index >= 0) return { value, provenance: LAYER_PROVENANCE[index] }
     if (!group.scriptConfig) return undefined
     const script = effectiveRuntimeValue(path, { script: group.scriptConfig })

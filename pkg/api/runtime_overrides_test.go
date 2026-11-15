@@ -1,6 +1,7 @@
 package api
 
 import (
+	"reflect"
 	"testing"
 
 	"github.com/jasonczech/apexload/pkg/dsl"
@@ -134,6 +135,87 @@ func TestCloneRuntimeSettingsDoesNotAliasMutableFields(t *testing.T) {
 	if clone.RedactionRules[0].Pattern != `token-[0-9]+` {
 		t.Fatalf("cloned redaction pattern = %q, want original", clone.RedactionRules[0].Pattern)
 	}
+}
+
+func aliasingProbeOverride() *RuntimeSettingsOverride {
+	seed := int64(7)
+	endTPS := 5.0
+	continueOn := true
+	failIfFound := true
+	return &RuntimeSettingsOverride{
+		Pacing: &dsl.PacingConfig{
+			Type:       "rate",
+			Seed:       &seed,
+			RateStages: []dsl.PacingRateStage{{DurationSeconds: 10, TargetTPS: 1, EndTPS: &endTPS}},
+			Quota:      &dsl.QuotaPacingConfig{TPM: 100},
+		},
+		ErrorHandling: &dsl.ErrorHandlingConfig{ContinueOnError: &continueOn, RetryOn: []string{"429"}},
+		RunLogic: &dsl.RunLogicConfig{Blocks: []dsl.RunLogicBlock{{Name: "main", Children: []dsl.RunLogicChild{
+			{Block: &dsl.RunLogicBlock{Name: "inner", Children: []dsl.RunLogicChild{{Action: "a"}}}},
+		}}}},
+		WebRuntime: &dsl.WebRuntimeConfig{
+			AdditionalAttributes: map[string]string{"k": "v"},
+			ContentChecks:        []dsl.ContentCheckConfig{{Text: "ok", FailIfFound: &failIfFound}},
+			DownloadFilters:      dsl.DownloadFiltersConfig{Mode: "include", Hosts: []string{"a.test"}},
+		},
+	}
+}
+
+func mutateAliasingProbe(cfgPacing *dsl.PacingConfig, eh *dsl.ErrorHandlingConfig, rl *dsl.RunLogicConfig, wr *dsl.WebRuntimeConfig) {
+	*cfgPacing.Seed = 99
+	cfgPacing.RateStages[0].TargetTPS = 99
+	*cfgPacing.RateStages[0].EndTPS = 99
+	cfgPacing.Quota.TPM = 99
+	*eh.ContinueOnError = false
+	eh.RetryOn[0] = "5xx"
+	rl.Blocks[0].Name = "changed"
+	rl.Blocks[0].Children[0].Block.Name = "changed"
+	wr.AdditionalAttributes["k"] = "changed"
+	*wr.ContentChecks[0].FailIfFound = false
+	wr.ContentChecks[0].Text = "changed"
+	wr.DownloadFilters.Hosts[0] = "changed"
+}
+
+func requireAliasingProbeUnchanged(t *testing.T, label string, o *RuntimeSettingsOverride) {
+	t.Helper()
+	want := aliasingProbeOverride()
+	if !reflect.DeepEqual(o.Pacing, want.Pacing) {
+		t.Errorf("%s: pacing = %+v, want unchanged", label, o.Pacing)
+	}
+	if !reflect.DeepEqual(o.ErrorHandling, want.ErrorHandling) {
+		t.Errorf("%s: error_handling = %+v, want unchanged", label, o.ErrorHandling)
+	}
+	if !reflect.DeepEqual(o.RunLogic, want.RunLogic) {
+		t.Errorf("%s: run_logic = %+v, want unchanged", label, o.RunLogic)
+	}
+	if !reflect.DeepEqual(o.WebRuntime, want.WebRuntime) {
+		t.Errorf("%s: web_runtime = %+v, want unchanged", label, o.WebRuntime)
+	}
+}
+
+func TestRuntimeOverrideCopiesDoNotShareNestedState(t *testing.T) {
+	t.Run("clone", func(t *testing.T) {
+		source := aliasingProbeOverride()
+		clone := cloneRuntimeSettings(source)
+		mutateAliasingProbe(clone.Pacing, clone.ErrorHandling, clone.RunLogic, clone.WebRuntime)
+		requireAliasingProbeUnchanged(t, "source after editing the clone", source)
+	})
+	t.Run("v1 apply", func(t *testing.T) {
+		source := aliasingProbeOverride()
+		script := &dsl.Script{}
+		if err := applyRuntimeOverridesLayer(script, source); err != nil {
+			t.Fatal(err)
+		}
+		mutateAliasingProbe(&script.Config.Pacing, &script.Config.ErrorHandling, &script.Config.RunLogic, &script.Config.WebRuntime)
+		requireAliasingProbeUnchanged(t, "override after editing the applied script", source)
+	})
+	t.Run("v1 merge", func(t *testing.T) {
+		group := aliasingProbeOverride()
+		base := &RuntimeSettingsOverride{WebRuntime: &dsl.WebRuntimeConfig{SourceIPs: []string{"10.0.0.1"}}}
+		merged := mergeRuntimeSettings(base, group)
+		mutateAliasingProbe(merged.Pacing, merged.ErrorHandling, merged.RunLogic, merged.WebRuntime)
+		requireAliasingProbeUnchanged(t, "group after editing the merged row", group)
+	})
 }
 
 func TestMergeRuntimeSettingsPreservesBaseAndAppliesGroupPrecedence(t *testing.T) {
@@ -650,5 +732,35 @@ func TestMergeRuntimeSettings_PartialDoesNotLeakUnselectedBaseFieldsAndPreserves
 	}
 	if targetScript.Config.Browser.SystemLanguage != "en-US" || targetScript.Config.Browser.DeviceProfile != "pixel_8" || targetScript.Config.Browser.Engine != "chromium" {
 		t.Fatalf("targetScript.Config.Browser = %#v, want SystemLanguage=en-US, DeviceProfile=pixel_8, Engine=chromium", targetScript.Config.Browser)
+	}
+}
+
+// A scenario-default SOAP namespace edited key by key (the scriptless editor
+// mounts write soap.namespaces.PREFIX) merges into each script's map, and a
+// listed prefix with no value removes only that prefix.
+func TestApplyRuntimeOverrides_ScenarioDefaultNamespaceKeysMergeIntoScriptMap(t *testing.T) {
+	scenarioDefault := &RuntimeSettingsOverride{
+		SOAP:           &dsl.SOAPConfig{Namespaces: map[string]string{"xsi": "http://www.w3.org/2001/XMLSchema-instance"}},
+		OverrideFields: []string{"soap.namespaces.xsi", "soap.namespaces.legacy"},
+	}
+	merged := mergeRuntimeSettings(scenarioDefault, nil)
+	if merged == nil {
+		t.Fatal("merged = nil")
+	}
+	script := &dsl.Script{Config: dsl.ScriptConfig{SOAP: dsl.SOAPConfig{Namespaces: map[string]string{
+		"soapenv": "http://schemas.xmlsoap.org/soap/envelope/",
+		"ord":     "urn:orders",
+		"legacy":  "urn:legacy",
+	}}}}
+	if err := applyRuntimeOverrides(script, merged); err != nil {
+		t.Fatalf("applyRuntimeOverrides: %v", err)
+	}
+	want := map[string]string{
+		"soapenv": "http://schemas.xmlsoap.org/soap/envelope/",
+		"ord":     "urn:orders",
+		"xsi":     "http://www.w3.org/2001/XMLSchema-instance",
+	}
+	if !reflect.DeepEqual(script.Config.SOAP.Namespaces, want) {
+		t.Fatalf("soap.namespaces = %#v, want %#v", script.Config.SOAP.Namespaces, want)
 	}
 }

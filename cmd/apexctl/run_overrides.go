@@ -535,11 +535,18 @@ func (c cliRuntimeOverrideCoverage) keeps(path string) bool {
 		return true
 	}
 	for _, field := range c.fields {
-		if path == field || strings.HasPrefix(path, field+".") {
+		if path == field || (strings.HasPrefix(path, field+".") && !cliOverrideFieldIsMapKey(field)) {
 			return true
 		}
 	}
 	return false
+}
+
+// cliOverrideFieldIsMapKey mirrors the controller's runtimeOverridePathIsMapKey
+// for the map keys the CLI checks: an env or default header key may hold dots
+// and covers only itself, never a longer key that starts with it.
+func cliOverrideFieldIsMapKey(field string) bool {
+	return strings.HasPrefix(field, "env.") || strings.HasPrefix(field, "http.default_headers.")
 }
 
 // lists reports whether override_fields names path itself (canonically),

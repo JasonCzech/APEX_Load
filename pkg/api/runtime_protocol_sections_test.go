@@ -53,7 +53,9 @@ func TestRuntimeProtocolSectionsAreWiredEverywhere(t *testing.T) {
 }
 
 func TestRuntimeProtocolSectionsV1ReplaceWholeSection(t *testing.T) {
-	script := &dsl.Script{Protocol: "kafka", Config: dsl.ScriptConfig{
+	// No protocol: every section is wired at once, so none is skipped as
+	// belonging to another protocol (withoutInapplicableRuntimeProtocolSections).
+	script := &dsl.Script{Config: dsl.ScriptConfig{
 		Kafka:    dsl.KafkaConfig{Topic: "a", ClientID: "keep-me", Properties: map[string]string{"x": "1"}},
 		Database: dsl.DatabaseConfig{Driver: "sqlite", ReadOnly: true},
 		JavaHTTP: dsl.JavaHTTPConfig{Codec: "json", Accept: "application/json"},
@@ -86,7 +88,9 @@ func TestRuntimeProtocolSectionsV1ReplaceWholeSection(t *testing.T) {
 
 func TestRuntimeProtocolSectionsPartialOverrideFields(t *testing.T) {
 	owner := int64(0)
-	script := &dsl.Script{Protocol: "kafka", Config: dsl.ScriptConfig{
+	// No protocol: every section is wired at once, so none is skipped as
+	// belonging to another protocol (withoutInapplicableRuntimeProtocolSections).
+	script := &dsl.Script{Config: dsl.ScriptConfig{
 		Kafka:     dsl.KafkaConfig{Topic: "a", ClientID: "keep", Properties: map[string]string{"keep": "1", "drop": "2"}, Producer: &dsl.KafkaProducerConfig{Retries: intPtr(3), LingerMs: intPtr(5)}},
 		Database:  dsl.DatabaseConfig{Driver: "sqlite", ReadOnly: true, MaxRows: 10},
 		EventHubs: dsl.EventHubsConfig{EventHub: "h"},
@@ -243,6 +247,46 @@ func TestRuntimeProtocolFieldApplicability(t *testing.T) {
 		if got := fieldApplicableForProtocol(tc.field, tc.protocol); got != tc.want {
 			t.Errorf("fieldApplicableForProtocol(%q, %q) = %v, want %v", tc.field, tc.protocol, got, tc.want)
 		}
+	}
+}
+
+// A partial row whose only listed paths belong to another protocol's section
+// still applies the compact aliases (iterations, log_level, auto_transactions,
+// browser) and env it applies without listing them, and still leaves unlisted
+// sections alone.
+func TestStaleProtocolPathsKeepCompactAliasesOnPartialRow(t *testing.T) {
+	headless := false
+	script := httpScript("alias", "Alias")
+	script.Config.Log.Level = "info"
+	script.Config.RunLogic.Iterations = 1
+	script.Config.HTTP.PageTimeoutMs = 1000
+	overrides := &RuntimeSettingsOverride{
+		OverrideFields:   []string{"kafka.topic"},
+		Kafka:            &dsl.KafkaConfig{Topic: "orders"},
+		Iterations:       intPtr(5),
+		LogLevel:         "debug",
+		AutoTransactions: "per_step",
+		Browser:          &RuntimeBrowserOverride{Headless: &headless},
+		HTTP:             &dsl.HTTPConfig{PageTimeoutMs: 9999},
+	}
+	if err := applyRuntimeOverrides(script, overrides); err != nil {
+		t.Fatal(err)
+	}
+	cfg := script.Config
+	if cfg.RunLogic.Iterations != 5 || cfg.Log.Level != "debug" || cfg.RunLogic.AutoTransactions != "per_step" {
+		t.Errorf("compact aliases dropped: iterations=%d log=%q auto_transactions=%q", cfg.RunLogic.Iterations, cfg.Log.Level, cfg.RunLogic.AutoTransactions)
+	}
+	if cfg.Browser.Headless == nil || *cfg.Browser.Headless {
+		t.Errorf("compact browser alias dropped: headless=%v", cfg.Browser.Headless)
+	}
+	if cfg.HTTP.PageTimeoutMs != 1000 {
+		t.Errorf("an unlisted http section applied: timeout=%d", cfg.HTTP.PageTimeoutMs)
+	}
+	if cfg.Kafka.Topic != "" {
+		t.Errorf("a kafka path applied to an http script: %q", cfg.Kafka.Topic)
+	}
+	if len(overrides.OverrideFields) != 1 || overrides.Kafka == nil {
+		t.Error("pruning modified the stored row")
 	}
 }
 

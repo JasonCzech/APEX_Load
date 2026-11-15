@@ -12,10 +12,13 @@ import { inheritedPlaceholder as inh } from './runtimeFieldParsers'
 import {
   EMPTY_RUNTIME_DRAFT,
   HTTP_VERSION_OPTIONS,
+  formatHTTPVersion,
   applyRuntimeOverrideDiff,
   applyRuntimeOverrideEdit,
   formatEffectiveRuntimeField,
   isFieldOverridden,
+  isRuntimeProtocolSectionApplicable,
+  RUNTIME_PROTOCOL_OVERRIDE_SECTIONS,
   isRuntimeDraftEmpty,
   isRuntimeFieldApplicable,
   overlayRuntimeOverrideSection,
@@ -63,6 +66,9 @@ import {
 } from './httpRequestDefaultsModel'
 import AuthHostsField from './AuthHostsField'
 import SoapOverrideTab from './runtimeTabs/SoapOverrideTab'
+import { renderProtocolOverrideFields } from './runtimeTabs/ProtocolOverrideTab'
+import { PROTOCOL_OVERRIDE_TAB_LABELS } from './runtime-settings/protocolOverrideFieldSpecs'
+import { type PartialRuntimeSettingsOverride, type RuntimeProtocolSectionKey } from '../types/runtimeSettings'
 import { canonicalPacingType, canonicalWorkloadModel } from './runtimeWorkspaceModel'
 import { scriptHasLLMActions, type HTTPTransportTabId, type RuntimeSettingsSectionId } from './scriptEditorRuntimeSettingsModel'
 import { CanonicalRuntimeGroupRail } from './runtime-settings/CanonicalRuntimeGroupRail'
@@ -103,7 +109,8 @@ export interface RuntimeEditorGroup {
   protocol?: string
   /** The group's script DSL config, used to resolve actual script-default values. */
   scriptConfig?: ScriptConfig
-  /** Script requests used by the effective-header precedence inspector. */
+  /** Script requests (init, actions and teardown) used by the effective-header precedence
+   *  inspector and to gate the LLM quota editor. Unset means unknown: the quota editor is offered. */
   scriptActions?: ScriptActionDefinition[]
   /** VM-parameter tokens captured from an imported LoadRunner Java script, offered as a picker. */
   importedJavaVMParameters?: string[]
@@ -143,7 +150,7 @@ export interface RuntimeSettingsGroupEditorProps {
   /** Section applicability protocols. A scenario- or test-wide mount passes every
    *  member protocol so a section applicable to at least one group stays editable;
    *  unset falls back to the focus group's own protocol. */
-  applicableProtocols?: string[]
+  applicableProtocols?: readonly string[]
   /** Scenario- or test-wide mounts: whether any member group runs LLM actions,
    *  which gates the LLM quota editor. Unset offers the editor. */
   scopeUsesLLMActions?: boolean
@@ -205,6 +212,8 @@ type RuntimeTabId =
   | 'web_http'
   | 'soap'
   | 'java_env'
+  | 'websocket'
+  | RuntimeProtocolSectionKey
 
 /** Nested sub-tabs within the HTTP Transport tab (mirrors the Script Editor). */
 type HttpSubTabId = 'request_defaults' | 'session_cache' | 'timeouts' | 'connection' | 'tls' | 'proxy' | 'authentication' | 'browser_emulation'
@@ -274,15 +283,54 @@ const PACING_TYPE_PATHS = [
 ] as const
 
 /**
- * Tri-state override paths whose Go field is a plain bool (not *bool). The
- * server stores false by dropping the value (omitempty) while override_fields
- * keeps the path, so a covered path with no value reads back as Disabled.
+ * Tri-state override paths whose Go field is a plain bool under a pointer block
+ * (pacing.quota). The model reads every other listed plain leaf with no stored
+ * value as its zero (withListedZeroValues); under a pointer block a listed leaf
+ * with no value is false or (when no layer has the block) absent, so it reads
+ * back as Disabled here.
  */
 const PLAIN_BOOL_OVERRIDE_PATHS: ReadonlySet<string> = new Set([
-  'error_handling.honor_retry_after',
-  'http.tls.insecure_skip_verify',
   'pacing.quota.adaptive_aimd',
 ])
+
+/** The select value standing for "override with the empty value" (auto-negotiate, no auth), apart from Inherit. */
+const EXPLICIT_EMPTY_OPTION = '__explicit_empty__'
+
+/** An Inherit option that names what it inherits, as the TLS max version select does. */
+function inheritLabel(inherited?: string): string {
+  return inherited ? `Inherit (${inherited})` : 'Inherit'
+}
+
+/** An Inherit option naming the inherited value by its option label (NTLM, PAC script), not the stored value. */
+function inheritOptionLabel(options: ReadonlyArray<{ value: string; label: string }>, inherited?: string): string {
+  if (!inherited) return inheritLabel()
+  const wanted = inherited.trim().toLowerCase()
+  return inheritLabel(options.find(option => option.value.toLowerCase() === wanted)?.label ?? inherited)
+}
+
+const PROXY_MODE_OPTIONS: ReadonlyArray<{ value: string; label: string }> = [
+  { value: 'none', label: 'None' },
+  { value: 'system', label: 'System' },
+  { value: 'pac', label: 'PAC script' },
+  { value: 'custom', label: 'Custom' },
+]
+
+/** Auth types a group can choose; "None" (the explicit empty value) is offered apart from these. */
+const AUTH_TYPE_OPTIONS: ReadonlyArray<{ value: string; label: string }> = [
+  { value: 'basic', label: 'Basic' },
+  { value: 'bearer', label: 'Bearer' },
+  { value: 'ntlm', label: 'NTLM' },
+  { value: 'negotiate', label: 'Negotiate (NTLM)' },
+  { value: 'negotiate_any', label: 'Any challenge (Basic, Digest, NTLM, Negotiate)' },
+  { value: 'digest', label: 'Digest' },
+]
+
+/** A typed timeout: 0 (or less) means "no timeout override" to every protocol, so it returns the field to inherited. */
+function timeoutPatchValue(raw: string): number | undefined {
+  if (raw === '') return undefined
+  const value = Math.trunc(Number(raw))
+  return Number.isFinite(value) && value >= 1 ? value : undefined
+}
 
 /**
  * The leaves that belong to the think time type, which Distribution: Inherit
@@ -313,6 +361,16 @@ const TAB_SECTION: Record<RuntimeTabId, RuntimeSettingsSectionId> = {
   web_http: 'web_runtime',
   soap: 'soap',
   java_env: 'java_vuser',
+  websocket: 'websocket',
+  // Kafka has no Author runtime section of its own; its fields sit with the target.
+  kafka: 'script_config',
+  jms: 'jms',
+  eventhubs: 'eventhubs',
+  grpc: 'grpc',
+  database: 'database',
+  network: 'network',
+  appium: 'appium',
+  java_http: 'java_http',
 }
 
 const SECTION_TAB: Partial<Record<RuntimeSettingsSectionId, RuntimeTabId>> = {
@@ -328,6 +386,14 @@ const SECTION_TAB: Partial<Record<RuntimeSettingsSectionId, RuntimeTabId>> = {
   web_runtime: 'web_http',
   soap: 'soap',
   java_vuser: 'java_env',
+  websocket: 'websocket',
+  jms: 'jms',
+  eventhubs: 'eventhubs',
+  grpc: 'grpc',
+  database: 'database',
+  network: 'network',
+  appium: 'appium',
+  java_http: 'java_http',
 }
 
 /** The tab (and HTTP sub-tab) whose controls render an override path, for its panel list. */
@@ -342,7 +408,24 @@ const TAB_PATH_ROOTS: Partial<Record<RuntimeTabId, readonly string[]>> = {
   web_http: ['web_runtime'],
   soap: ['soap'],
   java_env: ['java_vuser'],
+  websocket: ['websocket'],
+  kafka: ['kafka'],
+  jms: ['jms'],
+  eventhubs: ['eventhubs'],
+  grpc: ['grpc'],
+  database: ['database'],
+  network: ['network'],
+  appium: ['appium'],
+  java_http: ['java_http'],
 }
+
+/** The Java Env fields its own editor lacks, rendered from the catalog specs below it. */
+const JAVA_ENV_SPEC_PATHS = [
+  'java_vuser.startup_timeout_ms',
+  'java_vuser.action_timeout_ms',
+  'java_vuser.param_left_brace',
+  'java_vuser.param_right_brace',
+] as const
 
 const QUOTA_NUMBER_FIELDS: ReadonlyArray<[keyof Omit<PacingQuota, 'adaptive_aimd'>, string, number | undefined]> = [
   ['tpm', 'Tokens per minute (TPM)', undefined],
@@ -397,6 +480,15 @@ export default function RuntimeSettingsGroupEditor({
   const [applyOpen, setApplyOpen] = useState(false)
   const [applyTargets, setApplyTargets] = useState<number[]>([])
   const [applyNotice, setApplyNotice] = useState<string | null>(null)
+  // The apply panel belongs to one source group: a focus change closes it and drops its
+  // ticked targets, so Apply never copies onto the newly focused group or a stale pick.
+  const [applySource, setApplySource] = useState(focusedIndex)
+  if (applySource !== focusedIndex) {
+    setApplySource(focusedIndex)
+    setApplyOpen(false)
+    setApplyTargets([])
+    setApplyNotice(null)
+  }
   const [rawActiveTab, setRawActiveTab] = useState<RuntimeTabId>('summary')
   const [rawHttpSubTab, setRawHttpSubTab] = useState<HttpSubTabId>('request_defaults')
   const [railSearch, setRailSearch] = useState('')
@@ -523,6 +615,23 @@ export default function RuntimeSettingsGroupEditor({
 
   const inheritedSoap: SOAPSettings = structuredClone((inheritedOverride as { soap?: SOAPSettings } | undefined)?.soap ?? {})
   const effectiveSoap: SOAPSettings = overlayRuntimeOverrideSection(inheritedSoap, overrides[index], 'soap') ?? {}
+  // The protocol, websocket and Java Env spec tabs read every value through the
+  // shared resolver (effectiveRuntimeValue) that execution uses: group row,
+  // scenario row, script, engine default.
+  const resolverLayers = {
+    scenario: scenarioDefault as PartialRuntimeSettingsOverride | undefined,
+    script: focusGroup.scriptConfig,
+    engine: engineDefaults,
+  }
+  // A map edited key by key at any layer resolves with each layer's listed keys
+  // laid over the layers below it (layerPathValue), so inherited per-key edits show.
+  const inheritedAt = (path: string) => effectiveRuntimeValue(path, resolverLayers).value
+  const effectiveAt = (path: string) => effectiveRuntimeValue(path, { ...resolverLayers, group: overrides[index] }).value
+  const scopeProtocols = applicableProtocols && applicableProtocols.length > 0 ? applicableProtocols : [focusGroup.protocol]
+  // Shown per group protocol; a scenario- or test-wide mount shows a section
+  // when any member group runs it.
+  const protocolSectionApplicable = (section: RuntimeProtocolSectionKey) =>
+    scopeProtocols.some(protocol => isRuntimeProtocolSectionApplicable(section, protocol))
   const inheritedPacingExt = inheritedPacing as ExtendedPacing
   const effectivePacing: ExtendedPacing = overlayRuntimeOverrideSection(inheritedPacingExt, overrides[index], 'pacing') ?? {}
   const effectiveRunLogic: Partial<RunLogicSettings> = overlayRuntimeOverrideSection(inheritedRunLogic, overrides[index], 'run_logic') ?? {}
@@ -594,6 +703,8 @@ export default function RuntimeSettingsGroupEditor({
   // Paths a tab renders with its own control; the tab's panel list shows the
   // rest of its overridden fields, so every override has a reset action.
   const inlinePaths = new Set<string>()
+  // Controls that also render every path under theirs (key-by-key map editors).
+  const inlinePrefixes = new Set<string>()
   /** `alsoPaths` are further override paths the control writes: the field reads
    *  as overridden (with this layer's provenance) when any of them is listed. */
   const field = (path: string, label: string, control: ReactNode, wide?: boolean, onReset?: () => void, alsoPaths: string[] = []) => {
@@ -640,8 +751,24 @@ export default function RuntimeSettingsGroupEditor({
       && next.default_headers === undefined
       && next.default_header_list !== undefined
     if (clearsHeaderMap) delete leaves.default_headers
+    // Removing the last header (or pinned cookie) emits both leaves undefined. Over
+    // inherited headers that is an explicit empty list, not a reset: a reset would
+    // bring every inherited header back.
+    const removesEveryHeader = Object.prototype.hasOwnProperty.call(next, 'default_header_list')
+      && next.default_header_list === undefined
+      && Object.prototype.hasOwnProperty.call(next, 'default_headers')
+      && next.default_headers === undefined
+      && ((inheritedHttp.default_header_list?.length ?? 0) > 0 || Object.keys(inheritedHttp.default_headers ?? {}).length > 0)
+    if (removesEveryHeader) {
+      delete leaves.default_header_list
+      delete leaves.default_headers
+    }
     let updated = applyRuntimeOverrideEdit(overrides[index], 'http', leaves)
     if (clearsHeaderMap) updated = setOverrideField(updated, 'http.default_headers', undefined)
+    if (removesEveryHeader) {
+      updated = setOverrideField(updated, 'http.default_header_list', [])
+      updated = setOverrideField(updated, 'http.default_headers', {})
+    }
     commit(updated)
   }
 
@@ -804,10 +931,9 @@ export default function RuntimeSettingsGroupEditor({
       : focusGroup.scriptConfig?.web_runtime?.additional_attributes
         ? RUNTIME_FIELD_SOURCE_LABEL.script
         : engineBadgeLabel
-  const effectiveSocketAttributes = {
-    ...(inheritedWeb.additional_attributes || {}),
-    ...(draft.web_runtime?.additional_attributes || {}),
-  }
+  // additional_attributes is one override unit: a layer that sets it replaces
+  // the inherited map whole (the run never merges it key by key).
+  const effectiveSocketAttributes = effectiveWebRuntimeForHTTP3.additional_attributes ?? {}
   const requestDefaultErrorCount = countHTTPDefaultHeaderErrors(httpSettingsValue)
   const pinnedCookieErrorCount = countPinnedCookieErrors(httpSettingsValue)
   const patchHTTPSettings = (next: Partial<HTTPSettings>) => {
@@ -877,14 +1003,20 @@ export default function RuntimeSettingsGroupEditor({
   }
 
   const applyNow = () => {
-    let notice: string | null = null
-    if (applyTargets.length > 0) {
-      const missing = onApplyToGroups(index, applyTargets)?.missingSOAPCredentialTargets ?? []
+    const notices: string[] = []
+    const nameOf = (target: number) => (groups[target] ? groupLabel(groups[target], target) : `Group ${target + 1}`)
+    const targets = applyTargets.filter(target => target !== index && target >= 0 && target < groups.length)
+    if (targets.length > 0) {
+      const report = onApplyToGroups(index, targets)
+      const missing = report?.missingSOAPCredentialTargets ?? []
       if (missing.length > 0) {
-        const names = missing.map(target => (groups[target] ? groupLabel(groups[target], target) : `Group ${target + 1}`)).join(', ')
-        notice = `Not applied to ${names}: no SOAP WS-Security credentials of its own. Credentials are not copied between groups, so enter them for that group first.`
+        notices.push(`Not applied to ${missing.map(nameOf).join(', ')}: no SOAP WS-Security credentials of its own. Credentials are not copied between groups, so enter them for that group first.`)
+      }
+      for (const blocked of report?.uncopyableCredentialTargets ?? []) {
+        notices.push(`Not applied to ${nameOf(blocked.target)}: ${blocked.paths.join(', ')} carry credentials, which are never copied between groups. Use the section's secret fields in ${groupLabel(focusGroup, index)}, then apply again.`)
       }
     }
+    const notice = notices.length > 0 ? notices.join(' ') : null
     setApplyNotice(notice)
     setApplyOpen(false)
     setApplyTargets([])
@@ -904,7 +1036,8 @@ export default function RuntimeSettingsGroupEditor({
   // quota editor unless the host says no member group runs LLM actions.
   const groupUsesLLMActions = multiGroupWithoutScript
     ? scopeUsesLLMActions ?? true
-    : scriptHasLLMActions({ actions: focusGroup.scriptActions ?? [] })
+    // A host that does not know the script's actions (unset) offers the editor too.
+    : focusGroup.scriptActions === undefined || scriptHasLLMActions({ actions: focusGroup.scriptActions })
   const showQuotaEditor = groupUsesLLMActions || effectivePacing.quota !== undefined || effectivePacingType === 'quota'
   // Clearing is an explicit empty where a lower layer supplies the value, so
   // the script's leftover arrival settings stop applying; otherwise a reset.
@@ -942,8 +1075,32 @@ export default function RuntimeSettingsGroupEditor({
     { id: 'web_http', label: 'Web/HTTP', show: webRuntimeApplicable },
     { id: 'soap', label: 'SOAP', show: soapApplicable },
     { id: 'java_env', label: 'Java Env', show: javaVuserApplicable },
+    { id: 'websocket', label: PROTOCOL_OVERRIDE_TAB_LABELS.websocket, show: fieldApplicable('websocket') },
+    ...RUNTIME_PROTOCOL_OVERRIDE_SECTIONS.map(section => ({ id: section, label: PROTOCOL_OVERRIDE_TAB_LABELS[section], show: protocolSectionApplicable(section) })),
   ]
   const visibleTabs = tabs.filter(tab => tab.show)
+
+  // Sections this row overrides that the group's protocol never reads, such as
+  // a SOAP or Kafka section left behind when the group's script changed
+  // protocol. Their tabs are hidden and the script never reads them (runs
+  // also leave SOAP and native protocol sections out of the compiled config),
+  // so the notice is the only place the author sees and removes them.
+  const scopeProtocolKnown = scopeProtocols.some(protocol => (protocol || '').trim() !== '')
+  const staleSectionCandidates: Array<{ root: string; label: string; applicable: boolean }> = [
+    { root: 'http', label: 'HTTP transport', applicable: httpApplicable || browserApplicable },
+    { root: 'browser', label: 'Browser', applicable: browserApplicable },
+    { root: 'browser_emulation', label: 'Browser emulation', applicable: browserEmulationApplicable },
+    { root: 'web_runtime', label: 'Web/HTTP', applicable: webRuntimeApplicable },
+    { root: 'results', label: 'Results', applicable: fieldApplicable('results') },
+    { root: 'soap', label: 'SOAP', applicable: soapApplicable },
+    { root: 'java_vuser', label: 'Java Env', applicable: javaVuserApplicable },
+    { root: 'websocket', label: 'WebSocket', applicable: fieldApplicable('websocket') },
+    ...RUNTIME_PROTOCOL_OVERRIDE_SECTIONS.map(section => ({ root: section as string, label: PROTOCOL_OVERRIDE_TAB_LABELS[section], applicable: protocolSectionApplicable(section) })),
+  ]
+  const staleSections = scopeProtocolKnown
+    ? staleSectionCandidates.filter(candidate => !candidate.applicable && listedPaths.some(path => pathUnder(path, candidate.root)))
+    : []
+  const removeStaleSections = () => resetPaths(...staleSections.map(section => section.root))
   // Clamp the active tab to a visible one so switching focus to a group that hides the
   // current tab (e.g. HTTP Transport on a non-HTTP group) falls back to Summary.
   const activeTab: RuntimeTabId = visibleTabs.some(tab => tab.id === rawActiveTab) ? rawActiveTab : 'summary'
@@ -998,10 +1155,29 @@ export default function RuntimeSettingsGroupEditor({
         const location = pathUnder(path, 'browser') ? 'browser_emulation' : httpSubTabForTransport(getRuntimeFieldLocation(path, 'http')?.httpTransportTab)
         return location === httpSubTab
       })
-      .filter(path => !inlinePaths.has(path))
+      .filter(path => !inlinePaths.has(path) && ![...inlinePrefixes].some(prefix => pathUnder(path, prefix)))
       .map(path => ({ path, value: overrideValue(path) }))
     return <RuntimeOverridePanelList entries={entries} provenance={groupProvenance} badgeLabel={groupBadgeLabel} onReset={path => resetPaths(path)} />
   }
+
+  const protocolField = (path: string, label: string, control: ReactNode, wide?: boolean, onReset?: () => void, ownsChildren?: boolean) => {
+    if (ownsChildren) inlinePrefixes.add(path)
+    return field(path, label, control, wide, onReset)
+  }
+  const protocolTab = (section: RuntimeProtocolSectionKey | 'websocket') => (
+    <>
+      {renderProtocolOverrideFields({
+        section,
+        effectiveAt,
+        inheritedAt,
+        overridden,
+        overrideValue,
+        edit: update => commit(update(overrides[index])),
+        renderField: protocolField,
+      })}
+      {panelOverrides(section)}
+    </>
+  )
 
   const patchProxy = (next: Partial<NonNullable<NonNullable<ScenarioRuntimeSettingsDraft['http']>['proxy']>>) => {
     patchHttp({ proxy: next })
@@ -1042,6 +1218,18 @@ export default function RuntimeSettingsGroupEditor({
               ))}
             </select>
           </label>
+        </div>
+      )}
+
+      {staleSections.length > 0 && (
+        <div className="form-hint" role="note" data-testid="runtime-stale-sections-notice">
+          <p>
+            Settings that no longer apply: {staleSections.map(section => section.label).join(', ')}.
+            {' '}{focusGroup.protocol && !(applicableProtocols && applicableProtocols.length > 0) ? `This group's ${focusGroup.protocol} script` : 'No group in this scope'} does not use them, so they have no effect on its runs.
+          </p>
+          <button type="button" className="link-button" onClick={removeStaleSections} data-testid="runtime-stale-sections-remove">
+            Remove settings that no longer apply
+          </button>
         </div>
       )}
 
@@ -1865,10 +2053,11 @@ export default function RuntimeSettingsGroupEditor({
               {httpSubTab === 'timeouts' && (
                 <div className="scenario-browser-grid">
                   <HTTPReplayPolicyFields section="timeouts" value={draft.http} inherited={inheritedHttp} onChange={patchHttp} />
-                  {field('http.connect_timeout_ms', 'Connect timeout (ms)', <label><span>Connect timeout (ms)</span><input className="settings-input" type="number" min={0} value={draft.http?.connect_timeout_ms ?? ''} onChange={event => patchHttp({ connect_timeout_ms: event.target.value === '' ? undefined : Number(event.target.value) })} placeholder={inh(inheritedHttp.connect_timeout_ms)} /></label>)}
-                  {field('http.request_timeout_ms', 'Request timeout (ms)', <label><span>Request timeout (ms)</span><input className="settings-input" type="number" min={0} value={draft.http?.request_timeout_ms ?? ''} onChange={event => patchHttp({ request_timeout_ms: event.target.value === '' ? undefined : Number(event.target.value) })} placeholder={inh(inheritedHttp.request_timeout_ms)} /></label>)}
-                  {field('http.tls_timeout_ms', 'TLS handshake timeout (ms)', <label><span>TLS handshake timeout (ms)</span><input className="settings-input" type="number" min={0} value={draft.http?.tls_timeout_ms ?? ''} onChange={event => patchHttp({ tls_timeout_ms: event.target.value === '' ? undefined : Number(event.target.value) })} placeholder={inh(inheritedHttp.tls_timeout_ms)} /></label>)}
-                  {field('http.idle_timeout_ms', 'Idle timeout (ms)', <label><span>Idle timeout (ms)</span><input className="settings-input" type="number" min={0} value={draft.http?.idle_timeout_ms ?? ''} onChange={event => patchHttp({ idle_timeout_ms: event.target.value === '' ? undefined : Number(event.target.value) })} placeholder={inh(inheritedHttp.idle_timeout_ms)} /></label>)}
+                  <p className="form-hint full-width">Timeouts are at least 1 ms; clearing a timeout (or entering 0) returns it to the inherited value.</p>
+                  {field('http.connect_timeout_ms', 'Connect timeout (ms)', <label><span>Connect timeout (ms)</span><input className="settings-input" type="number" min={1} step={1} value={draft.http?.connect_timeout_ms || ''} onChange={event => patchHttp({ connect_timeout_ms: timeoutPatchValue(event.target.value) })} placeholder={overridden('http.connect_timeout_ms') && !draft.http?.connect_timeout_ms ? 'Engine default' : inh(inheritedHttp.connect_timeout_ms)} /></label>)}
+                  {field('http.request_timeout_ms', 'Request timeout (ms)', <label><span>Request timeout (ms)</span><input className="settings-input" type="number" min={1} step={1} value={draft.http?.request_timeout_ms || ''} onChange={event => patchHttp({ request_timeout_ms: timeoutPatchValue(event.target.value) })} placeholder={overridden('http.request_timeout_ms') && !draft.http?.request_timeout_ms ? 'Engine default' : inh(inheritedHttp.request_timeout_ms)} /></label>)}
+                  {field('http.tls_timeout_ms', 'TLS handshake timeout (ms)', <label><span>TLS handshake timeout (ms)</span><input className="settings-input" type="number" min={1} step={1} value={draft.http?.tls_timeout_ms || ''} onChange={event => patchHttp({ tls_timeout_ms: timeoutPatchValue(event.target.value) })} placeholder={overridden('http.tls_timeout_ms') && !draft.http?.tls_timeout_ms ? 'Engine default' : inh(inheritedHttp.tls_timeout_ms)} /></label>)}
+                  {field('http.idle_timeout_ms', 'Idle timeout (ms)', <label><span>Idle timeout (ms)</span><input className="settings-input" type="number" min={1} step={1} value={draft.http?.idle_timeout_ms || ''} onChange={event => patchHttp({ idle_timeout_ms: timeoutPatchValue(event.target.value) })} placeholder={overridden('http.idle_timeout_ms') && !draft.http?.idle_timeout_ms ? 'Engine default' : inh(inheritedHttp.idle_timeout_ms)} /></label>)}
                 </div>
               )}
 
@@ -1878,8 +2067,9 @@ export default function RuntimeSettingsGroupEditor({
                   {field('http.version', 'HTTP version', (
                     <label>
                       <span>HTTP version</span>
-                      <select className="settings-input" value={draft.http?.version || ''} onChange={event => patchHttp({ version: event.target.value || undefined })}>
-                        <option value="">Inherit</option>
+                      <select className="settings-input" value={overridden('http.version') && !draft.http?.version ? EXPLICIT_EMPTY_OPTION : draft.http?.version || ''} onChange={event => (event.target.value === EXPLICIT_EMPTY_OPTION ? commit(setOverrideField(overrides[index], 'http.version', '')) : patchHttp({ version: event.target.value || undefined }))}>
+                        <option value="">{inheritLabel(inheritedHttp.version ? formatHTTPVersion(inheritedHttp.version) : undefined)}</option>
+                        <option value={EXPLICIT_EMPTY_OPTION}>{HTTP_VERSION_OPTIONS[0].label}</option>
                         {HTTP_VERSION_OPTIONS.slice(1).map(option => (
                           <option key={option.value} value={option.value}>{option.label}</option>
                         ))}
@@ -1918,7 +2108,7 @@ export default function RuntimeSettingsGroupEditor({
                       <label>
                         <span>TLS min version</span>
                         <select className="settings-input" value={draft.http?.tls?.min_version || ''} onChange={event => patchTls({ min_version: event.target.value || undefined })}>
-                          <option value="">Inherit</option>
+                          <option value="">{inheritOptionLabel(TLS_VERSION_OPTIONS, inheritedHttp.tls?.min_version)}</option>
                           {TLS_VERSION_OPTIONS.map(option => <option key={option.value} value={option.value}>{option.label}</option>)}
                         </select>
                       </label>
@@ -1927,7 +2117,7 @@ export default function RuntimeSettingsGroupEditor({
                       <label>
                         <span>TLS max version</span>
                         <select className="settings-input" value={overridden('http.tls.max_version') ? String(overrideValue('http.tls.max_version') ?? '') : ''} onChange={event => patchTls({ max_version: event.target.value || undefined })}>
-                          <option value="">Inherit{inheritedHttp.tls?.max_version ? ` (${inheritedHttp.tls.max_version})` : ''}</option>
+                          <option value="">{inheritOptionLabel(TLS_VERSION_OPTIONS, inheritedHttp.tls?.max_version)}</option>
                           {TLS_VERSION_OPTIONS.map(option => <option key={option.value} value={option.value}>{option.label}</option>)}
                         </select>
                       </label>
@@ -1949,11 +2139,8 @@ export default function RuntimeSettingsGroupEditor({
                   {field('http.proxy_mode', 'Proxy mode', <label>
                     <span>Proxy mode</span>
                     <select className="settings-input" value={draft.http?.proxy_mode || ''} onChange={event => patchHttp({ proxy_mode: event.target.value || undefined })}>
-                      <option value="">Inherit</option>
-                      <option value="none">None</option>
-                      <option value="system">System</option>
-<option value="pac">PAC script</option>
-                      <option value="custom">Custom</option>
+                      <option value="">{inheritOptionLabel(PROXY_MODE_OPTIONS, inheritedHttp.proxy_mode)}</option>
+                      {PROXY_MODE_OPTIONS.map(option => <option key={option.value} value={option.value}>{option.label}</option>)}
                     </select>
                   </label>)}
                   {field('http.proxy.pac_url', 'PAC URL', <label><span>PAC URL</span><input className="settings-input" value={draft.http?.proxy?.pac_url || ''} onChange={event => patchProxy({ pac_url: event.target.value || undefined })} placeholder={inh(inheritedHttp.proxy?.pac_url)} /></label>)}
@@ -1978,14 +2165,10 @@ export default function RuntimeSettingsGroupEditor({
                 <div className="scenario-browser-grid">
                   {field('http.auth.type', 'Auth type', <label>
                     <span>Auth type</span>
-                    <select className="settings-input" value={draft.http?.auth?.type || ''} onChange={event => patchAuth({ type: event.target.value || undefined })}>
-                      <option value="">Inherit</option>
-                      <option value="basic">Basic</option>
-                      <option value="bearer">Bearer</option>
-                      <option value="ntlm">NTLM</option>
-                      <option value="negotiate">Negotiate (NTLM)</option>
-                      <option value="negotiate_any">Any challenge (Basic, Digest, NTLM, Negotiate)</option>
-                      <option value="digest">Digest</option>
+                    <select className="settings-input" value={overridden('http.auth.type') && !draft.http?.auth?.type ? EXPLICIT_EMPTY_OPTION : draft.http?.auth?.type || ''} onChange={event => (event.target.value === EXPLICIT_EMPTY_OPTION ? commit(setOverrideField(overrides[index], 'http.auth.type', '')) : patchAuth({ type: event.target.value || undefined }))}>
+                      <option value="">{inheritOptionLabel(AUTH_TYPE_OPTIONS, inheritedHttp.auth?.type)}</option>
+                      <option value={EXPLICIT_EMPTY_OPTION}>None</option>
+                      {AUTH_TYPE_OPTIONS.map(option => <option key={option.value} value={option.value}>{option.label}</option>)}
                     </select>
                   </label>)}
                   {field('http.auth.username', 'Auth username', (
@@ -2386,7 +2569,7 @@ export default function RuntimeSettingsGroupEditor({
 
         {activeTab === 'web_http' && (
           <>
-            <WebHttpTab web={draft.web_runtime} inheritedWeb={inheritedWeb} setWeb={setWebRuntime} />
+            <WebHttpTab web={draft.web_runtime} inheritedWeb={inheritedWeb} setWeb={setWebRuntime} overridden={overridden} resetPath={path => resetPaths(path)} />
             {panelOverrides('web_http')}
           </>
         )}
@@ -2399,7 +2582,9 @@ export default function RuntimeSettingsGroupEditor({
               overridden={overridden}
               overrideValue={overrideValue}
               edit={update => commit(update(overrides[index]))}
-              renderField={field}
+              renderField={protocolField}
+              scriptless={!focusGroup.scriptConfig}
+              namespacesListedWhole={listedPaths.some(path => path === 'soap' || path === 'soap.namespaces')}
             />
             {panelOverrides('soap')}
           </>
@@ -2423,12 +2608,28 @@ export default function RuntimeSettingsGroupEditor({
               listOverrideInherits
               dedicatedClassLoaderNote="Each Java VUser keeps its own Actions instance and child loader for its full lifecycle when enabled, and its own JVM unless the group uses shared JVMs."
             />
+            {renderProtocolOverrideFields({
+              section: 'java_vuser',
+              paths: JAVA_ENV_SPEC_PATHS,
+              effectiveAt,
+              inheritedAt,
+              overridden,
+              overrideValue,
+              edit: update => commit(update(overrides[index])),
+              renderField: protocolField,
+            })}
             {panelOverrides('java_env')}
           </>
         )}
+
+        {activeTab === 'websocket' && protocolTab('websocket')}
+        {RUNTIME_PROTOCOL_OVERRIDE_SECTIONS.map(section => (
+          activeTab === section ? <div key={section}>{protocolTab(section)}</div> : null
+        ))}
       </div>
 
-      {fieldApplicable('websocket') && <label className="runtime-apply-row"><span>WebSocket callback interval (ms)</span><input className="settings-input" type="number" min={0} max={60000} value={draft.websocket?.callback_interval_ms ?? ''} placeholder={String(inheritedOverride?.websocket?.callback_interval_ms ?? 500)} onChange={event => editSection('websocket', { callback_interval_ms: event.target.value === '' ? undefined : Number(event.target.value) })} /></label>}
+      {/* The callback interval keeps its compact row beside the tabs (the run settings dialog edits it there); the WebSocket tab holds the whole section. */}
+      {fieldApplicable('websocket') && activeTab !== 'websocket' && <label className="runtime-apply-row"><span>WebSocket callback interval (ms)</span><input className="settings-input" type="number" min={0} max={60000} value={draft.websocket?.callback_interval_ms ?? ''} placeholder={String(inheritedOverride?.websocket?.callback_interval_ms ?? 500)} onChange={event => editSection('websocket', { callback_interval_ms: event.target.value === '' ? undefined : Number(event.target.value) })} /></label>}
       {applyPanelAvailable && (
       <div className="runtime-apply-row">
         <button type="button" className="btn btn-sm btn-secondary" onClick={() => setApplyOpen(open => !open)} disabled={groups.length < 2}>
@@ -2447,7 +2648,7 @@ export default function RuntimeSettingsGroupEditor({
                 </label>
               )
             })}
-            <button type="button" className="primary-button" onClick={applyNow} disabled={applyTargets.length === 0}>
+            <button type="button" className="primary-button" onClick={applyNow} disabled={!applyTargets.some(target => target !== index && target < groups.length)}>
               Apply
             </button>
           </div>

@@ -59,11 +59,36 @@ describe('WebHttpTab', () => {
     act(() => findButton('Add content check').dispatchEvent(new MouseEvent('click', { bubbles: true })))
     expect(setWeb).toHaveBeenCalledWith(expect.objectContaining({ content_checks: [{}] }))
 
-    // with one present, Remove clears it back to an empty (undefined) section.
+    // Removing the last one keeps an explicit empty list (no checks for this
+    // layer) until it is reset, rather than falling back to the inherited list.
     setWeb.mockClear()
     render({ content_checks: [{ text: 'ok' }] }, setWeb)
     act(() => findButton('Remove').dispatchEvent(new MouseEvent('click', { bubbles: true })))
-    expect(setWeb).toHaveBeenCalledWith(undefined)
+    expect(setWeb).toHaveBeenCalledWith({ content_checks: [] })
+  })
+
+  it('shows inherited checks read-only and seeds Add from them', () => {
+    const setWeb = vi.fn()
+    act(() => {
+      root.render(<WebHttpTab web={undefined} inheritedWeb={{ content_checks: [{ text: 'a' }, { text: 'b' }, { text: 'c' }] }} setWeb={setWeb} />)
+    })
+    const inherited = container.querySelector('[data-testid="web-content-checks-inherited"]')
+    expect(inherited?.querySelectorAll('li')).toHaveLength(3)
+    // No editable rows for inherited entries.
+    expect(Array.from(container.querySelectorAll('button')).some(b => b.textContent === 'Remove')).toBe(false)
+    act(() => findButton('Add content check').dispatchEvent(new MouseEvent('click', { bubbles: true })))
+    expect(setWeb).toHaveBeenLastCalledWith({ content_checks: [{ text: 'a' }, { text: 'b' }, { text: 'c' }, {}] })
+  })
+
+  it('resets a listed empty list through resetPath', () => {
+    const resetPath = vi.fn()
+    act(() => {
+      root.render(<WebHttpTab web={{}} inheritedWeb={{ data_formatting: { chain: [{ type: 'gzip' }] } }} setWeb={vi.fn()} overridden={path => path === 'web_runtime.data_formatting.chain'} resetPath={resetPath} />)
+    })
+    const none = container.querySelector('[data-testid="web-transform-chain-none"]')
+    expect(none?.textContent).toContain('replaces the 1 inherited')
+    act(() => none!.querySelector('button')!.dispatchEvent(new MouseEvent('click', { bubbles: true })))
+    expect(resetPath).toHaveBeenCalledWith('web_runtime.data_formatting.chain')
   })
 
   it('adds a weighted network profile', () => {

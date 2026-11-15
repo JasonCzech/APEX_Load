@@ -78,6 +78,7 @@ import {
   groupHiddenPartialTiming,
   groupInheritedRuntimeText,
   groupRunOverrideWithRuntimeRow,
+  groupErrorHandlingEditIsPartial,
   groupRunRuntimeIsPartial,
   runLevelRuntimeSettings,
   type GroupInheritableTextField,
@@ -123,12 +124,12 @@ import { useModalDialog } from '../hooks/useModalDialog'
 import { dialogBackdropProps } from './dialogBackdropProps'
 import { effectiveGroupVUsers, maxVUsersForRole, validateAggregateVUserDemand, validateGroupExecutionEnvelope } from './observerGroupModel'
 import { trafficProfileMappingForGroup, trafficProfilePeak } from './trafficProfilePreviewModel'
-import { effectiveRuntimeSection, isPartialRuntimeDraft, partialRuntimeOverrideFromDraft, resolveRuntimeRowsValue, runtimeRowCoversPath, sameRuntimeValue, upgradeRuntimeDraftToPartial } from './runtimeSettingsModel'
+import { effectiveRuntimeSection, isPartialRuntimeDraft, partialRuntimeOverrideFromDraft, resolveRuntimeRowsValue, runtimeRowCoversPath, upgradeRuntimeDraftToPartial } from './runtimeSettingsModel'
 import RuntimeSettingsGroupEditor from './RuntimeSettingsGroupEditor'
-import { buildRuntimeSettingsDraft } from './scenarioDraftUtils'
+import { buildRuntimeSettingsDraft, sameRuntimeOverrideRow } from './scenarioDraftUtils'
 import { buildRuntimeSettingsPayload } from './scenarioPayloadUtils'
 import type { ScenarioRuntimeSettingsDraft } from '../types/runtimeSettings'
-import type { ScriptConfig } from '../types/scripts'
+import type { ScriptActionDefinition, ScriptConfig } from '../types/scripts'
 import {
   canonicalThinkTimeType,
   thinkTimeConfigForType,
@@ -271,12 +272,14 @@ function groupTextInheritLabel(field: GroupInheritableTextField, inherited: stri
  * layer and the group's script config. Every edit is a partial path written through the runtime
  * settings model; Apply hands back the group's complete row, or nothing when it is unchanged.
  */
-function RunGroupRuntimeEditorDialog({ label, protocol, groupRow, runLevelRow, scriptConfig, engineDefaults, draftScope, onApply, onClose }: {
+function RunGroupRuntimeEditorDialog({ label, protocol, groupRow, runLevelRow, scriptConfig, scriptActions, engineDefaults, draftScope, onApply, onClose }: {
   label: string
   protocol?: string
   groupRow?: RuntimeSettingsOverride
   runLevelRow?: RuntimeSettingsOverride
   scriptConfig?: ScriptConfig
+  /** Undefined while unknown: the editor then offers the LLM quota fields. */
+  scriptActions?: ScriptActionDefinition[]
   engineDefaults?: ScriptConfig
   draftScope: string
   onApply: (row: RuntimeSettingsOverride) => void
@@ -288,9 +291,9 @@ function RunGroupRuntimeEditorDialog({ label, protocol, groupRow, runLevelRow, s
   useModalDialog({ dialogRef, onClose })
   const apply = () => {
     if (!touched) { onClose(); return }
-    const baseline = groupRow ? buildRuntimeSettingsPayload(buildRuntimeSettingsDraft(groupRow)) : undefined
     const payload = draft ? buildRuntimeSettingsPayload(draft) : undefined
-    if (sameRuntimeValue(payload ?? null, baseline ?? null)) { onClose(); return }
+    // An undone edit (in any path order, or a v1 row re-expressed as paths) is no change.
+    if (sameRuntimeOverrideRow(payload, groupRow)) { onClose(); return }
     // The model writes partial rows; a reset of everything leaves an explicit empty partial row.
     const row = draft && isPartialRuntimeDraft(draft)
       ? partialRuntimeOverrideFromDraft(draft)
@@ -311,7 +314,7 @@ function RunGroupRuntimeEditorDialog({ label, protocol, groupRow, runLevelRow, s
             description="Overrides for this group in this run only. Unset fields inherit the run defaults, then the script and engine defaults. The scenario is not changed."
             hideApplyPanel
             hideGroupSelector
-            groups={[{ name: label, scriptId: 'run-group', protocol, scriptConfig }]}
+            groups={[{ name: label, scriptId: 'run-group', protocol, scriptConfig, scriptActions }]}
             focusedIndex={0}
             onFocusChange={() => {}}
             scenarioDefault={runLevelRow}
@@ -902,6 +905,8 @@ export default function NewTestPage({ activeApplication: workspaceApplication, a
   // Script configs (null: could not be read) and engine defaults, so the group dialog names the
   // value an inherit option really runs with.
   const [groupScriptConfigs, setGroupScriptConfigs] = useState<Record<string, ScriptConfig | null>>({})
+  // The same scripts' init, actions and teardown (absent: unknown), which gate the LLM quota editor.
+  const [groupScriptActions, setGroupScriptActions] = useState<Record<string, ScriptActionDefinition[]>>({})
   const [runtimeEngineDefaults, setRuntimeEngineDefaults] = useState<ScriptConfig | undefined>()
   const [showNewRelease, setShowNewRelease] = useState(false)
   const [draftEstimate, setDraftEstimate] = useState<DraftCapacityEstimate | null>(null)
@@ -1395,7 +1400,15 @@ export default function NewTestPage({ activeApplication: workspaceApplication, a
     if (!scriptId || hasOwnKey(groupScriptConfigs, scriptId) || typeof api.getScript !== 'function') return undefined
     let cancelled = false
     void Promise.resolve(api.getScript(scriptId))
-      .then(full => { if (!cancelled) setGroupScriptConfigs(current => ({ ...current, [scriptId]: full?.script?.config ?? null })) })
+      .then(full => {
+        if (cancelled) return
+        const definition = full?.script
+        if (definition) {
+          const actions = [...(definition.init || []), ...(definition.actions || []), ...(definition.teardown || [])]
+          setGroupScriptActions(current => ({ ...current, [scriptId]: actions }))
+        }
+        setGroupScriptConfigs(current => ({ ...current, [scriptId]: definition?.config ?? null }))
+      })
       .catch(() => { if (!cancelled) setGroupScriptConfigs(current => ({ ...current, [scriptId]: null })) })
     return () => { cancelled = true }
   }, [api, editingGroupScriptId, groupScriptConfigs])
@@ -1429,8 +1442,10 @@ export default function NewTestPage({ activeApplication: workspaceApplication, a
   // keeps executing both booleans as false, so the inherit option cannot be honoured at all.
   // Offering it there is the silent discard this control exists to avoid, so it is disabled and
   // says why instead.
+  // Error-handling edits use partial semantics whenever they are saved as paths (no level pins a
+  // section), so the selects and the inherit label follow groupErrorHandlingEditIsPartial.
   const groupEditPartialRuntime = useMemo(
-    () => Boolean(editingGroup && scenario && groupRunRuntimeIsPartial(
+    () => Boolean(editingGroup && scenario && groupErrorHandlingEditIsPartial(
       editingGroup,
       scenario,
       runDefaultOverrides,
@@ -2731,7 +2746,11 @@ export default function NewTestPage({ activeApplication: workspaceApplication, a
     // the save is written as partial paths, upgrading the v1 row without changing anything else.
     const inheritReset = (groupEditChanges.log_level && !groupEditDraft.log_level.trim())
       || (groupEditChanges.auto_transactions && !groupEditDraft.auto_transactions.trim())
-    const partialGroupRuntime = inheritReset || groupRunRuntimeIsPartial(editingGroup, scenario, runDefaultOverridesRef.current, existingOverride)
+    // An error-handling edit where no level pins a section is written as paths too: a new v1
+    // section would replace the script's retry policy and the other flag (applied whole).
+    const partialGroupRuntime = inheritReset || (groupEditChanges.error_handling
+      ? groupErrorHandlingEditIsPartial(editingGroup, scenario, runDefaultOverridesRef.current, existingOverride)
+      : groupRunRuntimeIsPartial(editingGroup, scenario, runDefaultOverridesRef.current, existingOverride))
     if (partialGroupRuntime) {
       const edits = groupRuntimePathEdits(groupEditDraft, groupEditChanges)
       if (edits.length > 0) {
@@ -4561,6 +4580,7 @@ export default function NewTestPage({ activeApplication: workspaceApplication, a
           groupRow={mergeRuntimeSettingsForRun(editingGroup.runtime_settings, groupRunOverrides[editingGroupKey]?.runtime_settings)}
           runLevelRow={runLevelRuntimeSettings(scenario, runDefaultOverrides)}
           scriptConfig={groupScriptConfigs[editingGroup.script_id] ?? undefined}
+          scriptActions={groupScriptActions[editingGroup.script_id]}
           engineDefaults={runtimeEngineDefaults}
           draftScope={`${activeProjectID}:${scenarioId}:${editingGroupKey}:full-runtime`}
           onApply={applyFullGroupRuntime}

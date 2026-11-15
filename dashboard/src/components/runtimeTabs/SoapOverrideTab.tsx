@@ -22,8 +22,15 @@ export interface SoapOverrideTabProps {
   overrideValue: (path: string) => unknown
   /** Applies an edit through the runtime settings model (setOverrideField / resetOverrideField). */
   edit: (update: (draft: Draft) => ScenarioRuntimeSettingsDraft) => void
-  /** Wraps a control with its provenance badge and reset action (onReset replaces the plain path reset). */
-  renderField: (path: string, label: string, control: ReactNode, wide?: boolean, onReset?: () => void) => ReactNode
+  /** Wraps a control with its provenance badge and reset action (onReset replaces the plain path reset).
+   *  `ownsChildren` marks a control that also renders every path under its own. */
+  renderField: (path: string, label: string, control: ReactNode, wide?: boolean, onReset?: () => void, ownsChildren?: boolean) => ReactNode
+  /** The mount has no script of its own (scenario defaults, test overrides):
+   *  each member script keeps its own namespaces below this layer. */
+  scriptless?: boolean
+  /** This layer lists soap.namespaces (or all of soap) whole, so it replaces
+   *  the namespace map of every script below it. */
+  namespacesListedWhole?: boolean
 }
 
 const VERSION = 'soap.version'
@@ -43,7 +50,7 @@ const sameNamespaces = (a: Record<string, string>, b: Record<string, string>) =>
  * WS-Security password typed here follows the override secret lifecycle: a
  * stored one comes back as "[REDACTED]" and is sent back unchanged, "" clears it.
  */
-export default function SoapOverrideTab({ effective, inherited, overridden, overrideValue, edit, renderField }: SoapOverrideTabProps) {
+export default function SoapOverrideTab({ effective, inherited, overridden, overrideValue, edit, renderField, scriptless, namespacesListedWhole }: SoapOverrideTabProps) {
   const [newPrefix, setNewPrefix] = useState('')
   const [newUri, setNewUri] = useState('')
   // A prefix edit that would be empty or collide with another row stays local
@@ -59,15 +66,46 @@ export default function SoapOverrideTab({ effective, inherited, overridden, over
   const inheritedToken = inherited.ws_security?.username_token ?? {}
   const namespaces = Object.entries(effective.namespaces ?? {})
 
-  // Namespaces are one override leaf: an edit writes the whole effective map, and
-  // removing the last entry over inherited namespaces writes an explicit empty map.
-  const writeNamespaces = (next: Record<string, string>) => {
-    if (Object.keys(next).length === 0 && Object.keys(inherited.namespaces ?? {}).length === 0) {
-      resetPath(NAMESPACES)
-      return
+  const inheritedNamespaces = inherited.namespaces ?? {}
+  // A mount without a script cannot show what each script declares, so a
+  // whole-map write there would silently replace every script's namespaces.
+  // It edits key by key instead (soap.namespaces.PREFIX): an added prefix is
+  // merged into each script's map, and removing a prefix a lower layer supplies
+  // lists it with no value (the backend deletes that key). A row that already
+  // lists the map whole keeps whole-map edits.
+  const perKey = Boolean(scriptless) && !namespacesListedWhole
+  const keyPath = (prefix: string) => `${NAMESPACES}.${prefix}`
+  const hasKey = (record: Record<string, string>, key: string) => Object.prototype.hasOwnProperty.call(record, key)
+  // Inherited prefixes this layer removed key by key: listed with no value.
+  const removedPrefixes = perKey
+    ? Object.keys(inheritedNamespaces).filter(prefix => !hasKey(effective.namespaces ?? {}, prefix) && overridden(keyPath(prefix)))
+    : []
+  /** Moves `draft` from the effective map to `next`. Namespaces are one override
+   *  leaf at a mount with a script: the whole effective map is written, and
+   *  removing the last entry over inherited namespaces writes an explicit empty
+   *  map. Key by key otherwise (see perKey). */
+  const applyNamespaces = (draft: Draft, next: Record<string, string>): ScenarioRuntimeSettingsDraft => {
+    if (!perKey) {
+      if (Object.keys(next).length === 0 && Object.keys(inheritedNamespaces).length === 0) return resetOverrideField(draft, NAMESPACES)
+      return setOverrideField(draft, NAMESPACES, next)
     }
-    setPath(NAMESPACES, next)
+    const before = effective.namespaces ?? {}
+    let updated: Draft = draft
+    for (const [prefix, uri] of Object.entries(next)) {
+      if (hasKey(before, prefix) && before[prefix] === uri) continue
+      updated = hasKey(inheritedNamespaces, prefix) && inheritedNamespaces[prefix] === uri
+        ? resetOverrideField(updated, keyPath(prefix))
+        : setOverrideField(updated, keyPath(prefix), uri)
+    }
+    for (const prefix of Object.keys(before)) {
+      if (hasKey(next, prefix)) continue
+      updated = hasKey(inheritedNamespaces, prefix)
+        ? setOverrideField(updated, keyPath(prefix), undefined)
+        : resetOverrideField(updated, keyPath(prefix))
+    }
+    return updated ?? resetOverrideField(updated, NAMESPACES)
   }
+  const writeNamespaces = (next: Record<string, string>) => edit(draft => applyNamespaces(draft, next))
   const replaceNamespace = (index: number, prefix: string, uri: string) => {
     const next: Record<string, string> = {}
     namespaces.forEach(([key, value], position) => {
@@ -108,7 +146,6 @@ export default function SoapOverrideTab({ effective, inherited, overridden, over
   // the namespaces override is dropped when that leaves exactly the inherited map.
   const inheritVersion = () => {
     const namespacesOverridden = overridden(NAMESPACES)
-    const inheritedNamespaces = inherited.namespaces ?? {}
     const resynced = syncSOAPEnvelopeNamespace(inheritedVersion, effective.namespaces, effective.version || '1.1')
     // A soapenv entry the sync added over an inherited map without one goes too.
     const withoutAddedEnvelope = { ...resynced }
@@ -116,6 +153,7 @@ export default function SoapOverrideTab({ effective, inherited, overridden, over
     edit(draft => {
       const next = resetOverrideField(draft, VERSION)
       if (!namespacesOverridden) return next
+      if (perKey) return applyNamespaces(next, withoutAddedEnvelope)
       if (sameNamespaces(resynced, inheritedNamespaces) || sameNamespaces(withoutAddedEnvelope, inheritedNamespaces)) return resetOverrideField(next, NAMESPACES)
       return sameNamespaces(resynced, effective.namespaces ?? {}) ? next : setOverrideField(next, NAMESPACES, resynced)
     })
@@ -145,7 +183,7 @@ export default function SoapOverrideTab({ effective, inherited, overridden, over
                 edit(draft => {
                   const next = setOverrideField(draft, VERSION, version)
                   return namespacesChanged && effective.namespaces && Object.keys(effective.namespaces).length > 0
-                    ? setOverrideField(next, NAMESPACES, synced)
+                    ? applyNamespaces(next, synced)
                     : next
                 })
               }}
@@ -169,7 +207,17 @@ export default function SoapOverrideTab({ effective, inherited, overridden, over
       <h5>Namespaces</h5>
       {renderField(NAMESPACES, 'Namespaces', (
         <div className="runtime-override-kv-table" role="group" aria-label="SOAP namespaces">
-          {namespaces.length === 0 && <p className="form-hint">No namespaces. Generated envelopes use the version default.</p>}
+          {perKey && (
+            <p className="form-hint" data-testid="soap-namespaces-merge-hint">
+              Each script keeps its own namespaces. Prefixes added here are merged into each script's namespaces, and a prefix set here wins over the script's.
+            </p>
+          )}
+          {scriptless && namespacesListedWhole && (
+            <p className="form-hint" role="note" data-testid="soap-namespaces-replace-warning">
+              This layer replaces each script's namespaces with the list below. Reset to inherited to merge prefixes into each script's namespaces instead.
+            </p>
+          )}
+          {!scriptless && namespaces.length === 0 && removedPrefixes.length === 0 && <p className="form-hint">No namespaces. Generated envelopes use the version default.</p>}
           {namespaces.map(([prefix, uri], position) => {
             const draftPrefix = prefixDrafts[position]
             const error = draftPrefix === undefined ? undefined : prefixError(position, draftPrefix)
@@ -195,6 +243,15 @@ export default function SoapOverrideTab({ effective, inherited, overridden, over
               </div>
             )
           })}
+          {removedPrefixes.map(prefix => (
+            <div key={`removed-${prefix}`} className="runtime-override-kv-row runtime-override-kv-removed" data-override-path={keyPath(prefix)}>
+              <code><s>{prefix}</s></code>
+              <span className="form-hint">Removed for this layer</span>
+              <button type="button" className="link-button" aria-label={`Reset namespace ${prefix} to inherited`} onClick={() => resetPath(keyPath(prefix))}>
+                Reset to inherited
+              </button>
+            </div>
+          ))}
           <div className="runtime-override-kv-row">
             <input className="settings-input" aria-label="New namespace prefix" placeholder="Namespace prefix" value={newPrefix} onChange={event => setNewPrefix(event.target.value)} />
             <input className="settings-input" aria-label="New namespace URI" placeholder="Namespace URI" value={newUri} onChange={event => setNewUri(event.target.value)} />
@@ -212,7 +269,7 @@ export default function SoapOverrideTab({ effective, inherited, overridden, over
             </button>
           </div>
         </div>
-      ), true)}
+      ), true, undefined, true)}
 
       <h5>WS-Security username token</h5>
       <div className="scenario-browser-grid">

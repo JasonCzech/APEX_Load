@@ -755,7 +755,7 @@ export default function SampleScriptImport({ initialFiles, projectId, folderId, 
     script.config.http = {
       ...(script.config.http || {}),
       ...(touchedOptions.request_timeout_ms || script.config.http?.request_timeout_ms === undefined
-        ? { request_timeout_ms: Number(options.request_timeout_ms) || 60000 }
+        ? { request_timeout_ms: parseRequestTimeoutMs(options.request_timeout_ms) ?? 60000 }
         : {}),
     }
     if (options.user_agent.trim()) {
@@ -764,7 +764,7 @@ export default function SampleScriptImport({ initialFiles, projectId, folderId, 
 
     const parsedHeaders = parseDefaultHeaders(options.default_headers)
     if (parsedHeaders && parsedHeaders !== true) {
-      script.config.http.default_headers = parsedHeaders
+      script.config.http.default_headers = mergeDefaultHeaders(script.config.http.default_headers, parsedHeaders)
     }
 
     if (options.auth_type === 'basic') {
@@ -791,6 +791,10 @@ export default function SampleScriptImport({ initialFiles, projectId, folderId, 
     const headersValid = parseDefaultHeaders(options.default_headers, true)
     if (headersValid === false) {
       setMessageError('Default headers must be a valid JSON object.')
+      return
+    }
+    if (touchedOptions.request_timeout_ms && options.request_timeout_ms.trim() !== '' && parseRequestTimeoutMs(options.request_timeout_ms) === undefined) {
+      setMessageError('Request timeout must be a whole number of milliseconds greater than 0.')
       return
     }
 
@@ -1416,6 +1420,23 @@ export default function SampleScriptImport({ initialFiles, projectId, folderId, 
       )}
     </div>
   )
+}
+
+// A request timeout of 0 means "no value" to the runtime (it falls back to its own default), so
+// only a positive whole number of milliseconds is a timeout; an empty field keeps the form default.
+function parseRequestTimeoutMs(value: string): number | undefined {
+  const trimmed = value.trim()
+  if (!/^\d+$/.test(trimmed)) return undefined
+  const parsed = Number(trimmed)
+  return Number.isSafeInteger(parsed) && parsed > 0 ? parsed : undefined
+}
+
+// Typed default headers layer over the converter's by header name (case-insensitive), so a typed
+// header replaces a converter header of the same name and every other converter header is kept.
+function mergeDefaultHeaders(converterHeaders: Record<string, string> | undefined, typedHeaders: Record<string, string>) {
+  const typedNames = new Set(Object.keys(typedHeaders).map(name => name.toLowerCase()))
+  const kept = Object.fromEntries(Object.entries(converterHeaders || {}).filter(([name]) => !typedNames.has(name.toLowerCase())))
+  return { ...kept, ...typedHeaders }
 }
 
 function parseDefaultHeaders(value: string, validateOnly = false) {

@@ -17,6 +17,7 @@ import {
   inheritedDebugValue,
   isSessionOverridden,
   resetSessionOverride,
+  scriptDefaultHeaderValue,
   sessionOverrideCount,
   sessionOverrideProvenance,
   sessionOverrideValue,
@@ -56,6 +57,15 @@ export interface DebugSessionOverridesPanelProps {
   onPromote?: () => number
   /** Why Promote is unavailable right now (for example, unapplied Source edits); the overrides stay. */
   promoteDisabledReason?: string
+}
+
+/** The select value for a spec's explicitEmptyLabel choice; the select's own "" is Inherit. */
+const EXPLICIT_EMPTY_OPTION = '__explicit_empty__'
+
+function numberRangeNotice(spec: DebugOverrideFieldSpec): string {
+  if (spec.min !== undefined && spec.max !== undefined) return `${spec.label} must be from ${spec.min} to ${spec.max}; the override was not changed.`
+  if (spec.min !== undefined) return `${spec.label} must be at least ${spec.min}; the override was not changed. Clear the field to inherit.`
+  return `${spec.label} must be at most ${spec.max}; the override was not changed.`
 }
 
 export default function DebugSessionOverridesPanel({
@@ -123,21 +133,28 @@ export default function DebugSessionOverridesPanel({
             onChange={next => (next === undefined ? reset(spec.path) : set(spec.path, next))}
           />
         )
-      case 'select':
+      case 'select': {
+        const explicitEmpty = spec.explicitEmptyLabel !== undefined && overridden && (value === undefined || value === null || value === '')
         return (
           <label>
             <span>{spec.label}</span>
             <select
               className="settings-input"
               aria-label={spec.label}
-              value={overridden ? String(value ?? '') : ''}
-              onChange={event => (event.target.value === '' ? reset(spec.path) : set(spec.path, event.target.value))}
+              value={explicitEmpty ? EXPLICIT_EMPTY_OPTION : overridden ? String(value ?? '') : ''}
+              onChange={event => {
+                const next = event.target.value
+                if (next === '') reset(spec.path)
+                else set(spec.path, next === EXPLICIT_EMPTY_OPTION ? '' : next)
+              }}
             >
               <option value="">{inheritedLabel(spec.path)}</option>
+              {spec.explicitEmptyLabel !== undefined && <option value={EXPLICIT_EMPTY_OPTION}>{spec.explicitEmptyLabel}</option>}
               {(spec.options ?? []).map(option => <option key={option.value} value={option.value}>{option.label}</option>)}
             </select>
           </label>
         )
+      }
       case 'number':
         return (
           <label>
@@ -156,8 +173,15 @@ export default function DebugSessionOverridesPanel({
                 if (raw === '') return reset(spec.path)
                 const parsed = Number(raw)
                 if (!Number.isFinite(parsed)) return
-                const bounded = Math.min(spec.max ?? Number.POSITIVE_INFINITY, Math.max(spec.min ?? Number.NEGATIVE_INFINITY, spec.decimal ? parsed : Math.trunc(parsed)))
-                set(spec.path, bounded)
+                const typed = spec.decimal ? parsed : Math.trunc(parsed)
+                // Never store a different value than the one typed (a 0 timeout
+                // clamped to 1 ms would fail every request): out of range leaves
+                // the override as it was and says why.
+                if ((spec.min !== undefined && typed < spec.min) || (spec.max !== undefined && typed > spec.max)) {
+                  setNotice(numberRangeNotice(spec))
+                  return
+                }
+                set(spec.path, typed)
               }}
             />
           </label>
@@ -227,20 +251,26 @@ export default function DebugSessionOverridesPanel({
           {showHeaders && (
             <div className="full-width debug-session-header-overrides">
               <span>Default headers</span>
-              {headerRows.map(row => (
-                <RuntimeOverrideField key={row.path} path={row.path} label={`Header ${row.name}`} provenance="session_override" overridden onReset={() => reset(row.path)}>
-                  <label>
-                    <span>{row.name}</span>
-                    <input className="settings-input" aria-label={`Header ${row.name}`} autoComplete="off" value={String(row.value ?? '')} onChange={event => set(row.path, event.target.value)} />
-                  </label>
-                </RuntimeOverrideField>
-              ))}
+              {headerRows.map(row => {
+                const scriptValue = scriptDefaultHeaderValue(script.config, row.name)
+                return (
+                  <RuntimeOverrideField key={row.path} path={row.path} label={`Header ${row.name}`} provenance="session_override" overridden onReset={() => reset(row.path)}>
+                    <label>
+                      <span>{row.name}</span>
+                      <input className="settings-input" aria-label={`Header ${row.name}`} autoComplete="off" value={String(row.value ?? '')} onChange={event => set(row.path, event.target.value)} />
+                    </label>
+                    {scriptValue !== undefined && (
+                      <small className="form-hint" data-testid={`debug-session-header-script-value-${row.name}`}>Replaces the script value: {scriptValue}</small>
+                    )}
+                  </RuntimeOverrideField>
+                )
+              })}
               <div className="debug-session-header-add">
                 <input className="settings-input" aria-label="Header name" placeholder="Header name" autoComplete="off" value={headerName} onChange={event => setHeaderName(event.target.value)} />
                 <input className="settings-input" aria-label="Header value" placeholder="Value" autoComplete="off" value={headerValue} onChange={event => setHeaderValue(event.target.value)} />
                 <button type="button" className="btn btn-sm btn-secondary" disabled={!headerName.trim()} onClick={addHeader}>Add header</button>
               </div>
-              <small>Adds to or replaces the script’s default header of the same name for this session.</small>
+              <small>Adds to or replaces the script’s default header of the same name (any letter case) for this session. A header an action sets itself still wins.</small>
             </div>
           )}
           {fields.length === 0 && !showHeaders && groupId !== 'run_logic_pacing' && (

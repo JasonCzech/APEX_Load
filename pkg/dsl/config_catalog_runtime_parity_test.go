@@ -424,6 +424,21 @@ func TestConfigCatalogSourceOwnedFieldsAreNotImportEditable(t *testing.T) {
 	}
 }
 
+// Load runs pin the HAR directory from system settings and runtime overrides
+// cannot change it, so only script authoring offers the field.
+func TestConfigCatalogOffersManagedHARArtifactDirOnlyToAuthoring(t *testing.T) {
+	for _, entry := range ConfigCatalog() {
+		if entry.Path != "config.browser.har_artifact_dir" {
+			continue
+		}
+		if !slices.Equal(entry.Scopes, []string{ConfigScopeAuthor}) {
+			t.Fatalf("scopes = %v, want author only", entry.Scopes)
+		}
+		return
+	}
+	t.Fatal("config.browser.har_artifact_dir is missing from the catalog")
+}
+
 func TestConfigCatalogForFilterNormalizesVersionedHTTPProtocols(t *testing.T) {
 	want := ConfigCatalogForFilter("http", ConfigScopeImport)
 	if len(want) == 0 {

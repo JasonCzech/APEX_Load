@@ -332,7 +332,12 @@ func loadModelTemplates() []LoadModelTemplate {
 				ScriptShakeout:   true,
 				ResourceBaseline: true,
 				GoalConfig:       &GoalConfig{TargetAverageTPS: &chaosTargetTPS, MinVUsers: &chaosMinVUsers, MaxVUsers: &chaosMaxVUsers, P95LatencyMs: &chaosP95, MaxErrorPct: &chaosMaxErrorPct},
-				RuntimeSettings:  &RuntimeSettingsOverride{ErrorHandling: &dsl.ErrorHandlingConfig{ContinueOnError: dsl.ContinueOnErrorValue(true), SnapshotOnError: true}},
+				// A partial row: only the two flags are overridden, so each
+				// script keeps its own retry policy.
+				RuntimeSettings: &RuntimeSettingsOverride{
+					ErrorHandling:  &dsl.ErrorHandlingConfig{ContinueOnError: dsl.ContinueOnErrorValue(true), SnapshotOnError: true},
+					OverrideFields: []string{"error_handling.continue_on_error", "error_handling.snapshot_on_error"},
+				},
 				Groups: []LoadModelTemplateGroup{{
 					Name:     "chaos-steady-state",
 					VUsers:   25,

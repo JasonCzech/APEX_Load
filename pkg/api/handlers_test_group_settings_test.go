@@ -217,7 +217,8 @@ func createQueuedGroupSettingsTest(t *testing.T, server *Server) *ManagedTest {
 // top-level section to RuntimeSettingsOverride (or a new key to
 // runtimeOverrideFieldKeys) requires matching manual cases in
 // replaceRuntimeFields and runtimeSettingsFieldValue, plus the dialog's
-// EDITABLE_FIELD_KEYS (enforced by a tsc-level check on the frontend). This
+// COMMAND_CENTER_PATCH_FIELD_KEYS (groupRuntimeSettingsModel.parity.test.ts
+// reads commandCenterRuntimeFieldKeys from this package). This
 // test fails with the missing site named instead of letting edits to the new
 // section silently stop being applied or audited.
 func TestCommandCenterRuntimeFieldCoverage(t *testing.T) {
@@ -261,7 +262,7 @@ func TestCommandCenterRuntimeFieldCoverage(t *testing.T) {
 			continue
 		}
 		if !commandCenterRuntimeFieldKeys[tag] {
-			t.Errorf("RuntimeSettingsOverride field %q is not command-center editable; add it to runtimeOverrideFieldKeys (or commandCenterRuntimeFieldKeys) with replaceRuntimeFields + runtimeSettingsFieldValue cases and the dialog's EDITABLE_FIELD_KEYS", tag)
+			t.Errorf("RuntimeSettingsOverride field %q is not command-center editable; add it to runtimeOverrideFieldKeys (or commandCenterRuntimeFieldKeys) with replaceRuntimeFields + runtimeSettingsFieldValue cases and the dialog's COMMAND_CENTER_PATCH_FIELD_KEYS", tag)
 		}
 	}
 	for key := range commandCenterRuntimeFieldKeys {

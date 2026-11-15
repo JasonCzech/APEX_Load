@@ -215,10 +215,10 @@ describe('RuntimeSettingsGroupEditor', () => {
     expect(tabLabels()).toContain('HTTP Transport')
     expect(tabLabels()).toContain('Web/HTTP')
 
-    render(2) // grpc — protocol-specific tabs hidden
+    render(2) // grpc — HTTP tabs hidden, its own gRPC tab shown
     expect(tabLabels()).not.toContain('HTTP Transport')
     expect(tabLabels()).not.toContain('Web/HTTP')
-    expect(tabLabels()).toEqual(['Summary', 'Target & identity', 'Think Time', 'Iteration Pacing', 'Run Logic', 'Error Handling'])
+    expect(tabLabels()).toEqual(['Summary', 'Target & identity', 'Think Time', 'Iteration Pacing', 'Run Logic', 'Error Handling', 'gRPC'])
   })
 
   it('renders the browser device editor under HTTP Transport → Browser emulation for a browser group', () => {
@@ -392,6 +392,38 @@ describe('RuntimeSettingsGroupEditor', () => {
     onApply.mockReturnValue({ missingSOAPCredentialTargets: [] })
     applyTo()
     expect(notice()).toBeNull()
+  })
+
+  it('closes the apply panel and drops ticked targets when the focused group changes', () => {
+    const three: RuntimeEditorGroup[] = [...GROUPS, { name: 'Third', scriptId: 's3', protocol: 'http' }]
+    const onApply = vi.fn()
+    const render = (focusedIndex: number) => act(() => {
+      root.render(
+        <RuntimeSettingsGroupEditor
+          groups={three}
+          focusedIndex={focusedIndex}
+          onFocusChange={() => {}}
+          overrides={[undefined, undefined, undefined]}
+          onChange={() => {}}
+          onApplyToGroups={onApply}
+        />,
+      )
+    })
+    const targets = () => Array.from(container.querySelectorAll<HTMLInputElement>('.runtime-apply-target input[type="checkbox"]'))
+    render(0)
+    act(() => findButton('Apply to groups…')!.dispatchEvent(new MouseEvent('click', { bubbles: true })))
+    // Tick the second group (index 1), then move the focus onto it.
+    act(() => targets()[0].dispatchEvent(new MouseEvent('click', { bubbles: true })))
+    render(1)
+    expect(container.querySelector('.runtime-apply-panel')).toBeNull()
+    act(() => findButton('Apply to groups…')!.dispatchEvent(new MouseEvent('click', { bubbles: true })))
+    expect(targets().every(box => !box.checked)).toBe(true)
+    expect(findButton('Apply')!.disabled).toBe(true)
+    // The third group is the second checkbox once the focus is on index 1.
+    act(() => targets()[1].dispatchEvent(new MouseEvent('click', { bubbles: true })))
+    act(() => findButton('Apply')!.dispatchEvent(new MouseEvent('click', { bubbles: true })))
+    expect(onApply).toHaveBeenCalledTimes(1)
+    expect(onApply).toHaveBeenCalledWith(1, [2])
   })
 
   it('notifies on focus-group change', () => {
@@ -1408,6 +1440,7 @@ describe('RuntimeSettingsGroupEditor', () => {
     const version = findLabeledControl<HTMLSelectElement>('HTTP version', 'select')
     expect(Array.from(version.options).map(option => option.textContent)).toEqual([
       'Inherit',
+      'Auto-negotiate (HTTP/2 or HTTP/1.1)',
       'Require HTTP/1.1',
       'Require HTTP/2 (no fallback)',
       'Upgrade to HTTP/3 when advertised',
@@ -2247,8 +2280,8 @@ describe('RuntimeSettingsGroupEditor', () => {
       )
     })
     render()
-    clickTab('Error Handling')
-    const callback = findLabeledControl<HTMLInputElement>('WebSocket callback interval (ms)', 'input')
+    clickTab('WebSocket')
+    const callback = findLabeledControl<HTMLInputElement>('Callback dispatch interval (ms)', 'input')
     act(() => setInputValue(callback, '250'))
     let last = onChange.mock.calls[onChange.mock.calls.length - 1]?.[1] as ScenarioRuntimeSettingsDraft
     expect(buildRuntimeSettingsPayload(last)).toEqual({ websocket: { callback_interval_ms: 250 }, override_fields: ['websocket.callback_interval_ms'] })

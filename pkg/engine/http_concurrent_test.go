@@ -1130,8 +1130,12 @@ func TestConcurrentHTTPInheritedMembershipDoesNotMultiplyAllocation(t *testing.T
 				t.Fatal(err)
 			}
 			runtime.ReadMemStats(&after)
-			if allocated := after.TotalAlloc - before.TotalAlloc; allocated > 16<<20 {
-				t.Fatalf("inherited membership copied per worker/join: children=%d allocated_bytes=%d", count, allocated)
+			maxAlloc := uint64(16 << 20)
+			if raceDetectorEnabled {
+				maxAlloc = 32 << 20
+			}
+			if allocated := after.TotalAlloc - before.TotalAlloc; allocated > maxAlloc {
+				t.Fatalf("inherited membership copied per worker/join: children=%d allocated_bytes=%d limit_bytes=%d", count, allocated, maxAlloc)
 			}
 		})
 	}

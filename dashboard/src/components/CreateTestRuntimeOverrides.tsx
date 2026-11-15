@@ -18,8 +18,10 @@ interface Props {
   onReplaceRuntimeSettings: (next: RuntimeSettingsState) => void
 }
 
-/** Every protocol family with protocol-gated runtime sections; used when no
- *  group is added yet so the operator can still stage overrides. */
+/** The protocol families whose shared protocol-gated sections (HTTP transport,
+ *  Web/HTTP, Java Env, Browser) stay editable when no group is added yet, so the
+ *  operator can still stage overrides. SOAP and the native protocol sections
+ *  show once a group of that protocol is added. */
 const ALL_RUNTIME_PROTOCOLS = ['http', 'browser', 'java_vuser']
 
 /**

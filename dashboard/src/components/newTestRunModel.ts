@@ -539,6 +539,11 @@ export function cloneRuntimeSettingsForRun(settings?: RuntimeSettingsOverride): 
  */
 export function mergeRuntimeSettingsForRun(base?: RuntimeSettingsOverride, overlay?: RuntimeSettingsOverride): RuntimeSettingsOverride | undefined {
   if (!base && !overlay) return undefined
+  // A complete partial row (the full runtime editor's, or buildPartialGroupRunRuntimeOverride's)
+  // already holds the stored row plus every edit, so it is the row the run applies: re-deriving it
+  // from its values would turn a leaf think_time/pacing edit into a whole-section replace and drop
+  // a path it lists with no value.
+  if (isCompletePartialRuntimeRow(overlay)) return cloneRuntimeSettingsForRun(overlay)
   if (isPartialRuntimeDraft(base)) return mergePartialRuntimeSettingsForRun(base as PartialRuntimeSettingsOverride, overlay)
   // A partial overlay over a v1 (or absent) row: the row is upgraded to the partial row that
   // applies exactly what it did (every v1 section listed whole), so the overlay's paths can be
@@ -556,6 +561,23 @@ export function mergeRuntimeSettingsForRun(base?: RuntimeSettingsOverride, overl
     }
   }
   return hasRuntimeSettingsValues(merged) ? merged : undefined
+}
+
+/**
+ * True for a partial row whose override_fields covers every value it carries and that holds no
+ * null tombstone. A partial overlay that fails this is a value patch laid over a copy of an earlier
+ * merge (the shape older saved New Test drafts hold), which mergePartialRuntimeSettingsForRun
+ * re-derives from its values.
+ */
+function isCompletePartialRuntimeRow(row?: RuntimeSettingsOverride): boolean {
+  if (!row || !isPartialRuntimeDraft(row)) return false
+  for (const [key, value] of Object.entries(row)) {
+    if (key === 'override_fields' || value === undefined) continue
+    if (value === null) return false
+    const path = key === 'browser' ? 'browser' : normalizeRuntimeOverrideFieldPath(key)
+    if (!path || !isFieldOverridden(row, path)) return false
+  }
+  return true
 }
 
 /** Run editors replace these sections whole, so a run edit lists the section rather than mixing
@@ -657,6 +679,25 @@ export function groupRunRuntimeIsPartial(
   return isPartialRuntimeDraft(mergeRuntimeSettingsForRun(group.runtime_settings, override?.runtime_settings))
     || isPartialRuntimeDraft(scenario.runtime_settings)
     || isPartialRuntimeDraft(buildRuntimeSettingsForRun(scenario, runDefaultOverrides))
+}
+
+/**
+ * True when the group dialog's error-handling edit must be written as partial paths: the rows are
+ * partial already, or no level pins an error_handling section. A v1 section written where none
+ * exists would be applied whole (pkg/api/runtime_overrides.go), replacing the script's own retry
+ * policy and the other flag; a section a v1 group or scenario row already carries is applied whole
+ * regardless, so a v1 edit inside it changes nothing else.
+ */
+export function groupErrorHandlingEditIsPartial(
+  group: ScenarioScriptGroup,
+  scenario: StoredScenario,
+  runDefaultOverrides: RunDefaultOverrides,
+  override?: GroupRunOverride,
+): boolean {
+  if (groupRunRuntimeIsPartial(group, scenario, runDefaultOverrides, override)) return true
+  const groupRow = mergeRuntimeSettingsForRun(group.runtime_settings, override?.runtime_settings)
+  return !errorHandlingSectionIsPinned(effectiveRuntimeSection('error_handling', [groupRow]))
+    && !errorHandlingSectionIsPinned(effectiveRuntimeSection('error_handling', [runLevelRuntimeSettings(scenario, runDefaultOverrides)]))
 }
 
 /**
@@ -909,8 +950,9 @@ function hasRunRuntimeOverrides(overrides: RunDefaultOverrides) {
  * unlisted section), and a run-level clear resets the path to inherited instead of deleting a
  * key the row still lists (which the backend would apply as the zero value).
  */
-function buildPartialRuntimeSettingsForRun(base: PartialRuntimeSettingsOverride, runtimeOverrides: RunDefaultOverrides['runtime_settings']): RuntimeSettingsOverride | undefined {
-  let draft = runtimeDraftFromOverride(cloneRuntimeSettingsForRun(base) as PartialRuntimeSettingsOverride)
+function buildPartialRuntimeSettingsForRun(base: RuntimeSettingsOverride | undefined, runtimeOverrides: RunDefaultOverrides['runtime_settings']): RuntimeSettingsOverride | undefined {
+  // A v1 (or absent) row is upgraded to the partial row that applies exactly what it did.
+  let draft = upgradeRuntimeDraftToPartial(runtimeDraftFromOverride(cloneRuntimeSettingsForRun(base) as PartialRuntimeSettingsOverride))
   const apply = (path: string, value: unknown) => {
     draft = value === undefined ? resetOverrideField(draft, path) : setOverrideField(draft, path, value)
   }
@@ -932,8 +974,13 @@ function buildPartialRuntimeSettingsForRun(base: PartialRuntimeSettingsOverride,
 export function buildRuntimeSettingsForRun(scenario: StoredScenario, overrides: RunDefaultOverrides): RuntimeSettingsOverride | undefined {
   if (!hasRunRuntimeOverrides(overrides)) return undefined
   const runtimeOverrides = overrides.runtime_settings
-  if (isPartialRuntimeDraft(scenario.runtime_settings)) {
-    return buildPartialRuntimeSettingsForRun(scenario.runtime_settings as PartialRuntimeSettingsOverride, runtimeOverrides)
+  // An error flag set over a row without an error_handling section is written as its own path: a
+  // flags-only v1 section would be applied whole, replacing each script's retry policy and the
+  // other flag. A v1 section the row already carries is applied whole regardless, so it stays v1.
+  const setsErrorFlag = runtimeOverrides.continue_on_error != null || runtimeOverrides.snapshot_on_error != null
+  if (isPartialRuntimeDraft(scenario.runtime_settings)
+    || (setsErrorFlag && !errorHandlingSectionIsPinned(effectiveRuntimeSection('error_handling', [scenario.runtime_settings])))) {
+    return buildPartialRuntimeSettingsForRun(scenario.runtime_settings, runtimeOverrides)
   }
   const payload = cloneRuntimeSettingsForRun(scenario.runtime_settings) || {}
 
@@ -1284,7 +1331,7 @@ export function buildGroupsForRunPayload(scenario: StoredScenario | undefined, o
     const key = groupOverrideKey(group)
     const override = overrides[key]
     const effective = applyGroupOverride(group, override)
-    const runtimeSettings = mergeRuntimeSettingsForRun(group.runtime_settings, override?.runtime_settings)
+    const { iterations, runtimeSettings } = groupRunIterations(group.iterations, mergeRuntimeSettingsForRun(group.runtime_settings, override?.runtime_settings))
     const assignment = override?.assignment || group.assignment
     return {
       name: effective.name || effective.script_name || `Group ${effective.order + 1}`,
@@ -1296,12 +1343,34 @@ export function buildGroupsForRunPayload(scenario: StoredScenario | undefined, o
       start_offset: effective.start_offset || undefined,
       ...(group.transaction_response_time_sla_ms !== undefined ? { transaction_response_time_sla_ms: group.transaction_response_time_sla_ms } : {}),
       stages: effective.stages,
-      iterations: group.iterations,
+      iterations,
       initialization: effective.initialization || 'at_runtime',
       ...(runtimeSettings ? { runtime_settings: runtimeSettings } : {}),
       ...(assignment ? { assignment } : {}),
     }
   })
+}
+
+/**
+ * One authoritative iterations count for a group payload. The API rejects a compact group
+ * iterations beside a runtime row that states a different count (pkg/api/testcreation.go,
+ * runtimeSettingsIterationValue), which is what a run edit of the count on a group stored with the
+ * compact field (import-seeded or API-created scenarios) produced. A runtime row that states a
+ * count wins and the compact field is left out; a row that lists run_logic without a count (a v1
+ * run_logic section copied in for a sibling) is given the stored count, so it is not lost.
+ */
+function groupRunIterations(stored: number | undefined, row: RuntimeSettingsOverride | undefined): { iterations: number | undefined; runtimeSettings: RuntimeSettingsOverride | undefined } {
+  if (stored === undefined || !row || !runtimeRowCoversPath(row, 'run_logic.iterations')) return { iterations: stored, runtimeSettings: row }
+  const value = Number(resolveRuntimeRowsValue('run_logic.iterations', [row]).value ?? 0)
+  if (value === stored) return { iterations: stored, runtimeSettings: row }
+  if (value > 0) return { iterations: undefined, runtimeSettings: row }
+  if (isPartialRuntimeDraft(row)) {
+    const draft = setOverrideField(runtimeDraftFromOverride(cloneRuntimeSettingsForRun(row) as PartialRuntimeSettingsOverride), 'run_logic.iterations', stored)
+    return { iterations: undefined, runtimeSettings: partialRuntimeOverrideFromDraft(draft) }
+  }
+  const filled = cloneRuntimeSettingsForRun(row) as RuntimeSettingsOverride
+  setRuntimeIterations(filled, stored)
+  return { iterations: undefined, runtimeSettings: filled }
 }
 
 export function formatGroupPlacement(override?: GroupRunOverride, group?: ScenarioScriptGroup) {

@@ -89,7 +89,7 @@ func (s *Server) handleStartScriptDebugDraftScript(w http.ResponseWriter, r *htt
 	if !requireNonEmptyReplayBody(w, r) {
 		return
 	}
-	if !decodeOptionalJSONBodyAllowingUnknownFields(w, r, &req) {
+	if !decodeReplayStartBody(w, r, &req) {
 		return
 	}
 	if !bindDraftReplayRequestScript(w, req.Script, req.ProjectID) {
@@ -105,7 +105,7 @@ func (s *Server) handleStartScriptDebugScript(w http.ResponseWriter, r *http.Req
 	}
 
 	var req ScriptDebugStartRequest
-	if !decodeOptionalJSONBodyAllowingUnknownFields(w, r, &req) {
+	if !decodeReplayStartBody(w, r, &req) {
 		return
 	}
 	if stored, ok = s.pinStoredDebugRevision(w, stored, req); !ok {
@@ -127,7 +127,7 @@ func (s *Server) handleStartReplaySessionDraftScript(w http.ResponseWriter, r *h
 	if !requireNonEmptyReplayBody(w, r) {
 		return
 	}
-	if !decodeOptionalJSONBodyAllowingUnknownFields(w, r, &req) {
+	if !decodeReplayStartBody(w, r, &req) {
 		return
 	}
 	if !bindDraftReplayRequestScript(w, req.Script, req.ProjectID) {
@@ -144,7 +144,7 @@ func (s *Server) handleStartReplaySessionScript(w http.ResponseWriter, r *http.R
 	}
 
 	var req ScriptDebugStartRequest
-	if !decodeOptionalJSONBodyAllowingUnknownFields(w, r, &req) {
+	if !decodeReplayStartBody(w, r, &req) {
 		return
 	}
 	if stored, ok = s.pinStoredDebugRevision(w, stored, req); !ok {
@@ -172,8 +172,14 @@ const scriptDebugRevisionChangedCode = "debug_script_revision_changed"
 // returns the durable script so the run is exactly the checked revision, not a
 // possibly stale cached copy.
 func (s *Server) pinStoredDebugRevision(w http.ResponseWriter, stored *StoredScript, req ScriptDebugStartRequest) (*StoredScript, bool) {
-	expected := strings.TrimSpace(req.ExpectedContentRevision)
-	if expected == "" || req.Script != nil {
+	return s.pinStoredScriptRevision(w, stored, req.ExpectedContentRevision, req.Script != nil)
+}
+
+// pinStoredScriptRevision is the shared revision pin for every stored-script
+// start route (debug and replay sessions, and classic replay).
+func (s *Server) pinStoredScriptRevision(w http.ResponseWriter, stored *StoredScript, expectedRevision string, hasScriptBody bool) (*StoredScript, bool) {
+	expected := strings.TrimSpace(expectedRevision)
+	if expected == "" || hasScriptBody {
 		return stored, true
 	}
 	durable, found, err := s.runner.GetScriptAuthoringDurable(stored.ID)

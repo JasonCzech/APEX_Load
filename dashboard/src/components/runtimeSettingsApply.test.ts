@@ -133,7 +133,8 @@ describe('materializeRuntimeSettingsForApply', () => {
 
     it('applies a listed path with no value as an explicit clear and a reset path as inherited', () => {
       const cleared = setOverrideField(undefined, 'http.default_headers', undefined)
-      expect(materializeRuntimeSettingsForApply(undefined, script, cleared)?.http).not.toHaveProperty('default_headers')
+      // A listed map with no value applies the empty (nil) map: the script's headers are gone.
+      expect(materializeRuntimeSettingsForApply(undefined, script, cleared)?.http?.default_headers).toEqual({})
       const reset = resetOverrideField(cleared, 'http.default_headers')
       expect(materializeRuntimeSettingsForApply(undefined, script, reset)?.http?.default_headers).toEqual({ 'X-Script': 'yes' })
     })
@@ -177,7 +178,7 @@ describe('materializeRuntimeSettingsForApply', () => {
     expect(materializeRuntimeSettingsForApply(undefined, undefined, { log_level: '', auto_transactions: '', soap: { version: '1.1' } }, { log_level: '', auto_transactions: '', soap: { version: '1.2' } })?.soap).toEqual({ version: '1.2' })
   })
 
-  it('keeps a partial target\'s env.KEY removal when Apply to groups copies the source profile', () => {
+  it('keeps a partial target\'s env.KEY clear when Apply to groups copies the source profile', () => {
     const scripts = [
       { id: 'src', protocol: 'http', script: { config: { base_url: '', http: { request_timeout_ms: 9000 } } } },
       { id: 'tgt', protocol: 'http', script: { config: { base_url: '' } } },
@@ -193,9 +194,11 @@ describe('materializeRuntimeSettingsForApply', () => {
     expect(row?.override_fields).toEqual(expect.arrayContaining(['env.FOO', 'env.BAR']))
     expect(row?.override_fields).not.toContain('env')
     expect(row?.env?.BAR).toBe('x')
-    expect(row?.env?.FOO).toBeUndefined()
+    // A listed env key with no value is the empty string the backend applies
+    // (mergeRuntimeSettingsPartial), sent as "" because the API requires the value.
+    expect(row?.env?.FOO).toBe('')
     const effective = materializeRuntimeSettingsForApply(undefined, { base_url: '' }, scenario, row)
-    expect(effective?.env).toEqual({ BAR: 'x' })
+    expect(effective?.env).toEqual({ BAR: 'x', FOO: '' })
     expect(effective?.http?.request_timeout_ms).toBe(9000)
   })
 
@@ -229,7 +232,8 @@ describe('materializeRuntimeSettingsForApply', () => {
       expect(row?.override_fields).toEqual(expect.arrayContaining(['soap.version', 'soap.ws_security.username_token.password_type']))
       expect(row?.soap?.ws_security?.username_token?.username).toBeUndefined()
       expect(row?.soap?.ws_security?.username_token?.password).toBeUndefined()
-      expect(effectiveToken(row)).toEqual({ username: 'tgt-user', password: 'tgt-pass', password_type: 'PasswordDigest' })
+      // The copied token lists the source's unset created and nonce flags: the false the backend applies.
+      expect(effectiveToken(row)).toEqual({ username: 'tgt-user', password: 'tgt-pass', password_type: 'PasswordDigest', created: false, nonce: false })
       expect(materializeRuntimeSettingsForApply(undefined, targetScript, undefined, row)?.soap?.version).toBe('1.2')
     })
 
@@ -239,7 +243,7 @@ describe('materializeRuntimeSettingsForApply', () => {
       expect(row?.soap?.ws_security?.username_token?.username).toBe('own-user')
       expect(row?.override_fields).toContain('soap.ws_security.username_token.username')
       expect(row?.override_fields).not.toContain('soap.ws_security.username_token.password')
-      expect(effectiveToken(row)).toEqual({ username: 'own-user', password: 'tgt-pass', password_type: 'PasswordDigest' })
+      expect(effectiveToken(row)).toEqual({ username: 'own-user', password: 'tgt-pass', password_type: 'PasswordDigest', created: false, nonce: false })
     })
 
     describe('a target with no SOAP credentials of its own', () => {
@@ -323,5 +327,136 @@ describe('v1 empty scenario sections in the inherited baseline', () => {
     const source = runtimeDraftFromOverride({ pacing: {} } as never)
     const effective = materializeRuntimeSettingsForApply(undefined, script as never, undefined, source)
     expect(effective?.pacing).toEqual({})
+  })
+})
+
+describe('native protocol sections (Phase 4)', () => {
+  const draft = (row: Record<string, unknown>) => runtimeDraftFromOverride(row as never) as ScenarioRuntimeSettingsDraft
+
+  it('lets a v1 group section replace the script section whole (applyRuntimeProtocolSections)', () => {
+    const script = { base_url: '', kafka: { topic: 'orders', acks: 'all', brokers: ['b1:9092'] } }
+    const result = materializeRuntimeSettingsForApply(undefined, script, undefined, draft({ kafka: { topic: 'payments' } }))
+    expect(result?.kafka).toEqual({ topic: 'payments' })
+  })
+
+  it('lays a listed leaf over the script section, and never allocates an absent nested block', () => {
+    const script = { base_url: '', kafka: { topic: 'orders', acks: 'all' } }
+    let group = setOverrideField(undefined, 'kafka.acks', 'leader')
+    // A listed leaf with no value under a block no layer has (no OAuth).
+    group = setOverrideField(group, 'kafka.oauth.client_id', undefined)
+    const result = materializeRuntimeSettingsForApply(undefined, script, undefined, group)
+    expect(result?.kafka).toEqual({ topic: 'orders', acks: 'leader' })
+  })
+
+  it('overlays the Java Env timeouts and delimiters field by field', () => {
+    const script = { base_url: '', java_vuser: { startup_timeout_ms: 1000, action_timeout_ms: 2000, classpath: ['a.jar'] } }
+    const result = materializeRuntimeSettingsForApply(undefined, script, draft({ java_vuser: { action_timeout_ms: 9000, param_left_brace: '<', param_right_brace: '>' } }))
+    expect(result?.java_vuser).toEqual({ startup_timeout_ms: 1000, action_timeout_ms: 9000, classpath: ['a.jar'], param_left_brace: '<', param_right_brace: '>' })
+  })
+
+  it('drops a protocol section the target protocol does not run', () => {
+    const source = draft({ kafka: { topic: 'orders' }, jms: { destination: 'q' } })
+    const forJMS = copyRuntimeSettingsForProtocol(source, 'jms-solace')
+    expect(forJMS.kafka).toBeUndefined()
+    expect(forJMS.jms).toEqual({ destination: 'q' })
+  })
+
+  describe('apply to groups', () => {
+    const scripts = [
+      { id: 'src', protocol: 'kafka', script: { config: { base_url: '', kafka: { topic: 'orders', sasl_mechanism: 'plain', sasl_username: 'svc', sasl_password: '{{secret.SRC_PW}}' } } } },
+      { id: 'tgt', protocol: 'kafka', script: { config: { base_url: '', kafka: { topic: 'old' } } } },
+      { id: 'jms', protocol: 'jms-solace', script: { config: { base_url: '' } } },
+    ] as unknown as StoredScript[]
+
+    it('copies the section without the source credentials, keeping the target own ones', () => {
+      const target = setOverrideField(undefined, 'kafka.sasl_password', '[REDACTED]')
+      const groups = [{ script_id: 'src' }, { script_id: 'tgt', runtimeSettings: target }, { script_id: 'tgt' }]
+      const next = applyEffectiveRuntimeSettingsToGroups(groups, scripts, undefined, undefined, 0, [1, 2])
+      const own = next[1].runtimeSettings!
+      expect(own.kafka?.topic).toBe('orders')
+      expect(own.kafka?.sasl_mechanism).toBe('plain')
+      // The target's own stored password is kept (masked, for the server to reconcile).
+      expect(own.kafka?.sasl_password).toBe('[REDACTED]')
+      // The source's identity beside an active credential is never copied.
+      expect(own.kafka?.sasl_username).toBeUndefined()
+      expect(own.override_fields).not.toContain('kafka.sasl_username')
+      const bare = next[2].runtimeSettings!
+      expect(bare.kafka?.sasl_password).toBeUndefined()
+      expect(bare.override_fields).not.toContain('kafka.sasl_password')
+      expect(bare.override_fields).not.toContain('kafka')
+      expect(bare.override_fields).toContain('kafka.topic')
+    })
+
+    it('clears the target-only map keys when a credential key is left out of a copied map (overrideFieldPathsExcludingValue)', () => {
+      const jaas = 'org.apache.kafka.common.security.plain.PlainLoginModule required username="u" password="x";'
+      const mapScripts = [
+        { id: 'src', protocol: 'kafka', script: { config: { base_url: '', kafka: { topic: 'orders', properties: { 'sasl.jaas.config': jaas, 'linger.extra': '5' } } } } },
+        { id: 'tgt', protocol: 'kafka', script: { config: { base_url: '', kafka: { properties: { 'client.rack': 'r1' } } } } },
+      ] as unknown as StoredScript[]
+      const prior = setOverrideField(undefined, 'kafka.properties.prior.key', 'p')
+      const next = applyEffectiveRuntimeSettingsToGroups([{ script_id: 'src' }, { script_id: 'tgt', runtimeSettings: prior }], mapScripts, undefined, undefined, 0, [1])
+      const row = next[1].runtimeSettings!
+      const fields = row.override_fields ?? []
+      expect(fields).toEqual(expect.arrayContaining(['kafka.properties.linger.extra', 'kafka.properties.client.rack', 'kafka.properties.prior.key']))
+      expect(fields).not.toContain('kafka.properties.sasl.jaas.config')
+      expect(fields).not.toContain('kafka.properties')
+      expect(row.kafka?.properties).toEqual({ 'linger.extra': '5' })
+    })
+
+    it('leaves out the section for a target that runs another protocol', () => {
+      const next = applyEffectiveRuntimeSettingsToGroups([{ script_id: 'src' }, { script_id: 'jms' }], scripts, undefined, undefined, 0, [1])
+      expect(next[1].runtimeSettings?.kafka).toBeUndefined()
+    })
+
+    it('reports and skips a target when a copied broker list carries credentials', () => {
+      const source = draft({ kafka: { brokers: ['sasl://user:pw@b1:9093', 'b2:9092'] } })
+      const groups = [{ script_id: 'src', runtimeSettings: source }, { script_id: 'tgt' }]
+      const { groups: next, report } = applyEffectiveRuntimeSettingsToGroupsWithReport(groups, scripts, undefined, undefined, 0, [1])
+      expect(report.uncopyableCredentialTargets).toEqual([{ target: 1, paths: ['kafka.brokers'] }])
+      expect(next[1]).toBe(groups[1])
+    })
+  })
+})
+
+describe('Apply to groups base URL and source handling', () => {
+  const scripts = [
+    { id: 'a', protocol: 'http', script: { config: { base_url: 'https://a.example.test', http: { request_timeout_ms: 9000 } } } },
+    { id: 'b', protocol: 'http', script: { config: { base_url: 'https://b.example.test' } } },
+    { id: 'c', protocol: 'http', script: { config: { base_url: 'https://c.example.test' } } },
+  ] as unknown as StoredScript[]
+
+  it('does not write the source script base URL into a target group', () => {
+    const groups = applyEffectiveRuntimeSettingsToGroups([{ script_id: 'a' }, { script_id: 'b' }], scripts, undefined, undefined, 0, [1])
+    expect(groups[1].runtimeSettings?.http?.request_timeout_ms).toBe(9000)
+    expect(groups[1].runtimeSettings?.base_url).toBeUndefined()
+  })
+
+  it('keeps a target group\'s own base URL override', () => {
+    const groups = applyEffectiveRuntimeSettingsToGroups(
+      [{ script_id: 'a' }, { script_id: 'b', runtimeSettings: { log_level: '', auto_transactions: '', base_url: 'https://b-override.example.test' } }],
+      scripts, undefined, undefined, 0, [1],
+    )
+    expect(groups[1].runtimeSettings?.base_url).toBe('https://b-override.example.test')
+  })
+
+  it('keeps a partial target\'s own base URL override', () => {
+    const target = setOverrideField(undefined, 'base_url', 'https://b-partial.example.test')
+    const groups = applyEffectiveRuntimeSettingsToGroups([{ script_id: 'a' }, { script_id: 'b', runtimeSettings: target }], scripts, undefined, undefined, 0, [1])
+    expect(groups[1].runtimeSettings?.base_url).toBe('https://b-partial.example.test')
+  })
+
+  it('copies a base URL the source group row overrides', () => {
+    const groups = applyEffectiveRuntimeSettingsToGroups(
+      [{ script_id: 'a', runtimeSettings: { log_level: '', auto_transactions: '', base_url: 'https://shared.example.test' } }, { script_id: 'b' }],
+      scripts, undefined, undefined, 0, [1],
+    )
+    expect(groups[1].runtimeSettings?.base_url).toBe('https://shared.example.test')
+  })
+
+  it('never applies a group onto itself', () => {
+    const input = [{ script_id: 'a' }, { script_id: 'b', iterations: 3 }, { script_id: 'c' }]
+    const groups = applyEffectiveRuntimeSettingsToGroups(input, scripts, undefined, undefined, 1, [1, 2])
+    expect(groups[1]).toBe(input[1])
+    expect(groups[2].runtimeSettings?.iterations ?? groups[2].runtimeSettings?.run_logic?.iterations).toBe(3)
   })
 })

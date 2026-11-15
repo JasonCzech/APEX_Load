@@ -21,7 +21,10 @@ import {
   generatorCanRunGroup,
   generatorDisabledReason,
   getEffectiveRuntimeDefaults,
+  effectiveGroupIterations,
+  groupErrorHandlingEditIsPartial,
   groupHiddenPartialTiming,
+  groupRunRuntimeIsPartial,
   groupInheritedRuntimeText,
   groupRunOverrideWithRuntimeRow,
   groupOverrideCount,
@@ -1370,5 +1373,113 @@ describe('group inherit options and the full runtime editor row', () => {
     const cleared = buildGroupsForRunPayload(scenario, { [key]: groupRunOverrideWithRuntimeRow(undefined, { override_fields: [] } as RuntimeSettingsOverride) })?.[0].runtime_settings
     expect(resolveRuntimeOverrideFields(cleared)).toEqual([])
     expect(cleared?.http).toBeUndefined()
+  })
+})
+
+describe('run payload keeps partial semantics for partial edits', () => {
+  type PartialRow = RuntimeSettingsOverride & { override_fields?: string[] }
+
+  function bareScenario(runtime?: RuntimeSettingsOverride, groupRuntime?: RuntimeSettingsOverride, groupIterations?: number): StoredScenario {
+    const scenario = scenarioFixture()
+    return {
+      ...scenario,
+      runtime_settings: runtime,
+      scripts: [{ ...scenario.scripts[0], runtime_settings: groupRuntime, iterations: groupIterations }],
+    }
+  }
+
+  it('writes a run-default error flag over a row without an error_handling section as its own path', () => {
+    const none = buildRuntimeSettingsForRun(bareScenario(), { runtime_settings: { snapshot_on_error: true } }) as PartialRow
+    expect(none.override_fields).toEqual(['error_handling.snapshot_on_error'])
+    expect(none.error_handling).toEqual({ snapshot_on_error: true })
+
+    // A v1 row carrying pacing keeps applying it (listed whole) beside the flag leaf.
+    const v1 = buildRuntimeSettingsForRun(bareScenario({ pacing: { type: 'fixed', delay_ms: 100 } }), {
+      runtime_settings: { continue_on_error: false },
+    }) as PartialRow
+    expect([...(v1.override_fields || [])].sort()).toEqual(['error_handling.continue_on_error', 'pacing'])
+    expect(v1.pacing).toEqual({ type: 'fixed', delay_ms: 100 })
+    expect(v1.error_handling).toEqual({ continue_on_error: false })
+    // The groups then edit error handling per path as well.
+    const scenario = bareScenario({ pacing: { type: 'fixed', delay_ms: 100 } })
+    expect(groupRunRuntimeIsPartial(scenario.scripts[0], scenario, { runtime_settings: { continue_on_error: false } })).toBe(true)
+  })
+
+  it('keeps a v1 scenario error_handling section whole when a run default edits one flag in it', () => {
+    const payload = buildRuntimeSettingsForRun(bareScenario({ error_handling: { max_retries: 3, continue_on_error: true } }), {
+      runtime_settings: { snapshot_on_error: true },
+    }) as PartialRow
+    expect(payload.override_fields).toBeUndefined()
+    expect(payload.error_handling).toEqual({ max_retries: 3, continue_on_error: true, snapshot_on_error: true })
+  })
+
+  it('makes a group error-handling edit partial when no level pins an error_handling section', () => {
+    const scenario = bareScenario(undefined, { pacing: { type: 'fixed', delay_ms: 100 } })
+    const runDefaults = buildEmptyRunDefaultOverrides()
+    expect(groupRunRuntimeIsPartial(scenario.scripts[0], scenario, runDefaults)).toBe(false)
+    expect(groupErrorHandlingEditIsPartial(scenario.scripts[0], scenario, runDefaults)).toBe(true)
+    const row = buildPartialGroupRunRuntimeOverride(scenario.scripts[0].runtime_settings, undefined, [
+      { path: 'error_handling.continue_on_error', value: false },
+    ])
+    const runtime = buildGroupsForRunPayload(scenario, { [groupOverrideKey(scenario.scripts[0])]: { runtime_settings: row } })?.[0].runtime_settings as PartialRow
+    expect([...(runtime.override_fields || [])].sort()).toEqual(['error_handling.continue_on_error', 'pacing'])
+    expect(runtime.error_handling).toEqual({ continue_on_error: false })
+    // A stored v1 section at the group or the scenario is already applied whole: the v1 edit keeps it.
+    const groupPins = bareScenario(undefined, { error_handling: { max_retries: 2 } })
+    expect(groupErrorHandlingEditIsPartial(groupPins.scripts[0], groupPins, runDefaults)).toBe(false)
+    const rootPins = bareScenario({ error_handling: { max_retries: 2 } })
+    expect(groupErrorHandlingEditIsPartial(rootPins.scripts[0], rootPins, runDefaults)).toBe(false)
+  })
+
+  it('submits a full-editor group row as is: leaf timing edits stay leaves and listed-empty paths stay listed', () => {
+    const stored: Array<[string, RuntimeSettingsOverride | undefined]> = [
+      ['absent', undefined],
+      ['v1', { http: { version: '2' }, think_time: { type: 'fixed', mean_ms: 700 } }],
+      ['partial', { http: { version: '2' }, override_fields: ['http.version'] } as PartialRow],
+    ]
+    for (const [, groupRuntime] of stored) {
+      const scenario = bareScenario(undefined, groupRuntime)
+      const key = groupOverrideKey(scenario.scripts[0])
+      const row = {
+        ...(groupRuntime?.http ? { http: { version: '2' } } : {}),
+        think_time: { mean_ms: 800 },
+        pacing: { delay_ms: 250 },
+        override_fields: [...(groupRuntime?.http ? ['http.version'] : []), 'think_time.mean_ms', 'pacing.delay_ms', 'http.default_headers'],
+      } as PartialRow
+      const submitted = buildGroupsForRunPayload(scenario, { [key]: groupRunOverrideWithRuntimeRow(undefined, row) })?.[0].runtime_settings as PartialRow
+      const fields = resolveRuntimeOverrideFields(submitted)
+      expect(fields).toEqual(expect.arrayContaining(['think_time.mean_ms', 'pacing.delay_ms', 'http.default_headers']))
+      expect(fields).not.toContain('think_time')
+      expect(fields).not.toContain('pacing')
+      expect(submitted.think_time).toEqual({ mean_ms: 800 })
+    }
+  })
+
+  it('sends one iterations count for a group stored with the compact iterations field', () => {
+    const runDefaults = buildEmptyRunDefaultOverrides()
+    // v1 edit of the count.
+    const v1 = bareScenario(undefined, undefined, 5)
+    const v1Group = buildGroupsForRunPayload(v1, { [groupOverrideKey(v1.scripts[0])]: { runtime_settings: { iterations: 10 } } })?.[0]
+    expect(v1Group?.iterations).toBeUndefined()
+    expect(v1Group?.runtime_settings).toEqual({ iterations: 10 })
+    // Partial edit of the count.
+    const partial = bareScenario(undefined, undefined, 5)
+    const row = buildPartialGroupRunRuntimeOverride(undefined, undefined, [{ path: 'run_logic.iterations', value: 10 }])
+    const partialGroup = buildGroupsForRunPayload(partial, { [groupOverrideKey(partial.scripts[0])]: { runtime_settings: row } })?.[0]
+    expect(partialGroup?.iterations).toBeUndefined()
+    expect(resolveRuntimeOverrideFields(partialGroup?.runtime_settings)).toEqual(['run_logic.iterations'])
+    expect(effectiveGroupIterations(partial.scripts[0], partial, runDefaults, { runtime_settings: row })).toBe(10)
+    // A v1 run_logic section copied in without a count keeps the stored count inside it.
+    const copied = bareScenario(undefined, undefined, 5)
+    const copiedGroup = buildGroupsForRunPayload(copied, {
+      [groupOverrideKey(copied.scripts[0])]: { runtime_settings: { run_logic: { auto_transactions: 'per_action' } } },
+    })?.[0]
+    expect(copiedGroup?.iterations).toBeUndefined()
+    expect(copiedGroup?.runtime_settings).toEqual({ run_logic: { auto_transactions: 'per_action', iterations: 5 } })
+    // An edit that does not touch the count leaves the compact field alone.
+    const untouched = bareScenario(undefined, undefined, 5)
+    const untouchedGroup = buildGroupsForRunPayload(untouched, { [groupOverrideKey(untouched.scripts[0])]: { vusers: 3 } })?.[0]
+    expect(untouchedGroup?.iterations).toBe(5)
+    expect(untouchedGroup?.runtime_settings).toBeUndefined()
   })
 })

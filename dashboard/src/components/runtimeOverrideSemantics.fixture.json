@@ -1,0 +1,308 @@
+[
+  {
+    "name": "partial listed zero int dropped by omitempty",
+    "protocol": "http",
+    "script": {
+      "error_handling": {
+        "max_retries": 3,
+        "retry_delay_ms": 50
+      }
+    },
+    "row": {
+      "error_handling": {},
+      "override_fields": [
+        "error_handling.max_retries"
+      ]
+    },
+    "fields": [
+      "error_handling.max_retries"
+    ],
+    "values": {
+      "error_handling.max_retries": 0,
+      "error_handling.retry_delay_ms": 50
+    }
+  },
+  {
+    "name": "partial listed false plain bool",
+    "protocol": "http",
+    "script": {
+      "web_runtime": {
+        "data_formatting": {
+          "auto_detect": true,
+          "chain": [
+            {
+              "type": "json"
+            }
+          ]
+        }
+      }
+    },
+    "row": {
+      "web_runtime": {
+        "data_formatting": {}
+      },
+      "override_fields": [
+        "web_runtime.data_formatting.auto_detect"
+      ]
+    },
+    "fields": [
+      "web_runtime.data_formatting.auto_detect"
+    ],
+    "values": {
+      "web_runtime.data_formatting.auto_detect": false,
+      "web_runtime.data_formatting.chain": [
+        {
+          "type": "json"
+        }
+      ]
+    }
+  },
+  {
+    "name": "partial listed pointer bool with no value is not set",
+    "protocol": "http",
+    "script": {
+      "http": {
+        "keep_alive": false
+      }
+    },
+    "row": {
+      "override_fields": [
+        "http.keep_alive"
+      ]
+    },
+    "fields": [
+      "http.keep_alive"
+    ],
+    "values": {
+      "http.keep_alive": null
+    }
+  },
+  {
+    "name": "partial listed empty header list",
+    "protocol": "http",
+    "script": {
+      "http": {
+        "default_header_list": [
+          {
+            "name": "X-A",
+            "value": "1"
+          }
+        ],
+        "request_timeout_ms": 5000
+      }
+    },
+    "row": {
+      "override_fields": [
+        "http.default_header_list"
+      ]
+    },
+    "fields": [
+      "http.default_header_list"
+    ],
+    "values": {
+      "http.default_header_list": null,
+      "http.request_timeout_ms": 5000
+    }
+  },
+  {
+    "name": "partial listed empty version and auth type",
+    "protocol": "http",
+    "script": {
+      "http": {
+        "version": "2",
+        "auth": {
+          "type": "basic",
+          "username": "u"
+        }
+      }
+    },
+    "row": {
+      "override_fields": [
+        "http.version",
+        "http.auth.type"
+      ]
+    },
+    "fields": [
+      "http.version",
+      "http.auth.type"
+    ],
+    "values": {
+      "http.auth.type": "",
+      "http.auth.username": "u",
+      "http.version": ""
+    }
+  },
+  {
+    "name": "partial native protocol zero leaves",
+    "protocol": "grpc",
+    "script": {
+      "grpc": {
+        "timeout_ms": 9000,
+        "use_reflection": true,
+        "authority": "a"
+      }
+    },
+    "row": {
+      "override_fields": [
+        "grpc.timeout_ms",
+        "grpc.use_reflection"
+      ]
+    },
+    "fields": [
+      "grpc.timeout_ms",
+      "grpc.use_reflection"
+    ],
+    "values": {
+      "grpc.authority": "a",
+      "grpc.timeout_ms": 0,
+      "grpc.use_reflection": false
+    }
+  },
+  {
+    "name": "v1 whole section",
+    "protocol": "http",
+    "script": {
+      "http": {
+        "version": "2",
+        "request_timeout_ms": 5000
+      }
+    },
+    "row": {
+      "http": {
+        "version": "1.1"
+      }
+    },
+    "fields": [
+      "http"
+    ],
+    "values": {
+      "http.request_timeout_ms": 0,
+      "http.version": "1.1"
+    }
+  },
+  {
+    "name": "v1 empty override list beside a section is v1",
+    "protocol": "http",
+    "script": {
+      "http": {
+        "version": "2",
+        "request_timeout_ms": 5000
+      }
+    },
+    "row": {
+      "override_fields": [],
+      "http": {
+        "version": "1.1"
+      }
+    },
+    "fields": [
+      "http"
+    ],
+    "values": {
+      "http.request_timeout_ms": 0,
+      "http.version": "1.1"
+    }
+  },
+  {
+    "name": "v1 data formatting without a set field keeps the script",
+    "protocol": "http",
+    "script": {
+      "web_runtime": {
+        "data_formatting": {
+          "auto_detect": true,
+          "chain": [
+            {
+              "type": "json"
+            }
+          ]
+        }
+      }
+    },
+    "row": {
+      "web_runtime": {
+        "data_formatting": {}
+      }
+    },
+    "fields": [],
+    "values": {
+      "web_runtime.data_formatting.auto_detect": true,
+      "web_runtime.data_formatting.chain": [
+        {
+          "type": "json"
+        }
+      ]
+    }
+  },
+  {
+    "name": "v1 section beats its compact alias",
+    "protocol": "http",
+    "script": {
+      "run_logic": {
+        "iterations": 9
+      },
+      "log": {
+        "level": "warn"
+      }
+    },
+    "row": {
+      "iterations": 5,
+      "run_logic": {
+        "iterations": 2
+      },
+      "log_level": "debug"
+    },
+    "fields": [
+      "log.level",
+      "run_logic"
+    ],
+    "values": {
+      "log.level": "debug",
+      "run_logic.iterations": 2
+    }
+  },
+  {
+    "name": "partial compact alias implies its path",
+    "protocol": "http",
+    "script": {
+      "run_logic": {
+        "iterations": 9
+      }
+    },
+    "row": {
+      "iterations": 4,
+      "override_fields": [
+        "log.level"
+      ]
+    },
+    "fields": [
+      "log.level",
+      "run_logic.iterations"
+    ],
+    "values": {
+      "log.level": "",
+      "run_logic.iterations": 4
+    }
+  },
+  {
+    "name": "partial java leaf listed with no value",
+    "protocol": "java_vuser",
+    "script": {
+      "java_vuser": {
+        "startup_timeout_ms": 60000,
+        "jdk_home": "/jdk"
+      }
+    },
+    "row": {
+      "override_fields": [
+        "java_vuser.startup_timeout_ms"
+      ]
+    },
+    "fields": [
+      "java_vuser.startup_timeout_ms"
+    ],
+    "values": {
+      "java_vuser.jdk_home": "/jdk",
+      "java_vuser.startup_timeout_ms": 0
+    }
+  }
+]

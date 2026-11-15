@@ -2550,9 +2550,14 @@ type CreateTestRequest struct {
 	// by execution-plan entries, whose overrides leave the scenario's other
 	// bindings (its live tables included) in place.
 	dataPoolOverridesByAlias bool
-	projectQuotaEvidence     projectQuotaEvidence
-	releaseContextEvidence   createTestReleaseEvidence
-	deferRunRefKey           bool
+	// runtimeLayersOverScenario makes RuntimeSettings an override layered over
+	// the scenario's root runtime row (mergeRuntimeSettings) rather than its
+	// replacement. Set by execution-plan entries; run-only editors submit a
+	// complete clone and keep replacement semantics.
+	runtimeLayersOverScenario bool
+	projectQuotaEvidence      projectQuotaEvidence
+	releaseContextEvidence    createTestReleaseEvidence
+	deferRunRefKey            bool
 }
 
 type CreateScenarioRequest struct {

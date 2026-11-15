@@ -2040,10 +2040,12 @@ describe('NewTestPage', () => {
     })
     await flushPromises()
 
+    // Nothing pins an error_handling section, so the edited half is its own path: a flags-only
+    // v1 section would be applied whole and replace the script's retry policy and other flag.
     expect(apiMock.createTest).toHaveBeenCalledWith(expect.objectContaining({
       groups: [expect.objectContaining({
         script_id: 'script-1',
-        runtime_settings: { error_handling: { snapshot_on_error: true } },
+        runtime_settings: { error_handling: { snapshot_on_error: true }, override_fields: ['error_handling.snapshot_on_error'] },
       })],
     }))
   })
@@ -2704,6 +2706,48 @@ describe('NewTestPage', () => {
       const groupRow = await createAndReadGroupRow()
       expect(resolveRuntimeOverrideFields(groupRow)).toEqual(['log.level'])
       expect(groupRow?.http).toBeUndefined()
+    })
+
+    async function openFullEditorPacing() {
+      const modal = await openGroupDialog()
+      await act(async () => { (modal.querySelector('[data-testid="run-group-open-full-runtime"]') as HTMLButtonElement).click() })
+      await flushPromises()
+      const editor = document.querySelector('[data-testid="run-group-runtime-editor"]') as HTMLElement
+      const tab = Array.from(editor.querySelectorAll<HTMLButtonElement>('[role="tab"]')).find(candidate => (candidate.textContent || '').trim() === 'Iteration Pacing')
+      expect(tab).toBeDefined()
+      await act(async () => { tab!.click() })
+      return editor
+    }
+
+    it('hides the LLM quota override in the full editor when the group script runs no LLM actions', async () => {
+      scenarioWith(undefined)
+      apiMock.getScript.mockResolvedValue({ id: 'script-1', script: { config: {}, actions: [{ name: 'get', type: 'http' }] } })
+      const editor = await openFullEditorPacing()
+      expect(editor.querySelector('[data-testid="pacing-quota-editor"]')).toBeNull()
+    })
+
+    it('offers the LLM quota override in the full editor when the group script runs LLM actions', async () => {
+      scenarioWith(undefined)
+      apiMock.getScript.mockResolvedValue({ id: 'script-1', script: { config: {}, teardown: [{ name: 'chat', type: 'llm_request' }] } })
+      const editor = await openFullEditorPacing()
+      expect(editor.querySelector('[data-testid="pacing-quota-editor"]')).not.toBeNull()
+    })
+
+    it('keeps a stored v1 Kafka override when the full editor clears a sibling override', async () => {
+      scenarioWith({ kafka: { client_id: 'orders' }, http: { request_timeout_ms: 5000 } })
+      const modal = await openGroupDialog()
+      await act(async () => { (modal.querySelector('[data-testid="run-group-open-full-runtime"]') as HTMLButtonElement).click() })
+      await flushPromises()
+      const editor = document.querySelector('[data-testid="run-group-runtime-editor"]') as HTMLElement
+      await act(async () => { (editor.querySelector('button[aria-label="Clear HTTP transport override"]') as HTMLButtonElement).click() })
+      const apply = Array.from(editor.querySelectorAll('button')).find(button => button.textContent === 'Apply for this run')
+      await act(async () => { apply?.dispatchEvent(new MouseEvent('click', { bubbles: true })) })
+      const close = Array.from(modal.querySelectorAll('button')).find(button => button.textContent === 'Close')
+      await act(async () => { close?.dispatchEvent(new MouseEvent('click', { bubbles: true })) })
+      const groupRow = await createAndReadGroupRow()
+      expect(resolveRuntimeOverrideFields(groupRow)).toEqual(['kafka'])
+      expect(groupRow?.http).toBeUndefined()
+      expect((groupRow as { kafka?: unknown } | undefined)?.kafka).toEqual({ client_id: 'orders' })
     })
   })
 

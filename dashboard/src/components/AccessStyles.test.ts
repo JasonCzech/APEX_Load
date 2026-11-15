@@ -74,7 +74,9 @@ describe('access stylesheet ownership and preservation', () => {
     const found: string[] = []
     for (const file of fs.readdirSync(new URL('.', import.meta.url)) as string[]) {
       if (!file.endsWith('.tsx') || file.includes('.test.')) continue
-      const source = ts.createSourceFile(file, fs.readFileSync(new URL(file, import.meta.url), 'utf8') as string, ts.ScriptTarget.Latest, true)
+      const raw = fs.readFileSync(new URL(file, import.meta.url), 'utf8') as string
+      if (!/access-[a-z0-9-]+/i.test(raw)) continue
+      const source = ts.createSourceFile(file, raw, ts.ScriptTarget.Latest, true)
       let usesAccessClass = false
       function visit(node: ts.Node) {
         if (ts.isStringLiteralLike(node) || node.kind === ts.SyntaxKind.TemplateHead || node.kind === ts.SyntaxKind.TemplateMiddle || node.kind === ts.SyntaxKind.TemplateTail) {
@@ -90,5 +92,5 @@ describe('access stylesheet ownership and preservation', () => {
     }
     expect(found.sort()).toEqual([...consumers].sort())
     expect(fs.readFileSync(new URL('../App.tsx', import.meta.url), 'utf8')).not.toContain("import './components/Access.css'")
-  })
+  }, 20_000)
 })

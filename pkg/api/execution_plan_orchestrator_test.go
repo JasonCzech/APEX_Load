@@ -103,7 +103,7 @@ func TestBuildPlanEntryCreateRequest(t *testing.T) {
 		ScenarioID:       "scn-1",
 		ScenarioName:     "Checkout",
 		TimeslotID:       &entryTS,
-		RuntimeOverrides: json.RawMessage(`{"think_time_multiplier":2}`),
+		RuntimeOverrides: json.RawMessage(`{"iterations":2}`),
 		DataPools: []storage.ScenarioDataPoolBinding{
 			{ID: "b1", PoolID: "pool-9", Alias: "users"},
 		},

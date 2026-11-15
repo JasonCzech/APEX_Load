@@ -1004,7 +1004,7 @@ func TestBuildRunArchiveReportIncludesChangeAttribution(t *testing.T) {
 	if strings.Join(attribution.GeneratorVersions, ",") != "0.2.0,0.3.0" {
 		t.Fatalf("generator versions = %#v, want deduplicated versions", attribution.GeneratorVersions)
 	}
-	if !attribution.RuntimeOverrides || strings.Join(attribution.RuntimeOverrideFields, ",") != "iterations,log_level,base_url" {
+	if !attribution.RuntimeOverrides || strings.Join(attribution.RuntimeOverrideFields, ",") != "base_url,log.level,run_logic.iterations" {
 		t.Fatalf("runtime override attribution = %#v", attribution)
 	}
 	if attribution.DataRevision != "script-a:data,script-b:data" {

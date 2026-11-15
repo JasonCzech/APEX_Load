@@ -11,7 +11,7 @@ function createBaseDraft(): ScriptDefinition {
       think_time: { type: 'fixed', mean_ms: 1000 },
       pacing: { type: 'none' },
       run_logic: { iterations: 0, auto_transactions: 'none' },
-      error_handling: { continue_on_error: false },
+      error_handling: {},
       log: { level: 'standard' },
     },
     actions: [],
@@ -101,7 +101,7 @@ export function createWebDraft(): ScriptDefinition {
       think_time: { type: 'fixed', mean_ms: 1000 },
       pacing: { type: 'none' },
       run_logic: { iterations: 0, auto_transactions: 'none' },
-      error_handling: { continue_on_error: false },
+      error_handling: {},
       log: { level: 'standard' },
       browser: {
         engine: 'chromium',
@@ -126,7 +126,7 @@ export function createJmsDraft(): ScriptDefinition {
       think_time: { type: 'fixed', mean_ms: 1000 },
       pacing: { type: 'none' },
       run_logic: { iterations: 0, auto_transactions: 'none' },
-      error_handling: { continue_on_error: false },
+      error_handling: {},
       log: { level: 'standard' },
       jms: {
         provider: 'solace',
@@ -156,7 +156,7 @@ export function createIbmMqDraft(): ScriptDefinition {
       think_time: { type: 'fixed', mean_ms: 1000 },
       pacing: { type: 'none' },
       run_logic: { iterations: 0, auto_transactions: 'none' },
-      error_handling: { continue_on_error: false },
+      error_handling: {},
       log: { level: 'standard' },
       jms: {
         provider: 'ibmmq',
@@ -185,7 +185,7 @@ export function createServiceBusJmsDraft(): ScriptDefinition {
       think_time: { type: 'fixed', mean_ms: 1000 },
       pacing: { type: 'none' },
       run_logic: { iterations: 0, auto_transactions: 'none' },
-      error_handling: { continue_on_error: false },
+      error_handling: {},
       log: { level: 'standard' },
       jms: {
         provider: 'servicebus',
@@ -215,7 +215,7 @@ export function createKafkaDraft(): ScriptDefinition {
       think_time: { type: 'fixed', mean_ms: 1000 },
       pacing: { type: 'none' },
       run_logic: { iterations: 0, auto_transactions: 'none' },
-      error_handling: { continue_on_error: false },
+      error_handling: {},
       log: { level: 'standard' },
       kafka: {
         brokers: [],

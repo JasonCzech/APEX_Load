@@ -393,13 +393,13 @@ describe('CreateTestGroupsEditor', () => {
     expect(onUpdateGroup).toHaveBeenCalledWith(0, { role: 'load' })
   })
   describe('per-group runtime settings', () => {
-    function mockApi(scriptConfig: Record<string, unknown>) {
+    function mockApi(scriptConfig: Record<string, unknown>, scriptBlocks: Record<string, unknown[]> = { actions: [] }) {
       const calls: string[] = []
       vi.spyOn(globalThis, 'fetch').mockImplementation(async input => {
         const url = typeof input === 'string' ? input : input instanceof URL ? input.toString() : input.url
         calls.push(url)
         const body = url.includes('/scripts/script-http')
-          ? { id: 'script-http', name: 'Checkout API', protocol: 'http', version: '1.0.0', created_at: '', script: { name: 'Checkout API', protocol: 'http', config: scriptConfig, actions: [] } }
+          ? { id: 'script-http', name: 'Checkout API', protocol: 'http', version: '1.0.0', created_at: '', script: { name: 'Checkout API', protocol: 'http', config: scriptConfig, ...scriptBlocks } }
           : { config: {} }
         return new Response(JSON.stringify(body), { status: 200, headers: { 'Content-Type': 'application/json' } })
       })
@@ -532,6 +532,73 @@ describe('CreateTestGroupsEditor', () => {
       expect('iterations' in patch).toBe(true)
       expect(patch.iterationPayloadSource).toBeUndefined()
       expect(patch.runtimeSettings.override_fields).toEqual(['http.request_timeout_ms'])
+    })
+
+    it('keeps a cleared Iterations override cleared when the row lists another run logic field', async () => {
+      mockApi({})
+      const onUpdateGroup = vi.fn()
+      await act(async () => {
+        root.render(
+          <CreateTestGroupsEditor
+            scenarioMode="vuser_driven"
+            groups={[draftGroup({ name: 'Buyers', iterations: 4, iterationPayloadSource: 'runtime', runtimeSettings: { log_level: '', auto_transactions: '', run_logic: { iterations: 4, auto_transactions: 'per_action' }, override_fields: ['run_logic.iterations', 'run_logic.auto_transactions'] } })]}
+            scripts={scripts}
+            onAddGroup={vi.fn()}
+            onUpdateGroup={onUpdateGroup}
+            onRemoveGroup={vi.fn()}
+          />,
+        )
+      })
+      await click(container, 'Runtime settings for Buyers')
+      await click(dialog()!, 'Clear Iterations override')
+      await click(dialog()!, 'Apply to group')
+      const patch = onUpdateGroup.mock.calls[0][1]
+      expect(patch.runtimeSettings.override_fields).toEqual(['run_logic.auto_transactions'])
+      expect(patch.iterations).toBeUndefined()
+      expect(patch.iterationPayloadSource).toBeUndefined()
+    })
+
+    async function openPacingTab() {
+      await click(container, 'Runtime settings for Buyers')
+      const tab = Array.from(dialog()!.querySelectorAll<HTMLButtonElement>('[role="tab"]')).find(candidate => (candidate.textContent || '').trim() === 'Iteration Pacing')
+      expect(tab).toBeDefined()
+      await act(async () => tab!.click())
+    }
+
+    it('hides the LLM quota override for a group whose script runs no LLM actions', async () => {
+      mockApi({}, { actions: [{ name: 'get', type: 'http' }] })
+      await act(async () => {
+        root.render(
+          <CreateTestGroupsEditor
+            scenarioMode="vuser_driven"
+            groups={[draftGroup({ name: 'Buyers' })]}
+            scripts={scripts}
+            onAddGroup={vi.fn()}
+            onUpdateGroup={vi.fn()}
+            onRemoveGroup={vi.fn()}
+          />,
+        )
+      })
+      await openPacingTab()
+      expect(dialog()!.querySelector('[data-testid="pacing-quota-editor"]')).toBeNull()
+    })
+
+    it('offers the LLM quota override for a group whose script runs LLM actions', async () => {
+      mockApi({}, { init: [{ name: 'chat', type: 'llm_request' }], actions: [] })
+      await act(async () => {
+        root.render(
+          <CreateTestGroupsEditor
+            scenarioMode="vuser_driven"
+            groups={[draftGroup({ name: 'Buyers' })]}
+            scripts={scripts}
+            onAddGroup={vi.fn()}
+            onUpdateGroup={vi.fn()}
+            onRemoveGroup={vi.fn()}
+          />,
+        )
+      })
+      await openPacingTab()
+      expect(dialog()!.querySelector('[data-testid="pacing-quota-editor"]')).not.toBeNull()
     })
   })
 })

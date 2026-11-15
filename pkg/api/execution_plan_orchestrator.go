@@ -125,7 +125,7 @@ func enabledSortedEntries(entries []storage.ExecutionPlanEntry) []storage.Execut
 }
 
 // buildPlanEntryCreateRequest maps a plan entry to a test-create request, applying
-// per-entry runtime overrides, data-pool overrides (each replacing the scenario's
+// per-entry runtime overrides (layered over the scenario's root runtime row), data-pool overrides (each replacing the scenario's
 // binding for the same alias; the scenario's other bindings stay), and an
 // optional timeslot (entry-level, else the plan-level fallback). Shared by both the
 // sequential orchestrator and the parallel materialize path.
@@ -143,7 +143,13 @@ func buildPlanEntryCreateRequest(planName, projectID string, planTimeslot *strin
 		if err := prepareExecutionPlanEntryRuntimeOverrides(parsed, entry.RuntimeOverridesSchema); err != nil {
 			return CreateTestRequest{}, fmt.Errorf("runtime overrides for scenario %s: %w", entry.ScenarioID, err)
 		}
-		req.RuntimeSettings = parsed
+		// An entry row layers over the scenario's runtime defaults (a partial row
+		// per listed path, a v1 row per whole section); a row that sets nothing
+		// ({} or null) is no override at all.
+		if !runtimeSettingsOverrideEmpty(parsed) {
+			req.RuntimeSettings = parsed
+			req.runtimeLayersOverScenario = true
+		}
 	}
 	if len(entry.DataPools) > 0 {
 		req.DataPools = append([]storage.ScenarioDataPoolBinding(nil), entry.DataPools...)
