@@ -6,12 +6,12 @@ import { RUN_EVIDENCE_REDACTION_LABEL } from './runEvidenceRedactionCopy'
 import {
  IMPORT_RUNTIME_GROUP_LABELS,
  IMPORT_RUNTIME_GROUP_ID_BY_LABEL,
- fetchImportRuntimeFields,
+ loadImportRuntimeFieldsForProtocol,
  importRuntimeFields,
  mergeImportRuntimeFields,
  preferredRuntimeCategory,
  readSetting,
- resetRegisteredImportRuntimeFields,
+ resetImportRuntimeFieldRequests,
  resolveCanonicalRuntimeGroup,
  resolveRuntimeSubgroup,
  runtimeSettingRows,
@@ -57,7 +57,7 @@ describe('importRuntimeSettingsModel', () => {
  })
 
  afterEach(() => {
-  resetRegisteredImportRuntimeFields()
+  resetImportRuntimeFieldRequests()
  })
 
  it('defines the canonical 7-group taxonomy and resolves legacy category aliases', () => {
@@ -398,9 +398,37 @@ describe('importRuntimeSettingsModel', () => {
     },
    ],
   })
-  const loaded = await fetchImportRuntimeFields(fetcher)
-  expect(fetcher).toHaveBeenCalledWith('/scripts/import/settings/fields')
-  expect(loaded.some(field => field.path === 'config.http.dynamic_header_limit')).toBe(true)
+  const loaded = await loadImportRuntimeFieldsForProtocol('http', fetcher)
+  expect(fetcher).toHaveBeenCalledWith('/scripts/import/settings/fields?protocol=http')
+  expect(mergeImportRuntimeFields(loaded).some(field => field.path === 'config.http.dynamic_header_limit')).toBe(true)
+ })
+
+ it('retries a failed or malformed field list request and keeps a successful one', async () => {
+  const served = { fields: [{ path: 'config.http.dynamic_header_limit', category: 'HTTP', type: 'int' }] }
+  const fetcher = vi.fn()
+   .mockRejectedValueOnce(new Error('503'))
+   .mockResolvedValueOnce({ unexpected: true })
+   .mockResolvedValueOnce(served)
+  expect(await loadImportRuntimeFieldsForProtocol('kafka', fetcher)).toBeNull()
+  expect(await loadImportRuntimeFieldsForProtocol('kafka', fetcher)).toBeNull()
+  expect(await loadImportRuntimeFieldsForProtocol('kafka', fetcher)).toEqual(served.fields)
+  expect(await loadImportRuntimeFieldsForProtocol('kafka', fetcher)).toEqual(served.fields)
+  expect(fetcher).toHaveBeenCalledTimes(3)
+ })
+
+ it('lists unset SAP GUI settings under SAP GUI for a SAP GUI script, before and after the served list merges', () => {
+  const script = makeScript('sap_gui', { sapgui: {} } as unknown as ScriptDefinition['config'])
+  const served = [
+   { path: 'config.sapgui.client', category: 'SAP GUI', group: 'target_identity', type: 'text', protocols: ['sap_gui'] },
+   { path: 'config.sapgui.sync_timeout_ms', category: 'SAP GUI', group: 'transport_connections', type: 'number', protocols: ['sap_gui'] },
+  ]
+  for (const rows of [runtimeSettingRows(script)['Additional APEX settings'], runtimeSettingRows(script, served)['Additional APEX settings']]) {
+   const sap = rows.filter(row => row.path?.startsWith('config.sapgui.'))
+   expect(sap.map(row => row.path)).toEqual(expect.arrayContaining(['config.sapgui.client', 'config.sapgui.language', 'config.sapgui.sync_timeout_ms']))
+   expect(new Set(sap.map(row => row.category))).toEqual(new Set(['SAP GUI']))
+  }
+  // An HTTP script does not offer unset SAP GUI settings.
+  expect(runtimeSettingRows(makeScript('http'))['Additional APEX settings'].some(row => row.path?.startsWith('config.sapgui.'))).toBe(false)
  })
 })
 

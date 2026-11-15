@@ -60,20 +60,10 @@ func TestApplyImportSettingsAtomicAndScoped(t *testing.T) {
 	}
 }
 func TestImportSettingsSchemaMatchesDSL(t *testing.T) {
-	for _, field := range importSettingFields {
+	for _, field := range widenedImportSettingFields("") {
 		t.Run(field.Path, func(t *testing.T) {
 			wire := map[string]any{}
-			var value any = "example"
-			switch field.Type {
-			case "number":
-				value = 1
-			case "boolean":
-				value = true
-			case "select":
-				value = field.Options[0]
-			case "lines":
-				value = []string{"example"}
-			}
+			value := importSettingSampleValue(field)
 			setImportSettingValue(wire, strings.Split(field.Path, "."), value)
 			b, _ := json.Marshal(wire)
 			var script dsl.Script

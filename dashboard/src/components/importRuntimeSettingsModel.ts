@@ -1,4 +1,3 @@
-import fieldSchema from '../../../pkg/api/import_settings_fields.json'
 import {
  RUNTIME_CONFIG_GROUPS,
  runtimeConfigField,
@@ -710,13 +709,9 @@ const PROTOCOL_FIELDS: OfflineImportRuntimeField[] = [
  { category: 'Java HTTP', group: 'Protocol behavior & session', path: 'config.java_http.body_encoding' },
  { category: 'Java HTTP', group: 'Protocol behavior & session', path: 'config.java_http.object_schema' },
  { category: 'Java HTTP', group: 'Protocol behavior & session', path: 'config.java_http.preserve_binary_result' },
- // Java VUser
- { category: 'Java VUser', group: 'Protocol behavior & session', path: 'config.java_vuser.enabled' },
- { category: 'Java VUser', group: 'Protocol behavior & session', path: 'config.java_vuser.runner_command' },
- { category: 'Java VUser', group: 'Protocol behavior & session', path: 'config.java_vuser.harness_jar' },
+ // Java VUser (the runner command, harness, working directory, process cap
+ // and enablement are operator-owned and not import settings)
  { category: 'Java VUser', group: 'Protocol behavior & session', path: 'config.java_vuser.classpath' },
- { category: 'Java VUser', group: 'Protocol behavior & session', path: 'config.java_vuser.work_dir' },
- { category: 'Java VUser', group: 'Transport & connections', path: 'config.java_vuser.max_processes' },
  { category: 'Java VUser', group: 'Transport & connections', path: 'config.java_vuser.startup_timeout_ms' },
  { category: 'Java VUser', group: 'Transport & connections', path: 'config.java_vuser.action_timeout_ms' },
  { category: 'Java VUser', group: 'Protocol behavior & session', path: 'config.java_vuser.jdk_selection' },
@@ -729,6 +724,15 @@ const PROTOCOL_FIELDS: OfflineImportRuntimeField[] = [
  { category: 'Java VUser', group: 'Protocol behavior & session', path: 'config.java_vuser.param_right_brace' },
  { category: 'Java VUser', group: 'Transport & connections', path: 'config.java_vuser.jvm_sharing' },
  { category: 'Java VUser', group: 'Transport & connections', path: 'config.java_vuser.vusers_per_jvm' },
+ // SAP GUI
+ { category: 'SAP GUI', group: 'Target & identity', path: 'config.sapgui.connection_string', credentialReference: true },
+ { category: 'SAP GUI', group: 'Target & identity', path: 'config.sapgui.client' },
+ { category: 'SAP GUI', group: 'Target & identity', path: 'config.sapgui.language' },
+ { category: 'SAP GUI', group: 'Security, proxy & auth', path: 'config.sapgui.username' },
+ { category: 'SAP GUI', group: 'Security, proxy & auth', path: 'config.sapgui.password', credentialReference: true },
+ { category: 'SAP GUI', group: 'Protocol behavior & session', path: 'config.sapgui.auto_logon' },
+ { category: 'SAP GUI', group: 'Protocol behavior & session', path: 'config.sapgui.session_behavior' },
+ { category: 'SAP GUI', group: 'Transport & connections', path: 'config.sapgui.sync_timeout_ms' },
  // Browser
  { category: 'Browser', group: 'Target & identity', path: 'config.browser.system_language' },
  { category: 'Browser', group: 'Target & identity', path: 'config.browser.available_screen_width' },
@@ -794,10 +798,6 @@ export const IMPORT_CLEAR_ONLY_PATHS: ReadonlySet<string> = new Set([
 
 function buildStaticCatalog(): ImportRuntimeField[] {
  const byPath = new Map<string, ImportRuntimeField>()
- for (const entry of fieldSchema as Array<{ category: string; path: string; type: string; options?: string[] }>) {
-  const normalized = withCanonicalMetadata(entry)
-  byPath.set(normalized.path, normalized)
- }
  for (const entry of EXPANDED_HTTP_AND_SOAP_FIELDS) {
   const normalized = withCanonicalMetadata(entry)
   const existing = byPath.get(normalized.path)
@@ -819,8 +819,6 @@ function buildStaticCatalog(): ImportRuntimeField[] {
 }
 
 export const importRuntimeFields: Field[] = buildStaticCatalog()
-
-let registeredRemoteFields: RemoteImportRuntimeField[] | null = null
 
 function normalizeRemoteFieldType(type?: string): string {
  switch (type) {
@@ -915,19 +913,6 @@ export function mergeImportRuntimeFields(
  return [...byPath.values()]
 }
 
-export function registerRemoteImportRuntimeFields(remoteFields: RemoteImportRuntimeField[]): ImportRuntimeField[] {
- registeredRemoteFields = remoteFields
- return getActiveImportRuntimeFields()
-}
-
-export function resetRegisteredImportRuntimeFields(): void {
- registeredRemoteFields = null
-}
-
-export function getActiveImportRuntimeFields(): ImportRuntimeField[] {
- return mergeImportRuntimeFields(registeredRemoteFields, importRuntimeFields)
-}
-
 const remoteFieldsResponse = (remote: unknown): RemoteImportRuntimeField[] | null => Array.isArray(remote)
  ? remote as RemoteImportRuntimeField[]
  : remote && typeof remote === 'object' && Array.isArray((remote as RemoteImportRuntimeFieldsEnvelope).fields)
@@ -936,23 +921,9 @@ const remoteFieldsResponse = (remote: unknown): RemoteImportRuntimeField[] | nul
 
 const importFieldsEndpoint = (protocol?: string) => `/scripts/import/settings/fields${protocol ? `?protocol=${encodeURIComponent(protocol)}` : ''}`
 
-export async function fetchImportRuntimeFields(
- fetcher: (endpoint: string) => Promise<RemoteImportRuntimeField[] | RemoteImportRuntimeFieldsEnvelope> = endpoint =>
-  request<RemoteImportRuntimeField[] | RemoteImportRuntimeFieldsEnvelope>(endpoint),
-): Promise<ImportRuntimeField[]> {
- try {
-  const remoteFields = remoteFieldsResponse(await fetcher(importFieldsEndpoint()))
-  if (remoteFields) {
-   return registerRemoteImportRuntimeFields(remoteFields)
-  }
- } catch {
-  // Fall back to the static client-side catalog when offline or unmocked.
- }
- return getActiveImportRuntimeFields()
-}
-
-// One request per protocol per page load. A failed or malformed response
-// resolves to null, and the parity-tested offline catalog stays in use.
+// One successful request per protocol per page load. A failed or malformed
+// response resolves to null and is not kept, so the next review retries; the
+// parity-tested offline catalog stays in use meanwhile.
 const protocolFieldRequests = new Map<string, Promise<RemoteImportRuntimeField[] | null>>()
 
 export function loadImportRuntimeFieldsForProtocol(
@@ -962,10 +933,15 @@ export function loadImportRuntimeFieldsForProtocol(
  const key = protocol.trim().toLowerCase()
  let pending = protocolFieldRequests.get(key)
  if (!pending) {
-  pending = Promise.resolve()
+  const attempt = Promise.resolve()
    .then(() => fetcher(importFieldsEndpoint(key)))
    .then(remoteFieldsResponse, () => null)
-  protocolFieldRequests.set(key, pending)
+   .then(fields => {
+    if (!fields && protocolFieldRequests.get(key) === attempt) protocolFieldRequests.delete(key)
+    return fields
+   })
+  pending = attempt
+  protocolFieldRequests.set(key, attempt)
  }
  return pending
 }
@@ -1098,7 +1074,7 @@ export function runtimeSettingRows(
  script: ScriptDefinition,
  customFields?: RemoteImportRuntimeField[],
 ): Record<string, RuntimeSettingRow[]> {
- const activeFields = customFields ? mergeImportRuntimeFields(customFields, importRuntimeFields) : getActiveImportRuntimeFields()
+ const activeFields = customFields ? mergeImportRuntimeFields(customFields, importRuntimeFields) : importRuntimeFields
  const metadata = script.metadata?.import
  const parity = getImportSummary(metadata).runtimeSettingsParity
  const sourceFiles = readImportedRuntimeFiles(metadata)
@@ -1273,6 +1249,7 @@ const PROTOCOL_CATEGORIES: Record<string, string> = {
  appium: 'Appium',
  java_http: 'Java HTTP',
  java_vuser: 'Java VUser',
+ sap_gui: 'SAP GUI',
  browser: 'Browser',
 }
 
@@ -1296,6 +1273,7 @@ const PROTOCOL_SECTION_PREFIXES: Array<[string, (protocol: string) => boolean]> 
  ['config.appium.', protocol => protocol === 'appium'],
  ['config.java_http.', protocol => protocol === 'java_http'],
  ['config.java_vuser.', protocol => protocol === 'java_vuser'],
+ ['config.sapgui.', protocol => protocol === 'sap_gui'],
  ['config.observability.trace_carrier', protocol => protocol === 'kafka' || protocol === 'eventhubs' || protocol.startsWith('jms')],
 ]
 

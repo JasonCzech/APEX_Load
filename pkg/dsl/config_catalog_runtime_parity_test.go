@@ -472,3 +472,20 @@ func TestConfigCatalogCredentialFieldsAreSecret(t *testing.T) {
 		}
 	}
 }
+
+// The Java VUser runner reads these from the operator environment, never from
+// the script (pkg/engine appendJavaVuserConfig), so no import, debug or
+// scenario surface offers them.
+func TestConfigCatalogJavaRunnerSettingsAreOperatorOwned(t *testing.T) {
+	for _, path := range []string{"config.java_vuser.enabled", "config.java_vuser.runner_command", "config.java_vuser.harness_jar", "config.java_vuser.work_dir", "config.java_vuser.max_processes"} {
+		meta := catalogEntry(t, path)
+		for _, scope := range []string{ConfigScopeImport, ConfigScopeDebug, ConfigScopeScenario} {
+			if slices.Contains(meta.Scopes, scope) {
+				t.Errorf("%s: operator-owned runner setting carries the %s scope", path, scope)
+			}
+		}
+		if !strings.Contains(meta.Description, "operator") {
+			t.Errorf("%s: description %q must say the operator sets it", path, meta.Description)
+		}
+	}
+}

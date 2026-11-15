@@ -53,15 +53,15 @@ func TestImportSettingsKeepsTLSContractNarrowing(t *testing.T) {
 			t.Fatalf("listed TLS options %v, want [1.2 1.3]", f.Options)
 		}
 	}
-	// The import contract may narrow catalog choices but never invent one.
-	for _, f := range importSettingFields {
-		meta, ok := dsl.ConfigFieldForPath(f.Path)
-		if !ok || len(f.Options) == 0 || len(meta.Options) == 0 {
-			continue
+	// The import narrowing may drop catalog choices but never invent one.
+	for path, options := range importNarrowedSelectOptions {
+		meta, ok := dsl.ConfigFieldForPath(path)
+		if !ok {
+			t.Fatalf("%s: narrowed select is not in the catalog", path)
 		}
-		for _, option := range f.Options {
+		for _, option := range options {
 			if !slices.Contains(meta.Options, option) {
-				t.Errorf("%s: import option %q is not a catalog option %v", f.Path, option, meta.Options)
+				t.Errorf("%s: import option %q is not a catalog option %v", path, option, meta.Options)
 			}
 		}
 	}
@@ -77,7 +77,7 @@ func TestImportSettingsRejectsCredentialsInWidenedPaths(t *testing.T) {
 		{"database DSN password", "config.database.dsn_secret", `"postgres://user:Hunter2Plain@db.test/app"`},
 		{"mysql DSN userinfo", "config.database.dsn_secret", `"app:Hunter2Plain@tcp(db.test:3306)/orders"`},
 		{"connection string key", "config.kafka.properties", `{"conn":"Endpoint=sb://ns.servicebus.windows.net/;SharedAccessKeyName=send;SharedAccessKey=AbCdEfGh1234"}`},
-		// Contract (import_settings_fields.json) paths get the same guard.
+		// Long-standing import paths get the same guard.
 		{"contract PAC token", "config.http.proxy.pac_url", `"https://pac.test/p.pac?token=Hunter2Plain"`},
 		{"contract PAC userinfo", "config.http.proxy.pac_url", `"https://u:Hunter2Plain@pac.test/p.pac"`},
 		{"contract broker userinfo", "config.kafka.brokers", `["u:Hunter2Plain@k.test:9092"]`},
@@ -402,9 +402,9 @@ func TestImportSettingsImportedCredentialHeaderKeepsMapEditable(t *testing.T) {
 // empty selection is still accepted as unset, so an imported field that was
 // never set resubmits cleanly.
 func TestImportSettingsSelectEmptyIsUnsetNotAnOption(t *testing.T) {
-	for _, f := range importSettingFields {
+	for _, f := range widenedImportSettingFields("") {
 		if slices.Contains(f.Options, "") {
-			t.Errorf("%s: contract options list \"\" (duplicate blank option in the editor)", f.Path)
+			t.Errorf("%s: served options list \"\" (duplicate blank option in the editor)", f.Path)
 		}
 	}
 	for _, path := range []string{"config.http.version", "config.http.html_parse_mode", "config.http.proxy_mode", "config.web_runtime.network_simulation.mode"} {

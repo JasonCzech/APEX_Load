@@ -1,12 +1,17 @@
 // @vitest-environment jsdom
 import { act } from 'react'
 import { createRoot } from 'react-dom/client'
-import { expect, it, vi } from 'vitest'
+import { afterEach, expect, it, vi } from 'vitest'
 import type { ScriptDefinition } from '../types/scripts'
 import ImportIssueRuntimeEditor from './ImportIssueRuntimeEditor'
 import { ImportSettingsProvider } from './ImportSettingsContext'
+import { resetImportRuntimeFieldRequests } from './importRuntimeSettingsModel'
 const mock = vi.hoisted(() => ({ request: vi.fn() }))
 vi.mock('../hooks/apiClient', async original => ({ ...await original<typeof import('../hooks/apiClient')>(), request: mock.request }))
+const FIELDS_ENDPOINT = '/scripts/import/settings/fields'
+// The settings POSTs, leaving out the served field list requests.
+const settingsCalls = () => mock.request.mock.calls.filter(([endpoint]) => !String(endpoint).startsWith(FIELDS_ENDPOINT))
+afterEach(() => { resetImportRuntimeFieldRequests(); mock.request.mockReset() })
 
 it('edits runtime differences in place with a selection-sensitive preview before applying', async () => {
  const script = { name: 'Draft', version: '1', protocol: 'http', config: { base_url: 'https://example.test', http: { receive_buffer_bytes: 100 } }, actions: [], metadata: { import: { preserved: { runtime_files: { 'default.cfg': { HTTP: { NetBufSize: '100' } } }, runtime_setting_dispositions: { 'default.cfg': { HTTP: { NetBufSize: { status: 'partial', parity_id: 'buffer', fields: ['config.http.receive_buffer_bytes'] } } } }, runtime_settings_parity: [{ id: 'buffer', area: 'HTTP', concept: 'Buffer', status: 'partial', fields: ['config.http.receive_buffer_bytes'], notes: 'Buffer handling differs' }] } } } } as ScriptDefinition
@@ -21,14 +26,56 @@ it('edits runtime differences in place with a selection-sensitive preview before
   const change = async (value: string) => act(async () => { Object.getOwnPropertyDescriptor(HTMLInputElement.prototype, 'value')!.set!.call(input, value); input.dispatchEvent(new Event('input', { bubbles: true })) })
   await change('200')
   await act(async () => button('Preview HTTP changes').click())
-  expect(mock.request).not.toHaveBeenCalled()
+  expect(settingsCalls()).toEqual([])
   expect(container.querySelector('[aria-label="HTTP change preview"]')?.textContent).toContain('100 → 200')
   await change('300')
   expect(button('Apply HTTP changes')).toBeUndefined()
   await act(async () => button('Preview HTTP changes').click())
   mock.request.mockResolvedValue({ script, findings: [], readiness: {}, secret_binding_requirements: [] })
   await act(async () => button('Apply HTTP changes').click())
-  expect(JSON.parse(mock.request.mock.calls[0][1].body).changes).toEqual([{ path: 'config.http.receive_buffer_bytes', value: 300 }])
+  expect(JSON.parse(settingsCalls()[0][1].body).changes).toEqual([{ path: 'config.http.receive_buffer_bytes', value: 300 }])
   expect(applied).toHaveBeenCalledOnce()
  } finally { await act(async () => root.unmount()); mock.request.mockReset() }
+})
+
+const httpVersionDraft = (): ScriptDefinition => ({ name: 'Draft', version: '1', protocol: 'http', config: { base_url: 'https://example.test', http: { version: '1.1' } }, actions: [], metadata: { import: { preserved: { runtime_files: { 'default.cfg': { HTTP: { EnableHTTP2: '0' } } }, runtime_setting_dispositions: { 'default.cfg': { HTTP: { EnableHTTP2: { status: 'partial', parity_id: 'version', fields: ['config.http.version'] } } } }, runtime_settings_parity: [{ id: 'version', area: 'HTTP', concept: 'HTTP version', status: 'partial', fields: ['config.http.version'], notes: 'Version negotiation differs' }] } } } } as ScriptDefinition)
+
+it('offers the served field options, as the Runtime tab does', async () => {
+ const draft = httpVersionDraft()
+ mock.request.mockImplementation(async (endpoint: string) => {
+  if (endpoint.startsWith(FIELDS_ENDPOINT)) return { fields: [{ path: 'config.http.version', category: 'HTTP', group: 'transport_connections', type: 'select', options: ['1.1', '2', 'auto+h3', '3', '4'] }] }
+  throw new Error(`unexpected ${endpoint}`)
+ })
+ const container = document.createElement('div'); const root = createRoot(container)
+ try {
+  await act(async () => root.render(<ImportSettingsProvider script={draft} disabled={false} onBusyChange={() => {}} onApplied={vi.fn()}><ImportIssueRuntimeEditor script={draft} migrationPending={false} /></ImportSettingsProvider>))
+  expect(mock.request).toHaveBeenCalledWith(`${FIELDS_ENDPOINT}?protocol=http`)
+  await act(async () => [...container.querySelectorAll('button')].find(b => b.textContent === 'Edit HTTP here')!.click())
+  const options = [...container.querySelectorAll<HTMLOptionElement>('select option')].map(option => option.value)
+  expect(options).toContain('4')
+ } finally { await act(async () => root.unmount()) }
+})
+
+it('applies the chosen TLS range from the TLS-only editor', async () => {
+ const draft: ScriptDefinition = { name: 'Draft', version: '1', protocol: 'http', config: { base_url: 'https://example.test' }, actions: [] }
+ mock.request.mockImplementation(async (endpoint: string) => {
+  if (endpoint.startsWith(FIELDS_ENDPOINT)) throw new Error('offline')
+  return { script: draft, findings: [], readiness: {}, secret_binding_requirements: [] }
+ })
+ const container = document.createElement('div'); const root = createRoot(container); const applied = vi.fn()
+ const button = (label: string) => [...container.querySelectorAll('button')].find(b => b.textContent === label)!
+ const choose = async (select: HTMLSelectElement, value: string) => act(async () => { select.value = value; select.dispatchEvent(new Event('change', { bubbles: true })) })
+ try {
+  await act(async () => root.render(<ImportSettingsProvider script={draft} disabled={false} onBusyChange={() => {}} onApplied={applied}><ImportIssueRuntimeEditor script={draft} migrationPending={false} tlsOnly /></ImportSettingsProvider>))
+  await act(async () => button('Edit HTTP here').click())
+  const [minimum, maximum] = [...container.querySelectorAll<HTMLSelectElement>('select')]
+  await choose(minimum, '1.2')
+  await choose(maximum, '1.3')
+  await act(async () => button('Preview HTTP changes').click())
+  await act(async () => button('Apply HTTP changes').click())
+  const [endpoint, init] = settingsCalls()[0]
+  expect(endpoint).toBe('/scripts/import/settings')
+  expect(JSON.parse(init.body)).toMatchObject({ category: 'HTTP', changes: [{ path: 'config.http.tls.min_version', value: '1.2' }, { path: 'config.http.tls.max_version', value: '1.3' }] })
+  expect(applied).toHaveBeenCalledOnce()
+ } finally { await act(async () => root.unmount()) }
 })

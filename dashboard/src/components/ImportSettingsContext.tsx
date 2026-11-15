@@ -79,7 +79,6 @@ function resolveActiveEditorCategory(
  if (editors[category]) return category
  const canonicalGroup = resolveCanonicalRuntimeGroup(category, path)
  if (editors[canonicalGroup]) return canonicalGroup
- if ((path === 'config.http.proxy_mode' || path.startsWith('config.http.proxy.')) && editors.Proxy) return 'Proxy'
  if ((path === 'config.http.proxy_mode' || path.startsWith('config.http.proxy.')) && editors.HTTP) return 'HTTP'
  return category
 }

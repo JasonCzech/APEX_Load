@@ -129,6 +129,11 @@ var (
 	// importer produced them; only the guarded import repairs may change them.
 	sourceOwnedScopes = []string{ConfigScopeAuthor, ConfigScopeDebug}
 	retiredScopes     = []string{}
+	// operatorOwnedScopes marks Java VUser runner settings the protocol reads
+	// from the operator environment (APEXLOAD_JAVA_VUSER_*), never from the
+	// script: the import review, debugger and scenarios offer no control for
+	// them, and Author keeps them only for the classpath asset check.
+	operatorOwnedScopes = []string{ConfigScopeAuthor}
 
 	protoUniversal   = []string{"*"}
 	protoHTTPFamily  = []string{"http", "soap", "java_http"}
@@ -2322,31 +2327,31 @@ var canonicalConfigCatalog = withReflectedValueMetadata(withOverrideScopePolicy(
 		Group:       ConfigGroupProtocolBehaviorSession,
 		Subgroup:    "Java Vuser",
 		Label:       "Enable Java VUser execution",
-		Description: "Allow execution through the governed external Java Vuser runner.",
+		Description: "Allow execution through the governed external Java Vuser runner. The operator sets this on the runner (APEXLOAD_JAVA_VUSER_RUNNER_ENABLED); replay does not read the script value.",
 		Type:        ConfigFieldTypeBoolean,
 		Default:     false,
 		Protocols:   protoJavaVuser,
-		Scopes:      allScopes,
+		Scopes:      operatorOwnedScopes,
 	},
 	{
 		Path:        "config.java_vuser.runner_command",
 		Group:       ConfigGroupProtocolBehaviorSession,
 		Subgroup:    "Java Vuser",
 		Label:       "Runner command",
-		Description: "Approved Java launcher command on the external runner.",
+		Description: "Approved Java launcher command on the external runner. The operator sets this (APEXLOAD_JAVA_VUSER_*); replay does not read the script value.",
 		Type:        ConfigFieldTypeString,
 		Protocols:   protoJavaVuser,
-		Scopes:      allScopes,
+		Scopes:      operatorOwnedScopes,
 	},
 	{
 		Path:        "config.java_vuser.harness_jar",
 		Group:       ConfigGroupProtocolBehaviorSession,
 		Subgroup:    "Java Vuser",
 		Label:       "Harness JAR path",
-		Description: "Path to the Java Vuser harness JAR on the runner.",
+		Description: "Path to the Java Vuser harness JAR on the runner. The operator sets this (APEXLOAD_JAVA_VUSER_*); replay does not read the script value.",
 		Type:        ConfigFieldTypeString,
 		Protocols:   protoJavaVuser,
-		Scopes:      allScopes,
+		Scopes:      operatorOwnedScopes,
 	},
 	{
 		Path:        "config.java_vuser.classpath",
@@ -2373,21 +2378,21 @@ var canonicalConfigCatalog = withReflectedValueMetadata(withOverrideScopePolicy(
 		Group:       ConfigGroupProtocolBehaviorSession,
 		Subgroup:    "Java Vuser",
 		Label:       "Working directory",
-		Description: "Working directory for the Java Vuser runner process.",
+		Description: "Working directory for the Java Vuser runner process. The operator sets this (APEXLOAD_JAVA_VUSER_*); replay does not read the script value.",
 		Type:        ConfigFieldTypeString,
 		Protocols:   protoJavaVuser,
-		Scopes:      allScopes,
+		Scopes:      operatorOwnedScopes,
 	},
 	{
 		Path:        "config.java_vuser.max_processes",
 		Group:       ConfigGroupTransportConnections,
 		Subgroup:    "Java Vuser",
 		Label:       "Maximum JVM processes",
-		Description: "Maximum concurrent JVM processes spawned on a generator.",
+		Description: "Maximum concurrent JVM processes spawned on a generator. The operator sets this (APEXLOAD_JAVA_VUSER_*); replay does not read the script value.",
 		Type:        ConfigFieldTypeInt,
 		Default:     0,
 		Protocols:   protoJavaVuser,
-		Scopes:      allScopes,
+		Scopes:      operatorOwnedScopes,
 	},
 	{
 		Path:        "config.java_vuser.startup_timeout_ms",

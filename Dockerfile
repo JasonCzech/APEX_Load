@@ -27,7 +27,6 @@ RUN actual="$(node -p "require('./dashboard/node_modules/playwright-core-go/pack
 COPY docs/*.md ./docs/
 COPY docs/guides/*.md ./docs/guides/
 COPY docs/help-content-catalog.json docs/dsl.schema.json ./docs/
-COPY pkg/api/import_settings_fields.json ./pkg/api/import_settings_fields.json
 COPY mcp/README.md ./mcp/README.md
 COPY deployments/README.md ./deployments/README.md
 COPY deployments/docker/ ./deployments/docker/

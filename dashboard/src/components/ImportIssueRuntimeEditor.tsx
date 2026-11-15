@@ -1,14 +1,17 @@
 import { useEffect, useMemo, useState } from 'react'
 import type { ScriptDefinition } from '../types/scripts'
 import { SettingValue, formatSettingValue, useImportSettings } from './ImportSettingsContext'
-import { importRuntimeFields, readSetting, runtimeSettingRows } from './importRuntimeSettingsModel'
+import { importRuntimeFields, mergeImportRuntimeFields, readSetting, runtimeSettingRows, useImportRuntimeFields } from './importRuntimeSettingsModel'
 
 /** Shares pending changes and the settings endpoint with the Runtime tab. */
 export default function ImportIssueRuntimeEditor({ script, migrationPending, tlsOnly = false }: { script: ScriptDefinition; migrationPending: boolean; tlsOnly?: boolean }) {
   const settings = useImportSettings()
   const [previewCategory, setPreviewCategory] = useState('')
-  const groups = useMemo(() => runtimeSettingRows(script), [script])
-  const rows = tlsOnly ? importRuntimeFields.filter(field => ['config.http.tls.min_version', 'config.http.tls.max_version'].includes(field.path)).map(field => ({ id: field.path, path: field.path, category: field.category, label: field.label, field, imported: 'Source SSL/TLS selection', note: 'An explicit supported range records a migration and resolves the script’s TLS requirements.' })) : [...(groups['Requires decision'] || []), ...(groups['Preserved only'] || [])]
+  // The same served field list as the Runtime tab, so both editors offer the same options.
+  const servedFields = useImportRuntimeFields(script.protocol)
+  const fields = useMemo(() => mergeImportRuntimeFields(servedFields, importRuntimeFields), [servedFields])
+  const groups = useMemo(() => runtimeSettingRows(script, servedFields), [script, servedFields])
+  const rows = tlsOnly ? fields.filter(field => ['config.http.tls.min_version', 'config.http.tls.max_version'].includes(field.path)).map(field => ({ id: field.path, path: field.path, category: field.category, label: field.label, field, imported: 'Source SSL/TLS selection', note: 'An explicit supported range records a migration and resolves the script’s TLS requirements.' })) : [...(groups['Requires decision'] || []), ...(groups['Preserved only'] || [])]
   useEffect(() => setPreviewCategory(''), [settings?.editors, script])
   const categories = [...new Set(rows.filter(row => row.field && row.path).map(row => row.category))]
   return <section className="lr-issue-runtime-editor" aria-label={tlsOnly ? "TLS settings" : "Runtime differences"}>

@@ -1,6 +1,6 @@
 import { describe, expect, it } from 'vitest'
 import javaHTTPValidationSource from '../../../pkg/dsl/catalog_java_http_validation.go?raw'
-import contractFields from '../../../pkg/api/import_settings_fields.json'
+import importSettingsHandlerSource from '../../../pkg/api/handlers_import_settings.go?raw'
 import { RUNTIME_CONFIG_FIELDS } from '../types/generated/runtimeConfigCatalog'
 import {
  IMPORT_RUNTIME_GROUP_ID_BY_LABEL,
@@ -14,9 +14,9 @@ import {
 
 // The offline import catalog stands in for GET /scripts/import/settings/fields
 // when the server list has not arrived. These tests read the server's own
-// sources (the catalog generated from pkg/dsl/config_catalog.go, and
-// pkg/api/import_settings_fields.json)
-// so the fallback cannot drift from what the import POST accepts.
+// sources (the catalog generated from pkg/dsl/config_catalog.go, and the
+// import narrowing table in pkg/api/handlers_import_settings.go) so the
+// fallback cannot drift from what the import POST accepts.
 
 type CatalogEntry = { path: string; group: string; type: string; options?: string[]; protocols: string[]; scopes: string[]; secret: boolean }
 
@@ -34,10 +34,12 @@ const httpOrSoapImport = catalog.filter(entry => entry.scopes.includes('import')
 const editableScalar = (entry: CatalogEntry) => !entry.secret && !['key_value_map', 'object_list', 'object'].includes(entry.type)
 // The remaining protocol families the import editor covers. A catalog secret
 // field is offered too, as a Credentials reference.
-const PROTOCOL_FAMILIES = ['kafka', 'jms', 'eventhubs', 'grpc', 'websocket', 'database', 'network', 'appium', 'java_http', 'java_vuser', 'browser']
+const PROTOCOL_FAMILIES = ['kafka', 'jms', 'eventhubs', 'grpc', 'websocket', 'database', 'network', 'appium', 'java_http', 'java_vuser', 'sap_gui', 'browser']
 const protocolImport = catalog.filter(entry => entry.scopes.includes('import') && entry.protocols.some(protocol => PROTOCOL_FAMILIES.some(family => protocol === family || (family === 'jms' && protocol.startsWith('jms')))))
 const editableField = (entry: CatalogEntry) => !['key_value_map', 'object_list', 'object'].includes(entry.type)
-const contractByPath = new Map((contractFields as Array<{ path: string; options?: string[] }>).map(field => [field.path, field]))
+// The selects the import POST narrows below the catalog (importNarrowedSelectOptions).
+const narrowedTable = importSettingsHandlerSource.match(/var importNarrowedSelectOptions = map\[string\]\[\]string\{([\s\S]*?)\n\}/)?.[1] ?? ''
+const serverNarrowedOptions = new Map(Array.from(narrowedTable.matchAll(/"(config\.[a-z_.]+)": \{([^}]*)\}/g), match => [match[1], Array.from(match[2].matchAll(/"([^"]*)"/g), option => option[1])]))
 // Settings DSL validation rejects whenever they hold a value: the editor offers
 // them clear-only (a stored value can be removed), never as typed entry.
 const validationRejectedPaths = Array.from(javaHTTPValidationSource.matchAll(/"(config\.java_http\.[a-z_]+) is not supported by embedded java_http"/g), match => match[1]).sort()
@@ -50,7 +52,7 @@ const DSL_ENUMS_FOR_CATALOG_STRINGS: Record<string, string[]> = {
  'config.web_runtime.network_simulation.preset': ['56k', 'dsl', 't1', '10mbps'],
  'config.web_runtime.streaming.mode': ['adaptive', 'fixed'],
  'config.web_runtime.streaming.bandwidth_estimation': ['rolling', 'instant'],
- // Browser identity selects come from the emulation catalog; the import contract lists them as text.
+ // Browser identity selects come from the emulation catalog.
  'config.browser_emulation.browser_type': ['chrome', 'edge', 'firefox', 'safari', 'ie'],
  'config.browser_emulation.platform': ['windows', 'macos', 'linux', 'android', 'ios'],
  // pkg/dsl/catalog_kafka_validation.go accepts only client_credentials for an explicit OAuth block.
@@ -58,6 +60,19 @@ const DSL_ENUMS_FOR_CATALOG_STRINGS: Record<string, string[]> = {
 }
 
 describe('offline import runtime catalog parity with pkg/dsl/config_catalog.go', () => {
+ it('reads the import narrowing table', () => {
+  expect(Object.fromEntries(serverNarrowedOptions)).toEqual({
+   'config.http.tls.min_version': ['1.2', '1.3'],
+   'config.http.tls.max_version': ['1.2', '1.3'],
+  })
+ })
+
+ it('offers no operator-owned Java runner setting', () => {
+  const offered = new Set(importRuntimeFields.map(field => field.path))
+  const operatorOwned = ['config.java_vuser.enabled', 'config.java_vuser.runner_command', 'config.java_vuser.harness_jar', 'config.java_vuser.work_dir', 'config.java_vuser.max_processes']
+  expect(operatorOwned.filter(path => offered.has(path) || byPath.get(path)?.scopes.includes('import'))).toEqual([])
+ })
+
  it('parses the catalog', () => {
   expect(catalog.length).toBeGreaterThan(300)
   // Retired fields have an empty scope list; an unparsed one would read as <unparsed>.
@@ -117,8 +132,8 @@ describe('offline import runtime catalog parity with pkg/dsl/config_catalog.go',
   const problems: string[] = []
   for (const field of importRuntimeFields.filter(candidate => candidate.type === 'select')) {
    const entry = byPath.get(field.path)
-   const contract = contractByPath.get(field.path)?.options
-   // The POST validates against the contract list when it has one, else the catalog list.
+   const contract = serverNarrowedOptions.get(field.path)
+   // The POST validates against its narrowed list when it has one, else the catalog list.
    const accepted = contract?.length ? contract : entry?.options?.filter(option => option !== '') ?? DSL_ENUMS_FOR_CATALOG_STRINGS[field.path]
    if (!accepted) { // reported through problems, so the expect below fails
     problems.push(`${field.path}: no server-side option list`)

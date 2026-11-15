@@ -711,12 +711,14 @@ it.each(['legacy_tls_replacement', 'diagnostic:warnings:tls', 'diagnostic:warnin
   const minimum = container.querySelector<HTMLSelectElement>('[aria-label="HTTP: Minimum TLS version"]')!
   await choose(minimum, '1.3')
   await act(async () => button('Preview HTTP changes').click())
-  expect(mock.request).not.toHaveBeenCalled()
+  // The editor loads the served field list; nothing is applied before the preview.
+  const settingsCalls = () => mock.request.mock.calls.filter(([endpoint]) => !String(endpoint).startsWith('/scripts/import/settings/fields'))
+  expect(settingsCalls()).toEqual([])
   expect(container.querySelector('[aria-label="HTTP change preview"]')?.textContent).toContain('1.3')
   mock.request.mockResolvedValue({ script, findings: [], readiness: {}, secret_binding_requirements: [] })
   await act(async () => button('Apply HTTP changes').click())
-  expect(mock.request.mock.calls[0][0]).toBe('/scripts/import/settings')
-  expect(JSON.parse(mock.request.mock.calls[0][1].body).changes).toEqual([{path:'config.http.tls.min_version', value:'1.3'}])
+  expect(settingsCalls()[0][0]).toBe('/scripts/import/settings')
+  expect(JSON.parse(settingsCalls()[0][1].body).changes).toEqual([{path:'config.http.tls.min_version', value:'1.3'}])
  } finally { await act(async () => root.unmount()); container.remove(); mock.request.mockReset() }
 })
 
