@@ -78,6 +78,12 @@ import { provenanceLabel } from './runtime-settings/scenarioOverrideValues'
 import { AfterInlineFields } from './runtime-settings/AfterInlineFields'
 import { createInlineOverridePaths } from './runtime-settings/inlineOverridePaths'
 import { editorRuntimeFieldLabel as catalogLabel } from './runtime-settings/effectiveRuntimeSummaryModel'
+// The editor's layout rules (field grid, sub-panels, summary, source badges,
+// apply panel, HTTP and Java sub-sections) live in these sheets. The editor
+// imports them itself so every host (New test, Create test, plans, Command
+// center, Test Hub) renders it styled, whichever page loaded first.
+import './TestHub.css'
+import './ScriptEditor.css'
 
 export interface RuntimeEditorGroup {
   name: string
@@ -1067,7 +1073,7 @@ export default function RuntimeSettingsGroupEditor({
   // overrides the script's Java VUser settings, with the action that clears it.
   const javaOverrideBanner = draft.java_vuser ? (
     <div className="runtime-override-active-banner">
-      <span>Overriding the script's Java VUser settings for this group.</span>
+      <span>Overriding the script's Java VUser settings.</span>
       <button type="button" className="link-button" onClick={() => clearField('java_vuser')}>
         Clear override
       </button>

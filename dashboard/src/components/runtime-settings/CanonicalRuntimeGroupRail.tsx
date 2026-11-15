@@ -181,7 +181,17 @@ export function CanonicalRuntimeGroupRail({
         placeholder="Search groups and settings"
         data-testid="runtime-settings-canonical-group-search"
         value={search}
+        data-escape-clears=""
         onChange={event => setSearch(event.target.value)}
+        onKeyDown={event => {
+          // The rail sits inside host forms (Create test): Enter searches, it never submits.
+          if (event.key === 'Enter') event.preventDefault()
+          // Escape clears a non-empty search before it closes the host dialog.
+          if (event.key === 'Escape' && search !== '') {
+            event.preventDefault()
+            setSearch('')
+          }
+        }}
       />
       {showProvenance && (
         <ul

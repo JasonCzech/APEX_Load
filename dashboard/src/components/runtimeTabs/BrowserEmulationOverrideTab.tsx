@@ -107,7 +107,7 @@ export default function BrowserEmulationOverrideTab({ ctx, catalog, effective, i
     <>
       {draft.browser_emulation && (
         <div className="runtime-override-active-banner">
-          <span>Overriding the script's browser emulation for this group.</span>
+          <span>Overriding the script's browser emulation.</span>
           <button type="button" className="link-button" onClick={() => onClearOverride()}>
             Clear override
           </button>

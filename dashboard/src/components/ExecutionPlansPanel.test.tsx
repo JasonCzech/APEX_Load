@@ -1233,6 +1233,36 @@ describe('ExecutionPlansPanel', () => {
       expect(dialog.querySelector('.runtime-source-badge.source-scenario')?.textContent).toBe('Scenario default')
     })
 
+    it('asks before Escape, the backdrop, Close or Cancel drop an entry edit, and closes an untouched entry at once', async () => {
+      await openEditor([{ order: 0, scenario_id: 's1', enabled: true, runtime_overrides: { http: { request_timeout_ms: 5000 }, override_fields: ['http.request_timeout_ms'] } }])
+      const pressEscape = async () => {
+        await act(async () => { document.dispatchEvent(new KeyboardEvent('keydown', { key: 'Escape', bubbles: true, cancelable: true })) })
+        await flush()
+      }
+      let dialog = await openEntryRuntime(1)
+      expect(dialog.querySelector('[data-testid="runtime-dialog-staging-note"]')?.textContent).toBe('Apply keeps these overrides on the entry. Nothing is saved until you save or create the plan.')
+      const asked = confirmActionMock.mock.calls.length
+      await pressEscape()
+      expect(confirmActionMock.mock.calls.length).toBe(asked)
+      expect(document.querySelector('[data-testid="plan-entry-runtime-dialog"]')).toBeNull()
+
+      dialog = await openEntryRuntime(1)
+      await clickIn(dialog, 'Clear HTTP transport override')
+      confirmActionMock.mockResolvedValue(false)
+      await pressEscape()
+      await act(async () => { (dialog.parentElement as HTMLElement).click() })
+      await flush()
+      await clickIn(dialog, 'Close')
+      await clickIn(dialog, 'Cancel')
+      expect(confirmActionMock.mock.calls.length).toBe(asked + 4)
+      expect(String(confirmActionMock.mock.calls[asked][0])).toContain('Discard')
+      expect(document.querySelector('[data-testid="plan-entry-runtime-dialog"]')).not.toBeNull()
+      // The edit is still in the dialog: Apply hands it to the entry.
+      await clickIn(dialog, 'Apply to entry')
+      confirmActionMock.mockResolvedValue(true)
+      expect(document.querySelector('[data-testid="entry-1-runtime-overrides-badge"]')).toBeNull()
+    })
+
     it('removes the overrides when every field is reset and Cancel discards edits', async () => {
       await openEditor([{ order: 0, scenario_id: 's1', enabled: true, runtime_overrides: { http: { request_timeout_ms: 5000 }, override_fields: ['http.request_timeout_ms'] } }])
       let dialog = await openEntryRuntime(1)

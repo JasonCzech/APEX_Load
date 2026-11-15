@@ -831,6 +831,98 @@ describe('GroupRuntimeSettingsDialog', () => {
     await flush()
     expect(getCount).toBe(2)
     expect(dialog.textContent).not.toContain('Runtime settings changed in another session')
+    // The edit survives the reload, carried onto the newer row, and saves against its revision.
+    await act(async () => {
+      runtimePanelButton(dialog, 'Iteration Pacing').click()
+    })
+    const reloadedInput = Array.from(dialog.querySelectorAll('label'))
+      .find(label => label.textContent?.includes('Post-iteration delay (seconds)'))
+      ?.querySelector('input') as HTMLInputElement
+    expect(reloadedInput.value).toBe('9')
+    expect(dialog.querySelector('.group-run-settings-status')?.textContent).toContain('kept your edits')
+    expect(saveButton.disabled).toBe(false)
+    await act(async () => {
+      saveButton.click()
+    })
+    await flush()
+    expect(patchBodies[1]?.expected_revision).toBe('sha256:fresh')
+  })
+
+  it('asks before Escape, Close or Cancel drop an unsaved edit, and closes an untouched dialog at once', async () => {
+    vi.spyOn(globalThis, 'fetch').mockImplementation(async (input) => {
+      const url = requestUrl(input)
+      if (url.includes('/runtime-settings')) {
+        return jsonResponse({
+          test_id: 'queued-guard', group: 'Buyers', group_index: 0, protocol: 'http', status: 'QUEUED', editable: true,
+          revision: 'sha256:guard', editable_fields: ['pacing'],
+          runtime_settings: { pacing: { type: 'fixed_delay', delay_ms: 500 } },
+          effective_settings: { pacing: { type: 'fixed_delay', delay_ms: 500 } },
+        })
+      }
+      if (url.includes('/dsl/config-defaults')) return jsonResponse({ config: {} })
+      return jsonResponse({})
+    })
+    const confirm = vi.spyOn(window, 'confirm').mockReturnValue(false)
+    const onClose = vi.fn()
+    await act(async () => {
+      root.render(<GroupRuntimeSettingsDialog testId="queued-guard" groupName="Buyers" onClose={onClose} onSaved={() => {}} />)
+    })
+    await flush()
+    const dialog = document.querySelector('.group-run-settings-dialog') as HTMLElement
+    const pressEscape = async () => {
+      await act(async () => { document.dispatchEvent(new KeyboardEvent('keydown', { key: 'Escape', bubbles: true, cancelable: true })) })
+      await flush()
+    }
+    await pressEscape()
+    expect(confirm).not.toHaveBeenCalled()
+    expect(onClose).toHaveBeenCalledTimes(1)
+
+    await act(async () => { runtimePanelButton(dialog, 'Iteration Pacing').click() })
+    const delayInput = Array.from(dialog.querySelectorAll('label'))
+      .find(label => label.textContent?.includes('Post-iteration delay (seconds)'))
+      ?.querySelector('input') as HTMLInputElement
+    await act(async () => {
+      Object.getOwnPropertyDescriptor(HTMLInputElement.prototype, 'value')?.set?.call(delayInput, '9')
+      delayInput.dispatchEvent(new Event('input', { bubbles: true }))
+      delayInput.dispatchEvent(new Event('change', { bubbles: true }))
+    })
+    await pressEscape()
+    for (const label of ['Close', 'Cancel']) {
+      await act(async () => { (Array.from(dialog.querySelectorAll('button')).find(button => button.textContent?.trim() === label) as HTMLButtonElement).click() })
+      await flush()
+    }
+    expect(confirm).toHaveBeenCalledTimes(3)
+    expect(onClose).toHaveBeenCalledTimes(1)
+    expect(delayInput.value).toBe('9')
+    confirm.mockReturnValue(true)
+    await pressEscape()
+    expect(onClose).toHaveBeenCalledTimes(2)
+  })
+
+  it('prints nested HTTP values of a started run as labelled fields, never as JSON', async () => {
+    vi.spyOn(globalThis, 'fetch').mockImplementation(async (input) => {
+      const url = requestUrl(input)
+      if (url.includes('/runtime-settings')) {
+        const http = { request_timeout_ms: 5000, tls: { insecure_skip_verify: true, min_version: '1.2' }, auth: { type: 'basic', username: 'svc', password: '{{secret.API_PASSWORD}}' } }
+        return jsonResponse({
+          test_id: 'running-http', group: 'Buyers', group_index: 0, protocol: 'http', status: 'RUNNING', editable: false,
+          revision: 'sha256:nested', editable_reason: 'run is RUNNING', editable_fields: [],
+          runtime_settings: { http }, effective_settings: { http },
+        })
+      }
+      if (url.includes('/dsl/config-defaults')) return jsonResponse({ config: {} })
+      return jsonResponse({})
+    })
+    await act(async () => {
+      root.render(<GroupRuntimeSettingsDialog testId="running-http" groupName="Buyers" onClose={() => {}} onSaved={() => {}} />)
+    })
+    await flush()
+    const rows = Array.from(document.querySelectorAll('.group-run-settings-summary-row'))
+    const httpRow = rows.find(row => row.querySelector('td')?.textContent === 'HTTP transport')
+    const value = httpRow?.querySelector('.group-run-settings-value')?.textContent ?? ''
+    expect(value).not.toBe('')
+    expect(value).not.toContain('{"')
+    expect(value).not.toContain('[object Object]')
   })
 
   it('renders the read-only summary with layer sources once a run has started', async () => {

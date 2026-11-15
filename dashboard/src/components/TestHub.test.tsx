@@ -2598,6 +2598,8 @@ describe('TestHub', () => {
     await clickRunSettingsTab('Runtime settings')
     const scope = findControlByLabel<HTMLSelectElement>(container, 'Runtime scope', 'select')!
     await act(async () => setSelectValue(scope, '0'))
+    // A group without its own row reads as inheriting everything.
+    expect(scope.options[1]?.textContent).toMatch(/ — inherits all$/)
 
     // The runtime editor groups overrides into sub-tabs; drive each one.
     await clickRunSettingsTab('Run Logic')
@@ -2610,6 +2612,7 @@ describe('TestHub', () => {
       setInputValue(iterationsInput, '3')
       setSelectValue(autoTransactionsSelect, 'per_iteration')
     })
+    expect(findControlByLabel<HTMLSelectElement>(container, 'Runtime scope', 'select')?.options[1]?.textContent).toMatch(/ — 2 overrides$/)
 
     await clickRunSettingsTab('Iteration Pacing')
     const pacingSelect = findControlByLabel<HTMLSelectElement>(container, 'Pacing mode', 'select')

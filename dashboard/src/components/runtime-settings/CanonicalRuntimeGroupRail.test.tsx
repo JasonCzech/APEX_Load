@@ -1,10 +1,11 @@
 // @vitest-environment jsdom
 
-import { act } from 'react'
+import { act, useRef } from 'react'
 import { createRoot, type Root } from 'react-dom/client'
 import { afterEach, beforeEach, describe, expect, it, vi } from 'vitest'
 
 import { CanonicalRuntimeGroupRail } from './CanonicalRuntimeGroupRail'
+import { useModalDialog } from '../../hooks/useModalDialog'
 import * as groupSearch from './canonicalRuntimeGroupSearch'
 
 vi.mock('./canonicalRuntimeGroupSearch', async importOriginal => {
@@ -65,6 +66,34 @@ describe('CanonicalRuntimeGroupRail', () => {
     expect(pills()).toEqual(['think_time'])
     // Numbers stay with their group while the search filters the rail.
     expect(container.querySelector('.runtime-canonical-group-index')?.textContent).toBe('3.')
+  })
+
+  it('never submits a host form when Enter is pressed in the search box', () => {
+    const onSubmit = vi.fn((event: { preventDefault: () => void }) => event.preventDefault())
+    act(() => root.render(<form onSubmit={onSubmit}><CanonicalRuntimeGroupRail mode="scenario" protocol="http" currentGroupId="target_identity" onSelectGroup={() => {}} /><button type="submit">Create</button></form>))
+    typeSearch('think')
+    const search = container.querySelector<HTMLInputElement>('[data-testid="runtime-settings-canonical-group-search"]')!
+    const enter = new KeyboardEvent('keydown', { key: 'Enter', bubbles: true, cancelable: true })
+    act(() => { search.dispatchEvent(enter) })
+    expect(enter.defaultPrevented).toBe(true)
+  })
+
+  it('clears a non-empty search on Escape before Escape closes the host dialog', () => {
+    const onClose = vi.fn()
+    function Host() {
+      const dialogRef = useRef<HTMLDivElement>(null)
+      useModalDialog({ dialogRef, onClose })
+      return <div ref={dialogRef} role="dialog"><CanonicalRuntimeGroupRail mode="scenario" protocol="http" currentGroupId="target_identity" onSelectGroup={() => {}} /></div>
+    }
+    act(() => root.render(<Host />))
+    typeSearch('think')
+    const search = container.querySelector<HTMLInputElement>('[data-testid="runtime-settings-canonical-group-search"]')!
+    act(() => { search.dispatchEvent(new KeyboardEvent('keydown', { key: 'Escape', bubbles: true, cancelable: true })) })
+    expect(search.value).toBe('')
+    expect(pills()).toHaveLength(7)
+    expect(onClose).not.toHaveBeenCalled()
+    act(() => { search.dispatchEvent(new KeyboardEvent('keydown', { key: 'Escape', bubbles: true, cancelable: true })) })
+    expect(onClose).toHaveBeenCalledTimes(1)
   })
 
   it('shows the host badge, the mode legend and the mount layer labels', () => {

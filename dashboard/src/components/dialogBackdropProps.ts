@@ -1,4 +1,10 @@
-import type { MouseEvent } from 'react'
+import type { MouseEvent, PointerEvent } from 'react'
+
+// Backdrops whose last pointer press started inside the dialog. A press that
+// starts in a field and is released over the backdrop (a drag out of a text
+// selection) dispatches its click to the backdrop, their common ancestor;
+// that click is not a request to dismiss.
+const pressedInside = new WeakSet<EventTarget>()
 
 /**
  * Click-outside dismissal for a modal overlay. The backdrop is presentation
@@ -9,8 +15,14 @@ import type { MouseEvent } from 'react'
 export function dialogBackdropProps(onDismiss: () => void) {
   return {
     role: 'presentation' as const,
+    onPointerDown(event: PointerEvent<HTMLDivElement>) {
+      if (event.target === event.currentTarget) pressedInside.delete(event.currentTarget)
+      else pressedInside.add(event.currentTarget)
+    },
     onClick(event: MouseEvent<HTMLDivElement>) {
-      if (event.target === event.currentTarget) onDismiss()
+      const startedInside = pressedInside.has(event.currentTarget)
+      pressedInside.delete(event.currentTarget)
+      if (event.target === event.currentTarget && !startedInside) onDismiss()
     },
   }
 }

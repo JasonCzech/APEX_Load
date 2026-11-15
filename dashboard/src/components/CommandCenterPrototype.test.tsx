@@ -3552,7 +3552,9 @@ describe('CommandCenterPrototype', () => {
     )
     // A running run is read-only: the reason banner shows and there is no save action.
     expect(dialog.textContent).toContain('Read-only')
-    expect(dialog.textContent).toContain('fixed_delay')
+    // The read-only summary prints values in the editor's words, not raw enum or JSON text.
+    expect(dialog.textContent).toContain('Pacing mode: Fixed delay')
+    expect(dialog.textContent).not.toContain('fixed_delay')
     expect(Array.from(dialog.querySelectorAll('button')).some(button => button.textContent?.includes('Save to run'))).toBe(false)
   })
 

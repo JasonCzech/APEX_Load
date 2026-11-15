@@ -2734,6 +2734,80 @@ describe('NewTestPage', () => {
       expect(editor.querySelector('[data-testid="pacing-quota-editor"]')).not.toBeNull()
     })
 
+    it('asks before Escape or the backdrop drop a full-editor edit, and applies it when the page is saved', async () => {
+      scenarioWith({ http: { request_timeout_ms: 5000 }, log: { level: 'extended' }, override_fields: ['http.request_timeout_ms', 'log.level'] })
+      const confirm = vi.spyOn(window, 'confirm').mockReturnValue(false)
+      const modal = await openGroupDialog()
+      const openEditor = async () => {
+        await act(async () => { (modal.querySelector('[data-testid="run-group-open-full-runtime"]') as HTMLButtonElement).click() })
+        await flushPromises()
+        return document.querySelector('[data-testid="run-group-runtime-editor"]') as HTMLElement
+      }
+      const pressEscape = async () => {
+        await act(async () => { document.dispatchEvent(new KeyboardEvent('keydown', { key: 'Escape', bubbles: true, cancelable: true })) })
+        await flushPromises()
+      }
+      let editor = await openEditor()
+      expect(editor.textContent).toContain('Apply keeps these overrides for this run. Nothing is saved until you queue or start the run.')
+      // An untouched editor closes at once.
+      await pressEscape()
+      expect(confirm).not.toHaveBeenCalled()
+      expect(document.querySelector('[data-testid="run-group-runtime-editor"]')).toBeNull()
+
+      editor = await openEditor()
+      await act(async () => { (editor.querySelector('button[aria-label="Clear HTTP transport override"]') as HTMLButtonElement).click() })
+      await pressEscape()
+      await act(async () => { (editor.parentElement as HTMLElement).click() })
+      await flushPromises()
+      expect(confirm).toHaveBeenCalledTimes(2)
+      expect(document.querySelector('[data-testid="run-group-runtime-editor"]')).not.toBeNull()
+      expect(editor.querySelector('button[aria-label="Clear HTTP transport override"]')).toBeNull()
+      confirm.mockRestore()
+    })
+
+    it('reads the script again after a failed read and says the editor shows run and engine defaults meanwhile', async () => {
+      scenarioWith(undefined)
+      let offline = true
+      apiMock.getScript.mockImplementation(async () => {
+        if (offline) throw new Error('offline')
+        return { id: 'script-1', script: { config: { log: { level: 'extended' } } } }
+      })
+      const modal = await openGroupDialog()
+      await act(async () => { (modal.querySelector('[data-testid="run-group-open-full-runtime"]') as HTMLButtonElement).click() })
+      await flushPromises()
+      const editor = document.querySelector('[data-testid="run-group-runtime-editor"]') as HTMLElement
+      expect(editor.querySelector('[data-testid="run-group-runtime-script-failed"]')?.textContent).toContain('inherited values show the run and engine defaults')
+      offline = false
+      const reads = apiMock.getScript.mock.calls.length
+      const retry = Array.from(editor.querySelectorAll('button')).find(button => button.textContent === 'Retry') as HTMLButtonElement
+      await act(async () => { retry.click() })
+      await flushPromises()
+      expect(apiMock.getScript.mock.calls.length).toBe(reads + 1)
+      expect(editor.querySelector('[data-testid="run-group-runtime-script-failed"]')).toBeNull()
+    })
+
+    it('reads a script again when its group is reopened after a failed read', async () => {
+      scenarioWith(undefined)
+      let offline = true
+      apiMock.getScript.mockImplementation(async () => {
+        if (offline) throw new Error('offline')
+        return { id: 'script-1', script: { config: { log: { level: 'extended' } } } }
+      })
+      let modal = await openGroupDialog()
+      expect(selectedText(findControlByLabel<HTMLSelectElement>(modal, 'Log level', 'select'))).not.toBe('Inherit (Extended)')
+      offline = false
+      const reads = apiMock.getScript.mock.calls.length
+      const close = Array.from(modal.querySelectorAll('button')).find(button => button.textContent === 'Close')
+      await act(async () => { close?.dispatchEvent(new MouseEvent('click', { bubbles: true })) })
+      await flushPromises()
+      const row = Array.from(container.querySelectorAll('.new-test-script-row')).find(element => element.textContent?.includes('Checkout'))
+      await act(async () => { row?.dispatchEvent(new MouseEvent('click', { bubbles: true })) })
+      await flushPromises()
+      modal = document.querySelector('.run-group-modal') as HTMLElement
+      expect(apiMock.getScript.mock.calls.length).toBeGreaterThan(reads)
+      expect(selectedText(findControlByLabel<HTMLSelectElement>(modal, 'Log level', 'select'))).toBe('Inherit (Extended)')
+    })
+
     it('keeps a stored v1 Kafka override when the full editor clears a sibling override', async () => {
       scenarioWith({ kafka: { client_id: 'orders' }, http: { request_timeout_ms: 5000 } })
       const modal = await openGroupDialog()

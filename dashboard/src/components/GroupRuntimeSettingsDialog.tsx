@@ -11,7 +11,6 @@ import type { TestGroupRuntimeSettingsUpdateResult, TestGroupRuntimeSettingsView
 import type { PartialRuntimeSettingsOverride, RuntimeSettingsOverride, ScenarioRuntimeSettingsDraft } from '../types/runtimeSettings'
 import type { ScriptConfig } from '../types/scripts'
 import RuntimeSettingsGroupEditor from './RuntimeSettingsGroupEditor'
-import { buildRuntimeSettingsDraft } from './scenarioDraftUtils'
 import { buildRuntimeSettingsPayload } from './scenarioPayloadUtils'
 import {
   isFieldOverridden,
@@ -30,7 +29,10 @@ import {
   COMMAND_CENTER_PATCH_FIELD_KEYS,
   EDITABLE_RUNTIME_FIELD_KEYS,
   effectiveRuntimeFieldValue,
+  reapplyRuntimeEdits,
 } from './groupRuntimeSettingsModel'
+import { buildRuntimeSettingsDraft, sameRuntimeOverrideRow } from './scenarioDraftUtils'
+import { discardGuardedClose } from './runtime-settings/discardGuardedClose'
 import { normalizeRuntimeProtocol } from './runtime-settings/canonicalRuntimeTaxonomy'
 import { formatScriptProtocolLabel } from './scriptEditorRuntimeSettingsModel'
 import { PROTOCOL_OVERRIDE_TAB_LABELS } from './runtime-settings/protocolOverrideFieldSpecs'
@@ -369,6 +371,8 @@ interface ImportedRuntimeSource {
   truncated?: boolean
 }
 
+const CONFLICT_MESSAGE = 'Runtime settings changed in another session. Reload settings to load the latest version; your edits are kept.'
+
 const IMPORTED_SOURCE_ROW_CAP = 30
 const IMPORTED_SOURCE_SECTION_CAP = 12
 
@@ -388,10 +392,16 @@ export default function GroupRuntimeSettingsDialog({ testId, groupName, onClose,
   const [status, setStatus] = useState('')
   const [conflict, setConflict] = useState(false)
 
-  const requestClose = useCallback(() => {
+  // An edit not saved to the run yet, against the row the dialog loaded.
+  const isDirty = () => Boolean(view?.editable && draft && !sameRuntimeOverrideRow(
+    buildRuntimeSettingsPayload(draft),
+    buildRuntimeSettingsPayload(buildRuntimeSettingsDraft(view.runtime_settings)),
+  ))
+  const guardedClose = discardGuardedClose(isDirty, onClose, 'Discard the runtime settings changes you have not saved to this run?')
+  const requestClose = () => {
     if (saving) return
-    onClose()
-  }, [onClose, saving])
+    guardedClose()
+  }
 
   useModalDialog({
     dialogRef,
@@ -416,7 +426,7 @@ export default function GroupRuntimeSettingsDialog({ testId, groupName, onClose,
         if (preserveDraft) {
           if (draftRevisionRef.current && loaded.revision !== draftRevisionRef.current) {
             setConflict(true)
-            setError('Runtime settings changed in another session. Reload settings and re-apply your edits.')
+            setError(CONFLICT_MESSAGE)
           }
           // Refresh only lifecycle fields. In particular, never adopt a newer
           // revision while retaining the old draft: doing so would let a retry
@@ -522,7 +532,7 @@ export default function GroupRuntimeSettingsDialog({ testId, groupName, onClose,
       .catch((saveError: unknown) => {
         if (saveError instanceof ApiError && saveError.status === 409) {
           setConflict(true)
-          setError('Runtime settings changed in another session. Reload settings and re-apply your edits.')
+          setError(CONFLICT_MESSAGE)
           return
         }
         setError(getErrorMessage(saveError, 'Unable to save runtime settings'))
@@ -532,6 +542,20 @@ export default function GroupRuntimeSettingsDialog({ testId, groupName, onClose,
       })
       .finally(() => setSaving(false))
   }, [api, draft, loadView, onSaved, testId, view])
+
+  // After a conflict: load the latest row and carry the user's edits onto it,
+  // path by path, so Save writes them against the new revision.
+  const reloadKeepingEdits = () => {
+    const baseline = view ? buildRuntimeSettingsDraft(view.runtime_settings) : undefined
+    const edited = draft
+    void loadView().then(loaded => {
+      if (!loaded?.editable || !edited) return
+      const { draft: next, paths } = reapplyRuntimeEdits(baseline, edited, buildRuntimeSettingsDraft(loaded.runtime_settings))
+      if (paths.length === 0) return
+      setDraft(next ?? buildRuntimeSettingsDraft(undefined))
+      setStatus(`Loaded the latest settings and kept your edits to ${paths.map(path => editorRuntimeFieldLabel(path)).join(', ')}. Review them and save again.`)
+    })
+  }
 
   const editable = Boolean(view?.editable)
   // The view carries the compiled settings whenever the run still has its compiled
@@ -637,7 +661,7 @@ export default function GroupRuntimeSettingsDialog({ testId, groupName, onClose,
           </span>
           <div className="action-parameter-editor-actions group-run-settings-actions">
             {conflict && (
-              <button type="button" className="btn" onClick={() => { void loadView() }} disabled={saving}>
+              <button type="button" className="btn" onClick={reloadKeepingEdits} disabled={saving}>
                 Reload settings
               </button>
             )}

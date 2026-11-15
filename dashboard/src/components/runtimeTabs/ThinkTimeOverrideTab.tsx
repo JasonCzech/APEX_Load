@@ -191,7 +191,7 @@ export default function ThinkTimeOverrideTab({ ctx, effective, inherited, draftS
             checked={Boolean(effectiveThink.ignore)}
             onChange={event => patchThinkTime({ ignore: event.target.checked })}
           />
-          <div><strong>Ignore think time</strong><span>Bypass scripted think times for this group.</span></div>
+          <div><strong>Ignore think time</strong><span>Bypass scripted think times.</span></div>
         </label>
       </div>
       {children}

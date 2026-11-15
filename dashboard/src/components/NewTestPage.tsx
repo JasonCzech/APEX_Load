@@ -124,6 +124,7 @@ import { useHasTopbarContributionProvider, useTopbarContribution } from '../hook
 import { useNavigationGuard, useNavigationGuardRunner, type NavigationGuard } from '../hooks/NavigationGuardProvider'
 import { useModalDialog } from '../hooks/useModalDialog'
 import { dialogBackdropProps } from './dialogBackdropProps'
+import { discardGuardedClose } from './runtime-settings/discardGuardedClose'
 import { effectiveGroupVUsers, maxVUsersForRole, validateAggregateVUserDemand, validateGroupExecutionEnvelope } from './observerGroupModel'
 import { trafficProfileMappingForGroup, trafficProfilePeak } from './trafficProfilePreviewModel'
 import { effectiveRuntimeSection, isPartialRuntimeDraft, partialRuntimeOverrideFromDraft, runtimeRowCoversPath, upgradeRuntimeDraftToPartial } from './runtimeSettingsModel'
@@ -274,41 +275,69 @@ function groupTextInheritLabel(field: GroupInheritableTextField, inherited: stri
  * layer and the group's script config. Every edit is a partial path written through the runtime
  * settings model; Apply hands back the group's complete row, or nothing when it is unchanged.
  */
-function RunGroupRuntimeEditorDialog({ label, protocol, groupRow, runLevelRow, scriptConfig, scriptActions, engineDefaults, draftScope, onApply, onClose }: {
+function RunGroupRuntimeEditorDialog({ label, protocol, groupRow, runLevelRow, scriptConfig, scriptConfigState = 'loaded', onRetryScriptConfig, scriptActions, engineDefaults, draftScope, onApply, onPendingChange, onClose }: {
   label: string
   protocol?: string
   groupRow?: RuntimeSettingsOverride
   runLevelRow?: RuntimeSettingsOverride
   scriptConfig?: ScriptConfig
+  /** Whether the group's script config is still loading or could not be read. */
+  scriptConfigState?: 'loading' | 'failed' | 'loaded'
+  onRetryScriptConfig?: () => void
   /** Undefined while unknown: the editor then offers the LLM quota fields. */
   scriptActions?: ScriptActionDefinition[]
   engineDefaults?: ScriptConfig
   draftScope: string
   onApply: (row: RuntimeSettingsOverride) => void
+  /** The row Apply would hand back while the draft differs from the group's row, else undefined. */
+  onPendingChange?: (row: RuntimeSettingsOverride | undefined) => void
   onClose: () => void
 }) {
   const dialogRef = useRef<HTMLDivElement>(null)
   const [draft, setDraft] = useState<ScenarioRuntimeSettingsDraft | undefined>(() => (groupRow ? buildRuntimeSettingsDraft(groupRow) : undefined))
   const [touched, setTouched] = useState(false)
-  useModalDialog({ dialogRef, onClose })
-  const apply = () => {
-    if (!touched) { onClose(); return }
+  /** The row Apply hands back, or undefined when nothing changed. */
+  const pendingRow = (): RuntimeSettingsOverride | undefined => {
+    if (!touched) return undefined
     const payload = draft ? buildRuntimeSettingsPayload(draft) : undefined
     // An undone edit (in any path order, or a v1 row re-expressed as paths) is no change.
-    if (sameRuntimeOverrideRow(payload, groupRow)) { onClose(); return }
+    if (sameRuntimeOverrideRow(payload, groupRow)) return undefined
     // The model writes partial rows; a reset of everything leaves an explicit empty partial row.
     const row = draft && isPartialRuntimeDraft(draft)
       ? partialRuntimeOverrideFromDraft(draft)
       : partialRuntimeOverrideFromDraft(upgradeRuntimeDraftToPartial(draft))
-    onApply((row ?? { override_fields: [] }) as RuntimeSettingsOverride)
+    return (row ?? { override_fields: [] }) as RuntimeSettingsOverride
+  }
+  const pending = pendingRow()
+  const pendingKey = pending ? JSON.stringify(pending) : ''
+  const onPendingChangeRef = useRef(onPendingChange)
+  onPendingChangeRef.current = onPendingChange
+  // The page's leave guard sees an unapplied edit here, and can apply it on save.
+  useEffect(() => {
+    onPendingChangeRef.current?.(pendingKey ? JSON.parse(pendingKey) as RuntimeSettingsOverride : undefined)
+  }, [pendingKey])
+  useEffect(() => () => onPendingChangeRef.current?.(undefined), [])
+  const requestClose = discardGuardedClose(() => pendingRow() !== undefined, onClose)
+  useModalDialog({ dialogRef, onClose: requestClose })
+  const apply = () => {
+    const row = pendingRow()
+    if (!row) { onClose(); return }
+    onApply(row)
   }
   return (
-    <DialogLayer><div className="modal-overlay" {...dialogBackdropProps(onClose)}>
+    <DialogLayer><div className="modal-overlay" {...dialogBackdropProps(requestClose)}>
       <div ref={dialogRef} className="modal modal-wide run-group-runtime-editor-modal" role="dialog" aria-modal="true" aria-labelledby="new-test-run-group-runtime-title" data-testid="run-group-runtime-editor">
         <div className="modal-header">
           <h3 id="new-test-run-group-runtime-title">All runtime settings · {label}</h3>
-          <button type="button" className="btn btn-secondary btn-sm" onClick={onClose}>Close</button>
+          <button type="button" className="btn btn-secondary btn-sm" onClick={requestClose}>Close</button>
         </div>
+        {scriptConfigState === 'loading' && <p className="new-test-inline-note" role="status" data-testid="run-group-runtime-script-loading">Loading the script's runtime settings…</p>}
+        {scriptConfigState === 'failed' && (
+          <p className="new-test-inline-note" role="alert" data-testid="run-group-runtime-script-failed">
+            The script's own runtime settings could not be loaded, so inherited values show the run and engine defaults.
+            {onRetryScriptConfig && <> <button type="button" className="btn btn-secondary btn-sm" onClick={onRetryScriptConfig}>Retry</button></>}
+          </p>
+        )}
         <div className="new-test-default-editor">
           <RuntimeSettingsGroupEditor
             draftScope={draftScope}
@@ -325,8 +354,9 @@ function RunGroupRuntimeEditorDialog({ label, protocol, groupRow, runLevelRow, s
             onChange={(_, next) => { setTouched(true); setDraft(next) }}
             onApplyToGroups={() => {}}
           />
+          <p className="new-test-inline-note" data-testid="runtime-dialog-staging-note">Apply keeps these overrides for this run. Nothing is saved until you queue or start the run.</p>
           <div className="modal-actions">
-            <button type="button" className="btn btn-secondary" onClick={onClose}>Cancel</button>
+            <button type="button" className="btn btn-secondary" onClick={requestClose}>Cancel</button>
             <button type="button" className="btn btn-primary" onClick={apply}>Apply for this run</button>
           </div>
         </div>
@@ -907,6 +937,11 @@ export default function NewTestPage({ activeApplication: workspaceApplication, a
   // Script configs (null: could not be read) and engine defaults, so the group dialog names the
   // value an inherit option really runs with.
   const [groupScriptConfigs, setGroupScriptConfigs] = useState<Record<string, ScriptConfig | null>>({})
+  // Scripts whose read failed. A failure is not cached as a config: the next
+  // open of the group (or Retry in the full editor) reads the script again.
+  const [groupScriptReadFailed, setGroupScriptReadFailed] = useState<Record<string, number>>({})
+  // The row the open full runtime editor would apply, so leaving the page asks first.
+  const [fullRuntimePendingRow, setFullRuntimePendingRow] = useState<RuntimeSettingsOverride | undefined>()
   // The same scripts' init, actions and teardown (absent: unknown), which gate the LLM quota editor.
   const [groupScriptActions, setGroupScriptActions] = useState<Record<string, ScriptActionDefinition[]>>({})
   const [runtimeEngineDefaults, setRuntimeEngineDefaults] = useState<ScriptConfig | undefined>()
@@ -1395,11 +1430,16 @@ export default function NewTestPage({ activeApplication: workspaceApplication, a
     if (!editingGroupKey) setGroupRuntimeEditorOpen(false)
   }, [editingGroupKey])
   // The script behind the group being edited, read once per script for the inherit labels and the
-  // full runtime settings editor; a failed read leaves the inherit labels on the run defaults.
+  // full runtime settings editor; a failed read leaves the inherit labels on the run defaults
+  // until the group is opened again or the full editor's Retry reads it again.
   const editingGroupScriptId = editingGroup?.script_id
+  const editingGroupScriptFailed = editingGroupScriptId ? hasOwnKey(groupScriptReadFailed, editingGroupScriptId) : false
+  useEffect(() => {
+    if (!editingGroupKey) setGroupScriptReadFailed(current => (Object.keys(current).length > 0 ? {} : current))
+  }, [editingGroupKey])
   useEffect(() => {
     const scriptId = editingGroupScriptId
-    if (!scriptId || hasOwnKey(groupScriptConfigs, scriptId) || typeof api.getScript !== 'function') return undefined
+    if (!scriptId || editingGroupScriptFailed || hasOwnKey(groupScriptConfigs, scriptId) || typeof api.getScript !== 'function') return undefined
     let cancelled = false
     void Promise.resolve(api.getScript(scriptId))
       .then(full => {
@@ -1411,9 +1451,9 @@ export default function NewTestPage({ activeApplication: workspaceApplication, a
         }
         setGroupScriptConfigs(current => ({ ...current, [scriptId]: definition?.config ?? null }))
       })
-      .catch(() => { if (!cancelled) setGroupScriptConfigs(current => ({ ...current, [scriptId]: null })) })
+      .catch(() => { if (!cancelled) setGroupScriptReadFailed(current => ({ ...current, [scriptId]: Date.now() })) })
     return () => { cancelled = true }
-  }, [api, editingGroupScriptId, groupScriptConfigs])
+  }, [api, editingGroupScriptFailed, editingGroupScriptId, groupScriptConfigs])
   useEffect(() => {
     if (!editingGroupKey || runtimeEngineDefaults || typeof api.getConfigDefaults !== 'function') return undefined
     let cancelled = false
@@ -2264,7 +2304,8 @@ export default function NewTestPage({ activeApplication: workspaceApplication, a
   // not ask about unsaved changes.
   const releaseDirty = releaseChosenRef.current && releaseId !== defaultReleaseId
   const pendingDefaultDirty = Boolean(editingDefaultKey && hasDefaultEditChanges)
-  const pendingGroupDirty = Boolean(editingGroupKey && hasGroupEditChanges)
+  const pendingFullRuntimeDirty = Boolean(editingGroupKey && groupRuntimeEditorOpen && fullRuntimePendingRow)
+  const pendingGroupDirty = Boolean(editingGroupKey && hasGroupEditChanges) || pendingFullRuntimeDirty
   const newTestDirty = Boolean(
     runNameDirty
     || releaseDirty
@@ -2902,6 +2943,11 @@ export default function NewTestPage({ activeApplication: workspaceApplication, a
 
   savePendingRunEditorsRef.current = () => {
     if (editingDefaultKey && hasDefaultEditChanges && !saveRunDefaultOverride()) return false
+    // The full editor only opens over a clean group dialog, so its row is the group's only pending edit.
+    if (pendingFullRuntimeDirty && fullRuntimePendingRow) {
+      applyFullGroupRuntime(fullRuntimePendingRow)
+      return true
+    }
     if (editingGroupKey && hasGroupEditChanges && !saveGroupOverride()) return false
     return true
   }
@@ -4581,10 +4627,19 @@ export default function NewTestPage({ activeApplication: workspaceApplication, a
           groupRow={mergeRuntimeSettingsForRun(editingGroup.runtime_settings, groupRunOverrides[editingGroupKey]?.runtime_settings)}
           runLevelRow={runLevelRuntimeSettings(scenario, runDefaultOverrides)}
           scriptConfig={groupScriptConfigs[editingGroup.script_id] ?? undefined}
+          scriptConfigState={!editingGroup.script_id || typeof api.getScript !== 'function' || hasOwnKey(groupScriptConfigs, editingGroup.script_id)
+            ? 'loaded'
+            : editingGroupScriptFailed ? 'failed' : 'loading'}
+          onRetryScriptConfig={() => setGroupScriptReadFailed(current => {
+            const next = { ...current }
+            delete next[editingGroup.script_id]
+            return next
+          })}
           scriptActions={groupScriptActions[editingGroup.script_id]}
           engineDefaults={runtimeEngineDefaults}
           draftScope={`${activeProjectID}:${scenarioId}:${editingGroupKey}:full-runtime`}
           onApply={applyFullGroupRuntime}
+          onPendingChange={setFullRuntimePendingRow}
           onClose={() => setGroupRuntimeEditorOpen(false)}
         />
       )}
