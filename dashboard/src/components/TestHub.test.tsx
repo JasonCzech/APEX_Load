@@ -2602,7 +2602,7 @@ describe('TestHub', () => {
     expect(scope.options[1]?.textContent).toMatch(/ — inherits all$/)
 
     // The runtime editor groups overrides into sub-tabs; drive each one.
-    await clickRunSettingsTab('Run Logic')
+    await clickRunSettingsTab('Run logic')
     const iterationsInput = findControlByLabel<HTMLInputElement>(container, 'Iterations per VUser', 'input')
     const autoTransactionsSelect = findControlByLabel<HTMLSelectElement>(container, 'Automatic transaction wrapping', 'select')
     expect(iterationsInput).toBeTruthy()
@@ -2614,17 +2614,17 @@ describe('TestHub', () => {
     })
     expect(findControlByLabel<HTMLSelectElement>(container, 'Runtime scope', 'select')?.options[1]?.textContent).toMatch(/ — 2 overrides$/)
 
-    await clickRunSettingsTab('Iteration Pacing')
+    await clickRunSettingsTab('Iteration pacing')
     const pacingSelect = findControlByLabel<HTMLSelectElement>(container, 'Pacing mode', 'select')
     expect(pacingSelect).toBeTruthy()
     if (!pacingSelect) return
     await act(async () => { setSelectValue(pacingSelect, 'fixed_delay') })
-    const pacingDelayInput = findControlByLabel<HTMLInputElement>(container, 'Post-iteration delay (seconds)', 'input')
+    const pacingDelayInput = findControlByLabel<HTMLInputElement>(container, 'Post-iteration delay (ms)', 'input')
     expect(pacingDelayInput).toBeTruthy()
     if (!pacingDelayInput) return
-    await act(async () => { setInputValue(pacingDelayInput, '0.75') })
+    await act(async () => { setInputValue(pacingDelayInput, '750') })
 
-    await clickRunSettingsTab('Think Time')
+    await clickRunSettingsTab('Think time')
     const distributionSelect = findControlByLabel<HTMLSelectElement>(container, 'Think time mode', 'select')
     const meanInput = findControlByLabel<HTMLInputElement>(container, 'Mean delay (ms)', 'input')
     expect(distributionSelect).toBeTruthy()
@@ -2635,7 +2635,7 @@ describe('TestHub', () => {
       setInputValue(meanInput, '250')
     })
 
-    await clickRunSettingsTab('Error Handling')
+    await clickRunSettingsTab('Error handling')
     const logLevelSelect = findControlByLabel<HTMLSelectElement>(container, 'VUser log level', 'select')
     expect(logLevelSelect).toBeTruthy()
     if (!logLevelSelect) return
@@ -3007,7 +3007,7 @@ describe('TestHub', () => {
     await clickRunSettingsTab('Runtime settings')
     const scope = findControlByLabel<HTMLSelectElement>(container, 'Runtime scope', 'select')!
     await act(async () => setSelectValue(scope, '0'))
-    await clickRunSettingsTab('Run Logic')
+    await clickRunSettingsTab('Run logic')
 
     const iterationsInput = findControlByLabel<HTMLInputElement>(container, 'Iterations per VUser', 'input')
     expect(iterationsInput?.value).toBe('7')
@@ -4217,7 +4217,7 @@ describe('TestHub', () => {
       setSelectValue(touchSelect, 'true')
     })
 
-    await clickRunSettingsTab('Session & Cache')
+    await clickRunSettingsTab('Session & cache')
     const headlessSelect = selectNamed('Run browser headless')
     expect(headlessSelect).toBeTruthy()
     if (!headlessSelect) return

@@ -84,7 +84,7 @@ export function JavaEnvSettingsFields({
   return (
     <div className="java-env-settings-fields">
       {showBehavior && <div className="settings-sub-group">
-        <h5>Virtual Machine</h5>
+        <h5>Virtual machine</h5>
         <div className="runtime-checkbox-list" role="radiogroup" aria-label="Java VM selection">
           <label className="checkbox-label">
             <input
@@ -107,9 +107,9 @@ export function JavaEnvSettingsFields({
         </div>
         <div className="form-grid">
           <label className="full-width">
-            <span>JDK Home</span>
+            <span>JDK home</span>
             <input
-              aria-label="JDK Home"
+              aria-label="JDK home"
               value={value.jdk_home || ''}
               disabled={selection !== 'specified'}
               onChange={event => patch({ jdk_home: event.target.value })}
@@ -122,7 +122,7 @@ export function JavaEnvSettingsFields({
         </div>
 
         <div className="settings-field-block">
-          <span className="settings-field-label">Additional VM Parameters</span>
+          <span className="settings-field-label">Additional VM parameters</span>
           {/* Listing every candidate beats a single-select picker here: a
               LoadRunner script routinely imports a dozen tokens, and the user
               needs to compare them before deciding which to carry over. */}
@@ -151,7 +151,7 @@ export function JavaEnvSettingsFields({
             </div>
           )}
           <ExactStringListRows
-            ariaLabel="Additional VM Parameters"
+            ariaLabel="Additional VM parameters"
             values={vmParameters}
             placeholder="-Xmx512m"
             addLabel="Add VM parameter"
@@ -183,14 +183,14 @@ export function JavaEnvSettingsFields({
       </div>}
 
       {showBehavior && <div className="settings-sub-group">
-        <h5>Class Loading</h5>
+        <h5>Class loading</h5>
         <label className="checkbox-label">
           <input
             type="checkbox"
             checked={value.dedicated_class_loader ?? false}
             onChange={event => patch({ dedicated_class_loader: event.target.checked })}
           />
-          <span>Load each Vuser using a dedicated class loader</span>
+          <span>Load each VUser using a dedicated class loader</span>
         </label>
         {dedicatedClassLoaderNote && <div className="cell-muted">{dedicatedClassLoaderNote}</div>}
       </div>}
@@ -288,7 +288,7 @@ export function JavaEnvSettingsFields({
       {showBehavior && <div className="settings-sub-group">
         <h5>Classpath</h5>
         <ExactStringListRows
-          ariaLabel="Java Vuser classpath"
+          ariaLabel="Java VUser classpath"
           values={value.classpath}
           placeholder="/opt/apexload/java-vuser/lib/application.jar"
           addLabel="Add classpath entry"

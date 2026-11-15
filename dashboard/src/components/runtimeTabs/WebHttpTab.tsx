@@ -7,6 +7,7 @@ import {
 import NetworkProfileRows from './NetworkProfileRows'
 import { networkSimulationModeChosen, withImpliedNetworkSimulationMode } from './networkProfileModel'
 import { formatKeyValues, formatList, inheritLabel, inheritedPlaceholder as inh, parseKeyValues, parseList } from '../runtimeFieldParsers'
+import { DurationHint } from '../MillisecondsInput'
 
 // The options of each Web/HTTP select, so an inheriting option names the inherited value by its label.
 const DOWNLOAD_FILTER_MODE_OPTIONS = [
@@ -296,8 +297,8 @@ export default function WebHttpTab({ web, inheritedWeb, setWeb, overridden, rese
           </select>
         </label>
         <label><span>Bandwidth (kbps)</span><input className="settings-input" type="number" min={0} value={web?.network_simulation?.bandwidth_kbps ?? ''} onChange={event => patchWeb({ network_simulation: withImpliedNetworkSimulationMode({ ...web?.network_simulation, bandwidth_kbps: event.target.value === '' ? undefined : Number(event.target.value) }, web?.network_simulation, modeChosen) })} placeholder={inh(inheritedWeb?.network_simulation?.bandwidth_kbps)} /></label>
-        <label><span>Latency (ms)</span><input className="settings-input" type="number" min={0} value={web?.network_simulation?.latency_ms ?? ''} onChange={event => patchWeb({ network_simulation: withImpliedNetworkSimulationMode({ ...web?.network_simulation, latency_ms: event.target.value === '' ? undefined : Number(event.target.value) }, web?.network_simulation, modeChosen) })} placeholder={inh(inheritedWeb?.network_simulation?.latency_ms)} /></label>
-        <label><span>Jitter (ms)</span><input className="settings-input" type="number" min={0} value={web?.network_simulation?.jitter_ms ?? ''} onChange={event => patchWeb({ network_simulation: { ...web?.network_simulation, jitter_ms: event.target.value === '' ? undefined : Number(event.target.value) } })} placeholder={inh(inheritedWeb?.network_simulation?.jitter_ms)} /></label>
+        <label><span>Latency (ms)</span><input className="settings-input" type="number" min={0} value={web?.network_simulation?.latency_ms ?? ''} onChange={event => patchWeb({ network_simulation: withImpliedNetworkSimulationMode({ ...web?.network_simulation, latency_ms: event.target.value === '' ? undefined : Number(event.target.value) }, web?.network_simulation, modeChosen) })} placeholder={inh(inheritedWeb?.network_simulation?.latency_ms)} /><DurationHint valueMs={web?.network_simulation?.latency_ms} /></label>
+        <label><span>Jitter (ms)</span><input className="settings-input" type="number" min={0} value={web?.network_simulation?.jitter_ms ?? ''} onChange={event => patchWeb({ network_simulation: { ...web?.network_simulation, jitter_ms: event.target.value === '' ? undefined : Number(event.target.value) } })} placeholder={inh(inheritedWeb?.network_simulation?.jitter_ms)} /><DurationHint valueMs={web?.network_simulation?.jitter_ms} /></label>
         <label><span>Packet loss (%)</span><input className="settings-input" type="number" min={0} value={web?.network_simulation?.packet_loss_pct ?? ''} onChange={event => patchWeb({ network_simulation: { ...web?.network_simulation, packet_loss_pct: event.target.value === '' ? undefined : Number(event.target.value) } })} placeholder={inh(inheritedWeb?.network_simulation?.packet_loss_pct)} /></label>
       </div>
 

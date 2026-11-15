@@ -135,13 +135,13 @@ describe('ReportComposer test notes source panel', () => {
     await flushFocus()
 
     expect(onClose).not.toHaveBeenCalled()
-    expect(container.textContent).toContain('Unsaved Changes')
+    expect(container.textContent).toContain('Unsaved changes')
     expect(document.activeElement?.textContent).toContain('Keep editing')
 
     await act(async () => {
       document.dispatchEvent(new KeyboardEvent('keydown', { key: 'Escape', bubbles: true }))
     })
-    expect(container.textContent).not.toContain('Unsaved Changes')
+    expect(container.textContent).not.toContain('Unsaved changes')
     expect(document.activeElement).toBe(closeButton)
 
     await click(closeButton)

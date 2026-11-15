@@ -190,8 +190,8 @@ describe('ScriptRuntimeSettingsView Java Vuser settings', () => {
     })
 
     expect(container.textContent).toContain('Java VUser settings')
-    expect(container.textContent).toContain('Virtual Machine')
-    expect(container.textContent).toContain('Class Loading')
+    expect(container.textContent).toContain('Virtual machine')
+    expect(container.textContent).toContain('Class loading')
     expect(container.textContent).toContain('Performance')
     expect(container.textContent).toContain('Skip automatic parameter evaluation')
     expect(container.textContent).toContain('ordinary classpath')
@@ -200,7 +200,7 @@ describe('ScriptRuntimeSettingsView Java Vuser settings', () => {
     expect(container.textContent).not.toContain('Base URL')
     expect(container.textContent).not.toContain('Runner Command')
 
-    const jdkHome = container.querySelector<HTMLInputElement>('input[aria-label="JDK Home"]')
+    const jdkHome = container.querySelector<HTMLInputElement>('input[aria-label="JDK home"]')
     expect(jdkHome?.disabled).toBe(true)
 
     const specified = container.querySelectorAll<HTMLInputElement>('input[name="script-java-vuser-jdk-selection"]')[1]
@@ -247,7 +247,7 @@ describe('ScriptRuntimeSettingsView Java Vuser settings', () => {
     expect(addVmParam).not.toBeNull()
     act(() => addVmParam!.click())
 
-    const vmRows = container.querySelectorAll<HTMLInputElement>('input[aria-label^="Additional VM Parameters entry"]')
+    const vmRows = container.querySelectorAll<HTMLInputElement>('input[aria-label^="Additional VM parameters entry"]')
     const newRow = vmRows[vmRows.length - 1]
     act(() => setInputValue(newRow, '-Dlabel=hello world'))
     act(() => newRow.dispatchEvent(new FocusEvent('focusout', { bubbles: true })))
@@ -280,7 +280,7 @@ describe('ScriptRuntimeSettingsView Java Vuser settings', () => {
       )
     })
 
-    const removeFirst = container.querySelector<HTMLButtonElement>('button[aria-label="Remove Java Vuser classpath entry 1"]')
+    const removeFirst = container.querySelector<HTMLButtonElement>('button[aria-label="Remove Java VUser classpath entry 1"]')
     expect(removeFirst).not.toBeNull()
     act(() => removeFirst!.click())
     expect(onUpdateField).toHaveBeenCalledWith(
@@ -317,7 +317,7 @@ describe('ScriptRuntimeSettingsView Java Vuser settings', () => {
       input.dispatchEvent(new Event('input', { bubbles: true }))
     }
 
-    const jdkHome = container.querySelector<HTMLInputElement>('input[aria-label="JDK Home"]')
+    const jdkHome = container.querySelector<HTMLInputElement>('input[aria-label="JDK home"]')
     expect(jdkHome?.disabled).toBe(false)
     act(() => setInputValue(jdkHome!, '/opt/jdks/temurin-17'))
     act(() => jdkHome!.dispatchEvent(new FocusEvent('focusout', { bubbles: true })))
@@ -353,12 +353,12 @@ describe('ScriptRuntimeSettingsView Java Vuser settings', () => {
 
     // The runner timeouts are Java VUser transport settings.
     openGroup(container, 'transport_connections')
-    const startup = container.querySelector<HTMLInputElement>('input[aria-label="Java Vuser startup timeout"]')
-    act(() => setInputValue(startup!, '5'))
+    const startup = container.querySelector<HTMLInputElement>('input[aria-label="Java VUser startup timeout"]')
+    act(() => setInputValue(startup!, '5000'))
     expect(onUpdateField).toHaveBeenCalledWith('config.java_vuser.startup_timeout_ms', 5000)
 
-    const action = container.querySelector<HTMLInputElement>('input[aria-label="Java Vuser action timeout"]')
-    act(() => setInputValue(action!, '45'))
+    const action = container.querySelector<HTMLInputElement>('input[aria-label="Java VUser action timeout"]')
+    act(() => setInputValue(action!, '45000'))
     expect(onUpdateField).toHaveBeenCalledWith('config.java_vuser.action_timeout_ms', 45000)
   })
 
@@ -389,7 +389,7 @@ describe('ScriptRuntimeSettingsView Java Vuser settings', () => {
     })
 
     expect(container.textContent).not.toContain('Java VUser settings')
-    expect(container.querySelector('input[aria-label="JDK Home"]')).toBeNull()
+    expect(container.querySelector('input[aria-label="JDK home"]')).toBeNull()
     expect(container.textContent).toContain('Base URL')
   })
 
@@ -586,7 +586,7 @@ describe('ScriptRuntimeSettingsView Java Vuser settings', () => {
     expect(container.querySelector<HTMLInputElement>('[data-runtime-section="pacing"] input[type="number"]')?.value).toBe('12.5')
   })
 
-  it('shows imported fixed-interval pacing in seconds in the summary and editor', () => {
+  it('shows imported fixed-interval pacing in milliseconds with a seconds hint in the summary and editor', () => {
     const script: ScriptDefinition = {
       name: 'Imported HTTP',
       version: '1.0.0',
@@ -612,11 +612,11 @@ describe('ScriptRuntimeSettingsView Java Vuser settings', () => {
       )
     })
 
-    expect(container.textContent).toContain('Fixed interval · 5 seconds')
-    const interval = Array.from(container.querySelectorAll('label'))
-      .find(label => label.textContent?.includes('Interval (s)'))
-      ?.querySelector('input')
-    expect(interval?.value).toBe('5')
+    expect(container.textContent).toContain('Fixed interval · 5000 ms (5 s)')
+    const intervalLabel = Array.from(container.querySelectorAll('label'))
+      .find(label => label.textContent?.includes('Iteration start interval (ms)'))
+    expect(intervalLabel?.querySelector('input')?.value).toBe('5000')
+    expect(intervalLabel?.querySelector('[data-duration-hint]')?.textContent).toBe('5 s')
   })
 
   it('labels legacy full_lifecycle scripts as one-shot instead of promising persistent Java state', () => {
@@ -839,7 +839,7 @@ describe('ScriptRuntimeSettingsView Event Hubs settings', () => {
 
   it('renders the Event Hubs section for an imported capture script', () => {
     renderEventHubs()
-    expect(container.textContent).toContain('Event Hubs Runtime')
+    expect(container.textContent).toContain('Event Hubs runtime')
     openGroup(container, 'protocol_behavior_session')
     expect(container.textContent).toContain('Observer start position')
     openGroup(container, 'target_identity')
@@ -886,7 +886,7 @@ describe('ScriptRuntimeSettingsView Event Hubs settings', () => {
         />,
       )
     })
-    expect(container.textContent).not.toContain('Event Hubs Runtime')
+    expect(container.textContent).not.toContain('Event Hubs runtime')
   })
 })
 
@@ -960,7 +960,7 @@ describe('ScriptRuntimeSettingsView imported source runtime settings', () => {
       )
     })
 
-    expect(container.textContent).toContain('Imported Source Runtime Settings')
+    expect(container.textContent).toContain('Imported source runtime settings')
     expect(container.textContent).toContain('4 settings dispositioned')
     // Selected profile rows show their dispositions.
     expect(container.textContent).toContain('Mapped → config.http.version')
@@ -1055,7 +1055,7 @@ describe('ScriptRuntimeSettingsView imported source runtime settings', () => {
         />,
       )
     })
-    expect(container.textContent).not.toContain('Imported Source Runtime Settings')
+    expect(container.textContent).not.toContain('Imported source runtime settings')
   })
 })
 
@@ -1139,7 +1139,7 @@ describe('ScriptRuntimeSettingsView extracted protocol sections', () => {
     }
     const onUpdateField = renderView(script, 'soap')
 
-    expect(sectionHeader('SOAP Settings').querySelector('[data-runtime-section-icon="soap"]')).not.toBeNull()
+    expect(sectionHeader('SOAP settings').querySelector('[data-runtime-section-icon="soap"]')).not.toBeNull()
     const uriInput = container.querySelector<HTMLInputElement>('input.kv-val')
     expect(uriInput?.value).toBe('https://example.test/orders')
     typeInto(uriInput!, 'https://example.test/orders/v2')
@@ -1168,7 +1168,7 @@ describe('ScriptRuntimeSettingsView extracted protocol sections', () => {
     }
     const onUpdateField = renderView(script, 'java_http')
 
-    expect(sectionHeader('Java HTTP Settings').querySelector('[data-runtime-section-icon="java_http"]')).not.toBeNull()
+    expect(sectionHeader('Java over HTTP settings').querySelector('[data-runtime-section-icon="java_http"]')).not.toBeNull()
     const valueInput = container.querySelector<HTMLInputElement>('[data-catalog-path="config.java_http.response_mapping"] input[aria-label="Response mapping value 1"]')
     expect(valueInput?.value).toBe('userId')
     typeInto(valueInput!, 'accountUserId')
@@ -1178,6 +1178,21 @@ describe('ScriptRuntimeSettingsView extracted protocol sections', () => {
       helper_mode: 'embedded',
       response_mapping: { 'payload.user': 'accountUserId' },
     })
+  })
+
+  it('labels a Java HTTP response mapping as a variable name and a regular expression', () => {
+    renderView({
+      name: 'Java over HTTP', version: '1.0.0', protocol: 'java_http',
+      config: { base_url: 'https://java.example.test', java_http: { codec: 'java_serialized_object_base64', helper_mode: 'embedded' } },
+      actions: [],
+    }, 'java_http')
+    const group = container.querySelector('[data-catalog-path="config.java_http.response_mapping"]')!
+    const keyInput = group.querySelector<HTMLInputElement>('input[aria-label="New Response mapping key"]')!
+    const valueInput = group.querySelector<HTMLInputElement>('input[aria-label="New Response mapping value"]')!
+    expect(keyInput.placeholder).toContain('variable name')
+    expect(valueInput.placeholder).toContain('regular expression')
+    expect(group.textContent).toContain('raw response body')
+    expect(group.textContent).not.toContain('property path')
   })
 
   it('refuses a Java HTTP response mapping rename onto an existing key and keeps focus on the row', () => {
@@ -1286,7 +1301,7 @@ describe('ScriptRuntimeSettingsView extracted protocol sections', () => {
     }
     const onUpdateField = renderView(script, 'web_runtime')
 
-    const webHeader = sectionHeader('Web HTTP/HTML Compatibility')
+    const webHeader = sectionHeader('Web HTTP/HTML compatibility')
     expect(webHeader.querySelector('[data-runtime-section-icon="web_runtime"]')).not.toBeNull()
     // httpProxySummary is derived by the view and passed into the extracted section.
     expect(webHeader.querySelector('.section-summary')?.textContent).toBe('Proxy configured')
@@ -1313,7 +1328,7 @@ describe('ScriptRuntimeSettingsView extracted protocol sections', () => {
       actions: [],
     }
     renderView(script, 'web_runtime')
-    expect(sectionHeader('Web HTTP/HTML Compatibility').querySelector('.section-summary')?.textContent).toBe('custom')
+    expect(sectionHeader('Web HTTP/HTML compatibility').querySelector('.section-summary')?.textContent).toBe('custom')
   })
 
   it('shows a proxy URL without a proxy mode as the custom proxy the engine uses, and No proxy turns it off', () => {
@@ -1325,7 +1340,7 @@ describe('ScriptRuntimeSettingsView extracted protocol sections', () => {
       actions: [],
     }
     renderView(script, 'web_runtime')
-    expect(sectionHeader('Web HTTP/HTML Compatibility').querySelector('.section-summary')?.textContent).toBe('Proxy configured')
+    expect(sectionHeader('Web HTTP/HTML compatibility').querySelector('.section-summary')?.textContent).toBe('Proxy configured')
     const onUpdateField = renderView(script, 'http', vi.fn(), 'proxy')
     const mode = container.querySelector<HTMLSelectElement>('select[aria-label="Proxy mode"]')!
     expect(mode.value).toBe('custom')
@@ -2640,8 +2655,8 @@ describe('ScriptRuntimeSettingsView canonical HTTP & SOAP gaps', () => {
         />,
       )
     })
-    const minLabel = Array.from(container.querySelectorAll('label')).find(l => l.textContent?.includes('Min (s)'))
-    const maxLabel = Array.from(container.querySelectorAll('label')).find(l => l.textContent?.includes('Cap base (s)'))
+    const minLabel = Array.from(container.querySelectorAll('label')).find(l => l.textContent?.includes('Minimum delay (ms)'))
+    const maxLabel = Array.from(container.querySelectorAll('label')).find(l => l.textContent?.includes('Cap base (ms)'))
     expect(minLabel).toBeTruthy()
     expect(maxLabel).toBeTruthy()
 

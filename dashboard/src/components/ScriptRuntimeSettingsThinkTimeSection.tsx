@@ -1,7 +1,7 @@
 import { runtimeConfigFieldDisplayLabel } from '../types/generated/runtimeConfigCatalog'
 import type { ScriptConfig, ScriptDefinition } from '../types/scripts'
 import { RuntimeSectionIcon } from './RuntimeSectionIcon'
-import SecondsFromMillisecondsInput from './SecondsFromMillisecondsInput'
+import MillisecondsInput from './MillisecondsInput'
 import ThinkTimeMultiplierInput from './ThinkTimeMultiplierInput'
 import ThinkTimePercentageInputs from './ThinkTimePercentageInputs'
 import { EXPONENTIAL_THINK_TIME_CAP_FACTOR, effectiveThinkTimeLabel, exponentialThinkTimeStopMs } from './runtimeWorkspaceModel'
@@ -60,7 +60,7 @@ function buildThinkTimeConfigForType(
  * draw is capped at max_ms × 4, then the multiplier applies, then Limit (s).
  */
 function exponentialThinkTimeCapHelp(think: { max_ms?: number; multiplier?: number } | undefined): string {
-  const tail = `Min (s) must not exceed this value. Use ${runtimeConfigFieldDisplayLabel('config.think_time.limit_ms', { unit: 's' })} for a hard maximum.`
+  const tail = `Min (s) must not exceed this value. Use ${runtimeConfigFieldDisplayLabel('config.think_time.limit_ms')} for a hard maximum.`
   const stopMs = exponentialThinkTimeStopMs(think)
   if (stopMs <= 0) return `Exponential draws stop at ${EXPONENTIAL_THINK_TIME_CAP_FACTOR} × this value. ${tail}`
   const multiplier = think?.multiplier
@@ -95,7 +95,7 @@ export function ThinkTimeRuntimeSection({ script, sectionIsActive, onSelectSecti
     <div className={`settings-section ${runtimeSectionIsActive('think') ? 'open' : ''}`}>
       <button className="section-toggle" onClick={() => selectRuntimeSettingsSection('think')}>
         <RuntimeSectionIcon section="think" />
-        <span className="section-label">Think Time</span>
+        <span className="section-label">Think time</span>
         <span className="section-summary">
           {effectiveThinkTimeLabel(script.config)}
         </span>
@@ -116,36 +116,36 @@ export function ThinkTimeRuntimeSection({ script, sectionIsActive, onSelectSecti
                 <option value="fixed">Fixed</option>
                 <option value="recorded">Replay think time as recorded</option>
                 <option value="random_percentage">Random percentage of recorded think time</option>
-                <option value="gaussian">Gaussian (Normal)</option>
-                <option value="uniform">Uniform (Random)</option>
+                <option value="gaussian">Gaussian (normal)</option>
+                <option value="uniform">Uniform (random)</option>
                 <option value="exponential">Exponential</option>
               </select>
             </label>
             {thinkTimeType === 'random_percentage' && <ThinkTimePercentageInputs value={script.config.think_time} onChange={updateThinkTime} />}
             {(thinkTimeUsesMean(thinkTimeType) || thinkTimeType === 'exponential') && (
               <label>
-                <span>Mean (s)</span>
-                <SecondsFromMillisecondsInput valueMs={script.config.think_time?.mean_ms}
+                <span>{runtimeConfigFieldDisplayLabel('config.think_time.mean_ms')}</span>
+                <MillisecondsInput valueMs={script.config.think_time?.mean_ms}
                   onChangeMs={value => updateThinkTime({ mean_ms: value ?? 0 })} />
               </label>
             )}
             {thinkTimeUsesStdDeviation(thinkTimeType) && (
               <label>
-                <span>Std Dev (s)</span>
-                <SecondsFromMillisecondsInput valueMs={script.config.think_time?.std_ms}
+                <span>{runtimeConfigFieldDisplayLabel('config.think_time.std_ms')}</span>
+                <MillisecondsInput valueMs={script.config.think_time?.std_ms}
                   onChangeMs={value => updateThinkTime({ std_ms: value ?? 0 })} />
               </label>
             )}
             {(thinkTimeUsesBounds(thinkTimeType) || thinkTimeType === 'exponential') && (
               <>
                 <label>
-                  <span>Min (s)</span>
-                  <SecondsFromMillisecondsInput valueMs={script.config.think_time?.min_ms}
+                  <span>{runtimeConfigFieldDisplayLabel('config.think_time.min_ms')}</span>
+                  <MillisecondsInput valueMs={script.config.think_time?.min_ms}
                     onChangeMs={value => updateThinkTime({ min_ms: value ?? 0 })} />
                 </label>
                 <label>
-                  <span>{thinkTimeType === 'exponential' ? 'Cap base (s)' : 'Max (s)'}</span>
-                  <SecondsFromMillisecondsInput valueMs={script.config.think_time?.max_ms}
+                  <span>{thinkTimeType === 'exponential' ? 'Cap base (ms)' : runtimeConfigFieldDisplayLabel('config.think_time.max_ms')}</span>
+                  <MillisecondsInput valueMs={script.config.think_time?.max_ms}
                     onChangeMs={value => updateThinkTime({ max_ms: value ?? 0 })} />
                   {thinkTimeType === 'exponential' && (
                     <small data-testid="exponential-think-cap-help">
@@ -162,8 +162,8 @@ export function ThinkTimeRuntimeSection({ script, sectionIsActive, onSelectSecti
               onValueChange={multiplier => updateThinkTime({ multiplier })}
             />
             <label>
-              <span>{runtimeConfigFieldDisplayLabel('config.think_time.limit_ms', { unit: 's' })}</span>
-              <SecondsFromMillisecondsInput valueMs={script.config.think_time?.limit_ms} placeholder="0 = no limit"
+              <span>{runtimeConfigFieldDisplayLabel('config.think_time.limit_ms')}</span>
+              <MillisecondsInput valueMs={script.config.think_time?.limit_ms} placeholder="0 = no limit"
                 onChangeMs={value => updateThinkTime({ limit_ms: value ?? 0 })} />
             </label>
             {script.config.think_time?.force && (

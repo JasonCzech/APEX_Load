@@ -1077,7 +1077,7 @@ protocol, run as its own group of one virtual user, usually with a **Start offse
 so it begins once the load has ramped up. Its transactions appear in the run's
 report next to the load's, by group.
 
-In the script's **Appium Device** runtime settings, set the Appium server and the
+In the script's **Appium device** runtime settings, set the Appium server and the
 capabilities that name the device and the app:
 
 - a device cloud's WebDriver hub, with its credentials as project-secret
@@ -1397,8 +1397,10 @@ entry 2 of 3"), linked to **Scenarios › Execution plans**.
 
 An entry's runtime settings layer over the scenario's runtime defaults: only the fields the
 entry sets change for that run, and the scenario's other defaults, its env values and its
-redaction rules still apply. An entry saved before per-field overrides replaces each whole
-section it carries (for example all of pacing) and keeps the scenario's other sections. An
+redaction rules still apply. A scenario group's own overrides still take precedence for that
+group, and each script's settings apply beneath both. An entry saved before per-field
+overrides replaces each whole section it carries (for example all of pacing) and keeps the
+scenario's other sections. An
 entry with no runtime settings, or an empty `runtime_overrides` object, runs with the
 scenario's defaults unchanged.
 

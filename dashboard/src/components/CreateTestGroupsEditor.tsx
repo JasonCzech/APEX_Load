@@ -395,8 +395,8 @@ export default function CreateTestGroupsEditor({
                 value={group.initialization}
                 onChange={(event) => onUpdateGroup(idx, { initialization: event.target.value as ScenarioDraftGroup['initialization'] })}
               >
-                <option value="at_runtime">At Runtime</option>
-                <option value="at_once">At Once</option>
+                <option value="at_runtime">At runtime</option>
+                <option value="at_once">At once</option>
               </select>
             </label>
             <label className="medium">

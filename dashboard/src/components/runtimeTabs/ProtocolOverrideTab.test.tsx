@@ -46,4 +46,35 @@ describe('renderProtocolOverrideFields run secret hint', () => {
     renderWith({ 'kafka.schema_registry_url': REDACTED_SECRET })
     expect(hint('kafka.schema_registry_url')).not.toBeNull()
   })
+
+  it('names byte fields with their unit and reads millisecond fields in seconds', () => {
+    renderWith({ 'kafka.max_message_bytes': '1048576', 'kafka.timeout_ms': '45000' })
+    expect(container.querySelector('input[aria-label="Maximum record size (bytes)"]')).not.toBeNull()
+    const timeout = container.querySelector('[data-path="kafka.timeout_ms"]')!
+    expect(timeout.querySelector('span')?.textContent).toContain('(ms)')
+    expect(timeout.querySelector('[data-duration-hint]')?.textContent).toBe('45 s')
+    expect(container.querySelector('[data-path="kafka.max_message_bytes"] [data-duration-hint]')).toBeNull()
+  })
+
+  it('shows a remove-only properties map only while a lower layer supplies an entry, and says what can be done', () => {
+    const renderMap = (inherited: Record<string, string>) => act(() => root.render(<>{renderProtocolOverrideFields({
+      section: 'kafka',
+      paths: ['kafka.properties'],
+      effectiveAt: path => path === 'kafka.properties' ? inherited : undefined,
+      inheritedAt: path => path === 'kafka.properties' ? inherited : undefined,
+      overridden: () => false,
+      overrideValue: () => undefined,
+      edit: () => {},
+      renderField: (path, _label, control) => <div key={path} data-path={path}>{control}</div>,
+    })}</>))
+    renderMap({})
+    expect(container.querySelector('[data-path="kafka.properties"]')).toBeNull()
+    renderMap({ 'client.rack': 'eu-1' })
+    const map = container.querySelector('[data-path="kafka.properties"]')!
+    expect(map).not.toBeNull()
+    expect(map.textContent).toContain('use its typed field')
+    expect(map.textContent).toContain('remove an inherited property')
+    expect(map.textContent).not.toContain('lower layer')
+  })
 })
+

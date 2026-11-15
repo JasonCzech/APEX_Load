@@ -109,7 +109,7 @@ describe('GroupRuntimeSettingsDialog', () => {
     await act(async () => root.render(<GroupRuntimeSettingsDialog testId="results-run" groupName="HTTP" onClose={() => {}} onSaved={() => {}} />))
     await flush()
     const dialog = document.querySelector('.group-run-settings-dialog') as HTMLElement
-    const errorTab = runtimePanelButton(dialog, 'Error Handling')
+    const errorTab = runtimePanelButton(dialog, 'Error handling')
     await act(async () => errorTab.click())
     const field = (name: string) => Array.from(dialog.querySelectorAll('label')).find(label => label.textContent?.includes(name))!
     const capture = field('Exchange capture').querySelector('select')!
@@ -280,7 +280,7 @@ describe('GroupRuntimeSettingsDialog', () => {
     await act(async () => root.render(<GroupRuntimeSettingsDialog testId="llm-run" groupName="G" onClose={() => {}} onSaved={() => {}} />))
     await flush()
     const dialog = document.querySelector('.group-run-settings-dialog') as HTMLElement
-    await openTab(dialog, 'Iteration Pacing')
+    await openTab(dialog, 'Iteration pacing')
     expect(dialog.querySelector('[data-testid="pacing-quota-editor"]')).not.toBeNull()
   })
 
@@ -374,6 +374,10 @@ describe('GroupRuntimeSettingsDialog', () => {
     expect(rows).toContainEqual(['Kafka', 'Default Kafka topic: group-topic', 'Group override'])
     expect(rows.find(row => row[0] === 'SOAP')?.[1]).toBe('SOAP protocol version: SOAP 1.2')
     expect(rows.some(row => row[0] === 'JMS')).toBe(false)
+    // A read-only view has nothing to cancel: its footer button closes it.
+    const footerButtons = Array.from(document.querySelectorAll('.group-run-settings-footer button')).map(button => button.textContent?.trim())
+    expect(footerButtons).toContain('Close')
+    expect(footerButtons).not.toContain('Cancel')
   })
 
   it('names protocol fields and hides their credentials in the read-only summary', async () => {
@@ -547,7 +551,7 @@ describe('GroupRuntimeSettingsDialog', () => {
     await flush()
 
     const dialog = document.querySelector('.group-run-settings-dialog') as HTMLElement
-    expect(dialog.textContent).toContain('Runtime Settings — Buyers')
+    expect(dialog.textContent).toContain('Runtime settings — Buyers')
     expect(dialog.textContent).not.toContain('Read-only')
     // The per-group runtime editor is mounted in editable mode with the
     // single-target framing: no cross-group apply affordance, no focus picker.
@@ -556,7 +560,7 @@ describe('GroupRuntimeSettingsDialog', () => {
     // The apply row is a div; the WebSocket callback-interval label reuses its
     // class, and the run has no script steps here, so that row is offered.
     expect(dialog.querySelector('div.runtime-apply-row')).toBeNull()
-    expect(dialog.querySelector('select[aria-label="Focus group"]')).toBeNull()
+    expect(dialog.querySelector('select[aria-label="Script group"]')).toBeNull()
 
     const saveButton = Array.from(dialog.querySelectorAll('button')).find(button => button.textContent?.includes('Save to run')) as HTMLButtonElement
     expect(saveButton).toBeDefined()
@@ -660,12 +664,12 @@ describe('GroupRuntimeSettingsDialog', () => {
 
     const dialog = document.querySelector('.group-run-settings-dialog') as HTMLElement
     // Edit pacing through the editor's Iteration Pacing tab so the draft dirties.
-    const pacingTab = runtimePanelButton(dialog, 'Iteration Pacing')
+    const pacingTab = runtimePanelButton(dialog, 'Iteration pacing')
     await act(async () => {
       pacingTab.click()
     })
     const delayInput = Array.from(dialog.querySelectorAll('label'))
-      .find(label => label.textContent?.includes('Post-iteration delay (seconds)'))
+      .find(label => label.textContent?.includes('Post-iteration delay (ms)'))
       ?.querySelector('input') as HTMLInputElement | undefined
     expect(delayInput).toBeDefined()
     await act(async () => {
@@ -687,7 +691,7 @@ describe('GroupRuntimeSettingsDialog', () => {
     expect(dialog.textContent).toContain('runtime settings blocked')
     expect(dialog.querySelector('[data-testid="runtime-settings-canonical-groups"]')).not.toBeNull()
     const survivingInput = Array.from(dialog.querySelectorAll('label'))
-      .find(label => label.textContent?.includes('Post-iteration delay (seconds)'))
+      .find(label => label.textContent?.includes('Post-iteration delay (ms)'))
       ?.querySelector('input') as HTMLInputElement | undefined
     expect(survivingInput?.value).toBe('9')
   })
@@ -730,12 +734,12 @@ describe('GroupRuntimeSettingsDialog', () => {
     await flush()
 
     const dialog = document.querySelector('.group-run-settings-dialog') as HTMLElement
-    const pacingTab = runtimePanelButton(dialog, 'Iteration Pacing')
+    const pacingTab = runtimePanelButton(dialog, 'Iteration pacing')
     await act(async () => {
       pacingTab.click()
     })
     const delayInput = Array.from(dialog.querySelectorAll('label'))
-      .find(label => label.textContent?.includes('Post-iteration delay (seconds)'))
+      .find(label => label.textContent?.includes('Post-iteration delay (ms)'))
       ?.querySelector('input') as HTMLInputElement
     await act(async () => {
       const setter = Object.getOwnPropertyDescriptor(HTMLInputElement.prototype, 'value')?.set
@@ -755,7 +759,7 @@ describe('GroupRuntimeSettingsDialog', () => {
     expect(dialog.textContent).toContain('Runtime settings changed in another session')
     expect(saveButton.disabled).toBe(true)
     const survivingInput = Array.from(dialog.querySelectorAll('label'))
-      .find(label => label.textContent?.includes('Post-iteration delay (seconds)'))
+      .find(label => label.textContent?.includes('Post-iteration delay (ms)'))
       ?.querySelector('input') as HTMLInputElement
     expect(survivingInput.value).toBe('9')
   })
@@ -798,12 +802,12 @@ describe('GroupRuntimeSettingsDialog', () => {
     await flush()
 
     const dialog = document.querySelector('.group-run-settings-dialog') as HTMLElement
-    const pacingTab = runtimePanelButton(dialog, 'Iteration Pacing')
+    const pacingTab = runtimePanelButton(dialog, 'Iteration pacing')
     await act(async () => {
       pacingTab.click()
     })
     const delayInput = Array.from(dialog.querySelectorAll('label'))
-      .find(label => label.textContent?.includes('Post-iteration delay (seconds)'))
+      .find(label => label.textContent?.includes('Post-iteration delay (ms)'))
       ?.querySelector('input') as HTMLInputElement
     await act(async () => {
       const setter = Object.getOwnPropertyDescriptor(HTMLInputElement.prototype, 'value')?.set
@@ -833,10 +837,10 @@ describe('GroupRuntimeSettingsDialog', () => {
     expect(dialog.textContent).not.toContain('Runtime settings changed in another session')
     // The edit survives the reload, carried onto the newer row, and saves against its revision.
     await act(async () => {
-      runtimePanelButton(dialog, 'Iteration Pacing').click()
+      runtimePanelButton(dialog, 'Iteration pacing').click()
     })
     const reloadedInput = Array.from(dialog.querySelectorAll('label'))
-      .find(label => label.textContent?.includes('Post-iteration delay (seconds)'))
+      .find(label => label.textContent?.includes('Post-iteration delay (ms)'))
       ?.querySelector('input') as HTMLInputElement
     expect(reloadedInput.value).toBe('9')
     expect(dialog.querySelector('.group-run-settings-status')?.textContent).toContain('kept your edits')
@@ -877,9 +881,9 @@ describe('GroupRuntimeSettingsDialog', () => {
     expect(confirm).not.toHaveBeenCalled()
     expect(onClose).toHaveBeenCalledTimes(1)
 
-    await act(async () => { runtimePanelButton(dialog, 'Iteration Pacing').click() })
+    await act(async () => { runtimePanelButton(dialog, 'Iteration pacing').click() })
     const delayInput = Array.from(dialog.querySelectorAll('label'))
-      .find(label => label.textContent?.includes('Post-iteration delay (seconds)'))
+      .find(label => label.textContent?.includes('Post-iteration delay (ms)'))
       ?.querySelector('input') as HTMLInputElement
     await act(async () => {
       Object.getOwnPropertyDescriptor(HTMLInputElement.prototype, 'value')?.set?.call(delayInput, '9')
@@ -1066,7 +1070,7 @@ describe('GroupRuntimeSettingsDialog', () => {
     expect(source('Base URL')).toBe('Engine default')
     expect(source('Error handling')).toBe('Group override')
     expect(source('Think time')).toBe('Scenario default')
-    expect(source('Logging')).toBe('Script default')
+    expect(source('Logging')).toBe('Script value')
   })
 
   it('bounds the imported-source panel to the section cap with an overflow note', async () => {

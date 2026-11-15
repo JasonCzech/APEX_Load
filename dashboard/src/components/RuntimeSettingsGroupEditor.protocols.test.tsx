@@ -216,7 +216,7 @@ describe('RuntimeSettingsGroupEditor protocol override tabs', () => {
 
   it('offers property analytics to a gRPC group without HTTP-only exchange capture', () => {
     mount({ group: { name: 'gRPC', scriptId: 'g1', protocol: 'grpc' } })
-    clickTab('Error Handling')
+    clickTab('Error handling')
     const legends = Array.from(container.querySelectorAll('legend')).map(legend => (legend.textContent || '').trim())
     expect(legends).toContain('Response property analytics')
     const labels = Array.from(container.querySelectorAll('label')).map(label => (label.textContent || '').trim())
@@ -224,7 +224,7 @@ describe('RuntimeSettingsGroupEditor protocol override tabs', () => {
     act(() => root.unmount())
     root = createRoot(container)
     mount({ group: { name: 'HTTP', scriptId: 'h1', protocol: 'http' } })
-    clickTab('Error Handling')
+    clickTab('Error handling')
     expect(Array.from(container.querySelectorAll('label')).some(label => (label.textContent || '').trim().startsWith('Exchange capture'))).toBe(true)
   })
 
@@ -266,7 +266,7 @@ describe('RuntimeSettingsGroupEditor protocol override tabs', () => {
     const tabs = () => allRuntimePanelLabels(container)
     mount({ group: { name: 'HTTP', scriptId: 'h1', protocol: 'http' } })
     const httpTabs = tabs()
-    expect(httpTabs).toEqual(expect.arrayContaining(['HTTP Transport', 'Browser Emulation', 'Web/HTTP']))
+    expect(httpTabs).toEqual(expect.arrayContaining(['HTTP transport', 'Browser emulation', 'Web/HTTP']))
     act(() => root.unmount())
     root = createRoot(container)
     mount({ group: { name: 'HTTP/2', scriptId: 'h2', protocol: 'http/2' } })
@@ -276,7 +276,7 @@ describe('RuntimeSettingsGroupEditor protocol override tabs', () => {
   it('writes only the edited leaf, with provenance and Reset to inherited', () => {
     mount({ group: KAFKA_GROUP })
     clickTab('Kafka')
-    expect(badgeText('kafka.topic')).toBe('Script default')
+    expect(badgeText('kafka.topic')).toBe('Script value')
     expect(resetButton('kafka.topic')).toBeNull()
     expect(control<HTMLInputElement>('Default Kafka topic', 'input').placeholder).toBe('Inherit (orders)')
     setInput(control<HTMLInputElement>('Default Kafka topic', 'input'), 'payments')
@@ -325,7 +325,7 @@ describe('RuntimeSettingsGroupEditor protocol override tabs', () => {
     mount({ group: KAFKA_GROUP })
     clickTab('Kafka')
     expect(container.innerHTML).not.toContain('script-literal')
-    expect(control<HTMLInputElement>('SASL password', 'input').placeholder).toBe('Inherit (set by a lower layer)')
+    expect(control<HTMLInputElement>('SASL password', 'input').placeholder).toBe('Inherit (set, hidden)')
   })
 
   it('says a credential secret name replaces the script password for the run', () => {
@@ -382,7 +382,8 @@ describe('RuntimeSettingsGroupEditor protocol override tabs', () => {
     // The engine refuses generic Kafka properties, so no control can add one.
     expect(Array.from(editor.querySelectorAll('button')).map(b => (b.textContent || '').trim())).not.toContain('Add entry')
     expect(editor.querySelector('input[aria-label="New Additional Kafka client properties key"]')).toBeNull()
-    expect(editor.textContent).toContain('not executable')
+    expect(editor.textContent).toContain('do not run as written')
+    expect(editor.textContent).toContain('use its typed field')
     const rack = editor.querySelector('input[aria-label="Additional Kafka client properties client.rack value"]') as HTMLInputElement
     expect(rack.readOnly).toBe(true)
     setInput(rack, 'west')
@@ -531,7 +532,9 @@ describe('RuntimeSettingsGroupEditor protocol override tabs', () => {
     click(button('Apply'))
     const notice = container.querySelector('[data-testid="runtime-apply-notice"]')?.textContent ?? ''
     expect(notice).toContain('Not applied to Refunds stream')
-    expect(notice).toContain('kafka.brokers')
+    // One setting reads in the singular, by the label the editor shows.
+    expect(notice).toContain('Bootstrap broker addresses carries a credential, which is never copied between groups')
+    expect(notice).not.toContain('kafka.brokers')
   })
 
   it('says which targets kept their own exchange capture after Apply to groups', () => {
@@ -964,7 +967,7 @@ describe('RuntimeSettingsGroupEditor protocol override tabs (round-4 fixes)', ()
     mount({ group: { name: 'LR Java', scriptId: 'jv', protocol: 'java_vuser', scriptConfig: { base_url: '', java_vuser: { param_left_brace: '{', param_right_brace: '}' } } } })
     clickTab('Java VUser')
     typeInto(control<HTMLInputElement>('Parameter left delimiter', 'input'), '[')
-    clickTab('Think Time')
+    clickTab('Think time')
     clickTab('Java VUser')
     setInput(control<HTMLInputElement>('Parameter left delimiter', 'input'), '')
     expect((lastRow()?.override_fields ?? []).filter(path => path.startsWith('java_vuser.param_'))).toEqual([])
@@ -1163,7 +1166,7 @@ describe('RuntimeSettingsGroupEditor native protocol summary and rail', () => {
     expect(lastRow()?.kafka).toBeUndefined()
     expect(lastRow()?.override_fields ?? []).not.toContain('kafka.topic')
     expect(summaryRow('kafka')!.textContent).toContain('Default Kafka topic: orders')
-    expect(summaryRow('kafka')!.textContent).toContain('Script default')
+    expect(summaryRow('kafka')!.textContent).toContain('Script value')
     expect(summaryRow('kafka')!.querySelector('button')).toBeNull()
   })
 
@@ -1254,7 +1257,7 @@ describe('Summary rows for the base URL and protocol sections', () => {
     expect(row?.querySelector('.runtime-source-badge')?.className).toContain('source-mixed')
     click(row!.querySelector('button[aria-label="Clear Database override"]')!)
     expect(latest?.override_fields).toEqual(['pacing'])
-    expect(summaryRow('Database')?.querySelector('.runtime-source-badge')?.textContent).toBe('Script default')
+    expect(summaryRow('Database')?.querySelector('.runtime-source-badge')?.textContent).toBe('Script value')
   })
 
   it('shows a base URL and a SOAP override, hides the WS-Security password and clears each', () => {
@@ -1286,7 +1289,7 @@ describe('Summary rows for the base URL and protocol sections', () => {
     const search = container.querySelector('[data-testid="runtime-settings-canonical-group-search"]') as HTMLInputElement
     setInput(search, 'Maximum rows')
     expect(container.querySelector('[data-testid="runtime-settings-canonical-group-protocol_behavior_session"]')).not.toBeNull()
-    expect(container.textContent).not.toContain('No runtime settings groups match this search')
+    expect(container.textContent).not.toContain('No settings match this search')
   })
 
   it('names every WebSocket leaf the group overrides', () => {

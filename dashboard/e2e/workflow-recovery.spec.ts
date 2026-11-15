@@ -35,7 +35,7 @@ for (const viewport of [{ width: 1440, height: 900 }, { width: 932, height: 1096
     await page.getByPlaceholder('Scenario name').fill('Keyboard draft')
     const destination = page.locator('nav.sidebar-nav').getByRole('button', { name: 'Scripts', exact: true })
     await destination.focus(); await page.keyboard.press('Enter')
-    const dialog = page.getByRole('dialog', { name: 'Unsaved Changes' })
+    const dialog = page.getByRole('dialog', { name: 'Unsaved changes' })
     const keep = dialog.getByRole('button', { name: 'Keep editing' })
     await expect(keep).toBeFocused()
     for (let i = 0; i < 6; i++) {

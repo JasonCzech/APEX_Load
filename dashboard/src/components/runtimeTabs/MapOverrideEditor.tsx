@@ -184,7 +184,7 @@ export default function MapOverrideEditor({ spec, effective, inherited, overridd
       <span>{spec.label}</span>
       {removeOnly && (
         <p className="form-hint">
-          {spec.removeOnlyNote ?? 'Generic properties are not executable, so none can be added or edited here. Use the typed fields instead; this list only removes properties a lower layer supplies.'}
+          {spec.removeOnlyNote ?? 'These properties come from the script or a scenario default and do not run as written. To set a client setting, use its typed field above; here you can remove an inherited property for this layer.'}
         </p>
       )}
       {entries.length === 0 && removed.length === 0 && <p className="form-hint">No entries.</p>}

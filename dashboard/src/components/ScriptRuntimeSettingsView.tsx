@@ -122,7 +122,7 @@ export function ScriptRuntimeSettingsSidebar({
     <>
       <div className="utility-card">
         <div className="utility-card-header">
-          <strong>Runtime Summary</strong>
+          <strong>Runtime summary</strong>
           <span>{runLogicLabel}</span>
         </div>
         <ul className="utility-list">
@@ -136,7 +136,7 @@ export function ScriptRuntimeSettingsSidebar({
       {parityEntries.length > 0 && (
         <div className="utility-card">
           <div className="utility-card-header">
-            <strong>Runtime Parity</strong>
+            <strong>Runtime parity</strong>
             <span>{paritySummary || 'No parity issues'}</span>
           </div>
           <ul className="utility-list">
@@ -433,7 +433,7 @@ export function ScriptRuntimeSettingsView({
   }
 
   const workspaceBody = (groupId: CanonicalRuntimeGroupId) => (
-<section className="center-document runtime-settings config-panel center-document-runtime" style={{ padding: 0 }} aria-label="Runtime Settings">
+<section className="center-document runtime-settings config-panel center-document-runtime" style={{ padding: 0 }} aria-label="Runtime settings">
   {!hideSave && <div className="center-document-header runtime-settings-save-header">
     <div className="runtime-settings-header-actions">
       <button type="button" className="btn btn-primary" onClick={handleSave} disabled={saveScriptDisabled} title={saveScriptTitle}>

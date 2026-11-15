@@ -3,7 +3,9 @@ import type { ScriptConfig, ThinkTimeConfig } from '../types/scripts'
 import type { DebugRunRecord } from './debuggerExperience'
 import { formatOverrideValue } from './runtime-settings/scenarioOverrideValues'
 import { effectiveRuntimeSection, isFieldOverridden } from './runtimeSettingsModel'
-import { ENGINE_RETRY_DELAY_MS, formatPacingTiming } from './runtimeTiming'
+import { ENGINE_RETRY_DELAY_MS, formatMillisecondsWithHint, formatPacingTiming } from './runtimeTiming'
+import { PROXY_MODE_OPTIONS, RETRY_BACKOFF_OPTIONS } from './runtime-settings/scenarioOverrideOptions'
+import { runtimeConfigFieldLabel } from '../types/generated/runtimeConfigCatalog'
 import { effectiveThinkTimeLabel } from './runtimeWorkspaceModel'
 import { ENGINE_DEFAULTS_FALLBACK } from './debugEngineDefaults'
 import {
@@ -67,7 +69,12 @@ function shown(resolved: Resolved, text: string): string {
 
 function ms(path: string, layers: DebugRunConfigurationLayers): string {
   const resolved = resolveDebugRunValue(path, layers)
-  return shown(resolved, resolved.value === undefined || resolved.value === null ? 'not set' : `${resolved.value} ms`)
+  return shown(resolved, typeof resolved.value === 'number' ? formatMillisecondsWithHint(resolved.value) : 'not set')
+}
+
+/** A row part named by the catalog label of its path, as every runtime surface names it: "Maximum redirects: 10". */
+function named(path: string, text: string): string {
+  return `${runtimeConfigFieldLabel(path) ?? path}: ${text}`
 }
 
 function onOff(path: string, layers: DebugRunConfigurationLayers, on: string, off: string, unset: boolean): string {
@@ -112,10 +119,18 @@ export function debugHttpRunConfiguration(layers: DebugRunConfigurationLayers): 
   const proxyURL = resolveDebugRunValue('http.proxy.url', layers)
   return {
     version: plain('http.version', layers, 'auto (HTTP/1.1 + HTTP/2)'),
-    timeouts: `Request ${ms('http.request_timeout_ms', layers)} · Connect ${ms('http.connect_timeout_ms', layers)} · TLS ${ms('http.tls_timeout_ms', layers)}`,
-    connections: `Keep-alive ${onOff('http.keep_alive', layers, 'on', 'off', true)} · Max redirects ${plain('http.max_redirects', layers, '10')} · Max conns/host ${plain('http.max_conns_per_host', layers, '100')}`,
-    cookies: `Cookies ${onOff('http.cookies_enabled', layers, 'enabled', 'disabled', true)}${resolveDebugRunValue('http.clear_cookies_per_iteration', layers).value ? ' (clear each iteration)' : ''} · Cache ${httpCacheState(layers)}`,
-    tls: `Min ${plain('http.tls.min_version', layers, '1.2')}${maxTLS.value ? ` · Max ${shown(maxTLS, String(maxTLS.value))}` : ''}${insecure.value ? ` · ${shown(insecure, 'Insecure skip verify')}` : ''}`,
+    timeouts: [
+      named('http.request_timeout_ms', ms('http.request_timeout_ms', layers)),
+      named('http.connect_timeout_ms', ms('http.connect_timeout_ms', layers)),
+      named('http.tls_timeout_ms', ms('http.tls_timeout_ms', layers)),
+    ].join(' · '),
+    connections: [
+      named('http.keep_alive', onOff('http.keep_alive', layers, 'on', 'off', true)),
+      named('http.max_redirects', plain('http.max_redirects', layers, '10')),
+      named('http.max_conns_per_host', plain('http.max_conns_per_host', layers, '100')),
+    ].join(' · '),
+    cookies: `${named('http.cookies_enabled', onOff('http.cookies_enabled', layers, 'on', 'off', true))}${resolveDebugRunValue('http.clear_cookies_per_iteration', layers).value ? ' (clear each iteration)' : ''} · ${named('http.cache_enabled', httpCacheState(layers))}`,
+    tls: `${named('http.tls.min_version', plain('http.tls.min_version', layers, '1.2'))}${maxTLS.value ? ` · ${named('http.tls.max_version', shown(maxTLS, String(maxTLS.value)))}` : ''}${insecure.value ? ` · ${shown(insecure, runtimeConfigFieldLabel('http.tls.insecure_skip_verify') ?? 'Skip server certificate verification')}` : ''}`,
     // formatOverrideValue drops user:password from a proxy URL.
     proxy: `${proxyModeLabel(layers, proxyURL)}${proxyURL.value ? ` (${shown(proxyURL, formatOverrideValue(proxyURL.value))})` : ''}`,
   }
@@ -126,9 +141,10 @@ export function debugHttpRunConfiguration(layers: DebugRunConfigurationLayers): 
 function proxyModeLabel(layers: DebugRunConfigurationLayers, proxyURL: Resolved): string {
   const mode = resolveDebugRunValue('http.proxy_mode', layers)
   const set = typeof mode.value === 'string' ? mode.value.trim() : ''
-  if (set) return shown(mode, set)
+  const label = (value: string) => PROXY_MODE_OPTIONS.find(option => option.value === value)?.label ?? value
+  if (set) return shown(mode, label(set))
   const hasURL = typeof proxyURL.value === 'string' && proxyURL.value.trim() !== ''
-  return shown(mode, hasURL ? 'custom' : 'direct')
+  return shown(mode, label(hasURL ? 'custom' : 'none'))
 }
 
 /** The base URL a run of the session targets, or undefined when the session does not override it. */
@@ -150,8 +166,9 @@ export function debugRetriesLabel(layers: DebugRunConfigurationLayers): string {
   const delay = resolveDebugRunValue('error_handling.retry_delay_ms', layers)
   const backoff = resolveDebugRunValue('error_handling.retry_backoff', layers)
   const count = Number(retries.value ?? 0) || 0
-  const delayText = `${delay.value ?? ENGINE_RETRY_DELAY_MS} ms${delay.zeroDefault ? ZERO_ENGINE_DEFAULT_MARK : ''}`
-  const detail = count ? ` (${delayText}, ${backoff.value || 'fixed'})` : ''
+  const delayText = `${formatMillisecondsWithHint(Number(delay.value ?? ENGINE_RETRY_DELAY_MS))}${delay.zeroDefault ? ZERO_ENGINE_DEFAULT_MARK : ''}`
+  const backoffLabel = RETRY_BACKOFF_OPTIONS.find(option => option.value === (backoff.value || 'fixed'))?.label ?? String(backoff.value)
+  const detail = count ? ` (${delayText}, ${backoffLabel} backoff)` : ''
   return `${count}${detail}${retries.session || (count && (delay.session || backoff.session)) ? SESSION_OVERRIDE_MARK : ''}`
 }
 

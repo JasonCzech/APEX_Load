@@ -177,8 +177,8 @@ export function CanonicalRuntimeGroupRail({
         type="search"
         autoComplete="off"
         className="runtime-canonical-group-search"
-        aria-label="Search runtime settings groups"
-        placeholder="Search groups and settings"
+        aria-label="Search runtime settings"
+        placeholder="Search settings"
         data-testid="runtime-settings-canonical-group-search"
         value={search}
         data-escape-clears=""
@@ -196,7 +196,7 @@ export function CanonicalRuntimeGroupRail({
       {showProvenance && (
         <ul
           className="runtime-canonical-provenance-legend"
-          aria-label="Value provenance"
+          aria-label="Where values come from"
           data-testid="runtime-settings-provenance-legend"
         >
           {legendKinds.map(source => (
@@ -210,7 +210,7 @@ export function CanonicalRuntimeGroupRail({
       )}
       <nav
         className="runtime-canonical-groups-rail"
-        aria-label="Canonical runtime settings groups"
+        aria-label="Runtime settings sections"
         data-testid="runtime-settings-canonical-groups"
       >
         {leadingEntry && (
@@ -260,7 +260,7 @@ export function CanonicalRuntimeGroupRail({
         })}
         {visibleGroups.length === 0 && (
           <span className="text-muted" role="status" data-testid="runtime-settings-canonical-group-search-empty">
-            No runtime settings groups match this search.
+            No settings match this search.
           </span>
         )}
       </nav>

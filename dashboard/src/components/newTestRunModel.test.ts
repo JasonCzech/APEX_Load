@@ -202,10 +202,10 @@ describe('newTestRunModel', () => {
     scenario.scripts[0].runtime_settings = { pacing: { type: 'fixed_delay', delay_ms: 500 } }
     const runDefaults = { runtime_settings: { pacing: { type: 'fixed_delay', delay_ms: 200 } } }
 
-    expect(buildGroupRuntimeTableValues(scenario.scripts[0], scenario, runDefaults).pacing).toBe('Fixed delay · 0.5 seconds')
+    expect(buildGroupRuntimeTableValues(scenario.scripts[0], scenario, runDefaults).pacing).toBe('Fixed delay · 500 ms')
     expect(buildGroupRuntimeTableValues(scenario.scripts[0], scenario, runDefaults, {
       runtime_settings: { pacing: { type: 'fixed_delay', delay_ms: 750 } },
-    }).pacing).toBe('Fixed delay · 0.75 seconds')
+    }).pacing).toBe('Fixed delay · 750 ms')
     const cards = buildRunDefaultCards(scenario, { runtime_settings: {} })
     expect(cards.find(card => card.key === 'iterations')?.value).toBe('6')
     expect(cards.find(card => card.key === 'auto_transactions')?.value).toBe('per_iteration')
@@ -221,8 +221,8 @@ describe('newTestRunModel', () => {
     // Nothing in the run/scenario/group chain pins error handling, so the run inherits the
     // script's own snapshot setting, and continue-on-error follows the enabled-by-default
     // policy unless the (loaded) script disables it.
-    expect(buildGroupRuntimeTableValues(group, scenario, runDefaults).errorHandling).toBe('Continue / Script default snapshot')
-    expect(buildGroupRuntimeTableValues(group, scenario, runDefaults, undefined, { base_url: '', error_handling: { continue_on_error: false } }).errorHandling).toBe('Stop / Script default snapshot')
+    expect(buildGroupRuntimeTableValues(group, scenario, runDefaults).errorHandling).toBe('Continue / Script value snapshot')
+    expect(buildGroupRuntimeTableValues(group, scenario, runDefaults, undefined, { base_url: '', error_handling: { continue_on_error: false } }).errorHandling).toBe('Stop / Script value snapshot')
     expect(buildGroupEditDraft(group, scenario, runDefaults).continue_on_error).toBe('')
     expect(buildGroupEditDraft(group, scenario, runDefaults).snapshot_on_error).toBe('')
 
@@ -251,8 +251,8 @@ describe('newTestRunModel', () => {
     // override is a pointer, so a section whose only content is continue_on_error:false /
     // snapshot_on_error:false comes back from the API as a non-nil `{}` — and the backend applies
     // it whole all the same. It is also what the group override carries verbatim onto the wire:
-    // the create payload below is the proof, so reporting 'Script default' here would promise an
-    // inheritance the run never performs. (This assertion previously expected 'Script default'
+    // the create payload below is the proof, so reporting 'Script value' here would promise an
+    // inheritance the run never performs. (This assertion previously expected 'Script value'
     // on the strength of a comment about buildRuntimeSettingsForRun, which builds the RUN-level
     // section and never sees a group override.)
     const emptySectionOverride: GroupRunOverride = { runtime_settings: { error_handling: {} } }
@@ -280,7 +280,7 @@ describe('newTestRunModel', () => {
     const continueOnlyScenario = { ...scenario, runtime_settings: { error_handling: { continue_on_error: true } } }
     expect(buildGroupRuntimeTableValues(group, continueOnlyScenario, {
       runtime_settings: { continue_on_error: null },
-    }).errorHandling).toBe('Continue / Script default snapshot')
+    }).errorHandling).toBe('Continue / Script value snapshot')
     expect(buildRuntimeSettingsForRun(continueOnlyScenario, {
       runtime_settings: { continue_on_error: null },
     })?.error_handling).toBeUndefined()
@@ -359,7 +359,7 @@ describe('newTestRunModel', () => {
     expect(group.runtime_settings).toEqual({ error_handling: { continue_on_error: true, snapshot_on_error: true } })
 
     // Re-opening the dialog has to show the clear, not the stale stored section.
-    expect(buildGroupRuntimeTableValues(group, scenario, runDefaults, cleared).errorHandling).toBe('Continue / Script default snapshot')
+    expect(buildGroupRuntimeTableValues(group, scenario, runDefaults, cleared).errorHandling).toBe('Continue / Script value snapshot')
     expect(buildGroupEditDraft(group, scenario, runDefaults, cleared).continue_on_error).toBe('')
     expect(buildGroupEditDraft(group, scenario, runDefaults, cleared).snapshot_on_error).toBe('')
 
@@ -389,7 +389,7 @@ describe('newTestRunModel', () => {
     const pacingRunDefaults = { runtime_settings: { pacing: { type: 'fixed_interval', interval_ms: 2000 } } }
     const clearedPacing: GroupRunOverride = { runtime_settings: { pacing: null } }
     expect(buildGroupRuntimeTableValues(group, scenario, pacingRunDefaults, clearedPacing).pacing)
-      .toBe('Fixed interval · 2 seconds')
+      .toBe('Fixed interval · 2000 ms (2 s)')
     expect(buildGroupEditDraft(group, scenario, pacingRunDefaults, clearedPacing).pacingType).toBe('fixed_interval')
     const clearedThinkTime: GroupRunOverride = { runtime_settings: { think_time: null } }
     expect(buildGroupRuntimeTableValues(group, scenario, { runtime_settings: {} }, clearedThinkTime).thinkTime)
@@ -414,7 +414,7 @@ describe('newTestRunModel', () => {
     const clearedTableValue: Record<ClearableRuntimeSection, [string, string]> = {
       pacing: ['pacing', 'Script timing'],
       think_time: ['thinkTime', 'Script think time'],
-      error_handling: ['errorHandling', 'Continue / Script default snapshot'],
+      error_handling: ['errorHandling', 'Continue / Script value snapshot'],
       browser: ['browser', 'Standard'],
       browser_config: ['browser', 'Standard'],
     }
@@ -577,7 +577,7 @@ describe('newTestRunModel', () => {
           expect({ cell, half, runs: Boolean(section[half]) }).toEqual({ cell, half, runs: Boolean(ancestor?.[half]) })
           return
         }
-        // "Script default" is not reachable while a section is transmitted: the script's own
+        // "Script value" is not reachable while a section is transmitted: the script's own
         // config.error_handling never reaches this page, so the half is omitted and executes
         // false. NewTestPage.test.tsx "keeps inherited error handling selectable as Script
         // default and overrides only the edited half" pins that minimal-payload behaviour.
@@ -657,13 +657,13 @@ describe('newTestRunModel', () => {
     expect(continueOnErrorInheritLabel([{ error_handling: { max_retries: 2 } }])).toBe('Scenario default (enabled)')
     expect(continueOnErrorInheritLabel([{ error_handling: { continue_on_error: false } }])).toBe('Scenario default (disabled)')
     // With no row stating it, a loaded script that disables it wins over the policy.
-    expect(continueOnErrorInheritLabel([{ error_handling: { snapshot_on_error: true } }], { base_url: '', error_handling: { continue_on_error: false } })).toBe('Script default (disabled)')
+    expect(continueOnErrorInheritLabel([{ error_handling: { snapshot_on_error: true } }], { base_url: '', error_handling: { continue_on_error: false } })).toBe('Script value (disabled)')
     expect(continueOnErrorInheritLabel([{ error_handling: { continue_on_error: true } }], { base_url: '', error_handling: { continue_on_error: false } })).toBe('Scenario default (enabled)')
   })
 
   it('reports a retry-only run-default section as the booleans the run will execute', () => {
     // buildRunDefaultCards renders on the same page as the group table; a section that
-    // names neither boolean still pins snapshot to false, so 'Script default' would promise
+    // names neither boolean still pins snapshot to false, so 'Script value' would promise
     // an inheritance the run never performs. continue_on_error states nothing there, and
     // test creation resolves it through the enabled-by-default policy.
     const scenario = scenarioFixture()

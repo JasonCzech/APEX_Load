@@ -35,76 +35,76 @@ describe('debug run configuration', () => {
 
   it('shows the engine defaults for unset HTTP fields, not stale literals', () => {
     const http = debugHttpRunConfiguration({ script: { base_url: '' }, engine: ENGINE })
-    expect(http.timeouts).toBe('Request 60000 ms · Connect 30000 ms · TLS 10000 ms')
-    expect(http.connections).toBe('Keep-alive on · Max redirects 10 · Max conns/host 100')
-    expect(http.tls).toBe('Min 1.2')
+    expect(http.timeouts).toBe('Request timeout: 60000 ms (60 s) · Connect timeout: 30000 ms (30 s) · TLS handshake timeout: 10000 ms (10 s)')
+    expect(http.connections).toBe('Keep connections alive: on · Maximum redirects: 10 · Maximum connections per host: 100')
+    expect(http.tls).toBe('Minimum TLS version: 1.2')
   })
 
   it('falls back to the engine contract values while the defaults are unavailable', () => {
     const http = debugHttpRunConfiguration({ script: { base_url: '' } })
-    expect(http.timeouts).toBe('Request 60000 ms · Connect 30000 ms · TLS 10000 ms')
-    expect(http.connections).toContain('Max conns/host 100')
+    expect(http.timeouts).toBe('Request timeout: 60000 ms (60 s) · Connect timeout: 30000 ms (30 s) · TLS handshake timeout: 10000 ms (10 s)')
+    expect(http.connections).toContain('Maximum connections per host: 100')
   })
 
   it('takes the engine endpoint values over the fallback', () => {
     const http = debugHttpRunConfiguration({ script: { base_url: '' }, engine: { base_url: '', http: { request_timeout_ms: 61000, connect_timeout_ms: 31000 } } })
-    expect(http.timeouts).toBe('Request 61000 ms · Connect 31000 ms · TLS 10000 ms')
+    expect(http.timeouts).toBe('Request timeout: 61000 ms (61 s) · Connect timeout: 31000 ms (31 s) · TLS handshake timeout: 10000 ms (10 s)')
   })
 
   it('marks values a session override supplies and keeps script values', () => {
     const session = setSessionOverride(setSessionOverride(undefined, 'http.request_timeout_ms', 5000), 'http.keep_alive', false)
     const http = debugHttpRunConfiguration({ session, script: { base_url: '', http: { connect_timeout_ms: 2500 } }, engine: ENGINE })
-    expect(http.timeouts).toBe('Request 5000 ms (session override) · Connect 2500 ms · TLS 10000 ms')
-    expect(http.connections).toContain('Keep-alive off (session override)')
+    expect(http.timeouts).toBe('Request timeout: 5000 ms (5 s) (session override) · Connect timeout: 2500 ms (2.5 s) · TLS handshake timeout: 10000 ms (10 s)')
+    expect(http.connections).toContain('Keep connections alive: off (session override)')
   })
 
   it('reads the script simulate_cache as the effective HTTP cache state', () => {
     const http = debugHttpRunConfiguration({ script: { base_url: '', browser_emulation: { cache: { simulate_cache: true } } }, engine: ENGINE })
-    expect(http.cookies).toContain('Cache enabled')
+    expect(http.cookies).toContain('Enable HTTP response cache: enabled')
     const off = debugHttpRunConfiguration({ script: { base_url: '', http: { cache_enabled: true }, browser_emulation: { cache: { simulate_cache: false } } }, engine: ENGINE })
-    expect(off.cookies).toContain('Cache disabled')
+    expect(off.cookies).toContain('Enable HTTP response cache: disabled')
   })
 
   it('lets a session HTTP cache override win over the script simulate_cache', () => {
     const session = setSessionOverride(undefined, 'http.cache_enabled', false)
     const http = debugHttpRunConfiguration({ session, script: { base_url: '', browser_emulation: { cache: { simulate_cache: true } } }, engine: ENGINE })
-    expect(http.cookies).toContain('Cache disabled (session override)')
+    expect(http.cookies).toContain('Enable HTTP response cache: disabled (session override)')
   })
 
   it('shows the engine default, not 0 ms, for a zero timeout or max conns/host', () => {
     let session = setSessionOverride(undefined, 'http.request_timeout_ms', 0)
     session = setSessionOverride(session, 'http.max_conns_per_host', 0)
     const http = debugHttpRunConfiguration({ session, script: { base_url: '', http: { connect_timeout_ms: 0 } }, engine: ENGINE })
-    expect(http.timeouts).toBe('Request 60000 ms (0 = engine default) (session override) · Connect 30000 ms (0 = engine default) · TLS 10000 ms')
-    expect(http.connections).toContain('Max conns/host 100 (0 = engine default) (session override)')
+    expect(http.timeouts).toBe('Request timeout: 60000 ms (60 s) (0 = engine default) (session override) · Connect timeout: 30000 ms (30 s) (0 = engine default) · TLS handshake timeout: 10000 ms (10 s)')
+    expect(http.connections).toContain('Maximum connections per host: 100 (0 = engine default) (session override)')
   })
 
   it('never shows proxy credentials', () => {
     const http = debugHttpRunConfiguration({ script: { base_url: '', http: { proxy_mode: 'custom', proxy: { url: 'http://user:pass@proxy.test:8080' } } }, engine: ENGINE })
-    expect(http.proxy).toBe('custom (http://***@proxy.test:8080)')
+    expect(http.proxy).toBe('Custom proxy (http://***@proxy.test:8080)')
   })
 
   it('shows a proxy URL without a proxy mode as the custom proxy the engine uses', () => {
-    expect(debugHttpRunConfiguration({ script: { base_url: '', http: { proxy: { url: 'http://p.test:8080' } } }, engine: ENGINE }).proxy).toBe('custom (http://p.test:8080)')
-    expect(debugHttpRunConfiguration({ script: { base_url: '' }, engine: ENGINE }).proxy).toBe('direct')
-    expect(debugHttpRunConfiguration({ script: { base_url: '', http: { proxy_mode: 'none', proxy: { url: 'http://p.test:8080' } } }, engine: ENGINE }).proxy).toBe('none (http://p.test:8080)')
+    expect(debugHttpRunConfiguration({ script: { base_url: '', http: { proxy: { url: 'http://p.test:8080' } } }, engine: ENGINE }).proxy).toBe('Custom proxy (http://p.test:8080)')
+    expect(debugHttpRunConfiguration({ script: { base_url: '' }, engine: ENGINE }).proxy).toBe('No proxy')
+    expect(debugHttpRunConfiguration({ script: { base_url: '', http: { proxy_mode: 'none', proxy: { url: 'http://p.test:8080' } } }, engine: ENGINE }).proxy).toBe('No proxy (http://p.test:8080)')
     const session = setSessionOverride(undefined, 'http.proxy.url', 'http://session-proxy.test:3128')
-    expect(debugHttpRunConfiguration({ session, script: { base_url: '' }, engine: ENGINE }).proxy).toBe('custom (http://session-proxy.test:3128 (session override))')
+    expect(debugHttpRunConfiguration({ session, script: { base_url: '' }, engine: ENGINE }).proxy).toBe('Custom proxy (http://session-proxy.test:3128 (session override))')
   })
 
   it('lets browser emulation cache simulation decide the HTTP cache, as the engine does', () => {
-    expect(debugHttpRunConfiguration({ script: { base_url: '', browser_emulation: { cache: { simulate_cache: true } } }, engine: ENGINE }).cookies).toMatch(/Cache enabled$/)
-    expect(debugHttpRunConfiguration({ script: { base_url: '', http: { cache_enabled: true }, browser_emulation: { cache: { simulate_cache: false } } }, engine: ENGINE }).cookies).toMatch(/Cache disabled$/)
-    expect(debugHttpRunConfiguration({ script: { base_url: '', http: { cache_enabled: true } }, engine: ENGINE }).cookies).toMatch(/Cache enabled$/)
+    expect(debugHttpRunConfiguration({ script: { base_url: '', browser_emulation: { cache: { simulate_cache: true } } }, engine: ENGINE }).cookies).toMatch(/Enable HTTP response cache: enabled$/)
+    expect(debugHttpRunConfiguration({ script: { base_url: '', http: { cache_enabled: true }, browser_emulation: { cache: { simulate_cache: false } } }, engine: ENGINE }).cookies).toMatch(/Enable HTTP response cache: disabled$/)
+    expect(debugHttpRunConfiguration({ script: { base_url: '', http: { cache_enabled: true } }, engine: ENGINE }).cookies).toMatch(/Enable HTTP response cache: enabled$/)
   })
 
   it('shows the 1 s retry delay the engine applies for a zero or unset delay', () => {
     let session = setSessionOverride(undefined, 'error_handling.max_retries', 2)
     session = setSessionOverride(session, 'error_handling.retry_delay_ms', 0)
-    expect(debugRetriesLabel({ session, script: { base_url: '' }, engine: { base_url: '', error_handling: { retry_delay_ms: 1000, retry_backoff: 'fixed' } } })).toBe('2 (1000 ms (0 = engine default), fixed) (session override)')
-    expect(debugRetriesLabel({ script: { base_url: '', error_handling: { max_retries: 1, retry_delay_ms: 0 } } })).toBe('1 (1000 ms (0 = engine default), fixed)')
+    expect(debugRetriesLabel({ session, script: { base_url: '' }, engine: { base_url: '', error_handling: { retry_delay_ms: 1000, retry_backoff: 'fixed' } } })).toBe('2 (1000 ms (1 s) (0 = engine default), Fixed backoff) (session override)')
+    expect(debugRetriesLabel({ script: { base_url: '', error_handling: { max_retries: 1, retry_delay_ms: 0 } } })).toBe('1 (1000 ms (1 s) (0 = engine default), Fixed backoff)')
     // The defaults endpoint is unreachable: the fallback still names the engine delay.
-    expect(debugRetriesLabel({ script: { base_url: '', error_handling: { max_retries: 1 } } })).toBe('1 (1000 ms, fixed)')
+    expect(debugRetriesLabel({ script: { base_url: '', error_handling: { max_retries: 1 } } })).toBe('1 (1000 ms (1 s), Fixed backoff)')
     expect(DEBUG_OVERRIDE_FIELDS.find(field => field.path === 'error_handling.retry_delay_ms')?.min).toBe(1)
   })
 
@@ -134,7 +134,7 @@ describe('debug run configuration', () => {
     const session = setSessionOverride(setSessionOverride(undefined, 'base_url', 'https://staging.test'), 'error_handling.max_retries', 2)
     expect(debugSessionBaseURL({ session, script: { base_url: 'https://prod.test' } })).toBe('https://staging.test (session override)')
     expect(debugSessionBaseURL({ script: { base_url: 'https://prod.test' } })).toBeUndefined()
-    expect(debugRetriesLabel({ session, script: { base_url: '', error_handling: { retry_delay_ms: 100 } } })).toBe('2 (100 ms, fixed) (session override)')
+    expect(debugRetriesLabel({ session, script: { base_url: '', error_handling: { retry_delay_ms: 100 } } })).toBe('2 (100 ms, Fixed backoff) (session override)')
     expect(debugRetriesLabel({ script: { base_url: '' } })).toBe('0')
     expect(debugSessionOverridesLabel(session)).toBe('2 settings')
     expect(debugSessionOverridesLabel(undefined)).toBe('None')
@@ -144,7 +144,7 @@ describe('debug run configuration', () => {
     const session = setSessionOverride(setSessionOverride(undefined, 'think_time.type', 'fixed'), 'think_time.mean_ms', 250)
     const label = debugThinkTimeLabel({ session, script: { base_url: '', think_time: { type: 'none' } } }, false)
     expect(label).toContain('(session override)')
-    expect(label).toContain('0.25 seconds')
+    expect(label).toContain('Fixed · 250 ms')
     expect(debugThinkTimeLabel({ session, script: { base_url: '' } }, true)).toMatch(/^Ignored for debug \(/)
   })
 

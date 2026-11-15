@@ -36,7 +36,7 @@ export const RUNTIME_VALUE_PROVENANCE_LABELS: Readonly<Record<RuntimeValueProven
   session_override: 'Session override',
   group_override: 'Group override',
   scenario_default: 'Scenario default',
-  script: 'Script default',
+  script: 'Script value',
   engine_default: 'Engine default',
 }
 
@@ -134,7 +134,7 @@ export const CANONICAL_RUNTIME_GROUPS: readonly CanonicalRuntimeGroupDefinition[
     id: 'run_logic_pacing',
     label: runtimeConfigGroupLabel('run_logic_pacing'),
     description:
-      'VUsers iteration limits, termination mode, block scheduling, action sequences, and open or closed iteration pacing.',
+      'VUser iteration limits, termination mode, block scheduling, action sequences, and open or closed iteration pacing.',
     defaultSectionId: 'runlogic',
     sectionIds: ['runlogic', 'pacing'],
     configPaths: [
@@ -175,7 +175,7 @@ export const CANONICAL_RUNTIME_GROUPS: readonly CanonicalRuntimeGroupDefinition[
     id: 'think_time',
     label: runtimeConfigGroupLabel('think_time'),
     description:
-      'Pause behavior between VUsers actions across fixed, random, Gaussian (normal), uniform, and exponential distributions.',
+      'Pause behavior between VUser actions across fixed, random, Gaussian (normal), uniform, and exponential distributions.',
     defaultSectionId: 'think',
     sectionIds: ['think'],
     configPaths: [

@@ -739,7 +739,7 @@ it('navigates all 7 canonical groups and edits SOAP and HTTP/3 runtime settings 
    button => button.textContent?.replace(/\d+$/, '').trim(),
   )
   expect(groupButtons).toEqual([
-   'All groups',
+   'All sections',
    'Target & identity',
    'Run logic & pacing',
    'Think time',
@@ -751,7 +751,7 @@ it('navigates all 7 canonical groups and edits SOAP and HTTP/3 runtime settings 
 
   await selectCanonicalGroup('Security, proxy & auth')
   expect(container.querySelector('.import-runtime-content')?.textContent).toContain('WS-Security username')
-  expect(container.querySelector('.import-runtime-content')?.textContent).toContain('PAC URL (bounded evaluator)')
+  expect(container.querySelector('.import-runtime-content')?.textContent).toContain('PAC URL')
   expect(container.querySelector('.import-runtime-content')?.textContent).toContain('Proxy bypass hosts (NO_PROXY)')
 
   await selectCanonicalGroup('Protocol behavior & session')

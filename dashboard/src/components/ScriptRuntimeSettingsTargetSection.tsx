@@ -46,7 +46,7 @@ export function ScriptConfigRuntimeSection({ script, sectionIsActive, onSelectSe
     <div className={`settings-section ${runtimeSectionIsActive('script_config') ? 'open' : ''}`}>
       <button className="section-toggle" onClick={() => selectRuntimeSettingsSection('script_config')}>
         <RuntimeSectionIcon section="script_config" />
-        <span className="section-label">Script Configuration</span>
+        <span className="section-label">Script configuration</span>
         <span className="section-summary">{formatScriptProtocolLabel(script.protocol)}</span>
         <span className="chevron">{runtimeSectionIsActive('script_config') ? '▾' : '▸'}</span>
       </button>
@@ -131,7 +131,7 @@ export function ScriptConfigRuntimeSection({ script, sectionIsActive, onSelectSe
           )}
           {isJavaHttpScript && (
             <div className="parameter-empty-state" style={{ marginTop: 12 }}>
-              Java-over-HTTP scripts reuse the HTTP transport client, support embedded or sidecar helper modes, and currently ship with the `java_serialized_object_base64` codec where request bodies are base64-encoded serialized bytes.
+              Java-over-HTTP scripts reuse the HTTP transport client, run the embedded helper, and currently ship with the `java_serialized_object_base64` codec where request bodies are base64-encoded serialized bytes.
             </div>
           )}
           {isWebSocketScript && (

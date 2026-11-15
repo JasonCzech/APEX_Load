@@ -59,6 +59,17 @@ describe('CanonicalRuntimeGroupRail', () => {
     expect(container.querySelector('[data-testid="runtime-settings-canonical-group-overrides-transport_connections"]')?.textContent).toBe('1 override')
   })
 
+  it('keeps the word group for script groups: the rail searches settings and names its sections plainly', () => {
+    act(() => root.render(<CanonicalRuntimeGroupRail mode="scenario" protocol="http" currentGroupId="target_identity" onSelectGroup={() => {}} />))
+    const search = container.querySelector<HTMLInputElement>('[data-testid="runtime-settings-canonical-group-search"]')!
+    expect(search.placeholder).toBe('Search settings')
+    expect(search.getAttribute('aria-label')).toBe('Search runtime settings')
+    expect(container.querySelector('nav')?.getAttribute('aria-label')).toBe('Runtime settings sections')
+    expect(container.querySelector('[data-testid="runtime-settings-provenance-legend"]')?.getAttribute('aria-label')).toBe('Where values come from')
+    typeSearch('zzzz-no-such-setting')
+    expect(container.querySelector('[data-testid="runtime-settings-canonical-group-search-empty"]')?.textContent?.trim()).toBe('No settings match this search.')
+  })
+
   it('keeps its own search when the host does not control it', () => {
     act(() => root.render(<CanonicalRuntimeGroupRail mode="author" protocol="http" currentGroupId="target_identity" onSelectGroup={() => {}} />))
     expect(pills()).toHaveLength(7)
@@ -109,6 +120,6 @@ describe('CanonicalRuntimeGroupRail', () => {
     ))
     expect(container.querySelector('[data-testid="runtime-editor-protocol-badge"]')?.textContent).toBe('Multiple protocols')
     const legend = Array.from(container.querySelectorAll('[data-testid="runtime-settings-provenance-legend"] li')).map(item => item.textContent)
-    expect(legend).toEqual(['Entry override', 'Scenario default', 'Script default', 'Engine default'])
+    expect(legend).toEqual(['Entry override', 'Scenario default', 'Script value', 'Engine default'])
   })
 })

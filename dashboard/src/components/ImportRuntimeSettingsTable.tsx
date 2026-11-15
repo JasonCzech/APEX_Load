@@ -213,7 +213,7 @@ function RuntimeSettingsWorkspace({ script, onReviewTLSMigration, remoteFields, 
     aria-pressed={selectedCanonicalGroup === 'All groups' && !query}
     onClick={() => handleSelectCanonicalGroup('All groups')}
    >
-    All groups<small>{enabledRows.length}</small>
+    All sections<small>{enabledRows.length}</small>
    </button>
    {IMPORT_RUNTIME_GROUP_LABELS.map(group => {
     const groupCount = canonicalGroupRows.filter(row => row.group === group).length

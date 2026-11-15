@@ -93,9 +93,9 @@ describe('Author native protocol runtime sections', () => {
     } as ScriptDefinition)
     act(() => root.render(<JavaVuserRuntimeSection script={java('action')} sectionIsActive={() => true} onSelectSection={() => {}} onUpdateField={onUpdateField} />))
     expect(container.textContent).toContain('keeps its own Actions instance')
-    const startup = container.querySelector<HTMLInputElement>('input[aria-label="Java Vuser startup timeout"]')!
+    const startup = container.querySelector<HTMLInputElement>('input[aria-label="Java VUser startup timeout"]')!
     act(() => {
-      Object.getOwnPropertyDescriptor(HTMLInputElement.prototype, 'value')!.set!.call(startup, '5')
+      Object.getOwnPropertyDescriptor(HTMLInputElement.prototype, 'value')!.set!.call(startup, '5000')
       startup.dispatchEvent(new Event('input', { bubbles: true }))
     })
     expect(onUpdateField).toHaveBeenCalledWith('config.java_vuser.startup_timeout_ms', 5000)

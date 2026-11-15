@@ -148,8 +148,8 @@ export function countOverridesByCanonicalGroup(
 }
 
 export const RUNTIME_EDITOR_MODE_LABELS: Readonly<Record<RuntimeSettingsSurfaceMode, string>> = {
-  author: 'Author VUsers runtime settings',
-  debug: 'Debug VUsers session overrides',
-  scenario: 'Scenario VUsers runtime overrides',
+  author: 'Script runtime settings',
+  debug: 'Debug session overrides',
+  scenario: 'Runtime overrides',
 }
 

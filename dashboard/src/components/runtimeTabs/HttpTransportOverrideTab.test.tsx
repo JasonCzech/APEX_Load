@@ -28,8 +28,8 @@ function mount(ctx: HttpTransportOverrideTabProps['ctx'], props: Partial<HttpTra
       inheritedBrowserEmulation={{}}
       effectiveWebRuntime={{}}
       httpSettingsValue={{}}
-      httpOriginLabel="Script default"
-      webOriginLabel="Script default"
+      httpOriginLabel="Script value"
+      webOriginLabel="Script value"
       layerLabel="Group override"
       {...props}
     />,

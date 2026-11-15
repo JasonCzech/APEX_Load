@@ -1,7 +1,7 @@
 import { runtimeConfigFieldDisplayLabel } from '../types/generated/runtimeConfigCatalog'
 import { RuntimeSectionIcon } from './RuntimeSectionIcon'
 import { CanonicalSubGroup } from './runtime-settings/CanonicalSubGroup'
-import SecondsFromMillisecondsInput from './SecondsFromMillisecondsInput'
+import MillisecondsInput from './MillisecondsInput'
 import {
   CheckboxField,
   CredentialField,
@@ -66,8 +66,8 @@ export function KafkaRuntimeSection({ script, sectionIsActive, onSelectSection, 
 
           <CanonicalSubGroup group="transport_connections" heading="Transport & connections">
             <div className="form-grid">
-              <label data-catalog-path="config.kafka.timeout_ms"><span>Operation timeout (s)</span>
-                <SecondsFromMillisecondsInput aria-label="Kafka operation timeout" valueMs={kafka.timeout_ms} fallbackMs={ENGINE_TIMEOUT_MS}
+              <label data-catalog-path="config.kafka.timeout_ms"><span>Operation timeout (ms)</span>
+                <MillisecondsInput aria-label="Kafka operation timeout" valueMs={kafka.timeout_ms} fallbackMs={ENGINE_TIMEOUT_MS}
                   onChangeMs={value => set('timeout_ms', value || undefined)} /></label>
               <IntegerField label="Max record size (bytes)" path="config.kafka.max_message_bytes" value={kafka.max_message_bytes} min={0} max={67108864} placeholder={eventHubsProfile ? String(KAFKA_EVENTHUBS_PROFILE_DEFAULTS.max_message_bytes) : 'Client maximum'} onChange={value => set('max_message_bytes', value)} />
               <SelectField label="Batch compression" path="config.kafka.compression" value={kafka.compression} defaultValue="none" onChange={value => set('compression', value)} />

@@ -162,7 +162,7 @@ function PlanEntryRuntimeDialog({ entryLabel, value, scenarioDefault, schema, se
           )}
           <RuntimeSettingsGroupEditor
             title="Entry runtime overrides"
-            description="These overrides layer over the scenario's runtime defaults for this entry: only the fields you set here change, and every other field keeps the scenario's value. Each group's own overrides and script settings still apply beneath them. With no field set, the entry has no override and runs with the scenario's runtime defaults."
+            description="These overrides layer over the scenario's runtime defaults for this entry: only the fields you set here change, and every other field keeps the scenario's value. A scenario group's own overrides still take precedence for that group, and each script's settings apply beneath both. With no field set, the entry has no override and runs with the scenario's runtime defaults."
             overrideLabel="Entry override"
             scenarioDefault={scenarioDefault}
             hideApplyPanel

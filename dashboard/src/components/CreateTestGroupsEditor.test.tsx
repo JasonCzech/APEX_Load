@@ -450,7 +450,7 @@ describe('CreateTestGroupsEditor', () => {
       expect(summarySource('VUser log level')).toBe('Group override')
       expect(summarySource('Think time')).toBe('Scenario default')
       await click(dialog()!, 'Clear VUser log level override')
-      expect(summarySource('VUser log level')).toBe('Script default')
+      expect(summarySource('VUser log level')).toBe('Script value')
       expect(onUpdateGroup).not.toHaveBeenCalled()
       await click(dialog()!, 'Apply to group')
       expect(dialog()).toBeNull()
@@ -631,7 +631,7 @@ describe('CreateTestGroupsEditor', () => {
 
     async function openPacingTab() {
       await click(container, 'Runtime settings for Buyers')
-      const tab = runtimePanelButton(dialog()!, 'Iteration Pacing')
+      const tab = runtimePanelButton(dialog()!, 'Iteration pacing')
       await act(async () => tab.click())
     }
 

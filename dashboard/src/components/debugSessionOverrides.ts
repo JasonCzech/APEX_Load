@@ -53,7 +53,7 @@ export const DEBUG_OPTION_OWNED_PATHS: Readonly<Record<string, string>> = {
 /** Sections a single-VUser debug replay does not schedule. */
 const DEBUG_SKIPPED_SECTIONS = ['pacing'] as const
 
-export const DEBUG_SESSION_PRECEDENCE = 'Debug options win over session runtime overrides, which win over the script’s runtime settings, which win over engine defaults.'
+export const DEBUG_SESSION_PRECEDENCE = 'Debug options win over session overrides, which win over the script’s runtime settings, which win over engine defaults.'
 
 export const DEBUG_PACING_SKIPPED_LABEL = 'Skipped in single-VUser debug replay'
 

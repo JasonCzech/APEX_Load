@@ -14,9 +14,8 @@ import { editorRuntimeFieldLabel as catalogLabel } from '../runtime-settings/eff
 import { TriStateOverrideSelect } from '../runtime-settings/ScenarioOverrideFields'
 import { inheritLabel, inheritedPlaceholder as inh } from '../runtimeFieldParsers'
 import { EMPTY_RUNTIME_DRAFT, applyRuntimeOverrideEdit, resetOverrideField, setOverrideField } from '../runtimeSettingsModel'
-import { formatMillisecondsAsSecondsValue } from '../runtimeTiming'
 import { canonicalPacingType } from '../runtimeWorkspaceModel'
-import SecondsFromMillisecondsInput from '../SecondsFromMillisecondsInput'
+import MillisecondsInput from '../MillisecondsInput'
 import { hasRuntimeOverrideValue as hasValue, type RuntimeOverrideTabContext } from './runtimeOverrideTabContext'
 
 type RunLogicSettings = NonNullable<RuntimeSettingsOverride['run_logic']>
@@ -112,7 +111,7 @@ export function PacingOverrideTab({ ctx, effective, inherited, openWorkload, use
   return (
     <>
       <p>TPS sets the group iteration rate, not HTTP requests per second. Open workloads schedule arrivals; closed workloads share a limiter across VUsers.</p>
-      {pacingIsOpenWorkload && <p role="note" data-testid="pacing-open-workload-notice">Open workloads require TPS pacing. Change the workload model in Run Logic to choose a delay or interval mode.</p>}
+      {pacingIsOpenWorkload && <p role="note" data-testid="pacing-open-workload-notice">Open workloads require TPS pacing. Change the workload model in Run logic to choose a delay or interval mode.</p>}
       <div className="scenario-browser-grid">
         {field('pacing.type', catalogLabel('pacing.type'), (
           <label>
@@ -134,46 +133,46 @@ export function PacingOverrideTab({ ctx, effective, inherited, openWorkload, use
             </select>
           </label>
         ), false, () => resetPaths(...PACING_TYPE_PATHS))}
-        {pacingType === 'fixed_delay' && field('pacing.delay_ms', catalogLabel('pacing.delay_ms', 'seconds'), (
+        {pacingType === 'fixed_delay' && field('pacing.delay_ms', catalogLabel('pacing.delay_ms'), (
           <label>
-            <span>{catalogLabel('pacing.delay_ms', 'seconds')}</span>
-            <SecondsFromMillisecondsInput className="settings-input" valueMs={draft.pacing?.delay_ms} emptyWhenUndefined onChangeMs={delayMs => patchPacing({ delay_ms: delayMs })} placeholder={formatMillisecondsAsSecondsValue(inheritedPacing.delay_ms)} />
+            <span>{catalogLabel('pacing.delay_ms')}</span>
+            <MillisecondsInput className="settings-input" valueMs={draft.pacing?.delay_ms} emptyWhenUndefined onChangeMs={delayMs => patchPacing({ delay_ms: delayMs })} placeholder={inh(inheritedPacing.delay_ms)} />
           </label>
         ))}
         {pacingType === 'random_delay' && (
           <>
-            {field('pacing.min_delay_ms', catalogLabel('pacing.min_delay_ms', 'seconds'), (
+            {field('pacing.min_delay_ms', catalogLabel('pacing.min_delay_ms'), (
               <label>
-                <span>{catalogLabel('pacing.min_delay_ms', 'seconds')}</span>
-                <SecondsFromMillisecondsInput className="settings-input" valueMs={draft.pacing?.min_delay_ms} emptyWhenUndefined onChangeMs={minDelayMs => patchPacing({ min_delay_ms: minDelayMs })} placeholder={formatMillisecondsAsSecondsValue(inheritedPacing.min_delay_ms)} />
+                <span>{catalogLabel('pacing.min_delay_ms')}</span>
+                <MillisecondsInput className="settings-input" valueMs={draft.pacing?.min_delay_ms} emptyWhenUndefined onChangeMs={minDelayMs => patchPacing({ min_delay_ms: minDelayMs })} placeholder={inh(inheritedPacing.min_delay_ms)} />
               </label>
             ))}
-            {field('pacing.max_delay_ms', catalogLabel('pacing.max_delay_ms', 'seconds'), (
+            {field('pacing.max_delay_ms', catalogLabel('pacing.max_delay_ms'), (
               <label>
-                <span>{catalogLabel('pacing.max_delay_ms', 'seconds')}</span>
-                <SecondsFromMillisecondsInput className="settings-input" valueMs={draft.pacing?.max_delay_ms} emptyWhenUndefined onChangeMs={maxDelayMs => patchPacing({ max_delay_ms: maxDelayMs })} placeholder={formatMillisecondsAsSecondsValue(inheritedPacing.max_delay_ms)} />
+                <span>{catalogLabel('pacing.max_delay_ms')}</span>
+                <MillisecondsInput className="settings-input" valueMs={draft.pacing?.max_delay_ms} emptyWhenUndefined onChangeMs={maxDelayMs => patchPacing({ max_delay_ms: maxDelayMs })} placeholder={inh(inheritedPacing.max_delay_ms)} />
               </label>
             ))}
           </>
         )}
-        {pacingType === 'fixed_interval' && field('pacing.interval_ms', catalogLabel('pacing.interval_ms', 'seconds'), (
+        {pacingType === 'fixed_interval' && field('pacing.interval_ms', catalogLabel('pacing.interval_ms'), (
           <label>
-            <span>{catalogLabel('pacing.interval_ms', 'seconds')}</span>
-            <SecondsFromMillisecondsInput className="settings-input" valueMs={draft.pacing?.interval_ms} emptyWhenUndefined onChangeMs={intervalMs => patchPacing({ interval_ms: intervalMs })} placeholder={formatMillisecondsAsSecondsValue(inheritedPacing.interval_ms)} />
+            <span>{catalogLabel('pacing.interval_ms')}</span>
+            <MillisecondsInput className="settings-input" valueMs={draft.pacing?.interval_ms} emptyWhenUndefined onChangeMs={intervalMs => patchPacing({ interval_ms: intervalMs })} placeholder={inh(inheritedPacing.interval_ms)} />
           </label>
         ))}
         {pacingType === 'random_interval' && (
           <>
-            {field('pacing.min_interval_ms', catalogLabel('pacing.min_interval_ms', 'seconds'), (
+            {field('pacing.min_interval_ms', catalogLabel('pacing.min_interval_ms'), (
               <label>
-                <span>{catalogLabel('pacing.min_interval_ms', 'seconds')}</span>
-                <SecondsFromMillisecondsInput className="settings-input" valueMs={draft.pacing?.min_interval_ms} emptyWhenUndefined onChangeMs={minIntervalMs => patchPacing({ min_interval_ms: minIntervalMs })} placeholder={formatMillisecondsAsSecondsValue(inheritedPacing.min_interval_ms)} />
+                <span>{catalogLabel('pacing.min_interval_ms')}</span>
+                <MillisecondsInput className="settings-input" valueMs={draft.pacing?.min_interval_ms} emptyWhenUndefined onChangeMs={minIntervalMs => patchPacing({ min_interval_ms: minIntervalMs })} placeholder={inh(inheritedPacing.min_interval_ms)} />
               </label>
             ))}
-            {field('pacing.max_interval_ms', catalogLabel('pacing.max_interval_ms', 'seconds'), (
+            {field('pacing.max_interval_ms', catalogLabel('pacing.max_interval_ms'), (
               <label>
-                <span>{catalogLabel('pacing.max_interval_ms', 'seconds')}</span>
-                <SecondsFromMillisecondsInput className="settings-input" valueMs={draft.pacing?.max_interval_ms} emptyWhenUndefined onChangeMs={maxIntervalMs => patchPacing({ max_interval_ms: maxIntervalMs })} placeholder={formatMillisecondsAsSecondsValue(inheritedPacing.max_interval_ms)} />
+                <span>{catalogLabel('pacing.max_interval_ms')}</span>
+                <MillisecondsInput className="settings-input" valueMs={draft.pacing?.max_interval_ms} emptyWhenUndefined onChangeMs={maxIntervalMs => patchPacing({ max_interval_ms: maxIntervalMs })} placeholder={inh(inheritedPacing.max_interval_ms)} />
               </label>
             ))}
           </>
@@ -197,7 +196,7 @@ export function PacingOverrideTab({ ctx, effective, inherited, openWorkload, use
       )}
       {!pacingIsOpenWorkload && !closedWorkloadHasOpenArrivalSettings && effectivePacingType === 'tps' && (
         <p className="form-hint" data-testid="pacing-open-only-settings-hint">
-          Arrival process, arrival seed and rate stages are available when Run Logic uses the open arrival-rate workload model.
+          Arrival process, arrival seed and rate stages are available when Run logic uses the open arrival-rate workload model.
         </p>
       )}
       {pacingIsOpenWorkload && effectivePacingType === 'tps' && (
@@ -473,7 +472,7 @@ export function RunLogicOverrideTab({ ctx, effective, inherited, inheritedIterat
                 ))}
               </ul>
             )}
-          <p className="form-hint">Run logic blocks are read-only here; edit them in the script&apos;s Run Logic.</p>
+          <p className="form-hint">Run logic blocks are read-only here; edit them in the script&apos;s Run logic.</p>
         </div>
       ), true)}
       {children}

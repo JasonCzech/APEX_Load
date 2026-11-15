@@ -1150,6 +1150,9 @@ describe('ExecutionPlansPanel', () => {
       const dialog = await openEntryRuntime(1)
       expect(dialog.textContent).toContain("layer over the scenario's runtime defaults")
       expect(dialog.textContent).toContain("With no field set, the entry has no override")
+      // A scenario group's own overrides win over the entry's (the run merges the entry into its root row).
+      expect(dialog.textContent).toContain("group's own overrides still take precedence for that group")
+      expect(dialog.textContent).not.toMatch(/\breplace/i)
       await clickIn(dialog, 'Clear VUser log level override')
       await clickIn(dialog, 'Apply to entry')
       expect(document.querySelector('[data-testid="plan-entry-runtime-dialog"]')).toBeNull()
@@ -1404,7 +1407,7 @@ describe('ExecutionPlansPanel', () => {
       await openHttpSubTab(dialog, 'Proxy')
       await typeLabelled(dialog, 'Proxy password', '{{secret.APEX_RUNTIME_OVERRIDE_X}}')
       await clickIn(dialog, 'Apply to entry')
-      expect(dialog.querySelector('[role="alert"]')?.textContent).toContain('http.proxy.password')
+      expect(dialog.querySelector('[role="alert"]')?.textContent).toContain('Proxy password')
     })
 
     it('offers the native protocol tabs and refuses a typed Kafka SASL password', async () => {
@@ -1417,7 +1420,7 @@ describe('ExecutionPlansPanel', () => {
       await flush()
       await typeLabelled(dialog, 'SASL password', 'hunter2')
       await clickIn(dialog, 'Apply to entry')
-      expect(dialog.querySelector('[role="alert"]')?.textContent).toContain('kafka.sasl_password')
+      expect(dialog.querySelector('[role="alert"]')?.textContent).toContain('SASL password')
       await clickIn(dialog, 'Cancel')
       const saved = await savePlan()
       expect(JSON.stringify(saved)).not.toContain('hunter2')

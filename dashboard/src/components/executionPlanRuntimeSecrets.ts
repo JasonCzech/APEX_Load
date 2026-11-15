@@ -11,6 +11,7 @@ import {
   urlCarriesTypedCredential,
 } from './runtime-settings/protocolCredentialLeaves'
 import { isRuntimeSensitiveName } from './runtime-settings/runtimeCredentialNames'
+import { effectiveRuntimeFieldLabel } from './runtime-settings/effectiveRuntimeSummaryModel'
 
 /**
  * Execution plan entries store runtime_overrides as written: plans have no
@@ -166,14 +167,20 @@ export function planEntryTypedCredentialPaths(overrides?: PartialRuntimeSettings
 }
 
 /** The error shown when a plan entry row would store a typed credential. */
+/** A setting as the editors name it; a list entry reads by its one-based position ("Additional JVM arguments, entry 2"). */
+function credentialFieldLabel(path: string): string {
+  const index = /^(.*)\.(\d+)$/.exec(path)
+  return index ? `${effectiveRuntimeFieldLabel(index[1])}, entry ${Number(index[2]) + 1}` : effectiveRuntimeFieldLabel(path)
+}
+
 export function planEntryRuntimeSecretError(overrides?: PartialRuntimeSettingsOverride | null): string {
   const jvm = planEntryJVMCredentialPaths(overrides)
   if (jvm.length > 0) {
-    return `Remove the credential from ${jvm.join(', ')}. JVM arguments are passed to the Java process as written, so neither a typed value nor a {{secret.NAME}} reference can run there.`
+    return `Remove the credential from ${jvm.map(credentialFieldLabel).join(', ')}. JVM arguments are passed to the Java process as written, so neither a typed value nor a {{secret.NAME}} reference can run there.`
   }
   const paths = planEntryTypedCredentialPaths(overrides)
   if (paths.length === 0) return ''
-  return `Use a {{secret.NAME}} reference to a project credential for ${paths.join(', ')}. Execution plans store runtime overrides as written, so typed passwords, tokens, URL credentials and credential-shaped usernames are not accepted.`
+  return `Use a {{secret.NAME}} reference to a project credential for ${paths.map(credentialFieldLabel).join(', ')}. Execution plans store runtime overrides as written, so typed passwords, tokens, URL credentials and credential-shaped usernames are not accepted.`
 }
 
 /** The reason shown beside a field whose typed value the server refused as a credential. */

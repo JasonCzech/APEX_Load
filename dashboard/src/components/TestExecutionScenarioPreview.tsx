@@ -7,7 +7,7 @@ import { QueuedScenarioPreview, QueuedScenarioRow, ScenarioScriptDetail } from '
 import type { ScenarioSnapshotSource } from './useExecutionScenarioPreviewModel'
 import { formatTimeCompact } from '../utils/timeUtils'
 import { formatScriptHTTPVersion } from './httpVersionModel'
-import { formatPacingTiming } from './runtimeTiming'
+import { formatPacingTiming, formatThinkTimeMean } from './runtimeTiming'
 import { formatDateTime } from '../utils/dateTime'
 import type { ScriptConfig } from '../types/scripts'
 import { EffectiveRuntimeSettingsView } from './runtime-settings/EffectiveRuntimeSettingsView'
@@ -95,16 +95,16 @@ function scenarioSnapshotSummary(source: ScenarioSnapshotSource, loading: boolea
 }
 
 function formatThinkTimeLabel(scriptDetail?: ScenarioScriptDetail): string {
-  if (!scriptDetail) return 'Not exposed by run snapshot'
+  if (!scriptDetail) return 'Not recorded for this run'
   const thinkTime = scriptDetail?.script?.config?.think_time
-  if (!thinkTime) return 'Not configured in captured script detail'
+  if (!thinkTime) return 'Not set in the script'
   if (thinkTime.ignore) return 'Disabled'
   if (thinkTime.type === 'recorded') return 'Replay recorded think time'
-  return `${thinkTime.type || 'fixed'} · ${thinkTime.mean_ms || 0}ms`
+  return formatThinkTimeMean(thinkTime.type, thinkTime.mean_ms)
 }
 
 function formatPacingLabel(scriptDetail?: ScenarioScriptDetail): string {
-  if (!scriptDetail) return 'Not exposed by run snapshot'
+  if (!scriptDetail) return 'Not recorded for this run'
   const pacing = scriptDetail?.script?.config?.pacing
   return formatPacingTiming(pacing) || 'None'
 }
@@ -168,7 +168,7 @@ function formatPreviewThinkTime(thinkTime?: RuntimeSettingsOverride['think_time'
   if (thinkTime.ignore) return 'Disabled'
   if (thinkTime.type === 'recorded') return 'Replay recorded think time'
   if (!complete && (!thinkTime.type || thinkTime.mean_ms === undefined || thinkTime.ignore === undefined)) return null
-  return `${thinkTime.type || 'fixed'} · ${thinkTime.mean_ms || 0}ms`
+  return formatThinkTimeMean(thinkTime.type, thinkTime.mean_ms)
 }
 
 /** Whether a resolved timing section is the complete value: a whole section, or leaves laid over the known script. */
@@ -254,34 +254,34 @@ function formatEffectiveIterations(group: TestSummary['groups'][number], scriptD
   // A script cap of 0 (from the script itself, not a kept effective count) means no cap.
   const uncappedScript = entry?.provenance === 'script' && group.iterations === undefined && !scriptDetail?.script?.config?.run_logic?.iterations
   if (entry && !uncappedScript) return formatEffectiveRuntimeEntryInline(entry)
-  return scriptDetail ? 'Duration driven' : 'Not exposed by run snapshot'
+  return scriptDetail ? 'Duration driven' : 'Not recorded for this run'
 }
 
 function formatEffectiveAutoTransactions(group: TestSummary['groups'][number], scriptDetail: ScenarioScriptDetail | undefined, test: TestSummary): string {
   const layered = formatPreviewRuntimeSetting('run_logic.auto_transactions', group, test)
   if (layered) return layered
-  if (!scriptDetail) return 'Not exposed by run snapshot'
+  if (!scriptDetail) return 'Not recorded for this run'
   return scriptDetail.script?.config?.run_logic?.auto_transactions || 'none'
 }
 
 function formatEffectiveLogLevel(group: TestSummary['groups'][number], scriptDetail: ScenarioScriptDetail | undefined, test: TestSummary): string {
   const layered = formatPreviewRuntimeSetting('log.level', group, test)
   if (layered) return layered
-  if (!scriptDetail) return 'Not exposed by run snapshot'
+  if (!scriptDetail) return 'Not recorded for this run'
   return scriptDetail.script?.config?.log?.level || 'standard'
 }
 
 function formatSnapshotOnError(group: TestSummary['groups'][number], scriptDetail: ScenarioScriptDetail | undefined, test: TestSummary): string {
   const resolved = previewRuntimeValue('error_handling.snapshot_on_error', group, test)
   if (resolved) return `${resolved.value ? 'Enabled' : 'Disabled'}${resolved.origin}`
-  if (!scriptDetail) return 'Not exposed by run snapshot'
+  if (!scriptDetail) return 'Not recorded for this run'
   return scriptDetail.script?.config?.error_handling?.snapshot_on_error ? 'Enabled' : 'Disabled'
 }
 
 function formatEffectiveHTTPRuntime(group: TestSummary['groups'][number], scriptDetail: ScenarioScriptDetail | undefined, test: TestSummary): string {
   const versionLayer = previewRuntimeValue('http.version', group, test)
   const maxConnsLayer = previewRuntimeValue('http.max_conns_per_host', group, test)
-  if (!scriptDetail && !versionLayer && !maxConnsLayer) return 'Not exposed by run snapshot'
+  if (!scriptDetail && !versionLayer && !maxConnsLayer) return 'Not recorded for this run'
   const protocol = scriptDetail?.protocol || group.protocol
   // A layer that covers a path decides it, even with no value (a v1 http section omitting it, or a
   // listed clear): the engine default then applies, not the script's. A part no layer covers is the
@@ -305,7 +305,7 @@ function formatEffectiveHTTPRuntime(group: TestSummary['groups'][number], script
 function formatEffectiveBaseURL(group: TestSummary['groups'][number], scriptDetail: ScenarioScriptDetail | undefined, test: TestSummary): string {
   const layered = formatPreviewRuntimeSetting('base_url', group, test)
   if (layered) return layered
-  if (!scriptDetail) return 'Not exposed by run snapshot'
+  if (!scriptDetail) return 'Not recorded for this run'
   return scriptDetail.script?.config?.base_url || 'Not configured'
 }
 
@@ -471,7 +471,7 @@ export default function TestExecutionScenarioPreview({
         <div className="scenario-preview-card">
           <div className="scenario-preview-header">
             <div>
-              <h3 className="scenario-preview-title">Scenario Run Model</h3>
+              <h3 className="scenario-preview-title">Scenario run model</h3>
               <p className="scenario-preview-subtitle">{snapshotSummary}</p>
             </div>
             <div className="scenario-preview-stats">
@@ -484,7 +484,7 @@ export default function TestExecutionScenarioPreview({
                 <span className="scenario-preview-stat-value">{formatTimeCompact(queuedScenarioPreview.steadySeconds)}</span>
               </div>
               <div className="scenario-preview-stat">
-                <span className="scenario-preview-stat-label">Total Timeline</span>
+                <span className="scenario-preview-stat-label">Total timeline</span>
                 <span className="scenario-preview-stat-value">{formatTimeCompact(queuedScenarioPreview.totalSeconds)}</span>
               </div>
               <div className="scenario-preview-stat">
@@ -612,7 +612,7 @@ export default function TestExecutionScenarioPreview({
               <span className="scenario-setting-value">{formatOverrideThinkTime(test)}</span>
             </div>
             <div className="scenario-setting-card">
-              <span className="scenario-setting-label">Browser Runtime</span>
+              <span className="scenario-setting-label">Browser runtime</span>
               <span className="scenario-setting-value">{browserRuntimeSummary || 'Script-level value not exposed'}</span>
             </div>
             <div className="scenario-setting-card">
@@ -696,7 +696,7 @@ export default function TestExecutionScenarioPreview({
           <div className="scenario-script-section">
             <div className="scenario-script-section-header">
               <div>
-                <h4 className="scenario-script-section-title">Scenario Scripts</h4>
+                <h4 className="scenario-script-section-title">Scenario scripts</h4>
                 <p className="scenario-script-section-subtitle">Group and runtime override values come from the run snapshot. Full script bodies are not included; open the current library script only as a separate reference.</p>
               </div>
             </div>
@@ -731,7 +731,7 @@ export default function TestExecutionScenarioPreview({
                       <span className="scenario-script-cell">{group.vusers} VUsers</span>
                       <span className="scenario-script-cell">{group.ramp_up || 'No ramp-up'}</span>
                       <span className="scenario-script-cell">{group.ramp_down || 'No ramp-down'}</span>
-                      <span className="scenario-script-cell">{group.initialization || 'at_runtime'}</span>
+                      <span className="scenario-script-cell">{group.initialization === 'at_once' ? 'At once' : 'At runtime'}</span>
                       <span className="scenario-script-actions">
                         <button
                           type="button"
@@ -780,7 +780,7 @@ export default function TestExecutionScenarioPreview({
                             <span className="scenario-script-detail-value">{formatSnapshotOnError(group, detail, test)}</span>
                           </div>
                           <div className="scenario-script-detail-card">
-                            <span className="scenario-script-detail-label">HTTP Runtime</span>
+                            <span className="scenario-script-detail-label">HTTP runtime</span>
                             <span className="scenario-script-detail-value">{formatEffectiveHTTPRuntime(group, detail, test)}</span>
                           </div>
                         </div>
@@ -806,7 +806,7 @@ export default function TestExecutionScenarioPreview({
                             <span className="scenario-script-detail-value">{teardownCount ?? 'Not exposed'}</span>
                           </div>
                           <div className="scenario-script-asset-card">
-                            <span className="scenario-script-detail-label">Data Sources</span>
+                            <span className="scenario-script-detail-label">Data sources</span>
                             <span className="scenario-script-detail-value">{dataSourceCount ?? 'Not exposed'}</span>
                           </div>
                         </div>

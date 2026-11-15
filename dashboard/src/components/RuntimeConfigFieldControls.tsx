@@ -237,7 +237,7 @@ export function LineListField({ label: callerLabel, path, value, onChange, place
  * key reaches the backend. Values stay readable; a {{secret.NAME}} value is
  * labelled as a project secret reference.
  */
-export function KeyValueMapField({ label, path, value, onChange, keyPlaceholder, valuePlaceholder, addLabel }: {
+export function KeyValueMapField({ label, path, value, onChange, keyPlaceholder, valuePlaceholder, addLabel, hint }: {
   label: string
   path: string
   value: Record<string, string> | undefined
@@ -245,6 +245,8 @@ export function KeyValueMapField({ label, path, value, onChange, keyPlaceholder,
   keyPlaceholder: string
   valuePlaceholder: string
   addLabel: string
+  /** One line under the heading saying what a key and a value are. */
+  hint?: string
 }) {
   const stored = value || {}
   // Rows keep the order the author sees. A JS object lists integer-like keys
@@ -277,6 +279,7 @@ export function KeyValueMapField({ label, path, value, onChange, keyPlaceholder,
   return (
     <div className="settings-sub-group full-width" data-catalog-path={path} role="group" aria-label={label}>
       <h5>{label}</h5>
+      {hint && <small className="field-hint">{hint}</small>}
       {entries.length === 0 && <div className="cell-muted">No entries defined.</div>}
       {entries.map(([key, entryValue], index) => {
         const draft = keyDraft?.key === key ? keyDraft.text : null

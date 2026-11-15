@@ -57,8 +57,38 @@ describe('EffectiveRuntimeSettingsView', () => {
     expect(shared.querySelector('[data-runtime-path="base_url"]')?.getAttribute('data-provenance')).toBe('scenario_default')
     expect(shared.querySelector('[data-runtime-path="base_url"]')?.textContent).toContain('Scenario default')
     expect(container.querySelectorAll('[data-runtime-path="base_url"]')).toHaveLength(1)
-    expect(entry('Browse', 'http.tls.max_version')?.textContent).toBe('Maximum TLS version1.3Script default')
+    expect(entry('Browse', 'http.tls.max_version')?.textContent).toBe('Maximum TLS version1.3Script value')
     expect(container.textContent).toContain("Settings not listed here run with the script's own values.")
+  })
+
+  it('names a run-level row Run default and lists every setting with its source on request', async () => {
+    await render(
+      <EffectiveRuntimeSettingsView
+        groups={[{ name: 'Orders', protocol: 'http', row: { http: { request_timeout_ms: 5000 }, override_fields: ['http.request_timeout_ms'] } }]}
+        scenarioRow={{ base_url: 'https://shop.example.test' }}
+        showGroupNames={false}
+        rowLabel="Run default"
+        showAllToggle
+      />,
+    )
+    const baseURL = container.querySelector('[data-runtime-path="base_url"]')
+    expect(baseURL?.textContent).toContain('Run default')
+    expect(baseURL?.textContent).not.toContain('Scenario default')
+    expect(container.querySelector('[data-runtime-path="http.connect_timeout_ms"]')).toBeNull()
+    expect(container.textContent).toContain('choose Show all effective settings')
+
+    const toggle = container.querySelector<HTMLInputElement>('[data-testid="effective-runtime-show-all"]')!
+    expect(toggle.closest('label')?.textContent).toBe('Show all effective settings')
+    await act(async () => toggle.click())
+    const connect = container.querySelector('[data-runtime-path="http.connect_timeout_ms"]')
+    expect(connect?.textContent).toContain('Not recorded for this run')
+    expect(connect?.getAttribute('data-provenance')).toBe('script')
+    expect(connect?.textContent).toContain('Script value')
+    // Overridden settings keep their own value and source; nothing is listed twice.
+    expect(container.querySelectorAll('[data-runtime-path="http.request_timeout_ms"]')).toHaveLength(1)
+    expect(container.querySelector('[data-runtime-path="http.request_timeout_ms"]')?.textContent).toContain('Group override')
+    // Settings of other protocols are not listed for an HTTP group.
+    expect(container.querySelector('[data-runtime-path="kafka.brokers"]')).toBeNull()
   })
 
   it('never renders the "[REDACTED]" mask as a value and shows secret references as references', async () => {

@@ -51,9 +51,9 @@ async function openEditor(page: Page, workspace: Workspace, id: string) {
 }
 
 async function openConnectionSettings(page: Page): Promise<Locator> {
-  await page.getByRole('tab', { name: 'Runtime Settings', exact: true }).click()
-  const runtime = page.getByRole('region', { name: 'Runtime Settings', exact: true })
-  await runtime.getByRole('navigation', { name: 'Canonical runtime settings groups' }).getByRole('button', { name: /Transport & connections/ }).click()
+  await page.getByRole('tab', { name: 'Runtime settings', exact: true }).click()
+  const runtime = page.getByRole('region', { name: 'Runtime settings', exact: true })
+  await runtime.getByRole('navigation', { name: 'Runtime settings sections' }).getByRole('button', { name: /Transport & connections/ }).click()
   return runtime
 }
 
@@ -136,7 +136,7 @@ test('HTTP/3 authoring: QUIC settings, field validation, capability note and the
     })
     // Leaving discards the unsaved proxy edit.
     await page.goto(`/#/scripts?mode=edit&scriptId=${replayId}&${scopeQuery(workspace)}`)
-    const unsaved = page.getByRole('dialog', { name: 'Unsaved Changes' })
+    const unsaved = page.getByRole('dialog', { name: 'Unsaved changes' })
     await expect(unsaved).toBeVisible()
     await unsaved.getByRole('button', { name: 'Discard changes', exact: true }).click()
     if (process.env.APEXLOAD_E2E_PROFILE === 'local-auth') await page.reload()

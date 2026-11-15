@@ -146,7 +146,7 @@ describe('RuntimeOverrideField', () => {
       </>,
     )
     const fields = Array.from(container.querySelectorAll('.runtime-override-field'))
-    expect(fields.map(field => field.querySelector('.runtime-field-provenance')?.textContent)).toEqual(['Group override', 'Script default'])
+    expect(fields.map(field => field.querySelector('.runtime-field-provenance')?.textContent)).toEqual(['Group override', 'Script value'])
     expect(fields[1].querySelector('.runtime-override-reset')).toBeNull()
     const reset = fields[0].querySelector('button[aria-label="Reset Request timeout (ms) to inherited"]')
     expect(reset).toBeTruthy()
@@ -162,7 +162,12 @@ describe('RuntimeOverridePanelList', () => {
     const onReset = vi.fn()
     render(<RuntimeOverridePanelList entries={[{ path: 'http.page_timeout_ms', value: 30000 }, { path: 'http.auth.password', value: REDACTED_SECRET }]} provenance="scenario_default" badgeLabel="Scenario default" onReset={onReset} />)
     expect(Array.from(container.querySelectorAll('.runtime-override-panel-value')).map(value => value.textContent)).toEqual(['30000', 'Stored secret'])
-    act(() => container.querySelector('button[aria-label="Reset http.auth.password to inherited"]')!.dispatchEvent(new MouseEvent('click', { bubbles: true })))
+    // Each entry reads by its setting label; the config path stays on hover.
+    const labels = Array.from(container.querySelectorAll('.runtime-override-panel-label'))
+    expect(labels.map(label => label.textContent)).toEqual(['Whole-page timeout (ms)', 'Authentication password'])
+    expect(labels.map(label => label.getAttribute('title'))).toEqual(['http.page_timeout_ms', 'http.auth.password'])
+    expect(container.querySelector('code')).toBeNull()
+    act(() => container.querySelector('button[aria-label="Reset Authentication password to inherited"]')!.dispatchEvent(new MouseEvent('click', { bubbles: true })))
     expect(onReset).toHaveBeenCalledWith('http.auth.password')
   })
 })
@@ -179,7 +184,7 @@ describe('formatOverrideValue', () => {
   it('never echoes a credential in a section object, a secret leaf or a URL', () => {
     expect(formatOverrideValue({ auth: { password: 'hunter2' }, request_timeout_ms: 5 })).toBe('2 fields set')
     expect(formatOverrideValue('http://user:pw@proxy.example.com:8080')).toBe('http://***@proxy.example.com:8080')
-    expect(formatOverrideEntryValue('http', { auth: { password: 'hunter2' } })).toBe('Whole section (v1)')
+    expect(formatOverrideEntryValue('http', { auth: { password: 'hunter2' } })).toBe('Whole section replaced')
     expect(formatOverrideEntryValue('soap.ws_security.username_token.password', 'hunter2')).toBe('Set (hidden)')
     expect(formatOverrideEntryValue('http.auth.token', REDACTED_SECRET)).toBe('Stored secret')
     expect(formatOverrideEntryValue('http.page_timeout_ms', 30000)).toBe('30000')

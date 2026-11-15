@@ -575,7 +575,7 @@ export default function GroupRuntimeSettingsDialog({ testId, groupName, onClose,
       >
         <header className="editor-dialog-header group-run-settings-header">
           <div>
-            <h2 id={titleId} className="panel-title">Runtime Settings — {groupName}</h2>
+            <h2 id={titleId} className="panel-title">Runtime settings — {groupName}</h2>
             <p className="editor-dialog-subtitle">
               {view?.script_name ? `${view.script_name} · ` : ''}
               {view?.protocol ? `${formatScriptProtocolLabel(view.protocol)} · ` : ''}
@@ -666,7 +666,7 @@ export default function GroupRuntimeSettingsDialog({ testId, groupName, onClose,
               </button>
             )}
             <button type="button" className="btn" onClick={requestClose} disabled={saving}>
-              Cancel
+              {editable ? 'Cancel' : 'Close'}
             </button>
             {editable && (
               <button type="button" className="btn btn-primary" onClick={handleSave} disabled={saving || loading || conflict}>

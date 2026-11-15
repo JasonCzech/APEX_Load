@@ -110,7 +110,7 @@ describe('import provenance filter', () => {
  it('counts each canonical group as the rows the group shows once selected', async () => {
   await act(async () => root.render(<Host initial={loadRunnerDraft()} />))
   // The not-applicable Web row files under Transport & connections but stays hidden there.
-  for (const name of ['Transport & connections', 'Errors, logging & diagnostics', 'All groups']) {
+  for (const name of ['Transport & connections', 'Errors, logging & diagnostics', 'All sections']) {
    const expected = groupCount(name)
    await act(async () => group(name).click())
    expect(shownCount(), name).toBe(expected)

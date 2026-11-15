@@ -35,7 +35,7 @@ export function RuntimeContextSummary({ script, debug, children }: { script: Scr
     <summary>Context details{overrides.length > 0 ? ` · ${overrides.length} action timing overrides` : ''}{isDebug && debug.ignoreThinkTime ? ' · Debug skips think time' : ''}</summary>
     {isDebug ? <>
       <p><strong>{debug.ignoreThinkTime ? 'No think-time delay — overridden for Debug' : debugThinkTimeLabel({ session: debug.runtimeOverrides, script: script.config }, false)}</strong> · Debug capture: {debug.logLevel} · {debug.breakOnFailure ? 'Break on failure' : 'Do not break on failure'}.</p>
-      <p>Replay executes one virtual user through init, actions, and teardown. Load-test pacing, arrival rate, and iteration budgets do not schedule this replay. {sessionOverrides > 0 ? `${sessionOverrides} session runtime ${sessionOverrides === 1 ? 'override applies' : 'overrides apply'} over the script settings (see Debug options).` : 'Script error handling and protocol settings still apply.'} Editors below change script defaults; Debug options change this replay context.</p>
+      <p>Replay executes one VUser through init, actions, and teardown. Load-test pacing, arrival rate, and iteration budgets do not schedule this replay. {sessionOverrides > 0 ? `${sessionOverrides} session ${sessionOverrides === 1 ? 'override applies' : 'overrides apply'} over the script settings (see Debug options).` : 'Script error handling and protocol settings still apply.'} Editors below change script defaults; Debug options change this replay context.</p>
     </> : <>
       <p>{effectiveThinkTimeLabel(script.config)} · {formatPacingTiming(script.config.pacing) || 'No pacing delay'}.</p>
       <p>Stop at the first applicable limit: {runtimeStopConditions(script.config).join(' · ')}.</p>

@@ -86,7 +86,7 @@ async function approvalHandoff(page: Page, laterEdits: boolean) {
     await expect(page.getByRole('dialog')).toHaveCount(0)
     // Genuine navigation must still guard the pending sibling after the return.
     await page.getByRole('navigation', { name: 'Primary navigation' }).getByRole('button', { name: 'Dashboard', exact: true }).click()
-    const leave = page.getByRole('dialog').filter({ has: page.getByRole('heading', { name: 'Unsaved Changes', exact: true }) })
+    const leave = page.getByRole('dialog').filter({ has: page.getByRole('heading', { name: 'Unsaved changes', exact: true }) })
     await expect(leave).toContainText('LoadRunner import review')
     await leave.getByRole('button', { name: 'Keep editing', exact: true }).click()
     // Saving the pending sibling must not save the original queued lane again.

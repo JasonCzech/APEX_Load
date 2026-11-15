@@ -210,7 +210,7 @@ describe('ScriptRuntimeSettingsView runtime semantics', () => {
     })
     render(llmScript, 'pacing')
     const modeSelect = Array.from(container.querySelectorAll<HTMLSelectElement>('select'))
-      .find(sel => sel.closest('label')?.textContent?.includes('Pacing Mode'))!
+      .find(sel => sel.closest('label')?.textContent?.includes('Pacing mode'))!
     expect(Array.from(modeSelect.options).map(opt => opt.value)).not.toContain('quota')
     typeInto(container.querySelector<HTMLInputElement>('input[aria-label="Quota TPM"]')!, '60000')
     // Editing the quota no longer switches pacing to the unpaced quota mode.
@@ -237,7 +237,7 @@ describe('ScriptRuntimeSettingsView runtime semantics', () => {
   it('explains the legacy quota mode as unpaced', () => {
     render(httpScript({ pacing: { type: 'quota' } }), 'pacing')
     const modeSelect = Array.from(container.querySelectorAll<HTMLSelectElement>('select'))
-      .find(sel => sel.closest('label')?.textContent?.includes('Pacing Mode'))!
+      .find(sel => sel.closest('label')?.textContent?.includes('Pacing mode'))!
     expect(modeSelect.value).toBe('quota')
     expect(container.querySelector('[data-testid="pacing-quota-mode-notice"]')?.textContent).toContain('does not pace iterations')
   })
@@ -380,7 +380,7 @@ describe('ScriptRuntimeSettingsView runtime semantics', () => {
   it('selects Open arrival-rate for a mixed-case stored workload model', () => {
     render(httpScript({ run_logic: { workload_model: 'Open' }, pacing: { type: 'tps', tps: 10 } }), 'runlogic')
     const select = Array.from(container.querySelectorAll<HTMLSelectElement>('select'))
-      .find(sel => sel.closest('label')?.textContent?.includes('Workload Model'))!
+      .find(sel => sel.closest('label')?.textContent?.includes('Workload arrival model'))!
     expect(select.value).toBe('open')
     expect(container.querySelector('input[aria-label="Arrival target"]')).not.toBeNull()
   })

@@ -119,8 +119,8 @@ describe('RuntimeSettingsGroupEditor', () => {
     expect(badges.filter(b => b === 'Group override').length).toBe(2)
     expect(text).not.toContain('Not applicable for http protocol')
     // The overridden values are surfaced.
-    expect(text).toContain('Fixed delay · 0.25 seconds')
-    expect(text).toContain('extended')
+    expect(text).toContain('Fixed delay · 250 ms')
+    expect(text).toContain('Extended')
   })
 
   it('shows the actual script-config value as the effective value when nothing is overridden', () => {
@@ -151,16 +151,16 @@ describe('RuntimeSettingsGroupEditor', () => {
     })
     const text = container.textContent || ''
     // The real script values are surfaced in the Effective value column...
-    expect(text).toContain('Fixed delay · 0.5 seconds')
-    expect(text).toContain('fixed · 750ms')
+    expect(text).toContain('Fixed delay · 500 ms')
+    expect(text).toContain('Fixed · 750 ms')
     expect(text).toContain('9')
-    // ...attributed to the Script default source.
+    // ...attributed to the Script value source.
     const badges = Array.from(container.querySelectorAll('.runtime-source-badge')).map(b => (b.textContent || '').trim())
-    expect(badges).toContain('Script default')
+    expect(badges).toContain('Script value')
     // Fields no layer sets show a descriptive engine-default value — never a blank '—'
-    // placeholder, and never the redundant literal "Script default" text in the cell.
+    // placeholder, and never the redundant literal "Script value" text in the cell.
     const valueCells = Array.from(container.querySelectorAll('.runtime-override-row td:nth-child(2)')).map(td => (td.textContent || '').trim())
-    expect(valueCells).not.toContain('Script default')
+    expect(valueCells).not.toContain('Script value')
     expect(valueCells).not.toContain('—')
     // No layer states continue-on-error: the scenario policy (enabled) applies.
     expect(valueCells).toContain('Continue on error')
@@ -201,7 +201,7 @@ describe('RuntimeSettingsGroupEditor', () => {
     // {} states no continue-on-error, so test creation resolves the script's true.
     expect(row('Pacing')).toEqual({ value: 'None', source: 'Group override' })
     expect(row('Error handling')).toEqual({ value: 'Continue on error', source: 'Group override' })
-    expect(container.textContent || '').not.toContain('Fixed delay · 0.5 seconds')
+    expect(container.textContent || '').not.toContain('Fixed delay · 500 ms')
   })
 
   it('shows HTTP Transport + Web/HTTP tabs for http and browser groups, hidden for other protocols', () => {
@@ -493,7 +493,7 @@ describe('RuntimeSettingsGroupEditor', () => {
         />,
       )
     })
-    const select = container.querySelector('select[aria-label="Focus group"]') as HTMLSelectElement
+    const select = container.querySelector('select[aria-label="Script group"]') as HTMLSelectElement
     act(() => setSelectValue(select, '1'))
     expect(onFocus).toHaveBeenCalledWith(1)
   })
@@ -512,7 +512,7 @@ describe('RuntimeSettingsGroupEditor', () => {
         />,
       )
     })
-    clickTab('Error Handling')
+    clickTab('Error handling')
     const text = container.textContent || ''
     expect(text).toContain('VUser log level')
     expect(text).toContain('Maximum action retries')
@@ -545,7 +545,7 @@ describe('RuntimeSettingsGroupEditor', () => {
         />,
       )
     })
-    clickTab('HTTP Transport')
+    clickTab('HTTP transport')
     // HTTP version lives under the Connection sub-tab.
     clickTab('Connection')
     const versionSelect = Array.from(container.querySelectorAll('select')).find(s =>
@@ -577,7 +577,7 @@ describe('RuntimeSettingsGroupEditor', () => {
     expect(onChange).toHaveBeenCalledWith(0, expect.objectContaining({ web_runtime: expect.objectContaining({ source_ips: ['10.0.0.1', '10.0.0.2'] }) }))
   })
 
-  it('converts a legacy log level row to a partial row listing log.level on edit (Error Handling tab)', () => {
+  it('converts a legacy log level row to a partial row listing log.level on edit (Error handling tab)', () => {
     const onChange = vi.fn()
     act(() => {
       root.render(
@@ -591,7 +591,7 @@ describe('RuntimeSettingsGroupEditor', () => {
         />,
       )
     })
-    clickTab('Error Handling')
+    clickTab('Error handling')
     const logSelect = Array.from(container.querySelectorAll('select')).find(s =>
       Array.from(s.options).some(o => o.value === 'extended') && Array.from(s.options).some(o => o.value === 'disabled'),
     ) as HTMLSelectElement
@@ -726,7 +726,7 @@ describe('RuntimeSettingsGroupEditor', () => {
         />,
       )
     })
-    clickTab('Think Time')
+    clickTab('Think time')
     const distSelect = Array.from(container.querySelectorAll('select')).find(s =>
       Array.from(s.options).some(o => o.value === 'gaussian') && Array.from(s.options).some(o => o.value === 'uniform'),
     ) as HTMLSelectElement
@@ -739,7 +739,7 @@ describe('RuntimeSettingsGroupEditor', () => {
     expect(last.override_fields).toEqual(['think_time.type'])
   })
 
-  it('keeps a legacy iterations override listed when editing workload model (Run Logic tab)', () => {
+  it('keeps a legacy iterations override listed when editing workload model (Run logic tab)', () => {
     const onChange = vi.fn()
     act(() => {
       root.render(
@@ -753,7 +753,7 @@ describe('RuntimeSettingsGroupEditor', () => {
         />,
       )
     })
-    clickTab('Run Logic')
+    clickTab('Run logic')
     const workloadSelect = Array.from(container.querySelectorAll('select')).find(s =>
       Array.from(s.options).some(o => o.value === 'closed') && Array.from(s.options).some(o => o.value === 'open'),
     ) as HTMLSelectElement
@@ -769,7 +769,7 @@ describe('RuntimeSettingsGroupEditor', () => {
     })
   })
 
-  it('keeps a legacy browser device override listed when editing an advanced field (HTTP Transport tab)', () => {
+  it('keeps a legacy browser device override listed when editing an advanced field (HTTP transport tab)', () => {
     const onChange = vi.fn()
     act(() => {
       root.render(
@@ -877,7 +877,7 @@ describe('RuntimeSettingsGroupEditor', () => {
         <RuntimeSettingsGroupEditor groups={groups} focusedIndex={0} onFocusChange={() => {}} overrides={[undefined, undefined]} onChange={() => {}} onApplyToGroups={() => {}} />,
       )
     })
-    clickTab('HTTP Transport')
+    clickTab('HTTP transport')
     // Re-render focused on the grpc group, which has no HTTP Transport tab.
     act(() => {
       root.render(
@@ -904,7 +904,7 @@ describe('RuntimeSettingsGroupEditor', () => {
         />,
       )
     })
-    clickTab('Think Time')
+    clickTab('Think time')
     // gaussian reveals std-dev; multiplier/limit are always present.
     expect(container.textContent || '').toContain('Standard deviation (ms)')
     expect(container.textContent || '').toContain('Think time multiplier')
@@ -944,7 +944,7 @@ describe('RuntimeSettingsGroupEditor', () => {
         />,
       )
     })
-    clickTab('Think Time')
+    clickTab('Think time')
     expect(findLabeledControl<HTMLInputElement>('Standard deviation (ms)', 'input').placeholder).toBe('Inherit (125)')
     expect(findLabeledControl<HTMLInputElement>('Minimum delay (ms)', 'input').placeholder).toBe('Inherit (100)')
     expect(findLabeledControl<HTMLInputElement>('Maximum delay (ms)', 'input').placeholder).toBe('Inherit (900)')
@@ -981,7 +981,7 @@ describe('RuntimeSettingsGroupEditor', () => {
         />,
       )
     })
-    clickTab('Think Time')
+    clickTab('Think time')
     const multiplier = findLabeledControl<HTMLInputElement>('Think time multiplier', 'input')
     expect(multiplier.min).toBe('0')
     expect(multiplier.max).toBe('100')
@@ -1012,16 +1012,16 @@ describe('RuntimeSettingsGroupEditor', () => {
         />,
       )
     })
-    clickTab('Iteration Pacing')
-    expect(container.textContent || '').toContain('Minimum post-iteration delay (seconds)')
-    expect(container.textContent || '').toContain('Maximum post-iteration delay (seconds)')
+    clickTab('Iteration pacing')
+    expect(container.textContent || '').toContain('Minimum post-iteration delay (ms)')
+    expect(container.textContent || '').toContain('Maximum post-iteration delay (ms)')
     const pacingSelect = Array.from(container.querySelectorAll('select')).find(s =>
       Array.from(s.options).some(o => o.value === 'random_delay') && Array.from(s.options).some(o => o.value === 'random_interval'),
     ) as HTMLSelectElement
     expect(pacingSelect.value).toBe('random_delay')
   })
 
-  it('edits pacing in decimal seconds while retaining milliseconds in the override', () => {
+  it('edits pacing in milliseconds with a seconds hint, as every runtime surface does', () => {
     const onChange = vi.fn()
     act(() => {
       root.render(
@@ -1035,12 +1035,13 @@ describe('RuntimeSettingsGroupEditor', () => {
         />,
       )
     })
-    clickTab('Iteration Pacing')
-    const interval = findLabeledControl<HTMLInputElement>('Iteration start interval (seconds)', 'input')
-    expect(interval.value).toBe('5')
-    expect(interval.step).toBe('0.001')
+    clickTab('Iteration pacing')
+    const interval = findLabeledControl<HTMLInputElement>('Iteration start interval (ms)', 'input')
+    expect(interval.value).toBe('5000')
+    expect(interval.step).toBe('1')
+    expect(interval.closest('label')?.querySelector('[data-duration-hint]')?.textContent).toBe('5 s')
 
-    act(() => setInputValue(interval, '2.5'))
+    act(() => setInputValue(interval, '2500'))
     const updated = onChange.mock.calls[onChange.mock.calls.length - 1]?.[1]
     expect(updated.pacing).toEqual({ type: 'fixed_interval', interval_ms: 2500 })
   })
@@ -1056,7 +1057,7 @@ describe('RuntimeSettingsGroupEditor', () => {
         <RuntimeSettingsGroupEditor groups={groups} focusedIndex={0} onFocusChange={() => {}} overrides={[undefined]} onChange={onChange} onApplyToGroups={() => {}} />,
       )
     })
-    clickTab('Run Logic')
+    clickTab('Run logic')
     const scheduling = container.querySelector('[data-testid="run-logic-block-scheduling-preserved"]') as HTMLElement
     const sequence = container.querySelector('[data-testid="run-logic-action-sequence-preserved"]') as HTMLElement
     for (const preserved of [scheduling, sequence]) {
@@ -1084,7 +1085,7 @@ describe('RuntimeSettingsGroupEditor', () => {
         <RuntimeSettingsGroupEditor groups={groups} focusedIndex={0} onFocusChange={() => {}} overrides={[undefined]} onChange={onChange} onApplyToGroups={() => {}} />,
       )
     })
-    clickTab('Run Logic')
+    clickTab('Run logic')
     const scheduling = container.querySelector('[data-testid="run-logic-block-scheduling-preserved"]') as HTMLElement
     expect(scheduling.textContent).toContain('shared-JVM pooling')
     const button = Array.from(scheduling.querySelectorAll('button')).find(candidate => candidate.textContent === 'Set to sequential')!
@@ -1101,7 +1102,7 @@ describe('RuntimeSettingsGroupEditor', () => {
         <RuntimeSettingsGroupEditor groups={GROUPS} focusedIndex={0} onFocusChange={() => {}} overrides={[undefined, undefined]} onChange={onChange} onApplyToGroups={() => {}} />,
       )
     })
-    clickTab('Error Handling')
+    clickTab('Error handling')
     const card = Array.from(container.querySelectorAll('label')).find(l => (l.textContent || '').includes('Advanced trace'))
     expect(card).toBeTruthy()
     const checkbox = card!.querySelector('input[type="checkbox"]') as HTMLInputElement
@@ -1118,7 +1119,7 @@ describe('RuntimeSettingsGroupEditor', () => {
       )
     })
     // Each group shows its own HTTP sub-sections, with no sub-tab row.
-    clickTab('HTTP Transport')
+    clickTab('HTTP transport')
     expect(httpSubsections()).toEqual(['request_defaults', 'session_cache'])
     expect(container.querySelector('.http-transport-tab')).toBeNull()
     clickTab('Timeouts')
@@ -1153,7 +1154,7 @@ describe('RuntimeSettingsGroupEditor', () => {
         />,
       )
     })
-    clickTab('HTTP Transport')
+    clickTab('HTTP transport')
     clickTab('Timeouts')
     const placeholders = (sel: string) =>
       Array.from(container.querySelectorAll(`[data-http-subtab-panel="${sel.includes('password') ? 'authentication' : 'timeouts'}"] ${sel}`)).map(i => (i as HTMLInputElement).placeholder)
@@ -1184,7 +1185,7 @@ describe('RuntimeSettingsGroupEditor', () => {
     })
     const inputFor = (label: string) => Array.from(container.querySelectorAll('label'))
       .find(item => item.querySelector('span')?.textContent === label)?.querySelector<HTMLInputElement>('input')
-    clickTab('HTTP Transport')
+    clickTab('HTTP transport')
     clickTab('Timeouts')
     // The editor names each field by its catalog label.
     const label = (path: string) => runtimeConfigFieldDisplayLabel(path) ?? path
@@ -1221,7 +1222,7 @@ describe('RuntimeSettingsGroupEditor', () => {
         />,
       )
     })
-    clickTab('Iteration Pacing')
+    clickTab('Iteration pacing')
     const pacing = findLabeledControl<HTMLSelectElement>('Pacing mode', 'select')
     act(() => setSelectValue(pacing, 'random_delay'))
     const last = onChange.mock.calls[onChange.mock.calls.length - 1]?.[1]
@@ -1254,7 +1255,7 @@ describe('RuntimeSettingsGroupEditor', () => {
         />,
       )
     })
-    clickTab('Think Time')
+    clickTab('Think time')
     const distribution = findLabeledControl<HTMLSelectElement>('Think time mode', 'select')
     act(() => setSelectValue(distribution, 'uniform'))
     const last = onChange.mock.calls[onChange.mock.calls.length - 1]?.[1]
@@ -1320,7 +1321,7 @@ describe('RuntimeSettingsGroupEditor', () => {
         />,
       )
     })
-    clickTab('Error Handling')
+    clickTab('Error handling')
     // The scenario default disables continue-on-error; the group inherits it.
     const continueOnError = findLabeledControl<HTMLSelectElement>('Continue iteration on action error', 'select')
     expect(continueOnError.value).toBe('')
@@ -1361,7 +1362,7 @@ describe('RuntimeSettingsGroupEditor', () => {
         />,
       )
     })
-    clickTab('Error Handling')
+    clickTab('Error handling')
     const advancedTrace = Array.from(container.querySelectorAll('label')).find(label =>
       (label.textContent || '').includes('Advanced trace'),
     )?.querySelector('input[type="checkbox"]') as HTMLInputElement
@@ -1392,7 +1393,7 @@ describe('RuntimeSettingsGroupEditor', () => {
         />,
       )
     })
-    clickTab('Error Handling')
+    clickTab('Error handling')
     const redact = Array.from(container.querySelectorAll('label')).find(label =>
       (label.textContent || '').includes('Redact script credentials in run evidence'),
     ) as HTMLLabelElement
@@ -1426,7 +1427,7 @@ describe('RuntimeSettingsGroupEditor', () => {
         />,
       )
     })
-    clickTab('Error Handling')
+    clickTab('Error handling')
     const checkbox = Array.from(container.querySelectorAll('label')).find(label =>
       (label.textContent || '').includes('Redact script credentials in run evidence'),
     )?.querySelector('input[type="checkbox"]') as HTMLInputElement
@@ -1474,7 +1475,7 @@ describe('RuntimeSettingsGroupEditor', () => {
         />,
       )
     })
-    clickTab('Run Logic')
+    clickTab('Run logic')
     act(() => setInputValue(findLabeledControl<HTMLInputElement>('Shared transaction limit', 'input'), '500'))
     const last = onChange.mock.calls[onChange.mock.calls.length - 1]?.[1]
     expect(last.run_logic).toEqual({ max_transactions: 500 })
@@ -1493,7 +1494,7 @@ describe('RuntimeSettingsGroupEditor', () => {
         overrides={[override]} onChange={onChange} onApplyToGroups={() => {}} />)
     })
     render()
-    clickTab('HTTP Transport')
+    clickTab('HTTP transport')
     clickTab('Connection')
     expect(container.querySelector('legend')?.textContent).toBe('QUIC (HTTP/3)')
     expect(findLabeledControl<HTMLInputElement>('Broken origin TTL (ms)', 'input').placeholder).toBe('Inherit (60,000)')
@@ -1573,7 +1574,7 @@ describe('RuntimeSettingsGroupEditor', () => {
         />,
       )
     })
-    clickTab('HTTP Transport')
+    clickTab('HTTP transport')
     clickTab('Connection')
     const version = findLabeledControl<HTMLSelectElement>('HTTP protocol version', 'select')
     expect(Array.from(version.options).map(option => option.textContent)).toEqual([
@@ -1707,7 +1708,7 @@ describe('RuntimeSettingsGroupEditor', () => {
       )
     })
 
-    clickTab('HTTP Transport')
+    clickTab('HTTP transport')
     clickTab('TLS / SSL')
     act(() => setInputValue(findLabeledControl<HTMLInputElement>('CA certificate bundle file', 'input'), 'group-ca.crt'))
     expect(onChange.mock.calls[onChange.mock.calls.length - 1]?.[1].http).toEqual({
@@ -1783,7 +1784,7 @@ describe('RuntimeSettingsGroupEditor', () => {
         <RuntimeSettingsGroupEditor groups={GROUPS} focusedIndex={0} onFocusChange={() => {}} overrides={[undefined, undefined]} onChange={onChange} onApplyToGroups={() => {}} />,
       )
     })
-    clickTab('Browser Emulation')
+    clickTab('Browser emulation')
     const browserSelect = container.querySelector<HTMLSelectElement>('select[aria-label="Emulated browser family"]')
     expect(browserSelect).toBeTruthy()
     act(() => {
@@ -1819,7 +1820,7 @@ describe('RuntimeSettingsGroupEditor', () => {
         <RuntimeSettingsGroupEditor groups={GROUPS} focusedIndex={0} onFocusChange={() => {}} overrides={[groupOverride, undefined]} onChange={onChange} onApplyToGroups={() => {}} />,
       )
     })
-    clickTab('Browser Emulation')
+    clickTab('Browser emulation')
     const modeSelect = container.querySelector<HTMLSelectElement>('select[aria-label="Browser emulation mode"]')
     expect(modeSelect).toBeTruthy()
     act(() => {
@@ -1850,7 +1851,7 @@ describe('RuntimeSettingsGroupEditor', () => {
           <RuntimeSettingsGroupEditor groups={[group]} focusedIndex={0} onFocusChange={() => {}} overrides={[undefined]} onChange={onChange} onApplyToGroups={() => {}} />,
         )
       })
-      clickTab('Browser Emulation')
+      clickTab('Browser emulation')
       const written = () => onChange.mock.calls[onChange.mock.calls.length - 1]?.[1] as ScenarioRuntimeSettingsDraft | undefined
       const merged = () => materializeRuntimeSettingsForApply(undefined, group.scriptConfig, undefined, written())
       return { written, merged }
@@ -1912,7 +1913,7 @@ describe('RuntimeSettingsGroupEditor', () => {
         <RuntimeSettingsGroupEditor groups={[group]} focusedIndex={0} onFocusChange={() => {}} overrides={[current]} onChange={(_index, next) => { current = next; render() }} onApplyToGroups={() => {}} />,
       )
       act(() => render())
-      clickTab('Browser Emulation')
+      clickTab('Browser emulation')
       const select = (label: string) => container.querySelector<HTMLSelectElement>(`select[aria-label="${label}"]`)!
       return {
         pick: (label: string, value: string) => act(() => setSelectValue(select(label), value)),
@@ -2108,7 +2109,7 @@ describe('RuntimeSettingsGroupEditor', () => {
         <RuntimeSettingsGroupEditor groups={GROUPS} focusedIndex={0} onFocusChange={() => {}} overrides={[undefined, undefined]} onChange={() => {}} onApplyToGroups={() => {}} />,
       )
     })
-    clickTab('HTTP Transport')
+    clickTab('HTTP transport')
     expect(subTabLabels()).not.toContain('Browser (Playwright)')
     // browser group → Browser emulation sub-tab present.
     act(() => {
@@ -2116,7 +2117,7 @@ describe('RuntimeSettingsGroupEditor', () => {
         <RuntimeSettingsGroupEditor groups={GROUPS} focusedIndex={1} onFocusChange={() => {}} overrides={[undefined, undefined]} onChange={() => {}} onApplyToGroups={() => {}} />,
       )
     })
-    clickTab('HTTP Transport')
+    clickTab('HTTP transport')
     expect(subTabLabels()).toContain('Browser (Playwright)')
   })
 
@@ -2144,7 +2145,7 @@ describe('RuntimeSettingsGroupEditor', () => {
       )
     })
 
-    clickTab('HTTP Transport')
+    clickTab('HTTP transport')
     act(() => findButton('Show preview')?.dispatchEvent(new MouseEvent('click', { bubbles: true })))
 
     expect(container.querySelector<HTMLSelectElement>('.http-effective-preview select')?.value).toBe('0')
@@ -2189,7 +2190,7 @@ describe('RuntimeSettingsGroupEditor', () => {
         />,
       )
     })
-    clickTab('Error Handling')
+    clickTab('Error handling')
     // The v1 section omits continue_on_error, which inherits the scenario policy (enabled).
     const continueSelect = findLabeledControl<HTMLSelectElement>('Continue iteration on action error', 'select')
     expect(continueSelect.value).toBe('')
@@ -2227,7 +2228,7 @@ describe('RuntimeSettingsGroupEditor', () => {
       <RuntimeSettingsGroupEditor groups={[group]} focusedIndex={0} onFocusChange={() => {}} overrides={[current]} onChange={(_index, next) => { current = next; render() }} onApplyToGroups={() => {}} />,
     )
     act(() => render())
-    clickTab('Error Handling')
+    clickTab('Error handling')
     const capture = () => {
       const label = Array.from(container.querySelectorAll('label')).find(candidate => (candidate.textContent || '').startsWith('Exchange capture'))
       return label!.querySelector('select') as HTMLSelectElement
@@ -2253,7 +2254,7 @@ describe('RuntimeSettingsGroupEditor', () => {
         />,
       )
     })
-    clickTab('Error Handling')
+    clickTab('Error handling')
     expect(container.textContent).toContain('Exchange capture')
     expect(container.textContent).toContain('Response property analytics')
   })
@@ -2284,7 +2285,7 @@ describe('RuntimeSettingsGroupEditor', () => {
         />,
       )
     })
-    clickTab('Session & Cache')
+    clickTab('Session & cache')
     const cacheOverride = findLabeledControl<HTMLSelectElement>('Enable HTTP response cache', 'select')
     expect(cacheOverride.value).toBe('')
     expect(cacheOverride.options[0].textContent).toBe('Inherit (Enabled)')
@@ -2365,7 +2366,7 @@ describe('RuntimeSettingsGroupEditor', () => {
         />,
       )
     })
-    clickTab('HTTP Transport')
+    clickTab('HTTP transport')
     clickTab('Timeouts')
     const connectInput = Array.from(container.querySelectorAll<HTMLInputElement>('input[type="number"]'))
       .find(input => input.closest('label')?.textContent?.includes('Connect timeout'))
@@ -2418,7 +2419,7 @@ describe('RuntimeSettingsGroupEditor', () => {
     expect(buildRuntimeSettingsPayload(last)).toEqual({ websocket: { callback_interval_ms: 250 }, override_fields: ['websocket.callback_interval_ms'] })
 
     render(last)
-    clickTab('Error Handling')
+    clickTab('Error handling')
     act(() => setSelectValue(findLabeledControl<HTMLSelectElement>('Continue iteration on action error', 'select'), 'false'))
     last = onChange.mock.calls[onChange.mock.calls.length - 1]?.[1] as ScenarioRuntimeSettingsDraft
     // The scripts' retries, delays and the rest of each section keep applying.
@@ -2448,7 +2449,7 @@ describe('RuntimeSettingsGroupEditor', () => {
         <RuntimeSettingsGroupEditor groups={GROUPS} focusedIndex={0} onFocusChange={() => {}} overrides={[stored, undefined]} onChange={onChange} onApplyToGroups={() => {}} />,
       )
     })
-    clickTab('HTTP Transport')
+    clickTab('HTTP transport')
     clickTab('Timeouts')
     act(() => setInputValue(findLabeledControl<HTMLInputElement>('Request timeout (ms)', 'input'), '5000'))
     const last = onChange.mock.calls[onChange.mock.calls.length - 1]?.[1] as ScenarioRuntimeSettingsDraft

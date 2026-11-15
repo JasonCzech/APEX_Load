@@ -3545,7 +3545,7 @@ describe('CommandCenterPrototype', () => {
     expect(document.querySelector('.command-group-context-menu')).toBeNull()
     const dialog = document.querySelector('.group-run-settings-dialog') as HTMLElement
     expect(dialog).not.toBeNull()
-    expect(dialog.textContent).toContain('Runtime Settings — Live Checkout')
+    expect(dialog.textContent).toContain('Runtime settings — Live Checkout')
     expect(fetchMock).toHaveBeenCalledWith(
       expect.stringContaining('/api/v1/tests/live-vuser-1/groups/Live%20Checkout/runtime-settings'),
       expect.anything(),

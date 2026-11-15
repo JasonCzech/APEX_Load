@@ -2,6 +2,7 @@ import type { ReactNode } from 'react'
 import './ScenarioOverrideFields.css'
 import { RUNTIME_VALUE_PROVENANCE_LABELS, type RuntimeValueProvenance } from './canonicalRuntimeTaxonomy'
 import { isProjectSecretReference } from './protocolCredentialLeaves'
+import { effectiveRuntimeFieldLabel } from './effectiveRuntimeSummaryModel'
 import { formatOverrideEntryValue, parseTriStateSelectValue, REDACTED_SECRET, triStateSelectValue } from './scenarioOverrideValues'
 import { useValueBeforeTyping } from './useValueBeforeTyping'
 
@@ -151,7 +152,7 @@ export function SecretOverrideInput({ label, ariaLabel, value, inheritsValue, on
     : cleared
       ? 'Cleared'
       : inheritsValue
-        ? 'Inherit (set by a lower layer)'
+        ? 'Inherit (set, hidden)'
         : 'Inherit (not set)'
   return (
     <label>
@@ -282,14 +283,18 @@ export function RuntimeOverridePanelList({ entries, provenance, badgeLabel, onRe
     <div className="runtime-override-panel-list" data-testid="runtime-override-panel-list">
       <strong>Other overrides in this section</strong>
       <ul>
-        {entries.map(entry => (
-          <li key={entry.path} data-override-path={entry.path}>
-            <code>{entry.path}</code>
-            <span className="runtime-override-panel-value">{formatOverrideEntryValue(entry.path, entry.value)}</span>
-            <RuntimeFieldProvenanceBadge provenance={provenance} label={badgeLabel} />
-            <ResetToInheritedButton fieldLabel={entry.path} onReset={() => onReset(entry.path)} />
-          </li>
-        ))}
+        {entries.map(entry => {
+          // The name on screen is the setting's label; its path stays on hover for support.
+          const label = effectiveRuntimeFieldLabel(entry.path)
+          return (
+            <li key={entry.path} data-override-path={entry.path}>
+              <span className="runtime-override-panel-label" title={entry.path}>{label}</span>
+              <span className="runtime-override-panel-value">{formatOverrideEntryValue(entry.path, entry.value)}</span>
+              <RuntimeFieldProvenanceBadge provenance={provenance} label={badgeLabel} />
+              <ResetToInheritedButton fieldLabel={label} onReset={() => onReset(entry.path)} />
+            </li>
+          )
+        })}
       </ul>
     </div>
   )

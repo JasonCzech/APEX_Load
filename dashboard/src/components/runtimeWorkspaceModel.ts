@@ -2,6 +2,7 @@ import type { ScriptConfig } from '../types/scripts'
 import type { RuntimeSettingsSectionId } from './scriptEditorRuntimeSettingsModel'
 import { getCanonicalGroupForSection, type CanonicalRuntimeGroupId } from './runtime-settings/canonicalRuntimeTaxonomy'
 import { runtimeConfigGroupLabel } from '../types/generated/runtimeConfigCatalog'
+import { formatMillisecondsRangeWithHint, formatMillisecondsWithHint, formatThinkTimeMean } from './runtimeTiming'
 
 /** The engine caps an exponential think-time draw at this multiple of max_ms. */
 export const EXPONENTIAL_THINK_TIME_CAP_FACTOR = 4
@@ -60,27 +61,27 @@ const RUNTIME_WORKSPACE_SECTIONS: {
   label: string
   fields: (keyof ScriptConfig)[]
 }[] = [
-  { id: 'script_config', label: 'Script Configuration', fields: ['base_url', 'native_services', 'jmeter', 'sampler_schedules'] },
-  { id: 'runlogic', label: 'Run Logic', fields: ['run_logic', 'pacing'] },
-  { id: 'pacing', label: 'Iteration Pacing', fields: ['pacing'] },
-  { id: 'think', label: 'Think Time', fields: ['think_time'] },
-  { id: 'http', label: 'HTTP Transport', fields: ['http'] },
-  { id: 'browser_emulation', label: 'Browser Emulation', fields: ['browser_emulation'] },
-  { id: 'errors', label: 'Error Handling', fields: ['error_handling', 'results'] },
+  { id: 'script_config', label: 'Script configuration', fields: ['base_url', 'native_services', 'jmeter', 'sampler_schedules'] },
+  { id: 'runlogic', label: 'Run logic', fields: ['run_logic', 'pacing'] },
+  { id: 'pacing', label: 'Iteration pacing', fields: ['pacing'] },
+  { id: 'think', label: 'Think time', fields: ['think_time'] },
+  { id: 'http', label: 'HTTP transport', fields: ['http'] },
+  { id: 'browser_emulation', label: 'Browser emulation', fields: ['browser_emulation'] },
+  { id: 'errors', label: 'Error handling', fields: ['error_handling', 'results'] },
   { id: 'log', label: 'Logging', fields: ['log'] },
-  { id: 'soap', label: 'SOAP Settings', fields: ['soap'] },
+  { id: 'soap', label: 'SOAP settings', fields: ['soap'] },
   { id: 'java_http', label: 'Java over HTTP', fields: ['java_http'] },
   { id: 'java_vuser', label: 'Java VUser', fields: ['java_vuser'] },
-  { id: 'jms', label: 'JMS Runtime', fields: ['jms'] },
+  { id: 'jms', label: 'JMS runtime', fields: ['jms'] },
   { id: 'kafka', label: 'Kafka runtime', fields: ['kafka'] },
-  { id: 'eventhubs', label: 'Event Hubs Runtime', fields: ['eventhubs'] },
-  { id: 'websocket', label: 'WebSocket Runtime', fields: ['websocket'] },
-  { id: 'grpc', label: 'gRPC Runtime', fields: ['grpc'] },
-  { id: 'database', label: 'Database Runtime', fields: ['database'] },
-  { id: 'network', label: 'Network Runtime', fields: ['network'] },
-  { id: 'appium', label: 'Appium Device', fields: ['appium'] },
-  { id: 'web_runtime', label: 'Web HTTP/HTML Compatibility', fields: ['web_runtime'] },
-  { id: 'imported_source', label: 'Imported Source Runtime Settings', fields: [] },
+  { id: 'eventhubs', label: 'Event Hubs runtime', fields: ['eventhubs'] },
+  { id: 'websocket', label: 'WebSocket runtime', fields: ['websocket'] },
+  { id: 'grpc', label: 'gRPC runtime', fields: ['grpc'] },
+  { id: 'database', label: 'Database runtime', fields: ['database'] },
+  { id: 'network', label: 'Network runtime', fields: ['network'] },
+  { id: 'appium', label: 'Appium device', fields: ['appium'] },
+  { id: 'web_runtime', label: 'Web HTTP/HTML compatibility', fields: ['web_runtime'] },
+  { id: 'imported_source', label: 'Imported source runtime settings', fields: [] },
 ]
 
 /**
@@ -102,7 +103,7 @@ export const RUNTIME_WORKSPACE_CATEGORIES: {
 export function runtimeStopConditions(config: ScriptConfig): string[] {
   const logic = config.run_logic
   return [
-    logic?.iterations ? isOpenWorkloadModel(config) ? `${logic.iterations} × assigned workers total arrivals` : `${logic.iterations} iterations per virtual user` : '',
+    logic?.iterations ? isOpenWorkloadModel(config) ? `${logic.iterations} × assigned workers total arrivals` : `${logic.iterations} iterations per VUser` : '',
     logic?.global_iterations ? `${logic.global_iterations} shared iterations` : '',
     logic?.max_transactions ? `${logic.max_transactions} transactions` : '',
     'Duration set by the scenario or run',
@@ -144,8 +145,8 @@ export function effectiveThinkTimeLabel(config: ScriptConfig): string {
   if (!think || think.ignore || think.type === 'none') return 'No think-time delay'
   const thinkDist = think.distribution
   const effectiveType = think.type === 'exponential' || thinkDist === 'exponential' ? 'exponential' : think.type
-  const base = effectiveType === 'random_percentage' ? `${think.min_percent ?? 0}–${think.max_percent ?? 0}% of recorded action delays` : effectiveType === 'recorded' ? 'Recorded action delays' : effectiveType === 'uniform' ? `${(think.min_ms ?? 0) / 1000}–${(think.max_ms ?? 0) / 1000} seconds` : `${effectiveType || 'fixed'} ${((think?.mean_ms ?? 0) / 1000)} seconds`
-  return `${base} × ${think?.multiplier || 1}${think?.limit_ms ? `, capped at ${think.limit_ms / 1000} seconds` : ''}`
+  const base = effectiveType === 'random_percentage' ? `${think.min_percent ?? 0}–${think.max_percent ?? 0}% of recorded action delays` : effectiveType === 'recorded' ? 'Recorded action delays' : effectiveType === 'uniform' ? `Uniform · ${formatMillisecondsRangeWithHint(think.min_ms, think.max_ms)}` : formatThinkTimeMean(effectiveType, think?.mean_ms)
+  return `${base} × ${think?.multiplier || 1}${think?.limit_ms ? `, capped at ${formatMillisecondsWithHint(think.limit_ms)}` : ''}`
 }
 
 export const RUNTIME_SEARCH_TERMS: Partial<Record<RuntimeSettingsSectionId, string>> = {

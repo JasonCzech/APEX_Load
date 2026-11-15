@@ -285,7 +285,7 @@ export function SettingValue({ category, path, parameter, value, label, type = '
 /** Why a clear-only setting takes no new value, for the protocol it belongs to. */
 function clearOnlyHint(path: string): string {
  if (path.startsWith('config.kafka.')) return 'Raw Kafka client properties are not executable, and validation rejects any value. A stored value can only be removed. Use the typed Kafka settings instead.'
- if (path.startsWith('config.java_http.')) return 'Embedded java_http does not support this setting, and validation rejects any value. A stored value can only be removed.'
+ if (path.startsWith('config.java_http.')) return 'Embedded Java over HTTP does not support this setting, and validation rejects any value. A stored value can only be removed.'
  return 'Validation rejects any value for this setting. A stored value can only be removed.'
 }
 

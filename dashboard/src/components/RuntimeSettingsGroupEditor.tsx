@@ -69,7 +69,7 @@ import {
   type CanonicalRuntimeGroupId,
   type RuntimeValueProvenance,
 } from './runtime-settings/canonicalRuntimeTaxonomy'
-import { describeEffectiveRuntimeSection } from './runtime-settings/effectiveRuntimeSummaryModel'
+import { describeEffectiveRuntimeSection, effectiveRuntimeFieldLabel } from './runtime-settings/effectiveRuntimeSummaryModel'
 import {
   RuntimeOverrideField,
   RuntimeOverridePanelList,
@@ -127,7 +127,7 @@ export interface RuntimeSettingsGroupEditorProps {
   scenarioDefaultLabel?: string
   /** Badge label for values no override row sets. A mount that stands for many
    *  groups with no single script (test- or scenario-wide) defaults to
-   *  "Script or engine default", since each group's script still applies. */
+   *  "Script value", since each group's script still applies. */
   inheritedDefaultLabel?: string
   /** Section applicability protocols. A scenario- or test-wide mount passes every
    *  member protocol so a section applicable to at least one group stays editable;
@@ -331,7 +331,7 @@ function pathUnder(path: string, root: string): boolean {
   return path === root || path.startsWith(`${root}.`)
 }
 
-const MULTI_GROUP_INHERITED_LABEL = 'Script or engine default'
+const MULTI_GROUP_INHERITED_LABEL = 'Script value'
 /** The rail's protocol badge on a mount whose groups run more than one protocol. */
 const MULTI_PROTOCOL_BADGE_LABEL = 'Multiple protocols'
 
@@ -845,7 +845,9 @@ export default function RuntimeSettingsGroupEditor({
         notices.push(`Not applied to ${missing.map(nameOf).join(', ')}: no SOAP WS-Security credentials of its own. Credentials are not copied between groups, so enter them for that group first.`)
       }
       for (const blocked of report?.uncopyableCredentialTargets ?? []) {
-        notices.push(`Not applied to ${nameOf(blocked.target)}: ${blocked.paths.join(', ')} carry credentials, which are never copied between groups. Use the section's secret fields in ${groupLabel(focusGroup, index)}, then apply again.`)
+        const fields = blocked.paths.map(effectiveRuntimeFieldLabel).join(', ')
+        const carry = blocked.paths.length === 1 ? 'carries a credential, which is' : 'carry credentials, which are'
+        notices.push(`Not applied to ${nameOf(blocked.target)}: ${fields} ${carry} never copied between groups. Use the section's secret fields in ${groupLabel(focusGroup, index)}, then apply again.`)
       }
       const keptCapture = report?.exchangeCaptureNotCopiedTargets ?? []
       if (keptCapture.length > 0) {
@@ -903,7 +905,7 @@ export default function RuntimeSettingsGroupEditor({
   const baseUrlLabels = new Set(scopeProtocols.map(protocol => baseUrlFieldLabel(protocol)))
   const baseUrlLabel = baseUrlLabels.size === 1 ? [...baseUrlLabels][0] : catalogLabel('base_url')
   // The legend lists the kinds this mount's fields can carry, in its own words.
-  // A field reads as Script default only when the mount has a script to read
+  // A field reads as Script value only when the mount has a script to read
   // (fieldSource); scope-wide mounts fold it into their inherited label.
   const railProvenanceKinds: RuntimeValueProvenance[] = [
     ...(groupProvenance === 'scenario_default' ? [] : ['group_override' as const]),
@@ -1325,12 +1327,12 @@ export default function RuntimeSettingsGroupEditor({
       {!hideGroupSelector && groups.length > 1 && (
         <div className="scenario-browser-grid">
           <label>
-            <span>Focus group</span>
+            <span>Script group</span>
             <select
               className="settings-input"
               value={index}
               onChange={event => onFocusChange(Number(event.target.value))}
-              aria-label="Focus group"
+              aria-label="Script group"
             >
               {groups.map((group, groupIndex) => (
                 <option key={`${group.scriptId}-${groupIndex}`} value={groupIndex}>

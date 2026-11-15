@@ -11,8 +11,8 @@ import { type PartialRuntimeSettingsOverride, type RuntimeProtocolOverrideSectio
 import { type BrowserConfig, type BrowserEmulationConfig, type ErrorHandlingConfig, type HTTPConfig, type LogConfig, type PacingConfig, type RunLogicConfig, type ScriptConfig, type ScriptResultsConfig, type SOAPConfig, type ThinkTimeConfig, type WebRuntimeConfig, type WebSocketConfig } from '../types/scripts'
 import { formatBrowserRuntimeSummary } from './browserRuntimeSummary'
 import { formatHTTPVersion } from './httpVersionModel'
-import { formatMillisecondsAsSecondsValue, formatPacingTiming } from './runtimeTiming'
-import { RETRY_BACKOFF_OPTIONS } from './runtime-settings/scenarioOverrideOptions'
+import { formatMillisecondsWithHint, formatPacingTiming, formatThinkTimeMean } from './runtimeTiming'
+import { AUTO_TRANSACTIONS_OPTIONS, LOG_LEVEL_OPTIONS, RETRY_BACKOFF_OPTIONS } from './runtime-settings/scenarioOverrideOptions'
 import RUNTIME_OVERRIDE_BLOCK_ZERO_LEAVES from './runtimeOverrideBlockZeroLeaves.json'
 import RUNTIME_OVERRIDE_ZERO_LEAVES from './runtimeOverrideZeroLeaves.json'
 
@@ -27,7 +27,7 @@ export const RUNTIME_FIELD_SOURCE_LABEL: Record<RuntimeFieldSource, string> = {
   scenario: 'Scenario default',
   // A partial row lists only some fields of the section; the rest are inherited.
   mixed: 'Partly overridden',
-  script: 'Script default',
+  script: 'Script value',
   engine: 'Engine default',
 }
 
@@ -93,16 +93,21 @@ export function formatThinkTime(thinkTime?: RuntimeSettingsOverride['think_time'
   if (thinkTime.type === 'none' || (!thinkTime.type && !thinkTime.mean_ms)) return 'None'
   if (thinkTime.type === 'random_percentage') return `${thinkTime.min_percent ?? 0}–${thinkTime.max_percent ?? 0}% of recorded think time`
   if (thinkTime.type === 'recorded') return 'Replay recorded think time'
-  return `${thinkTime.type || 'fixed'} · ${thinkTime.mean_ms || 0}ms`
+  return formatThinkTimeMean(thinkTime.type, thinkTime.mean_ms)
+}
+
+/** A select value as its editor names it, else the raw value in words. */
+function optionLabel(options: readonly { value: string; label: string }[], value: string): string {
+  return options.find(option => option.value === value)?.label ?? value.replace(/_/g, ' ')
 }
 
 export function formatLogLevel(level?: string): string | null {
-  return level ? level : null
+  return level ? optionLabel(LOG_LEVEL_OPTIONS, level) : null
 }
 
 export function formatAutoTransactions(value?: string): string | null {
   if (!value) return null
-  return value.replace(/_/g, ' ')
+  return optionLabel(AUTO_TRANSACTIONS_OPTIONS, value)
 }
 
 export function formatIterations(iterations?: number): string | null {
@@ -111,7 +116,7 @@ export function formatIterations(iterations?: number): string | null {
 
 /** Milliseconds with a seconds hint, as the editors show durations: "45000 ms (45 s)". */
 function formatSummaryMilliseconds(value: number): string {
-  return value >= 1000 ? `${value} ms (${formatMillisecondsAsSecondsValue(value)} s)` : `${value} ms`
+  return formatMillisecondsWithHint(value)
 }
 
 /** The editor's option label for a retry backoff; an unknown value reads in sentence case. */
@@ -621,7 +626,7 @@ export function legacyRuntimeOverridePayload(runtimeSettings: ScenarioRuntimeSet
 export function formatLog(log?: RuntimeSettingsOverride['log']): string | null {
   if (!log) return null
   const parts: string[] = []
-  if (log.level) parts.push(log.level)
+  if (log.level) parts.push(optionLabel(LOG_LEVEL_OPTIONS, log.level))
   if (log.on_error_only) parts.push('on-error only')
   if (log.extended_options?.length) parts.push(`${log.extended_options.length} option${log.extended_options.length === 1 ? '' : 's'}`)
   // Tri-state: render whenever explicitly set (including false), so a log layer
@@ -653,8 +658,9 @@ export function formatHTTP(http?: RuntimeSettingsOverride['http']): string | nul
   if (http.version) parts.push(formatHTTPVersion(http.version))
   if (http.tls?.min_version) parts.push(`TLS ${http.tls.min_version}`)
   if (http.proxy_mode && http.proxy_mode !== 'none') parts.push('proxy')
-  if (http.request_timeout_ms) parts.push(`${http.request_timeout_ms}ms timeout`)
-  if (http.default_headers && Object.keys(http.default_headers).length) parts.push(`${Object.keys(http.default_headers).length} headers`)
+  if (http.request_timeout_ms) parts.push(`${formatMillisecondsWithHint(http.request_timeout_ms)} timeout`)
+  const headerCount = http.default_headers ? Object.keys(http.default_headers).length : 0
+  if (headerCount) parts.push(`${headerCount} ${headerCount === 1 ? 'header' : 'headers'}`)
   return parts.length > 0 ? parts.join(' · ') : 'configured'
 }
 
@@ -701,7 +707,7 @@ export function formatBrowserConfig(browser?: RuntimeSettingsOverride['browser_c
  * shape so the existing formatters can render the script's *actual* values as the
  * lowest resolution layer (below scenario default and group override). This is what
  * lets the Effective value column show the real script value (e.g. "Fixed delay ·
- * 250ms") instead of a generic "Script default" placeholder. Fields with no
+ * 250ms") instead of a generic "Script value" placeholder. Fields with no
  * script-config equivalent are left unset and fall through to the engine-default
  * label.
  */

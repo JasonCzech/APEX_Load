@@ -315,7 +315,7 @@ describe('HttpRequestDefaultsEditor', () => {
     expect(previewRows[0].textContent).toContain('authored-agent')
     expect(previewRows[0].textContent).not.toContain('typed-agent')
     expect(container.querySelector('.http-preview-suppressed')?.textContent).toContain('Typed setting')
-    expect(container.querySelector('.http-preview-suppressed')?.textContent).toContain('Script default')
+    expect(container.querySelector('.http-preview-suppressed')?.textContent).toContain('Script value')
   })
 
   it('includes typed authentication in the effective preview', () => {
@@ -338,7 +338,7 @@ describe('HttpRequestDefaultsEditor', () => {
 
     act(() => click(Array.from(container.querySelectorAll('button')).find(button => button.textContent === 'Show preview') || null))
     expect(container.textContent).toContain('Typed setting')
-    expect(container.textContent).toContain('Script default')
+    expect(container.textContent).toContain('Script value')
     expect(container.textContent).toContain('Action override')
   })
 

@@ -21,7 +21,7 @@ import { HTTP_VERSION_OPTIONS, inheritedHTTPActionVersion, scriptHTTPVersionSett
 import { RuntimeSectionIcon } from './RuntimeSectionIcon'
 import { getTlsMaxVersionHttp3Warning } from './runtime-settings'
 import { AUTH_TYPE_OPTIONS, PROXY_MODE_OPTIONS } from './runtime-settings/scenarioOverrideOptions'
-import SecondsFromMillisecondsInput from './SecondsFromMillisecondsInput'
+import MillisecondsInput from './MillisecondsInput'
 import {
   BROWSER_DEVICE_PROFILES,
   formatBrowserDeviceProfileLabel,
@@ -95,7 +95,7 @@ export function HttpTransportRuntimeSection({ script, sectionIsActive, onSelectS
     <div className={`settings-section ${runtimeSectionIsActive('http') ? 'open' : ''}`}>
       <button className="section-toggle" onClick={() => selectRuntimeSettingsSection('http')}>
         <RuntimeSectionIcon section="http" />
-        <span className="section-label">HTTP Transport</span>
+        <span className="section-label">HTTP transport</span>
         <span className="section-summary">
           {formatHTTPSettingsSummary(
             httpSettingsValue,
@@ -124,7 +124,7 @@ export function HttpTransportRuntimeSection({ script, sectionIsActive, onSelectS
               onAddRuntimeAction={onAddHTTPRuntimeAction}
               onChange={updateHTTPSettings}
               onNewUserEachIterationChange={enabled => updateBrowserEmulationCache({ new_user_each_iteration: enabled })}
-              originLabel="Script default"
+              originLabel="Script value"
               section="request"
               value={httpSettingsValue}
             />
@@ -167,17 +167,17 @@ export function HttpTransportRuntimeSection({ script, sectionIsActive, onSelectS
             <h4 id="http-transport-heading-timeouts" className="runtime-group-subsection-heading">{HTTP_TRANSPORT_PANEL_HEADINGS.timeouts}</h4>
             <div className="form-grid">
               <HTTPReplayPolicyFields section="timeouts" value={script.config.http} onChange={patch => updateField('config.http', { ...script.config.http, ...patch })} />
-              <label><span>{runtimeConfigFieldDisplayLabel('config.http.connect_timeout_ms', { unit: 's' })}</span>
-                <SecondsFromMillisecondsInput valueMs={script.config.http?.connect_timeout_ms} fallbackMs={30000}
+              <label><span>{runtimeConfigFieldDisplayLabel('config.http.connect_timeout_ms')}</span>
+                <MillisecondsInput valueMs={script.config.http?.connect_timeout_ms} fallbackMs={30000}
                   onChangeMs={value => updateField('config.http', { ...script.config.http, connect_timeout_ms: value ?? 0 })} /></label>
-              <label><span>{runtimeConfigFieldDisplayLabel('config.http.request_timeout_ms', { unit: 's' })}</span>
-                <SecondsFromMillisecondsInput valueMs={script.config.http?.request_timeout_ms} fallbackMs={60000}
+              <label><span>{runtimeConfigFieldDisplayLabel('config.http.request_timeout_ms')}</span>
+                <MillisecondsInput valueMs={script.config.http?.request_timeout_ms} fallbackMs={60000}
                   onChangeMs={value => updateField('config.http', { ...script.config.http, request_timeout_ms: value ?? 0 })} /></label>
-              <label><span>{runtimeConfigFieldDisplayLabel('config.http.tls_timeout_ms', { unit: 's' })}</span>
-                <SecondsFromMillisecondsInput valueMs={script.config.http?.tls_timeout_ms} fallbackMs={10000}
+              <label><span>{runtimeConfigFieldDisplayLabel('config.http.tls_timeout_ms')}</span>
+                <MillisecondsInput valueMs={script.config.http?.tls_timeout_ms} fallbackMs={10000}
                   onChangeMs={value => updateField('config.http', { ...script.config.http, tls_timeout_ms: value ?? 0 })} /></label>
-              <label><span>{runtimeConfigFieldDisplayLabel('config.http.idle_timeout_ms', { unit: 's' })}</span>
-                <SecondsFromMillisecondsInput valueMs={script.config.http?.idle_timeout_ms} fallbackMs={90000}
+              <label><span>{runtimeConfigFieldDisplayLabel('config.http.idle_timeout_ms')}</span>
+                <MillisecondsInput valueMs={script.config.http?.idle_timeout_ms} fallbackMs={90000}
                   onChangeMs={value => updateField('config.http', { ...script.config.http, idle_timeout_ms: value ?? 0 })} /></label>
             </div>
           </div>}
@@ -492,8 +492,8 @@ export function HttpTransportRuntimeSection({ script, sectionIsActive, onSelectS
             </CanonicalSubGroup>
             <CanonicalSubGroup group="protocol_behavior_session" heading="Protocol behavior & session">
             <div className="form-grid">
-              <label data-catalog-path="config.browser.slow_mo_ms"><span>Slow Mo (s)</span>
-                <SecondsFromMillisecondsInput valueMs={script.config.browser?.slow_mo_ms} emptyWhenUndefined placeholder="0.05"
+              <label data-catalog-path="config.browser.slow_mo_ms"><span>{runtimeConfigFieldDisplayLabel('config.browser.slow_mo_ms')}</span>
+                <MillisecondsInput valueMs={script.config.browser?.slow_mo_ms} emptyWhenUndefined placeholder="50"
                   onChangeMs={value => updateField('config.browser', { ...script.config.browser, slow_mo_ms: value })} /></label>
               <label data-catalog-path="config.browser.download_resources">
                 <span>{runtimeConfigFieldDisplayLabel('config.browser.download_resources')}</span>

@@ -381,16 +381,17 @@ describe('SampleScriptImport', () => {
       .find(label => label.textContent?.includes('Pacing'))
       ?.querySelector('select')
     const pacingDelay = Array.from(container.querySelectorAll('label'))
-      .find(label => label.textContent?.includes('Pacing Delay (seconds)'))
+      .find(label => label.textContent?.includes('Pacing delay (ms)'))
       ?.querySelector('input')
     expect(pacingSelect).toBeTruthy()
     expect(pacingDelay).toBeTruthy()
     if (!pacingSelect || !pacingDelay) return
     await act(async () => {
       setControlValue(pacingSelect, 'fixed_delay')
-      setControlValue(pacingDelay, '2.5')
+      setControlValue(pacingDelay, '2500')
     })
-    expect(pacingDelay.value).toBe('2.5')
+    expect(pacingDelay.value).toBe('2500')
+    expect(pacingDelay.closest('label')?.querySelector('[data-duration-hint]')?.textContent).toBe('2.5 s')
 
     const convertButton = Array.from(container.querySelectorAll('button')).find(button => button.textContent?.includes('Inspect & review'))
     expect(convertButton).toBeTruthy()
@@ -1299,7 +1300,7 @@ it('preserves converter-authored think_time, pacing, max_retries, request_timeou
       setControlValue(fieldInput('Think time (ms)'), '400')
       setControlValue(fieldInput('Pacing'), 'fixed_delay')
       setControlValue(fieldInput('Max retries'), '2')
-      setControlValue(fieldInput('Request Timeout (ms)'), '9000')
+      setControlValue(fieldInput('Request timeout (ms)'), '9000')
       continueCheckbox.click()
     })
 
@@ -1385,7 +1386,7 @@ describe('SampleScriptImport typed timeout and default headers', () => {
     try {
       apiMock.importSample.mockResolvedValueOnce(converterResult())
       await act(async () => {
-        setControlValue(view.field('Default Headers (JSON object, optional)'), '{"X-A":"1","x-trace":"typed"}')
+        setControlValue(view.field('Default headers (JSON object, optional)'), '{"X-A":"1","x-trace":"typed"}')
       })
       await view.convert()
       await view.openDraft()
@@ -1401,7 +1402,7 @@ describe('SampleScriptImport typed timeout and default headers', () => {
     const view = await renderImport()
     try {
       await act(async () => {
-        setControlValue(view.field('Request Timeout (ms)'), '0')
+        setControlValue(view.field('Request timeout (ms)'), '0')
       })
       await view.convert()
 

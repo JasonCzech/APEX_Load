@@ -1029,7 +1029,7 @@ describe('RunReportPage', () => {
     await act(async () => {
       buttonByText(container, 'Engineer lens')?.click()
     })
-    expect(container.textContent).toContain('Unsaved Changes')
+    expect(container.textContent).toContain('Unsaved changes')
     expect(container.querySelector('[data-testid="lens"]')?.textContent).toContain('executive')
 
     await act(async () => {
@@ -1137,7 +1137,7 @@ describe('RunReportPage', () => {
 
     await act(async () => buttonByText(container, 'Export report')?.click())
     await act(async () => buttonByText(container, 'Engineer lens')?.click())
-    expect(container.textContent).toContain('Unsaved Changes')
+    expect(container.textContent).toContain('Unsaved changes')
     await act(async () => buttonByText(container, 'Save changes')?.click())
     expect(mocks.api.saveTestReportAnnotations).toHaveBeenCalledTimes(1)
 

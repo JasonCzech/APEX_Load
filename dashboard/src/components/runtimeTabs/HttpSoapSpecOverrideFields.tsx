@@ -9,6 +9,7 @@ import {
   type HttpSoapOverrideFieldSpec,
   type HttpSoapOverrideTab,
 } from '../runtime-settings/httpSoapOverrideFieldSpecs'
+import { DurationHint } from '../MillisecondsInput'
 
 /** The select value for a spec's explicitEmptyLabel choice; the select's own "" is Inherit. */
 const EXPLICIT_EMPTY_OPTION = '__explicit_empty__'
@@ -68,6 +69,7 @@ function SpecControl({ spec, label, ctx }: { spec: HttpSoapOverrideFieldSpec; la
               value={typeof value === 'number' && value ? value : ''}
               onChange={event => ctx.setPath(path, zeroInheritsValue(event.target.value))}
               placeholder={overridden && !value ? 'Engine default' : inh(inherited)} />
+            {path.endsWith('_ms') && <DurationHint valueMs={typeof value === 'number' ? value : undefined} />}
           </label>
         )
       }
@@ -77,6 +79,7 @@ function SpecControl({ spec, label, ctx }: { spec: HttpSoapOverrideFieldSpec; la
             value={typeof value === 'number' ? value : ''}
             onChange={event => ctx.setPath(path, event.target.value === '' ? undefined : Number(event.target.value))}
             placeholder={inh(inherited)} />
+          {path.endsWith('_ms') && <DurationHint valueMs={typeof value === 'number' ? value : undefined} />}
         </label>
       )
     case 'select': {

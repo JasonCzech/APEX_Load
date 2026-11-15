@@ -203,7 +203,7 @@ export function SocketCompatibilityPanel({
     <section className="http-socket-compatibility" aria-labelledby="socket-compatibility-heading">
       <div className="http-settings-card-heading">
         <div>
-          <h5 id="socket-compatibility-heading">Imported Socket Compatibility</h5>
+          <h5 id="socket-compatibility-heading">Imported socket compatibility</h5>
           <p>Source options are preserved for traceability. Supported values are mapped to typed settings; review-only values are never passed through as operating-system socket strings.</p>
         </div>
         {originLabel && <span className="http-setting-origin">{originLabel}</span>}
@@ -241,7 +241,7 @@ function sensitiveHeader(name: string): boolean {
 function previewHeaders(
   http: HTTPConfig,
   action?: ScriptActionDefinition,
-  defaultOrigin = 'Script default',
+  defaultOrigin = 'Script value',
 ): HeaderPreview {
   const typed: PreviewHeader[] = [
     ...(http.user_agent ? [{ name: 'User-Agent', value: http.user_agent, origin: 'Typed setting' }] : []),
@@ -423,7 +423,7 @@ export default function HttpRequestDefaultsEditor({
   }
 
   const selectedAction = requestActions[Math.min(previewActionIndex, Math.max(0, requestActions.length - 1))]
-  const headerPreview = previewHeaders(value, selectedAction, originLabel || 'Script default')
+  const headerPreview = previewHeaders(value, selectedAction, originLabel || 'Script value')
   const previewValidationErrors = [
     ...headers.flatMap(header => headerFindings(header, headers, value.version || '')),
     ...(selectedAction?.header_list || []).flatMap(header =>
@@ -470,7 +470,7 @@ export default function HttpRequestDefaultsEditor({
         <section className="http-settings-card" aria-labelledby="pinned-cookie-heading">
           <div className="http-settings-card-heading">
             <div>
-              <h5 id="pinned-cookie-heading">Pinned Cookies</h5>
+              <h5 id="pinned-cookie-heading">Pinned cookies</h5>
               <p>Use fixed routing or dark-launch cookies that must be sent on every authored request. Cookie-jar cleanup does not remove these values.</p>
             </div>
             <div className="http-settings-heading-actions">
@@ -528,7 +528,7 @@ export default function HttpRequestDefaultsEditor({
 
         <section className="http-settings-card" aria-labelledby="session-policy-heading">
           <div className="http-settings-card-heading">
-            <div><h5 id="session-policy-heading">Cookie Jar & Cache Lifecycle</h5><p>Control state learned from responses independently from pinned cookies.</p></div>
+            <div><h5 id="session-policy-heading">Cookie jar & cache lifecycle</h5><p>Control state learned from responses independently from pinned cookies.</p></div>
           </div>
           <div className="scenario-option-grid">
             {!hideBooleanPolicyControls && (<>
@@ -554,7 +554,7 @@ export default function HttpRequestDefaultsEditor({
 
         <section className="http-settings-card" aria-labelledby="runtime-cleanup-heading">
           <div className="http-settings-card-heading">
-            <div><h5 id="runtime-cleanup-heading">Precise Runtime Cleanup</h5><p>Add a native action at the end of the current action list, then move it to the exact lifecycle point you need.</p></div>
+            <div><h5 id="runtime-cleanup-heading">Precise runtime cleanup</h5><p>Add a native action at the end of the current action list, then move it to the exact lifecycle point you need.</p></div>
           </div>
           {onAddRuntimeAction ? (
             <div className="http-runtime-actions">
@@ -567,7 +567,7 @@ export default function HttpRequestDefaultsEditor({
               ))}
             </div>
           ) : (
-            <div className="http-settings-empty">Cleanup actions are authored in the script sequence. Open the script’s Session &amp; Cache settings to insert one at an exact step.</div>
+            <div className="http-settings-empty">Cleanup actions are authored in the script sequence. Open the script’s Session &amp; cache settings to insert one at an exact step.</div>
           )}
         </section>
       </div>
@@ -588,7 +588,7 @@ export default function HttpRequestDefaultsEditor({
 
       <section className="http-settings-card" aria-labelledby="default-header-heading">
         <div className="http-settings-card-heading">
-          <div><h5 id="default-header-heading">Default Request Headers</h5><p>Applied to every authored HTTP request. Action-level headers override matching names.</p></div>
+          <div><h5 id="default-header-heading">Default request headers</h5><p>Applied to every authored HTTP request. Action-level headers override matching names.</p></div>
           <div className="http-settings-heading-actions">
             <button type="button" className="btn btn-sm btn-ghost" onClick={() => {
               setBulkEditor('headers')
@@ -661,7 +661,7 @@ export default function HttpRequestDefaultsEditor({
       </section>
 
       <section className="http-settings-card" aria-labelledby="typed-default-heading">
-        <div className="http-settings-card-heading"><div><h5 id="typed-default-heading">Typed Request Behavior</h5><p>Use dedicated controls for browser identity and trace generation; custom rows above remain authoritative.</p></div></div>
+        <div className="http-settings-card-heading"><div><h5 id="typed-default-heading">Typed request behavior</h5><p>Use dedicated controls for browser identity and trace generation; custom rows above remain authoritative.</p></div></div>
         <div className="form-grid">
           <label className="full-width"><span>User-Agent</span><input value={value.user_agent || ''} onChange={event => onChange({ user_agent: event.target.value || undefined })} placeholder="Mozilla/5.0 …" /></label>
           <label><span>Accept-Encoding</span><input value={value.accept_encoding || ''} onChange={event => onChange({ accept_encoding: event.target.value || undefined })} placeholder="gzip, deflate, br" /></label>
@@ -675,7 +675,7 @@ export default function HttpRequestDefaultsEditor({
 
       <section className="http-settings-card" aria-labelledby="effective-preview-heading">
         <div className="http-settings-card-heading">
-          <div><h5 id="effective-preview-heading">Effective Request Preview</h5><p>Review the winning header layer for the selected request.</p></div>
+          <div><h5 id="effective-preview-heading">Effective request preview</h5><p>Review the winning header layer for the selected request.</p></div>
           <button type="button" className="btn btn-sm btn-ghost" onClick={() => setPreviewOpen(open => !open)} aria-expanded={previewOpen}>{previewOpen ? 'Hide preview' : 'Show preview'}</button>
         </div>
         {previewOpen && (

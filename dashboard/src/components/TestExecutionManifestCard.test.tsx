@@ -210,7 +210,7 @@ describe('TestExecutionManifestCard', () => {
     expect(row('soap.ws_security.username_token.password')?.textContent).toContain('Stored secret (hidden)')
     expect(view.textContent).not.toContain('later.example.test')
     expect(view.textContent).not.toContain('[REDACTED]')
-    expect(container.textContent).toContain('Resolved from the immutable initial configuration the run started with.')
+    expect(container.textContent).toContain('Resolved from the configuration the run started with, which cannot change.')
   })
 
   it('resolves a mutable manifest from its current configuration', async () => {
@@ -219,7 +219,7 @@ describe('TestExecutionManifestCard', () => {
     await renderCard(manifest)
     const level = container.querySelector('[data-testid="effective-runtime-settings"] [data-runtime-path="log.level"]')
     expect(level?.textContent).toContain('debug')
-    expect(container.textContent).toContain('Resolved from the current configuration; the initial configuration is not verified as immutable.')
+    expect(container.textContent).toContain('Resolved from the current configuration; the configuration the run started with could not be verified as unchanged.')
   })
 
   async function renderCard(manifest: TestRunManifest | null, options: { error?: string; loading?: boolean; compact?: boolean } = {}) {

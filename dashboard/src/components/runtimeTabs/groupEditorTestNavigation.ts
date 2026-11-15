@@ -5,21 +5,21 @@ import { protocolOverrideSectionGroups, withoutProtocolPrefix } from './Protocol
 
 // Test navigation for RuntimeSettingsGroupEditor, whose canonical groups (plus
 // Summary) are its only navigation. Specs written against the panels a group
-// holds name a group; older specs name the panel ("Think Time", "TLS / SSL"),
-// which opens the group that shows it.
+// holds name a group; older specs name the panel ("Think time", "TLS / SSL",
+// in any letter case), which opens the group that shows it.
 
 /** The canonical group that shows each panel of the scenario editor. */
 export const PANEL_GROUP: Readonly<Record<string, CanonicalRuntimeGroupId>> = {
   'Target & identity': 'target_identity',
-  'Run Logic': 'run_logic_pacing',
-  'Iteration Pacing': 'run_logic_pacing',
-  'Think Time': 'think_time',
-  'Error Handling': 'errors_logging_diagnostics',
-  'HTTP Transport': 'protocol_behavior_session',
-  'Request Defaults': 'protocol_behavior_session',
-  'Session & Cache': 'protocol_behavior_session',
+  'Run logic': 'run_logic_pacing',
+  'Iteration pacing': 'run_logic_pacing',
+  'Think time': 'think_time',
+  'Error handling': 'errors_logging_diagnostics',
+  'HTTP transport': 'protocol_behavior_session',
+  'Request defaults': 'protocol_behavior_session',
+  'Session & cache': 'protocol_behavior_session',
   'Browser (Playwright)': 'protocol_behavior_session',
-  'Browser Emulation': 'protocol_behavior_session',
+  'Browser emulation': 'protocol_behavior_session',
   'Web/HTTP': 'protocol_behavior_session',
   'Java VUser': 'protocol_behavior_session',
   Connection: 'transport_connections',
@@ -44,13 +44,15 @@ export function openRuntimeView(container: ParentNode, view: 'summary' | Canonic
   act(() => button.dispatchEvent(new MouseEvent('click', { bubbles: true })))
 }
 
-/** The canonical group showing a panel named the way older specs name it ("Think Time", "Kafka"), or a group by id. */
+const PANEL_GROUP_BY_LOWER_CASE = new Map(Object.entries(PANEL_GROUP).map(([panel, group]) => [panel.toLowerCase(), group]))
+
+/** The canonical group showing a panel named the way older specs name it ("Think time", "Kafka"), or a group by id. */
 export function runtimePanelGroup(label: string): CanonicalRuntimeGroupId | undefined {
   // A protocol's settings span several groups; its name opens its protocol
   // behavior settings (where its maps and capabilities are), else its first group.
   const protocol = (Object.keys(PROTOCOL_OVERRIDE_TAB_LABELS) as ProtocolOverrideSpecSection[]).find(section => PROTOCOL_OVERRIDE_TAB_LABELS[section] === label)
   const protocolGroups = protocol ? protocolOverrideSectionGroups(protocol) : []
-  const group = PANEL_GROUP[label]
+  const group = PANEL_GROUP_BY_LOWER_CASE.get(label.toLowerCase())
     ?? (protocolGroups.includes('protocol_behavior_session') ? 'protocol_behavior_session' : protocolGroups[0])
     ?? (CANONICAL_RUNTIME_GROUP_IDS.includes(label as CanonicalRuntimeGroupId) ? label as CanonicalRuntimeGroupId : undefined)
   return group
@@ -105,12 +107,12 @@ export function shownRuntimePanels(container: ParentNode): string[] {
 /** The panel names older specs use, by panel key. */
 const PANEL_LABELS: Readonly<Record<string, string>> = {
   target: 'Target & identity',
-  run_logic: 'Run Logic',
-  pacing: 'Iteration Pacing',
-  think_time: 'Think Time',
-  error_handling: 'Error Handling',
-  http: 'HTTP Transport',
-  browser_emulation: 'Browser Emulation',
+  run_logic: 'Run logic',
+  pacing: 'Iteration pacing',
+  think_time: 'Think time',
+  error_handling: 'Error handling',
+  http: 'HTTP transport',
+  browser_emulation: 'Browser emulation',
   web_http: 'Web/HTTP',
   soap: 'SOAP',
   java_env: 'Java VUser',

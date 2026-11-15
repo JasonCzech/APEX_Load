@@ -482,7 +482,7 @@ export function ScriptReplayDebuggerView({
   const statusText = executionLabel(replaying, browserReplaySession, replayReport, startPending)
   // Shown beside Debug options, except while a run is live and the step controls need the room; the button's tooltip always carries it.
   const sessionOverrides = sessionOverrideCount(replayOptions.runtimeOverrides)
-  const debugOptionsSummary = `1 virtual user · ${replayOptions.ignoreThinkTime ? 'Think time ignored' : 'Script think time'} · ${replayOptions.logLevel} logging${replayOptions.startPaused ? ' · Start paused' : ''} · ${debugContinuesAfterFailure(replayOptions, script) ? 'Continues' : 'Stops'} after a failure${sessionOverrides ? ` · ${sessionOverrides} session runtime ${sessionOverrides === 1 ? 'override' : 'overrides'}` : ''}`
+  const debugOptionsSummary = `1 VUser · ${replayOptions.ignoreThinkTime ? 'Think time ignored' : 'Script think time'} · ${replayOptions.logLevel} logging${replayOptions.startPaused ? ' · Start paused' : ''} · ${debugContinuesAfterFailure(replayOptions, script) ? 'Continues' : 'Stops'} after a failure${sessionOverrides ? ` · ${sessionOverrides} session ${sessionOverrides === 1 ? 'override' : 'overrides'}` : ''}`
   const engineDefaults = useEngineConfigDefaults()
   // What the shown run applied: the recorded run's session overrides, else the next run's.
   const runConfigLayers = { session: runRecord ? runRecord.options.runtimeOverrides : replayOptions.runtimeOverrides, script: script.config, engine: engineDefaults }
@@ -607,14 +607,14 @@ export function ScriptReplayDebuggerView({
                 className="btn btn-sm btn-secondary"
                 aria-controls="debug-session-options"
                 data-testid="debug-runtime-overrides-entry"
-                title="Temporary runtime settings for the next debug run, by canonical group"
+                title="Temporary runtime settings for the next debug run, by settings section"
                 onClick={() => {
                   setDebuggerReadinessOpen(false)
                   requestRuntimeOverridesFocus(true)
                   setDebuggerSettingsOpen(true)
                 }}
               >
-                Runtime overrides ({sessionOverrides})
+                Session overrides ({sessionOverrides})
               </button>
               {(replaying || replayReport) ? (
                 <div className={`debugger-live-strip ${debuggerStatusState}`}>
@@ -660,13 +660,13 @@ export function ScriptReplayDebuggerView({
               {readinessPopover}
             </div>
             {debuggerSettingsOpen && (
-              <div id="debug-session-options" role="region" aria-label="Session Overrides" className="debugger-settings-popover" ref={debuggerSettingsRef}>
+              <div id="debug-session-options" role="region" aria-label="Debug options" className="debugger-settings-popover" ref={debuggerSettingsRef}>
                 <div className="debugger-settings-head">
-                  <strong>Session Overrides</strong>
-                  <button type="button" className="btn btn-sm btn-ghost" disabled={replaying} onClick={() => setReplayOptions({ ...DEFAULT_REPLAY_OPTIONS })}>Reset session options</button>
+                  <strong>Debug options</strong>
+                  <button type="button" className="btn btn-sm btn-ghost" disabled={replaying} onClick={() => setReplayOptions({ ...DEFAULT_REPLAY_OPTIONS })} title="Resets every debug option, including the session overrides below.">Reset all debug options</button>
                   <button type="button" className="btn btn-sm btn-ghost" onClick={() => { setDebuggerSettingsOpen(false); controller.debuggerSettingsBtnRef.current?.focus() }}>Done</button>
                 </div>
-                <p className="replay-panel-subtitle">Temporary settings for this debugger session. They do not change saved Runtime Settings.</p>
+                <p className="replay-panel-subtitle">Temporary settings for this debugger session. They do not change saved runtime settings.</p>
                 <DebugProfiles options={replayOptions} disabled={replaying} onChange={setReplayOptions} />
                 <fieldset className="replay-options-grid" disabled={replaying}>
                   {(script.protocol === 'browser' || isDebugHttpLikeProtocol(script.protocol)) && <fieldset className="replay-options-grid debug-har-options"><legend>HAR capture</legend>
@@ -684,10 +684,10 @@ export function ScriptReplayDebuggerView({
                     </select></label>
                     <p>Applies to the next run. Text bodies are redacted; binary, oversized, or incomplete bodies are omitted. Only observed redirect hops and measured timing phases can be retained. Existing evidence limits still apply.</p>
                   </fieldset>}
-                  <label><span>Evidence capture</span><select value={replayOptions.capture || 'diagnostic'} onChange={e => setReplayOptions(prev => ({ ...prev, capture: e.target.value as 'diagnostic' | 'errors' | 'script' }))}><option value="diagnostic">Diagnostic — bounded detailed capture</option><option value="errors">Failures only</option><option value="script">Use saved Runtime Settings (custom)</option></select></label>
+                  <label><span>Evidence capture</span><select value={replayOptions.capture || 'diagnostic'} onChange={e => setReplayOptions(prev => ({ ...prev, capture: e.target.value as 'diagnostic' | 'errors' | 'script' }))}><option value="diagnostic">Diagnostic — bounded detailed capture</option><option value="errors">Failures only</option><option value="script">Use saved runtime settings (custom)</option></select></label>
                   <p>HTTP/SOAP diagnostic capture: up to 100 messages, 64 KiB per message, 4 MiB total, subject to server retention limits. Browser capture uses per-action screenshots. Other protocols retain their native evidence. {DEBUGGER_REDACTION_NOTE}</p>
                   <label>
-                    <span>Debugger Group</span>
+                    <span>Debugger group</span>
                     <input
                       value={replayOptions.groupName}
                       onChange={e => setReplayOptions(prev => ({ ...prev, groupName: e.target.value }))}
@@ -765,8 +765,8 @@ export function ScriptReplayDebuggerView({
                   </div>
                   <LiveTableSandboxEditor value={replayOptions.liveTableSeedsText} usage={dataUsage} onChange={liveTableSeedsText => setReplayOptions(prev => ({ ...prev, liveTableSeedsText }))} />
                 </fieldset>
-                <LazyLoadBoundary title="Session runtime overrides could not be loaded.">
-                  <Suspense fallback={<p className="replay-panel-subtitle">Loading session runtime overrides…</p>}>
+                <LazyLoadBoundary title="Session overrides could not be loaded.">
+                  <Suspense fallback={<p className="replay-panel-subtitle">Loading session overrides…</p>}>
                     {/* Its notice, unsent header and group belong to one script in one project. */}
                     <DebugSessionOverridesPanel
                       key={`${projectId || ''}:${scriptId || 'draft'}`}
@@ -937,7 +937,7 @@ export function ScriptReplayDebuggerView({
                   <div className="debugger-center-tabs">
                     <TabList className="debugger-center-tablist ux-underline-tabs" role="tablist" aria-label="Debug detail views" onKeyDown={handleTabKey}>
                       <button type="button" role="tab" aria-selected={debuggerTab !== 'run-config'} className={debuggerTab !== 'run-config' ? 'active' : ''} onClick={() => setDebuggerTab('variables')} tabIndex={debuggerTab !== 'run-config' ? 0 : -1}>{replaying ? 'Live Variables' : 'Variables'}</button>
-                      <button type="button" role="tab" aria-selected={debuggerTab === 'run-config'} className={debuggerTab === 'run-config' ? 'active' : ''} onClick={() => setDebuggerTab('run-config')} tabIndex={debuggerTab === 'run-config' ? 0 : -1}>Run Configuration</button>
+                      <button type="button" role="tab" aria-selected={debuggerTab === 'run-config'} className={debuggerTab === 'run-config' ? 'active' : ''} onClick={() => setDebuggerTab('run-config')} tabIndex={debuggerTab === 'run-config' ? 0 : -1}>Run configuration</button>
                     </TabList>
                     <PanelToggle
                       className="debugger-pane-close"
@@ -969,10 +969,10 @@ export function ScriptReplayDebuggerView({
                                 <td>{debugRunSourceLabel(Boolean(runRecord?.draft), runConfigLayers.session)}</td>
                               </tr>
                               <tr>
-                                <th scope="row">Session runtime overrides</th>
+                                <th scope="row">Session overrides</th>
                                 <td>{debugSessionOverridesLabel(runConfigLayers.session)}</td>
                               </tr>
-                              <LazyLoadBoundary title="Session runtime override values could not be loaded." tableRowColSpan={2}>
+                              <LazyLoadBoundary title="Session override values could not be loaded." tableRowColSpan={2}>
                                 <Suspense fallback={null}>
                                   <DebugSessionOverrideRunRows session={runConfigLayers.session} />
                                 </Suspense>

@@ -98,7 +98,7 @@ test('[U21] the imported script editor preserves tab state and saved changes acr
   await workbench.getByRole('button', { name: /^Show mappings/ }).click()
   await expect(workbench.getByRole('cell', { name: 'GET /orders' })).toBeVisible()
 
-  const runtimeTab = workbench.getByRole('tab', { name: 'Runtime Settings' })
+  const runtimeTab = workbench.getByRole('tab', { name: 'Runtime settings' })
   await runtimeTab.click()
   const editedBaseURL = 'https://api.edited.tier0.invalid'
   await workbench.getByRole('textbox', { name: 'Base URL' }).fill(editedBaseURL)
@@ -137,7 +137,7 @@ test('[U21] the imported script editor preserves tab state and saved changes acr
   await expect(reopenedWorkbench.getByRole('tab', { name: 'Action editor' })).toHaveAttribute('aria-selected', 'true')
   await page.getByRole('navigation', { name: 'Script outline' }).getByRole('treeitem', { name: /listOrders.*GET/ }).click()
   await expect(reopenedWorkbench.getByLabel('Name', { exact: true })).toHaveValue('listOrders')
-  await reopenedWorkbench.getByRole('tab', { name: 'Runtime Settings' }).click()
+  await reopenedWorkbench.getByRole('tab', { name: 'Runtime settings' }).click()
   await expect(reopenedWorkbench.getByRole('textbox', { name: 'Base URL' })).toHaveValue(editedBaseURL)
 })
 

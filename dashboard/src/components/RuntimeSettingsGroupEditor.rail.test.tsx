@@ -69,17 +69,17 @@ describe('RuntimeSettingsGroupEditor canonical rail', () => {
 
   it('lists only the layers this mount has, in its own words, and never the debug session layer', () => {
     mount({ groups: [{ name: 'Checkout', scriptId: 's1', protocol: 'http', scriptConfig: { base_url: 'https://example.test' } }], overrideLabel: 'Test override' })
-    expect(legend()).toEqual(['Test override', 'Scenario default', 'Script default', 'Engine default'])
+    expect(legend()).toEqual(['Test override', 'Scenario default', 'Script value', 'Engine default'])
 
     mount({ groups: [{ name: 'Checkout', scriptId: 's1', protocol: 'http' }], overrideLabel: 'Test override' })
     expect(legend()).toEqual(['Test override', 'Scenario default', 'Engine default'])
 
     mount({ groups: [{ name: 'Scenario defaults', scriptId: 'scenario' }], applicableProtocols: ['http'], overrideLabel: 'Scenario default' })
-    expect(legend()).toEqual(['Scenario default', 'Script or engine default'])
+    expect(legend()).toEqual(['Scenario default', 'Script value'])
     expect(legend()).not.toContain('Session override')
 
     mount({ groups: [{ name: 'Entry overrides', scriptId: 'plan-entry-overrides' }], applicableProtocols: ALL_RUNTIME_SECTION_PROTOCOLS, overrideLabel: 'Entry override' })
-    expect(legend()).toEqual(['Entry override', 'Scenario default', 'Script or engine default'])
+    expect(legend()).toEqual(['Entry override', 'Scenario default', 'Script value'])
   })
 
   it('finds a field by its on-screen label', () => {

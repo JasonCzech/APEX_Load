@@ -1,7 +1,7 @@
 import { useEffect, useRef, useState } from 'react'
 
 import type { AppiumConfig } from '../types/scripts'
-import SecondsFromMillisecondsInput from './SecondsFromMillisecondsInput'
+import MillisecondsInput from './MillisecondsInput'
 import { CanonicalSubGroup } from './runtime-settings/CanonicalSubGroup'
 import { secretReferenceNames } from './protocolRuntimeOptions'
 
@@ -90,16 +90,16 @@ export default function AppiumRuntimeFields({
       <CanonicalSubGroup group="transport_connections" heading="Transport & connections">
         <div className="form-grid">
           <label data-catalog-path="config.appium.session_timeout_ms">
-            <span>Session start timeout (s)</span>
-            <SecondsFromMillisecondsInput
+            <span>Session start timeout (ms)</span>
+            <MillisecondsInput
               valueMs={current.session_timeout_ms}
               fallbackMs={180000}
               onChangeMs={value => onChange({ ...current, session_timeout_ms: value || undefined })}
             />
           </label>
           <label data-catalog-path="config.appium.element_timeout_ms">
-            <span>Element wait (s)</span>
-            <SecondsFromMillisecondsInput
+            <span>Element wait (ms)</span>
+            <MillisecondsInput
               valueMs={current.element_timeout_ms}
               fallbackMs={15000}
               onChangeMs={value => onChange({ ...current, element_timeout_ms: value || undefined })}

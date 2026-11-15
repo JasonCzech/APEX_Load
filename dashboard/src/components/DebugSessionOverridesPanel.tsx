@@ -39,6 +39,7 @@ import {
   type DebugOverrideFieldSpec,
 } from './debugSessionOverrideFields'
 import { ENGINE_DEFAULTS_FALLBACK } from './debugEngineDefaults'
+import { DurationHint } from './MillisecondsInput'
 
 // The debugger's session runtime overrides, in the shared runtime settings
 // editor (debug mode): temporary values for the next debug run only. Edits stay
@@ -247,6 +248,7 @@ export default function DebugSessionOverridesPanel({
                 set(spec.path, typed)
               }}
             />
+            {spec.path.endsWith('_ms') && <DurationHint valueMs={overridden && typeof value === 'number' ? value : undefined} />}
           </label>
         )
       default:
@@ -284,11 +286,13 @@ export default function DebugSessionOverridesPanel({
     return ''
   })()
   const showHeaders = groupId === 'protocol_behavior_session' && httpLike
+  // Promote stays visibly unavailable, with the reason beside it, until a session override exists.
+  const promoteBlockedReason = count === 0 ? 'Nothing to promote yet: set a session override first.' : promoteDisabledReason
 
   return (
-    <section ref={sectionRef} id="debug-session-runtime-overrides" className="debug-session-runtime-overrides" aria-label="Session runtime overrides" data-testid="debug-session-runtime-overrides">
+    <section ref={sectionRef} id="debug-session-runtime-overrides" className="debug-session-runtime-overrides" aria-label="Session overrides" data-testid="debug-session-runtime-overrides">
       <div className="debugger-settings-head">
-        <strong>Session runtime overrides{count > 0 ? ` (${count})` : ''}</strong>
+        <strong>Session overrides{count > 0 ? ` (${count})` : ''}</strong>
       </div>
       <p className="replay-panel-subtitle" data-testid="debug-session-overrides-source">
         {storedUnmodified
@@ -353,14 +357,14 @@ export default function DebugSessionOverridesPanel({
       </RuntimeSettingsEditor>
       <div className="debug-session-overrides-actions">
         <button type="button" className="btn btn-sm btn-ghost" disabled={disabled || count === 0} onClick={() => { setNotice(''); setConfirmingPromote(false); onChange(undefined) }}>
-          Clear session runtime overrides
+          Clear session overrides
         </button>
         <button
           type="button"
           className="btn btn-sm btn-secondary"
           disabled={disabled || count === 0 || !onPromote || Boolean(promoteDisabledReason)}
-          title={promoteDisabledReason || 'Writes these values into the script’s runtime settings as an unsaved edit, then clears them here.'}
-          aria-describedby={promoteDisabledReason && count > 0 ? 'debug-session-promote-blocked' : undefined}
+          title={promoteBlockedReason || 'Writes these values into the script’s runtime settings as an unsaved edit, then clears them here.'}
+          aria-describedby={promoteBlockedReason ? 'debug-session-promote-blocked' : undefined}
           aria-expanded={confirmingPromote}
           onClick={() => { setNotice(''); setConfirmingPromote(true) }}
         >
@@ -405,7 +409,7 @@ export default function DebugSessionOverridesPanel({
           </div>
         </div>
       )}
-      {promoteDisabledReason && count > 0 && <p id="debug-session-promote-blocked" className="form-hint">{promoteDisabledReason}</p>}
+      {promoteBlockedReason && <p id="debug-session-promote-blocked" className="form-hint" data-testid="debug-session-promote-blocked">{promoteBlockedReason}</p>}
       {notice && <p role="status" className="form-hint">{notice}</p>}
     </section>
   )

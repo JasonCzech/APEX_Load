@@ -92,7 +92,7 @@ describe('UnsavedChangesModal', () => {
 
     const dialog = container.querySelector<HTMLElement>('[role="dialog"]')
     expect(dialog?.getAttribute('aria-modal')).toBe('true')
-    expect(document.getElementById(dialog?.getAttribute('aria-labelledby') || '')?.textContent).toBe('Unsaved Changes')
+    expect(document.getElementById(dialog?.getAttribute('aria-labelledby') || '')?.textContent).toBe('Unsaved changes')
     expect(document.activeElement).toBe(button('Keep editing'))
 
     await act(async () => {

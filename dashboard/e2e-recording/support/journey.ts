@@ -11,7 +11,7 @@ export async function studio(page: Page, h: Harness, { discardReview = false } =
   await page.goto(`${h.url}/#/scripts?${scopeQuery(h.workspace)}`)
   if (discardReview) {
     // An unsaved recording review asks before it is left (AUTH-1).
-    const unsaved = page.getByRole('dialog', { name: 'Unsaved Changes' })
+    const unsaved = page.getByRole('dialog', { name: 'Unsaved changes' })
     await unsaved.getByRole('button', { name: 'Discard changes', exact: true }).click()
     await expect(unsaved).toBeHidden()
     // The library may then name itself (mode=list); only Record must be gone.

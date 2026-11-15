@@ -324,7 +324,7 @@ test('correlation diagnosis retains missing-consumer evidence and independent HT
       if (process.env.APEXLOAD_E2E_PROFILE === 'local-auth') await page.reload()
       await page.getByRole('group', { name: 'Script workspace' }).getByRole('button', { name: 'Debug', exact: true }).click()
       await page.getByRole('button', { name: 'Debug options (0)', exact: true }).click()
-      const options = page.getByRole('region', { name: 'Session Overrides' })
+      const options = page.getByRole('region', { name: 'Debug options' })
       await options.getByRole('checkbox', { name: 'Step through (start paused)' }).uncheck()
       await options.getByRole('checkbox', { name: 'Break on failure', exact: true }).uncheck()
       await options.getByRole('combobox', { name: 'Evidence capture', exact: true }).selectOption('diagnostic')

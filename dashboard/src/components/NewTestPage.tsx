@@ -146,10 +146,8 @@ import { confirmAction } from './ux/confirmAction'
 import { settingsHref, workspaceHref } from './settingsNavigation'
 import { ApiError } from '../hooks/apiClient'
 import { validateGeneratorAssignment } from './generatorAssignmentValidation'
-import {
-  SECONDS_INPUT_STEP,
-} from './runtimeTiming'
-import SecondsFromMillisecondsInput from './SecondsFromMillisecondsInput'
+import { parseMillisecondsInput } from './runtimeTiming'
+import MillisecondsInput, { DurationHint } from './MillisecondsInput'
 import { isLegacyApplicationId, isLegacyReleaseId } from '../utils/legacyPlacement'
 import { pacingConfigForSelection, pacingFromEdit, randomPacingDraft } from './pacingEditModel'
 import {
@@ -259,8 +257,8 @@ const GROUP_TEXT_SELECT_OPTIONS: Record<GroupInheritableTextField, Array<{ value
   ],
   auto_transactions: [
     { value: 'none', label: 'None' },
-    { value: 'per_action', label: 'Per Action' },
-    { value: 'per_iteration', label: 'Per Iteration' },
+    { value: 'per_action', label: 'Per action' },
+    { value: 'per_iteration', label: 'Per iteration' },
   ],
 }
 
@@ -608,7 +606,7 @@ function normalizeDraftText(value?: string) {
 
 function thinkTimeFromEdit(mean: string, ignore: boolean, baseline?: RuntimeSettingsOverride['think_time']): RuntimeSettingsOverride['think_time'] | undefined {
   // No mode selected means the editor sits on its inherit option ('Script think time' /
-  // 'Script default'), so there is no think-time section to build. A mean left behind in the
+  // 'Script value'), so there is no think-time section to build. A mean left behind in the
   // draft must not reconstitute one — that is how the inherit option used to save a FIXED pin
   // instead of clearing the section. 'Ignore think time' is its own explicit pin, so it still
   // produces a section.
@@ -1507,14 +1505,14 @@ export default function NewTestPage({ activeApplication: workspaceApplication, a
     }
   }, [editingGroup, editingGroupKey, groupRunOverrides, runDefaultOverrides, scenario])
   const groupErrorHandlingInherit = useMemo(() => {
-    if (!scenario) return { label: 'Script default', disabled: false }
+    if (!scenario) return { label: 'Script value', disabled: false }
     const rootRuntime = buildRuntimeSettingsForRun(scenario, runDefaultOverrides) || scenario.runtime_settings
     if (groupEditPartialRuntime) {
       // Partial rows reset each half on its own, so a retry policy never pins the booleans.
       const rootLists = isPartialRuntimeDraft(rootRuntime)
         ? runtimeRowCoversPath(rootRuntime, 'error_handling.snapshot_on_error')
         : errorHandlingSectionIsPinned(effectiveRuntimeSection('error_handling', [rootRuntime]))
-      return { label: rootLists ? 'Scenario default' : 'Script default', disabled: false }
+      return { label: rootLists ? 'Scenario default' : 'Script value', disabled: false }
     }
     const groupRuntime = mergeRuntimeSettingsForRun(
       editingGroup?.runtime_settings,
@@ -1524,7 +1522,7 @@ export default function NewTestPage({ activeApplication: workspaceApplication, a
       return { label: 'Pinned by group retry policy', disabled: true }
     }
     return {
-      label: errorHandlingSectionIsPinned(effectiveRuntimeSection('error_handling', [rootRuntime])) ? 'Scenario default' : 'Script default',
+      label: errorHandlingSectionIsPinned(effectiveRuntimeSection('error_handling', [rootRuntime])) ? 'Scenario default' : 'Script value',
       disabled: false,
     }
   }, [editingGroup, editingGroupKey, groupEditPartialRuntime, groupRunOverrides, runDefaultOverrides, scenario])
@@ -1537,7 +1535,7 @@ export default function NewTestPage({ activeApplication: workspaceApplication, a
   }, [groupRunOverrides, runDefaultOverrides, scenario])
   // continue_on_error has a scenario-level policy the other error-handling
   // booleans do not: it is enabled unless a layer explicitly disables it. Naming
-  // the inherit option "Script default" there would promise a fallback the run
+  // the inherit option "Script value" there would promise a fallback the run
   // never takes, so it says what the group would actually run with instead: the
   // run-level row when it states the value, else the loaded script, else enabled.
   const continueOnErrorInherit = useMemo(() => {
@@ -1714,14 +1712,14 @@ export default function NewTestPage({ activeApplication: workspaceApplication, a
           : estimateUnavailable ? 'Estimate unavailable' : 'Pending estimate'
 
     return [
-      { label: 'Run Name', value: runName.trim() || scenario?.name || 'Unnamed' },
+      { label: 'Run name', value: runName.trim() || scenario?.name || 'Unnamed' },
       { label: 'Scenario', value: scenario?.name || 'None selected' },
       { label: 'Release', value: release?.name || 'None selected' },
       { label: 'Duration', value: effectiveRunDuration || 'Not set' },
       { label: 'Total VUsers', value: String(totalVUsers) },
-      { label: 'Script Groups', value: scenario ? formatCount(effectiveScenarioGroups.length, 'group') : '0 groups' },
+      { label: 'Script groups', value: scenario ? formatCount(effectiveScenarioGroups.length, 'group') : '0 groups' },
       { label: 'Protocols', value: protocols.length ? protocols.join(', ') : 'None' },
-      { label: 'Run Overrides', value: formatCount(runOverridesCount, 'override') },
+      { label: 'Run overrides', value: formatCount(runOverridesCount, 'override') },
       { label: 'Host Placement', value: groupPlacementSummary(groupRunOverrides, scenario?.scripts) },
       { label: 'Data pools', value: dataPoolValue, tone: bindingSummaries.some(item => item.writesBack) ? 'warning' : 'normal' },
       { label: 'Capacity estimate', value: capacityValue, tone: capacityAdvisory?.requires_override ? 'warning' : 'normal' },
@@ -2468,7 +2466,7 @@ export default function NewTestPage({ activeApplication: workspaceApplication, a
       return (
         <label>
           <span>Iterations</span>
-          <input className="settings-input" type="number" min="1" value={defaultEditDraft.value} onChange={event => setDefaultEditDraft(prev => ({ ...prev, value: event.target.value }))} placeholder="Script default" />
+          <input className="settings-input" type="number" min="1" value={defaultEditDraft.value} onChange={event => setDefaultEditDraft(prev => ({ ...prev, value: event.target.value }))} placeholder="Script value" />
         </label>
       )
     }
@@ -2477,7 +2475,7 @@ export default function NewTestPage({ activeApplication: workspaceApplication, a
         <label>
           <span>Log level</span>
           <select className="settings-input" value={defaultEditDraft.value} onChange={event => setDefaultEditDraft(prev => ({ ...prev, value: event.target.value }))}>
-            <option value="">Script default</option>
+            <option value="">Script value</option>
             <option value="disabled">Disabled</option>
             <option value="standard">Standard</option>
             <option value="extended">Extended</option>
@@ -2490,10 +2488,10 @@ export default function NewTestPage({ activeApplication: workspaceApplication, a
         <label>
           <span>Auto transactions</span>
           <select className="settings-input" value={defaultEditDraft.value} onChange={event => setDefaultEditDraft(prev => ({ ...prev, value: event.target.value }))}>
-            <option value="">Script default</option>
+            <option value="">Script value</option>
             <option value="none">None</option>
-            <option value="per_action">Per Action</option>
-            <option value="per_iteration">Per Iteration</option>
+            <option value="per_action">Per action</option>
+            <option value="per_iteration">Per iteration</option>
           </select>
         </label>
       )
@@ -2512,7 +2510,7 @@ export default function NewTestPage({ activeApplication: workspaceApplication, a
                 pacingConfig: pacingConfigForSelection(type, prev.pacingConfig, prev.pacingAmount),
               }))
             }}>
-              <option value="">Script default</option>
+              <option value="">Script value</option>
               <option value="none">None</option>
               <option value="fixed_delay">Fixed delay</option>
               <option value="random_delay">Random delay</option>
@@ -2523,15 +2521,16 @@ export default function NewTestPage({ activeApplication: workspaceApplication, a
           </label>
           {['fixed_delay', 'fixed_interval', 'tps'].includes(defaultEditDraft.pacingType) && (
             <label>
-              <span>{defaultEditDraft.pacingType === 'tps' ? 'Target TPS' : 'Seconds'}</span>
-              <input className="settings-input" type="number" min="0" step={defaultEditDraft.pacingType === 'tps' ? undefined : SECONDS_INPUT_STEP} value={defaultEditDraft.pacingAmount} onChange={event => setDefaultEditDraft(prev => ({ ...prev, pacingAmount: event.target.value }))} placeholder="0" />
+              <span>{defaultEditDraft.pacingType === 'tps' ? 'Target TPS' : defaultEditDraft.pacingType === 'fixed_delay' ? 'Delay (ms)' : 'Interval (ms)'}</span>
+              <input className="settings-input" type="number" min="0" step={defaultEditDraft.pacingType === 'tps' ? undefined : 1} value={defaultEditDraft.pacingAmount} onChange={event => setDefaultEditDraft(prev => ({ ...prev, pacingAmount: event.target.value }))} placeholder="0" />
+              {defaultEditDraft.pacingType !== 'tps' && <DurationHint valueMs={parseMillisecondsInput(defaultEditDraft.pacingAmount) ?? undefined} />}
             </label>
           )}
           {defaultEditDraft.pacingType === 'random_delay' && (
             <>
               <label>
-                <span>Minimum delay (seconds)</span>
-                <SecondsFromMillisecondsInput className="settings-input"
+                <span>Minimum delay (ms)</span>
+                <MillisecondsInput className="settings-input"
                   valueMs={defaultEditDraft.pacingConfig?.min_delay_ms}
                   emptyWhenUndefined
                   onChangeMs={minDelayMs => setDefaultEditDraft(prev => ({
@@ -2543,8 +2542,8 @@ export default function NewTestPage({ activeApplication: workspaceApplication, a
                   }))} />
               </label>
               <label>
-                <span>Maximum delay (seconds)</span>
-                <SecondsFromMillisecondsInput className="settings-input"
+                <span>Maximum delay (ms)</span>
+                <MillisecondsInput className="settings-input"
                   valueMs={defaultEditDraft.pacingConfig?.max_delay_ms}
                   emptyWhenUndefined
                   onChangeMs={maxDelayMs => setDefaultEditDraft(prev => ({
@@ -2560,8 +2559,8 @@ export default function NewTestPage({ activeApplication: workspaceApplication, a
           {defaultEditDraft.pacingType === 'random_interval' && (
             <>
               <label>
-                <span>Minimum interval (seconds)</span>
-                <SecondsFromMillisecondsInput className="settings-input"
+                <span>Minimum interval (ms)</span>
+                <MillisecondsInput className="settings-input"
                   valueMs={defaultEditDraft.pacingConfig?.min_interval_ms}
                   emptyWhenUndefined
                   onChangeMs={minIntervalMs => setDefaultEditDraft(prev => ({
@@ -2573,8 +2572,8 @@ export default function NewTestPage({ activeApplication: workspaceApplication, a
                   }))} />
               </label>
               <label>
-                <span>Maximum interval (seconds)</span>
-                <SecondsFromMillisecondsInput className="settings-input"
+                <span>Maximum interval (ms)</span>
+                <MillisecondsInput className="settings-input"
                   valueMs={defaultEditDraft.pacingConfig?.max_interval_ms}
                   emptyWhenUndefined
                   onChangeMs={maxIntervalMs => setDefaultEditDraft(prev => ({
@@ -2609,7 +2608,7 @@ export default function NewTestPage({ activeApplication: workspaceApplication, a
               const type = event.target.value
               setDefaultEditDraft(prev => ({
                 ...prev,
-                // Same reconstitution hazard as the group dialog: 'Script default' has to drop
+                // Same reconstitution hazard as the group dialog: 'Script value' has to drop
                 // the mean, or thinkTimeFromEdit rebuilds a fixed think time from it and the
                 // run-default override pins instead of clearing.
                 value: type && type !== 'recorded' ? prev.value : '',
@@ -2622,7 +2621,7 @@ export default function NewTestPage({ activeApplication: workspaceApplication, a
                   : undefined,
               }))
             }}>
-              <option value="">Script default</option>
+              <option value="">Script value</option>
               <option value="none">None</option>
               <option value="recorded">Replay think time as recorded</option>
               <option value="random_percentage">Random percentage of recorded think time</option>
@@ -2641,7 +2640,7 @@ export default function NewTestPage({ activeApplication: workspaceApplication, a
                 thinkTimeConfig: prev.thinkTimeConfig
                   ? { ...prev.thinkTimeConfig, mean_ms: event.target.value === '' ? undefined : Number(event.target.value) }
                   : prev.thinkTimeConfig,
-              }))} placeholder="Script default" disabled={defaultEditDraft.thinkIgnore} />
+              }))} placeholder="Script value" disabled={defaultEditDraft.thinkIgnore} />
             </label>
           )}
           {thinkTimeUsesStdDeviation(thinkType) && (
@@ -2689,7 +2688,7 @@ export default function NewTestPage({ activeApplication: workspaceApplication, a
         <label>
           <span>{editingDefaultKey === 'continue_on_error' ? 'Continue on error' : 'Snapshot on error'}</span>
           <select className="settings-input" value={defaultEditDraft.value} onChange={event => setDefaultEditDraft(prev => ({ ...prev, value: event.target.value }))}>
-            <option value="">{editingDefaultKey === 'continue_on_error' ? continueOnErrorInheritLabel([scenario?.runtime_settings]) : 'Script default'}</option>
+            <option value="">{editingDefaultKey === 'continue_on_error' ? continueOnErrorInheritLabel([scenario?.runtime_settings]) : 'Script value'}</option>
             <option value="true">Enabled</option>
             <option value="false">Disabled</option>
           </select>
@@ -3736,7 +3735,7 @@ export default function NewTestPage({ activeApplication: workspaceApplication, a
               {groupSaveNotice && <div className="new-test-default-notice" role="status">{groupSaveNotice}</div>}
               {!scenarioListOpen && <div className="new-test-scenario-groups-panel">
                 <div className="new-test-scenario-groups-header">
-                  <strong>Script Groups</strong>
+                  <strong>Script groups</strong>
                   <span>{formatCount(effectiveScenarioGroups.length, 'group')}</span>
                 </div>
                 <div className="data-table">
@@ -3839,7 +3838,7 @@ export default function NewTestPage({ activeApplication: workspaceApplication, a
                             <tr>
                               <th scope="col" aria-sort={scenarioAriaSort('name')} className="sortable"><button type="button" onClick={() => sortScenarios('name')}>Scenario <SortIndicator active={scenarioSortField === 'name'} direction={scenarioSortDirection} /></button></th>
                               <th scope="col" aria-sort={scenarioAriaSort('releases')} className="sortable"><button type="button" onClick={() => sortScenarios('releases')}>Releases <SortIndicator active={scenarioSortField === 'releases'} direction={scenarioSortDirection} /></button></th>
-                              <th scope="col" aria-sort={scenarioAriaSort('last_run_at')} className="sortable"><button type="button" onClick={() => sortScenarios('last_run_at')}>Most Recent Run <SortIndicator active={scenarioSortField === 'last_run_at'} direction={scenarioSortDirection} /></button></th>
+                              <th scope="col" aria-sort={scenarioAriaSort('last_run_at')} className="sortable"><button type="button" onClick={() => sortScenarios('last_run_at')}>Most recent run <SortIndicator active={scenarioSortField === 'last_run_at'} direction={scenarioSortDirection} /></button></th>
                               <th scope="col" aria-sort={scenarioAriaSort('vusers')} className="sortable"><button type="button" onClick={() => sortScenarios('vusers')}>VUsers <SortIndicator active={scenarioSortField === 'vusers'} direction={scenarioSortDirection} /></button></th>
                               <th scope="col" aria-sort={scenarioAriaSort('duration')} className="sortable"><button type="button" onClick={() => sortScenarios('duration')}>Duration <SortIndicator active={scenarioSortField === 'duration'} direction={scenarioSortDirection} /></button></th>
                               <th scope="col" aria-sort={scenarioAriaSort('groups')} className="sortable"><button type="button" onClick={() => sortScenarios('groups')}>Groups <SortIndicator active={scenarioSortField === 'groups'} direction={scenarioSortDirection} /></button></th>
@@ -3945,7 +3944,7 @@ export default function NewTestPage({ activeApplication: workspaceApplication, a
                 </div>
                 <div className="setting-row">
                   <div className="setting-info">
-                    <span className="setting-label" id="new-test-run-name-label">Run Name</span>
+                    <span className="setting-label" id="new-test-run-name-label">Run name</span>
                     <span className="setting-desc">Shown in results and monitoring</span>
                   </div>
                   <input className="settings-input" aria-labelledby="new-test-run-name-label" value={runName} onChange={event => { runNameEditedRef.current = true; setRunName(event.target.value) }} placeholder={scenario?.name || 'Run name'} />
@@ -4179,7 +4178,7 @@ export default function NewTestPage({ activeApplication: workspaceApplication, a
           </section>
 
           <section className="new-test-summary">
-            <h3>Run Summary</h3>
+            <h3>Run summary</h3>
             <p>Capacity is an estimate. The proposed window is not reserved until you hold or schedule the run.</p>
             <p>{generatorInventoryError || (inventoryCheckedAt ? (generatorInventory.length > 0 ? `${generatorInventory.length} live inventory hosts · checked ${inventoryCheckedAt}` : `No live generator inventory (local or static mode); capacity uses the configured generator count · checked ${inventoryCheckedAt}`) : 'Live inventory not yet verified')}</p>
             <button type="button" className="btn btn-secondary btn-sm" disabled={generatorInventoryLoading} onClick={() => { setInventoryRefresh(value => value + 1); void refreshBindableTimeslots() }}>Refresh capacity and inventory</button>
@@ -4220,8 +4219,8 @@ export default function NewTestPage({ activeApplication: workspaceApplication, a
               {renderRunDefaultEditorControl()}
               <div className="modal-actions">
                 <button type="button" className="btn btn-secondary" onClick={() => setEditingDefaultKey(null)}>Cancel</button>
-                <button type="button" className="btn btn-secondary" onClick={clearRunDefaultOverride}>Use Scenario Default</button>
-                <button type="button" className="btn btn-primary" onClick={saveRunDefaultOverride}>Save Run Override</button>
+                <button type="button" className="btn btn-secondary" onClick={clearRunDefaultOverride}>Use scenario default</button>
+                <button type="button" className="btn btn-primary" onClick={saveRunDefaultOverride}>Save run override</button>
               </div>
             </div>
           </div>
@@ -4238,7 +4237,7 @@ export default function NewTestPage({ activeApplication: workspaceApplication, a
             aria-labelledby="new-test-run-group-dialog-title"
           >
             <div className="modal-header">
-              <h3 id="new-test-run-group-dialog-title">Edit {editingGroup.name || editingGroup.script_name || 'Script Group'}</h3>
+              <h3 id="new-test-run-group-dialog-title">Edit {editingGroup.name || editingGroup.script_name || 'script group'}</h3>
               <button type="button" className="btn btn-secondary btn-sm" onClick={() => setEditingGroupKey(null)}>Close</button>
             </div>
             <div className="new-test-default-editor run-group-modal-body">
@@ -4305,7 +4304,7 @@ export default function NewTestPage({ activeApplication: workspaceApplication, a
                   </div>
                 </section>
                 <section>
-                  <h4>Load Generator Sharding <ChangedBadge changed={groupEditChanges.assignment} /></h4>
+                  <h4>Load generator sharding <ChangedBadge changed={groupEditChanges.assignment} /></h4>
                   <button type="button" className="btn btn-secondary btn-sm" onClick={() => setInventoryRefresh(value => value + 1)}>Refresh host inventory</button>
                   <p className="new-test-inline-note">Saved host placement applies only to this run. Multiple hosts split this group by available capacity.</p>
                   {generatorInventoryLoading ? (
@@ -4329,7 +4328,7 @@ export default function NewTestPage({ activeApplication: workspaceApplication, a
                   )}
                 </section>
                 <section>
-                  <h4>Runtime Settings</h4>
+                  <h4>Runtime settings</h4>
                   <div className="new-test-group-full-runtime">
                     <button
                       type="button"
@@ -4397,15 +4396,16 @@ export default function NewTestPage({ activeApplication: workspaceApplication, a
                     )}
                     {['fixed_delay', 'fixed_interval', 'tps'].includes(groupEditDraft.pacingType) && (
                       <label className={changedFieldClass(groupEditChanges.pacing)}>
-                        <span>{groupEditDraft.pacingType === 'tps' ? 'Target TPS' : 'Seconds'} <ChangedBadge changed={groupEditChanges.pacing} /></span>
-                        <input className="settings-input" type="number" min="0" step={groupEditDraft.pacingType === 'tps' ? undefined : SECONDS_INPUT_STEP} value={groupEditDraft.pacingAmount} onChange={event => setGroupEditDraft(prev => ({ ...prev, pacingAmount: event.target.value }))} />
+                        <span>{groupEditDraft.pacingType === 'tps' ? 'Target TPS' : groupEditDraft.pacingType === 'fixed_delay' ? 'Delay (ms)' : 'Interval (ms)'} <ChangedBadge changed={groupEditChanges.pacing} /></span>
+                        <input className="settings-input" type="number" min="0" step={groupEditDraft.pacingType === 'tps' ? undefined : 1} value={groupEditDraft.pacingAmount} onChange={event => setGroupEditDraft(prev => ({ ...prev, pacingAmount: event.target.value }))} />
+                        {groupEditDraft.pacingType !== 'tps' && <DurationHint valueMs={parseMillisecondsInput(groupEditDraft.pacingAmount) ?? undefined} />}
                       </label>
                     )}
                     {groupEditDraft.pacingType === 'random_delay' && (
                       <>
                         <label className={changedFieldClass(groupEditChanges.pacing)}>
-                          <span>Minimum delay (seconds) <ChangedBadge changed={groupEditChanges.pacing} /></span>
-                          <SecondsFromMillisecondsInput className="settings-input"
+                          <span>Minimum delay (ms) <ChangedBadge changed={groupEditChanges.pacing} /></span>
+                          <MillisecondsInput className="settings-input"
                             valueMs={groupEditDraft.pacingConfig?.min_delay_ms}
                             emptyWhenUndefined
                             onChangeMs={minDelayMs => setGroupEditDraft(prev => ({
@@ -4417,8 +4417,8 @@ export default function NewTestPage({ activeApplication: workspaceApplication, a
                             }))} />
                         </label>
                         <label className={changedFieldClass(groupEditChanges.pacing)}>
-                          <span>Maximum delay (seconds) <ChangedBadge changed={groupEditChanges.pacing} /></span>
-                          <SecondsFromMillisecondsInput className="settings-input"
+                          <span>Maximum delay (ms) <ChangedBadge changed={groupEditChanges.pacing} /></span>
+                          <MillisecondsInput className="settings-input"
                             valueMs={groupEditDraft.pacingConfig?.max_delay_ms}
                             emptyWhenUndefined
                             onChangeMs={maxDelayMs => setGroupEditDraft(prev => ({
@@ -4434,8 +4434,8 @@ export default function NewTestPage({ activeApplication: workspaceApplication, a
                     {groupEditDraft.pacingType === 'random_interval' && (
                       <>
                         <label className={changedFieldClass(groupEditChanges.pacing)}>
-                          <span>Minimum interval (seconds) <ChangedBadge changed={groupEditChanges.pacing} /></span>
-                          <SecondsFromMillisecondsInput className="settings-input"
+                          <span>Minimum interval (ms) <ChangedBadge changed={groupEditChanges.pacing} /></span>
+                          <MillisecondsInput className="settings-input"
                             valueMs={groupEditDraft.pacingConfig?.min_interval_ms}
                             emptyWhenUndefined
                             onChangeMs={minIntervalMs => setGroupEditDraft(prev => ({
@@ -4447,8 +4447,8 @@ export default function NewTestPage({ activeApplication: workspaceApplication, a
                             }))} />
                         </label>
                         <label className={changedFieldClass(groupEditChanges.pacing)}>
-                          <span>Maximum interval (seconds) <ChangedBadge changed={groupEditChanges.pacing} /></span>
-                          <SecondsFromMillisecondsInput className="settings-input"
+                          <span>Maximum interval (ms) <ChangedBadge changed={groupEditChanges.pacing} /></span>
+                          <MillisecondsInput className="settings-input"
                             valueMs={groupEditDraft.pacingConfig?.max_interval_ms}
                             emptyWhenUndefined
                             onChangeMs={maxIntervalMs => setGroupEditDraft(prev => ({
@@ -4577,7 +4577,7 @@ export default function NewTestPage({ activeApplication: workspaceApplication, a
                   </div>
                 </section>
                 {editingGroup?.protocol === 'browser' && <section>
-                  <h4>Browser Runtime</h4>
+                  <h4>Browser runtime</h4>
                   <div className="new-test-default-editor-grid">
                     <label className={changedFieldClass(groupEditChanges.browser_device_profile)}>
                       <span>Device profile <ChangedBadge changed={groupEditChanges.browser_device_profile} /></span>
@@ -4612,8 +4612,8 @@ export default function NewTestPage({ activeApplication: workspaceApplication, a
               </div>
               <div className="modal-actions">
                 <button type="button" className="btn btn-secondary" onClick={() => setEditingGroupKey(null)}>Cancel</button>
-                <button type="button" className="btn btn-secondary" onClick={clearGroupOverride}>Use Scenario Defaults</button>
-                <button type="button" className="btn btn-primary" onClick={saveGroupOverride} disabled={(!hasGroupEditChanges && !invalidDurationFields.ramp_up && !invalidDurationFields.ramp_down) || Boolean(groupEditEnvelopeError)}>Save For This Run</button>
+                <button type="button" className="btn btn-secondary" onClick={clearGroupOverride}>Use scenario defaults</button>
+                <button type="button" className="btn btn-primary" onClick={saveGroupOverride} disabled={(!hasGroupEditChanges && !invalidDurationFields.ramp_up && !invalidDurationFields.ramp_down) || Boolean(groupEditEnvelopeError)}>Save for this run</button>
               </div>
             </div>
           </div>

@@ -8,7 +8,7 @@ import AppiumRuntimeFields from './AppiumRuntimeFields'
 import { appiumDeviceSummary } from './appiumRuntimeModel'
 import { CheckboxField, CredentialField, IntegerField, KeyValueMapField, LineListField, SelectField, TextField } from './RuntimeConfigFieldControls'
 import { databaseDSNPlaceholder, javaVuserParamBraceIssue } from './protocolRuntimeOptions'
-import SecondsFromMillisecondsInput from './SecondsFromMillisecondsInput'
+import MillisecondsInput from './MillisecondsInput'
 import { type RuntimeSettingsSectionProps } from './ScriptRuntimeSettingsProtocolSections'
 
 /**
@@ -35,7 +35,7 @@ export function EventHubsRuntimeSection({ script, sectionIsActive, onSelectSecti
     <div className={`settings-section ${runtimeSectionIsActive('eventhubs') ? 'open' : ''}`}>
       <button className="section-toggle" onClick={() => selectRuntimeSettingsSection('eventhubs')}>
         <RuntimeSectionIcon section="eventhubs" />
-        <span className="section-label">Event Hubs Runtime</span>
+        <span className="section-label">Event Hubs runtime</span>
         <span className="section-summary">{eventHubsSummary}</span>
         <span className="chevron">{runtimeSectionIsActive('eventhubs') ? '▾' : '▸'}</span>
       </button>
@@ -54,8 +54,8 @@ export function EventHubsRuntimeSection({ script, sectionIsActive, onSelectSecti
           </CanonicalSubGroup>
           <CanonicalSubGroup group="transport_connections" heading="Transport & connections">
             <div className="form-grid">
-              <label><span>Timeout (s)</span>
-                <SecondsFromMillisecondsInput valueMs={script.config.eventhubs?.timeout_ms} fallbackMs={5000}
+              <label><span>Timeout (ms)</span>
+                <MillisecondsInput valueMs={script.config.eventhubs?.timeout_ms} fallbackMs={5000}
                   onChangeMs={value => updateField('config.eventhubs', { ...script.config.eventhubs, timeout_ms: value ?? 0 })} /></label>
               {(script.config.eventhubs?.consumer_mode === 'processor' || script.config.eventhubs?.processor_max_partitions !== undefined) && (
                 <IntegerField label="Max processor partitions" path="config.eventhubs.processor_max_partitions" value={script.config.eventhubs?.processor_max_partitions} min={0} max={32} placeholder="32"
@@ -144,7 +144,7 @@ export function WebSocketRuntimeSection({ script, sectionIsActive, onSelectSecti
     <div className={`settings-section ${runtimeSectionIsActive('websocket') ? 'open' : ''}`}>
       <button className="section-toggle" onClick={() => selectRuntimeSettingsSection('websocket')}>
         <RuntimeSectionIcon section="websocket" />
-        <span className="section-label">WebSocket Runtime</span>
+        <span className="section-label">WebSocket runtime</span>
         <span className="section-summary">{(script.config.websocket?.reconnect ?? true) ? 'Reconnect enabled' : 'Single connection'}</span>
         <span className="chevron">{runtimeSectionIsActive('websocket') ? '▾' : '▸'}</span>
       </button>
@@ -160,11 +160,11 @@ export function WebSocketRuntimeSection({ script, sectionIsActive, onSelectSecti
           </CanonicalSubGroup>
           <CanonicalSubGroup group="transport_connections" heading="Transport & connections">
             <div className="form-grid">
-              <label data-catalog-path="config.websocket.read_timeout_ms"><span>Read Timeout (s)</span>
-                <SecondsFromMillisecondsInput valueMs={script.config.websocket?.read_timeout_ms} fallbackMs={30000}
+              <label data-catalog-path="config.websocket.read_timeout_ms"><span>Read timeout (ms)</span>
+                <MillisecondsInput valueMs={script.config.websocket?.read_timeout_ms} fallbackMs={30000}
                   onChangeMs={value => updateField('config.websocket', { ...script.config.websocket, read_timeout_ms: value ?? 0 })} /></label>
-              <label data-catalog-path="config.websocket.write_timeout_ms"><span>Write Timeout (s)</span>
-                <SecondsFromMillisecondsInput valueMs={script.config.websocket?.write_timeout_ms} fallbackMs={10000}
+              <label data-catalog-path="config.websocket.write_timeout_ms"><span>Write timeout (ms)</span>
+                <MillisecondsInput valueMs={script.config.websocket?.write_timeout_ms} fallbackMs={10000}
                   onChangeMs={value => updateField('config.websocket', { ...script.config.websocket, write_timeout_ms: value ?? 0 })} /></label>
               <label data-catalog-path="config.websocket.max_message_size"><span>{runtimeConfigFieldDisplayLabel('config.websocket.max_message_size')}</span>
                 <input type="number" value={script.config.websocket?.max_message_size || 1048576}
@@ -203,7 +203,7 @@ export function GrpcRuntimeSection({ script, sectionIsActive, onSelectSection, o
     <div className={`settings-section ${runtimeSectionIsActive('grpc') ? 'open' : ''}`}>
       <button className="section-toggle" onClick={() => selectRuntimeSettingsSection('grpc')}>
         <RuntimeSectionIcon section="grpc" />
-        <span className="section-label">gRPC Runtime</span>
+        <span className="section-label">gRPC runtime</span>
         <span className="section-summary">{script.config.grpc?.use_reflection ? 'Reflection' : script.config.grpc?.proto_files?.length ? 'Proto files' : 'Contract pending'}</span>
         <span className="chevron">{runtimeSectionIsActive('grpc') ? '▾' : '▸'}</span>
       </button>
@@ -219,8 +219,8 @@ export function GrpcRuntimeSection({ script, sectionIsActive, onSelectSection, o
           </CanonicalSubGroup>
           <CanonicalSubGroup group="transport_connections" heading="Transport & connections">
             <div className="form-grid">
-              <label><span>Timeout (s)</span>
-                <SecondsFromMillisecondsInput valueMs={script.config.grpc?.timeout_ms} fallbackMs={30000}
+              <label><span>Timeout (ms)</span>
+                <MillisecondsInput valueMs={script.config.grpc?.timeout_ms} fallbackMs={30000}
                   onChangeMs={value => updateField('config.grpc', { ...script.config.grpc, timeout_ms: value ?? 0 })} /></label>
               <label><span>{runtimeConfigFieldDisplayLabel('config.grpc.max_recv_msg_size')}</span>
                 <input type="number" value={script.config.grpc?.max_recv_msg_size || 4194304}
@@ -244,7 +244,7 @@ export function GrpcRuntimeSection({ script, sectionIsActive, onSelectSection, o
                   onChange={e => updateField('config.grpc', { ...script.config.grpc, use_reflection: e.target.checked })} />
                 <span>{runtimeConfigFieldDisplayLabel('config.grpc.use_reflection')}</span>
               </label>
-              <label className="full-width"><span>Proto Files</span>
+              <label className="full-width"><span>Proto files</span>
                 <input value={(script.config.grpc?.proto_files || []).join(', ')}
                   onChange={e => updateField('config.grpc', { ...script.config.grpc, proto_files: e.target.value.split(',').map(value => value.trim()).filter(Boolean) })}
                   placeholder="contracts/orders.proto, contracts/common.proto" /></label>
@@ -273,7 +273,7 @@ export function DatabaseRuntimeSection({ script, sectionIsActive, onSelectSectio
     <div className={`settings-section ${runtimeSectionIsActive('database') ? 'open' : ''}`}>
       <button className="section-toggle" onClick={() => selectRuntimeSettingsSection('database')}>
         <RuntimeSectionIcon section="database" />
-        <span className="section-label">Database Runtime</span>
+        <span className="section-label">Database runtime</span>
         <span className="section-summary">{script.config.database?.dsn?.trim() ? 'DSN configured' : script.config.database?.dsn_secret?.trim() ? 'Secret-backed DSN' : 'Not configured'}</span>
         <span className="chevron">{runtimeSectionIsActive('database') ? '▾' : '▸'}</span>
       </button>
@@ -291,19 +291,19 @@ export function DatabaseRuntimeSection({ script, sectionIsActive, onSelectSectio
                   ? <small className="field-hint" data-secret-reference-note>The DSN / fixture below is used at run time; clear it to use project secret {script.config.database.dsn_secret.trim()}.</small>
                   : <small className="field-hint" data-secret-reference-note>Project secret {script.config.database.dsn_secret.trim()} is resolved at run time.</small>)}
               </label>
-              <CredentialField fullWidth label="DSN / Fixture" path="config.database.dsn" value={script.config.database?.dsn}
+              <CredentialField fullWidth label="DSN / fixture" path="config.database.dsn" value={script.config.database?.dsn}
                 onChange={value => updateField('config.database.dsn', value)} placeholder={databaseDSNPlaceholder(script.config.database?.driver)} />
             </div>
           </CanonicalSubGroup>
           <CanonicalSubGroup group="transport_connections" heading="Transport & connections">
             <div className="form-grid">
-              <label data-catalog-path="config.database.query_timeout_ms"><span>Query Timeout (s)</span>
-                <SecondsFromMillisecondsInput valueMs={script.config.database?.query_timeout_ms} fallbackMs={30000}
+              <label data-catalog-path="config.database.query_timeout_ms"><span>Query timeout (ms)</span>
+                <MillisecondsInput valueMs={script.config.database?.query_timeout_ms} fallbackMs={30000}
                   onChangeMs={value => updateField('config.database', { ...script.config.database, query_timeout_ms: value ?? 0 })} /></label>
               <IntegerField label="Max open connections" path="config.database.max_open_conns" value={script.config.database?.max_open_conns} min={0} placeholder="Unlimited"
                 onChange={value => updateField('config.database', { ...script.config.database, max_open_conns: value })} />
-              <label data-catalog-path="config.database.conn_max_lifetime_ms"><span>Connection max lifetime (s)</span>
-                <SecondsFromMillisecondsInput aria-label="Connection max lifetime" valueMs={script.config.database?.conn_max_lifetime_ms} emptyWhenUndefined placeholder="No limit"
+              <label data-catalog-path="config.database.conn_max_lifetime_ms"><span>Connection max lifetime (ms)</span>
+                <MillisecondsInput aria-label="Connection max lifetime" valueMs={script.config.database?.conn_max_lifetime_ms} emptyWhenUndefined placeholder="No limit"
                   onChangeMs={value => updateField('config.database', { ...script.config.database, conn_max_lifetime_ms: value || undefined })} /></label>
               <label data-catalog-path="config.database.max_idle_conns"><span>{runtimeConfigFieldDisplayLabel('config.database.max_idle_conns')}</span>
                 <input type="number" value={script.config.database?.max_idle_conns || 0}
@@ -342,7 +342,7 @@ export function NetworkRuntimeSection({ script, sectionIsActive, onSelectSection
     <div className={`settings-section ${runtimeSectionIsActive('network') ? 'open' : ''}`}>
       <button className="section-toggle" onClick={() => selectRuntimeSettingsSection('network')}>
         <RuntimeSectionIcon section="network" />
-        <span className="section-label">Network Runtime</span>
+        <span className="section-label">Network runtime</span>
         <span className="section-summary">{script.config.network?.subprotocol || 'tcp'} · {script.config.network?.host || script.config.network?.address || 'host pending'}</span>
         <span className="chevron">{runtimeSectionIsActive('network') ? '▾' : '▸'}</span>
       </button>
@@ -360,8 +360,8 @@ export function NetworkRuntimeSection({ script, sectionIsActive, onSelectSection
           </CanonicalSubGroup>
           <CanonicalSubGroup group="transport_connections" heading="Transport & connections">
             <div className="form-grid">
-              <label data-catalog-path="config.network.timeout_ms"><span>Timeout (s)</span>
-                <SecondsFromMillisecondsInput valueMs={script.config.network?.timeout_ms} fallbackMs={30000}
+              <label data-catalog-path="config.network.timeout_ms"><span>Timeout (ms)</span>
+                <MillisecondsInput valueMs={script.config.network?.timeout_ms} fallbackMs={30000}
                   onChangeMs={value => updateField('config.network', { ...script.config.network, timeout_ms: value ?? 0 })} /></label>
             </div>
           </CanonicalSubGroup>
@@ -409,7 +409,7 @@ export function AppiumRuntimeSection({ script, sectionIsActive, onSelectSection,
     <div className={`settings-section ${runtimeSectionIsActive('appium') ? 'open' : ''}`}>
       <button className="section-toggle" onClick={() => selectRuntimeSettingsSection('appium')}>
         <RuntimeSectionIcon section="appium" />
-        <span className="section-label">Appium Device</span>
+        <span className="section-label">Appium device</span>
         <span className="section-summary">{appiumDeviceSummary(script.config.appium)}</span>
         <span className="chevron">{runtimeSectionIsActive('appium') ? '▾' : '▸'}</span>
       </button>
@@ -483,22 +483,22 @@ export function JavaVuserRuntimeSection({ script, sectionIsActive, onSelectSecti
             <h5>Runner timeouts</h5>
             <div className="form-grid">
               <label>
-                <span>Startup timeout (s)</span>
-                <SecondsFromMillisecondsInput
+                <span>Startup timeout (ms)</span>
+                <MillisecondsInput
                   valueMs={script.config.java_vuser?.startup_timeout_ms}
                   emptyWhenUndefined
                   placeholder="0"
-                  aria-label="Java Vuser startup timeout"
+                  aria-label="Java VUser startup timeout"
                   onChangeMs={value => updateField('config.java_vuser.startup_timeout_ms', value)}
                 />
               </label>
               <label>
-                <span>Action timeout (s)</span>
-                <SecondsFromMillisecondsInput
+                <span>Action timeout (ms)</span>
+                <MillisecondsInput
                   valueMs={script.config.java_vuser?.action_timeout_ms}
                   emptyWhenUndefined
-                  placeholder="30"
-                  aria-label="Java Vuser action timeout"
+                  placeholder="30000"
+                  aria-label="Java VUser action timeout"
                   onChangeMs={value => updateField('config.java_vuser.action_timeout_ms', value)}
                 />
               </label>

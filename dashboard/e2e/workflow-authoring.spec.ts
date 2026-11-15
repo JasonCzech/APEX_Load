@@ -24,7 +24,7 @@ test('[U03 U08] empty setup explains prerequisites and invalid saves do not pers
   await expect(page.getByRole('searchbox', { name: 'Search scripts', exact: false })).toBeFocused()
   await page.getByRole('dialog', { name: 'Choose script' }).getByRole('button', { name: 'Cancel' }).click()
   await page.locator('nav.sidebar-nav').getByRole('button', { name: 'Scripts', exact: true }).click()
-  await page.getByRole('dialog', { name: 'Unsaved Changes' }).getByRole('button', { name: 'Keep editing' }).click()
+  await page.getByRole('dialog', { name: 'Unsaved changes' }).getByRole('button', { name: 'Keep editing' }).click()
   await expect(page.getByPlaceholder('Scenario name')).toHaveValue('Preserve this incomplete draft')
   await page.getByRole('button', { name: 'Save scenario', exact: true }).click()
   // Incomplete, it saves as a draft in the project: never a scenario a run could use.
@@ -43,10 +43,10 @@ for (const choice of ['Keep editing', 'Discard changes', 'Save changes']) {
     await page.goto(`/#/scripts?mode=edit&scriptId=${scriptId}&${scopeQuery(workspace)}`)
     if (process.env.APEXLOAD_E2E_PROFILE === 'local-auth') await page.reload()
     const workbench = page.getByRole('region', { name: 'Author center workbench' })
-    await workbench.getByRole('tab', { name: 'Runtime Settings' }).click()
+    await workbench.getByRole('tab', { name: 'Runtime settings' }).click()
     await workbench.getByRole('textbox', { name: 'Base URL' }).fill('http://127.0.0.1:12345')
     await page.getByRole('button', { name: 'Dashboard', exact: true }).click()
-    const guard = page.getByRole('dialog', { name: 'Unsaved Changes' })
+    const guard = page.getByRole('dialog', { name: 'Unsaved changes' })
     await expect(guard).toBeVisible()
     await guard.getByRole('button', { name: choice, exact: true }).click()
     if (choice === 'Keep editing') {
@@ -74,7 +74,7 @@ for (const code of [500, 409, 401]) {
     await page.goto(`/#/scripts?mode=edit&scriptId=${id}&${scopeQuery(workspace)}`)
     if (process.env.APEXLOAD_E2E_PROFILE === 'local-auth') await page.reload()
     const workbench = page.getByRole('region', { name: 'Author center workbench' })
-    await workbench.getByRole('tab', { name: 'Runtime Settings' }).click()
+    await workbench.getByRole('tab', { name: 'Runtime settings' }).click()
     const input = workbench.getByRole('textbox', { name: 'Base URL' })
     await input.fill('http://127.0.0.1:12345')
     await page.route(`**/api/v1/scripts/${id}`, async route => {
@@ -127,7 +127,7 @@ for (const code of [500, 409, 401]) {
         expect(writes).toEqual([initialTag, initialTag])
         await conflict.getByRole('button', { name: 'Reapply draft', exact: true }).click()
         await expect(conflict).toHaveCount(0)
-        await workbench.getByRole('tab', { name: 'Runtime Settings' }).click()
+        await workbench.getByRole('tab', { name: 'Runtime settings' }).click()
         await expect(input).toHaveValue('http://127.0.0.1:12345')
         await expect(saveButton).toBeEnabled()
         expect(writes).toEqual([initialTag, initialTag])
@@ -153,15 +153,15 @@ test('[U04] project scope and browser history never substitute a similarly named
   for (const [workspace, id, port] of [[a, aId, 1111], [b, bId, 2222]] as const) {
     await page.goto(`/#/scripts?mode=edit&scriptId=${id}&${scopeQuery(workspace)}`)
     if (process.env.APEXLOAD_E2E_PROFILE === 'local-auth') await page.reload()
-    await page.getByRole('tab', { name: 'Runtime Settings' }).click()
+    await page.getByRole('tab', { name: 'Runtime settings' }).click()
     await expect(page.getByRole('textbox', { name: 'Base URL' })).toHaveValue(`http://127.0.0.1:${port}`)
     await expect(page.getByRole('button', { name: new RegExp(`Workspace context\\..*${workspace.label} project`) })).toBeVisible()
   }
   await page.reload()
-  await page.getByRole('tab', { name: 'Runtime Settings' }).click()
+  await page.getByRole('tab', { name: 'Runtime settings' }).click()
   await expect(page.getByRole('textbox', { name: 'Base URL' })).toHaveValue('http://127.0.0.1:2222')
   await page.goBack()
-  await page.getByRole('tab', { name: 'Runtime Settings' }).click()
+  await page.getByRole('tab', { name: 'Runtime settings' }).click()
   await expect(page.getByRole('textbox', { name: 'Base URL' })).toHaveValue('http://127.0.0.1:1111')
 })
 

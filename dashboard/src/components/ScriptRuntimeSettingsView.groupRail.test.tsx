@@ -279,7 +279,7 @@ describe('ScriptRuntimeSettingsView canonical group rail', () => {
     })
     expect(pill('transport_connections')?.getAttribute('aria-pressed')).toBe('true')
     expect(kafkaGroups()).toEqual(['transport_connections'])
-    expect(fieldLabels()).toContain('Operation timeout (s)')
+    expect(fieldLabels()).toContain('Operation timeout (ms)')
     expect(fieldLabels()).not.toContain('SASL authentication mechanism')
 
     act(() => {
@@ -287,7 +287,7 @@ describe('ScriptRuntimeSettingsView canonical group rail', () => {
     })
     expect(kafkaGroups()).toEqual(['security_proxy_auth'])
     expect(fieldLabels()).toContain('SASL authentication mechanism')
-    expect(fieldLabels()).not.toContain('Operation timeout (s)')
+    expect(fieldLabels()).not.toContain('Operation timeout (ms)')
 
     act(() => {
       pill('target_identity')?.click()

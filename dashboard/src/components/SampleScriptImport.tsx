@@ -40,7 +40,7 @@ import { useImportReviewGeneration } from './importReviewGeneration'
 import { refreshedSecretBindingRequirements } from './secretBindingUtils'
 import { credentialPreservingImportDraftRequiresSave, earliestImportDraftExpiry } from './protectedImportSession'
 import { type ImportedSaveResult } from './useScriptsAuthoringState'
-import SecondsFromMillisecondsInput from './SecondsFromMillisecondsInput'
+import MillisecondsInput, { DurationHint } from './MillisecondsInput'
 import { useSourceSecretSessionLifecycle } from './sourceSecretSessionLifecycle'
 import { HTTPVersionModeField } from './HTTPVersionModeField'
 import type { HTTPVersionImportMode } from './httpVersionModel'
@@ -1213,32 +1213,34 @@ export default function SampleScriptImport({ initialFiles, projectId, folderId, 
 
         <div className="sample-import-grid three-col">
           <label className="sample-import-field">
-            <span>Script Name</span>
+            <span>Script name</span>
             <input value={options.name} onChange={e => updateOption('name', e.target.value)} placeholder="Order Flow Sample" />
           </label>
           <label className="sample-import-field">
-            <span>Base URL Override</span>
+            <span>Base URL override</span>
             <input value={options.base_url} onChange={e => updateOption('base_url', e.target.value)} placeholder="https://api.example.com" />
           </label>
           <label className="sample-import-field">
-            <span>Request Timeout (ms)</span>
+            <span>Request timeout (ms)</span>
             <input value={options.request_timeout_ms} onChange={e => updateOption('request_timeout_ms', e.target.value)} inputMode="numeric" />
+            <DurationHint valueMs={Number(options.request_timeout_ms) || undefined} />
           </label>
 
           <label className="sample-import-field">
             <span>Think time (ms)</span>
             <input value={options.think_time_ms} onChange={e => updateOption('think_time_ms', e.target.value)} inputMode="numeric" />
+            <DurationHint valueMs={Number(options.think_time_ms) || undefined} />
           </label>
           <label className="sample-import-field">
             <span>Pacing</span>
             <select value={options.pacing_type} onChange={e => updateOption('pacing_type', e.target.value as PacingType)}>
               <option value="none">None</option>
-              <option value="fixed_delay">Fixed Delay</option>
+              <option value="fixed_delay">Fixed delay</option>
             </select>
           </label>
           <label className="sample-import-field">
-            <span>Pacing Delay (seconds)</span>
-            <SecondsFromMillisecondsInput
+            <span>Pacing delay (ms)</span>
+            <MillisecondsInput
               valueMs={options.pacing_delay_ms.trim() === '' ? undefined : Number(options.pacing_delay_ms)}
               emptyWhenUndefined
               onChangeMs={valueMs => updateOption('pacing_delay_ms', valueMs === undefined ? '' : String(valueMs))}
@@ -1255,7 +1257,7 @@ export default function SampleScriptImport({ initialFiles, projectId, folderId, 
             </select>
           </label>
           <label className="sample-import-field">
-            <span>User Agent</span>
+            <span>User agent</span>
             <input value={options.user_agent} onChange={e => updateOption('user_agent', e.target.value)} placeholder="APEX Load Sample Import" />
           </label>
           <label className="sample-import-field">
@@ -1266,7 +1268,7 @@ export default function SampleScriptImport({ initialFiles, projectId, folderId, 
           {options.auth_type === 'basic' && (
             <>
               <label className="sample-import-field">
-                <span>Auth Username</span>
+                <span>Auth username</span>
                 <input value={options.auth_username} onChange={e => updateOption('auth_username', e.target.value)} />
               </label>
               <label className="sample-import-field">
@@ -1286,7 +1288,7 @@ export default function SampleScriptImport({ initialFiles, projectId, folderId, 
           )}
 
           <label className="sample-import-field sample-import-span-3">
-            <span>Default Headers (JSON object, optional)</span>
+            <span>Default headers (JSON object, optional)</span>
             <textarea value={options.default_headers} onChange={e => updateOption('default_headers', e.target.value)} rows={5} spellCheck={false} placeholder='{"x-tenant-id":"demo"}' />
           </label>
         </div>

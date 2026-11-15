@@ -69,7 +69,7 @@ describe('ScriptRuntimeSettingsView canonical pacing and exponential cap', () =>
   it('treats a stored "TPS" pacing type as TPS pacing and shows the arrival controls', () => {
     render(httpScript({ run_logic: { workload_model: 'Open' }, pacing: { type: 'TPS', tps: 5 } }), 'pacing')
     const modeSelect = Array.from(container.querySelectorAll<HTMLSelectElement>('select'))
-      .find(sel => sel.closest('label')?.textContent?.includes('Pacing Mode'))!
+      .find(sel => sel.closest('label')?.textContent?.includes('Pacing mode'))!
     expect(modeSelect.value).toBe('tps')
     expect(Array.from(container.querySelectorAll('label span')).some(span => span.textContent === 'Target iterations per second')).toBe(true)
     expect(container.querySelector('select[aria-label="Arrival process"]')).not.toBeNull()

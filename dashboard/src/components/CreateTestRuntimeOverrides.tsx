@@ -22,7 +22,7 @@ interface Props {
 }
 
 /**
- * Test-level "Runtime Settings Overrides" for the Create Test modal. This is
+ * Test-level "Runtime settings overrides" for the Create Test modal. This is
  * the same editor used for per-group overrides in the scenario Run Settings —
  * one component, three surfaces — mounted against the single test-wide
  * settings object.
@@ -48,7 +48,7 @@ export default function CreateTestRuntimeOverrides({ draftScope, runtimeSettings
   return (
     <RuntimeSettingsGroupEditor
       draftScope={draftScope}
-      title="Runtime Settings Overrides"
+      title="Runtime settings overrides"
       description="Test-level runtime overrides applied to every group in this run. Unset fields inherit each group's script defaults."
       hideApplyPanel
       groups={[{ name: 'Test overrides', scriptId: 'test-overrides' }]}

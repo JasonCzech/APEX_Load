@@ -111,8 +111,8 @@ function renderEffectiveRuntime(manifest: TestRunManifest) {
   const sources = effectiveRuntimeSourcesFromManifest(manifest)
   return (
     <div className="manifest-section" aria-label="Runtime overrides">
-      <p className="empty-hint">{sources.immutable ? 'Resolved from the immutable initial configuration the run started with.' : 'Resolved from the current configuration; the initial configuration is not verified as immutable.'}</p>
-      <EffectiveRuntimeSettingsView groups={sources.groups} scenarioRow={sources.scenarioRow} />
+      <p className="empty-hint">{sources.immutable ? 'Resolved from the configuration the run started with, which cannot change.' : 'Resolved from the current configuration; the configuration the run started with could not be verified as unchanged.'}</p>
+      <EffectiveRuntimeSettingsView groups={sources.groups} scenarioRow={sources.scenarioRow} rowLabel="Run default" />
     </div>
   )
 }

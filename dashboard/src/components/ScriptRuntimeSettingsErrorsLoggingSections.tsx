@@ -8,6 +8,7 @@ import PropertyAnalyticsFields from './PropertyAnalyticsFields'
 import { RUN_EVIDENCE_REDACTION_LABEL, RUN_EVIDENCE_REDACTION_NOTE } from './runEvidenceRedactionCopy'
 import { DraftTextInput } from './RuntimeDraftTextInput'
 import { RuntimeSectionIcon } from './RuntimeSectionIcon'
+import { DurationHint } from './MillisecondsInput'
 import { ENGINE_RETRY_DELAY_MS, formatMillisecondsAsSecondsValue } from './runtimeTiming'
 import {
   MAX_SCRIPT_TRANSACTION_SLA_RULES,
@@ -72,7 +73,7 @@ export function ErrorHandlingRuntimeSection({ script, sectionIsActive, onSelectS
     <div className={`settings-section ${runtimeSectionIsActive('errors') ? 'open' : ''}`}>
       <button className="section-toggle" onClick={() => selectRuntimeSettingsSection('errors')}>
         <RuntimeSectionIcon section="errors" />
-        <span className="section-label">Error Handling</span>
+        <span className="section-label">Error handling</span>
         <span className="section-summary">
           {script.config.error_handling?.continue_on_error === undefined
             ? 'Defer to scenario'
@@ -169,6 +170,7 @@ export function ErrorHandlingRuntimeSection({ script, sectionIsActive, onSelectS
                   retry_after_max_ms: e.target.value.trim() === '' ? undefined : Math.max(0, Number(e.target.value) || 0),
                 })}
               />
+              <DurationHint valueMs={script.config.error_handling?.retry_after_max_ms} />
             </label>
             {(script.config.error_handling?.max_retries || 0) > 0 && (
               <>
